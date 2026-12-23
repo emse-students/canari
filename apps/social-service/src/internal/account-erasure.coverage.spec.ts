@@ -71,6 +71,7 @@ const RAW_TABLES = [
   // Migration 243: the one-time MiGallery invitation flag; its `userId` is classified (deleted by the erasure).
   'gallery_notice_invitations',
   // Migration 245: the VSS pairing mailbox, short-lived; its `userId` is classified (deleted by the erasure).
+  'vss_pairing_owners',
   'vss_pairing_messages',
   'read_grants',
   'read_grant_journal',

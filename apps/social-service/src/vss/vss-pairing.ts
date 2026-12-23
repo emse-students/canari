@@ -8,9 +8,12 @@
 export const PAIRING_MESSAGE_MAX_BYTES = 256;
 /** Messages one address holds: the anchor, and room for a retry that differs. Matches the `seq` CHECK of migration 245. */
 export const PAIRING_MESSAGES_PER_ADDRESS = 4;
-/** Open pairings (addresses with a live message) one account may have at once: a referent has a few PCs. */
+/** Open pairings (live claimed addresses) one account may have at once: a referent has a few PCs. */
 export const PAIRING_LIVE_PER_ACCOUNT = 5;
-/** How long a message waits for the PC, in minutes: a pairing takes seconds, a distracted one a few minutes. */
+/**
+ * How long a claimed address lives, in minutes (the stored date is truncated to the minute, so 9 to 10): a pairing
+ * takes seconds, a distracted one a few minutes. The PC polls every 3 seconds, 20 reads a minute against the 60 allowed.
+ */
 export const PAIRING_TTL_MINUTES = 10;
 /** The base64 length of the largest message. */
 export const PAIRING_MESSAGE_BASE64_MAX = Math.ceil(PAIRING_MESSAGE_MAX_BYTES / 3) * 4;

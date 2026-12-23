@@ -24,7 +24,15 @@ const WRITES_PER_MINUTE = 10;
 export class VssPairingController {
   constructor(private readonly pairing: VssPairingService) {}
 
-  /** Leaves one sealed message at an address; the same bytes again are kept once. */
+  /** The PC claims its address, signed in, BEFORE it draws the QR; idempotent for the same account. */
+  @Post(':address/claim')
+  @HttpCode(204)
+  @Throttle({ default: { limit: WRITES_PER_MINUTE, ttl: 60_000 } })
+  async claim(@Headers('x-user-id') userId: string, @Param('address') address: string) {
+    await this.pairing.claim(userId, Buffer.from(hex32OrNotFound(address), 'hex'));
+  }
+
+  /** Leaves one sealed message at an address its account claimed; the same bytes again are kept once. */
   @Post(':address')
   @HttpCode(204)
   @Throttle({ default: { limit: WRITES_PER_MINUTE, ttl: 60_000 } })

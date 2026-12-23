@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -21,15 +22,18 @@ import {
  * THE PAIRING MAILBOX (docs/wiki/protocols/vss-referent-pc.md): where a referent's phone leaves the anchor of
  * the chain for the referent's own PC, sealed under a secret the server never sees.
  *
- * WHAT IT KNOWS: an address derived from that secret, an account, a few opaque messages and their expiry.
- * WHAT IT NEVER HAS: a dispositif, a dossier, a device, a chain, a key. Nothing here joins to the scheme.
+ * WHAT IT KNOWS: an address derived from that secret, the account that claimed it, a few opaque messages and the
+ * expiry. It adds nothing the chain does not already tell: no dispositif, dossier, device, chain or key.
  *
- * WHO: the account that left the first message of an address is its only poster and reader (the PC and the phone
- * are both signed in as the referent). Any other account sees an address as empty on a read and as absent on a
- * post: a 256-bit address is a capability, and this is the second wall.
+ * WHO: THE PC CLAIMS THE ADDRESS FIRST, signed in, before it draws the QR that carries the secret the address comes
+ * from. Only the claiming account then posts, reads or acknowledges (the phone and the PC are both the referent's
+ * account). Ownership is never "whoever posted first": an onlooker of the QR would take it. Another account's post
+ * is refused with its own code; its read sees an empty address and its acknowledgement removes nothing, so a guess
+ * of an address learns nothing.
  *
- * WHEN IT ENDS: a row ends at its own `expiresAt`, read from the database clock inside the query that reads it.
- * A read never returns an expired row, whether or not the sweep has run; the sweep only reclaims room.
+ * WHEN IT ENDS: a pairing ends at its owner row's `expiresAt`, compared with the database clock inside the query
+ * that reads it. A read never returns an expired pairing, whether or not the sweep has run; the sweep only
+ * reclaims room, and the messages go with their owner row (ON DELETE CASCADE).
  *
  * NO LINE NAMES AN ADDRESS OR AN ACCOUNT: a log line has a time, and the row is a fact about a pairing.
  */
@@ -40,8 +44,51 @@ export class VssPairingService {
   constructor(private readonly db: DataSource) {}
 
   /**
-   * Leaves one message. Idempotent: the same bytes again change nothing, so a phone whose answer was lost can
-   * retry. Refused: another account's address (404), a full address (409), too many open pairings (429).
+   * The PC takes an address for its account. Idempotent for that account (a reloaded page claims again); another
+   * account's live claim is 409 `pairing-taken`; too many open pairings of the account is 409 `too-many-pairings`.
+   */
+  async claim(account: string, address: Buffer): Promise<void> {
+    await this.guarded('claim', () =>
+      this.db.transaction(async (m) => {
+        await this.lockAccount(m, account);
+        await m.query(
+          `DELETE FROM vss_pairing_owners WHERE "address" = $1 AND "expiresAt" <= now()`,
+          [address]
+        );
+        const owners: { userId: string }[] = await m.query(
+          `SELECT "userId" FROM vss_pairing_owners WHERE "address" = $1`,
+          [address]
+        );
+        if (owners.length > 0) {
+          if (owners[0].userId !== account) {
+            this.logger.warn('[VSS] pairing claim refused: pairing-taken');
+            throw new ConflictException({ code: 'pairing-taken' });
+          }
+          this.logger.debug('[VSS] pairing claim: the same account again, kept once');
+          return;
+        }
+        const [{ open }]: { open: number }[] = await m.query(
+          `SELECT count(*)::int AS open FROM vss_pairing_owners WHERE "userId" = $1 AND "expiresAt" > now()`,
+          [account]
+        );
+        if (open >= PAIRING_LIVE_PER_ACCOUNT) {
+          this.logger.warn('[VSS] pairing claim refused: too-many-pairings');
+          throw new ConflictException({ code: 'too-many-pairings' });
+        }
+        await m.query(
+          `INSERT INTO vss_pairing_owners ("address", "userId", "expiresAt")
+           VALUES ($1, $2, date_trunc('minute', now() + make_interval(mins => $3)))`,
+          [address, account, PAIRING_TTL_MINUTES]
+        );
+        this.logger.debug('[VSS] pairing claimed');
+      })
+    );
+  }
+
+  /**
+   * Leaves one message at an address the account claimed. Idempotent: the same bytes again change nothing, so a
+   * phone whose answer was lost can retry. Refused: an address not claimed (404 `not-claimed`), another account's
+   * (403 `not-your-mailbox`), a full address (409 `mailbox-full`), a wrong size (400 `message-size`).
    */
   async post(account: string, address: Buffer, message: Buffer): Promise<void> {
     if (message.length < 1 || message.length > PAIRING_MESSAGE_MAX_BYTES) {
@@ -50,22 +97,27 @@ export class VssPairingService {
     }
     await this.guarded('post', () =>
       this.db.transaction(async (m) => {
-        // One post of an account at a time: the count of its open pairings cannot be raced past its bound.
-        await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-          `vss-pairing:${account}`,
-        ]);
-        await m.query(
-          `DELETE FROM vss_pairing_messages WHERE "address" = $1 AND "expiresAt" <= now()`,
+        const owners: { userId: string }[] = await m.query(
+          `SELECT "userId" FROM vss_pairing_owners WHERE "address" = $1 AND "expiresAt" > now() FOR SHARE`,
           [address]
         );
-        const rows: { seq: number; userId: string; body: Buffer }[] = await m.query(
-          `SELECT "seq", "userId", "body" FROM vss_pairing_messages WHERE "address" = $1 ORDER BY "seq"`,
-          [address]
-        );
-        if (rows.some((r) => r.userId !== account)) {
-          this.logger.warn('[VSS] pairing post refused: not-your-mailbox');
-          throw new NotFoundException();
+        if (owners.length === 0) {
+          this.logger.warn('[VSS] pairing post refused: not-claimed');
+          throw new NotFoundException({ code: 'not-claimed' });
         }
+        if (owners[0].userId !== account) {
+          this.logger.warn('[VSS] pairing post refused: not-your-mailbox');
+          throw new ForbiddenException({ code: 'not-your-mailbox' });
+        }
+        // The owner row is share-locked: it cannot be acknowledged away under this insert. Posts of one address
+        // are serialised on it so the rank below cannot be raced.
+        await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+          `vss-pairing-address:${address.toString('hex')}`,
+        ]);
+        const rows: { seq: number; body: Buffer }[] = await m.query(
+          `SELECT "seq", "body" FROM vss_pairing_messages WHERE "address" = $1 ORDER BY "seq"`,
+          [address]
+        );
         if (rows.some((r) => r.body.equals(message))) {
           this.logger.debug('[VSS] pairing post: the same message again, kept once');
           return;
@@ -74,29 +126,11 @@ export class VssPairingService {
           this.logger.warn('[VSS] pairing post refused: mailbox-full');
           throw new ConflictException({ code: 'mailbox-full' });
         }
-        if (rows.length === 0) {
-          const [{ open }]: { open: number }[] = await m.query(
-            `SELECT count(DISTINCT "address")::int AS open FROM vss_pairing_messages
-              WHERE "userId" = $1 AND "expiresAt" > now()`,
-            [account]
-          );
-          if (open >= PAIRING_LIVE_PER_ACCOUNT) {
-            this.logger.warn('[VSS] pairing post refused: too-many-pairings');
-            throw new HttpException({ code: 'too-many-pairings' }, HttpStatus.TOO_MANY_REQUESTS);
-          }
-        }
-        const seq = rows.length === 0 ? 0 : rows[rows.length - 1].seq + 1;
-        if (seq >= PAIRING_MESSAGES_PER_ADDRESS) {
-          // A gap-free rank would reuse a number: the ranks are only ever appended, so this is the full case.
-          this.logger.warn('[VSS] pairing post refused: mailbox-full');
-          throw new ConflictException({ code: 'mailbox-full' });
-        }
         await m.query(
-          `INSERT INTO vss_pairing_messages ("address", "seq", "userId", "body", "expiresAt")
-           VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
-          [address, seq, account, message, PAIRING_TTL_MINUTES]
+          `INSERT INTO vss_pairing_messages ("address", "seq", "body") VALUES ($1, $2, $3)`,
+          [address, rows.length, message]
         );
-        this.logger.debug(`[VSS] pairing post kept: rank ${seq}`);
+        this.logger.debug(`[VSS] pairing post kept: rank ${rows.length}`);
       })
     );
   }
@@ -105,8 +139,9 @@ export class VssPairingService {
   async read(account: string, address: Buffer): Promise<Buffer[]> {
     return this.guarded('read', async () => {
       const rows: { body: Buffer }[] = await this.db.query(
-        `SELECT "body" FROM vss_pairing_messages
-          WHERE "address" = $1 AND "userId" = $2 AND "expiresAt" > now() ORDER BY "seq"`,
+        `SELECT g."body" FROM vss_pairing_messages g
+           JOIN vss_pairing_owners o ON o."address" = g."address"
+          WHERE g."address" = $1 AND o."userId" = $2 AND o."expiresAt" > now() ORDER BY g."seq"`,
         [address, account]
       );
       this.logger.debug(`[VSS] pairing read: ${rows.length} message(s)`);
@@ -114,25 +149,25 @@ export class VssPairingService {
     });
   }
 
-  /** The PC took its messages: the rows, and the account with them, are deleted. Idempotent. */
+  /** The PC took its messages: the pairing, its account and its messages are deleted. Idempotent. */
   async acknowledge(account: string, address: Buffer): Promise<void> {
     await this.guarded('acknowledge', async () => {
       const [{ n }]: { n: number }[] = await this.db.query(
-        `WITH d AS (DELETE FROM vss_pairing_messages WHERE "address" = $1 AND "userId" = $2 RETURNING 1)
+        `WITH d AS (DELETE FROM vss_pairing_owners WHERE "address" = $1 AND "userId" = $2 RETURNING 1)
          SELECT count(*)::int AS n FROM d`,
         [address, account]
       );
-      this.logger.debug(`[VSS] pairing acknowledged: ${n} message(s) deleted`);
+      this.logger.debug(`[VSS] pairing acknowledged: ${n} pairing(s) deleted`);
     });
   }
 
-  /** Reclaims the room of expired rows. Nothing depends on it: a read refuses an expired row by itself. */
+  /** Reclaims the room of expired pairings. Nothing depends on it: a read refuses an expired one by itself. */
   async sweep(): Promise<number> {
     const [{ n }]: { n: number }[] = await this.db.query(
-      `WITH d AS (DELETE FROM vss_pairing_messages WHERE "expiresAt" <= now() RETURNING 1)
+      `WITH d AS (DELETE FROM vss_pairing_owners WHERE "expiresAt" <= now() RETURNING 1)
        SELECT count(*)::int AS n FROM d`
     );
-    if (n > 0) this.logger.log(`[VSS] pairing sweep reclaimed ${n} message(s)`);
+    if (n > 0) this.logger.log(`[VSS] pairing sweep reclaimed ${n} pairing(s)`);
     return n;
   }
 
@@ -146,6 +181,13 @@ export class VssPairingService {
     }
   }
 
+  /** One claim of an account at a time: the count of its open pairings cannot be raced past its bound. */
+  private async lockAccount(m: { query: DataSource['query'] }, account: string): Promise<void> {
+    await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `vss-pairing:${account}`,
+    ]);
+  }
+
   /** Lets a refusal through and keeps every other failure out of the log but for its name. */
   private async guarded<T>(what: string, run: () => Promise<T>): Promise<T> {
     try {
@@ -153,9 +195,9 @@ export class VssPairingService {
     } catch (e) {
       if (e instanceof HttpException) throw e;
       if (isUniqueViolation(e)) {
-        // Two posts of different accounts raced for one rank of a fresh address.
-        this.logger.warn(`[VSS] pairing ${what} lost a race`);
-        throw new ConflictException({ code: 'mailbox-busy' });
+        // Two accounts claimed one fresh address at the same instant: the loser lost the race for it.
+        this.logger.warn(`[VSS] pairing ${what} refused: pairing-taken`);
+        throw new ConflictException({ code: 'pairing-taken' });
       }
       const { name, code } = e as Error & { code?: string };
       this.logger.error(`[VSS] pairing ${what} failed: ${name} ${code ?? ''}`);

@@ -219,6 +219,49 @@ expect(
     exceptions: [{ route: 'GET /api/lonely', category: 'built-ahead', reason: 'r' }],
   }).some((f) => f.includes("needs 'callerSlice'"))
 );
+const ahead = (over = {}) => ({
+  route: 'GET /api/lonely',
+  category: 'built-ahead',
+  callerSlice: 's',
+  reason: 'r',
+  evidence: { file: 'docs/wiki/backlog.d/p.md', includes: 'GET /api/lonely' },
+  ...over,
+});
+const withPlan = (text) => ({
+  ...lonely,
+  exceptions: [ahead()],
+  readFile: (f) => (f === 'docs/wiki/backlog.d/p.md' ? text : null),
+});
+expect(
+  'a built-ahead entry backed by a planned backlog entry naming the route passes',
+  checkRouteCallers(withPlan('## P2 - x\n\ntarget: 1.12.4\n\nGET /api/lonely\n')).length === 0
+);
+expect(
+  'a built-ahead entry whose backlog entry is gone (shipped, deleted) fails',
+  checkRouteCallers(withPlan(null)).some((f) => f.includes("'target:' line"))
+);
+expect(
+  'a built-ahead entry whose backlog entry has no target fails',
+  checkRouteCallers(withPlan('## P2 - x\n\nGET /api/lonely\n')).some((f) =>
+    f.includes("'target:' line")
+  )
+);
+expect(
+  'a built-ahead entry whose evidence is not a backlog entry fails',
+  checkRouteCallers({
+    ...lonely,
+    exceptions: [ahead({ evidence: { file: 'docs/wiki/x.md', includes: 'GET /api/lonely' } })],
+    readFile: () => 'target: 1.12.4 GET /api/lonely',
+  }).some((f) => f.includes('backlog.d'))
+);
+expect(
+  'a built-ahead entry whose evidence does not name the route fails',
+  checkRouteCallers({
+    ...lonely,
+    exceptions: [ahead({ evidence: { file: 'docs/wiki/backlog.d/p.md', includes: 'something' } })],
+    readFile: () => 'target: 1.12.4 something',
+  }).some((f) => f.includes('name the route'))
+);
 expect(
   'an orphan with nothing found fails',
   checkRouteCallers({ ...lonely, orphans: [{ route: 'GET /api/lonely' }] }).some((f) =>

@@ -85,10 +85,17 @@ scans it. (The typed-line branch of the first draft is deleted with the rule: no
   - body = `len(4) || head(32)` (the chain's length and head hash).
   The PC opens it and takes that head as its anchor, **and refuses an anchor whose chain does not admit
   its own device id**. Its first chain is kept only then (`not-anchored` stays).
-- **The mailbox**: a post is accepted only from the PC's own account, so the row carries a SHORT-LIVED
-  account column (deleted with the row, on ack or expiry); a read is idempotent until the PC acknowledges or
-  the entry expires (minutes), so a lost answer can be read again. The row is an address, an account, a
-  time and the ciphertext. Its route writes no access line.
+- **The mailbox**: THE PC CLAIMS THE ADDRESS FIRST, signed in, before it draws the QR (the address comes from `s`,
+  which the QR carries, so an onlooker who sees the QR cannot take it). Only the claiming account then posts, reads or
+  acknowledges: the owner is never "whoever posted first". The owner row carries a SHORT-LIVED account column
+  (deleted with its messages, on ack or expiry); a read is idempotent until the PC acknowledges or the pairing expires
+  (about ten minutes, the date truncated to the minute), so a lost answer can be read again. The rows are an address,
+  an account, an expiry and the ciphertext. Its routes write no access line.
+- **A retry resends the IDENTICAL ciphertext** (the server keeps the same bytes once), and **the phone never reuses
+  a nonce for a different head**: the key is fixed by `s`, so under AES-GCM a repeated nonce on two plaintexts would
+  break it. A different head is a new message with a fresh nonce (at most four per address).
+- **The PC polls every 3 seconds** (20 reads a minute against the budget of 60) until it holds a message, then
+  acknowledges; it stops at the acknowledgement, at the expiry or when the space is left.
 - **A reload after the phone signed**: the PC keeps `s`, wrapped beside the blob, until it is anchored, so
   a reloaded page still finds its mailbox (chosen over the phone re-posting). Deleted at the anchor.
 - **The approver is always a phone of the referent's own account** (one signature, no colleague). A
@@ -168,7 +175,7 @@ reach the mailbox, and is never a key. **No recovery code and no escrow** (owner
 
 ## What the server learns
 
-As for a phone, plus: a pairing happened at a time (the mailbox row, deleted on ack or expiry), and a `web`
+As for a phone, plus: a pairing happened about a given minute (the owner row, its expiry truncated to the minute, deleted on ack or expiry), and a `web`
 device exists in a chain. It learns no `s`, no PRF output, no wrapped blob (IndexedDB never leaves the
 browser), no head it could not already serve.
 

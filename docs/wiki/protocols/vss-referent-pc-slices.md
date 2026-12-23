@@ -44,36 +44,66 @@ nothing here is built except where a dated paragraph below says so.
    flags. Gates: tests 3 and 4, and **the bench check that Windows Hello with Chrome offers PRF** before the
    slice merges.
 3. **Pairing mailbox**: one migration (an expiring table, classified with
-   `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8, an e2e round trip.
+   `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8 (the e2e round trip moves to slice 4).
 4. **The gesture and the web opening**: the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
    confirmation, the notice, the anchor from the mailbox; `/vss/referents` opens on the web. **In the same
    slice**, the text that changes: the phone-only sentences of [vss-dossiers](vss-dossiers.md) (Keys),
    [vss-referents-space](../vss-referents-space.md) (intro and "the door"), the "WEB version" bullet and the
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
-   text. Gates: tests 2 and 6, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
+   text. Gates: tests 2 and 6, the e2e round trip browser to phone through the mailbox, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
 5. **The nudge**: the single-phone (i) line on the team page. Gate: a component test.
+
+## Slice 1 built (2026-12-23)
+
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes by value, any other
+length is `Malformed`; the Rust-owned copy is zeroed once the keys are derived, the caller zero-fills its own array; the
+derived keys are zeroed on free; a moved `VssKeys` may leave a transient copy, said in the Rustdoc), `id`, `hpke_public`,
+`card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3, reserved in `chain.rs`) inside the WASM. It calls
+`referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
+there is one derivation and no second copy. **Unreachable from the web UI**: nothing under `src/` imports it except its
+test; the route is slice 4.
+
+**Test 1, as far as slice 1 can hold it**: ONE frozen file, `frontend/mls-core/tests/fixtures/vss-referent-device.json`
+(secret, dispositif, account, platform, id, sealing key, card bytes), read by the native test
+(`vss::referent_tests::one_device_secret_gives_the_frozen_ids_and_card_on_every_build`) and the web test
+(`src/lib/vss/vssDevice.wasm.test.ts`, against the BUILT wasm). **Mutation proof**: changing `DEVICE_SALT` to `...-v2`
+fails both (the ids differ). **Not yet covered**: the "type 12 bytes" clause waits for slice 0, which adds the entry type
+and uses the platform byte; the vector's platform is `PLATFORM_WEB`, which slice 0 reuses, and the vector gains the type 12 entry
+in the PR that lands the second of the two slices.
+
+**Bundle**: `mls_wasm_bg.wasm` 2,895,017 (main) -> 2,883,000 bytes (-12,017), gzip 1,031,922 -> 1,029,593 (-2,329), re-measured after the review fixes (the first draft was +5,349 / +2,046; the by-value secret and the fixed platform removed code, and wasm-opt moves a few KB run to run), so the export costs nothing measurable.
 
 ## Slice 3, built (2026-12-23): the pairing mailbox
 
 Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`, then `UserResourceThrottlerGuard`.
-**No screen calls it yet** (slice 4 does), so the routes are listed as built ahead of slice 4 for the route-callers gate.
+**No screen calls it yet** (slice 4 does): the routes are declared `built-ahead` in the route-callers gate, which reads
+[the backlog entry](../backlog.d/p2-vss-referents-on-a-pc.md) of slice 4 and fails when it is deleted at ship.
 
-- **Table** `vss_pairing_messages` (migration 245, additive, rollback line, classified with `migration-class.mjs --write`):
-  `address` (32 bytes derived from `s`), `seq` (0 to 3), `userId`, `body` (1 to 256 bytes; the real one is 64) and
-  `expiresAt`. It joins to no dispositif, dossier or device. `userId` is classified `delete` in
-  `account-erasure.ts`; it also goes with its row on the acknowledgement and at expiry.
-- **Routes** (under `/api/vss/`, whose nginx location writes no access line, asserted by a test):
-  `POST /vss/pairing/:address` (204), `GET /vss/pairing/:address` (`{ messages: [base64] }`),
-  `POST /vss/pairing/:address/ack` (204). A malformed address is a 404 before any query.
-- **Who**: the account that left the first message of an address is its only poster and reader. The phone and the PC
-  are both the referent's account, so "only the PC's own account may post" is held as "only the account that opened the
-  address"; another account's post is a 404, its read is an empty list, its acknowledgement removes nothing.
-- **Expiry is durable state, not a timer**: a row ends at its own `expiresAt` (10 minutes after its post, database
-  clock), every read filters on it, so an expired row is refused with no sweep having run. The daily sweep (04:25) and
-  every post to the same address only reclaim room; nothing depends on them.
-- **Bounds**: 4 messages of at most 256 bytes per address (the same bytes again are kept once, so a lost answer can be
-  retried), 5 open pairings per account (429), a throttle per account of 10 writes and 60 reads a minute (a waiting PC
-  polls). The read is idempotent until the acknowledgement or the expiry.
-- **Test 8** is `vss-pairing.integration.spec.ts` (a real PostgreSQL) and `vss-pairing.spec.ts`. Mutations that fail
-  it: drop the expiry filter of the read, make the read ignore the account, skip the other-account check of a post,
-  make the acknowledgement keep the rows.
+- **Tables** (migration 245, additive, rollback lines, classified with `migration-class.mjs --write`):
+  `vss_pairing_owners` (`address`, 32 bytes derived from `s`; `userId`; `expiresAt`, truncated to the minute) and
+  `vss_pairing_messages` (`address` referencing the owner with ON DELETE CASCADE, `seq` 0 to 3, `body` 1 to 256
+  bytes, the real one is 64). It adds nothing the chain does not already tell. `vss_pairing_owners.userId` is classified
+  `delete` in `account-erasure.ts`, its real statement is run by the integration test, and the messages follow by cascade.
+- **Routes** (under `/api/vss/`, whose nginx location writes no access line, asserted by a test), all 204 but the read:
+  `POST /vss/pairing/:address/claim`, `POST /vss/pairing/:address`, `GET /vss/pairing/:address`
+  (`{ messages: [base64] }`), `POST /vss/pairing/:address/ack`. A malformed address is a 404 before any query.
+- **Who** (the design's rule, "a post is accepted only from the PC's own account"): THE PC CLAIMS THE ADDRESS before it
+  draws the QR, signed in; the phone and the PC are the same account. Ownership is never "whoever posted first": the QR
+  carries `s`, so an onlooker would take the address and leave a device that could never be anchored. After the claim
+  only that account posts, reads or acknowledges: another account's claim is 409 `pairing-taken` (also when two claim in
+  the same instant: the loser of the unique index), its post is 403 `not-your-mailbox`, a post to an unclaimed or
+  expired address is 404 `not-claimed`, its read is an empty list and its acknowledgement removes nothing.
+- **Expiry is durable state, not a timer**: a pairing ends at its owner row's `expiresAt` (about ten minutes after the
+  claim, database clock), every read filters on it, so an expired pairing is refused with no sweep having run. The daily
+  sweep (04:25) and every claim of the same address only reclaim room; nothing depends on them.
+- **Bounds**: 4 messages of at most 256 bytes per address (the same bytes again are kept once, so a retry that resends the
+  IDENTICAL ciphertext is harmless; a different head needs a fresh nonce, see the design), 5 open pairings per account
+  (409 `too-many-pairings`; the codes are the answer, the throttler's 429 is only the throttler's), a throttle per account
+  of 10 writes and 60 reads a minute. **The PC polls every 3 seconds, 20 reads a minute**, a third of the budget, until it
+  holds a message.
+- **Test 8** is `vss-pairing.integration.spec.ts` (a real PostgreSQL) and `vss-pairing.spec.ts`. Mutations that fail it:
+  drop the expiry filter of the read, make the read ignore the account, skip the owner check of a post, make the
+  acknowledgement keep the rows.
+- **The second gate of the plan, the e2e round trip, MOVES TO SLICE 4**: slice 3 holds a service-level round trip (the PC
+  claims, the phone posts, the PC reads twice, acknowledges, finds nothing) against a real Postgres; the round trip
+  between a browser and a phone needs the screens, so it is slice 4's gate.

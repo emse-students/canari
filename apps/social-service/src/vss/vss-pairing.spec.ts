@@ -33,6 +33,25 @@ describe('the pairing mailbox (what needs no database)', () => {
     expect(sql).toContain(`"seq" < ${PAIRING_MESSAGES_PER_ADDRESS}`);
   });
 
+  it('answers a unique violation of two claims at once as pairing-taken, never as a server fault', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const db = {
+      transaction: jest.fn().mockRejectedValue(Object.assign(new Error('dup'), { code: '23505' })),
+    };
+    const service = new VssPairingService(db as never);
+    const error = await service.claim('a', Buffer.alloc(32, 1)).catch((e) => e);
+    expect(error).toBeInstanceOf(HttpException);
+    expect(error.getStatus()).toBe(409);
+    expect(error.getResponse()).toEqual({ code: 'pairing-taken' });
+    expect(warn).toHaveBeenCalledWith('[VSS] pairing claim refused: pairing-taken');
+    warn.mockRestore();
+  });
+
+  it('names every refusal by a code, so a refusal is a type and never prose', async () => {
+    const src = readFileSync(join(__dirname, 'vss-pairing.service.ts'), 'utf8');
+    expect(src).not.toMatch(/new NotFoundException\(\)/);
+  });
+
   it('refuses a message of the wrong size before it touches the database', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const db = { transaction: jest.fn(), query: jest.fn() };
