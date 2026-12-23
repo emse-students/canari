@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use mls_core::vss::chain::{Chain, Exclusions, Head, Pin};
+use mls_core::vss::chain::{Chain, Exclusions, Head, Pin, PLATFORM_WEB};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
 use mls_core::vss::keys::{DepositorSecrets, FollowUpCode, VssKeys};
 use mls_core::vss::referent::{card_bytes, device_keys, state_view};
@@ -460,21 +460,28 @@ fn encoded(entry: Result<Vec<u8>, VssError>) -> Result<String, JsValue> {
 /// apps run natively (`referent::device_keys`), so a secret gives the same device id and the same
 /// card on every build (docs/wiki/protocols/vss-referent-pc.md, test 1).
 ///
-/// **Nothing in the web UI reaches this yet** (slice 4 opens the route). The secret is copied into
-/// the core once; the caller zero-fills its own buffer. The keys are wiped when the object is freed.
+/// **Nothing in the web UI reaches this yet** (slice 4 opens the route).
+///
+/// What is and is NOT zeroed, exactly: the secret crosses by value, so wasm-bindgen copies it from
+/// the caller's `Uint8Array` into a buffer Rust owns, and that buffer is zeroed as soon as the keys
+/// are derived (no 32-byte stack copy is made). The CALLER's `Uint8Array` is the caller's to
+/// zero-fill. The derived keys are zeroed when the object is freed (`VssKeys` holds them in
+/// zeroizing buffers). NOT guaranteed: a moved `VssKeys` may leave a transient copy in the WASM
+/// stack or linear memory, which only dropping the whole module's memory clears.
 #[wasm_bindgen]
 pub struct VssDevice(VssKeys);
 
 #[wasm_bindgen]
 impl VssDevice {
     /// Derives the device from its 32-byte secret; any other length is refused as malformed.
-    pub fn from_secret(secret: &[u8]) -> Result<VssDevice, JsValue> {
+    pub fn from_secret(secret: Vec<u8>) -> Result<VssDevice, JsValue> {
         log::debug!("[VSS] VssDevice::from_secret");
-        let secret: Zeroizing<[u8; 32]> = Zeroizing::new(secret.try_into().map_err(|_| {
+        let secret = Zeroizing::new(secret);
+        let fixed = <&[u8; 32]>::try_from(secret.as_slice()).map_err(|_| {
             log::error!("[VSS] a device secret is not 32 bytes - refused");
             refused(VssError::Malformed)
-        })?);
-        device_keys(&secret).map(Self).map_err(refused)
+        })?;
+        device_keys(fixed).map(Self).map_err(refused)
     }
 
     /// The device's id (its signing public key), hex.
@@ -487,10 +494,16 @@ impl VssDevice {
         hex(&self.0.hpke_public())
     }
 
-    /// The card this device shows, consenting to `account` in `dispositif` (hex) with `platform`:
-    /// `lp(account) || device card`, as the phone's own `card_bytes` builds it.
-    pub fn card(&self, dispositif: &str, account: &str, platform: u8) -> Result<Vec<u8>, JsValue> {
+    /// The card this device shows, consenting to `account` in `dispositif` (hex):
+    /// `lp(account) || device card`, as the phone's own `card_bytes` builds it. The platform is
+    /// always `web`, fixed here: the browser path can never label a phone card.
+    pub fn card(&self, dispositif: &str, account: &str) -> Result<Vec<u8>, JsValue> {
         log::debug!("[VSS] VssDevice::card");
-        Ok(card_bytes(&unhex(dispositif)?, account, &self.0, platform))
+        Ok(card_bytes(
+            &unhex(dispositif)?,
+            account,
+            &self.0,
+            PLATFORM_WEB,
+        ))
     }
 }

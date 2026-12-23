@@ -340,7 +340,8 @@ fn one_device_secret_gives_the_frozen_ids_and_card_on_every_build() {
     let keys = device_keys(&secret).unwrap();
     assert_eq!(hex(&keys.id()), text("id"));
     assert_eq!(hex(&keys.hpke_public()), text("hpke"));
-    let platform = vector["platform"].as_u64().unwrap() as u8;
+    let platform = u8::try_from(vector["platform"].as_u64().unwrap()).unwrap();
+    assert_eq!(platform, super::chain::PLATFORM_WEB);
     let card = card_bytes(&dispositif, &text("account"), &keys, platform);
     assert_eq!(hex(&card), text("card"));
     // The card is a real one: it reads back, consenting to this account in this scheme.

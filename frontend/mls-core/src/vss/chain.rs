@@ -22,6 +22,8 @@ const SIGNATURE_BYTES: usize = 64;
 /// visible to every referent, so a card says which app minted it. A name, not a rule: any byte parses.
 pub const PLATFORM_ANDROID: u8 = 1;
 pub const PLATFORM_IOS: u8 = 2;
+/// A browser on a PC: a device that reads and works and never governs (docs/wiki/protocols/vss-referent-pc.md).
+pub const PLATFORM_WEB: u8 = 3;
 /// The longest name of a dispositif.
 const MAX_NAME_BYTES: usize = 200;
 

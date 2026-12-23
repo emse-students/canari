@@ -55,9 +55,11 @@ nothing here is built.
 
 ## Slice 1 built (2026-12-23)
 
-**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other
-length is `Malformed`, the secret copied into a zeroizing buffer once), `id`, `hpke_public`, `card(dispositif, account,
-platform)`. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes by value, any other
+length is `Malformed`; the Rust-owned copy is zeroed once the keys are derived, the caller zero-fills its own array; the
+derived keys are zeroed on free; a moved `VssKeys` may leave a transient copy, said in the Rustdoc), `id`, `hpke_public`,
+`card(dispositif, account)` with the platform fixed to `PLATFORM_WEB` (3, reserved in `chain.rs`) inside the WASM. It calls
+`referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
 there is one derivation and no second copy. **Unreachable from the web UI**: nothing under `src/` imports it except its
 test; the route is slice 4.
 
@@ -66,7 +68,7 @@ test; the route is slice 4.
 (`vss::referent_tests::one_device_secret_gives_the_frozen_ids_and_card_on_every_build`) and the web test
 (`src/lib/vss/vssDevice.wasm.test.ts`, against the BUILT wasm). **Mutation proof**: changing `DEVICE_SALT` to `...-v2`
 fails both (the ids differ). **Not yet covered**: the "type 12 bytes" clause waits for slice 0, which adds the entry type
-and the `web` platform byte; the vector's platform is a placeholder `3` until then, and the vector gains the type 12 entry
+and uses the platform byte; the vector's platform is `PLATFORM_WEB`, which slice 0 reuses, and the vector gains the type 12 entry
 in the PR that lands the second of the two slices.
 
-**Bundle**: `mls_wasm_bg.wasm` 2,895,017 -> 2,900,366 bytes (+5,349, +0.18%); gzip 1,031,922 -> 1,033,968 (+2,046).
+**Bundle**: `mls_wasm_bg.wasm` 2,895,017 (main) -> 2,883,000 bytes (-12,017), gzip 1,031,922 -> 1,029,593 (-2,329), re-measured after the review fixes (the first draft was +5,349 / +2,046; the by-value secret and the fixed platform removed code, and wasm-opt moves a few KB run to run), so the export costs nothing measurable.

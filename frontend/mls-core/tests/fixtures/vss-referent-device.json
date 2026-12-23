@@ -1,5 +1,5 @@
 {
-  "note": "Test 1 of docs/wiki/protocols/vss-referent-pc-slices.md: one device secret, read by the native test (src/vss/referent_tests.rs) and the web test (src/lib/vss/vssDevice.wasm.test.ts). Frozen: change it only with a new derivation label.",
+  "note": "Test 1 of docs/wiki/protocols/vss-referent-pc-slices.md: one device secret, read by the native test (src/vss/referent_tests.rs) and the web test (src/lib/vss/vssDevice.wasm.test.ts). Frozen: a change of the derivation, the card layout or the platform byte is a change of this file in the same commit, on both sides.",
   "secret": "0707070707070707070707070707070707070707070707070707070707070707",
   "dispositif": "09090909090909090909090909090909",
   "account": "pc-account",

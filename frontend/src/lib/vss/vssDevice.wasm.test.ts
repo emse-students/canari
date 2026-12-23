@@ -38,17 +38,19 @@ beforeAll(() => {
 
 describe('VssDevice, the built WASM, on the vector the native core is held to', () => {
   it('derives the frozen id, sealing key and card from the one secret', () => {
-    const device = wasm.VssDevice.from_secret(fromHex(vector.secret));
+    const secret = fromHex(vector.secret);
+    const device = wasm.VssDevice.from_secret(secret);
+    secret.fill(0);
     expect(device.id()).toBe(vector.id);
     expect(device.hpke_public()).toBe(vector.hpke);
-    expect(toHex(device.card(vector.dispositif, vector.account, vector.platform))).toBe(
-      vector.card
-    );
+    expect(toHex(device.card(vector.dispositif, vector.account))).toBe(vector.card);
     device.free();
   });
 
   it('gives another device for another secret', () => {
-    const other = wasm.VssDevice.from_secret(new Uint8Array(32).fill(8));
+    const secret = new Uint8Array(32).fill(8);
+    const other = wasm.VssDevice.from_secret(secret);
+    secret.fill(0);
     expect(other.id()).not.toBe(vector.id);
     other.free();
   });
