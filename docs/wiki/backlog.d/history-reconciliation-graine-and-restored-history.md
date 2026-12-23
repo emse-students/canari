@@ -1,6 +1,6 @@
 ## P2 - History reconciliation, Graine repair and restored history
 
-target: 1.12.3
+target: 1.12.4
 
 ### History withheld from a member device that let itself in (built 2026-10-27): what is still owed
 
@@ -33,7 +33,7 @@ render it in French and English through Paraglide, following `settings/principes
 ### P2 - the history digest differs while the stores are identical, and 162 history requests arrive in two minutes
 
 Owner web log `1.8.3`: `[HISTORY_STATE] Keys differ for <group> - asked <device> to describe`
-(`groupActions.ts:1947`) 96 times, 62 of them ending `[HISTORY_REQ] ... 0 to send, 0 to pull (identical
+(`groupActions.ts:2051`) 96 times, 62 of them ending `[HISTORY_REQ] ... 0 to send, 0 to pull (identical
 stores)`; and 162 `history_request` frames in two minutes. A state key that differs for identical stores is
 a digest over something the diff does not compare, and each costs a describe round trip.
 
@@ -120,7 +120,7 @@ Owed:
   not);
 - one rig run of a paged history answer ([channel-encryption §4.4](../protocols/channel-encryption.md#44-joining-and-what-a-share-link-is-worth));
 - turn the shared-payload writer on: `QUEUED_PAYLOAD_SHARED_WRITES` is still `false` in every compose file
-  (`infrastructure/docker-compose.prod.yml:293`), a pull request flipping it in a later release, then one
+  (`infrastructure/docker-compose.prod.yml:296`), a pull request flipping it in a later release, then one
   re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
 
 ### P3 - Device-local rows written as `system` are relayed into other members' timelines

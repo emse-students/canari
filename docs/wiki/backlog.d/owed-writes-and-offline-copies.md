@@ -1,17 +1,10 @@
 ## P2 - Offline: owed writes, cached copies and cold start
 
-target: 1.12.3
+target: 1.12.4
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - a post edit or delete, a profile edit, an event create or edit, and an association create or edit offline are told and kept as text only; they must be queued (2026-11-30)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 16, 17, 28, 36, 40). **Built in
 1.8.5**: the typed fields of a post edit, the bio and the association create and edit forms are kept
@@ -27,13 +20,6 @@ server's permission and uniqueness answers, so it keeps the draft and says "need
 An avatar upload is a file and rides the resumable blob store.
 
 ### P2 - a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 18, 19, 21 (like), 22, 25, 41,
 44, 55 and the join of 36). Today each is attempted at once; on a transport failure the optimistic row
@@ -68,11 +54,6 @@ member add needs a connection was judged not worth building, 2026-12-17.)
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
 When a member leaves while every request fails, `leaveGroupAndBroadcast`'s notice send throws:
 `[GROUP] memberLeft notice for <8>… NOT delivered, and not sent later - the members see the roster
 change without it: DeliveryUnreachableError`. The exit itself is kept and replayed on reconnect
@@ -86,11 +67,6 @@ online cousin of this is the GRP-6 entry below (a 403 race), whose fix is orderi
 Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11.
 
 ### P3 - an edit of a queued message whose file is then withdrawn or fails for good still goes out, naming a message nobody receives
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Found** in the review of #3368 (caption edits, 2026-11-11). An edit of a DM or group message still
 in the outbox is queued as its own `edit_message` control frame. `dependsOnAny` (`outbox.ts`) holds it
@@ -107,11 +83,6 @@ target never came also needs a bound decided from durable state, not from a cloc
 
 ### P3 - offline polish: composer images, comment media and the forms builder's reconnect trigger (2026-11-30)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 15, 20, 24, 32, 52). Small,
 and none loses what a member typed: the post composer's images before "Publier" are not in its draft
 (held in memory, `postComposerDraft.ts`), nor is a GIF or an image of a comment; the forms builder's
@@ -119,11 +90,6 @@ autosave resends on the raw `window` `online` event rather than `connectivity.on
 try, fine, but not the shared signal).
 
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 Three of the four items from
 [offline-and-weak-network section 15](../frontend/offline-and-weak-network.md#15-an-offline-cold-start-sends-nothing-it-knows-will-fail-2026-10-15)

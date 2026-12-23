@@ -16,6 +16,7 @@ js-sys = "0.3.90"
 base64 = "0.23"
 serde_json = "1.0"
 log = "0.4.29"
+zeroize = "1"
 
 # THE HOST TOOLS ARE NEVER STRIPPED (2026-11-18). A release build strips debuginfo by default, the
 # `build-override` profile included - the proc macros and build scripts cargo compiles for the HOST

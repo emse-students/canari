@@ -50,8 +50,6 @@ SELECT day,
  GROUP BY 1 ORDER BY 1;
 ```
 
-_2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
-
 **Step 2, the internal pushes (`sendPushToUser`: salons, social, forms, the call ring): nothing is left to BUILD** (its own entry was closed 2026-12-19). The server half (WP-W3, migration 046 `push_envelope`, `GET /mls/push/wake?envelopeId=`) is inert until a client declares `wakeVersion` 2. Android declares it (WP-W4, built 2026-12-16; read on the Mi 9T 2026-12-19, its step 6 failure fixed by `HeldFrames.admission` (#5042) and read PASS, readings, [as built](../protocols/content-free-push-wp-w4.md)) and iOS declares it (WP-W5, shipped in `1.12.0`, [as built](../protocols/content-free-push-wp-w5.md)). What remains is only what depends on G6 above: the production `push_wake_daily` rows under `envelope` once a stable carrying both declarations is installed, and the switch staying on `wake` while `unfetched_pct` holds ([design](../protocols/content-free-push.md)).
 
 ### P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
@@ -59,17 +57,10 @@ _2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NO
 Built and in production on `wake`: the switch, the wake send and `GET /api/mls/push/wake`, the
 `push_delivery_daily` counters, the live `push.mode` in `/api/version` and the privacy policy, the Android
 readings. The mechanism, the switch and its flip and revert are in
-[content-free-push](../protocols/content-free-push.md). What is left is the iOS gate below and the G6
+[content-free-push](../protocols/content-free-push.md). What is left is the iOS airplane reading below and the G6
 window above; the steps behind them are WP-W4 (`1.11.1`), WP-W5 and WP-W3c (`1.11.2`) and WP-W7
 (`1.12.1`), each its own entry.
 
-#### Readings owed (the code is verified only by COMPILING, and iOS not even that before a release)
+#### Reading owed
 
-1. **The iOS gate (the owner's, 2026-11-14, for `PUSH_WAKE_DECLARED.ios`):** iPhone 12 on the dev estate
-   under `push_mode = wake`, AFTER the iOS notification P1 rows: banners with content, `[NSE_OUTCOME]
-   kind=wake outcome=decrypted`, and an own-device read on another device clears the banner (the silent
-   wake frame). PASS: all three. Until it passes `PUSH_WAKE_DECLARED.ios` stays false and the switch
-   changes nothing for an iPhone (the full push still arrives, read 2026-12-02).
-2. **Airplane mode on iOS** (reading 3, owed only once iOS declares the wake): airplane mode right after
-   the send arrives shows the "could not be loaded" sentence and `outcome=fallback cause=wake-transport`.
-   The Android half passed on the Mi 9T (2026-11-20).
+**Airplane mode on iOS** (iOS declares the wake since `1.12.0`): airplane mode right after the send arrives shows the "could not be loaded" sentence and `outcome=fallback cause=wake-transport`. The Android half passed on the Mi 9T (2026-11-20). Deferred with the other iPhone readings (owner, 2026-12-23: the bench iPhone is not reachable); the iOS gate of 2026-11-14 is closed: the iPhone sitting of 2026-12-19 passed ([as built](../protocols/content-free-push-wp-w5.md#bench-reading-2026-12-19)) and `PUSH_WAKE_DECLARED.ios` is `2` (`features.ts`), shipped in `1.12.0`.
