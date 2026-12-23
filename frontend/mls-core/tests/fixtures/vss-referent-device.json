@@ -1,0 +1,10 @@
+{
+  "note": "Test 1 of docs/wiki/protocols/vss-referent-pc-slices.md: one device secret, read by the native test (src/vss/referent_tests.rs) and the web test (src/lib/vss/vssDevice.wasm.test.ts). Frozen: change it only with a new derivation label.",
+  "secret": "0707070707070707070707070707070707070707070707070707070707070707",
+  "dispositif": "09090909090909090909090909090909",
+  "account": "pc-account",
+  "platform": 3,
+  "id": "9fa91c0571291fbfa95242da90b3dfe3f23ace2912c5c4a0f79b3ff95caf9a23",
+  "hpke": "9f06d6b47bcf056ab9d84750aebd036517309b862d79ede5161b4b5671d78a5d",
+  "card": "0000000a70632d6163636f756e749fa91c0571291fbfa95242da90b3dfe3f23ace2912c5c4a0f79b3ff95caf9a239f06d6b47bcf056ab9d84750aebd036517309b862d79ede5161b4b5671d78a5d039b61f26a09412813815668132eee9c20b4d9ccee9626cb7bfdb34a37741c5ff8b6ef968ea1d58de79b7731d7988d83aa70a555e58da7982c2244eec89cbaec06"
+}

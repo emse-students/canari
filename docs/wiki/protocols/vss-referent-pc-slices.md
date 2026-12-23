@@ -52,3 +52,21 @@ nothing here is built.
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
    text. Gates: tests 2 and 6, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
 5. **The nudge**: the single-phone (i) line on the team page. Gate: a component test.
+
+## Slice 1 built (2026-12-23)
+
+**Built: `VssDevice` in the browser WASM build** (`frontend/mls-wasm/src/vss.rs`): `from_secret` (32 bytes, any other
+length is `Malformed`, the secret copied into a zeroizing buffer once), `id`, `hpke_public`, `card(dispositif, account,
+platform)`. It calls `referent::device_keys` and `referent::card_bytes` of `mls-core`, the functions the phone apps run, so
+there is one derivation and no second copy. **Unreachable from the web UI**: nothing under `src/` imports it except its
+test; the route is slice 4.
+
+**Test 1, as far as slice 1 can hold it**: ONE frozen file, `frontend/mls-core/tests/fixtures/vss-referent-device.json`
+(secret, dispositif, account, platform, id, sealing key, card bytes), read by the native test
+(`vss::referent_tests::one_device_secret_gives_the_frozen_ids_and_card_on_every_build`) and the web test
+(`src/lib/vss/vssDevice.wasm.test.ts`, against the BUILT wasm). **Mutation proof**: changing `DEVICE_SALT` to `...-v2`
+fails both (the ids differ). **Not yet covered**: the "type 12 bytes" clause waits for slice 0, which adds the entry type
+and the `web` platform byte; the vector's platform is a placeholder `3` until then, and the vector gains the type 12 entry
+in the PR that lands the second of the two slices.
+
+**Bundle**: `mls_wasm_bg.wasm` 2,895,017 -> 2,900,366 bytes (+5,349, +0.18%); gzip 1,031,922 -> 1,033,968 (+2,046).

@@ -11,11 +11,12 @@ use std::collections::BTreeSet;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mls_core::vss::chain::{Chain, Exclusions, Head, Pin};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
-use mls_core::vss::keys::{DepositorSecrets, FollowUpCode};
-use mls_core::vss::referent::state_view;
+use mls_core::vss::keys::{DepositorSecrets, FollowUpCode, VssKeys};
+use mls_core::vss::referent::{card_bytes, device_keys, state_view};
 use mls_core::vss::{work, VssError};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
 
 type Bytes32 = [u8; 32];
 
@@ -453,4 +454,43 @@ impl VssDossier {
 
 fn encoded(entry: Result<Vec<u8>, VssError>) -> Result<String, JsValue> {
     entry.map(|e| STANDARD.encode(e)).map_err(refused)
+}
+
+/// A referent's device on a PC: the keys one 32-byte secret derives, the SAME derivation the phone
+/// apps run natively (`referent::device_keys`), so a secret gives the same device id and the same
+/// card on every build (docs/wiki/protocols/vss-referent-pc.md, test 1).
+///
+/// **Nothing in the web UI reaches this yet** (slice 4 opens the route). The secret is copied into
+/// the core once; the caller zero-fills its own buffer. The keys are wiped when the object is freed.
+#[wasm_bindgen]
+pub struct VssDevice(VssKeys);
+
+#[wasm_bindgen]
+impl VssDevice {
+    /// Derives the device from its 32-byte secret; any other length is refused as malformed.
+    pub fn from_secret(secret: &[u8]) -> Result<VssDevice, JsValue> {
+        log::debug!("[VSS] VssDevice::from_secret");
+        let secret: Zeroizing<[u8; 32]> = Zeroizing::new(secret.try_into().map_err(|_| {
+            log::error!("[VSS] a device secret is not 32 bytes - refused");
+            refused(VssError::Malformed)
+        })?);
+        device_keys(&secret).map(Self).map_err(refused)
+    }
+
+    /// The device's id (its signing public key), hex.
+    pub fn id(&self) -> String {
+        hex(&self.0.id())
+    }
+
+    /// The key others seal to, hex.
+    pub fn hpke_public(&self) -> String {
+        hex(&self.0.hpke_public())
+    }
+
+    /// The card this device shows, consenting to `account` in `dispositif` (hex) with `platform`:
+    /// `lp(account) || device card`, as the phone's own `card_bytes` builds it.
+    pub fn card(&self, dispositif: &str, account: &str, platform: u8) -> Result<Vec<u8>, JsValue> {
+        log::debug!("[VSS] VssDevice::card");
+        Ok(card_bytes(&unhex(dispositif)?, account, &self.0, platform))
+    }
 }
