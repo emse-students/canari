@@ -43,9 +43,9 @@ describe('the four copies of the checkpoint-skip modes', () => {
     );
   });
 
-  it('the admin page offers CHECKPOINT_SKIP_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('CHECKPOINT_SKIP_MODES.map(');
+  it('the platform options offer CHECKPOINT_SKIP_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('CHECKPOINT_SKIP_MODES,');
     for (const mode of expected) expect(page).toMatch(new RegExp(`\\b${mode}: m\\.`));
   });
 });

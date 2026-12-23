@@ -41,9 +41,9 @@ describe('the five copies of the push modes', () => {
     expect(quotedValues(source, /export const PUSH_MODES[^=]*= \[([^\]]*)\]/)).toEqual(expected);
   });
 
-  it('the admin page offers PUSH_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('PUSH_MODES.map(');
+  it('the platform options offer PUSH_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('PUSH_MODES,');
     for (const mode of expected) expect(page).toMatch(new RegExp(`\\b${mode}: m\\.`));
   });
 });

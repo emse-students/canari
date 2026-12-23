@@ -19,9 +19,17 @@
   interface Props {
     /** Bumped by the page after each load or save: the newest page is read again. */
     revision: number;
+    /**
+     * Only these settings, and at most `limit` of them: the short "last changes" strip a section
+     * shows above its save button, with a link to the whole journal. Unset: the full, paged list.
+     */
+    fields?: readonly string[];
+    limit?: number;
+    /** Where the strip points for the whole list; drawn only with `limit`. */
+    allHref?: string;
   }
 
-  let { revision }: Props = $props();
+  let { revision, fields, limit, allHref }: Props = $props();
 
   let rows = $state<PlatformConfigJournalRow[]>([]);
   let users = $state<{ id: string; displayName?: string | null }[]>([]);
@@ -29,6 +37,10 @@
   let namesFailed = $state(false);
   let next = $state<string | null>(null);
   let moreBusy = $state(false);
+
+  const visible = $derived(
+    (fields ? rows.filter((r) => fields.includes(r.field)) : rows).slice(0, limit ?? rows.length)
+  );
 
   /** Resolves the actors of the rows shown that are not named yet (a failure logs and names none). */
   async function resolveNames(shown: PlatformConfigJournalRow[]) {
@@ -76,16 +88,18 @@
 </script>
 
 <section class="space-y-2" data-testid="platform-config-journal">
-  <h2 class="text-text-main text-sm font-bold">{m.admin_platform_journal_title()}</h2>
+  <h2 class="text-text-main text-sm font-bold">
+    {limit ? m.admin_platform_journal_recent() : m.admin_platform_journal_title()}
+  </h2>
   {#if failed}
     <p class="text-red-err text-sm" data-testid="platform-config-journal-error">
       {m.admin_platform_journal_load_error()}
     </p>
-  {:else if rows.length === 0}
+  {:else if visible.length === 0}
     <p class="text-text-muted text-sm">{m.admin_platform_journal_empty()}</p>
   {:else}
     <ul class="space-y-1">
-      {#each rows as row (row.id)}
+      {#each visible as row (row.id)}
         <li class="text-text-main text-sm" data-testid="platform-config-journal-row">
           {m.admin_platform_journal_change({
             actor: journalPersonName(row.actorId, users, namesFailed),
@@ -97,7 +111,11 @@
         </li>
       {/each}
     </ul>
-    {#if next}
+    {#if limit && allHref}
+      <a href={allHref} class="text-accent-text text-xs font-bold underline">
+        {m.admin_platform_journal_all()}
+      </a>
+    {:else if next}
       <Button variant="secondary" onclick={loadMore} loading={moreBusy}>
         {m.admin_platform_journal_more()}
       </Button>

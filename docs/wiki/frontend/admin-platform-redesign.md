@@ -1,6 +1,6 @@
 # The platform admin page, redesigned (`/admin/platform`) - design proposal
 
-**Status: PROPOSAL, no app code yet** (owner, 2026-12-23: *"https://canari.emse.fr/admin/platform
+**Status: DECIDED and BUILT (layout A), 2026-12-23** - the owner took every recommended answer ([decision](../decisions/2026-12-23/admin-platform-redesign.md)); the page below began as the proposal and section 3 says what was built. (owner, 2026-12-23: *"https://canari.emse.fr/admin/platform
 meriterait d'etre refondue, il y a vraiment beaucoup de choses dessus maintenant"*). The backlog
 entry is [admin-platform-redesign](../backlog.d/admin-platform-redesign.md). The page today is
 described in [admin](modules/admin.md#platform-configuration-adminplatform), whose table is out of
@@ -193,7 +193,7 @@ can be sent in a message.
 - **VSS schemes** keep `VssSchemePanel` as it is inside its own sub-page; a list of existing schemes with
   their state is the natural growth, and it needs no change elsewhere.
 
-### 2.5 What changes in code (for the build, not now)
+### 2.5 What changes in code
 
 1. `platformSections.ts` (keys, `mayOpenPlatformSection`, trail, href), `routes/admin/platform/[[section]]`,
    the hub page and one component per section, each under 250 lines.
@@ -209,7 +209,12 @@ can be sent in a message.
 No server change, no new setting, no deletion of a switch (that is the owner's question 2 below, and a
 release of its own), no look at `/admin` itself.
 
-## 3. Owed to build it
+## 3. As built
 
-A look at the hub and two sub-pages on a phone and a desktop, light and dark, at a doubled root font;
-the Lydia branch's route name before the Paiements row is wired.
+`lib/admin/platformSections.ts` (the table: hub rows, route guard, breadcrumb), `platformConfig.ts` (the type, `PLATFORM_OWNED_FIELDS`, `changedOwnedFields`), `platformConfig.svelte.ts` (the one load and save), `platformConfirmations.ts` (the sentences of 2.2), `platformOptions.ts` (one label per mode). Routes: `routes/admin/platform/+page.svelte` (hub) and `[...section]/+page.svelte` (one section; an unknown name goes back to the hub). Components in `lib/components/admin/platform/`: `PlatformSection` (load, a draft of the owned fields, diff-only save, confirmation, last three journal lines), `PlatformSwitch` (label, (i) pill, picker), and one component per section. The tests that pin it: `platformConfig.test.ts` (a save never sends a field the section does not own: mutate the loop over `owned` and it fails), `platformSections.test.ts`, `platform/platformSections.svelte.test.ts`.
+
+**Not built, on purpose.** The "Identifiants" row: the Lydia credentials branch was not pushed when this was built, so it adds its one entry to `platformSections.ts` (under `payments`: a key, a label, a summary, a route) and a component. No switch was removed (decision 2). The journal shows a setting as the server spells it (`pushMode`); a plain-words label per field is a follow-up in the [backlog entry](../backlog.d/admin-platform-redesign.md).
+
+## 4. Owed
+
+A look at the hub and two sections on a phone and a desktop, light and dark, at a doubled root font.

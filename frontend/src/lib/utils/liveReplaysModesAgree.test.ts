@@ -42,9 +42,9 @@ describe('the five copies of the live replays modes', () => {
     );
   });
 
-  it('the admin page offers LIVE_REPLAYS_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('LIVE_REPLAYS_MODES.map(');
+  it('the platform options offer LIVE_REPLAYS_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('LIVE_REPLAYS_MODES,');
     for (const mode of expected) {
       expect(page).toMatch(new RegExp(`\\b${mode}: m\\.admin_platform_live_replays_mode_`));
     }

@@ -36,6 +36,7 @@ import {
 } from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
 import type { Crumb, HubLinkRow } from '$lib/components/navigation/breadcrumb';
+import { platformSubCrumbs } from '$lib/admin/platformSections';
 
 /** The four tiers the console reads, ALREADY FOLDED: a platform administrator holds all four. */
 export interface AdminTiers {
@@ -69,6 +70,8 @@ interface AdminEntry {
   may: (t: AdminTiers) => boolean;
   /** The crumb of a page BELOW the entry's own (the cartography editor, one person); none: no sub-page crumb. */
   subpage?: () => string;
+  /** The crumbs of any page BELOW the entry (the platform page's sections), whatever their depth. */
+  subtrail?: (path: string) => Crumb[];
 }
 
 const GLOBAL = (t: AdminTiers) => t.isGlobalAdmin;
@@ -130,6 +133,7 @@ const ENTRIES: readonly AdminEntry[] = [
     summary: () => m.admin_card_platform_desc(),
     icon: Wrench,
     may: GLOBAL,
+    subtrail: platformSubCrumbs,
   },
   {
     key: 'people',
@@ -363,7 +367,9 @@ export function adminTrail(path: string, rootLabel: string): Crumb[] | undefined
     { label: group.label(), href: adminGroupHref(group.key) },
     { label: entry.label(), href: entry.href },
   ];
-  if (path !== entry.href && entry.subpage) {
+  if (path !== entry.href && entry.subtrail) {
+    trail.push(...entry.subtrail(path));
+  } else if (path !== entry.href && entry.subpage) {
     trail.push({ label: entry.subpage(), href: path });
   }
   return trail;
