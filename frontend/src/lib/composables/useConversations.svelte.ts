@@ -7,6 +7,7 @@
  * - Storage helpers (save, load history, reload)
  */
 import type { JoinAnswerResult, JoinRequest } from '$lib/utils/chat/joinRequests.svelte';
+import { RosterLoadFlight } from '$lib/utils/chat/rosterLoadFlight';
 import { rosterReadVerdict } from '$lib/utils/chat/rosterReadFailure';
 import {
   admitJoinRequest,
@@ -2549,6 +2550,9 @@ export function useConversations() {
 
   // ── Group members ─────────────────────────────────────────────────────────
 
+  /** Concurrent roster loads of one group share one run (`rosterLoadFlight.ts`). */
+  const rosterLoads = new RosterLoadFlight();
+
   /**
    * Reads the group's roster ({@link fetchGroupRoster}) into groupMembers, the ONE list every
    * member surface shows. No-op for channel conversations, and for one this device is no longer in.
@@ -2592,21 +2596,29 @@ export function useConversations() {
       groupMembersJoining = [];
     }
     groupMembersFor = id;
-    try {
-      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
-      groupMembers = view.members;
-      groupMembersWithoutDevice = view.withoutDevice;
-      groupMembersJoining = view.joining;
-    } catch (e) {
-      const verdict = rosterReadVerdict(id, e);
-      console[verdict.level](verdict.line);
-      // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
-      if (verdict.replaceList) {
-        groupMembers = [];
-        groupMembersWithoutDevice = [];
-        groupMembersJoining = [];
-      }
-    }
+    // ONE read per group at a time (`RosterLoadFlight`): the callers that arrive while it runs share
+    // its outcome, so a transport failure is read, logged and applied once, not once per caller.
+    await rosterLoads.run(
+      id,
+      async () => {
+        try {
+          const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+          groupMembers = view.members;
+          groupMembersWithoutDevice = view.withoutDevice;
+          groupMembersJoining = view.joining;
+        } catch (e) {
+          const verdict = rosterReadVerdict(id, e);
+          console[verdict.level](verdict.line);
+          // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
+          if (verdict.replaceList) {
+            groupMembers = [];
+            groupMembersWithoutDevice = [];
+            groupMembersJoining = [];
+          }
+        }
+      },
+      opts
+    );
   }
 
   /** Remembers a membership verdict for 30 s, so a re-selected conversation does not re-ask. */

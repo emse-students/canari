@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { leavesPath } from '$lib/navigation/leavesPath';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
@@ -734,9 +735,7 @@
   beforeNavigate((nav) => {
     // Only a real leave of this route: not a page unload (memory dies anyway), not a navigation that
     // stays on the same path (a query change, a shallow push of an overlay).
-    if (nav?.willUnload) return;
-    const to = nav?.to?.url.pathname;
-    if (!to || to === nav?.from?.url.pathname || !conversation) return;
+    if (!leavesPath(nav) || !conversation) return;
     pendingLeave = { conversationId: conversation.id, anchor: measureReaderPosition() };
   });
   afterNavigate(() => {

@@ -4,7 +4,11 @@ import {
   deliveryKeepalivePost,
   type DeliveryRefusal,
 } from './mlsDeliveryHttp';
-import { fetchJsonUnderProgressDeadline, type ProgressDeadlineResult } from './progressDeadline';
+import {
+  fetchJsonUnderProgressDeadline,
+  StalledRequestError,
+  type ProgressDeadlineResult,
+} from './progressDeadline';
 import { ackMessagesWithRetry } from './ackRetry';
 import { ADDRESSED_HISTORY_CAPABILITY, DELIVERY, type FrameDelivery } from './frameDelivery';
 import type {
@@ -186,6 +190,13 @@ export function boundAddLockWait(stated: number | undefined): number | undefined
  * page may be.
  */
 const PENDING_PAGE_STALL_MS = 10_000;
+
+/**
+ * How many times in a row a pending page whose response head never came is asked again at the SAME
+ * size. A silent head is a link problem, not a size one, so it never halves; the count is what makes
+ * the retry end.
+ */
+const HEAD_SILENT_RETRIES = 2;
 
 /** The pull's query parameter for the keyset form, and the value of a first page's (server: `pull-cursor.ts`). */
 const PULL_CURSOR_PARAM = 'cursor';
@@ -1523,6 +1534,8 @@ export class MlsDeliveryApi {
     const stallTimeoutMs = opts?.stallTimeoutMs ?? PENDING_PAGE_STALL_MS;
     const all: unknown[] = [];
     let pageLimit = 500;
+    /** Consecutive pages whose response head never came; see `halveOnUnarrived`. */
+    let headSilentStreak = 0;
     /** THE RESUME POINT: the keyset token the server hands back in `X-Pull-Cursor`, `start` for the first page. */
     let cursor: string = PULL_CURSOR_START;
 
@@ -1575,6 +1588,26 @@ export class MlsDeliveryApi {
         // The reason travels with the error, so the line SEPARATES the two failures halving treats
         // alike: a server that never started answering (the size question) from a transfer that
         // started and stopped (the link). Nine identical "did not arrive" lines said neither.
+        //
+        // BUT A HEAD THAT NEVER CAME SAYS NOTHING ABOUT SIZE: the server had not started answering,
+        // so no page-size hypothesis was tested (iOS 1.12.1, a black-holed link: 125 -> 250 -> 125 ->
+        // 62 -> 31 -> 15 on a mailbox of 0-5 rows, ~50 s added, while an immediate retry at the same
+        // size answered in 170 ms). Only a stall AFTER the head (`headReceived`) or an interrupted body
+        // is evidence the page is too big. A head-silent stall is asked again at the SAME size, at most
+        // `HEAD_SILENT_RETRIES` times in a row: the bound is a count, the proof that this ends.
+        if (e instanceof StalledRequestError && !e.headReceived) {
+          headSilentStreak += 1;
+          if (headSilentStreak <= HEAD_SILENT_RETRIES) {
+            console.warn(
+              `[PENDING] no response head (${String(e)}) - retrying with the same limit=${pageLimit} (${headSilentStreak}/${HEAD_SILENT_RETRIES})`
+            );
+            return;
+          }
+          console.warn(
+            `[PENDING] no response head ${headSilentStreak} times in a row at limit=${pageLimit} - the link is not answering, the pull is incomplete`
+          );
+          throw new PendingPageNeverArrivedError(e);
+        }
         if (pageLimit > 1) {
           pageLimit = Math.max(1, Math.floor(pageLimit / 2));
           console.warn(
@@ -1593,6 +1626,8 @@ export class MlsDeliveryApi {
         halveOnUnarrived(e);
         continue;
       }
+      // A head arrived: the link answers, so the next silence starts a fresh streak.
+      headSilentStreak = 0;
       // THE GATEWAY'S ANSWER, WHATEVER ITS STATUS, PROVES THE SERVER REACHABLE - and this route is the
       // one that tells the store when it got none (`BaseMlsService.fetchPendingMessages`), so it must
       // also be the one that clears it: the raw fetch reaches no `trackedFetch`, and a flag only ever

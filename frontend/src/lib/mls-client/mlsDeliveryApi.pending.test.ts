@@ -593,28 +593,89 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     );
   });
 
-  it('abandons a page that goes silent, then asks a smaller one', async () => {
+  it('retries a page whose head never came at the SAME size, then reports the link', async () => {
     vi.useFakeTimers();
     try {
-      // A server that never answers at all: the deadline fires on every attempt, the halving runs
-      // its full ladder, and the pull ends by REPORTING rather than by hanging. The deadline is a
-      // hang-guard here, not the thing deciding how big a page may be - that is the server's byte
-      // budget, and the client's halving when the server is older than it.
+      // A server (or a black-holed link) that never answers at all: no head arrives on any attempt.
+      // Nothing about page SIZE was tested, so the limit never moves (iOS 1.12.1: the old ladder
+      // walked 500 down to 15 on a mailbox of a few rows, 50 s for nothing). The retry is bounded by
+      // a count, and the pull ends by REPORTING an incomplete listing rather than by hanging.
       const fetchFn = vi.fn().mockImplementation(
         (_url: string, init: { signal: AbortSignal }) =>
           new Promise((_resolve, reject) => {
             init.signal.addEventListener('abort', () => reject(new Error('aborted')));
           })
       );
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
       const pending = api(fetchFn).pullPendingMessagesJson({ stallTimeoutMs: 1_000 });
-      // The failure is NAMED, not just counted: nothing had begun to arrive, which is the one cause
-      // asking a smaller page can fix.
-      const assertion = expect(pending).rejects.toThrow('no response head');
+      const assertion = expect(pending).rejects.toBeInstanceOf(PendingPageNeverArrivedError);
       await vi.advanceTimersByTimeAsync(20_000);
       await assertion;
-      // Nine attempts, bounded by the ladder and not by a retry counter anyone has to maintain.
-      expect(fetchFn).toHaveBeenCalledTimes(9);
+      const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
+      expect(limits).toEqual(['500', '500', '500']);
+      expect(warn.mock.calls.some(([m]) => String(m).includes('no response head'))).toBe(true);
+      warn.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('answers at the same size once the link comes back after a silent head', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchFn = vi.fn().mockImplementation((_url: string, init: { signal: AbortSignal }) => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+        }
+        return Promise.resolve(calls === 2 ? json(page(2, '2026-01-01T00:00:00.000Z')) : json([]));
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const pending = api(fetchFn).pullPendingMessagesJson({ stallTimeoutMs: 1_000 });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toHaveLength(2);
+      const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
+      expect(limits).toEqual(['500', '500', '500']);
+      warn.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still halves a page that stalls AFTER its head: the answer started and stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const fetchFn = vi.fn().mockImplementation((_url: string, init: { signal: AbortSignal }) => {
+        calls += 1;
+        if (calls > 1)
+          return Promise.resolve(
+            calls === 2 ? json(page(1, '2026-01-01T00:00:00.000Z')) : json([])
+          );
+        // A head, one byte of body, then silence.
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('['));
+            init.signal.addEventListener('abort', () => controller.error(new Error('aborted')));
+          },
+        });
+        return Promise.resolve(
+          new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+        );
+      });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const pending = api(fetchFn).pullPendingMessagesJson({ stallTimeoutMs: 1_000 });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toHaveLength(1);
+      const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
+      expect(limits).toEqual(['500', '250', '250']);
+      warn.mockRestore();
     } finally {
       vi.useRealTimers();
     }
