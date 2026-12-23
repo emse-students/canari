@@ -250,7 +250,7 @@ with the code). By address only: no menu entry leads there yet.
 ## The referents' space
 
 The screens, the door, joining face to face, the handover walk, and how an act is written and settled:
-[vss-referents-space](vss-referents-space.md).
+[vss-referents-space](vss-referents-space.md); audit view: [vss-security-model](vss-security-model.md).
 
 ## Open
 
