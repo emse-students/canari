@@ -3,7 +3,7 @@ import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { ScreenWakeLock } from '$lib/live/liveDevice';
 
 /**
- * THE SCREEN STAYS ON DURING A VIDEO CALL, A LIVE AND A PUBLISH BEING SENT, on every platform - the
+ * THE SCREEN STAYS ON DURING A VIDEO CALL, A LIVE, A PUBLISH BEING SENT AND A CANAQUIZ GAME, on every platform - the
  * iPhone included (the publish since 2026-11-24, `publishScreenHold.ts`).
  *
  * WKWebView refuses the Screen Wake Lock API (`NotAllowedError: Permission was denied`, read on the

@@ -18,6 +18,7 @@
     startGame,
   } from '$lib/canaquiz/gameApi';
   import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
+  import { endThenLeave } from '$lib/canaquiz/hostStop';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -115,11 +116,10 @@
   async function stop(): Promise<void> {
     if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
     // A refused end leaves the host on the screen of a game still running: leaving would orphan it.
-    if (!(await command(() => endGame(gameId)))) {
-      Log.w('CANAQUIZ', 'the game could not be ended, the host stays on its screen');
-      return;
-    }
-    await goto(resolve('/canaquiz'));
+    await endThenLeave(
+      () => command(() => endGame(gameId)),
+      () => goto(resolve('/canaquiz'))
+    );
   }
 
   const label = $derived(
@@ -156,7 +156,7 @@
     {/if}
     <div class="bar">
       {#if failure}<span role="alert">{failure}</span>{/if}
-      {#if session.failed}<span role="status">{m.canaquiz_game_offline()}</span>{/if}
+      {#if session.offline}<span role="status">{m.canaquiz_game_offline()}</span>{/if}
       {#if game.status === 'lobby'}
         <Button
           variant="secondary"

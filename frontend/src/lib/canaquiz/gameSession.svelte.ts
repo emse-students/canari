@@ -51,6 +51,8 @@ export class GameSession {
   private refused = false;
   /** Consecutive guest-socket reconnects without an open: the wait doubles up to a ceiling. */
   private reconnects = 0;
+  /** The pending guest-socket reopen; cleared by `close()` so a close-then-open never doubles a socket. */
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(gameId: string, client: GameClient, guestToken: string | null = null) {
     this.gameId = gameId;
@@ -119,6 +121,14 @@ export class GameSession {
         void this.refresh('folded');
       }
     }
+  }
+
+  /**
+   * Whether the "connection lost" notice is due: the last read failed AND it was not an answer. A
+   * refused pass (401/403/404) is the server speaking, not the network lost: no banner for it.
+   */
+  get offline(): boolean {
+    return this.failed && !this.refused;
   }
 
   /** Whether the server refused this screen its state (401, 403, 404): it is not in this game. */
@@ -190,7 +200,8 @@ export class GameSession {
       }
       const wait = guestReconnectDelay(this.reconnects++);
       Log.w('CANAQUIZ', `guest socket closed, reconnecting in ${wait} ms`);
-      setTimeout(() => {
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
         if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
       }, wait);
     };
@@ -231,6 +242,8 @@ export class GameSession {
     this.stopReconnect = null;
     if (this.deadline) clearTimeout(this.deadline);
     this.deadline = null;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.socket?.close();
     this.socket = null;
   }

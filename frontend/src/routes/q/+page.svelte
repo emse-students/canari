@@ -66,7 +66,7 @@
 
 {#if game}
   <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
-  {#if failure}<p class="fail" role="alert">{failure}</p>{:else if session?.failed}<p
+  {#if failure}<p class="fail" role="alert">{failure}</p>{:else if session?.offline}<p
       class="fail"
       role="status"
     >

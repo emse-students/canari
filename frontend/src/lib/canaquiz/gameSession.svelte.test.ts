@@ -193,6 +193,45 @@ describe('GameSession', () => {
       session.close();
     });
 
+    it('close() cancels a pending reconnect, so close-then-open never doubles a socket', async () => {
+      const state = vi.fn().mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      sockets[0].onclose?.();
+      session.close();
+      await session.open();
+      expect(sockets).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sockets).toHaveLength(2);
+      session.close();
+    });
+
+    it('a refused pass is not a lost connection, a transport failure is', async () => {
+      const refused = new GameSession(
+        'g1',
+        {
+          state: vi.fn().mockRejectedValue(new ApiRefusalError(404, null, 'gone')),
+          answer: vi.fn(),
+        },
+        'tok'
+      );
+      await refused.open();
+      expect(refused.failed).toBe(true);
+      expect(refused.offline).toBe(false);
+      refused.close();
+      const silent = new GameSession(
+        'g1',
+        {
+          state: vi.fn().mockRejectedValue(new TransportFailureError(new TypeError('x'))),
+          answer: vi.fn(),
+        },
+        'tok'
+      );
+      await silent.open();
+      expect(silent.offline).toBe(true);
+      silent.close();
+    });
+
     it('waits longer after each failed reconnect and starts over after an open', async () => {
       expect([0, 1, 2, 3, 4, 5, 9].map(guestReconnectDelay)).toEqual([
         2000, 4000, 8000, 16000, 30000, 30000, 30000,
