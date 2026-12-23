@@ -2,31 +2,22 @@
 
 Part of [the VSS security model](../vss-security-model.md).
 
-## Inconsistencies found (code, docs and decisions that disagree)
+## Inconsistencies found, FIXED on 2026-12-23 in this pull request
 
-Written on 2026-12-23 while synthesising the sources. None is resolved here: the auditor is told, and the
-fixes are one backlog entry ([vss-docs-register-and-status-drift](../backlog.d/p3-vss-docs-register-and-status-drift.md)).
+Found while synthesising the sources, each corrected at its source (decision files are history, so one got a
+"superseded" note instead of a rewrite):
 
-1. **The register omits two tables.** Register row C42 names `vss_dossiers`, `vss_dossier_entries`,
-   `vss_dossier_readers` (migration 222), the lifecycle columns and the tombstones (237), `vss_dispositifs`,
-   `vss_chain_entries` and `vss_documents`. It does not name `vss_dossier_blobs` (migration 233, the
-   encrypted attachment chunks) nor `vss_dossier_notes` (migration 234, the referents' private notes). Both
-   exist in the code and are documented in the protocol pages, so the register understates what is stored.
-2. **The "demonstration in production" no longer matches.** [vss-reporting](../vss-reporting.md#entry-point-and-the-demonstration)
-   and the 2026-12-15 framing decision say the demonstration runs in production, unadvertised, with fictional
-   referents. The 2026-12-19 decision says production is switched on with NO scheme, and the owner creates the
-   only one, a real one. The demonstration scheme the benches opened is on the dev estate. The production
-   statement is stale.
-3. **`protocols/vss-dossiers.md` states a stale status.** Its header says slices 1, 2 and 3a are built. Slices
-   3b (files, notes, the bound key) and 4 (life cycle) are built and merged, as
-   [the backlog entry](../backlog.d/vss-reporting-scheme.md) says. Its "specified and NOT built yet" line is
-   right for the last-entry display and, until #5225, for any real pin.
-4. **Which stable switched VSS on.** The backlog entry's section "read 2026-12-21" says `1.12.2` is the stable
-   that ships the switch, and the roadmap line of 2026-12-21 moves "VSS on" to `1.12.2`. The tag `v1.12.1` already
-   carries `VSS_ENABLED` as `literal:true` in `infrastructure/deploy/env-manifest.tsv`, `v1.12.0` carries
-   `false`, and the other pages (vss-reporting, the decision, register C42) say "from 1.12.1". The code agrees
-   with the other pages; the backlog section and that roadmap line are the stale ones.
-5. **`vss-reporting.md` titles its last section "Slices (planned)"** while all four are built.
+1. **The register omitted two tables.** Row C42 did not name `vss_dossier_blobs` (migration 233, the attachment
+   chunks) nor `vss_dossier_notes` (migration 234, the referents' private notes). Added to the row. The privacy
+   policy already names both categories (encrypted attachments, encrypted notes), so its text needed no change.
+2. **"A demonstration runs in production" was stale.** `vss-reporting.md` now says a demonstration scheme may be
+   created in production by an administrator, is marked by a banner and never takes a real report, with no standing
+   one; the 2026-12-15 framing decision carries a "superseded 2026-12-19" note.
+3. **Stale slice status.** `protocols/vss-dossiers.md` said slices 1, 2 and 3a; `vss-reporting.md` titled built slices
+   "planned". Both now say all four are built.
+4. **Which stable switched VSS on.** The backlog entry and the 2026-12-21 roadmap line said `1.12.2`; the `v1.12.1`
+   tag already carries `VSS_ENABLED` as `literal:true` (`v1.12.0` carries `false`). The backlog entry is corrected
+   and a correction row is appended to the roadmap log.
 
 Not inconsistencies, listed so an auditor does not look for them: the referents' notification category is
 documented as opt-in and is opt-in in code today (`notification-category.ts`); #5225 changes both, in one

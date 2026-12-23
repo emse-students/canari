@@ -17,7 +17,7 @@ yours), then 4, 6 and 7 ([principes](../principes.md)); the framing decision is
 
 | Part | State | Where |
 | --- | --- | --- |
-| Sealed dossiers, referent chain, anonymous path, referents' space on phones, attachments, notes, life cycle | **Built and merged**, switch `VSS_ENABLED` ON in production from 1.12.1 with NO scheme created | [vss-reporting](vss-reporting.md), [vss-dossiers](protocols/vss-dossiers.md) |
+| Sealed dossiers, referent chain, anonymous path, referents' space on phones, attachments, notes, life cycle | **Built and merged**, switch `VSS_ENABLED` ON in production from 1.12.1, no real scheme (an administrator may create demonstration schemes, marked by a banner) | [vss-reporting](vss-reporting.md), [vss-dossiers](protocols/vss-dossiers.md) |
 | First real scheme: runbook, fingerprint screen, pin tool, "notified of new activity" ON by default, plain-language texts | **Decided, not yet shipped: pull request #5225** (draft) | `docs/wiki/vss-first-scheme.md` and the decision `2026-12-23/vss-the-first-real-scheme.md` on branch `feat/vss-first-scheme` |
 | Referents on a PC (a web device that reads and works, never governs) | **Decided, not yet shipped, nothing built: pull request #5224** (design, draft) | `docs/wiki/protocols/vss-referent-pc.md` and `2026-12-23/vss-referents-on-a-pc.md` on branch `docs/vss-referent-pc` |
 
@@ -52,7 +52,7 @@ server routes `/api/public/vss/` and `/api/vss/`, and the native key store.
 | **Root** (the salaried referent) | Confirming referents, succession, being a reader of every dossier | Being excluded by a depositor; it also cannot leave without a handover |
 | **Canari administrator** | Creating a scheme and naming its root, in public | Reading anything, joining the team, changing the root (`POST /api/vss/dispositifs` is the only admin route, `GlobalAdminGuard`) |
 | **Canari operator / the server** | Storing ciphertext, serving the chain, enforcing sizes and weeks | The content, the referent list (verified by apps), who a depositor is. Treated as an ADVERSARY by design ([vss-dossiers](protocols/vss-dossiers.md), "The adversaries") |
-| **School IT (the shared host)** | Running the machine and its reverse proxy | Content. It can see network metadata of requests: see the open gap below |
+| **Hosting layer (managed outside the repository)** | Running the machine and its reverse proxy | Content. It can see network metadata of requests: see the open gap below |
 | Google and Apple (push) | Delivering neutral pushes | Content (the payload carries none) |
 
 ## Threat model
@@ -96,11 +96,11 @@ Each line names who accepted it and when, or says that no decision exists.
 | A deleted account stays in post (and in the signed chain) until a referent removes it | Documented | [anonymous path](protocols/vss-dossiers-anonymous-path.md#where-each-part-lives) |
 | An erase reaches the live database only; nightly backups keep the row for their rotation (14 days) | Register C42 | [register](compliance/register-of-processing.md) |
 
-**Known open gap (not an accepted risk, owed before the first real scheme)**: the school host's reverse
-proxy writes an access line (address, time, path) for `/api/public/vss/` and `/vss`; the exemption is asked
-of the school's IT department in writing, by the owner ([backlog entry](backlog.d/vss-reporting-scheme.md)).
-Until it is granted the promise "no address kept for an anonymous deposit" holds for Canari's own services
-and not for that host. The first-scheme runbook (#5225) makes it a step 0 and blocks the announcement on it.
+**Known open gap (documented and pending, not an accepted risk)**: the reverse proxy of the hosting layer, managed outside
+this repository, writes an access line (address, time, path) for `/api/public/vss/` and `/vss`. A written request
+to exempt these paths is pending, owed before the first real scheme ([backlog entry](backlog.d/vss-reporting-scheme.md)).
+Until it is granted the promise "no address kept for an anonymous deposit" holds for Canari's own services and not
+for that layer. The first-scheme runbook (#5225) makes the request its step 0 and blocks the announcement on it.
 
 **Decided, not yet shipped, and accepting more risk** (owner, 2026-12-23; #5224, nothing built):
 the referents' space on a PC. It adds a web device that reads and works but never governs (every chain

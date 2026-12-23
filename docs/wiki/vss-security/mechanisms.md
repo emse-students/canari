@@ -144,7 +144,7 @@ who never chose.
   `/vss` (`infrastructure/local/Dockerfile.frontend`, held by `.github/scripts/tests/access-log-redaction.test.mjs`).
 - The app's log hides every `/vss` path and keeps these lines at debug only (`frontend/src/lib/utils/appLogRedact.ts`).
 - A server error line carries a code, never a dossier, scheme or path. Rows carry the ISO week only.
-- **The school host's proxy is outside this repository** and still logs: the open gap on
+- **The hosting layer's proxy is outside this repository** and still logs: the open gap on
   [the model page](../vss-security-model.md#not-defended-stated-plainly).
 
 ## Deploy switch and host guard

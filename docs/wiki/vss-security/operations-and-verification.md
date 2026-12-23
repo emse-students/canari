@@ -19,7 +19,7 @@ Part of [the VSS security model](../vss-security-model.md).
 | **Data subject requests** | The depositor erases from the follow-up page with the code (deferred, cancellable); an export needs their consent | [data-subject-requests](../compliance/data-subject-requests.md) |
 
 Gaps in the procedures, said plainly: there is no written incident playbook specific to VSS beyond the table
-above, and the owed written exemption from the school host's access log is the first step before any real
+above, and the pending request to exempt these paths from the hosting layer's access log is the first step before any real
 scheme (see the model page).
 
 ## How to verify
