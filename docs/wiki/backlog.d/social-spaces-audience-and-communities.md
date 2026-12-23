@@ -1,6 +1,6 @@
 ## P2 - Social spaces: audience, governance, community locks and moderation journal
 
-target: 1.12.3
+target: 1.12.4
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -45,16 +45,12 @@ list can draw salon rows (the share picker's rows,
 but the reel sheet lists none and a salon's camera takes photos only until this ships
 ([2.3](../frontend/modules/reels-in-chat.md#23-salons), [15.4](../frontend/modules/reels-in-chat.md#154-a-moderators-delete-in-one-place-erases-the-file-everywhere)).
 
-What it is:
+**Built since (RC-14, #2898):** migration `122_channel_message_reel_media_id.sql` (the salon row declares `reelMediaId`, `channel.service.ts:5992`) and the moderator's delete purging through `chat-reel-purge` with the ownership allowlist (`ChatReelMediaClient`, `channel.service.ts:7841`).
 
-- **The client salon send of a reel** (RC-8): a reel `MediaMsg` into a salon, the `chat-reel` class,
-  the salon declaration RC-14 already accepts on the server.
-- **The `channel_messages` `mediaId` migration**, already APPROVED by the owner (15.4, 2026-10-30): the
-  salon row names its media so a purge can find it.
-- **A moderator's delete purges through `chat-reel-purge`** with the ownership ALLOWLIST (only a media
-  the deleted message names, under the class it was uploaded as), so one salon delete erases the file
-  everywhere it was sent (D-oneblob).
-- **The salon media-download access check**: a salon reel is served only to a member of that salon.
+What is left:
+
+- **The client salon send of a reel** (RC-8): a reel `MediaMsg` into a salon, the `chat-reel` class, the salon declaration the server already accepts. `ChatArea.svelte:2913` still passes `reelMessages={!isChannel}`.
+- **The salon media-download access check**: a salon reel is served only to a member of that salon (not verified in code; RC-0 left it open).
 - **The salon rows in the sheet** (15.8): listed where the member holds `SEND_MESSAGES`, is not muted
   in the community and the salon is not read-only for them; `reelMessages = !isChannel` lifted for a
   salon that passes; the salon readings of 21.4 (a salon target, a salon moderator's purge read as a
