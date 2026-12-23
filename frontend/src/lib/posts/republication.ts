@@ -225,8 +225,6 @@ export function personalRequestRefusalMessage(code: string | null, status: numbe
   switch (code) {
     case 'REPOST_PERSONAL_ANONYMOUS':
       return m.post_request_republication_refused_anonymous();
-    case 'REPOST_PERSONAL_BLOCKED':
-      return m.post_request_republication_refused_blocked();
     case 'REPOST_PERSONAL_AUTHOR_CAP':
       return m.post_request_republication_refused_author_cap();
     case 'REPOST_PERSONAL_ASSOCIATION_CAP':

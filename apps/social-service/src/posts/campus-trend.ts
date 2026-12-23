@@ -88,16 +88,19 @@ const PARIS_DAY_SQL = `(now() AT TIME ZONE 'Europe/Paris')::date`;
  * Answers one row per evaluated post: `crossed` says whether THIS evaluation announces it.
  */
 export function evaluateTrendSql(threshold: number = trendThreshold()): string {
+  // The audience-only count is computed ONCE per statement (the FROM subquery), not three times under
+  // the row lock: it joins `users` per engager, which is not free on a post that took off.
   return `UPDATE posts SET
-       "trendEngagedSeen" = ${engagedAccountsSql('posts', true)},
-       "trendAnnouncedAt" = CASE WHEN ${engagedAccountsSql('posts', true)} >= ${threshold}
+       "trendEngagedSeen" = ct_eng.n,
+       "trendAnnouncedAt" = CASE WHEN ct_eng.n >= ${threshold}
                              THEN now() END
- WHERE id = $1::uuid
+  FROM (SELECT ${engagedAccountsSql('posts', true)} AS n FROM posts WHERE posts.id = $1::uuid) ct_eng
+ WHERE posts.id = $1::uuid
    AND "trendAnnouncedAt" IS NULL
    AND kind = 'post'
    AND ("scheduledAt" IS NULL OR "scheduledAt" <= now())
    AND "publishedAt" > now() - make_interval(hours => ${TREND_WINDOW_HOURS})
-   AND "trendEngagedSeen" IS DISTINCT FROM ${engagedAccountsSql('posts', true)}
+   AND "trendEngagedSeen" IS DISTINCT FROM ct_eng.n
 RETURNING id, markdown, images,
           COALESCE(new."trendAnnouncedAt" IS NOT NULL
                    AND old."trendEngagedSeen" < ${threshold}
@@ -182,8 +185,7 @@ RETURNING "recipientId"`;
  * the smallest id of them (deterministic), under the disclosure rule friends' activity had - the
  * account shares its activity (`sharesActivitySql`: turned ON - off by default since 2026-11-10), is not the post's
  * author (an anonymous author included: the guard is on the id, whatever the post shows), has no
- * block either way with the reader, stands on the reader's side of the review cohort, and the post's
- * reactors are not withheld from the reader. NULL when no such account exists: the trend then names
+ * block either way with the reader, and stands on the reader's side of the review cohort. NULL when no such account exists: the trend then names
  * nobody. `others` is how many OTHER accounts liked it - never the author, the named account or the
  * reader themself. Read from the `told` and `stamped` CTEs.
  */

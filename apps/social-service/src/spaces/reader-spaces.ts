@@ -1073,6 +1073,28 @@ export function postVisibleToViewerSql(
 }
 
 /**
+ * THE LIVES' CHAT, WITHHELD FROM A GRANT-ONLY VIEWER - FIXED, NO SWITCH (lead decision, 2026-12-23;
+ * reversible, parked in open-questions.md). The owner's one rule of 2026-12-23 is about POSTS: a link
+ * protects nothing there. A live has no link door and no "Entre etudiants" option, and for an
+ * association's live the read grant is the only door of a named reader, so the 2026-11-04 rule that a
+ * grant-only reader watches the video and the floating reactions but not the chat stays - without
+ * the per-person switch, which is retired: it is withheld, always.
+ *
+ * The viewer whose id is the placeholder `viewer` holds a grant, is not a platform admin, and the
+ * live is visible WITH grants and NOT visible WITHOUT them - so a reader who also reaches it natively
+ * (a member, the audience of the association) keeps the chat. In practice an association's live.
+ * Asked by the watch rule (`LivesService.assertMayWatch`, in the statement that asks the visibility,
+ * so on every open and every manifest poll) and by the report of a chat line (`ModerationService`).
+ */
+export function liveChatWithheldFromViewerSql(live: string, viewer: string): string {
+  return `EXISTS (SELECT 1 FROM users cw_viewer WHERE cw_viewer.id = ${viewer}
+    AND NOT ${isAdminSql('cw_viewer')}
+    AND EXISTS (SELECT 1 FROM read_grants cw_grant WHERE cw_grant.user_id = cw_viewer.id)
+    AND ${liveVisibleToUserSql(live, 'cw_viewer', { readGrants: true })}
+    AND NOT ${liveVisibleToUserSql(live, 'cw_viewer', { readGrants: false })})`;
+}
+
+/**
  * A SQL boolean: the user ids the expressions `a` and `b` yield stand on the same side of the
  * review cohort's boundary (`review-cohort.ts`). The constant `true` with no cohort configured. For
  * a row written BEFORE the rule - a follow, a bell row - which every list then leaves out.

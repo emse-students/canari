@@ -105,7 +105,10 @@ end, so an outsider never reads a `410`; an ended live is `410` to everybody els
 LIVE_VIEWER_REMOVED`. A write on another member's live (segment, end, removal) is `404`, never `403`, because a `403` would tell any
 account which live ids are real.
 
-A reader who sees an association's live only through a read grant watches it AND chats like any viewer: the chat withholding of 2026-11-04 (`chatWithheld`, `403 LIVE_CHAT_WITHHELD`) is retired with the switch "voit les commentaires" (owner, 2026-12-23, [profiles-and-access](../profiles-and-access.md)).
+A reader who sees an association's live only through a read grant (no per-person switch since 2026-12-23: the chat is withheld, FIXED - lead decision, parked in [open-questions](../open-questions.md#should-a-named-reader-see-the-chat-of-a-grant-only-live-lead-decision-2026-12-23-reversible)) watches it but its chat is withheld
+(`liveChatWithheldFromViewerSql`, asked in the same statement as visibility, so every poll answers on one snapshot): `chatWithheld` on
+open and `{messages: [], messagesCursor, ..., withheld: true}` on each poll, `403 LIVE_CHAT_WITHHELD` on send, and the client draws no
+chat area, no explanation and no toggle. The withheld branch logs nothing per poll.
 
 ### The key
 

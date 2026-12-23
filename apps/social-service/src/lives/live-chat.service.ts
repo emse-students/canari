@@ -65,6 +65,13 @@ export interface LiveChatBlock {
   messagesCursor: number;
   reactions: LiveReactionWindow[];
   reactionsCursor: number;
+  /**
+   * Present, and `true`, only when the chat is withheld from this viewer (a named reader watching
+   * through a read grant alone, owner 2026-11-04, no switch since 2026-12-23): `messages` is
+   * then always empty and `messagesCursor` the live's newest seq, so an older client that ignores
+   * the flag advances quietly and draws nothing. The reactions are served as to anybody.
+   */
+  withheld?: true;
 }
 
 /** Where the viewer's previous poll stopped; absent on its first poll (C13). */
@@ -715,10 +722,24 @@ export class LiveChatService {
     viewerId: string,
     liveId: string,
     cursors: LiveChatCursors,
-    opts: { blocked?: ReadonlySet<string> } = {}
+    opts: { withheld?: boolean; blocked?: ReadonlySet<string> } = {}
   ): Promise<LiveChatBlock> {
     // The poll's controller reads the block list ONCE and hands it to every reader of the poll.
     const blocked = opts.blocked ?? new Set(await blockedUserIdsFor(this.db.manager, viewerId));
+    if (opts.withheld) {
+      // THE CHAT IS WITHHELD FROM THIS VIEWER (owner, 2026-11-04; decided by the caller in the watch
+      // rule's statement): not one message row is read. The cursor is the live's newest seq, as a
+      // late joiner's is, and the floating reactions go on as for anybody.
+      const [{ top }]: { top: number }[] = await this.db.query(
+        `SELECT COALESCE(max(seq), 0)::int AS top FROM live_chat_messages WHERE "liveId" = $1`,
+        [liveId]
+      );
+      // NOT LOGGED HERE: this runs on every poll (once a second per viewer), and the server keeps no
+      // state to log the transition only - so a line here would be per-second noise. The decision
+      // is logged where it changes something: the 403 of a send (`LivesService.mayChat`).
+      const reactions = await this.readReactions(viewerId, liveId, cursors, blocked);
+      return { messages: [], messagesCursor: top, ...reactions, withheld: true };
+    }
     const first = cursors.messagesAfter === undefined;
     // A late joiner's cursor is the live's highest seq, read BEFORE its rows: the rows' snapshot is
     // then at least as new (numbers commit in order, C4), so nothing between is skipped; a row read
@@ -770,7 +791,7 @@ export class LiveChatService {
 
   /**
    * The reactions half of a poll's block: the sums after the cursor, or only the cursor without one
-   * (C7, C13).
+   * (C7, C13). Shared by a viewer the chat is served to and one it is withheld from.
    */
   private async readReactions(
     viewerId: string,

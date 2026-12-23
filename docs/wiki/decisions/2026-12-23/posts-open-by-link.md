@@ -28,10 +28,17 @@ post."* The answers:
    A MiProd manager who received a MiTV post restricted to Saint-Etienne opens it and republishes
    it for MiProd.
 4. **Personal posts too**, anonymous ones included: the author stays hidden, as everywhere.
-5. **The read grants' switch "voit les commentaires" is RETIRED** (same decision): against a link it
-   protected nothing, and it was one more rule in the post gate, the served post, the search, the
-   bell, the mention fan-out, the trend, and the live chat. A read grant now ONLY adds the post to
-   the reader's feed and lists; a grant reader comments and sees the people like anyone. See
+5. **The read grants' switch "voit les commentaires" is RETIRED for POSTS** (same decision): against a
+   link it protected nothing, and it was one more rule in the post gate, the served post, the
+   search, the bell, the mention fan-out and the trend. A read grant now ONLY adds the post to the
+   reader's feed and lists; a grant reader comments and sees the people like anyone.
+6. **LIVES KEEP THEIR RULE (lead decision under the owner's standing delegation, 2026-12-23,
+   reversible, parked in [open-questions](../../open-questions.md#should-a-named-reader-see-the-chat-of-a-grant-only-live-lead-decision-2026-12-23-reversible))**:
+   the owner's decision is about posts. A live has no link door and no "Entre etudiants" option,
+   and for an association's live the grant is the only door of a named reader, so the chat stays
+   withheld from a grant-only viewer - fixed, with no switch (`liveChatWithheldFromViewerSql`).
+   Floating reactions stay open, the replay chat page is empty for them, a chat line cannot be
+   reported by them (404). See
    [profiles-and-access](../../profiles-and-access.md) (the bullet "The switch ... is retired").
 
 ## The charter
@@ -114,9 +121,14 @@ is not first-hand, so they cannot repost to followers, on purpose (the author co
 | `PersonalRepublicationsService.describe` (the queue of requests a manager answers) | queue of proposals | no |
 | `PostsService` "view as a member" explain (`postVisibilityReasonsSql`) | explains NATIVE doors | no |
 
-`spaces/link-door-allowlist.spec.ts` pins the list: a non-spec source file that mentions `linkDoor`
-without being in its `ALLOWED` set fails, with a message naming this page. Adding a file means
-classifying it above as BY-ID first.
+`spaces/link-door-allowlist.spec.ts` pins the list PER CALL SITE (`file::function`, the function that
+passes `linkDoor`): a new list query inside `posts.service.ts` fails it even though the file is
+listed, with a message naming this page. Adding a site means classifying it above as BY-ID first.
+
+**Consequence on feed pages**: the capability queries (`readerVisibleIds`, `grantFreeVisibleIds`,
+`personalRequestContext`) now ask with the door too, so the feed offers `canVote` / `canRepublish` /
+`canRequestRepublication` to a named reader or a BDE moderator exactly when the by-id write accepts
+them - it offers the control, never widens who is shown the post.
 
 ### The two gates in front of the read
 

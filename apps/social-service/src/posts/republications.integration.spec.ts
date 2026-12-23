@@ -355,7 +355,7 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       }
     });
 
-    it('a member repost is a hop, not a limit: an officer reached through one republishes by the link, though the first-hand offer stays empty (2026-12-23)', async () => {
+    it('a member repost is a hop, not a limit: an officer reached through one republishes by the link, and is offered it (2026-12-23)', async () => {
       // dSe (ICM Saint-Etienne) reposted A1's post; bGa, an A2 publisher in Gardanne, follows dSe.
       await q(`INSERT INTO member_reposts ("postId", "reposterId") VALUES ($1, 'dSe')`, [P(9)]);
       await q(
@@ -370,13 +370,20 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
           await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(9)])
         ).toHaveLength(1);
         await unrepublish(P(9), A2);
-        // The offer (`PostsService.grantFreeVisibleIds`'s first-hand column) is the same predicate.
-        const offer: { firstHand: boolean }[] = await q(
-          `SELECT ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS "firstHand"
-             FROM posts WHERE posts.id = $1`,
-          [P(9), 'bGa']
+        // The offer (`PostsService.grantFreeVisibleIds`'s first-hand column) is the PRODUCTION
+        // predicate, link door included: true for this reader. Without the door it stays false (the
+        // native first-hand reading), which is why the door is what offers it.
+        const offerOf = async (opts: object): Promise<boolean | undefined> =>
+          (
+            (await q(
+              `SELECT ${postVisibleToViewerSql('posts', '$2', opts)} AS "firstHand" FROM posts WHERE posts.id = $1`,
+              [P(9), 'bGa']
+            )) as { firstHand: boolean }[]
+          )[0]?.firstHand;
+        expect(await offerOf({ readGrants: false, memberReposts: false, linkDoor: true })).toBe(
+          true
         );
-        expect(offer[0]?.firstHand).toBe(false);
+        expect(await offerOf({ readGrants: false, memberReposts: false })).toBe(false);
       } finally {
         await q(
           `DELETE FROM user_follows WHERE "followerUserId" = 'bGa' AND "followedUserId" = 'dSe'`

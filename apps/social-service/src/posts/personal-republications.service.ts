@@ -68,8 +68,6 @@ export const PERSONAL_REPOST_CODES = {
    * archived one.
    */
   associationType: 'REPOST_PERSONAL_ASSOCIATION_TYPE',
-  /** A block stands between the proposer and the author, in either direction. */
-  blocked: 'REPOST_PERSONAL_BLOCKED',
   /** The association already republishes this post. */
   alreadyRepublished: 'REPOST_PERSONAL_ALREADY_REPUBLISHED',
   /** The author already has `MAX_PENDING_REQUESTS_PER_AUTHOR` requests waiting. */

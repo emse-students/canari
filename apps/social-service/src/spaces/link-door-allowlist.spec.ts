@@ -2,22 +2,33 @@ import { readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 
 /**
- * THE LINK DOOR HAS AN ALLOWLIST (lead, 2026-12-23, docs/wiki/decisions/2026-12-23/posts-open-by-link.md).
+ * THE LINK DOOR HAS AN ALLOWLIST, PER CALL SITE (lead, 2026-12-23,
+ * docs/wiki/decisions/2026-12-23/posts-open-by-link.md).
  *
- * `linkDoor: true` opens a post by its ID to any signed-in account its public admits. That is right
- * for a path that ACTS ON AN ID the reader holds, and wrong for a list, a count, an announcement or a
- * fan-out (which would show or push a post to someone never shown it). A new file passing it must be
- * added HERE, by a person who has read the decision's consumer table and classified the new path as
- * by-id: this fails otherwise, naming the decision.
+ * `linkDoor` opens a post by its ID to any signed-in account its public admits. That is right for a
+ * path that ACTS ON AN ID the reader holds, and wrong for a list, a count, an announcement or a
+ * fan-out (which would show or push a post to someone never shown it). A new call site must be added
+ * HERE, as `file::function`, by a person who has read the decision's consumer table and classified
+ * the new path as by-id: this fails otherwise, naming the decision. It is per FUNCTION, not per file:
+ * a new list query inside `posts.service.ts` is a new offender even though the file is listed.
+ *
+ * A call site is a line that PASSES the option (`linkDoor: true`, `linkDoor: opened`, a spread of
+ * it), not the places that declare or read it (`linkDoor?:`, `opts.linkDoor !== true`).
  */
-const ALLOWED = new Set([
-  'spaces/reader-spaces.ts', // the predicate itself
-  'posts/post-openable.ts', // the by-id gate
-  'posts/posts.service.ts', // openVerdict, capabilities, reaction answer
-  'posts/republications.service.ts', // an association republishes by id
-  'posts/personal-republications.service.ts', // a carry-ask by id
-  'moderation/moderation.service.ts', // a report by id
+const ALLOWED_SITES = new Set([
+  'posts/post-openable.ts::readPostOpenVerdict', // the by-id gate itself
+  'posts/posts.service.ts::readerVisibleIds', // capability: what a moderator may act on
+  'posts/posts.service.ts::grantFreeVisibleIds', // capability: canVote / canRepublish, as the write accepts
+  'posts/posts.service.ts::personalRequestContext', // capability: canRequestRepublication
+  'posts/posts.service.ts::openVerdict', // getById, assertVisible, assertMayVote, comments
+  'posts/posts.service.ts::serveReactionsTo', // the answer of the ADD route
+  'posts/republications.service.ts::assertVisibleTo', // an association republishes by id
+  'posts/personal-republications.service.ts::assertVisibleWithoutGrant', // a carry-ask by id
+  'moderation/moderation.service.ts::assertOpenableBy', // a report by id
 ]);
+
+/** Files that declare or implement the option, not pass it. */
+const DECLARING = new Set(['spaces/reader-spaces.ts']);
 
 const SRC = join(__dirname, '..');
 
@@ -30,24 +41,48 @@ function sources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+const METHOD = /^ {2}(?:private |public |protected )?(?:async )?([A-Za-z_]\w*)\s*(?:<[^>]*>)?\(/;
+const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return']);
+const FUNCTION = /^(?:export )?(?:async )?function (\w+)/;
+
+/** `file::function` of every line that passes the option. */
+function callSites(): Map<string, number> {
+  const found = new Map<string, number>();
+  for (const path of sources(SRC)) {
+    const rel = path.slice(SRC.length + 1).replace(/\\/g, '/');
+    if (DECLARING.has(rel)) continue;
+    const lines = readFileSync(path, 'utf8').split('\n');
+    let current = '(top level)';
+    lines.forEach((line) => {
+      const m = METHOD.exec(line) ?? FUNCTION.exec(line);
+      if (m && !KEYWORDS.has(m[1])) current = m[1];
+      const code = line.trim();
+      if (code.startsWith('*') || code.startsWith('//') || code.startsWith('/*')) return;
+      if (!/\blinkDoor\b(?!\?)\s*[:,}]|\.\.\.\w*[Oo]pts/.test(line)) return;
+      if (!/\blinkDoor\b\s*:\s*(true|opened|opts\.linkDoor === true)\b|\blinkDoor,/.test(line)) {
+        return;
+      }
+      const key = `${rel}::${current}`;
+      found.set(key, (found.get(key) ?? 0) + 1);
+    });
+  }
+  return found;
+}
+
 describe('the link door allowlist', () => {
-  it('only the listed by-id files pass `linkDoor`', () => {
-    const offenders = sources(SRC)
-      .map((path) => path.slice(SRC.length + 1).replace(/\\/g, '/'))
-      .filter((rel) => /\blinkDoor\b/.test(readFileSync(join(SRC, rel), 'utf8')))
-      .filter((rel) => !ALLOWED.has(rel));
+  it('only the listed by-id call sites pass `linkDoor`', () => {
+    const offenders = [...callSites().keys()].filter((k) => !ALLOWED_SITES.has(k));
     if (offenders.length > 0) {
       throw new Error(
-        `${offenders.join(', ')}: a file uses the link door without being allowlisted: classify it as BY-ID (not a list, count, announcement or fan-out) in docs/wiki/decisions/2026-12-23/posts-open-by-link.md, then add it to ALLOWED`
+        `${offenders.join(', ')}: a call site passes the link door without being allowlisted: classify it as BY-ID (not a list, count, announcement or fan-out) in docs/wiki/decisions/2026-12-23/posts-open-by-link.md, then add it to ALLOWED_SITES`
       );
     }
     expect(offenders).toEqual([]);
   });
 
-  it('every allowlisted file still uses it (the list stays honest)', () => {
-    const unused = [...ALLOWED].filter(
-      (rel) => !/\blinkDoor\b/.test(readFileSync(join(SRC, rel), 'utf8'))
-    );
-    expect(unused).toEqual([]);
+  it('every allowlisted call site still passes it (the list stays honest)', () => {
+    const present = callSites();
+    const stale = [...ALLOWED_SITES].filter((k) => !present.has(k));
+    expect(stale).toEqual([]);
   });
 });

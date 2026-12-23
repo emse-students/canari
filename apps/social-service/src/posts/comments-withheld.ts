@@ -23,7 +23,7 @@ export function ownEntryOnly<V>(
 ): Record<string, V> {
   if (!viewerId || !isValue(value)) return Object.create(null) as Record<string, V>;
   if (isUnsafeObjectKey(viewerId)) {
-    logger.warn(`[READ_GRANT] own entry not served: viewer id is no safe key`);
+    logger.warn(`[COMMENTS_WITHHELD] own entry not served: viewer id is no safe key`);
     return Object.create(null) as Record<string, V>;
   }
   return withOwnEntry<V>(null, viewerId, value);
@@ -45,7 +45,7 @@ export function otherReactionCounts(
   for (const [userId, type] of Object.entries(reactions ?? {})) {
     if (userId === viewerId || typeof type !== 'string') continue;
     if (isUnsafeObjectKey(type)) {
-      logger.warn(`[READ_GRANT] a reaction of an unsafe type left out of the tally`);
+      logger.warn(`[COMMENTS_WITHHELD] a reaction of an unsafe type left out of the tally`);
       continue;
     }
     counts.set(type, (counts.get(type) ?? 0) + 1);
@@ -99,8 +99,8 @@ export function withheldPolls(polls: unknown, viewerId: string | undefined): unk
  * Strips, IN PLACE, what a withheld reader is not handed of one served post: `comments` and
  * `commentCount` go, the reactions become their own entry plus `otherReactionCounts`, the polls
  * become tallies, and `canSeeComments: false` tells the client to draw no comment control. Called by
- * the two points every served post goes through (`PostsService.shapeListRow`,
- * `toPublicPostFromEntity`), after `servePolls`.
+ * the one point that serves a reader's OWN moderation-hidden post read-only
+ * (`PostsService.toPublicPostFromEntity`), after `servePolls`.
  */
 export function withholdCommentsAndPeople(
   post: Record<string, any>,

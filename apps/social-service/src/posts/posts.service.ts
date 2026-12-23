@@ -255,9 +255,10 @@ interface PostViewerContext {
   grantFreeIds: Set<string>;
   /**
    * Of `grantFreeIds`, those the reader sees FIRST-HAND - leaving member reposts out too
-   * (`memberReposts: false`): what a republication enforces, so an association is never the second
-   * step of a chain that began with a member's repost (WP-F6, Opus review 2026-11-01). A vote keeps
-   * `grantFreeIds`: a repost opens a post to every reader-side act a follow opens.
+   * (`memberReposts: false`) - and, since 2026-12-23, with the link door (`linkDoor`): what a
+   * republication enforces. A member repost is a hop, not a limit: a reader reached through one holds
+   * the post by its link like anyone. Offered on feed pages too, so a named reader or a BDE moderator
+   * now gets `canVote` / `canRepublish` from the feed, exactly when the by-id write accepts them.
    */
   firstHandIds: Set<string>;
   /**
@@ -1075,9 +1076,9 @@ export class PostsService {
     viewer: PostViewerContext
   ): boolean {
     if (!viewer.viewerId || !post.associationId) return false;
-    // A grant opens a post to read only, and a member's repost is not a door an association
-    // republishes through (no chain): either is a 404 (`RepublicationsService`). An admin too: a
-    // republication is participation, asked of their own first-hand sight (2026-11-14).
+    // The offer is what the write accepts (`RepublicationsService.assertVisibleTo`): the audience
+    // without a grant or a member repost, or the post's link door (2026-12-23). An admin too: a
+    // republication is participation, asked of their own sight (2026-11-14).
     if (!post.id || !viewer.firstHandIds.has(post.id)) return false;
     if (viewer.isGlobalAdmin) return true;
     const already = new Set((post.republishedBy ?? []).map((r) => r.id));
