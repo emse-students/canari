@@ -92,7 +92,8 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
   carries `s`, so an onlooker would take the address and leave a device that could never be anchored. After the claim
   only that account posts, reads or acknowledges: another account's claim is 409 `pairing-taken` (also when two claim in
   the same instant: the loser of the unique index), its post is 403 `not-your-mailbox`, a post to an unclaimed or
-  expired address is 404 `not-claimed`, its read is an empty list and its acknowledgement removes nothing.
+  expired address is 404 `not-claimed`, its read is `none` and its acknowledgement removes nothing. The codes do tell claimed from not claimed; harmless, since the address is 256 bits only the QR reveals.
+- **Expiry is an answer, not a client clock**: a read says `live` (messages so far, none yet is live and empty), `expired` (the account's own, not yet swept) or `none`; a claim that replaced the same account's expired pairing says `replaced-expired` (the PC's anchor may be lost); another account's claim of an expired address is 409 `pairing-taken` until the sweep removed it. Slice 4's rules (discard `s` on expiry or 409; the phone claims before it signs and aborts on 409) are in the design.
 - **Expiry is durable state, not a timer**: a pairing ends at its owner row's `expiresAt` (about ten minutes after the
   claim, database clock), every read filters on it, so an expired pairing is refused with no sweep having run. The daily
   sweep (04:25) and every claim of the same address only reclaim room; nothing depends on them.

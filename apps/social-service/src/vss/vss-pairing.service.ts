@@ -44,28 +44,37 @@ export class VssPairingService {
   constructor(private readonly db: DataSource) {}
 
   /**
-   * The PC takes an address for its account. Idempotent for that account (a reloaded page claims again); another
-   * account's live claim is 409 `pairing-taken`; too many open pairings of the account is 409 `too-many-pairings`.
+   * The PC takes an address for its account. Idempotent for that account while its claim lives (a reloaded page
+   * claims again): `claimed`. Another account's claim, LIVE OR EXPIRED, is 409 `pairing-taken`: an expired row
+   * stays its owner's, dead, until the sweep removes it, never a stranger's. The owner's own expired row is
+   * replaced and the answer is `replaced-expired`, so the PC knows its anchor may be lost and starts over with a
+   * new `s`. Too many open pairings of the account is 409 `too-many-pairings`.
    */
-  async claim(account: string, address: Buffer): Promise<void> {
-    await this.guarded('claim', () =>
+  async claim(
+    account: string,
+    address: Buffer
+  ): Promise<{ state: 'claimed' | 'replaced-expired' }> {
+    return this.guarded('claim', () =>
       this.db.transaction(async (m) => {
         await this.lockAccount(m, account);
-        await m.query(
-          `DELETE FROM vss_pairing_owners WHERE "address" = $1 AND "expiresAt" <= now()`,
+        const owners: { userId: string; live: boolean }[] = await m.query(
+          `SELECT "userId", "expiresAt" > now() AS live FROM vss_pairing_owners WHERE "address" = $1`,
           [address]
         );
-        const owners: { userId: string }[] = await m.query(
-          `SELECT "userId" FROM vss_pairing_owners WHERE "address" = $1`,
-          [address]
-        );
+        let replaced = false;
         if (owners.length > 0) {
           if (owners[0].userId !== account) {
             this.logger.warn('[VSS] pairing claim refused: pairing-taken');
             throw new ConflictException({ code: 'pairing-taken' });
           }
-          this.logger.debug('[VSS] pairing claim: the same account again, kept once');
-          return;
+          if (owners[0].live) {
+            this.logger.debug('[VSS] pairing claim: the same account again, kept once');
+            return { state: 'claimed' as const };
+          }
+          // The owner's own pairing ran out: its messages go with it, and the PC is told.
+          await m.query(`DELETE FROM vss_pairing_owners WHERE "address" = $1`, [address]);
+          replaced = true;
+          this.logger.warn('[VSS] pairing claim replaces an expired pairing of the same account');
         }
         const [{ open }]: { open: number }[] = await m.query(
           `SELECT count(*)::int AS open FROM vss_pairing_owners WHERE "userId" = $1 AND "expiresAt" > now()`,
@@ -81,6 +90,7 @@ export class VssPairingService {
           [address, account, PAIRING_TTL_MINUTES]
         );
         this.logger.debug('[VSS] pairing claimed');
+        return { state: replaced ? ('replaced-expired' as const) : ('claimed' as const) };
       })
     );
   }
@@ -135,17 +145,32 @@ export class VssPairingService {
     );
   }
 
-  /** The live messages of an address, oldest first; none when absent, expired or another account's. Idempotent. */
-  async read(account: string, address: Buffer): Promise<Buffer[]> {
+  /**
+   * What the account's pairing holds, as a STATE the database clock decides (never the client's): `live` with the
+   * messages so far (none yet is `live` and empty), `expired` for the account's own pairing past its date and
+   * not yet swept (its messages are never served), `none` for an address not claimed, swept, or another
+   * account's. Idempotent.
+   */
+  async read(
+    account: string,
+    address: Buffer
+  ): Promise<{ state: 'live' | 'expired' | 'none'; messages: Buffer[] }> {
     return this.guarded('read', async () => {
-      const rows: { body: Buffer }[] = await this.db.query(
-        `SELECT g."body" FROM vss_pairing_messages g
-           JOIN vss_pairing_owners o ON o."address" = g."address"
-          WHERE g."address" = $1 AND o."userId" = $2 AND o."expiresAt" > now() ORDER BY g."seq"`,
+      const owners: { live: boolean }[] = await this.db.query(
+        `SELECT "expiresAt" > now() AS live FROM vss_pairing_owners WHERE "address" = $1 AND "userId" = $2`,
         [address, account]
       );
+      if (owners.length === 0) return { state: 'none' as const, messages: [] };
+      if (!owners[0].live) {
+        this.logger.debug('[VSS] pairing read: expired');
+        return { state: 'expired' as const, messages: [] };
+      }
+      const rows: { body: Buffer }[] = await this.db.query(
+        `SELECT "body" FROM vss_pairing_messages WHERE "address" = $1 ORDER BY "seq"`,
+        [address]
+      );
       this.logger.debug(`[VSS] pairing read: ${rows.length} message(s)`);
-      return rows.map((r) => r.body);
+      return { state: 'live' as const, messages: rows.map((r) => r.body) };
     });
   }
 
@@ -195,9 +220,14 @@ export class VssPairingService {
     } catch (e) {
       if (e instanceof HttpException) throw e;
       if (isUniqueViolation(e)) {
-        // Two accounts claimed one fresh address at the same instant: the loser lost the race for it.
-        this.logger.warn(`[VSS] pairing ${what} refused: pairing-taken`);
-        throw new ConflictException({ code: 'pairing-taken' });
+        if (what === 'claim') {
+          // Two accounts claimed one fresh address at the same instant: the loser lost the race for it.
+          this.logger.warn('[VSS] pairing claim refused: pairing-taken');
+          throw new ConflictException({ code: 'pairing-taken' });
+        }
+        // Nothing but a claim writes a unique key a stranger can hold: elsewhere it is a defect, not a refusal.
+        this.logger.error(`[VSS] pairing ${what} hit a unique violation it never expects`);
+        throw new InternalServerErrorException();
       }
       const { name, code } = e as Error & { code?: string };
       this.logger.error(`[VSS] pairing ${what} failed: ${name} ${code ?? ''}`);

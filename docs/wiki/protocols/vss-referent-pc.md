@@ -86,14 +86,25 @@ scans it. (The typed-line branch of the first draft is deleted with the rule: no
   The PC opens it and takes that head as its anchor, **and refuses an anchor whose chain does not admit
   its own device id**. Its first chain is kept only then (`not-anchored` stays).
 - **The mailbox**: THE PC CLAIMS THE ADDRESS FIRST, signed in, before it draws the QR (the address comes from `s`,
-  which the QR carries, so an onlooker who sees the QR cannot take it). Only the claiming account then posts, reads or
-  acknowledges: the owner is never "whoever posted first". The owner row carries a SHORT-LIVED account column
+  which the QR carries, so an onlooker who sees the QR could otherwise post first). Only the claiming account then
+  posts, reads or acknowledges: the owner is never "whoever posted first". The answers do tell "claimed" from "not
+  claimed" (409 `pairing-taken`, 404 `not-claimed`, a read's `state`); that is harmless, because the address is 256
+  bits that only the QR reveals, so nobody can probe for one. The owner row carries a SHORT-LIVED account column
   (deleted with its messages, on ack or expiry); a read is idempotent until the PC acknowledges or the pairing expires
   (about ten minutes, the date truncated to the minute), so a lost answer can be read again. The rows are an address,
   an account, an expiry and the ciphertext. Its routes write no access line.
 - **A retry resends the IDENTICAL ciphertext** (the server keeps the same bytes once), and **the phone never reuses
   a nonce for a different head**: the key is fixed by `s`, so under AES-GCM a repeated nonce on two plaintexts would
   break it. A different head is a new message with a fresh nonce (at most four per address).
+- **Expiry is the server's answer, never a client clock.** A read says `live` (with the messages so far, none yet is
+  `live` and empty), `expired` (the account's own pairing ran out and is not yet swept) or `none` (not claimed, swept, or
+  another account's); a claim that replaced the SAME account's expired pairing answers `replaced-expired`, and one on
+  another account's address, live OR expired, is 409 `pairing-taken` until the sweep removed the row, so an expired
+  address stays its owner's, dead, never a stranger's.
+- **Slice 4's rules, so a squatted or expired address never gains a device:** on `expired`, `none` after a claim,
+  `replaced-expired` or 409 `pairing-taken`, **the PC discards `s` and draws a new one, and never re-claims an old
+  `s`**. **The phone calls claim (same account, idempotent) BEFORE it signs the type 12 entry and aborts on a 409**, so an
+  address someone else holds never receives a signed device.
 - **The PC polls every 3 seconds** (20 reads a minute against the budget of 60) until it holds a message, then
   acknowledges; it stops at the acknowledgement, at the expiry or when the space is left.
 - **A reload after the phone signed**: the PC keeps `s`, wrapped beside the blob, until it is anchored, so

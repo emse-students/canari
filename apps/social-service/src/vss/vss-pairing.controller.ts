@@ -24,12 +24,12 @@ const WRITES_PER_MINUTE = 10;
 export class VssPairingController {
   constructor(private readonly pairing: VssPairingService) {}
 
-  /** The PC claims its address, signed in, BEFORE it draws the QR; idempotent for the same account. */
+  /** The PC claims its address, signed in, BEFORE it draws the QR; idempotent for the same account while its claim lives; `replaced-expired` when it replaced its own expired one. */
   @Post(':address/claim')
-  @HttpCode(204)
+  @HttpCode(200)
   @Throttle({ default: { limit: WRITES_PER_MINUTE, ttl: 60_000 } })
   async claim(@Headers('x-user-id') userId: string, @Param('address') address: string) {
-    await this.pairing.claim(userId, Buffer.from(hex32OrNotFound(address), 'hex'));
+    return this.pairing.claim(userId, Buffer.from(hex32OrNotFound(address), 'hex'));
   }
 
   /** Leaves one sealed message at an address its account claimed; the same bytes again are kept once. */
@@ -52,8 +52,11 @@ export class VssPairingController {
   @Get(':address')
   @Throttle({ default: { limit: READS_PER_MINUTE, ttl: 60_000 } })
   async read(@Headers('x-user-id') userId: string, @Param('address') address: string) {
-    const messages = await this.pairing.read(userId, Buffer.from(hex32OrNotFound(address), 'hex'));
-    return { messages: messages.map((m) => m.toString('base64')) };
+    const { state, messages } = await this.pairing.read(
+      userId,
+      Buffer.from(hex32OrNotFound(address), 'hex')
+    );
+    return { state, messages: messages.map((m) => m.toString('base64')) };
   }
 
   /** The PC took its messages: they are deleted, with the account column. Idempotent. */

@@ -95,6 +95,11 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     routes = new VssPairingController(new VssPairingService(db));
   });
 
+  // Each test starts with no open pairing, so the per-account bound is only ever the one under test.
+  afterEach(async () => {
+    await db.query('DELETE FROM vss_pairing_owners');
+  });
+
   afterAll(async () => {
     await db?.destroy();
     await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -103,15 +108,23 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
 
   it('round trip: the PC claims, the phone posts, the PC reads again and again, acknowledges, and finds nothing', async () => {
     const address = freshAddress();
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [] });
-    await routes.claim(PHONE, address);
-    await routes.claim(PHONE, address); // a reloaded PC claims again: kept once
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
+    expect(await routes.claim(PHONE, address)).toEqual({ state: 'claimed' });
+    // Nothing yet is a live pairing with no message, not an absent one.
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'live', messages: [] });
+    expect(await routes.claim(PHONE, address)).toEqual({ state: 'claimed' }); // a reloaded PC: kept once
     await routes.post(PHONE, address, { message: message('anchor') });
     // Idempotent until the acknowledgement, so a lost answer can be read again.
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [message('anchor')] });
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [message('anchor')] });
+    expect(await routes.read(PHONE, address)).toEqual({
+      state: 'live',
+      messages: [message('anchor')],
+    });
+    expect(await routes.read(PHONE, address)).toEqual({
+      state: 'live',
+      messages: [message('anchor')],
+    });
     await routes.acknowledge(PHONE, address);
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [] });
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
     await routes.acknowledge(PHONE, address); // idempotent
   });
 
@@ -133,11 +146,17 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     takeLogged('warn', '[VSS] pairing claim refused: pairing-taken');
     // The owner's phone is not shut out.
     await routes.post(PHONE, address, { message: message('mine') });
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [message('mine')] });
+    expect(await routes.read(PHONE, address)).toEqual({
+      state: 'live',
+      messages: [message('mine')],
+    });
     // A read sees an empty address and an acknowledgement removes nothing.
-    expect(await routes.read(STRANGER, address)).toEqual({ messages: [] });
+    expect(await routes.read(STRANGER, address)).toEqual({ state: 'none', messages: [] });
     await routes.acknowledge(STRANGER, address);
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [message('mine')] });
+    expect(await routes.read(PHONE, address)).toEqual({
+      state: 'live',
+      messages: [message('mine')],
+    });
   });
 
   it('answers the loser of a cross-account claim race with pairing-taken', async () => {
@@ -159,6 +178,7 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     await routes.post(PHONE, address, { message: message('one') });
     await routes.post(PHONE, address, { message: message('two') });
     expect(await routes.read(PHONE, address)).toEqual({
+      state: 'live',
       messages: [message('one'), message('two')],
     });
   });
@@ -185,7 +205,9 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     const address = await claimed();
     await routes.post(PHONE, address, { message: message('late') });
     await expire(address);
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [] });
+    // A DISTINCT answer, from the database clock: not the empty list of "nothing yet".
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'expired', messages: [] });
+    expect(await routes.read(STRANGER, address)).toEqual({ state: 'none', messages: [] });
     expect(await refusal(routes.post(PHONE, address, { message: message('later') }))).toEqual([
       404,
       'not-claimed',
@@ -198,15 +220,52 @@ maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
     expect(await service.sweep()).toBe(0);
     expect(await owners(address)).toEqual([]);
     expect(await messageCount(address)).toBe(0);
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
   });
 
-  it('lets a new pairing take an address whose claim expired, even for another account', async () => {
+  it("keeps an expired address its owner's until the sweep: a stranger is refused, the owner learns it ran out", async () => {
+    const address = await claimed();
+    await routes.post(PHONE, address, { message: message('old') });
+    await expire(address);
+    // A stranger never takes an expired address, however long ago it ended.
+    expect(await refusal(routes.claim(STRANGER, address))).toEqual([409, 'pairing-taken']);
+    takeLogged('warn', '[VSS] pairing claim refused: pairing-taken');
+    expect(await owners(address)).toEqual([{ userId: PHONE }]);
+    // The owner's own claim replaces it, and is told so (its anchor may be lost): the old messages are gone.
+    expect(await routes.claim(PHONE, address)).toEqual({ state: 'replaced-expired' });
+    takeLogged('warn', '[VSS] pairing claim replaces an expired pairing of the same account');
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'live', messages: [] });
+  });
+
+  it('lets a stranger take an expired address only once the sweep removed it', async () => {
     const address = await claimed();
     await expire(address);
-    await routes.claim(STRANGER, address);
-    await routes.post(STRANGER, address, { message: message('new') });
-    expect(await routes.read(STRANGER, address)).toEqual({ messages: [message('new')] });
-    expect(await routes.read(PHONE, address)).toEqual({ messages: [] });
+    await new VssPairingService(db).sweep();
+    expect(await routes.claim(STRANGER, address)).toEqual({ state: 'claimed' });
+    expect(await routes.read(PHONE, address)).toEqual({ state: 'none', messages: [] });
+  });
+
+  it('holds the bound of open pairings against claims of one account at once (the account lock)', async () => {
+    const account = 'account-racing';
+    const results = await Promise.allSettled(
+      Array.from({ length: PAIRING_LIVE_PER_ACCOUNT + 3 }, () =>
+        routes.claim(account, freshAddress())
+      )
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(PAIRING_LIVE_PER_ACCOUNT);
+    const refused = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect(refused).toHaveLength(3);
+    for (const r of refused) {
+      expect((r.reason as HttpException).getResponse()).toEqual({ code: 'too-many-pairings' });
+    }
+    takeLogged('warn', '[VSS] pairing claim refused: too-many-pairings', 3);
+    expect(
+      (
+        await db.query('SELECT count(*)::int AS n FROM vss_pairing_owners WHERE "userId" = $1', [
+          account,
+        ])
+      )[0].n
+    ).toBe(PAIRING_LIVE_PER_ACCOUNT);
   });
 
   it('bounds an address, an account and a message', async () => {

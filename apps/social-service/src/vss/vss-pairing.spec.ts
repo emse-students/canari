@@ -47,6 +47,23 @@ describe('the pairing mailbox (what needs no database)', () => {
     warn.mockRestore();
   });
 
+  it('treats a unique violation outside a claim as a defect with its own log line, never as pairing-taken', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const db = {
+      transaction: jest.fn().mockRejectedValue(Object.assign(new Error('dup'), { code: '23505' })),
+    };
+    const service = new VssPairingService(db as never);
+    const failure = await service
+      .post('a', Buffer.alloc(32, 1), Buffer.alloc(8, 1))
+      .catch((e) => e);
+    expect(failure).toBeInstanceOf(HttpException);
+    expect(failure.getStatus()).toBe(500);
+    expect(error).toHaveBeenCalledWith(
+      '[VSS] pairing post hit a unique violation it never expects'
+    );
+    error.mockRestore();
+  });
+
   it('names every refusal by a code, so a refusal is a type and never prose', async () => {
     const src = readFileSync(join(__dirname, 'vss-pairing.service.ts'), 'utf8');
     expect(src).not.toMatch(/new NotFoundException\(\)/);
