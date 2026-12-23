@@ -71,13 +71,51 @@ export function groupedHex(hex: string, size = 4): string {
   return hex.match(new RegExp(`.{1,${size}}`, 'g'))?.join(' ') ?? '';
 }
 
+/** Hex digits of each hash kept in the short form: 20 digits are 80 bits per hash, 160 together. */
+const SHORT_DIGITS = 20;
+
 /**
- * The short form two people compare face to face: the first 16 hex digits of the genesis and of the
- * checkpoint, grouped. Short enough to read out, long enough that a server cannot grind a chain to
- * match by accident; the full 64 digits are what enters the source.
+ * The short form two people compare face to face: the checkpoint length, then the first 20 hex digits
+ * (80 bits) of the genesis and of the checkpoint, grouped by five. Short enough to read out; long
+ * enough that grinding a chain to match one hash costs about 2^80 hashes and both hashes at once more.
+ * The full 64 digits are what enters the source; the length is read too, so a different checkpoint is
+ * seen at once.
  */
-export function shortFingerprint(f: Pick<Fingerprint, 'genesis' | 'hash'>): string {
-  return `${groupedHex(f.genesis.slice(0, 16))} / ${groupedHex(f.hash.slice(0, 16))}`;
+export function shortFingerprint(f: Pick<Fingerprint, 'genesis' | 'hash' | 'length'>): string {
+  const part = (hex: string) => groupedHex(hex.slice(0, SHORT_DIGITS), 5);
+  return `${f.length} · ${part(f.genesis)} / ${part(f.hash)}`;
+}
+
+/** Strips what a person reading aloud or typing varies: case, spaces, the dot and the slash. */
+const squeeze = (text: string) => text.toLowerCase().replace(/[\s·/.-]+/g, '');
+
+/**
+ * Whether what the root read aloud IS this fingerprint's short form. The pin tool refuses to write unless
+ * it does: it takes the root's own word, not the server's chain, as the thing the pin is checked against.
+ */
+export function rootReadsMatch(
+  read: string,
+  f: Pick<Fingerprint, 'genesis' | 'hash' | 'length'>
+): boolean {
+  return squeeze(read) !== '' && squeeze(read) === squeeze(shortFingerprint(f));
+}
+
+/**
+ * The fingerprint of `chain` at `length`, only when its checkpoint hash IS `head`, the hash a device judged
+ * for that length itself. A chain that does not hash to the judged head is the server's word against the
+ * phone's: nothing is returned and the refusal is logged by the caller's `log`.
+ */
+export async function fingerprintIfJudged(
+  id: string,
+  chain: readonly string[],
+  length: number,
+  head: string,
+  log: (line: string) => void
+): Promise<Fingerprint | null> {
+  const f = await fingerprintOf(id, chain, length);
+  if (f.hash === head) return f;
+  log('the served chain does not hash to the head this phone judged: no fingerprint');
+  return null;
 }
 
 const HEAD = 'export const SCHEME_PINS: Readonly<Record<string, SchemePin>> = ';
@@ -112,6 +150,12 @@ export function withPin(source: string, f: Fingerprint): string {
   }
   if (before && f.length < before.length) {
     throw new Error(`the held checkpoint is at ${before.length}, longer than ${f.length}`);
+  }
+  const keys = [...source.slice(source.indexOf(HEAD)).matchAll(/'[0-9a-f-]{36}':/g)].length;
+  if (keys !== held.length) {
+    throw new Error(
+      `pins.ts holds ${keys} scheme keys but ${held.length} readable pins: edit it by hand`
+    );
   }
   const all = [...held.filter((p) => p.id !== f.id), f].sort((a, b) => a.id.localeCompare(b.id));
   const rendered = all

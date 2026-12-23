@@ -120,9 +120,10 @@ The presence-bound key path (#5048) read on `1.12.0-alpha.1`, on the dev estate,
 
 ## Notifications
 
-A referent may be told, by a push, that something happened in a dossier they read (owner, 2026-12-19;
-charter principle 3, a notification is something the reader asks for). It is **ON until switched off** (owner, 2026-12-23), **neutral**
-and **push only**:
+A referent may be told, by a push, that something happened in a dossier they read (owner, 2026-12-19, opt-in then;
+**ON until switched off since 2026-12-23**, where principle 3 gives way knowingly: being a referent is a role
+accepted face to face and the notice names nothing,
+[decision](decisions/2026-12-23/vss-the-first-real-scheme.md)). It is **neutral** and **push only**:
 
 - **One switch, ON by default since 2026-12-23** (it was opt-in): category `referent_activity` (a plain opt-out category since; it was one like
   `booking_managers`, floor `1.12.0`), switched on the referents' home page (`/vss/referents`) and

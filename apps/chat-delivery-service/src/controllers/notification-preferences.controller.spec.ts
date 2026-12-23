@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { NotificationPreferencesController } from './notification-preferences.controller';
 import { callsAllowedFor } from '../entities/group-member.entity';
 
@@ -107,6 +107,7 @@ describe('NotificationPreferencesController', () => {
   });
 
   it('drops the referents push from enabled instead of refusing it: it is on by default now (2026-12-23)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const r = await controller.put(
       'u1',
       { disabled: [], enabled: ['suggestions', 'referent_activity'] },
@@ -114,6 +115,12 @@ describe('NotificationPreferencesController', () => {
     );
     expect(r.enabled).toEqual(['suggestions']);
     expect(merged()[3]).toBe('["suggestions"]');
+    // A signal, not a silent path: the drop is logged with the client version.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('legacy opt-in id referent_activity')
+    );
+    expect(String(warn.mock.calls.at(-1)?.[0])).toContain('client=1.12.2');
+    warn.mockRestore();
   });
 
   it('keeps the stored choice for every category a headerless build (up to 1.6.9) cannot name', async () => {

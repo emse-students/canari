@@ -326,10 +326,15 @@
                 m.vss_privacy_readers(),
                 m.vss_privacy_anonymous(),
                 m.vss_privacy_code(),
-                ...(isTauriRuntime() ? [] : [m.vss_privacy_device(), m.vss_privacy_web()]),
+                ...(isTauriRuntime() ? [] : [m.vss_privacy_web()]),
               ].join(' ')}
             />
           </h2>
+          <!-- What must be read to act safely stays visible, one short line each (charter, principle 1). -->
+          <ul class="text-text-main mt-3 list-disc space-y-1 pl-5 text-sm">
+            <li>{m.vss_privacy_identify()}</li>
+            {#if !isTauriRuntime()}<li>{m.vss_privacy_device()}</li>{/if}
+          </ul>
           <div class="border-cn-border mt-5 border-t pt-4">
             <ReaderList people={scheme.people} {nameOf} title={m.vss_referents()} />
           </div>

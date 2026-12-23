@@ -5,13 +5,14 @@
 //   bun tools/vss-pin/pin.mjs write <dispositif id> [--length N] [--url ...]
 //
 // The chain is read from the served route, which is NOT the trust anchor: `show` prints the short
-// fingerprint the root reads on its own phone (Team page, "Empreinte"), and nothing is written until a
-// human has compared the two. `write` therefore refuses without `--confirmed-on-the-root-phone`.
+// code the root reads on its own phone (Team page, "Code de verification"). `write` takes what the root
+// READ ALOUD (`--root-reads "<code>"`) and refuses unless it equals the code computed from the chain.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   fingerprintOf,
   groupedHex,
+  rootReadsMatch,
   shortFingerprint,
   withPin,
 } from '../../frontend/src/lib/vss/pinText.ts';
@@ -45,14 +46,16 @@ if (command === 'list') {
   console.log(`entries     ${chain.length} served, checkpoint at ${pin.length}`);
   console.log(`genesis     ${groupedHex(pin.genesis)}`);
   console.log(`checkpoint  ${groupedHex(pin.hash)}`);
-  console.log(`SHORT (compare with the root's screen): ${shortFingerprint(pin)}`);
+  console.log(`SHORT (the root reads this on her phone): ${shortFingerprint(pin)}`);
   if (command === 'write') {
-    if (!process.argv.includes('--confirmed-on-the-root-phone')) {
-      throw new Error('compare the SHORT form with the root phone first, then add --confirmed-on-the-root-phone');
+    const read = option('root-reads');
+    if (read === undefined || !rootReadsMatch(read, pin)) {
+      console.error('[vss-pin] refused: what the root reads does not match the chain served');
+      throw new Error('give --root-reads "<the code the root reads aloud>", identical to the SHORT line');
     }
     writeFileSync(PINS, withPin(readFileSync(PINS, 'utf8'), pin));
     console.log(`written to ${PINS}; now: cd frontend && bun run format`);
   }
 } else {
-  throw new Error('usage: pin.mjs list | show <id> | write <id> [--length N] [--url BASE]');
+  throw new Error('usage: pin.mjs list | show <id> | write <id> --length N --root-reads "..." [--url BASE]');
 }

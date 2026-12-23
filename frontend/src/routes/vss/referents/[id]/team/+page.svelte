@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Crown, RefreshCw, ShieldCheck, Smartphone, UserPlus } from '@lucide/svelte';
+  import { CircleHelp, Crown, RefreshCw, ShieldCheck, Smartphone, UserPlus } from '@lucide/svelte';
   import { page } from '$app/state';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
@@ -23,7 +23,12 @@
     spaceFailure,
   } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
-  import { fingerprintOf, groupedHex, shortFingerprint, type Fingerprint } from '$lib/vss/pinText';
+  import {
+    fingerprintIfJudged,
+    groupedHex,
+    shortFingerprint,
+    type Fingerprint,
+  } from '$lib/vss/pinText';
 
   /**
    * THE TEAM, judged on this phone from the signed chain: who is in post, what waits for a second
@@ -67,6 +72,11 @@
     return profile
       ? m.vss_ref_server_name({ name: profile })
       : m.vss_referent_unnamed({ ref: account.slice(0, 6) });
+  }
+
+  /** A name only the profile vouches for: no colleague signed one yet. */
+  function unconfirmed(account: string): boolean {
+    return signedName(account, team.document) === null && Boolean(profileNames[account]);
   }
 
   async function learnNames(): Promise<void> {
@@ -221,19 +231,20 @@
       fingerprint = null;
       return;
     }
-    void fingerprintOf(id, chain, length).then(
+    // A result that arrives after the view moved on is stale: the cleanup drops it.
+    let current = true;
+    fingerprintIfJudged(id, chain, length, head, (line) => Log.d('VSS', line)).then(
       (f) => {
-        if (f.hash === head) fingerprint = f;
-        else {
-          Log.d(
-            'VSS',
-            'the served chain does not hash to the head this phone judged: no fingerprint'
-          );
-          fingerprint = null;
-        }
+        if (current) fingerprint = f;
       },
-      (e) => Log.d('VSS', 'the fingerprint could not be computed', e)
+      (e) => {
+        Log.d('VSS', 'the fingerprint could not be computed', e);
+        if (current) fingerprint = null;
+      }
     );
+    return () => {
+      current = false;
+    };
   });
 
   onMount(() => void load());
@@ -392,6 +403,15 @@
             <li class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-4">
               <p class="text-text-main flex flex-wrap items-center gap-2 font-bold">
                 {nameOf(referent.account)}
+                {#if unconfirmed(referent.account)}
+                  <span
+                    title={m.vss_ref_unconfirmed_name()}
+                    role="img"
+                    aria-label={m.vss_ref_unconfirmed_name()}
+                  >
+                    <CircleHelp size={14} class="text-text-muted" />
+                  </span>
+                {/if}
                 {#if referent.root}
                   <span class="text-accent inline-flex items-center gap-1 text-xs">
                     <Crown size={14} />{m.vss_ref_root()}

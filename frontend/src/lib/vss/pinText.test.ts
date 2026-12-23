@@ -3,7 +3,9 @@ import {
   fingerprintFault,
   fingerprintOf,
   groupedHex,
+  fingerprintIfJudged,
   readPins,
+  rootReadsMatch,
   shortFingerprint,
   withPin,
 } from './pinText';
@@ -43,9 +45,37 @@ describe('the fingerprint of a served chain', () => {
 
   it('is read aloud in groups of four, genesis then checkpoint', () => {
     expect(groupedHex('abcdef0123')).toBe('abcd ef01 23');
-    expect(shortFingerprint({ genesis: 'a'.repeat(64), hash: 'b'.repeat(64) })).toBe(
-      'aaaa aaaa aaaa aaaa / bbbb bbbb bbbb bbbb'
+    expect(shortFingerprint({ genesis: 'a'.repeat(64), hash: 'b'.repeat(64), length: 4 })).toBe(
+      '4 · aaaaa aaaaa aaaaa aaaaa / bbbbb bbbbb bbbbb bbbbb'
     );
+  });
+});
+
+describe('what the root reads aloud', () => {
+  const pin = { genesis: 'a1'.repeat(32), hash: 'b2'.repeat(32), length: 3 };
+
+  it('matches the short form however it is spoken, typed or spaced', () => {
+    const short = shortFingerprint(pin);
+    expect(rootReadsMatch(short, pin)).toBe(true);
+    expect(rootReadsMatch(short.toUpperCase().replaceAll(' ', ''), pin)).toBe(true);
+  });
+
+  it('refuses another code, another length, a part of it and nothing at all', () => {
+    expect(rootReadsMatch(shortFingerprint({ ...pin, hash: 'c3'.repeat(32) }), pin)).toBe(false);
+    expect(rootReadsMatch(shortFingerprint({ ...pin, length: 4 }), pin)).toBe(false);
+    expect(rootReadsMatch(shortFingerprint(pin).slice(0, 20), pin)).toBe(false);
+    expect(rootReadsMatch('  ', pin)).toBe(false);
+  });
+});
+
+describe('a chain checked against the head the phone judged', () => {
+  it('returns the fingerprint on agreement, and null with a log line when the server differs', async () => {
+    const lines: string[] = [];
+    const ok = await fingerprintIfJudged(ID, [ABC], 1, ABC_HASH, (l) => lines.push(l));
+    expect(ok?.hash).toBe(ABC_HASH);
+    expect(lines).toEqual([]);
+    expect(await fingerprintIfJudged(ID, [ABC], 1, EMPTY_HASH, (l) => lines.push(l))).toBeNull();
+    expect(lines).toHaveLength(1);
   });
 });
 
@@ -64,6 +94,11 @@ describe('entering a pin into pins.ts', () => {
     const later = { ...pin, length: 4, hash: EMPTY_HASH };
     const written = withPin(withPin(withPin(SOURCE, pin), other), later);
     expect(readPins(written)).toEqual([later, other]);
+  });
+
+  it('refuses to rewrite a pins.ts it cannot read in full', () => {
+    const odd = `${SOURCE.slice(0, -4)}{\n  '${ID}': { genesis: 'xyz' },\n};\n`;
+    expect(() => withPin(odd, pin)).toThrow(/by hand/);
   });
 
   it('refuses a silent overwrite by another genesis, a shorter checkpoint and a malformed pin', () => {

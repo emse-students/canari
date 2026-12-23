@@ -50,11 +50,12 @@ installed, signed in) opens `/vss/referents/join`, scans it, then shows their CA
 signs ("Signer"). Both screens are side by side: this is the verification, the server relays nothing. Then
 the root confirms the newcomer ("confirmed" referents count for the two-person acts). Repeat per student
 referent; each new one can also be coopted by any referent in post. Verify: the Team page of both phones
-lists both people and the journal shows the act.
+lists both people and the history shows the act. **Every referent coopted must run the release that carries
+this change** (the activity switch is on by default from it; an older build draws a switch that looks off).
 
-**5. Read the fingerprint on the root's phone (root + lead, together or on a call).** Team page of the root,
-section "Empreinte du dispositif": the SHORT form, `aaaa bbbb cccc dddd / eeee ffff gggg hhhh` (genesis
-then checkpoint). Choose the checkpoint: the pin covers the chain up to the length shown, so take it AFTER
+**5. Read the code on the root's phone (root + lead, together or on a call).** Team page of the root,
+section "Code de vérification": the SHORT form, `N · aaaaa bbbbb ccccc ddddd / eeeee fffff ggggg hhhhh` (the
+checkpoint length N, then 20 hex digits of the genesis and of the checkpoint, 80 bits each). Choose the checkpoint: the pin covers the chain up to the length shown, so take it AFTER
 step 4 (a longer checkpoint bounds a rollback better), then stop adding referents until the pin is
 compiled (more entries after the checkpoint are fine, they are checked as a continuation).
 
@@ -64,10 +65,16 @@ compiled (more entries after the checkpoint are fine, they are checked as a cont
 bun tools/vss-pin/pin.mjs show <id> --length <N shown on the root's screen>
 ```
 
-The SHORT line must be identical to the root's, read aloud, digit for digit. The server is the one thing
-that cannot vouch for itself: if the two differ, STOP (the chain served is not the one she signed). If they
-agree: `bun tools/vss-pin/pin.mjs write <id> --length <N> --confirmed-on-the-root-phone`, then
-`cd frontend && bun run format`.
+The root reads her SHORT line aloud (or types it to the lead). The server cannot vouch for itself, so the tool
+takes HER words, not the served chain, as the check: `write` refuses unless the code it is given equals the
+one it computes (`rootReadsMatch`, tested):
+
+```sh
+bun tools/vss-pin/pin.mjs write <id> --length <N> --root-reads "<the code she read>"
+cd frontend && bun run format
+```
+
+If the two differ, STOP: the chain served is not the one she signed.
 
 **7. The pin PR and the releases (lead).** One pull request (draft, then ready) holds the change to
 `frontend/src/lib/vss/pins.ts` and nothing else; its test (`pinText.test.ts`) checks the shape. It merges,
@@ -94,8 +101,9 @@ joins by step 4 at any time; no release is needed for that.
 - `frontend/src/lib/vss/pinText.ts`: the fingerprint of a served chain (SHA-256 of the entry bytes, as the
   core hashes them), its short form, and the edit of `pins.ts`. Tested in `pinText.test.ts`.
 - `tools/vss-pin/pin.mjs`: `list`, `show`, `write`. It refuses to write without
-  `--confirmed-on-the-root-phone`, and a pin whose genesis differs from the one held.
-- The Team page's "Empreinte du dispositif" (every referent sees it; the root uses it). It is drawn only
+  `--root-reads` equal to the computed code, a pin whose genesis differs from the one held, and a `pins.ts` it
+  cannot read in full.
+- The Team page's "Code de vérification" (every referent sees it; the root uses it). It is drawn only
   when the served chain hashes to the head the phone itself judged.
 - `not-pinned` (`scheme.ts`): the depositor of an older app is told the scheme "is not open to reports in
   this version of Canari yet", not that its list "could not be verified".
