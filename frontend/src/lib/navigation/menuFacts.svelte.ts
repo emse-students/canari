@@ -7,43 +7,72 @@
  * on mount, and the page held every probed row back until the SLOWEST of six requests settled, so
  * the rows arrived together but late and the layout jumped.
  *
- * ONE HOLDER, WARMED AT SESSION START, KEPT BETWEEN SESSIONS:
- * - {@link warmMenuFacts} runs from the root layout once an account is signed in, over the SAME
- *   sources the rest of the app reads (`ensureMyAssociations` for the memberships, the memoized
- *   switch, the memoized seat) - no second request, no second cache;
- * - the answer is written to this device (`ACCOUNT_KEY.menuSnapshot`) and adopted SYNCHRONOUSLY the
- *   next time the account is known, so the Menu's first frame already holds the last known values;
- * - {@link menuFactsKnown} is true once there is a snapshot OR the three sources have settled (a
- *   failure settles too and keeps whatever was held). Until then the rows are absent, as before: a
- *   reader with no snapshot and no answer yet is the only one who can still see a late insertion.
+ * ONE HOLDER, KEPT BETWEEN SESSIONS:
+ * - the facts are written to this device (`ACCOUNT_KEY.menuSnapshot`, only the fields the Menu
+ *   draws) and adopted SYNCHRONOUSLY when the page is set up, so a reader who has opened the Menu
+ *   before gets its first frame complete;
+ * - {@link warmMenuFacts} refreshes them over the SAME sources the app already reads
+ *   (`ensureMyAssociations`, the CanaQuiz switch, the referent seat - no second request, no second
+ *   cache) and an answer REPLACES the held value, a refusal included (a 404 on the switch turns the
+ *   kept `true` off). It is asked when the Menu opens, NOT at app start: the switch is one request
+ *   and the seat a server-side chain replay, and a reader with a snapshot does not need them before
+ *   the first frame. The membership list is already warmed at boot by the root layout and the
+ *   holder follows it ({@link onMyAssociationsAnswered}), including the retry after a failed probe;
+ * - {@link menuFactsKnown} is true once there is a snapshot OR the memberships and the switch have
+ *   settled (a failure settles too and keeps what was held). A reader with no snapshot - the first
+ *   ever open on this device - is the only one who can still see the managed groups and the tile
+ *   arrive together after the first frame. The seat refines the referents tile only.
  *
  * A failed source never overwrites a held value with its failure default (`[]` is not "manages
- * nothing", see `didMyAssociationsProbeFail`).
+ * nothing", see `didMyAssociationsProbeFail`). A run publishes ONLY if the account that started it
+ * still owns the holder, and writes its snapshot under that account's key.
  */
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
 import {
   didMyAssociationsProbeFail,
   ensureMyAssociations,
+  onMyAssociationsAnswered,
   type Association,
 } from '$lib/associations/api';
 import { isCanaquizAvailable } from '$lib/canaquiz/api';
 import { currentUserId } from '$lib/stores/user';
 import { hasReferentSeat } from '$lib/vss/referent/api';
 
+/** The fields of a membership the Menu draws or groups by, and nothing else of the record. */
+export type MenuOrg = Pick<
+  Association,
+  'id' | 'name' | 'slug' | 'type' | 'logoUrl' | 'role' | 'promo' | 'archived' | 'isAdmin'
+>;
+
 interface MenuSnapshot {
-  managed: Association[];
+  managed: MenuOrg[];
   canaquizAvailable: boolean;
   referentSeat: boolean;
 }
 
 let ownerId = $state<string | null>(null);
-let managed = $state<Association[]>([]);
+let managed = $state<MenuOrg[]>([]);
 let canaquiz = $state(false);
 let seat = $state(false);
 let known = $state(false);
-/** The warm in flight for `ownerId`, so the layout and the page share one. */
+/** The warm in flight for `ownerId`, so the page and any other reader share one. */
 let warming: { owner: string; run: Promise<void>; settled: boolean } | null = null;
+let unfollow: (() => void) | null = null;
+
+function slim(a: MenuOrg): MenuOrg {
+  return {
+    id: a.id,
+    name: a.name,
+    slug: a.slug,
+    type: a.type,
+    logoUrl: a.logoUrl,
+    role: a.role,
+    promo: a.promo,
+    archived: a.archived,
+    isAdmin: a.isAdmin,
+  };
+}
 
 function readSnapshot(userId: string): MenuSnapshot | null {
   if (typeof localStorage === 'undefined') return null;
@@ -66,15 +95,26 @@ function readSnapshot(userId: string): MenuSnapshot | null {
 function writeSnapshot(userId: string): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    const snap: MenuSnapshot = {
-      managed,
-      canaquizAvailable: canaquiz,
-      referentSeat: seat,
-    };
+    const snap: MenuSnapshot = { managed, canaquizAvailable: canaquiz, referentSeat: seat };
     localStorage.setItem(ACCOUNT_KEY.menuSnapshot(userId), JSON.stringify(snap));
   } catch (err) {
     Log.w('menu', `the menu facts could not be kept: ${String(err)}`);
   }
+}
+
+/** Whether `userId` is still the account this holder belongs to AND the signed-in one. */
+function stillOwns(userId: string): boolean {
+  return ownerId === userId && currentUserId() === userId;
+}
+
+/** Publishes the managed list for `userId` when it still owns the holder. */
+function publishManaged(userId: string, list: readonly MenuOrg[]): void {
+  if (!stillOwns(userId)) {
+    Log.d('menu', 'a membership answer for another account was dropped');
+    return;
+  }
+  managed = list.filter((a) => a.isAdmin).map(slim);
+  writeSnapshot(userId);
 }
 
 /**
@@ -91,10 +131,18 @@ export function adoptMenuFacts(userId: string | null): void {
   canaquiz = snap?.canaquizAvailable ?? false;
   seat = snap?.referentSeat ?? false;
   known = snap !== null;
+  unfollow ??= onMyAssociationsAnswered(() => {
+    // A probe answered (the boot one, or the retry after a failure): follow the shared source.
+    const who = ownerId;
+    if (!who || currentUserId() !== who || !known) return;
+    void ensureMyAssociations().then((list) => {
+      if (!didMyAssociationsProbeFail()) publishManaged(who, list);
+    });
+  });
 }
 
 /** The organisations the signed-in reader manages (`isAdmin` memberships). */
-export function menuManaged(): Association[] {
+export function menuManaged(): MenuOrg[] {
   return ownerId !== null && ownerId === currentUserId() ? managed : [];
 }
 
@@ -106,16 +154,17 @@ export function menuReferentSeat(): boolean {
   return ownerId !== null && ownerId === currentUserId() ? seat : false;
 }
 
-/** Whether the three facts are settled for this account (kept from before, or answered now). */
+/** Whether the facts are settled for this account (kept from before, or answered now). */
 export function menuFactsKnown(): boolean {
   return ownerId !== null && ownerId === currentUserId() && known;
 }
 
 /**
  * Asks the three sources and publishes what they say. Safe to call from every reader: a run in
- * flight is shared. `again` also re-asks after a settled run (the Menu opening: a seat is not
- * remembered while false, so a grant made meanwhile shows). Never rejects: each source is isolated
- * and logged.
+ * flight is shared. `again` also re-asks after a settled run (the Menu opening). Only the seat is
+ * really asked again then - the membership list and the CanaQuiz switch are memoized for the
+ * session by their own modules, which is right: neither changes under a running client. Never
+ * rejects: each source is isolated and logged.
  */
 export function warmMenuFacts(again = false): Promise<void> {
   const userId = currentUserId();
@@ -123,34 +172,47 @@ export function warmMenuFacts(again = false): Promise<void> {
   if (!userId) return Promise.resolve();
   if (warming?.owner === userId && (!warming.settled || !again)) return warming.run;
   Log.d('menu', 'warming the menu facts');
-  const run = Promise.allSettled([
-    ensureMyAssociations().then((list) => {
-      if (didMyAssociationsProbeFail()) {
-        throw new Error('membership probe failed, the held managed list is kept');
-      }
-      managed = list.filter((a) => a.isAdmin);
-    }),
-    isCanaquizAvailable().then((v) => (canaquiz = v)),
-    hasReferentSeat().then((v) => (seat = v)),
-  ]).then((results) => {
-    if (ownerId !== userId) return;
-    const names = ['memberships', 'CanaQuiz switch', 'referent seat'];
-    for (const [i, r] of results.entries()) {
-      if (r.status === 'rejected') {
-        console.warn(`[menu] ${names[i]} could not be read, the held value is kept`, r.reason);
-      }
+  const seatAsk = Promise.allSettled([hasReferentSeat()]);
+  const entry = { owner: userId, run: Promise.resolve(), settled: false };
+  entry.run = (async () => {
+    const [members, sw] = await Promise.allSettled([ensureMyAssociations(), isCanaquizAvailable()]);
+    // The outcomes stay local until the owner is checked: an answer for a reader who signed out
+    // meanwhile must reach neither the holder nor the next account's snapshot.
+    if (!stillOwns(userId)) {
+      Log.d('menu', 'menu facts answered for an account no longer signed in, dropped');
+      return;
     }
+    if (members.status === 'fulfilled' && !didMyAssociationsProbeFail()) {
+      managed = members.value.filter((a) => a.isAdmin).map(slim);
+    } else {
+      Log.w('menu', 'memberships could not be read, the held managed list is kept');
+    }
+    if (sw.status === 'fulfilled') canaquiz = sw.value;
+    else
+      Log.w('menu', `the CanaQuiz switch could not be read, the held value is kept: ${sw.reason}`);
     known = true;
-    if (warming?.run === run) warming.settled = true;
     writeSnapshot(userId);
-    Log.d('menu', 'menu facts settled', { n: managed.length, canaquiz, seat });
-  });
-  warming = { owner: userId, run, settled: false };
-  return run;
+    Log.d('menu', 'menu facts settled', { n: managed.length, canaquiz });
+    // The seat (a server-side chain replay) refines the referents tile alone and may come last.
+    const [hasSeat] = await seatAsk;
+    entry.settled = true;
+    if (!stillOwns(userId)) return;
+    if (hasSeat.status === 'fulfilled') seat = hasSeat.value;
+    else
+      Log.w(
+        'menu',
+        `the referent seat could not be read, the held value is kept: ${hasSeat.reason}`
+      );
+    writeSnapshot(userId);
+  })();
+  warming = entry;
+  return entry.run;
 }
 
 /** Specs only: forgets everything held. */
 export function resetMenuFacts(): void {
+  unfollow?.();
+  unfollow = null;
   ownerId = null;
   warming = null;
   managed = [];

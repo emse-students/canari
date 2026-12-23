@@ -204,10 +204,7 @@ describe('dashboard hub', () => {
     state.schemes = null;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await render();
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('referent seat could not be read'),
-      expect.anything()
-    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('referent seat could not be read'));
     expect(keys()).not.toContain('referents');
     expect(keys()).toContain('games');
   });
