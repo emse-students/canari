@@ -4,7 +4,10 @@ import { ValidationPipe } from '@nestjs/common';
 import * as bodyParser from 'body-parser';
 import cookieParser from 'cookie-parser';
 import { buildAllowedOrigins, corsOptions } from './cors-origins';
-import { drainOnSigterm } from './drain-on-sigterm';
+import {
+  AvatarAccessDailyService,
+  flushAvatarCountOnSigterm,
+} from './users/avatar-access-daily.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -24,6 +27,7 @@ async function bootstrap() {
 
   await app.listen(process.env.PORT ?? 3012);
   // A release retires this replica with SIGTERM once its successor is healthy; see the module.
-  drainOnSigterm(app.getHttpServer());
+  // The avatar tally owes the table its last interval: written once the last request is answered.
+  flushAvatarCountOnSigterm(app.getHttpServer(), () => app.get(AvatarAccessDailyService));
 }
 void bootstrap();

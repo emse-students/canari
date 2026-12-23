@@ -1191,6 +1191,7 @@ URL, as `?t=<avatar token>`, decided owner 2026-11-02.
   Bodyless for the reason every non-image answer of that route is
   ([core-service](services/core-service-avatars.md#the-proxy)). A session store that does not answer
   is a bodyless `503`, never a verdict.
+- **The phase-2 gate is read from a table, not a log.** The route counts every request by (UTC day, access, and via/origin when unsigned) in memory and adds it to `avatar_access_daily` every minute and at shutdown (additive rows, no user id; migration 052, `avatar-access-daily.service.ts`). `tools/read-only-sql/avatar-unsigned-streak.sql` reads the streak of completed days under 1 % (7 opens the gate) and flags any `via=direct` day ([backlog](backlog.d/avatars-and-media-credentials.md#the-measurement-that-lifts-the-gate-owner-2026-11-03)).
 - **The rollout has two phases and no date.** Phase 1 (this release): clients send the token, and
   a request carrying none is still answered, its one `[AVATAR]` line saying `access=unsigned
   via=<nginx|direct> origin=<native|web|none>` - the evidence that separates an old build from a
