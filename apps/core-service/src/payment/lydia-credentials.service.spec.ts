@@ -225,31 +225,75 @@ describe('LydiaCredentialsService - the daily check covers every Business key', 
 
 describe('LydiaCredentialsService - the env pair seeds an empty vault, once, as a pair', () => {
   const OLD = { ...process.env };
+  const EMPTY = { providerToken: null, providerPrivateToken: null };
   afterEach(() => {
     process.env = { ...OLD };
+    jest.restoreAllMocks();
   });
+  const logs = () => ({
+    warn: jest.spyOn(Logger.prototype, 'warn'),
+    error: jest.spyOn(Logger.prototype, 'error'),
+  });
+  const text = (spy: jest.SpyInstance) => spy.mock.calls.map((c) => String(c[0])).join('\n');
 
-  it('hands the whole pair to the vault in ONE call (the vault decides, never per kind)', async () => {
+  it('hands the whole pair to the vault in ONE call, loudly, when the vault holds none', async () => {
     process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
     process.env.LYDIA_PROVIDER_PRIVATE_TOKEN = 'env-priv';
     const { service, vault } = make();
+    vault.providerPair.mockResolvedValue(EMPTY);
+    const { error } = logs();
     await service.seedFromEnv();
     expect(vault.seedProviderPair).toHaveBeenCalledTimes(1);
     expect(vault.seedProviderPair).toHaveBeenCalledWith('env-pub', 'env-priv', 'seed');
     expect(vault.storeProvider).not.toHaveBeenCalled();
+    expect(text(error)).toContain('legacy environment pair');
+    expect(text(error)).not.toContain('env-pub');
   });
 
-  it('seeds nothing without an environment public token', async () => {
+  it('reads the env for nothing once the vault holds the pair, and says the lines can go', async () => {
+    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
+    const { service, vault } = make();
+    const { warn } = logs();
+    await service.seedFromEnv();
+    expect(vault.seedProviderPair).not.toHaveBeenCalled();
+    expect(text(warn)).toContain('read by nothing');
+  });
+
+  it('a held vault and no env says nothing and seeds nothing', async () => {
+    delete process.env.LYDIA_PROVIDER_TOKEN;
+    delete process.env.LYDIA_PROVIDER_PRIVATE_TOKEN;
+    const { service, vault } = make();
+    const { warn, error } = logs();
+    await service.seedFromEnv();
+    expect(vault.seedProviderPair).not.toHaveBeenCalled();
+    expect(text(warn) + text(error)).not.toContain('LYDIA_PROVIDER');
+  });
+
+  it('an empty vault and no environment public token is an ERROR: payments are off', async () => {
     delete process.env.LYDIA_PROVIDER_TOKEN;
     process.env.LYDIA_PROVIDER_PRIVATE_TOKEN = 'env-priv';
     const { service, vault } = make();
+    vault.providerPair.mockResolvedValue(EMPTY);
+    const { error } = logs();
     await service.seedFromEnv();
     expect(vault.seedProviderPair).not.toHaveBeenCalled();
+    expect(text(error)).toContain('payments are OFF');
   });
 
-  it('a vault that cannot be reached is logged, never thrown', async () => {
+  it('a vault that cannot answer seeds nothing, logged and never thrown', async () => {
     process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
     const { service, vault } = make();
+    vault.providerPair.mockRejectedValue(new Error('down'));
+    const { error } = logs();
+    await expect(service.seedFromEnv()).resolves.toBeUndefined();
+    expect(vault.seedProviderPair).not.toHaveBeenCalled();
+    expect(text(error)).toContain('could not say');
+  });
+
+  it('a seed that fails is logged, never thrown', async () => {
+    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
+    const { service, vault } = make();
+    vault.providerPair.mockResolvedValue(EMPTY);
     vault.seedProviderPair.mockRejectedValue(new Error('down'));
     await expect(service.seedFromEnv()).resolves.toBeUndefined();
   });

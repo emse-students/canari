@@ -68,7 +68,7 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
       [ASSO, VENDOR]
     );
     const repo = ds.getRepository(Association);
-    vault = new LydiaCredentialsService(repo);
+    vault = new LydiaCredentialsService(repo, { createNotificationRows: async () => 0 } as never);
   });
 
   afterAll(async () => {

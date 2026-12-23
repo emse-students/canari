@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 import { Association } from './entities/association.entity';
 import { LYDIA_BUSINESS_KEY_PURPOSE, lydiaBusinessKeyContext } from './associations.service';
 import { HELD_BUSINESSES_SQL, HELD_KEY_HASH_SQL, lockBridge } from './lydia-account-bridge';
@@ -9,6 +9,8 @@ import { openSecret, sealSecret, SecretBoxUnavailableError } from '../common/sec
 import { sanitizeLog } from '../common/log.utils';
 import { appendLydiaAccountEvent, LYDIA_ACCOUNT_EVENT_KINDS } from './lydia-account-events';
 import { associationRefusal } from '../common/association-refusal-codes';
+import { PostNotificationsService } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 
 /** Log tag of every line of the platform's Lydia credentials vault. */
 export const LYDIA_CREDENTIALS_LOG_TAG = '[LYDIA-CREDENTIALS]';
@@ -22,6 +24,12 @@ export const LYDIA_PROVIDER_KINDS: readonly LydiaProviderKind[] = [
   'provider_public',
   'provider_private',
 ];
+
+/**
+ * The bell row told to every global admin when a credential's check turns REFUSED (owner, 2026-12-23,
+ * docs/wiki/decisions/2026-12-23/lydia-credentials-in-platform-admin.md). A bell row only, no push.
+ */
+export const LYDIA_CREDENTIAL_REFUSED_NOTICE_TYPE = 'admin_lydia_credential_refused';
 
 /** The result of a check against Lydia that is recorded; an unreachable Lydia records nothing. */
 export type LydiaCheckResult = 'ok' | 'refused';
@@ -108,8 +116,47 @@ export class LydiaCredentialsService {
 
   constructor(
     @InjectRepository(Association)
-    private readonly assoRepo: Repository<Association>
+    private readonly assoRepo: Repository<Association>,
+    private readonly notifications: PostNotificationsService
   ) {}
+
+  /**
+   * TELLS THE GLOBAL ADMINS that a credential just turned refused, inside the transaction that
+   * recorded the verdict. IDEMPOTENT FROM DURABLE STATE: the caller reads the credential's previous
+   * result under a per-subject advisory lock and calls this only on a TRANSITION to `refused` (the
+   * previous result was `ok` or never checked) - a daily check that finds it refused again tells
+   * nobody, and a recovery followed by a new refusal tells again. The row and the verdict commit or
+   * roll back together, so a verdict is never recorded without its notice. Answers how many admins
+   * got the row.
+   */
+  private async tellAdminsOfRefusal(
+    manager: EntityManager,
+    subject: string,
+    postId: string
+  ): Promise<number> {
+    const admins: Array<{ id: string }> = await manager.query(
+      `SELECT id FROM users WHERE admin = true`
+    );
+    if (admins.length === 0) {
+      this.logger.warn(
+        `${LYDIA_CREDENTIALS_LOG_TAG} a credential turned refused and there is no global admin to tell`
+      );
+      return 0;
+    }
+    const told = await this.notifications.createNotificationRows({
+      manager,
+      type: LYDIA_CREDENTIAL_REFUSED_NOTICE_TYPE,
+      postId,
+      actorId: SYSTEM_ACTOR_ID,
+      actorName: SYSTEM_ACTOR_NAME,
+      text: '',
+      rows: admins.map((a) => ({ recipientId: a.id, meta: { subject } })),
+    });
+    this.logger.error(
+      `${LYDIA_CREDENTIALS_LOG_TAG} a credential turned REFUSED: ${told} of ${admins.length} global admin(s) told by bell`
+    );
+    return told;
+  }
 
   /** The decrypted Provider pair for core-service; each part null when not set or not openable. */
   async providerPair(): Promise<{
@@ -276,17 +323,36 @@ export class LydiaCredentialsService {
     return true;
   }
 
-  /** Records the result of a check of a Provider credential. */
+  /**
+   * Records the result of a check of a Provider credential. A TRANSITION to `refused` (the previous
+   * result was `ok` or none) tells the global admins once ({@link tellAdminsOfRefusal}); the previous
+   * result is read under an advisory lock of this credential, in the transaction that writes the new one.
+   */
   async recordProviderCheck(kind: LydiaProviderKind, result: LydiaCheckResult): Promise<void> {
     if (result === 'refused') {
       this.logger.error(`${LYDIA_CREDENTIALS_LOG_TAG} Lydia REFUSES the stored ${kind}`);
     } else {
       this.logger.log(`${LYDIA_CREDENTIALS_LOG_TAG} ${kind} checked: ok`);
     }
-    await this.assoRepo.query(
-      `UPDATE lydia_platform_credentials SET "lastCheckAt" = now(), "lastCheckResult" = $2 WHERE kind = $1`,
-      [kind, result]
-    );
+    await this.assoRepo.manager.transaction(async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`lydia-check:${kind}`]);
+      const before: Array<{ previous: LydiaCheckResult | null }> = await manager.query(
+        `SELECT "lastCheckResult" AS previous FROM lydia_platform_credentials WHERE kind = $1`,
+        [kind]
+      );
+      await manager.query(
+        `UPDATE lydia_platform_credentials SET "lastCheckAt" = now(), "lastCheckResult" = $2 WHERE kind = $1`,
+        [kind, result]
+      );
+      if (result !== 'refused' || before.length === 0) return;
+      if (before[0].previous === 'refused') {
+        this.logger.debug(
+          `${LYDIA_CREDENTIALS_LOG_TAG} ${kind} was already refused - the admins are not told again`
+        );
+        return;
+      }
+      await this.tellAdminsOfRefusal(manager, kind, kind);
+    });
   }
 
   /** The Provider credentials as the admin screen draws them. */
@@ -528,6 +594,15 @@ export class LydiaCredentialsService {
       );
       if (holders.length === 0) return false;
       await manager.query(`SELECT id FROM associations WHERE id = $1 FOR SHARE`, [holders[0].id]);
+      // Serializes the checks of ONE Business, so the previous result read below is the one this
+      // write replaces and two checks never both see a transition.
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `lydia-check:${vendorToken}`,
+      ]);
+      const before: Array<{ previous: LydiaCheckResult | null }> = await manager.query(
+        `SELECT "lastCheckResult" AS previous FROM lydia_business_key_status WHERE "vendorToken" = $1`,
+        [vendorToken]
+      );
       const rows: unknown[] = await manager.query(
         `WITH written AS (
            INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
@@ -541,6 +616,15 @@ export class LydiaCredentialsService {
       );
       if (rows.length === 0) return false;
       await appendLydiaAccountEvent(manager, { vendorToken, kind: 'check', result });
+      if (result === 'refused') {
+        if (before[0]?.previous === 'refused') {
+          this.logger.debug(
+            `${LYDIA_CREDENTIALS_LOG_TAG} a Business key was already refused - the admins are not told again`
+          );
+        } else {
+          await this.tellAdminsOfRefusal(manager, vendorToken, holders[0].id);
+        }
+      }
       return true;
     });
     if (!recorded) {
