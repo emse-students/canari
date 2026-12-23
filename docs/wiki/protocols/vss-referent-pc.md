@@ -102,20 +102,13 @@ promise "a breach of the server reveals no testimony" ([vss-reporting](../vss-re
 which is why the scheme has no recovery key today. So the account sign-in is used for what it is good
 at (letting a device ask the mailbox, rate limits) and never as a key.
 
-### The options for the case "all devices lost" (owner to choose)
+### When every device is lost (decided, owner 2026-12-23)
 
-- **A (recommended): the two-device habit, nothing more.** The team page shows a quiet (i) line to a
-  referent with a single device ("Ajoutez votre ordinateur : si vous perdez ce téléphone, vous
-  ne perdez rien"). Cost: a lone root with one device and no colleague still loses the scheme; the
-  existing rule (a second referent before real dossiers) stays the answer.
-- **B: a printable recovery code per referent** (130 random bits, like the follow-up code), made on the
-  device, derived into a device that can be added alone. The server learns nothing. Cost: one more
-  thing to keep safe, and anyone who finds the paper is that referent. A lost paper is lost the same
-  way a lost phone is.
-- **C: escrow behind the MiConnect sign-in.** The keys are wrapped for a server-held key that
-  the sign-in releases. Simplest for people ("I log in, I have my keys"), and it ends the promise above: the
-  server's operator can read every dossier. Refused by principle 1 unless the owner decides
-  otherwise, and then the screens and the privacy text must say so.
+The two-device habit, nothing more: the team page shows a quiet (i) line to a referent with a single
+device ("Ajoutez votre ordinateur : si vous perdez ce téléphone, vous ne perdez rien"). Otherwise a
+colleague re-adds the new phone (strong act). **No recovery code and no escrow behind the MiConnect sign-in**,
+which would end the promise above. A lone root with one device and no colleague still loses the scheme; the
+existing rule (a second referent before real dossiers) stays the answer.
 
 ## What the server learns
 
@@ -194,9 +187,7 @@ computer becomes one more of your devices, protected by your fingerprint or Wind
 5. **Recovery and nudge**: the reversed roles, the typed-line branch for a PC without a camera, the
    single-device (i) line, the threat text in `vss-reporting`. Gate: test 5 whole.
 
-Slice 5 holds the option B or C code only if the owner picks it; A needs none.
+## Decided questions
 
-## Open questions
-
-See the decision file: the all-devices-lost option (A, B or C), and whether the PC's confirmation on the
-phone should also be required at every entry (not recommended: the passkey is the gate the owner kept).
+Camera-less PC: the typed line, only when no camera is found. No phone confirmation at each PC entry: the
+passkey is the gate the owner kept. Slice 5 therefore builds no recovery code and no escrow.

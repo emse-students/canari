@@ -20,9 +20,9 @@
   passkey (Windows Hello, Touch ID) with PRF; a browser without it is refused with one sentence.
 - **UI text minimal, the explanations behind an (i).**
 
-## Still open, to the owner
+## Decided afterwards (owner, 2026-12-23, all the recommended options)
 
-1. **All devices lost** - recommended A: the two-device habit with a nudge (i), no new secret. B: a printable
-   recovery code per referent. C: escrow behind the MiConnect sign-in (ends "a server breach reveals no
-   testimony"; not recommended).
-2. **A PC without a camera** - recommended: a typed pairing line on the PC, only when no camera is found.
+1. **All devices lost**: the two-device habit, with a small (i) nudge on the team page for a referent with
+   a single device; otherwise a colleague re-adds the new phone. NO recovery code, NO MiConnect escrow.
+2. **A PC without a camera**: a short typed pairing line, shown only when no camera is found.
+3. **No phone confirmation at each PC entry**: the passkey unlock is the gate.
