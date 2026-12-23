@@ -40,11 +40,11 @@ import {
 import { psql } from '../estate.mjs';
 import { armFault } from '../fault.mjs';
 import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, communityRoles, isCommunityMember, salonDistribution, workspaceIdOf } from '../grainedb.mjs';
-import { closeSeats, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
+import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
-import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
-import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, atLevels, consoleLines } from '../watch.mjs';
+import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
 const id = argv.includes('--row') ? argv[argv.indexOf('--row') + 1] : null;
@@ -53,6 +53,12 @@ if (!SALON_ROWS[id]) {
   process.exit(2);
 }
 const spec = SALON_ROWS[id];
+/** RM-5's ordering: `together` (the race itself), `kick-first` (removal before the Add is built), `between` (removal after the Add is built, before it is submitted). */
+const order = argv.includes('--order') ? argv[argv.indexOf('--order') + 1] : 'together';
+if (!['together', 'kick-first', 'between'].includes(order)) {
+  console.error(`usage: --order together|kick-first|between (got '${order}')`);
+  process.exit(2);
+}
 const since = new Date().toISOString();
 let seats = null;
 let community = null;
@@ -280,11 +286,30 @@ const ACTIONS = {
       await openChannelAccess(G);
       const before = { kick: statusCount(K, kickPath, 'DELETE'), grant: statusCount(G, access, 'PATCH') };
       const fk = await armFault(K, [{ match: kickPath, method: 'DELETE', fault: 'hold once' }]);
-      const fg = await armFault(G, [{ match: access, method: 'PATCH', fault: 'hold once' }]);
+      // `between` also holds the granter's own commit POST: the Add is BUILT when it is held, and the
+      // gate decides only when it is released.
+      const fg = await armFault(G, [{ match: access, method: 'PATCH', fault: 'hold once' }, ...(order === 'between' ? [{ ...COMMIT_POST, fault: 'hold once' }] : [])]);
+      const consoleFrom = consoleEntries(G).length;
       const gk = outcome(removeCommunityMember(K, c.name(S)));
       const gg = outcome(grantChannelAccess(G, c.name(S)));
-      const held = (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
-      await Promise.all([fk.release(), fg.release()]);
+      let held = (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
+      let commitHeld = null;
+      if (order === 'together') {
+        await Promise.all([fk.release(), fg.release()]);
+      } else if (order === 'kick-first') {
+        // The removal is ANSWERED before the grant is sent: the server refuses a grantee who is no member.
+        await fk.release();
+        await gk;
+        await fg.release();
+      } else {
+        // The grant goes first; once the granter's client has BUILT the Add (its commit POST is held),
+        // the removal lands, and only then does the Add reach the gate.
+        await fg.release();
+        commitHeld = (await outcome(fg.awaitHeld(1, 60_000))).ok;
+        await fk.release();
+        await gk;
+        await fg.release();
+      }
       const gestures = { kick: await gk, grant: await gg };
       const kick = await statusAfter(K, kickPath, 'DELETE', before.kick);
       const grant = await statusAfter(G, access, 'PATCH', before.grant);
@@ -298,12 +323,14 @@ const ACTIONS = {
       // WHOLE MEANS SEATED TOO: a member on the list commits its own Add once it loads the salon.
       const routed = member && allowed ? await seatIn(c, S) : await awaitUserRouting(c.channelId, u, false, 60_000);
       const seated = routed.dist.devices.some((d) => d.userId.toLowerCase() === u.toLowerCase() && d.status === 'active');
-      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures });
+      const gate = gateNarrationOf(consoleEntries(G).slice(consoleFrom));
+      console.log(`[RM-5] cycle ${i} (${order}): kick ${kick} grant ${grant} commitHeld ${commitHeld} gate ${JSON.stringify(gate)}`);
+      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures, order, commitHeld, gate });
     }
 
     // THE CLOSING UNCONTESTED GRANT (#2552): the subject back in, granted with no kick beside it, and
     // the tree it joins read by its OWN roster check - the leaf count is the stale-leaf answer.
-    const closing = { grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], readable: false, leaves: null, activeDevices: 0 };
+    const closing = { grantFirstRequired: order !== 'kick-first', grantFirstCycles: cycles.filter((k) => typeof k.grant === 'number' && k.grant >= 200 && k.grant < 300).length, subjectRows: [], loadedDeviceIds: [], readable: false, leaves: null, seatedDevices: 0 };
     try {
       if (!isCommunityMember(c.workspaceId, u)) await joinByLink(c, S);
       const G = seats.seat[spec.granter].cx;
@@ -315,7 +342,11 @@ const ACTIONS = {
       const before = consoleLines(subjectW.cx).length;
       const routed = await seatIn(c, S);
       closing.subjectRows = routed.dist.devices.filter((d) => d.userId.toLowerCase() === u.toLowerCase()).map(({ deviceId, status }) => ({ deviceId, status }));
-      closing.activeDevices = routed.dist.devices.filter((d) => d.status === 'active').length;
+      // Only the devices THIS run drove must be active; the account's abandoned ones stay pending (see kickRaceClosingOwn).
+      const loadedId = await deviceIdOf(subjectW.cx, u);
+      closing.loadedDeviceIds = loadedId ? [loadedId] : [];
+      closing.seatedDevices = routed.dist.devices.filter((d) => d.status === 'active' || d.status === 'pending').length;
+      console.log(`[RM-5] closing: loaded device ${loadedId ?? 'none'}; group rows ${routed.dist.devices.length} (${Object.entries(routed.dist.devices.reduce((m, d) => ({ ...m, [d.status]: (m[d.status] ?? 0) + 1 }), {})).map(([k, v]) => `${k}=${v}`).join(', ')})`);
       const marker = `RM5-close-${Date.now().toString(36)}`;
       await openChannel(seats.seat.W1.cx, c.community, c.salon);
       await send(seats.seat.W1.cx, marker);
@@ -329,7 +360,7 @@ const ACTIONS = {
     return {
       records,
       detail: { cycles: cycles.map(({ gestures: _g, ...k }) => k), closing },
-      judge: () => [...cycles.flatMap((k) => kickRaceCycleOwn(k.i, k)), ...kickRaceClosingOwn(closing)],
+      judge: () => [...cycles.flatMap((k) => [...kickRaceCycleOwn(k.i, k), ...(order === 'together' ? [] : kickRaceOrderOwn(k.i, k))]), ...kickRaceClosingOwn(closing)],
     };
   },
 
@@ -357,6 +388,20 @@ const ACTIONS = {
     };
   },
 };
+
+/**
+ * What the granter's console said about the key-group admit during one cycle: the gate's refusals
+ * (with the level each was printed at), any "NOT admitted" line, and any warn or error that names the
+ * admit. Pure over `consoleEntries` so the row prints and judges the same facts.
+ */
+function gateNarrationOf(entries) {
+  const admit = entries.filter((e) => /\[GRAINE\] ADMIT /.test(e.text));
+  return {
+    refused: admit.filter((e) => /the gate refused to admit them/.test(e.text)).map((e) => ({ level: e.level, text: e.text.slice(0, 200) })),
+    notAdmitted: admit.filter((e) => /NOT admitted/.test(e.text)).length,
+    loud: admit.filter((e) => e.level === 'warning' || e.level === 'error').length,
+  };
+}
 
 /** Set up, act, judge. */
 async function play() {
