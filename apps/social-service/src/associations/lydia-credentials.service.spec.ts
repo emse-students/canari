@@ -31,6 +31,7 @@ type Fake = {
 function make(fake: Fake) {
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.includes('pg_advisory_xact_lock')) return [];
+    if (sql.startsWith('DELETE FROM post_notifications')) return [];
     if (sql.startsWith('SELECT id FROM users WHERE admin = true')) {
       return fake.admins.map((id) => ({ id }));
     }

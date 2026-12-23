@@ -126,7 +126,11 @@ export class LydiaCredentialsService {
    * result under a per-subject advisory lock and calls this only on a TRANSITION to `refused` (the
    * previous result was `ok` or never checked) - a daily check that finds it refused again tells
    * nobody, and a recovery followed by a new refusal tells again. The row and the verdict commit or
-   * roll back together, so a verdict is never recorded without its notice. Answers how many admins
+   * roll back together, so a verdict is never recorded without its notice. THE SUBJECT'S EARLIER
+   * ROWS ARE DELETED FIRST, in the same transaction: the gate shows every row of a subject while it
+   * is refused, so without it a recovery then a new refusal would show the old notice beside the new
+   * one. `meta.subject` is a Provider kind or a Business vendor token (the public account identifier
+   * Lydia gives, already shown on the admin screen - the key is the secret). Answers how many admins
    * got the row.
    */
   private async tellAdminsOfRefusal(
@@ -134,6 +138,15 @@ export class LydiaCredentialsService {
     subject: string,
     postId: string
   ): Promise<number> {
+    const retired: unknown[] = await manager.query(
+      `DELETE FROM post_notifications WHERE type = $1 AND meta->>'subject' = $2 RETURNING id`,
+      [LYDIA_CREDENTIAL_REFUSED_NOTICE_TYPE, subject]
+    );
+    if (retired.length > 0) {
+      this.logger.debug(
+        `${LYDIA_CREDENTIALS_LOG_TAG} ${retired.length} earlier refusal notice(s) of this credential retired`
+      );
+    }
     const admins: Array<{ id: string }> = await manager.query(
       `SELECT id FROM users WHERE admin = true`
     );
@@ -335,6 +348,7 @@ export class LydiaCredentialsService {
       this.logger.log(`${LYDIA_CREDENTIALS_LOG_TAG} ${kind} checked: ok`);
     }
     await this.assoRepo.manager.transaction(async (manager) => {
+      // hashtext is 32 bits: two subjects may share a lock, which only makes them wait for each other.
       await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`lydia-check:${kind}`]);
       const before: Array<{ previous: LydiaCheckResult | null }> = await manager.query(
         `SELECT "lastCheckResult" AS previous FROM lydia_platform_credentials WHERE kind = $1`,
@@ -344,7 +358,13 @@ export class LydiaCredentialsService {
         `UPDATE lydia_platform_credentials SET "lastCheckAt" = now(), "lastCheckResult" = $2 WHERE kind = $1`,
         [kind, result]
       );
-      if (result !== 'refused' || before.length === 0) return;
+      if (result !== 'refused') return;
+      if (before.length === 0) {
+        this.logger.debug(
+          `${LYDIA_CREDENTIALS_LOG_TAG} ${kind} is not stored: its check is recorded nowhere and nobody is told`
+        );
+        return;
+      }
       if (before[0].previous === 'refused') {
         this.logger.debug(
           `${LYDIA_CREDENTIALS_LOG_TAG} ${kind} was already refused - the admins are not told again`
