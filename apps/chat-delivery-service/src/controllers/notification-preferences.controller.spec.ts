@@ -119,7 +119,7 @@ describe('NotificationPreferencesController', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('legacy opt-in id referent_activity')
     );
-    expect(String(warn.mock.calls.at(-1)?.[0])).toContain('client=1.12.2');
+    expect(String(warn.mock.calls[warn.mock.calls.length - 1]?.[0])).toContain('client=1.12.2');
     warn.mockRestore();
   });
 
