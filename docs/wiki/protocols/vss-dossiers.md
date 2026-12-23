@@ -66,7 +66,8 @@ can be replayed as another, nor into MLS
   `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
   releases it only behind the user (no unattended copy, [vss-referents-space](../vss-referents-space.md#the-screens)), never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
-  space refuses to open in a browser**: the web app's JavaScript is served by the very server this
+  space refuses to open in a browser (planned: a PC joins as a reading, non-governing `web` device,
+  [vss-referent-pc](vss-referent-pc.md); this sentence changes with its slice 4)**: the web app's JavaScript is served by the very server this
   design distrusts, and one trapped page would export the keys to every dossier.
 - **Follow-up code**: 130 random bits as 26 Crockford base32 characters and one Crockford check
   symbol (the value mod 37). Input is uppercased, `O` read as 0, `I` and `L` as 1, separators dropped. The
@@ -117,6 +118,9 @@ bringing one is void. `vss-dead-keys.txt` holds both copies to it.
   chain cannot be repaired from inside, and a new pin is the recovery.
 - Removing a referent shows whom they coopted and can remove them in the same act.
 - Every device entry carries its platform, so a key claimed outside an app is visible to all.
+- **Planned ([vss-referent-pc](vss-referent-pc.md))**: an entry signed by a device whose platform is `web`
+  is void for every governing act (add or remove a device, add a referent, propose, approve, succeed the root);
+  it ships as a release floor before any `web` device can exist.
 
 **Pins.** Each app release compiles, per dispositif open to real deposits, the genesis hash and a
 **checkpoint**: the length and hash of the chain at that date. A chain that does not contain both is

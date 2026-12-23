@@ -12,17 +12,31 @@
 - **The risk is accepted**: the page is served by the server, so a compromised server could serve a trapped
   page and take what a referent has open. Accepted because the alternative (a phone for every reading)
   costs the scheme its use, and the compensations hold: the key is wrapped at rest under a passkey,
-  open only at an entry, closed on leaving, and the device is named `web` in the chain.
-- **A lost phone is survived by a second device**: any device re-adds a new phone for the same account
-  by the same QR gesture, alone. MiConnect sign-in alone does not give the keys back, since the server's
-  operator could then read the dossiers; an explicit option below.
+  open only at an entry, closed on leaving, the device is named `web` in the chain, and a `web` device
+  can never govern (below).
+- **A lost phone is survived by a colleague** (see the re-decisions below, which replace the first idea of a
+  PC re-adding it). MiConnect sign-in alone does not give the keys back: the server's operator could then
+  read the dossiers.
 - **Unlock at every entry and close on leaving are kept** (owner: "Le garder tel quel"): on a PC, a
   passkey (Windows Hello, Touch ID) with PRF; a browser without it is refused with one sentence.
 - **UI text minimal, the explanations behind an (i).**
 
 ## Decided afterwards (owner, 2026-12-23, all the recommended options)
 
-1. **All devices lost**: the two-device habit, with a small (i) nudge on the team page for a referent with
-   a single device; otherwise a colleague re-adds the new phone. NO recovery code, NO MiConnect escrow.
-2. **A PC without a camera**: a short typed pairing line, shown only when no camera is found.
-3. **No phone confirmation at each PC entry**: the passkey unlock is the gate.
+1. **No phone confirmation at each PC entry**: the passkey unlock is the gate.
+2. **A PC reads and works, and never governs.** An entry signed by a `web` device is VOID for add-device,
+   remove-device (own), add-referent, propose, approve and succeed-root (chosen after the deep review found a
+   trapped page could add a server device and remove the referent's phone). Consequence: **a lost phone is
+   re-added by a colleague**; the PC alone cannot. This REPLACES the earlier answers "two devices re-add each
+   other" and "a camera-less PC types a line": a PC is only ever the newcomer and shows the QR, so neither is
+   needed. Still decided: all devices lost = a colleague re-adds; a small (i) nudge for a single-phone
+   referent; NO recovery code, NO MiConnect escrow.
+3. **The fake QR is accepted with safeguards.** A subverted server can serve a QR of its own device card; if
+   scanned, that device is PERMANENT until removed (not "while the space is open"). Safeguards: the phone says
+   "Cet ordinateur pourra lire tous les dossiers" in its own words and never shows the card's OS or browser text
+   as proof; PC cards have their own prefix and the phone refuses a non-`web` platform or another account; every
+   other device of the referent and the colleagues' phones are told "X a ajouté un ordinateur" from the chain.
+4. **Synced passkeys are accepted and said plainly** behind an (i): opening needs the cloud account (Apple or
+   Google) AND a copy of the browser data. The backup flags are read and kept.
+5. **The rule's compatibility**: a release floor (the rule ships in the phones first, the web opens after) rather
+   than a new chain label, which would fork every signed chain.
