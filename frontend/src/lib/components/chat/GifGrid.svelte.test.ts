@@ -64,4 +64,24 @@ describe('GifGrid pagination', () => {
     const labels = target.querySelectorAll('[data-testid="gif-grid-scroller"] button');
     expect(labels).toHaveLength(3);
   });
+
+  it('lays the columns out inside the scroller padding, so nothing overflows sideways', async () => {
+    pages.fetch.mockImplementation(async () => ({ gifs: [gif('a'), gif('b')], hasNext: false }));
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) =>
+      (el as HTMLElement).dataset?.testid === 'gif-grid-scroller'
+        ? ({ paddingLeft: '8px', paddingRight: '8px' } as CSSStyleDeclaration)
+        : real(el)
+    );
+    app = mount(GifGrid, { target, props: { active: true, onPick: () => {} } });
+    await settle();
+    const tiles = [
+      ...target.querySelectorAll<HTMLElement>('[data-testid="gif-grid-scroller"] button'),
+    ];
+    const right = Math.max(
+      ...tiles.map((t) => parseFloat(t.style.left) + parseFloat(t.style.width))
+    );
+    // 206 clientWidth - 16 padding = 190 content width.
+    expect(right).toBeLessThanOrEqual(190);
+  });
 });
