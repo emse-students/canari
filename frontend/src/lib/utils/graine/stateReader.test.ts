@@ -227,6 +227,10 @@ describe('readOpenedState', () => {
       { ...row, originHint: row.originHint === 'authored' ? 'mirrored' : 'authored' },
     ];
     expect((await readOpenedState(WS, deps()))?.salons.size).toBe(0);
+    // A refused row never advances the floor this device keeps for the record.
+    expect(notedStateCounter('dave', WS, stateChannelIdOf({ kind: 'salon', channelId: CH }))).toBe(
+      0
+    );
   });
 
   it('refuses a session stored for another text, before any open', async () => {

@@ -34,6 +34,7 @@ import {
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
+import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { writeStateRecord, type StateWriteOutcome, type StateWriteRequest } from './stateWriter';
 
@@ -45,6 +46,8 @@ export interface StateHealDeps {
   };
   write: (request: StateWriteRequest) => Promise<StateWriteOutcome>;
   isLeader: () => boolean;
+  /** The signed-in account, or null when none: read again before each write (an account switch ends the run). */
+  currentUser: () => string | null;
 }
 
 function defaultStateHealDeps(): StateHealDeps {
@@ -52,6 +55,7 @@ function defaultStateHealDeps(): StateHealDeps {
     api: channelService,
     write: (request) => writeStateRecord(request),
     isLeader: () => mlsGestureHost().runsHere(),
+    currentUser: () => (isGraineReady() ? requireGraineRuntime('read the account').userId : null),
   };
 }
 
@@ -174,6 +178,9 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
     console.info('[STATE_HEAL] this tab is not the leader: nothing is sealed from here');
     return { ...EMPTY_REPORT, stoppedBecause: 'not-leader' };
   }
+  // THE ACCOUNT IS CAPTURED ONCE: every write below resolves the writer's runtime on its own, so a
+  // switch of account in the middle of the run would otherwise sign the next scope as the OTHER user.
+  const user = deps.currentUser();
   const before = await deps.api.getStateRecords(workspaceId);
   if (!before.writerEnabled) {
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
@@ -204,6 +211,14 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       console.info(`[STATE_HEAL] ${label}: it moved while being read, left for a later run`);
       report.skipped++;
       continue;
+    }
+    if (deps.currentUser() !== user) {
+      console.error(
+        `[STATE_HEAL] ACCUSATION: the signed-in account changed during the heal of ${workspaceId.slice(0, 8)}: stopped, nothing more is signed`
+      );
+      report.stoppedBecause = 'retry-later';
+      report.skipped = missing.length - report.sealed;
+      return report;
     }
     // SEQUENTIAL: the next scope starts only when this write ended.
     const outcome = await deps.write({
@@ -239,14 +254,49 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
 
 /** Communities this account already walked this app session, by `userId|workspaceId`. */
 const walked = new Set<string>();
+/** Communities a listing found the viewer manages, waiting for the walk to settle. */
+const queued = new Set<string>();
+let draining: Promise<void> | null = null;
+
+/** Says a community the viewer MANAGES was listed; the heal starts when {@link drainAutoHeals} runs. */
+export function queueAutoHeal(workspaceId: string): void {
+  queued.add(workspaceId.toLowerCase());
+}
 
 /**
- * THE AUTOMATIC TRIGGER: called from the listing of a community the viewer manages. Runs
- * {@link healCommunityState} ONCE per account and community per app session; the durable guard is
- * the server's own answer (a scope with a record is never reported missing), so a restart that runs
- * it again finds nothing to do and costs one read. A run that stopped for a reason a later listing
- * may not share (not the leader tab, a key group not ready, a transport failure) is forgotten so the
- * next listing retries it; a switch that is off is not retried this session. Never throws.
+ * Runs the queued communities ONE AFTER THE OTHER, device-wide: a single flight however many
+ * communities the boot walk listed, started by the caller once the walk has settled so that no heal
+ * competes with the boot reads. Never throws.
+ */
+export function drainAutoHeals(deps?: StateHealDeps): Promise<void> {
+  if (draining) return draining;
+  const run = (async () => {
+    while (queued.size > 0) {
+      const next = queued.values().next().value as string;
+      queued.delete(next);
+      try {
+        await autoHealCommunityState(next, deps);
+      } catch (e) {
+        console.error(
+          `[STATE_HEAL] the automatic heal of ${next.slice(0, 8)} failed: ${String(e)}`
+        );
+      }
+    }
+  })().finally(() => {
+    if (draining === run) draining = null;
+  });
+  draining = run;
+  return run;
+}
+
+/**
+ * THE AUTOMATIC STEP for one community the viewer manages. Runs {@link healCommunityState} ONCE per
+ * account and community per app session; the durable guard is the server's own answer (a scope with a
+ * record is never reported missing), so a restart that runs it again finds nothing to do and costs
+ * one read. A run that STOPPED is forgotten so the next listing tries again (one read when the
+ * server switch is still off, which also lets the switch flip at a rollout take effect without a
+ * restart) - EXCEPT while the writer holds an unended intent for the community: `resumeStateWrites`
+ * owns that retry, and a second walk would only race it. Never throws.
  */
 export async function autoHealCommunityState(
   workspaceId: string,
@@ -258,13 +308,22 @@ export async function autoHealCommunityState(
     );
     return null;
   }
-  const key = `${requireGraineRuntime('heal the sealed state').userId}|${workspaceId.toLowerCase()}`;
+  const userId = requireGraineRuntime('heal the sealed state').userId;
+  const key = `${userId}|${workspaceId.toLowerCase()}`;
   if (walked.has(key)) return null;
   walked.add(key);
   const report = await healCommunityState(workspaceId, deps);
-  const retry = report.stoppedBecause;
-  if (retry === 'not-leader' || retry === 'key-group-unavailable' || retry === 'retry-later') {
-    walked.delete(key);
+  if (report.stoppedBecause) {
+    const owned = pendingStateIntents(userId).some(
+      (i) => i.workspaceId.toLowerCase() === workspaceId.toLowerCase()
+    );
+    if (owned) {
+      console.info(
+        `[STATE_HEAL] ${workspaceId.slice(0, 8)}: stopped (${report.stoppedBecause}) with an unended write: the resume owns the retry`
+      );
+    } else {
+      walked.delete(key);
+    }
   }
   return report;
 }

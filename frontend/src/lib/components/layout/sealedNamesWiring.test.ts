@@ -100,11 +100,29 @@ describe('slice E2d - a community is reached by its id, never by its slug', () =
 });
 
 describe('useChannelWorkspaces - the automatic heal of the sealed names', () => {
-  it('starts only for a viewer who MANAGES the community, never awaited', () => {
-    // MUTATION: dropping the viewerCanManage condition makes every member's device try the heal.
-    const composable = read('src/lib/composables/useChannelWorkspaces.svelte.ts');
-    expect(composable).toMatch(
-      /if \(sidebarWorkspace\.viewerCanManage\) \{\s*void autoHealCommunityState\(workspaceId\)/
+  const composable = read('src/lib/composables/useChannelWorkspaces.svelte.ts');
+
+  it('queues only a community the viewer MANAGES, after the key-group join and the session check', () => {
+    // MUTATION: dropping the viewerCanManage condition queues every member's device.
+    const queued = composable.indexOf(
+      'if (sidebarWorkspace.viewerCanManage) queueAutoHeal(workspaceId);'
     );
+    const joined = composable.indexOf('const join = await keyGroupJoined;');
+    const asserted = composable.indexOf('assertListingSession(session, `the salon entries of');
+    expect(joined).toBeGreaterThan(-1);
+    expect(asserted).toBeGreaterThan(joined);
+    expect(queued).toBeGreaterThan(asserted);
+    expect(composable.match(/queueAutoHeal\(/g)).toHaveLength(1);
+  });
+
+  it('starts the queue only once the whole boot walk has settled, never awaited', () => {
+    // MUTATION: draining inside loadCommunitySalons runs the heals beside the boot reads.
+    const settled = composable.indexOf('outcomes = await Promise.allSettled(');
+    const released = composable.indexOf('bootReads.release();', settled);
+    const drained = composable.indexOf('void drainAutoHeals();');
+    expect(settled).toBeGreaterThan(-1);
+    expect(released).toBeGreaterThan(settled);
+    expect(drained).toBeGreaterThan(released);
+    expect(composable.match(/drainAutoHeals\(/g)).toHaveLength(1);
   });
 });

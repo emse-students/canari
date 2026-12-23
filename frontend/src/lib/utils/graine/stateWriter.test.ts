@@ -286,6 +286,27 @@ describe('a record erased to a tombstone', () => {
   });
 });
 
+describe('a floor never outlives the refusal that named it', () => {
+  it('a hostile floor far above what this device knows is ignored: one attempt, lost', async () => {
+    // MUTATION: accepting any named floor lets a server pin a scope at 2^32.
+    tombstoneFloor = 4_000_000_000;
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(calls.filter((c) => c === 'put')).toHaveLength(1);
+  });
+
+  it('a later write that is lost for another reason is never retried above an old floor', async () => {
+    // MUTATION: a floor kept in a side map would make this second write retry over the winner.
+    tombstoneFloor = 7;
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    tombstoneFloor = null;
+    putBodies.length = 0;
+    confirmFails = () =>
+      new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', 'another-session');
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(putBodies).toHaveLength(1);
+  });
+});
+
 describe('a crash and a lost response', () => {
   it('resumes after the PUT without putting again, and ends confirmed', async () => {
     distributeFails = true;

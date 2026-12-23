@@ -19,3 +19,10 @@ it in each of the 22 communities. It was removed the same day.
 refuses it over an `authored` one (a race included); only a holder of the permission can write; a
 scope with a record is never touched, so running it again costs one read; the reader refuses a row
 whose stated origin differs from the signed one.
+
+**The limit it accepts (trust on first use).** The healing administrator's device signs the plaintext the
+server served to ITS read, so a hostile server could serve a doctored name to that one read and get it
+signed as `mirrored`. A reader shows a `mirrored` record like an `authored` one, and an authored
+rename always supersedes it. The server already held the name in clear before this step, so no
+confidentiality is lost; what is not gained is proof that the sealed name is the one the community chose
+until someone renames on purpose.

@@ -166,21 +166,16 @@ export function writeStateRecord(
     try {
       const d = deps ?? defaultStateWriterDeps();
       const first = await writeOne(request, d, 0);
+      if (!isTombstoneStale(first)) return first;
       // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
       // the first counter is refused as stale and the 409 names the floor. ONE more attempt above it,
-      // never a loop: the floor was named by the server and a second refusal is a real one.
-      const floor = counterFloors.get(key);
-      if (first === 'lost' && floor !== undefined) {
-        counterFloors.delete(key);
-        console.info(
-          `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${floor}, written again above it`
-        );
-        const second = await writeOne(request, d, floor);
-        counterFloors.delete(key);
-        return second;
-      }
-      counterFloors.delete(key);
-      return first;
+      // never a loop. The floor travels in the OUTCOME of that one refusal: any other `lost` (another
+      // writer won, the plaintext moved) concedes, and is never retried over the winner.
+      console.info(
+        `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${first.tombstoneFloor}, written again above it`
+      );
+      const second = await writeOne(request, d, first.tombstoneFloor);
+      return isTombstoneStale(second) ? 'lost' : second;
     } catch (e) {
       console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
       return 'retry-later';
@@ -188,14 +183,27 @@ export function writeStateRecord(
   });
 }
 
-/** The floors the server named for a record with no current row (an erased tombstone), by record key. */
-const counterFloors = new Map<string, number>();
+/** The most a writer may raise a record's counter in one write (the server's bound). */
+const STATE_COUNTER_MAX_STEP = 1000;
+const STATE_COUNTER_MAX = 0xffffffff;
+
+/**
+ * A write refused as stale on a scope with NO current row: an erased tombstone holds the counter, and
+ * the server named it. Carried in the outcome so only that branch retries.
+ */
+interface TombstoneStale {
+  tombstoneFloor: number;
+}
+
+function isTombstoneStale(outcome: StateWriteOutcome | TombstoneStale): outcome is TombstoneStale {
+  return typeof outcome === 'object';
+}
 
 async function writeOne(
   request: StateWriteRequest,
   deps: StateWriterDeps,
   counterFloor: number
-): Promise<StateWriteOutcome> {
+): Promise<StateWriteOutcome | TombstoneStale> {
   const { workspaceId, scope, content, basedOnPlainRev } = request;
   const origin = request.origin ?? 'authored';
   const stateChannelId = stateChannelIdOf(scope);
@@ -320,7 +328,7 @@ async function resumeIntent(
   workspaceId: string,
   stateChannelId: string,
   intent: StateWriteIntent
-): Promise<StateWriteOutcome> {
+): Promise<StateWriteOutcome | TombstoneStale> {
   const scope = stateScopeOf(stateChannelId);
   console.debug(
     `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
@@ -375,15 +383,21 @@ async function resumeIntent(
               'won-by-a-lost-response'
             );
           }
-          if (
-            !currentRowOf(answer, scope) &&
-            e instanceof StateRecordRefusal &&
-            e.currentCounter !== null
-          ) {
-            // No current row yet the counter is stale: an erased tombstone holds the floor.
-            counterFloors.set(recordKey(workspaceId, scope), e.currentCounter);
+          const named = e instanceof StateRecordRefusal ? e.currentCounter : null;
+          const ended = await end('lost', 'the record moved past this counter');
+          if (named !== null && !currentRowOf(answer, scope)) {
+            // No current row yet the counter is stale: an erased tombstone holds the floor. A floor
+            // from a hostile server (2^53, or past the uint32 range) must not pin the scope: it is
+            // accepted only within the server's own step of what this device already knows.
+            const known = notedStateCounter(deps.userId, workspaceId, stateChannelId);
+            if (named <= known + STATE_COUNTER_MAX_STEP && named < STATE_COUNTER_MAX) {
+              return { tombstoneFloor: named };
+            }
+            console.error(
+              `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)}: the named counter floor ${named} is out of reach of the noted ${known}, ignored`
+            );
           }
-          return await end('lost', 'the record moved past this counter');
+          return ended;
         }
         throw e;
       }

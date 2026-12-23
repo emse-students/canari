@@ -1209,7 +1209,12 @@ export class ChannelService {
       const named = (parsed as { currentSessionId?: unknown } | null)?.currentSessionId;
       if (typeof named === 'string') currentSessionId = named;
       const floor = (parsed as { currentCounter?: unknown } | null)?.currentCounter;
-      if (typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0)
+      if (
+        typeof floor === 'number' &&
+        Number.isSafeInteger(floor) &&
+        floor >= 0 &&
+        floor <= 0xffffffff
+      )
         currentCounter = floor;
     } catch {
       // Not JSON (an edge page): no code and no session id, which is a valid answer.

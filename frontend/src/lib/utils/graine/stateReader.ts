@@ -160,6 +160,17 @@ async function openRow(
       sealed: { nonce: row.nonce, ciphertext: row.ciphertext, signature: row.signature },
       engine: deps.engine(),
     });
+    // THE CLEAR COLUMN AND THE SIGNED BODY MUST AGREE ON THE ORIGIN: the server's "a mirrored record
+    // never replaces an authored one" rests on the column a writer states, the body is what the
+    // writer signed. A disagreeing row is a writer lying to the server's guard: refused, accused,
+    // the plaintext stays - and NOT NOTED, so a refused row never advances the counter this device
+    // holds as the floor.
+    if (typeof row.originHint === 'string' && row.originHint !== body.origin) {
+      console.error(
+        `[STATE] ACCUSATION: ${row.kind} record of session ${row.sessionId.slice(0, 8)} states origin ${row.originHint} but signed ${body.origin}: refused`
+      );
+      return null;
+    }
     noteOpenedStateSession(deps.userId, workspaceId, stateChannelId, {
       counter: row.counter,
       sessionId: row.sessionId,
@@ -220,16 +231,6 @@ export async function readOpenedState(
       );
     }
     if (!body) continue;
-    // THE CLEAR COLUMN AND THE SIGNED BODY MUST AGREE ON THE ORIGIN: the server's "a mirrored record
-    // never replaces an authored one" rests on the column a writer states, the body is what the
-    // writer signed. A record whose column says `mirrored` over an `authored` body (or the other
-    // way) is a writer lying to the server's guard: refused, accused, the plaintext stays.
-    if (typeof row.originHint === 'string' && row.originHint !== body.origin) {
-      console.error(
-        `[STATE] ${row.kind} record of session ${row.sessionId.slice(0, 8)} states origin ${row.originHint} but signed ${body.origin}: refused`
-      );
-      continue;
-    }
     const c = body.content;
     if (c.kind === 'community' && row.kind === 'community') {
       state.community = { name: c.name, slug: c.slug, basedOnPlainRev: body.basedOnPlainRev };

@@ -93,7 +93,7 @@ import {
 } from '$lib/utils/chat/tabCommitDelegation';
 import { requestCommunityHistory } from '$lib/utils/graine/repair';
 import { readOpenedState, resolveListedNames } from '$lib/utils/graine/stateReader';
-import { autoHealCommunityState } from '$lib/utils/graine/stateHeal';
+import { drainAutoHeals, queueAutoHeal } from '$lib/utils/graine/stateHeal';
 import { orderByIds } from '$lib/utils/chat/channelOrder';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -552,6 +552,9 @@ export function useChannelWorkspaces() {
     } finally {
       bootReads.release();
     }
+    // THE WALK HAS SETTLED: the sealing of the names no record covers starts now, never beside the
+    // boot reads. Not awaited, never failing the listing, logged inside.
+    void drainAutoHeals();
     const firstFailure = outcomes.find(
       (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected'
     );
@@ -717,15 +720,9 @@ export function useChannelWorkspaces() {
       salons: new SvelteMap(channels.map((ch) => [ch.id || ch._id || '', ch.name])),
     });
     // THE NAMES THIS COMMUNITY HAS NO RECORD FOR ARE SEALED BY ITS ADMINISTRATOR'S DEVICE, once, with
-    // nothing to tap (owner, 2026-12-23): only a viewer who MANAGES the community, only from the
-    // leader tab, one scope at a time, never awaited and never failing the listing. Logged inside.
-    if (sidebarWorkspace.viewerCanManage) {
-      void autoHealCommunityState(workspaceId).catch((e: unknown) =>
-        console.error(
-          `[STATE_HEAL] the automatic heal of ${workspaceId.slice(0, 8)} failed: ${String(e)}`
-        )
-      );
-    }
+    // nothing to tap (owner, 2026-12-23): only a viewer who MANAGES the community is queued, and the
+    // queue is drained after the whole walk has settled (`drainAutoHeals`), one community at a time.
+    if (sidebarWorkspace.viewerCanManage) queueAutoHeal(workspaceId);
     for (const { actualId, isPrivate, viewerHasAccess } of salons) {
       if (goneSinceRequest()) {
         removedSinceRequest(ctx, 'community', sidebarWorkspace.id, epochAtRequest);

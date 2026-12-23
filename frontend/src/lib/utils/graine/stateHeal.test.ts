@@ -1,6 +1,9 @@
 import type { StateRecordsAnswer, WorkspaceDetailDto } from '$lib/services/ChannelService';
+import { flushMacrotask } from '../../../test/flush';
 import {
   autoHealCommunityState,
+  drainAutoHeals,
+  queueAutoHeal,
   healCommunityState,
   missingStateScopes,
   type StateHealDeps,
@@ -13,10 +16,10 @@ vi.mock('./runtime', () => ({
   requireGraineRuntime: () => ({ userId: 'carol' }),
 }));
 
-/** Lets every already-resolved promise run: the tests drive the writes by hand, never by a clock. */
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
+let liveIntents: { workspaceId: string }[] = [];
+vi.mock('./stateIntentJournal', () => ({
+  pendingStateIntents: () => liveIntents,
+}));
 
 /**
  * The mirrored heal: which scopes it seals, in which order, from which tab, and what it refuses to
@@ -35,6 +38,7 @@ let afterAnswer: StateRecordsAnswer | null;
 let reads: number;
 let detail: WorkspaceDetailDto;
 let leader: boolean;
+let user: string | null;
 let written: StateWriteRequest[];
 let outcomes: (StateWriteOutcome | (() => Promise<StateWriteOutcome>))[];
 let inFlight: number;
@@ -61,6 +65,7 @@ function deps(): StateHealDeps {
       }
     },
     isLeader: () => leader,
+    currentUser: () => user,
   };
 }
 
@@ -68,6 +73,8 @@ beforeEach(() => {
   reads = 0;
   afterAnswer = null;
   leader = true;
+  user = 'carol';
+  liveIntents = [];
   written = [];
   outcomes = [];
   inFlight = 0;
@@ -137,7 +144,7 @@ describe('the heal', () => {
     );
     const run = healCommunityState(WS, deps());
     for (let i = 0; i < 4; i++) {
-      await flush();
+      await flushMacrotask();
       expect(gates).toHaveLength(i + 1);
       expect(written).toHaveLength(i + 1);
       gates[i]();
@@ -227,7 +234,7 @@ describe('the heal', () => {
     outcomes = [() => new Promise<StateWriteOutcome>((r) => (release = () => r('confirmed')))];
     const first = healCommunityState(WS, deps());
     const second = healCommunityState(WS, deps());
-    await flush();
+    await flushMacrotask();
     release();
     const [a, b] = await Promise.all([first, second]);
     expect(a).toBe(b);
@@ -276,13 +283,70 @@ describe('the automatic trigger', () => {
     expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
   });
 
-  it('is not retried this session when the server switch is off', async () => {
+  it('a stopped run is retried by the next listing even when the switch was off (a rollout needs no restart)', async () => {
     const ws = '11111111-0000-4000-8000-000000000004';
     answer.writerEnabled = false;
     expect(await autoHealCommunityState(ws, deps())).toMatchObject({
       stoppedBecause: 'writer-off',
     });
     answer.writerEnabled = true;
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
+  });
+
+  it('keeps its mark while the writer holds an unended intent: the resume owns that retry', async () => {
+    // MUTATION: forgetting the mark regardless re-runs the heal beside the resume.
+    const ws = '11111111-0000-4000-8000-000000000005';
+    outcomes = ['retry-later'];
+    liveIntents = [{ workspaceId: ws }];
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({
+      stoppedBecause: 'retry-later',
+    });
+    reads = 0;
     expect(await autoHealCommunityState(ws, deps())).toBeNull();
+    expect(reads).toBe(0);
+  });
+});
+
+describe('the queue of the automatic heal', () => {
+  it('heals the queued communities one after the other, device-wide, and only when drained', async () => {
+    // MUTATION: starting each community's heal at its own listing runs two at once.
+    const one = '11111111-0000-4000-8000-0000000000a1';
+    const two = '11111111-0000-4000-8000-0000000000a2';
+    queueAutoHeal(one);
+    queueAutoHeal(two);
+    expect(written).toEqual([]);
+    const gates: (() => void)[] = [];
+    outcomes = Array.from(
+      { length: 8 },
+      () => () => new Promise<StateWriteOutcome>((r) => gates.push(() => r('confirmed')))
+    );
+    const first = drainAutoHeals(deps());
+    expect(drainAutoHeals(deps())).toBe(first);
+    for (let i = 0; i < 8; i++) {
+      await flushMacrotask();
+      expect(maxInFlight).toBe(1);
+      expect(gates).toHaveLength(i + 1);
+      gates[i]();
+    }
+    await first;
+    expect(written.map((w) => w.workspaceId).filter((w, i, all) => all.indexOf(w) === i)).toEqual([
+      one,
+      two,
+    ]);
+  });
+});
+
+describe('an account switch in the middle of a run', () => {
+  it('stops before the next scope is signed as the other user', async () => {
+    // MUTATION: without the check the remaining scopes are written under the new account.
+    outcomes = [
+      () => {
+        user = 'mallory';
+        return Promise.resolve('confirmed' as StateWriteOutcome);
+      },
+    ];
+    const report = await healCommunityState(WS, deps());
+    expect(written).toHaveLength(1);
+    expect(report).toMatchObject({ sealed: 1, stoppedBecause: 'retry-later' });
   });
 });
