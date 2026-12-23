@@ -136,6 +136,7 @@ import { toBase64 } from '$lib/utils/hex';
 import { moveDirectConversationRows, purgeConversation } from './conversations';
 import { purgeLocalConversationRecord } from './groupActions';
 import type { Conversation } from '$lib/types';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * EVERY CONTROLLER A CASE CREATES IS DISPOSED WHEN THE CASE ENDS. A controller subscribes to the
@@ -6217,6 +6218,7 @@ describe('a 2xx a captive portal answered is no answer (cross-client rig, 1.4.1-
     const received: string[] = [];
     const fetchImpl = vi.fn(async () => answers.shift()!());
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchImpl as unknown as typeof fetch,

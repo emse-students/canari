@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The age of a device's keys is the evidence the new-device notices weigh before saying "a new
@@ -9,6 +10,7 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
 describe('the dated signature keys of a device', () => {
   const api = (body: unknown) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(

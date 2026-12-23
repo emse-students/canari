@@ -7,7 +7,6 @@ import {
 } from './mlsDeliveryApi';
 import { ADDRESSED_HISTORY_CAPABILITY } from './frameDelivery';
 import { StalledRequestError } from './progressDeadline';
-import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
@@ -16,9 +15,6 @@ import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
  * which a large enough backlog can never meet - and since nothing was ingested until the pull
  * returned, the queue grew forever.
  */
-// The service asks its document for reachability and toasts: this file is about the PAGE's answers.
-beforeEach(() => installMlsServiceEnvironment(pageServiceEnvironment));
-
 describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
   const page = (n: number, at: string) =>
     Array.from({ length: n }, (_, i) => ({ id: `${at}-${i}`, createdAt: at }));
@@ -38,6 +34,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
 
   const api = (fetchFn: ReturnType<typeof vi.fn>) => {
     const a = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn as unknown as typeof fetch,
@@ -286,6 +283,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const a = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken,
       fetchImpl: fetchFn as unknown as typeof fetch,

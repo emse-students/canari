@@ -1,4 +1,5 @@
 import { GROUP_ROSTERS_MAX_GROUPS, MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `fetchGroupRosters` replaces one `GET user-members` per held group (81 per connection on the
@@ -16,6 +17,7 @@ function api(answer: (body: { groupIds: string[] }) => Response) {
   };
   return {
     api: new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl,

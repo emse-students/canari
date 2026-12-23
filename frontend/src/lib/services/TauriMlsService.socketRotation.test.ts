@@ -24,6 +24,7 @@ import NativeWebSocketModule from '@tauri-apps/plugin-websocket';
 import { TauriMlsService } from './TauriMlsService';
 import { DeviceRevokedError } from '$lib/mls-client/mlsDeliveryApi';
 import { GatewayOpenAbandonedError } from '$lib/mls-client/gatewaySocketOpen';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const NativeWebSocket = NativeWebSocketModule as unknown as { connect: ReturnType<typeof vi.fn> };
 
@@ -45,7 +46,7 @@ function nativeSocket() {
 }
 
 function makeService() {
-  const svc = new TauriMlsService();
+  const svc = new TauriMlsService(testServiceEnvironment());
   const internals = svc as unknown as Internals;
   internals.userId = 'u';
   internals.deviceId = 'tauri-u-old';

@@ -18,6 +18,7 @@ vi.mock('$lib/utils/tauriRuntime', async (importOriginal) => ({
 }));
 
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * Round 3 of the review of #2919: two `initialiser_mls` of one page never overlap in the native
@@ -31,7 +32,7 @@ interface ServiceInternals {
 }
 
 function makeService(userId: string): ServiceInternals {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc.deviceId = `${userId}-device`;
   svc.userId = userId;
   return svc;
@@ -97,7 +98,7 @@ describe('TauriMlsService - initialiser_mls runs one at a time', () => {
     // The reloaded page: a fresh module, so a fresh queue - nothing orders it after the first.
     vi.resetModules();
     const { TauriMlsService: ReloadedService } = await import('./TauriMlsService');
-    const reloaded = new ReloadedService() as unknown as ServiceInternals;
+    const reloaded = new ReloadedService(testServiceEnvironment()) as unknown as ServiceInternals;
     reloaded.deviceId = 'bob-device';
     reloaded.userId = 'bob';
     const refused = await reloaded.loadStateWithKey('k'.repeat(44), undefined, true).then(

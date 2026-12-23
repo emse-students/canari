@@ -2,7 +2,6 @@ export type { IMlsService } from '$lib/mls-client';
 import type { IMlsService } from '$lib/mls-client';
 import { installMlsEpochDevTools } from '$lib/mls-client/epochDevTools';
 import { createInPageMlsHost } from '$lib/mls-client/mlsHost/mlsHostInPage';
-import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { MLS_PLATFORM, MlsService } from './mlsServicePlatform';
@@ -47,15 +46,14 @@ export function assertPlatformMatchesRuntime(
  * that constructs the class directly. What it returns is the IN-PAGE HOST over that instance
  * (`mlsHostInPage.ts`): every caller already holds the host interface, so the browser-wide worker's
  * port-backed host can take its place without a caller changing (mls-shared-worker.md, slice 3).
- * It also installs the page's service environment, which the service reads instead of importing the
+ * It hands the service the page's service environment, which it asks instead of importing the
  * page's stores.
  */
 export function createMlsService(): IMlsService {
   assertPlatformMatchesRuntime();
   // The service asks its document (toast, reachability, group labels) rather than import the page's
-  // stores, so a worker can run it: the page's answers are installed before any service exists.
-  installMlsServiceEnvironment(pageServiceEnvironment);
-  const svc = new MlsService();
+  // stores, so a worker can run it: the page's answers are handed to it at construction.
+  const svc = new MlsService(pageServiceEnvironment);
   installMlsEpochDevTools(svc);
   return createInPageMlsHost(svc);
 }

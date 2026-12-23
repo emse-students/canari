@@ -1,4 +1,9 @@
 import type { TabSignal } from '../tabSignalRelay';
+import type {
+  EnvironmentToastActionId,
+  EnvironmentToastKey,
+  EnvironmentToastParams,
+} from '../mlsServiceEnvironment';
 
 /**
  * The messages between a tab and the browser-wide MLS worker (`workers/mlsHost.sharedworker.ts`).
@@ -117,16 +122,19 @@ export type MlsHostSignal = TabSignal;
  * every tab to draw: the worker has no screen, so what the page's service did itself (a toast, a
  * reachability note, a group label refresh) is a fact the tabs are told. Unversioned and carrying no
  * state, like a signal; what a tab does with each is pull request 4b's (it applies them to the page
- * stores). A function never crosses a port, so a toast's action is its LABEL here.
+ * stores). A function never crosses a port, and the worker has no locale, so a toast is a KEY plus params and
+ * a typed action id - never a rendered sentence or a localized label.
  */
 export type MlsHostEffect =
   | {
       kind: 'toast';
-      message: string;
+      /** The notice by KEY: the worker has no locale, the tab renders the sentence in its own language. */
+      key: EnvironmentToastKey;
+      params?: EnvironmentToastParams;
       type: 'error' | 'info';
       pinned: boolean;
-      /** The label of the action the service offered (a reload), `undefined` for a plain notice. */
-      actionLabel?: string;
+      /** The typed id of the action the service offered (a reload), `undefined` for a plain notice. */
+      actionId?: EnvironmentToastActionId;
     }
   | { kind: 'reachability'; reachable: boolean; evidence?: string }
   | { kind: 'group-tree-changed'; groupId: string; why: string };

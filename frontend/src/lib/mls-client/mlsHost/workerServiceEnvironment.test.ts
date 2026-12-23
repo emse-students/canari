@@ -15,22 +15,43 @@ function make() {
 }
 
 describe('the worker service environment', () => {
-  it('reports a toast with its action as a LABEL (a function never crosses a port) and owns no pill', () => {
+  it('reports a toast as a KEY and a typed action id: no sentence, no label, no function', () => {
     const { env, effects } = make();
-    const id = env.showToast('page ended', 'error', {
+    const id = env.showToast({
+      key: 'mls_page_ended_other_tab_writing',
+      type: 'error',
       pinned: true,
-      action: { label: 'Reload', run: () => undefined },
+      action: { id: 'reload', run: () => undefined },
     });
     expect(id).toBeNull();
     expect(effects).toEqual([
-      { kind: 'toast', message: 'page ended', type: 'error', pinned: true, actionLabel: 'Reload' },
+      {
+        kind: 'toast',
+        key: 'mls_page_ended_other_tab_writing',
+        type: 'error',
+        pinned: true,
+        actionId: 'reload',
+      },
     ]);
+    expect(() => structuredClone(effects[0])).not.toThrow();
   });
 
-  it('reports a plain notice with no label and not pinned', () => {
+  it('reports a plain notice with no action and not pinned', () => {
     const { env, effects } = make();
-    env.showToast('hello', 'info');
-    expect(effects).toEqual([{ kind: 'toast', message: 'hello', type: 'info', pinned: false }]);
+    env.showToast({
+      key: 'mls_page_ended_other_tab_writing',
+      params: { n: 2 },
+      type: 'info',
+    });
+    expect(effects).toEqual([
+      {
+        kind: 'toast',
+        key: 'mls_page_ended_other_tab_writing',
+        params: { n: 2 },
+        type: 'info',
+        pinned: false,
+      },
+    ]);
   });
 
   it('keeps its own reachability fact and reports each CHANGE once, never each request', () => {

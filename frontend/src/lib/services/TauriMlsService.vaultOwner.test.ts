@@ -14,6 +14,7 @@ vi.mock('$lib/stores/auth', () => ({
 
 import { VaultOwnerUnprovenError } from '$lib/mls-client';
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A VAULT KEY OF UNPROVEN OWNER NEVER ROTATES A PHONE'S `mls.bin`.
@@ -50,7 +51,7 @@ const ALICES_KEY = 'a'.repeat(44);
 const WRITES = ['sauvegarder_mls_et_persister', 'store_push_context'];
 
 function makeService(): ServiceInternals {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc.deviceId = 'bob-device';
   return svc;
 }

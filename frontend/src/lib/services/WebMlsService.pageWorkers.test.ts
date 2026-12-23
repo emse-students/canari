@@ -23,6 +23,7 @@ vi.mock('$lib/mls-client/mlsCryptoWorkerSession', async (importOriginal) => ({
 
 import { WebMlsService } from './WebMlsService';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const fake = (tag: string): Worker => ({ tag }) as unknown as Worker;
 
@@ -33,7 +34,9 @@ describe('WebMlsService page workers', () => {
   });
 
   it('starts the dedicated key-package worker when no factories are injected', () => {
-    const service = new WebMlsService() as unknown as { getOrCreateKeyPackageWorker(): Worker };
+    const service = new WebMlsService(testServiceEnvironment()) as unknown as {
+      getOrCreateKeyPackageWorker(): Worker;
+    };
     service.getOrCreateKeyPackageWorker();
     expect(dedicatedKeyPackageWorkers.built).toBe(1);
   });
@@ -41,7 +44,7 @@ describe('WebMlsService page workers', () => {
   it('uses the injected key-package factory once, and never the dedicated class', () => {
     const keyPackage = vi.fn(() => fake('kp'));
     const pageWorkers = { keyPackage } as unknown as MlsPageWorkers;
-    const service = new WebMlsService(pageWorkers) as unknown as {
+    const service = new WebMlsService(testServiceEnvironment(), pageWorkers) as unknown as {
       getOrCreateKeyPackageWorker(): Worker;
     };
     expect(service.getOrCreateKeyPackageWorker()).toEqual(fake('kp'));
@@ -57,9 +60,11 @@ describe('WebMlsService page workers', () => {
         new Uint8Array([1]),
         'key'
       );
-    await seal(new WebMlsService({ encrypt } as unknown as MlsPageWorkers));
+    await seal(
+      new WebMlsService(testServiceEnvironment(), { encrypt } as unknown as MlsPageWorkers)
+    );
     expect(sealWebMlsState.mock.calls[0][2].workerFactory).toBe(encrypt);
-    await seal(new WebMlsService());
+    await seal(new WebMlsService(testServiceEnvironment()));
     expect(sealWebMlsState.mock.calls[1][2].workerFactory).toBeUndefined();
   });
 
@@ -68,7 +73,10 @@ describe('WebMlsService page workers', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     createMlsCryptoWorkerSession.mockReset().mockRejectedValue(new Error('stop here'));
     const run = async (pageWorkers?: MlsPageWorkers) => {
-      const service = new WebMlsService(pageWorkers) as unknown as Record<string, any>;
+      const service = new WebMlsService(testServiceEnvironment(), pageWorkers) as unknown as Record<
+        string,
+        any
+      >;
       service.useCryptoWorker = true;
       service.userId = 'u';
       service.deviceId = 'd';

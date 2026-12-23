@@ -17,6 +17,7 @@ vi.mock('$lib/utils/openExternal', async (importOriginal) => ({
 
 import { TauriMlsService } from './TauriMlsService';
 import { DELETE_DEVICE_KEY_COMMAND } from './keystoreCommands';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A KEYSTORE THAT REFUSES THE NEW KEY MUST NOT KEEP THE OLD ONE. A refusal raised before the native
@@ -30,7 +31,7 @@ interface Internals {
 }
 
 function service(): Internals {
-  const svc = new TauriMlsService() as unknown as Internals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
   svc.userId = 'user-1';
   svc.deviceId = 'device-1';
   return svc;

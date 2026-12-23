@@ -22,7 +22,7 @@ import {
   refusedBacklogIsQueued,
   resetUnackedFrames,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
-import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /** This tab's side of the election, as each case sets it. `undecided` is the default of a test. */
@@ -42,7 +42,10 @@ vi.mock('$lib/mls-client/tabLeader', async (importOriginal) => ({
 abstract class Harness extends BaseMlsService {}
 
 const makeService = (): BaseMlsService =>
-  new (Harness as unknown as new (platform: 'web' | 'tauri') => BaseMlsService)('web');
+  new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', pageServiceEnvironment);
 
 /**
  * Installs test doubles over the base class's protected collaborators.
@@ -72,9 +75,6 @@ const gate = (): { promise: Promise<void>; open: () => void } => {
  * three MSG-1b runs, `sendsDuringWindow=1` produced a `LOST frame` twice, `0` produced none, and the
  * frame named on the LOST line was byte for byte the send that followed the rewind.
  */
-// The service asks its document for reachability and toasts: this file is about the PAGE's answers.
-beforeEach(() => installMlsServiceEnvironment(pageServiceEnvironment));
-
 describe('waitForCatchUpIdle', () => {
   /** `beginCatchUp`/`endCatchUp` are protected: they are the class's own seam, not a public API. */
   const sessions = (svc: BaseMlsService) =>

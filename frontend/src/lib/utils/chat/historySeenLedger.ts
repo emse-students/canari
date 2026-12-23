@@ -37,6 +37,8 @@ const seenCache = new Map<string, Set<string>>();
 /**
  * Load the set of already-seen ciphertext fingerprints for a group, hydrating the shared cache once
  * from the ledger the MLS state carries (`stateLedgers.ts`).
+ *
+ * @internal Shared with `history.ts` (the replay's marks join the same set); not a public gesture.
  */
 export function loadSeenCipherHashes(userId: string, groupId: string): Set<string> {
   const cacheKey = seenHistoryKey(userId, groupId);
@@ -241,6 +243,8 @@ const pendingCheckpointMarks = new Map<string, { userId: string; groupId: string
  * Idempotent - it is a `Map.set`, so the walk may call it on every mark without cost, which is
  * exactly why it is called there rather than once at the top: registering before anything is marked
  * would make every checkpoint write a set it did not change.
+ *
+ * @internal Shared with `history.ts` (the replay's marks join the same set); not a public gesture.
  */
 export function noteMarksPending(userId: string, groupId: string): void {
   if (!userId || !groupId) return;

@@ -18,6 +18,7 @@ import {
   takeStagedStateLedgers,
 } from '$lib/mls-client/stateLedgers';
 import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE NATIVE KEY-PACKAGE WRITERS ARE CHECKPOINTS (TAB-3b, 2026-12-05).
@@ -46,7 +47,7 @@ interface Internals {
 const dated = (b: number) => ({ public: [b], notAfterSecs: 1 });
 
 function makeService(needed = 2): Internals {
-  const svc = new TauriMlsService() as unknown as Internals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
   svc.userId = U;
   svc._deviceKeyB64 = 'a'.repeat(44);
   vi.spyOn(svc, 'oneTimePackagesNeeded').mockResolvedValue({ needed, counted: true });

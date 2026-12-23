@@ -38,6 +38,11 @@ epoch fork, so 1 and 2 are P1 at flip time). State on 2026-12-17, each with its 
 7. `WebMlsService` runs in a real worker scope: CLOSED by PR 4a (the gate-7 run of
    `workerMlsService.test.ts`; the persister since PR 3). PR 3 also closed the four gates recorded for it (final checkpoint, lost worker,
    no successor, socket paused first).
+8. HARD GATE (4a review): the worker's offline fact must count request-deadline stalls like the page
+   store, else the mailbox barrier pulls on a dead link in the worker: OPEN, before the flip.
+9. HARD GATE (4a review): the seen-ciphertext set must live where `persistCheckpoint` stages it, or
+   replay marks be forwarded; a replay in a tab with staging in the worker is the TAB-3b
+   `SecretReuseError` defect: OPEN, decided with 4b ([4a](../frontend/mls-shared-worker-service-environment.md)).
 
 **Done when**, on Chromium and Firefox desktop, two tabs and one worker give no promotion reload, a
 hidden or frozen tab changes nothing, a gesture from either tab runs once, and the deploy window

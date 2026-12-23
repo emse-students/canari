@@ -21,6 +21,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 import NativeWebSocketModule from '@tauri-apps/plugin-websocket';
 import { TauriMlsService } from './TauriMlsService';
 import { GatewayOpenAbandonedError } from '$lib/mls-client/gatewaySocketOpen';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const NativeWebSocket = NativeWebSocketModule as unknown as { connect: ReturnType<typeof vi.fn> };
 
@@ -39,7 +40,7 @@ function nativeSocket() {
 }
 
 function makeService() {
-  const svc = new TauriMlsService();
+  const svc = new TauriMlsService(testServiceEnvironment());
   const internals = svc as unknown as Internals;
   internals.deviceId = 'tauri-u-dev';
   return { svc, internals };

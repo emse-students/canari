@@ -4,6 +4,7 @@ import {
   SelfConversationUnsupportedError,
   type MlsDeliveryFetch,
 } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * "MES NOTES" IS BELIEVED ONLY FROM THE SERVER'S OWN `kind`. A server older than migration 056
@@ -13,6 +14,7 @@ import {
  */
 function makeApi(fetchImpl: MlsDeliveryFetch): MlsDeliveryApi {
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

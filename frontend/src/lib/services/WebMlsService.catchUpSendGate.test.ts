@@ -37,6 +37,7 @@ vi.mock('$lib/mls-client/stateAuthority', async (importOriginal) => ({
 import { WebMlsService } from './WebMlsService';
 import { DELIVERY } from '$lib/mls-client/frameDelivery';
 import { sealedFrame } from '$lib/mls-client/test/sealedFrame';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /** Everything the live client and the network saw, in order - the assertion subject. */
 const trace: string[] = [];
@@ -54,7 +55,7 @@ function held<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
 }
 
 function makeService(): { svc: WebMlsService; raw: Record<string, unknown> } {
-  const svc = new WebMlsService();
+  const svc = new WebMlsService(testServiceEnvironment());
   const raw = svc as unknown as Record<string, unknown>;
   raw.deviceId = 'web-u-dev';
   raw.client = {

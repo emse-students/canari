@@ -16,6 +16,7 @@ import 'fake-indexeddb/auto';
 import { TauriMlsService } from './TauriMlsService';
 import { LocalStateNotReadyError } from '$lib/mls-client';
 import { noteFrameEmitted } from '$lib/mls-client/sendRatchetLedger';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A STATE OPENED BY THE RECOVERY IS LISTED LIKE ONE OPENED AT START-UP. `openLocalStateWithKey`
@@ -36,7 +37,7 @@ describe('TauriMlsService.openLocalStateWithKey - the group caches', () => {
   });
 
   it('lists the groups the opened state holds, so the restore check sees them', async () => {
-    const svc = new TauriMlsService();
+    const svc = new TauriMlsService(testServiceEnvironment());
     (svc as unknown as { deviceId: string }).deviceId = 'device-1';
 
     const result = await svc.openLocalStateWithKey('user-1', 'k'.repeat(44), new Uint8Array([1]));
@@ -50,7 +51,7 @@ describe('TauriMlsService.openLocalStateWithKey - the group caches', () => {
       if (cmd === 'lister_groupes') throw new Error('native manager busy');
       return undefined;
     });
-    const svc = new TauriMlsService();
+    const svc = new TauriMlsService(testServiceEnvironment());
     (svc as unknown as { deviceId: string }).deviceId = 'device-1';
 
     await expect(
@@ -63,7 +64,7 @@ describe('TauriMlsService.openLocalStateWithKey - the group caches', () => {
   it('burns the generations this device sent but never checkpointed, as init does', async () => {
     await noteFrameEmitted('user-1', 'group-held', 3);
     await noteFrameEmitted('user-1', 'group-held', 3);
-    const svc = new TauriMlsService();
+    const svc = new TauriMlsService(testServiceEnvironment());
     (svc as unknown as { deviceId: string }).deviceId = 'device-1';
 
     await svc.openLocalStateWithKey('user-1', 'k'.repeat(44), new Uint8Array([1]));
@@ -86,7 +87,7 @@ describe('TauriMlsService.openLocalStateWithKey - the group caches', () => {
       if (cmd === 'lire_ledgers_mls') return {};
       return undefined;
     });
-    const svc = new TauriMlsService();
+    const svc = new TauriMlsService(testServiceEnvironment());
     (svc as unknown as { deviceId: string }).deviceId = 'device-1';
 
     const open = svc.openLocalStateWithKey('user-1', 'k'.repeat(44), new Uint8Array([1]));
@@ -117,7 +118,7 @@ describe('TauriMlsService.hydrateDistributionGroups - a cache never listed', () 
       deleteDistributionGroup: vi.fn().mockResolvedValue(undefined),
       putDistributionGroup: vi.fn().mockResolvedValue(undefined),
     };
-    const svc = new TauriMlsService();
+    const svc = new TauriMlsService(testServiceEnvironment());
     svc.setDistributionGroupStore(store as never);
 
     await svc.hydrateDistributionGroups();

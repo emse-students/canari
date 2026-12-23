@@ -7,10 +7,11 @@
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
 
 import { WebMlsService } from './WebMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 describe('WebMlsService - whether the held-groups list is known', () => {
   it('is not known before the client exists, and is once it does', () => {
-    const svc = new WebMlsService();
+    const svc = new WebMlsService(testServiceEnvironment());
     expect(svc.getLocalGroups()).toEqual([]);
     expect(svc.heldGroupsKnown()).toBe(false);
 

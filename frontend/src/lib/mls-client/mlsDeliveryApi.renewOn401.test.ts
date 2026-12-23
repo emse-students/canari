@@ -20,6 +20,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { RefreshFailedError, SessionExpiredError, TransientAnswerError } from '$lib/stores/auth';
 import { StalledRequestError } from './progressDeadline';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const ACCEPTED = { accepted: true, newEpoch: 2 };
 
@@ -38,6 +39,7 @@ const bodies = (f: ReturnType<typeof vi.fn>) =>
 
 function api(fetchImpl: ReturnType<typeof vi.fn>, refreshToken: ReturnType<typeof vi.fn>) {
   const a = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://delivery.test',
     getToken: async () => 'stale',
     refreshToken: refreshToken as () => Promise<string>,
@@ -128,6 +130,7 @@ describe('submitCommit answered 401', () => {
       return current;
     });
     const a = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://delivery.test',
       getToken: async () => current,
       refreshToken: refresh,
@@ -147,6 +150,7 @@ describe('submitCommit answered 401', () => {
     const jwt = (sub: string) => `h.${btoa(JSON.stringify({ sub })).replace(/=+$/, '')}.s`;
     const f = vi.fn().mockImplementation(async () => answer(401));
     const a = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://delivery.test',
       getToken: async () => jwt('alice'),
       refreshToken: async () => jwt('bob'),

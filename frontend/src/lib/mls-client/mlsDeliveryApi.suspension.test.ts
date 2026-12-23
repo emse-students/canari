@@ -12,6 +12,7 @@ import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { DeliveryDeadlineError, MlsDeliveryApi, raceDeadline } from './mlsDeliveryApi';
 import { readGroupSweepSnapshot } from '$lib/utils/chat/groupSweep';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 function foregroundEdge(foreground: boolean): void {
   (window as unknown as Record<string, unknown>).__canariForeground = foreground;
@@ -26,8 +27,9 @@ function fetchCutByBackground(): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-const api = (fetchImpl: typeof fetch) => {
+const api = (fetchImpl: typeof fetch, environment = testServiceEnvironment()) => {
   const a = new MlsDeliveryApi({
+    environment,
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl,
@@ -94,11 +96,23 @@ describe('a request cut by the suspension on a raw route of the delivery API', (
     expect(isSuspendedFailure(thrown)).toBe(true);
   });
 
-  it('does not feed the connectivity store through the history batch notifier', async () => {
-    await api(fetchCutByBackground())
-      .getUserGroups('u1')
+  it('does not tell the environment the server is unreachable when the history batch was cut by the suspension', async () => {
+    const environment = testServiceEnvironment();
+    await api(fetchCutByBackground(), environment)
+      .fetchHistoryBatch([{ groupId: 'g1' }])
       .catch(() => undefined);
-    expect(connectivity.isOffline).toBe(false);
+    expect(environment.offline).toBe(false);
+  });
+
+  it('DOES tell it when the same transport failure was not the suspension (the contrast)', async () => {
+    const environment = testServiceEnvironment();
+    const fetchImpl = vi.fn(async () => {
+      throw new TransportFailureError(new TypeError('Failed to fetch'));
+    }) as unknown as typeof fetch;
+    await api(fetchImpl, environment)
+      .fetchHistoryBatch([{ groupId: 'g1' }])
+      .catch(() => undefined);
+    expect(environment.offline).toBe(true);
   });
 });
 

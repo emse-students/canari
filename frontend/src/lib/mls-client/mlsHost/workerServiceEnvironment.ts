@@ -3,7 +3,7 @@
  * interface, `pageServiceEnvironment.ts` the page's answer). The worker has no screen and no page
  * store, so:
  *
- * - a toast, a reachability note and a group label refresh are REPORTED: each becomes one
+ * - a toast (by key, never a rendered sentence: the worker has no locale), a reachability note and a group label refresh are REPORTED: each becomes one
  *   {@link MlsHostEffect} for the tabs to draw (`MlsHostCore.broadcastEffect`);
  * - reachability is the worker's OWN fact, kept from the outcomes of the requests the worker itself
  *   sends (evidence, never `navigator.onLine`): a transport failure marks the server unreachable, an
@@ -69,14 +69,15 @@ export function createWorkerServiceEnvironment(
   };
 
   return {
-    showToast: (message, type, options) => {
-      log(`[MLS-HOST] toast for the tabs (${type}${options?.pinned ? ', pinned' : ''})`);
+    showToast: ({ key, params, type, pinned, action }) => {
+      log(`[MLS-HOST] toast ${key} for the tabs (${type}${pinned ? ', pinned' : ''})`);
       report({
         kind: 'toast',
-        message,
+        key,
+        ...(params ? { params } : {}),
         type,
-        pinned: options?.pinned === true,
-        ...(options?.action ? { actionLabel: options.action.label } : {}),
+        pinned: pinned === true,
+        ...(action ? { actionId: action.id } : {}),
       });
       // The pill is the tab's: the worker owns no pill to end.
       return null;

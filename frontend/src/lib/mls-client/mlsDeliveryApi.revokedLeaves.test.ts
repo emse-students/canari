@@ -4,6 +4,7 @@ import {
   type MlsDeliveryFetch,
 } from './mlsDeliveryApi';
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `fetchRevokedLeaves` is the one revocation read a KEY group has. It feeds a destructive collector,
@@ -35,6 +36,7 @@ function api(answer: (call: Call) => Response) {
   };
   return {
     api: new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl,
@@ -209,6 +211,7 @@ describe('fetchRevokedLeaves - the GET', () => {
           init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted')));
         });
       const a = new MlsDeliveryApi({
+        environment: testServiceEnvironment(),
         historyUrl: 'https://test.local',
         getToken: async () => 'tok',
         fetchImpl,

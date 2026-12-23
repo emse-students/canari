@@ -7,6 +7,7 @@ import {
 } from './mlsDeliveryApi';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { keyPackagePublication } from './deviceKeyPackage';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A REQUEST OF THE KEY PACKAGE ROUND THAT NEVER ANSWERS BECOMES A TYPED ERROR, NOT A STALLED GROUP.
@@ -28,6 +29,7 @@ describe('the key package round has a per-request deadline', () => {
 
   const makeApi = () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: hangingFetch,
@@ -87,6 +89,7 @@ describe('the key package round has a per-request deadline', () => {
   /** A count read through `fetchImpl`, and what it threw (or `null` when it answered). */
   const countThrough = async (fetchImpl: typeof fetch) => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl,
@@ -124,6 +127,7 @@ describe('the key package round has a per-request deadline', () => {
 
   it('types a 401 whose token renewal failed as `status` 401 - an answer, no count', async () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       refreshToken: async () => {
@@ -164,6 +168,7 @@ describe('the key package round has a per-request deadline', () => {
 
   it('reads an answered zero as zero - the one case a round mints a full pool', async () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(new Response('{"count":0}')) as unknown as typeof fetch,
@@ -181,6 +186,7 @@ describe('the key package round has a per-request deadline', () => {
 
   it('does not fire for a request that answers in time', async () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(new Response('{"count":7}')) as unknown as typeof fetch,

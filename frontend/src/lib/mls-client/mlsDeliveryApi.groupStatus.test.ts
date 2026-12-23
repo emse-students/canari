@@ -2,6 +2,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { NotFromApiError, UnexpectedApiShapeError } from '$lib/utils/apiJson';
 import { TransportFailureError, isTransportFailure } from '$lib/utils/transportFailure';
 import { MlsDeliveryApi, NotAGroupMemberError, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `getGroupServerStatus` must distinguish an ABSENT group (legitimate purge) from a genuine
@@ -11,6 +12,7 @@ import { MlsDeliveryApi, NotAGroupMemberError, type MlsDeliveryFetch } from './m
  */
 function makeApi(fetchImpl: MlsDeliveryFetch): MlsDeliveryApi {
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

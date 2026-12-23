@@ -1,5 +1,6 @@
 import { getToken, refresh } from '$lib/stores/auth';
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import type { MlsServiceEnvironment } from './mlsServiceEnvironment';
 
 /**
  * The delivery API every MLS service uses: the auth store's token, and its renewal, so every route
@@ -11,11 +12,13 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
  */
 export function productionDeliveryApi(
   historyUrl: string,
+  environment: MlsServiceEnvironment,
   fetchImpl?: MlsDeliveryFetch
 ): MlsDeliveryApi {
   return new MlsDeliveryApi({
     historyUrl,
     getToken,
+    environment,
     refreshToken: () => refresh(),
     ...(fetchImpl ? { fetchImpl } : {}),
   });

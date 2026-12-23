@@ -1,4 +1,5 @@
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import type { SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
@@ -159,8 +160,11 @@ export class WebMlsService extends BaseMlsService {
    *   are started. Omitted: dedicated workers, as always. The browser-wide MLS worker passes
    *   {@link inlinePageWorkers}, because a shared worker cannot nest a worker.
    */
-  constructor(private readonly pageWorkers?: MlsPageWorkers) {
-    super('web');
+  constructor(
+    environment: MlsServiceEnvironment,
+    private readonly pageWorkers?: MlsPageWorkers
+  ) {
+    super('web', environment);
   }
 
   /** Returns a singleton key package worker instance. */

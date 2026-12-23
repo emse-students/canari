@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * Ending ANOTHER user's device row is refused once that row is `active` (403
@@ -8,6 +9,7 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
  */
 function makeApi(fetchImpl: MlsDeliveryFetch): MlsDeliveryApi {
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

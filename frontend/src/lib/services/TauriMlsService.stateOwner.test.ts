@@ -25,6 +25,7 @@ import {
   MlsSlotOwnerUnrecordedError,
 } from '$lib/mls-client/mlsStateLoadError';
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * WHAT A FAILED LOAD OF `mls.bin` DOES, NOW THAT A FRAMED STATE NAMES ITS KEY AND A RECORD BESIDE IT
@@ -78,7 +79,7 @@ function disk(loadError: StateLoadRefusal, owner: string | null): void {
 }
 
 function makeService(): { svc: ServiceInternals; rotate: ReturnType<typeof vi.spyOn> } {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc.deviceId = 'bob-device';
   const rotate = vi.spyOn(svc, 'rotateDeviceIdentity').mockResolvedValue('abandoned');
   return { svc, rotate };
@@ -294,7 +295,7 @@ describe('TauriMlsService resume - no native session under a signed-in one', () 
     );
     const lost = vi.fn();
     setMlsSessionLostHandler(lost);
-    const svc = new TauriMlsService() as unknown as {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as {
       _deviceKeyB64: string;
       reloadStateFromDisk(): Promise<void>;
     };
@@ -315,7 +316,7 @@ describe('TauriMlsService resume - no native session under a signed-in one', () 
     );
     const lost = vi.fn();
     setMlsSessionLostHandler(lost);
-    const svc = new TauriMlsService() as unknown as {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as {
       _deviceKeyB64: string;
       reloadStateFromDisk(): Promise<void>;
     };

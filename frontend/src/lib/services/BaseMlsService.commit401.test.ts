@@ -22,6 +22,7 @@ import {
 import { RefreshFailedError, SessionExpiredError, TransientAnswerError } from '$lib/stores/auth';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { plainCommitLock } from '$lib/mls-client/test/fixtures/plainCommitLock';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * AN ADD WHOSE COMMIT IS ANSWERED 401 IS MERGED ONCE, NEVER LOST, AND NEVER A LOGOUT BY ITSELF.
@@ -55,6 +56,7 @@ function answer(status: number, body: unknown = {}): Response {
 function ctx(fetchImpl: ReturnType<typeof vi.fn>, refreshToken: ReturnType<typeof vi.fn>) {
   const state = new Map<string, PendingSubmissionRead>();
   const delivery = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://delivery.test',
     getToken: async () => 'stale',
     refreshToken: refreshToken as () => Promise<string>,

@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MlsDeliveryApi } from './mlsDeliveryApi';
 import { JSON_BODY_LEAF_BUDGET, PACKED_BODY_KEY, countJsonLeaves } from '$lib/utils/jsonLeafBudget';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 function submitWith(admitCount: number) {
   const f = vi.fn(
@@ -20,6 +21,7 @@ function submitWith(admitCount: number) {
       })
   );
   const a = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://delivery.test',
     getToken: async () => 't',
     refreshToken: (async () => 't') as () => Promise<string>,

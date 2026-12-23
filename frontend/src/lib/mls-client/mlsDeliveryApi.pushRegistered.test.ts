@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MlsDeliveryApi } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `register-device` CARRIES THE PUSH FACT BOTH WAYS: the device states what its last push
@@ -15,6 +16,7 @@ function api(body: unknown): { client: MlsDeliveryApi; fetchFn: ReturnType<typeo
     })
   );
   const client = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl: fetchFn as unknown as typeof fetch,

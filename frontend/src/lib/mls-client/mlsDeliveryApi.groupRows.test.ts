@@ -1,4 +1,5 @@
 import { GROUP_ROWS_MAX_GROUPS, MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `primeGroupRows` turns one `GET /api/mls/groups/:id` per group (one distinct address each, which
@@ -14,6 +15,7 @@ function api(answer: (input: string, body?: { groupIds: string[] }) => Response)
   };
   return {
     api: new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl,

@@ -15,6 +15,7 @@ vi.mock('$lib/stores/auth', () => ({
 }));
 
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * EVERY SIGN-IN WRITES THE PUSH CONTEXT, THE BIOMETRIC ONE INCLUDED (2026-11-07).
@@ -54,7 +55,7 @@ describe('TauriMlsService init - the push context', () => {
   });
 
   function makeService(): ServiceInternals {
-    const svc = new TauriMlsService() as unknown as ServiceInternals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
     svc.deviceId = 'device-1';
     return svc;
   }

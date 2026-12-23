@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SessionExpiredError } from '$lib/stores/auth';
 import { MlsDeliveryApi } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A REVOCATION CHECK ON AN ENDED SESSION SENDS NOTHING AND SAYS SO AT INFO (web readings of
@@ -11,6 +12,7 @@ import { MlsDeliveryApi } from './mlsDeliveryApi';
 function api(getToken: () => Promise<string>) {
   const fetchFn = vi.fn();
   const client = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken,
     fetchImpl: fetchFn as unknown as typeof fetch,
@@ -35,6 +37,7 @@ describe('isDeviceRevoked on a dead session', () => {
   it('still warns when the server was simply unreachable', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const unreachable = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: (async () => {

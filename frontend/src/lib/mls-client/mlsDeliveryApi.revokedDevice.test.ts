@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Log } from '$lib/utils/Log';
 import { DeviceRevokedByOwnerError, DeviceRevokedError, MlsDeliveryApi } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A BANNED DEVICE ID IS TYPED BY WHO BANNED IT, AT THE THROW. Only an explicit `reason: 'retired'`
@@ -17,6 +18,7 @@ const json = (status: number, body: unknown) =>
 function api(res: Response): { client: MlsDeliveryApi; fetchFn: ReturnType<typeof vi.fn> } {
   const fetchFn = vi.fn().mockResolvedValue(res);
   const client = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl: fetchFn as unknown as typeof fetch,

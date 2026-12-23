@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 import { fetch as pluginFetch } from '@tauri-apps/plugin-http';
 import { TauriMlsService } from './TauriMlsService';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE SECOND PLACE THE PLUGIN IS HANDED TO THE APP. `hooks.client.ts` conforms `window.fetch`
@@ -17,7 +18,9 @@ describe('TauriMlsService - the delivery client fetch', () => {
   it("rejects the plugin's bare-string failure as a TransportFailureError", async () => {
     const raw = 'error sending request for url (https://canari.emse.fr/api/mls/send)';
     vi.mocked(pluginFetch).mockRejectedValue(raw);
-    const svc = new TauriMlsService() as unknown as { delivery: { f: typeof fetch } };
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as {
+      delivery: { f: typeof fetch };
+    };
 
     const failure = await svc.delivery
       .f('https://canari.emse.fr/api/mls/send')

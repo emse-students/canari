@@ -223,6 +223,17 @@ describe('WebMlsService in a real worker scope (gate 7)', () => {
       wsOpenedAfterConnect: true,
       wsClosedAfterPause: true,
       socketsOpened: 1,
+      // The service's notice reached the worker's environment as a KEY and a typed action id: the
+      // worker has no locale, so nothing it reports is a rendered sentence.
+      effects: [
+        {
+          kind: 'toast',
+          key: 'mls_page_ended_other_tab_writing',
+          type: 'error',
+          pinned: true,
+          actionId: 'reload',
+        },
+      ],
     });
   }, 60_000);
 });

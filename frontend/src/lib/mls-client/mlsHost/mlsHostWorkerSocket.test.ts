@@ -845,16 +845,24 @@ describe('the service environment effects reach every attached tab over the port
       () => undefined
     );
     actAs(WORKER, () => {
-      env.showToast('page ended', 'error', {
+      env.showToast({
+        key: 'mls_page_ended_other_tab_writing',
+        type: 'error',
         pinned: true,
-        action: { label: 'Reload', run: () => {} },
+        action: { id: 'reload', run: () => {} },
       });
       env.connectivity.notifyServerUnreachable('transport failure: TypeError');
       env.groupTreeChanged('g1', 'a commit of this device');
     });
     for (let i = 0; i < 3; i++) await settle();
     const expected = [
-      { kind: 'toast', message: 'page ended', type: 'error', pinned: true, actionLabel: 'Reload' },
+      {
+        kind: 'toast',
+        key: 'mls_page_ended_other_tab_writing',
+        type: 'error',
+        pinned: true,
+        actionId: 'reload',
+      },
       { kind: 'reachability', reachable: false, evidence: 'transport failure: TypeError' },
       { kind: 'group-tree-changed', groupId: 'g1', why: 'a commit of this device' },
     ];

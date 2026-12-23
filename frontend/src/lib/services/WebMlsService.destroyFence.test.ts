@@ -8,6 +8,7 @@ vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }))
 
 import { WebMlsService } from './WebMlsService';
 import { GatewayOpenAbandonedError } from '$lib/mls-client/gatewaySocketOpen';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /** The browser socket: records what it was sent; opens only when told. */
 class FakeSocket {
@@ -37,7 +38,7 @@ class FakeSocket {
 }
 
 function makeService(): WebMlsService {
-  const svc = new WebMlsService();
+  const svc = new WebMlsService(testServiceEnvironment());
   (svc as unknown as { deviceId: string }).deviceId = 'web-u-dev';
   return svc;
 }

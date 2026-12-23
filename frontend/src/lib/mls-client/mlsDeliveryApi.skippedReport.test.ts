@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The inviter's TYPED skip reason travels to the server (`POST mls/invitations/skipped`), where the
@@ -13,6 +14,7 @@ function api(answer: () => Response | Promise<Response>) {
   };
   return {
     a: new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl,

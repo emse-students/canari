@@ -9,6 +9,7 @@ import { isDefinitiveCommitRefusal } from './commitSubmission';
 import { NotFromApiError } from '$lib/utils/apiJson';
 import { classifyExitFailure } from '$lib/utils/chat/pendingGroupExits';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A 2xx THAT IS NOT THE DELIVERY SERVICE'S JSON IS NO ANSWER. Under a captive portal every request is
@@ -25,6 +26,7 @@ const portal = () =>
 const makeApi = (...answers: Array<() => Response>) => {
   const fetchImpl = vi.fn(async () => answers.shift()!());
   const api = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl: fetchImpl as unknown as typeof fetch,

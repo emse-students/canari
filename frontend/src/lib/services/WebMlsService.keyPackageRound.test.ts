@@ -47,6 +47,7 @@ import {
   takeStagedStateLedgers,
 } from '$lib/mls-client/stateLedgers';
 import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const HELD = new Uint8Array([0xbe, 0xef]);
 const MINTED = new Uint8Array([0xfa]);
@@ -568,7 +569,7 @@ describe('a key_packages_low frame refills the pool to fifty without a reconnect
     });
 
     const logged: string[] = [];
-    const svc = new WebMlsService() as unknown as {
+    const svc = new WebMlsService(testServiceEnvironment()) as unknown as {
       routeFrame(frame: Record<string, unknown>, type: string): Promise<void>;
       onKeyPackagesLow(cb: (usable: number | null) => void): void;
     };

@@ -20,6 +20,7 @@ import {
   NATIVE_MLS_STRUCTURAL_COMMANDS,
   type NativeMlsCommand,
 } from './nativeMlsCommands';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE HAND-OFF GATE OF THE TAURI PORT: every native command passes `native`, and its class says
@@ -55,7 +56,7 @@ interface Internals {
 }
 
 function makeService(): Internals {
-  const svc = new TauriMlsService() as unknown as Internals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
   svc._deviceKeyB64 = 'a'.repeat(44);
   vi.spyOn(
     svc as unknown as { storeSessionPushContext(): void },

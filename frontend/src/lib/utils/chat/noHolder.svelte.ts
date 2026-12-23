@@ -1,10 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { NoHolderFacts } from '$lib/mls-client/IMlsService';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { isWelcomeOwed, readWelcomeOwedFromSeat } from './welcomeOwed';
 
 // The parsers live in a plain module (the MLS service reads them in a worker): re-exported here.
 export { parseNoHolderFacts, parseSeat } from './noHolderFacts';
-import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { isWelcomeOwed, readWelcomeOwedFromSeat } from './welcomeOwed';
 
 /**
  * A CONVERSATION THIS DEVICE CAN NO LONGER OPEN, SAID ONLY ON SERVER FACTS (owner, 2026-10-31, D5 of

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * NO REFERENT'S READING IN THE LOG RING, ON ANY BRANCH (docs/wiki/vss-referents-space.md, "The
@@ -197,6 +198,7 @@ describe.each(Object.entries(ROUTES))('the %s route names nobody', (_name, path)
 describe('the MLS key lookup, through its own code', () => {
   it('names nobody in the detail of a failure that quoted its url', async () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: ORIGIN,
       getToken: async () => 'token',
       fetchImpl: vi.fn(async (input: RequestInfo | URL) => {

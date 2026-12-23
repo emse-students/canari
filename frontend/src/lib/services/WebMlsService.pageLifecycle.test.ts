@@ -29,6 +29,7 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
 
 import { WebMlsService } from './WebMlsService';
 import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The browser socket, replaced by a handle the test can close by hand.
@@ -53,7 +54,7 @@ class FakeSocket {
 
 /** Opens a connected service whose reconnect callback is observable. */
 async function connected() {
-  const service = new WebMlsService();
+  const service = new WebMlsService(testServiceEnvironment());
   const reconnect = vi.fn();
   service.onDisconnect(reconnect);
 

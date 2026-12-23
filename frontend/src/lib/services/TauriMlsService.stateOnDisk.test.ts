@@ -14,6 +14,7 @@ vi.mock('$lib/stores/auth', () => ({
 
 import { SavedStateUnopenedError } from '$lib/mls-client';
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `mls.bin` STAYS ON DISK, AND "NOT PASSED" MUST NOT READ AS "NOT THERE".
@@ -41,7 +42,7 @@ const USER = 'user-1';
 const KEY = 'k'.repeat(44);
 
 function makeService(): ServiceInternals {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc.deviceId = 'device-1';
   return svc;
 }

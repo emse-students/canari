@@ -1,5 +1,6 @@
 import { MlsDeliveryApi } from '$lib/mls-client/mlsDeliveryApi';
 import { SessionEndedByDeviceRevocationError, SessionExpiredError } from '$lib/stores/auth';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A `device_revoked` frame asks a device to erase itself and sign out, which makes it a DESTRUCTIVE
@@ -9,6 +10,7 @@ import { SessionEndedByDeviceRevocationError, SessionExpiredError } from '$lib/s
 describe('MlsDeliveryApi.isDeviceRevoked', () => {
   const api = (fetchFn: ReturnType<typeof vi.fn>) => {
     const a = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn as unknown as typeof fetch,
@@ -74,6 +76,7 @@ describe('MlsDeliveryApi.isDeviceRevoked', () => {
   describe('asked with the credential the revocation ended', () => {
     const deadSession = (renewal: () => Promise<string>) =>
       new MlsDeliveryApi({
+        environment: testServiceEnvironment(),
         historyUrl: 'https://example.test',
         getToken: async () => 'token',
         refreshToken: renewal,
@@ -109,6 +112,7 @@ describe('MlsDeliveryApi.isDeviceRevoked', () => {
     it('reads a token it cannot even obtain, latched as revoked, as revoked - without asking', async () => {
       const fetchFn = vi.fn();
       const a = new MlsDeliveryApi({
+        environment: testServiceEnvironment(),
         historyUrl: 'https://example.test',
         getToken: async () => {
           throw new SessionEndedByDeviceRevocationError({ userId: 'u1', deviceId: 'd1' });
