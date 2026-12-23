@@ -59,14 +59,14 @@ function isForeignSuccess(status: number): boolean {
 const LATENCY_BODY_CEILING_BYTES = 16 * 1024;
 
 /** Whatever counts a request and settles it from its outcome: the page's store, or a worker's own. */
-export interface RequestTracker {
+interface RequestTracker {
   trackRequest(opts?: TrackRequestOptions): TrackedRequest;
 }
 
 /** Reads the tracker at each request, so an environment installed later is the one that counts. */
 export type RequestTrackerSource = () => RequestTracker;
 
-export interface TrackedFetchOptions {
+interface TrackedFetchOptions {
   /** Defaults to `read` for GET/HEAD and `write` for everything else. */
   requestClass?: RequestClass;
   /** Overrides the class deadline; `0` disables it. */

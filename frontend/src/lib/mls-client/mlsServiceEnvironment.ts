@@ -35,7 +35,7 @@ export type EnvironmentToastParams = Record<string, string | number>;
 export type EnvironmentToastActionId = 'reload';
 
 /** The kind of a toast, as the page's toast store spells it. */
-export type EnvironmentToastType = 'error' | 'info';
+type EnvironmentToastType = 'error' | 'info';
 
 /** One notice the service asks the member to be told. */
 export interface EnvironmentToast {
@@ -48,7 +48,7 @@ export interface EnvironmentToast {
 }
 
 /** The reachability the service reads (`isOffline`) and feeds (the two notes). */
-export interface EnvironmentConnectivity {
+interface EnvironmentConnectivity {
   /** Counts one request and settles it from its outcome (`trackedFetchCore.ts`). */
   trackRequest(opts?: TrackRequestOptions): TrackedRequest;
   /** True when the device is believed unable to reach the server (evidence, never `navigator.onLine`). */

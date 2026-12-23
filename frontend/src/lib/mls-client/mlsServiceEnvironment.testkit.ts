@@ -3,6 +3,9 @@
  * lives, so no test spells its own. Records what the service asked, so a test can assert it; nothing
  * here touches a page store. A test that is about the page's real stores passes
  * `pageServiceEnvironment` instead.
+ *
+ * WARNING: its `trackRequest` is a no-op, so reachability assertions through a tracked request
+ * (an answered or failed fetch moving `offline`) need `pageServiceEnvironment`, not this.
  */
 import type { EnvironmentToast, MlsServiceEnvironment } from './mlsServiceEnvironment';
 

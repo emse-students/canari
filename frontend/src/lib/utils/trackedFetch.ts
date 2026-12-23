@@ -28,8 +28,6 @@
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { createTrackedFetch, trackRequestOutcomeWith } from './trackedFetchCore';
 
-export type { TrackedFetchOptions } from './trackedFetchCore';
-
 /** `fetch` counted by the page's connectivity store, under a deadline. See the file header. */
 export const trackedFetch = createTrackedFetch(() => connectivity);
 

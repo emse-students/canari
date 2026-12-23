@@ -1,4 +1,5 @@
 import type { IMlsService } from '$lib/mls-client';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { DemoMlsService } from './DemoMlsService';
 
 /**
@@ -10,5 +11,6 @@ import { DemoMlsService } from './DemoMlsService';
 export const MLS_PLATFORM = 'canari-mls-platform:demo';
 
 /** The fictional MLS service: no keys, no crypto, no server. */
-export const MlsService: new () => IMlsService = DemoMlsService as unknown as new () => IMlsService;
+export const MlsService: new (environment: MlsServiceEnvironment) => IMlsService =
+  DemoMlsService as unknown as new (environment: MlsServiceEnvironment) => IMlsService;
 export type { IMlsService } from '$lib/mls-client';
