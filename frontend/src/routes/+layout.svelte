@@ -5,6 +5,7 @@
   import '../app.css';
   import { pageScrollPaddingClass } from '$lib/components/layout/pageScrollPadding';
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
+  import { warmMenuFacts } from '$lib/navigation/menuFacts.svelte';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
   import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
@@ -459,7 +460,11 @@
       (isGlobalAdmin() || isAssociationSuperAdmin() || isContentModerator() || isEventValidator())
   );
   $effect(() => {
-    if (adminCountsAccount) void ensureMyAssociations();
+    if (adminCountsAccount) {
+      void ensureMyAssociations();
+      // The Menu's own facts (managed organisations, CanaQuiz, referent seat), so it opens complete.
+      void warmMenuFacts();
+    }
   });
   $effect(() => {
     if (!followsAdminCounts) return;

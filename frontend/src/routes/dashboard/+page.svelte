@@ -6,11 +6,17 @@
   import { onMount } from 'svelte';
   import { createGuardedSignOut } from '$lib/stores/guardedSignOut.svelte';
   import { currentUserId, getSavedDisplayName, isGlobalAdmin } from '$lib/stores/user';
-  import { ensureMyAssociations, getReviewerAccess, type Association } from '$lib/associations/api';
+  import { getReviewerAccess } from '$lib/associations/api';
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
-  import { isCanaquizAvailable } from '$lib/canaquiz/api';
-  import { hasReferentSeat } from '$lib/vss/referent/api';
+  import {
+    adoptMenuFacts,
+    menuCanaquizAvailable,
+    menuFactsKnown,
+    menuManaged,
+    menuReferentSeat,
+    warmMenuFacts,
+  } from '$lib/navigation/menuFacts.svelte';
   import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
@@ -25,11 +31,12 @@
   // never for a member; a probe that never answers leaves only a screen-reader status.
   let mayOpenAdmin = $state(false);
   let isReviewer = $state(false);
-  let memberships = $state<Association[]>([]);
-  let canaquizAvailable = $state(false);
   let bureauLiveChatPending = $state(0);
-  let referentSeat = $state(false);
   let probesSettled = $state(false);
+  // The managed organisations, the CanaQuiz switch and the referent seat come from `menuFacts`:
+  // warmed at session start and kept from the last session, so they are ALREADY HELD on this first
+  // frame and the rows they decide are drawn with it, not inserted when a request answers.
+  adoptMenuFacts(currentUserId());
   const signOut = createGuardedSignOut('dashboard');
   // The Calendrier row follows the account's switch; the phone's bar draws no entry for it.
   watchTimetableTab();
@@ -39,17 +46,12 @@
     void Promise.allSettled([
       // Reviewer access is independent of association status (external school/MDE staff).
       getReviewerAccess().then((v) => (isReviewer = v)),
-      // ONE membership request, memoized: `ensureMayOpenAdmin` awaits the same promise for any
-      // reader who is not a platform admin.
-      ensureMyAssociations().then((list) => (memberships = list)),
-      // The server's CanaQuiz switch: a 404 (off, as on production) hides the entry.
-      isCanaquizAvailable().then((v) => (canaquizAvailable = v)),
+      // Memberships, the CanaQuiz switch and the referent seat: re-asked through the shared
+      // holder (a run already in flight is joined), settling into values already on screen.
+      warmMenuFacts(true),
       // The bureau's reported live chat lines still visible: the server answers [] to a reader who
       // speaks for no association, so only a holder with a line waiting gets the entry.
       fetchBureauLiveChatReports().then((list) => (bureauLiveChatPending = list.length)),
-      // A referent seat (memoized for the session: the server replays chains to answer). A failure
-      // goes through the handler below like its siblings and keeps the row hidden.
-      hasReferentSeat().then((v) => (referentSeat = v)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
@@ -60,21 +62,14 @@
       // A failed probe hides only what it gates (its state keeps its `false` / `[]` default).
       for (const [i, r] of results.entries()) {
         if (r.status === 'rejected') {
-          const probe = [
-            'reviewer access',
-            'memberships',
-            'CanaQuiz switch',
-            'bureau live reports',
-            'referent seat',
-            'admin tier',
-          ][i];
+          const probe = ['reviewer access', 'menu facts', 'bureau live reports', 'admin tier'][i];
           console.warn(
             `[dashboard] ${probe} probe failed, the rows it gates stay hidden`,
             r.reason
           );
         }
       }
-      Log.d('dashboard', 'probes settled', { mayOpenAdmin, isReviewer, n: memberships.length });
+      Log.d('dashboard', 'probes settled', { mayOpenAdmin, isReviewer, n: menuManaged().length });
       probesSettled = true;
     });
   });
@@ -89,10 +84,11 @@
         bureauLiveChatPending,
         adminScope: adminScopeLabels(isGlobalAdmin()),
         isReviewer,
-        canaquizAvailable,
-        referentSeat,
+        canaquizAvailable: menuCanaquizAvailable(),
+        referentSeat: menuReferentSeat(),
         timetableEnabled: timetableTabVisible(),
-        memberships,
+        memberships: menuManaged(),
+        menuFactsKnown: menuFactsKnown(),
         probesSettled,
         signingOut: signOut.busy,
       },
