@@ -8,6 +8,10 @@ Open findings about the instrument ([cross-client-harness-findings](../cross-cli
 
 Run again against dev after the classifier change of #5185: both rows' assertions PASS (the card for the seat that is not an ask, the new device reading a message after the Accept), but the verdict is PASS-DIRTY for W6 (176 unexplained debug and log lines of a seat starting up: `[BatchGate]`, `[GROUP_LABEL] first sight`, `[STATE] reading the opened state`, `[MLS-HOST] capability=...`) and for W9's discovery lines (`[DISCOVERY] Placeholder ... created`, `[MLS] externalJoin ... not built: a new person enters a group conversation by a member's Add`). The classifier has to name these startup decisions, or the row has to read a clean window; until then the verdict is a hand read.
 
+### P3 - RM-5 ends FAIL on its closing step, not on its cycles (read 2026-12-23, `1.12.2-alpha.6`)
+
+RM-5 (kick racing a private-salon grant) passed every per-cycle check in ten cycles, but its closing step failed: it expects every device of the subject (W4) to be `active`, while that test account holds eleven stale `pending` devices that never load, so the leaf count (23) never matches the active devices (4). The classifier also still narrates the key-group `REJECT admit_refused` line as "a 1.4.1 family in a shape nobody has read". The gate that would lift it: the closing step counts only the devices that loaded in the run (or the stale rows are purged under the ledger), and the classifier names the key-group refusal.
+
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
 Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#what-is-owed).
