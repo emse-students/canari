@@ -2614,7 +2614,7 @@
         {#if isCatchupAnnounced}
           <div
             bind:this={catchupBanner}
-            class="bg-banner-warn text-text-main border-amber-warn/30 pointer-events-none flex items-center justify-center gap-2 border-b px-4 py-1.5 text-xs font-medium"
+            class="chat-pending-pill"
             role="status"
             aria-live="polite"
             aria-busy="true"

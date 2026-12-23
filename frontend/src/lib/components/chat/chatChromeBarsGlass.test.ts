@@ -79,3 +79,22 @@ describe('the phone conversation side inset', () => {
     expect(composer).toContain("'px-(--chat-side-inset)'");
   });
 });
+
+describe('the pending-messages pill and the top fade (phone chat)', () => {
+  it('draws the catch-up indicator as a glass pill that keeps its live region', () => {
+    const pill = ruleBody('.chat-pending-pill');
+    expect(pill).toContain('border-radius: 9999px');
+    expect(pill).toContain('var(--glass-chrome-bg)');
+    expect(pill).toContain('pointer-events: none');
+    expect(markup).toMatch(/class="chat-pending-pill"\s+role="status"\s+aria-live="polite"/);
+  });
+
+  it('fades the thread under the floating header with one mask, clear of the first message', () => {
+    const scroll = ruleBody('.chat-glass-chrome .chat-messages-scroll');
+    expect(narrow).toContain('.chat-glass-chrome .chat-messages-scroll');
+    expect(scroll).toContain('mask-image: linear-gradient(');
+    expect(scroll).toContain('-webkit-mask-image');
+    expect(scroll).toContain('var(--chat-header-height, 0px) + 0.5rem');
+    expect(scroll).toContain('var(--chat-header-height, 0px) + 0.75rem');
+  });
+});
