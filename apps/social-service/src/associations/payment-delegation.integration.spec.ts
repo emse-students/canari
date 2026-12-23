@@ -97,6 +97,7 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));
+    await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query('RESET lock_timeout');
     // A readiness revert reports to the platform admins, read from core's `users` (a stand-in here).
     await admin.query(

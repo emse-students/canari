@@ -29,6 +29,7 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
   import Input from '$lib/components/ui/Input.svelte';
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import LydiaResponsableForm from './LydiaResponsableForm.svelte';
   import LydiaCashiersSection from './LydiaCashiersSection.svelte';
   import { responsableResendText } from '$lib/associations/lydiaCashiers';
@@ -379,6 +380,20 @@
       {/if}
     </div>
   {/snippet}
+
+  {#if account?.lydiaKeyRefused}
+    <div
+      class="text-red-err flex items-start gap-1 text-sm"
+      role="alert"
+      data-testid="lydia-key-refused"
+    >
+      <p class="flex-1">{m.payments_lydia_key_refused()}</p>
+      <InfoTip
+        label={m.payments_lydia_key_refused_info_label()}
+        text={m.payments_lydia_key_refused_info()}
+      />
+    </div>
+  {/if}
 
   {#if accountFailed}
     <p class="text-red-err text-sm" role="alert">{m.asso_lydia_account_error()}</p>

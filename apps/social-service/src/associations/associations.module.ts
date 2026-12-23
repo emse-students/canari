@@ -41,8 +41,8 @@ import { PaidNotGrantedScheduler } from './paid-not-granted.scheduler';
 import { PosterService } from './poster.service';
 import { LydiaCashierNotifier, LydiaPaymentsNotifier } from './lydia-payments-notifier.service';
 import { LydiaCashiersService } from './lydia-cashiers.service';
+import { LydiaCredentialsService } from './lydia-credentials.service';
 import { AssociationsController } from './associations.controller';
-import { AssociationCategoriesController } from './association-categories.controller';
 import { PosterController } from './poster.controller';
 import { CalendarMonthsController } from './calendar-months.controller';
 import { CalendarMonthsService } from './calendar-months.service';
@@ -121,6 +121,7 @@ import { RefundsController } from './refunds/refunds.controller';
     LydiaPaymentsNotifier,
     LydiaCashierNotifier,
     LydiaCashiersService,
+    LydiaCredentialsService,
     RefundsService,
     LydiaRefundNotifier,
     // THE WAITING LIST'S ONE NOTICE, provided HERE so both its promoters reach the same instance: a
@@ -128,11 +129,10 @@ import { RefundsController } from './refunds/refunds.controller';
     // imports this one - the reverse edge would be a cycle).
     FormWaitlistNoticeService,
   ],
-  // The category shim, the poster and the month controllers are listed FIRST so their literal
-  // `associations/categories`, `associations/poster` and `associations/calendar-months` routes
+  // The poster and the month controllers are listed FIRST so their literal
+  // `associations/poster` and `associations/calendar-months` routes
   // register before the `associations/:id` matcher.
   controllers: [
-    AssociationCategoriesController,
     SpacesController,
     ReadGrantsController,
     AssociationAudiencesController,
@@ -151,6 +151,7 @@ import { RefundsController } from './refunds/refunds.controller';
     LydiaPaymentsNotifier,
     LydiaCashierNotifier,
     LydiaCashiersService,
+    LydiaCredentialsService,
     // The admin queues' notices write through it (`AdminQueuesModule`), with the same mapping.
     // Exported from HERE and not reached through `PostsModule`, because `PostsModule` imports
     // `ModerationModule`, which imports `AdminQueuesModule` (a report is announced when filed): an

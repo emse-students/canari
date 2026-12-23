@@ -7292,7 +7292,7 @@ export class MessagingService {
    * | Path | Redis SREM | `kickedAt` | Inserts if absent |
    * | --- | --- | --- | --- |
    * | `kickStaleDevice` | written | set | no |
-   * | `kickStaleUser` | **never written** | set | no |
+   * | `kickStaleUser` (route removed 2026-12-23) | **never written** | set | no |
    * | `detectStaleDevices` (cron) | written | left as is | no |
    * | `updateInvitationStatus` demotion | **never written** | left as is | yes |
    *
@@ -7300,7 +7300,7 @@ export class MessagingService {
    * entry from `group:members:{groupId}`: the SEND reconciliation only `sadd`s the rows it finds
    * active, so an entry naming a device that is no longer active survives every message the group
    * sends. The gateway ELECTS the answerer of a `welcome_request` and a `history_request` from that
-   * set, so `kickStaleUser` - whose whole purpose is that a member just removed those leaves from
+   * set, so `kickStaleUser` (route removed 2026-12-23) - whose whole purpose is that a member just removed those leaves from
    * the tree - left every one of them electable to serve a Welcome for a group they can no longer
    * open. It is silent, because a routing set that is merely TOO LARGE is not empty and no election
    * door reloads it, and it lasts until `cleanupStalePendingInvitations` deletes the row: up to
@@ -7312,7 +7312,7 @@ export class MessagingService {
    * leaf and owes an Add, the cron and the self-reported demotion leave it because nobody removed
    * anything and nothing is owed. So it is not fused away, it is made EXPLICIT: `removedFromTreeAt`
    * is required, every caller answers it, and no caller can be silent by omission the way
-   * `kickStaleUser` was silent about the SREM.
+   * `kickStaleUser` (removed 2026-12-23) was silent about the SREM.
    *
    * `removedFromTreeAt` is the instant a member removed this device's leaf, or `null` when none
    * did. `null` LEAVES THE COLUMN AS IT STANDS - it never clears it, because a demotion promises no

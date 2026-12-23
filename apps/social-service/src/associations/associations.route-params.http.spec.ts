@@ -4,7 +4,6 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { createHmac } from 'crypto';
 import type { AddressInfo } from 'net';
 import { ROUTE_PARAMS_GUARD } from '../common/route-params';
-import { AccountBellsService } from '../follows/account-bells.service';
 import { FollowsService } from '../follows/follows.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { UserProfileService } from './user-profile.service';
@@ -64,7 +63,6 @@ describe('a malformed path id is refused before the association role guard', () 
         { provide: ProductsService, useValue: {} },
         { provide: PartnershipsService, useValue: {} },
         { provide: UserProfileService, useValue: {} },
-        { provide: AccountBellsService, useValue: {} },
         { provide: SpacesService, useValue: {} },
       ],
     })

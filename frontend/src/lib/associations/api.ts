@@ -3071,6 +3071,8 @@ export interface AssociationPayoutAccount {
   /** Handed out once by `business/create` and never re-issuable - persisted so it survives a reload. */
   lydiaDashboardUrl: string | null;
   lydiaOnboardingComplete: boolean;
+  /** True when Lydia refuses this association's Business key; only a platform admin can fix it. */
+  lydiaKeyRefused?: boolean;
   /** The Responsable (a Lydia cashier, `confirmed` or not); `phoneEnd` is the ONLY phone data returned. */
   responsable?: LydiaResponsable | null;
   /** The last readiness change and its cause; null when none was ever recorded. */

@@ -31,7 +31,7 @@ thumbnail: the phone compresses and the server stores the bytes.
 | Longest reel sent in a chat | 60 000 ms | `CHAT_REEL_MAX_DURATION_MS` | same (`chatMaxDurationMs`) |
 | Conversations one send may reach | 15 | `CHAT_REEL_MAX_TARGETS` | same (`chatReelMaxTargets`) |
 | Kept for | 365 days by default | platform setting `platform_config.retention_reel_days` ([retention-settings](../retention-settings.md)), read at each publication and stamped into `expiresAt`; `REEL_RETENTION_DAYS` is the default | same (`retentionDays`) and every row's `expiresAt` |
-| "About to expire" window | 7 days | `REEL_EXPIRY_WARNING_DAYS` | same, and `my-reels` |
+| "About to expire" window | 7 days | `REEL_EXPIRY_WARNING_DAYS` | same |
 | Blob ceiling | the platform setting `media_max_mb` | media-service | `GET /api/media/limits` |
 
 A client carries no copy of these: an installed app keeps what it was built with, so the camera asks
@@ -104,10 +104,8 @@ for a legacy row), no poll, form, attached form or linked event; a link in the t
 **An expired reel is never served**, whether the worker reached it or not (`GET /api/posts/:id`
 answers `404`), so the client needs no clock. An older client renders a reel as a post with a video.
 
-`GET /api/posts/my-reels` (JWT) returns the caller's OWN live reels, soonest expiry first, with
-`serverNow`, `warningWindowDays`, and per reel `expiringSoon` (computed on the server clock) and
-`media[0]` with key and IV: it is the author's route because it lets the client decrypt and save the
-video before deletion. Reels published in an association's name or anonymously are included.
+`GET /api/posts/my-reels` (the author's own live reels with `expiringSoon`) was removed 2026-12-23: its
+last client caller went on 2026-10-09 (every reel is saved from the ref the viewer's player holds).
 
 Reports and moderation are unchanged (`POST /api/moderation/reports`, `contentType: "post"`). A hidden
 reel still expires and is purged with its row.

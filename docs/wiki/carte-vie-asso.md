@@ -166,7 +166,7 @@ What each former reader became:
 | The category manager on `/admin/carte` | Removed; the Zones panel of each editor |
 | The category picker in an association's settings | Removed; the zone is chosen in the map's Associations panel |
 | `Association.categoryId` (entity, projection, update rights, DTO) | Removed from the code; an old build's `categoryId` in a PATCH is stripped by the whitelist |
-| `GET /api/associations/categories` | A shim answering `[]`, logged `[LEGACY]` ([legacy-compatibility](legacy-compatibility.md)) |
+| `GET /api/associations/categories`                                | REMOVED 2026-12-23 (it was a shim answering `[]`)                                          |
 | The poster model (`buildPosterModel`) and the directory groups | The map's zones and entries |
 | The per-bubble `categoryOverride` in the layout | Folded into the entry's zone by 147; still parsed, never written |
 | The dev seed (`tools/dev-seed`) | Writes neither the table nor the column any more |

@@ -211,6 +211,7 @@ export const ASSOCIATION_REFUSALS = {
   SPACE_READER_FEED_AUDIENCE_MISSING: [500, 'A space-reader feed needs a campus and a formation'],
   AGENDA_SIGNING_NOT_CONFIGURED: [503, 'Agenda signing is not configured'],
   BUSINESS_KEY_STORAGE_NOT_CONFIGURED: [503, 'Business key storage is not configured'],
+  LYDIA_BUSINESS_NOT_FOUND: [404, 'No single association holds that Lydia Business'],
   CASHIER_NUMBER_UNREADABLE: [503, "The cashier's number cannot be read"],
   CASHIER_PHONE_STORAGE_NOT_CONFIGURED: [503, 'Cashier phone storage is not configured'],
   HEIR_NUMBER_UNREADABLE: [503, "The heir's cashier number cannot be read"],

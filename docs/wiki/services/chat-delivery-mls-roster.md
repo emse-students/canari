@@ -30,7 +30,7 @@ row records no inviter, so any admitted member may write a reason on any pending
 [The hourly stranded report](chat-delivery-mls-reports.md#stranded-seats) reads it.
 
 **`kickedAt`** answers one question: was this device's leaf removed with a promise to add it back? It
-is set by `kick-stale-device` and `kick-stale-user` (one instant per batch) and cleared by
+is set by `kick-stale-device` and cleared by
 `queueWelcome`, `activateDeviceMembership` and `updateInvitationStatus('active')`. A demotion to
 `pending` does not clear it. Rows older than the column read as never kicked.
 

@@ -115,6 +115,7 @@ import {
   bridgeJoinSql,
   bridgeOfEnrolled,
   lockBridge,
+  lydiaKeyRefused,
   managedVendorTokenSql,
   swapBridge,
   vendorTokensHeldBy,
@@ -311,6 +312,7 @@ import {
 } from './event-reopen';
 import { UserTagService } from '../users/user-tag.service';
 import { sanitizeLog, describeError } from '../common/log.utils';
+import { appendLydiaAccountEvent, LYDIA_REFUSAL_CODES } from './lydia-account-events';
 import { announceOpeningToFollowers } from '../openings/opening-reminders';
 import { type PublicMember, publicMemberAvatarUrl } from '../public/public-member';
 import type { NotificationType } from '../push/notification-client-floor';
@@ -554,6 +556,8 @@ export interface LydiaReadinessRef {
   path: 'shop' | 'form' | 'form-guest' | 'webhook' | 'admin';
   /** The checkout, submission or association the change names, when there is one. */
   id?: string;
+  /** The admin's id, for the journal of a manual validation. */
+  actor?: string;
 }
 
 /** What `setLydiaReadiness` did. */
@@ -638,7 +642,7 @@ export interface LydiaResponsableView {
 }
 
 /** What a Business key is bound to: this association AND this Business. */
-function lydiaBusinessKeyContext(associationId: string, vendorToken: string): string {
+export function lydiaBusinessKeyContext(associationId: string, vendorToken: string): string {
   return `${associationId}:${vendorToken}`;
 }
 
@@ -6189,8 +6193,15 @@ ${rejectionReason}`
       : [];
     // The card draws a departure's debt; opening it retries the removal (idempotent, never awaited).
     if (cashiers.some((c) => c.departureUntried)) this.settleCashierDepartures(id, 'payout-read');
+    // Lydia refuses the key of a Business the association holds (the platform admins' check): the
+    // managers are told to contact them, and paste nothing (owner, 2026-12-23).
+    const lydiaKeyRefusedNow = await lydiaKeyRefused(
+      (sql, params) => this.assoRepo.query(sql, params),
+      id
+    );
     return {
       lydiaAccountId: business,
+      lydiaKeyRefused: lydiaKeyRefusedNow,
       lydiaDashboardUrl: historicalCollects ? row.standbyUrl : row.activeUrl,
       // A pending Business is not validated, whatever the historical account's state.
       lydiaOnboardingComplete: historicalCollects ? false : row.activeReady,
@@ -6392,6 +6403,24 @@ ${rejectionReason}`
       const rows = Array.isArray(updated[0]) ? (updated[0] as unknown[]) : updated;
       const transitioned = rows.length > 0;
       let causeRefreshed = false;
+      // Journal of the account (migration 244): a change of readiness, Lydia's refusal with its code and
+      // sentence, and every manual validation - the evidence when Lydia says validated and payments fail.
+      const journal = (extra: { sentence: string | null }) =>
+        appendLydiaAccountEvent(manager, {
+          vendorToken,
+          associationId: holder.id,
+          kind:
+            cause === 'admin'
+              ? 'manual-validation'
+              : ready
+                ? 'readiness-ready'
+                : 'readiness-refused',
+          result: cause,
+          code: LYDIA_REFUSAL_CODES[cause] ?? null,
+          sentence: extra.sentence,
+          actor: cause === 'admin' ? (ref.actor ?? null) : null,
+        });
+      if (transitioned || cause === 'admin') await journal({ sentence: storedDetail });
       if (!transitioned && !ready && (holder.cause !== cause || holder.detail !== storedDetail)) {
         // Already not ready, for another reason (5 then 2701) or with another sentence: the cause
         // follows Lydia's latest answer, with no transition and no second notice.
@@ -6401,6 +6430,7 @@ ${rejectionReason}`
           [holder.id, cause, storedDetail]
         );
         causeRefreshed = true;
+        await journal({ sentence: storedDetail });
       }
       let withheld = 0;
       let admins = 0;

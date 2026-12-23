@@ -35,11 +35,11 @@
  * yields NO routes fails by name**. A coverage map is only coverage if every entry is doing work;
  * an entry that has quietly stopped matching anything reads exactly like one that still does.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 
-const REPO = join(import.meta.dirname, '..', '..', '..');
-const NGINX = join(REPO, 'infrastructure', 'local', 'Dockerfile.frontend');
+const REPO = join(import.meta.dirname, "..", "..", "..");
+const NGINX = join(REPO, "infrastructure", "local", "Dockerfile.frontend");
 
 /**
  * Routes that sit behind an `auth_request` location with NO authorization, deliberately.
@@ -55,52 +55,48 @@ const NGINX = join(REPO, 'infrastructure', 'local', 'Dockerfile.frontend');
 // about nobody. The audit and the route-by-route table: docs/wiki/anonymous-surface.md.
 const PUBLIC_BY_INTENT = [
   {
-    route: 'GET /associations/:id/events',
+    route: "GET /associations/:id/events",
     why: 'answers an anonymous caller an EMPTY list, whatever the audience (owner, 2026-11-02): it stays reachable so the association page draws "no event" without a 401; a signed-in reader gets their spaces, pending events filtered in the handler',
   },
   {
-    route: 'GET /associations/calendar/feed',
-    why: 'answers an anonymous caller only through a SIGNED selection (a capability a member hands out, agenda-signature.ts); an unsigned anonymous read is refused; includePending is honoured only for an identified caller',
+    route: "GET /associations/calendar/feed",
+    why: "answers an anonymous caller only through a SIGNED selection (a capability a member hands out, agenda-signature.ts); an unsigned anonymous read is refused; includePending is honoured only for an identified caller",
   },
   {
-    route: 'GET /associations/calendar/feed.ics',
-    why: 'subscribed by an external calendar client, which cannot carry a session at all: answers only a signed selection or a signed single-event link (agenda-signature.ts), a bodyless 403 otherwise',
+    route: "GET /associations/calendar/feed.ics",
+    why: "subscribed by an external calendar client, which cannot carry a session at all: answers only a signed selection or a signed single-event link (agenda-signature.ts), a bodyless 403 otherwise",
   },
   {
-    route: 'GET /bookings/:bookingId/calendar.ics',
+    route: "GET /bookings/:bookingId/calendar.ics",
     why: "one booking opened by a calendar app, which carries no session; authorised by an HMAC bound to one of the booking's people, re-checked at every fetch (booking-calendar.ts); it carries the names of the place, which may be a person's (D10), never answers, private texts or the holder's or participants' names",
   },
   {
-    route: 'GET /users/:id/avatar',
-    why: 'an <img> subresource, which cannot carry a Bearer token: authorised instead by the viewer-bound avatar token in ?t= (checked against a live session) or the internal secret of a service (avatar-access.ts)',
+    route: "GET /users/:id/avatar",
+    why: "an <img> subresource, which cannot carry a Bearer token: authorised instead by the viewer-bound avatar token in ?t= (checked against a live session) or the internal secret of a service (avatar-access.ts)",
   },
   {
-    route: 'GET /media/public/:id',
-    why: 'the public-asset prefix - association logos and event images, served to an <img> on pages a signed-out visitor sees; every other media route needs the JWT',
+    route: "GET /media/public/:id",
+    why: "the public-asset prefix - association logos and event images, served to an <img> on pages a signed-out visitor sees; every other media route needs the JWT",
   },
   {
-    route: 'GET /media/public/live/:liveId/:name',
-    why: 'one sealed live segment (WP-L4): ciphertext under the live key only social-service hands out, by a random uuid name learned only from the manifest; unauthenticated so the SAME bytes answer every viewer from the nginx cache (live_segments) and media-service runs once per segment, not per viewer; 404 unless LIVE_ENABLED (docs/wiki/services/lives.md)',
+    route: "GET /media/public/live/:liveId/:name",
+    why: "one sealed live segment (WP-L4): ciphertext under the live key only social-service hands out, by a random uuid name learned only from the manifest; unauthenticated so the SAME bytes answer every viewer from the nginx cache (live_segments) and media-service runs once per segment, not per viewer; 404 unless LIVE_ENABLED (docs/wiki/services/lives.md)",
   },
   {
-    route: 'GET /payments/provider',
+    route: "GET /payments/provider",
     why: "global platform config ('lydia' | 'disabled'), never user-specific; social-service's resolvePaymentTarget (every checkout/purchase/delegation path) calls it directly over the Docker network, which never goes through nginx and so can never carry an x-user-id - a guard here 401ed all of them (2026-09-14)",
   },
   {
-    route: 'POST /payments/lydia-business-webhook',
+    route: "POST /payments/lydia-business-webhook",
     why: "Lydia's business/create webhook: Lydia, not a signed-in user, is the caller, and it signs nothing (docs/wiki/lydia-api.md 5b); so the route WRITES NOTHING - it reads which association holds the vendor_token and logs the event for a global admin, pinned by webhook.controller.spec.ts; rate-limited by the lydia_callback zone",
   },
   {
-    route: 'GET /media/limits',
-    why: 'the upload ceiling - global platform config, never user-specific, and a number anybody discovers by attempting one upload; it exists so a client stops carrying a BUILD-TIME copy of it, and a guard here would put it behind a token the size check runs before',
+    route: "GET /media/limits",
+    why: "the upload ceiling - global platform config, never user-specific, and a number anybody discovers by attempting one upload; it exists so a client stops carrying a BUILD-TIME copy of it, and a guard here would put it behind a token the size check runs before",
   },
   {
-    route: 'GET /channels/health',
-    why: 'liveness',
-  },
-  {
-    route: 'GET /posts/health',
-    why: 'liveness',
+    route: "GET /channels/health",
+    why: "liveness",
   },
 ];
 
@@ -119,33 +115,33 @@ const ROUTE_DECORATOR = /@(Get|Post|Put|Patch|Delete|All|Head|Options)\(/;
  */
 function isCommentLine(line) {
   const t = line.trim();
-  return t.startsWith('//') || t.startsWith('*') || t.startsWith('/*');
+  return t.startsWith("//") || t.startsWith("*") || t.startsWith("/*");
 }
 
 /** In-body authorization idioms. Authorization here is not always a decorator, and counting
  *  decorators counts decorators - `POST /associations/:id/lydia-account` has none and calls
  *  `assertInternalSecret()` as its first statement. */
 const IN_BODY_AUTH = [
-  'assertInternalSecret',
-  'assertContentModerator',
-  'assertGlobalAdmin',
-  'assertCanManageAssociation',
-  'assertDistributionScope',
-  'assertApiKey',
-  'assertCercleApiKey',
-  'verifyPushSecretAuth',
-  'verifyToken',
+  "assertInternalSecret",
+  "assertContentModerator",
+  "assertGlobalAdmin",
+  "assertCanManageAssociation",
+  "assertDistributionScope",
+  "assertApiKey",
+  "assertCercleApiKey",
+  "verifyPushSecretAuth",
+  "verifyToken",
   // media-service's `verifyToken` returning the token's mint time too: the same Bearer, expiry checked.
-  'verifyCredential',
-  'verifyLydiaRequestCallback',
-  'requireAccessToken',
+  "verifyCredential",
+  "verifyLydiaRequestCallback",
+  "requireAccessToken",
   // `GET /mls/link-preview/image` goes into an `<img src>`, which carries no Bearer and, on
   // `tauri://localhost`, no cookie - a guard would refuse every mobile reader. It verifies a
   // short-lived ticket an authenticated call minted instead, as its first statement.
-  'verifyPreviewTicket',
+  "verifyPreviewTicket",
   // `GET /mls/gifs/media`, the GIF relay, is an `<img src>` for the same reason, and verifies its own
   // day-long kind of ticket (`utils/previewTicket.ts`) as its first statement.
-  'verifyGifMediaTicket',
+  "verifyGifMediaTicket",
 ];
 
 /**
@@ -164,21 +160,21 @@ const IN_BODY_AUTH = [
  * an invariant asserted while it holds costs one list, and asserted after it breaks costs a day.
  */
 const IDENTITY = [
-  ['$user_id', 'X-User-Id'],
-  ['$user_logged_in', 'X-User-Logged-In'],
-  ['$global_admin', 'X-Global-Admin'],
-  ['$internal_token', 'X-Internal-Token'],
+  ["$user_id", "X-User-Id"],
+  ["$user_logged_in", "X-User-Logged-In"],
+  ["$global_admin", "X-Global-Admin"],
+  ["$internal_token", "X-Internal-Token"],
   // The session the access token was minted for (its `sid`): chat-delivery binds a push
   // registration to it, so ending that session ends exactly that registration (2026-10-23).
-  ['$session_id', 'X-Session-Id'],
+  ["$session_id", "X-Session-Id"],
 ];
 
 /** The nginx locations carrying `auth_request`, the upstream each proxies to, and what each
  *  forwards of the caller's identity. */
 function authRequestLocations() {
-  const raw = readFileSync(NGINX, 'utf8');
+  const raw = readFileSync(NGINX, "utf8");
   // The file is a Dockerfile heredoc: every config line ends with a literal `\n\`.
-  const lines = raw.split('\n').map((l) => l.replace(/\\n\\\s*$/, '').trimEnd());
+  const lines = raw.split("\n").map((l) => l.replace(/\\n\\\s*$/, "").trimEnd());
   const out = [];
   let current = null;
   for (const line of lines) {
@@ -202,7 +198,7 @@ function authRequestLocations() {
     const up = line.match(/^\s*set\s+\$upstream_\w+\s+([a-z0-9-]+)(?::\d+)?;/);
     if (up) current.upstream = up[1];
     const target = line.match(/^\s*proxy_pass\s+http:\/\/\$target_(\w+)/);
-    if (target) current.upstream = target[1].replaceAll('_', '-');
+    if (target) current.upstream = target[1].replaceAll("_", "-");
     // `rewrite ^/api/call(.*) /ws$1 break;` - what the upstream is asked for is NOT the location
     // path. Reading the path alone reported call-service as serving nothing under `/api/call`.
     const rw = line.match(/^\s*rewrite\s+\^(\S+?)\(\.\*\)\s+(\/\S*?)\$1\s+break;/);
@@ -220,14 +216,30 @@ function authRequestLocations() {
 }
 
 /** Every Nest route in `dir`, as `{ route, authorized, file, line }`. */
+/**
+ * Whether the controller CLASS carries a guard: the decorators stacked on the class that follows
+ * `@Controller(`, never those of a DTO declared above it in the same file.
+ */
+function controllerClassGuarded(lines) {
+  const ctrlIdx = lines.findIndex((l) => /^\s*@Controller\(/.test(l));
+  if (ctrlIdx < 0) return false;
+  const classIdx = lines.findIndex((l, i) => i > ctrlIdx && l.startsWith("export class"));
+  let start = ctrlIdx;
+  while (start > 0 && !/^(\}|export |import |const |let |function )/.test(lines[start - 1]))
+    start--;
+  return lines
+    .slice(start, classIdx < 0 ? lines.length : classIdx)
+    .some((l) => l.includes("@UseGuards"));
+}
+
 function nestRoutes(dir) {
   const files = [];
   (function walk(d) {
     for (const name of readdirSync(d)) {
       const p = join(d, name);
       if (statSync(p).isDirectory()) {
-        if (name !== 'node_modules') walk(p);
-      } else if (name.endsWith('.controller.ts')) {
+        if (name !== "node_modules") walk(p);
+      } else if (name.endsWith(".controller.ts")) {
         files.push(p);
       }
     }
@@ -235,33 +247,30 @@ function nestRoutes(dir) {
 
   const routes = [];
   for (const file of files) {
-    const lines = readFileSync(file, 'utf8').split('\n');
-    const src = lines.join('\n');
-    const prefix = (src.match(/@Controller\(([^)]*)\)/)?.[1] ?? '').trim().replace(/['"]/g, '');
-    const classIdx = lines.findIndex((l) => l.startsWith('export class'));
-    const classGuard = lines
-      .slice(0, classIdx < 0 ? lines.length : classIdx)
-      .some((l) => l.includes('@UseGuards'));
+    const lines = readFileSync(file, "utf8").split("\n");
+    const src = lines.join("\n");
+    const prefix = (src.match(/@Controller\(([^)]*)\)/)?.[1] ?? "").trim().replace(/['"]/g, "");
+    const classGuard = controllerClassGuarded(lines);
 
     for (let i = 0; i < lines.length; i++) {
       if (isCommentLine(lines[i])) continue;
       const m = lines[i].match(/@(Get|Post|Put|Patch|Delete|All|Head|Options)\(([^)]*)\)/);
       if (!m) continue;
       const verb = m[1].toUpperCase();
-      const path = m[2].trim().replace(/['"]/g, '');
+      const path = m[2].trim().replace(/['"]/g, "");
 
       const deco = [];
       for (let j = i - 1; j >= 0; j--) {
         const t = lines[j].trim();
-        if (!(t.startsWith('@') || t.startsWith('*') || t.startsWith('/**') || t === '')) break;
+        if (!(t.startsWith("@") || t.startsWith("*") || t.startsWith("/**") || t === "")) break;
         deco.push(lines[j]);
       }
       let k = i + 1;
-      while (k < lines.length && lines[k].trim().startsWith('@')) deco.push(lines[k++]);
+      while (k < lines.length && lines[k].trim().startsWith("@")) deco.push(lines[k++]);
 
       // THE BODY ENDS WHERE THE NEXT ROUTE'S DECORATORS BEGIN, not a fixed number of lines later.
-      // A 60-line window swept into the handlers below and credited `GET /posts/health` - which
-      // has no guard of any kind - with an idiom belonging to a route further down the file. It is
+      // A 60-line window swept into the handlers below and credited a route with no guard of
+      // any kind with an idiom belonging to a route further down the file. It is
       // the same trap as crediting `verify-session` with a method called `verifySession`: reading
       // past a handler reads somebody else's authorization, and an over-credit here is a route
       // this gate reports as closed while it answers anybody.
@@ -272,13 +281,13 @@ function nestRoutes(dir) {
       )
         end++;
       while (end > k && /^\s*(@|\*|\/\*\*|$)/.test(lines[end - 1])) end--;
-      const body = lines.slice(k, end).join('\n');
+      const body = lines.slice(k, end).join("\n");
       const authorized =
         classGuard ||
-        deco.some((d) => d.includes('@UseGuards')) ||
+        deco.some((d) => d.includes("@UseGuards")) ||
         IN_BODY_AUTH.some((idiom) => body.includes(idiom));
 
-      const full = `/${prefix}/${path}`.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+      const full = `/${prefix}/${path}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
       routes.push({ route: `${verb} ${full}`, authorized, file, line: i + 1 });
     }
   }
@@ -300,23 +309,23 @@ const RUST_AUTH = [
   // recognise, so a blank value is what an anonymous caller looks like. `caller_id` answers `None`
   // for it and `get_presence` 401s; it replaced the boolean `is_authenticated` on 2026-10-18, when
   // the handler needed WHO is asking (the presence audience) and not only whether anybody is.
-  'caller_id',
+  "caller_id",
   // `get_admin_presence` - the same header contract, one claim further along.
-  'x-global-admin',
+  "x-global-admin",
   // `get_admin_presence` and `get_admin_presence_history` ask that claim through ONE helper,
   // `presence.rs::is_global_admin`, which holds the literal above (2026-11-02). The handlers name
   // the helper, not the header, and a helper that stopped reading the header would be a handler
   // credited by a name - so the helper's own body is asserted below to still read it.
-  'is_global_admin',
+  "is_global_admin",
   // Both WebSocket upgrades - the access-token JWT, which nginx never reads and `auth_request`
   // therefore cannot have checked. Each handler verifies it through `decode_access_claims`, which
   // also refuses a refresh token.
-  'decode_access_claims',
+  "decode_access_claims",
   // `ws_handler` since CanaQuiz slice 3 - the same check for a socket that may also be a GUEST's:
   // `decode_socket_claims` verifies a member's access token (via `decode_access_claims`, refresh
   // refused) or, failing that, a quiz guest token signed with the derived guest key, and refuses
   // everything else; the handler cannot reach an upgrade without one of the two.
-  'decode_socket_claims',
+  "decode_socket_claims",
 ];
 
 /**
@@ -332,29 +341,29 @@ const RUST_AUTH = [
  * handler credited by its own comment is a handler nothing has checked.
  */
 function maskRust(src) {
-  const code = src.split('');
-  const skel = src.split('');
+  const code = src.split("");
+  const skel = src.split("");
   const hide = (arr, from, to) => {
-    for (let k = from; k < to; k++) if (arr[k] !== '\n') arr[k] = ' ';
+    for (let k = from; k < to; k++) if (arr[k] !== "\n") arr[k] = " ";
   };
   let i = 0;
   while (i < src.length) {
     const two = src.slice(i, i + 2);
-    if (two === '//') {
-      const nl = src.indexOf('\n', i);
+    if (two === "//") {
+      const nl = src.indexOf("\n", i);
       const end = nl < 0 ? src.length : nl;
       hide(code, i, end);
       hide(skel, i, end);
       i = end;
-    } else if (two === '/*') {
+    } else if (two === "/*") {
       // Rust block comments NEST, so a `/*` inside one is not the end of anything.
       let depth = 1;
       let j = i + 2;
       while (j < src.length && depth > 0) {
-        if (src.slice(j, j + 2) === '/*') {
+        if (src.slice(j, j + 2) === "/*") {
           depth++;
           j += 2;
-        } else if (src.slice(j, j + 2) === '*/') {
+        } else if (src.slice(j, j + 2) === "*/") {
           depth--;
           j += 2;
         } else {
@@ -364,7 +373,7 @@ function maskRust(src) {
       hide(code, i, j);
       hide(skel, i, j);
       i = j;
-    } else if (/^r#*"/.test(src.slice(i, i + 12)) && !/[A-Za-z0-9_]/.test(src[i - 1] ?? ' ')) {
+    } else if (/^r#*"/.test(src.slice(i, i + 12)) && !/[A-Za-z0-9_]/.test(src[i - 1] ?? " ")) {
       const hashes = /^r(#*)"/.exec(src.slice(i, i + 12))[1];
       const close = `"${hashes}`;
       const at = src.indexOf(close, i + hashes.length + 2);
@@ -373,14 +382,14 @@ function maskRust(src) {
       i = end;
     } else if (src[i] === '"') {
       let j = i + 1;
-      while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
       hide(skel, i + 1, j);
       i = j + 1;
     } else {
       i++;
     }
   }
-  return { codeOnly: code.join(''), skeleton: skel.join('') };
+  return { codeOnly: code.join(""), skeleton: skel.join("") };
 }
 
 /** `[start, end)` of the balanced run beginning at the opening delimiter at `from`, or `null`. */
@@ -403,11 +412,11 @@ function balanced(skeleton, from, open, close) {
  * cannot be found; both accusations are false, and a gate that cries wolf is one nobody reads.
  */
 function testModuleSpan(skeleton) {
-  const at = skeleton.indexOf('#[cfg(test)]');
+  const at = skeleton.indexOf("#[cfg(test)]");
   if (at < 0) return null;
-  const open = skeleton.indexOf('{', at);
+  const open = skeleton.indexOf("{", at);
   if (open < 0) return null;
-  return [at, (balanced(skeleton, open, '{', '}') ?? [0, skeleton.length])[1]];
+  return [at, (balanced(skeleton, open, "{", "}") ?? [0, skeleton.length])[1]];
 }
 
 /** Every `.rs` file in a crate. */
@@ -416,7 +425,7 @@ function rustFiles(dir) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) out.push(...rustFiles(p));
-    else if (name.endsWith('.rs')) out.push(p);
+    else if (name.endsWith(".rs")) out.push(p);
   }
   return out;
 }
@@ -433,12 +442,12 @@ function rustFiles(dir) {
  * unparseable router FAILS instead of quietly shrinking the set being asserted.
  */
 function axumRoutes(crateDir) {
-  const { codeOnly, skeleton } = maskRust(readFileSync(join(crateDir, 'main.rs'), 'utf8'));
+  const { codeOnly, skeleton } = maskRust(readFileSync(join(crateDir, "main.rs"), "utf8"));
   const tests = testModuleSpan(skeleton);
   const out = [];
   for (const m of skeleton.matchAll(/\.route\(/g)) {
     if (tests && m.index >= tests[0] && m.index < tests[1]) continue;
-    const span = balanced(skeleton, m.index + '.route'.length, '(', ')');
+    const span = balanced(skeleton, m.index + ".route".length, "(", ")");
     if (!span) continue;
     const args = codeOnly.slice(span[0], span[1]);
     const path = args.match(/^\(\s*"([^"]+)"/)?.[1];
@@ -455,11 +464,11 @@ function axumRoutes(crateDir) {
 /** The body of a Rust function with its comments blanked, or `null` if the crate declares none. */
 function rustFnBody(crateDir, name) {
   for (const file of rustFiles(crateDir)) {
-    const { codeOnly, skeleton } = maskRust(readFileSync(file, 'utf8'));
+    const { codeOnly, skeleton } = maskRust(readFileSync(file, "utf8"));
     const sig = new RegExp(`\\bfn\\s+${name}\\s*\\(`).exec(skeleton);
     if (!sig) continue;
-    const open = skeleton.indexOf('{', sig.index);
-    const span = open < 0 ? null : balanced(skeleton, open, '{', '}');
+    const open = skeleton.indexOf("{", sig.index);
+    const span = open < 0 ? null : balanced(skeleton, open, "{", "}");
     if (span) return codeOnly.slice(span[0], span[1]);
   }
   return null;
@@ -476,11 +485,11 @@ function rustFnBody(crateDir, name) {
 function isRustAuthorized(body, helperBody) {
   const named = (text, id) => new RegExp(`(?<![A-Za-z0-9_])${id}(?![A-Za-z0-9_])`).test(text);
   return RUST_AUTH.some((idiom) => {
-    if (idiom === 'x-global-admin') return body.includes(idiom);
+    if (idiom === "x-global-admin") return body.includes(idiom);
     if (!named(body, idiom)) return false;
-    if (idiom !== 'is_global_admin') return true;
-    const helper = helperBody('is_global_admin');
-    return helper !== null && helper.includes('x-global-admin');
+    if (idiom !== "is_global_admin") return true;
+    const helper = helperBody("is_global_admin");
+    return helper !== null && helper.includes("x-global-admin");
   });
 }
 
@@ -489,14 +498,55 @@ function isRustAuthorized(body, helperBody) {
 // fails here before it can wave a handler through.
 {
   const asks = () => '{ headers.get("x-global-admin").is_some() }';
-  const silent = () => '{ true }';
-  const handler = '{ if !is_global_admin(&headers) { return forbidden(); } }';
+  const silent = () => "{ true }";
+  const handler = "{ if !is_global_admin(&headers) { return forbidden(); } }";
   const checks = [
-    ['a handler asking through a helper that reads the header', isRustAuthorized(handler, asks), true],
-    ['a handler asking through a helper that stopped reading it', isRustAuthorized(handler, silent), false],
-    ['a handler naming a helper that does not exist', isRustAuthorized(handler, () => null), false],
-    ['a near-miss identifier', isRustAuthorized('{ my_is_global_admin_x(&h) }', asks), false],
-    ['the header read inline', isRustAuthorized('{ h.get("x-global-admin") }', () => null), true],
+    [
+      "a handler asking through a helper that reads the header",
+      isRustAuthorized(handler, asks),
+      true,
+    ],
+    [
+      "a handler asking through a helper that stopped reading it",
+      isRustAuthorized(handler, silent),
+      false,
+    ],
+    ["a handler naming a helper that does not exist", isRustAuthorized(handler, () => null), false],
+    ["a near-miss identifier", isRustAuthorized("{ my_is_global_admin_x(&h) }", asks), false],
+    [
+      "a guarded controller declared below a DTO",
+      controllerClassGuarded([
+        "export class Dto {",
+        "}",
+        "",
+        "@Controller('x')",
+        "@UseGuards(G)",
+        "export class C {}",
+      ]),
+      true,
+    ],
+    [
+      "a guard above @Controller",
+      controllerClassGuarded(["@UseGuards(G)", "@Controller('x')", "export class C {}"]),
+      true,
+    ],
+    [
+      "a guarded DTO above an unguarded controller",
+      controllerClassGuarded([
+        "@UseGuards(G)",
+        "export class Dto {",
+        "}",
+        "@Controller('x')",
+        "export class C {}",
+      ]),
+      false,
+    ],
+    [
+      "a file with no controller",
+      controllerClassGuarded(["@UseGuards(G)", "export class C {}"]),
+      false,
+    ],
+    ["the header read inline", isRustAuthorized('{ h.get("x-global-admin") }', () => null), true],
   ];
   for (const [what, got, want] of checks) {
     if (got !== want) {
@@ -513,22 +563,22 @@ const locations = authRequestLocations();
 
 if (locations.length < 10) {
   failures.push(
-    `parsed only ${locations.length} auth_request locations from ${NGINX} - the parser and the config disagree, which is a failure of this gate rather than a pass`
+    `parsed only ${locations.length} auth_request locations from ${NGINX} - the parser and the config disagree, which is a failure of this gate rather than a pass`,
   );
 }
 
 /** NestJS services, and the `/api` prefix nginx strips before proxying. */
 const NEST = {
-  'chat-delivery-service': join(REPO, 'apps', 'chat-delivery-service', 'src'),
-  'core-service': join(REPO, 'apps', 'core-service', 'src'),
-  'media-service': join(REPO, 'apps', 'media-service', 'src'),
-  'social-service': join(REPO, 'apps', 'social-service', 'src'),
+  "chat-delivery-service": join(REPO, "apps", "chat-delivery-service", "src"),
+  "core-service": join(REPO, "apps", "core-service", "src"),
+  "media-service": join(REPO, "apps", "media-service", "src"),
+  "social-service": join(REPO, "apps", "social-service", "src"),
 };
 
 /** The Axum crates. `call-service` was in the map above until 2026-09-17 and has no controller. */
 const RUST = {
-  'chat-gateway': join(REPO, 'apps', 'chat-gateway', 'src'),
-  'call-service': join(REPO, 'apps', 'call-service', 'src'),
+  "chat-gateway": join(REPO, "apps", "chat-gateway", "src"),
+  "call-service": join(REPO, "apps", "call-service", "src"),
 };
 
 const allRoutes = new Map();
@@ -549,14 +599,14 @@ const perService = (s) => [...allRoutes.values()].flat().filter((h) => h.service
 for (const service of Object.keys(NEST)) {
   if (perService(service) === 0) {
     failures.push(
-      `NEST declares "${service}" and no *.controller.ts under it yielded a route - either it is not a NestJS service (move it to RUST) or the scan is broken; an empty list is not coverage`
+      `NEST declares "${service}" and no *.controller.ts under it yielded a route - either it is not a NestJS service (move it to RUST) or the scan is broken; an empty list is not coverage`,
     );
   }
 }
 for (const [service, routes] of rustRoutes) {
   if (routes.length === 0) {
     failures.push(
-      `RUST declares "${service}" and its main.rs registered no route - either the router moved out of main.rs or the parser is broken; an empty list is not coverage`
+      `RUST declares "${service}" and its main.rs registered no route - either the router moved out of main.rs or the parser is broken; an empty list is not coverage`,
     );
   }
 }
@@ -565,11 +615,11 @@ const declared = new Set(PUBLIC_BY_INTENT.map((e) => e.route));
 const matchedDeclarations = new Set();
 
 for (const loc of locations) {
-  const prefix = loc.path.replace(/^\/api/, '').replace(/\/$/, '');
+  const prefix = loc.path.replace(/^\/api/, "").replace(/\/$/, "");
   if (!NEST[loc.upstream]) continue; // the Rust gateway is asserted separately, below
 
   const behind = [...allRoutes.entries()].filter(([route]) => {
-    const path = route.split(' ')[1];
+    const path = route.split(" ")[1];
     return path === prefix || path.startsWith(`${prefix}/`);
   });
 
@@ -579,9 +629,9 @@ for (const loc of locations) {
       matchedDeclarations.add(route);
       continue;
     }
-    const where = hits.map((h) => `${h.file.replace(REPO, '').replace(/\\/g, '/')}:${h.line}`);
+    const where = hits.map((h) => `${h.file.replace(REPO, "").replace(/\\/g, "/")}:${h.line}`);
     failures.push(
-      `${route} sits behind nginx location "${loc.path}" (auth_request) with NO authorization and NO declaration - ${where.join(', ')}`
+      `${route} sits behind nginx location "${loc.path}" (auth_request) with NO authorization and NO declaration - ${where.join(", ")}`,
     );
   }
 }
@@ -594,21 +644,21 @@ for (const loc of locations) {
   const dir = RUST[loc.upstream];
   if (!dir) continue;
   // What the upstream is ASKED for is not the location path: `/api/call(.*)` arrives as `/ws$1`.
-  const prefix = (loc.rewriteTo ?? loc.path).replace(/\/$/, '');
+  const prefix = (loc.rewriteTo ?? loc.path).replace(/\/$/, "");
   for (const r of rustRoutes.get(loc.upstream)) {
-    const path = r.route.split(' ')[1];
+    const path = r.route.split(" ")[1];
     if (!(path === prefix || path.startsWith(`${prefix}/`))) continue;
     rustChecked++;
     if (r.handler === null) {
       failures.push(
-        `${loc.upstream} registers "${path}" behind nginx location "${loc.path}" with a handler this gate cannot read - name the function instead of inlining a closure, so its authorization can be asserted`
+        `${loc.upstream} registers "${path}" behind nginx location "${loc.path}" with a handler this gate cannot read - name the function instead of inlining a closure, so its authorization can be asserted`,
       );
       continue;
     }
     const body = rustFnBody(dir, r.handler);
     if (body === null) {
       failures.push(
-        `${loc.upstream} routes "${path}" to \`${r.handler}\`, which no .rs file in apps/${loc.upstream}/src declares - the parser and the crate disagree, which is a failure of this gate rather than a pass`
+        `${loc.upstream} routes "${path}" to \`${r.handler}\`, which no .rs file in apps/${loc.upstream}/src declares - the parser and the crate disagree, which is a failure of this gate rather than a pass`,
       );
       continue;
     }
@@ -621,7 +671,7 @@ for (const loc of locations) {
       continue;
     }
     failures.push(
-      `${r.route} sits behind nginx location "${loc.path}" (auth_request) with NO authorization and NO declaration - apps/${loc.upstream}/src, fn ${r.handler}`
+      `${r.route} sits behind nginx location "${loc.path}" (auth_request) with NO authorization and NO declaration - apps/${loc.upstream}/src, fn ${r.handler}`,
     );
   }
 }
@@ -641,7 +691,7 @@ for (const entry of PUBLIC_BY_INTENT) {
   failures.push(
     !everyKnownRoute.has(entry.route)
       ? `PUBLIC_BY_INTENT names "${entry.route}", which no controller declares any more - delete the entry rather than leaving a reason for a route nobody serves`
-      : `PUBLIC_BY_INTENT names "${entry.route}", which is now authorized or sits behind no auth_request location - the declaration buys nothing and must be deleted`
+      : `PUBLIC_BY_INTENT names "${entry.route}", which is now authorized or sits behind no auth_request location - the declaration buys nothing and must be deleted`,
   );
 }
 
@@ -650,26 +700,25 @@ for (const entry of PUBLIC_BY_INTENT) {
 // that reads like every other, so the list is asserted by name: the route still exists, and it is
 // authorized (docs/wiki/anonymous-surface.md).
 const CLOSED_TO_ANONYMOUS = [
-  'GET /associations/:id/products',
-  'GET /associations/categories',
-  'GET /associations/users/:userId/memberships',
-  'GET /associations/users/:userId/role-history',
-  'GET /forms/:id/calendar-link',
+  "GET /associations/:id/products",
+  "GET /associations/users/:userId/memberships",
+  "GET /associations/users/:userId/role-history",
+  "GET /forms/:id/calendar-link",
 ];
 for (const route of CLOSED_TO_ANONYMOUS) {
   const hits = allRoutes.get(route);
   if (!hits) {
     failures.push(
-      `CLOSED_TO_ANONYMOUS names "${route}", which no controller declares any more - delete the entry`
+      `CLOSED_TO_ANONYMOUS names "${route}", which no controller declares any more - delete the entry`,
     );
   } else if (!hits.every((h) => h.authorized)) {
     failures.push(
-      `${route} was closed to a signed-out caller on 2026-11-02 and answers anybody again`
+      `${route} was closed to a signed-out caller on 2026-11-02 and answers anybody again`,
     );
   }
   if (declared.has(route)) {
     failures.push(
-      `${route} is closed to a signed-out caller and must not be declared PUBLIC_BY_INTENT`
+      `${route} is closed to a signed-out caller and must not be declared PUBLIC_BY_INTENT`,
     );
   }
 }
@@ -683,16 +732,16 @@ for (const route of CLOSED_TO_ANONYMOUS) {
 // 2026-09-17: two of the four names were covered, and no location inherited, so the gap was inert -
 // which is the only reason it was a latent trap rather than a bypass.
 {
-  const conf = readFileSync(NGINX, 'utf8');
+  const conf = readFileSync(NGINX, "utf8");
   const serverLevel = conf.slice(0, conf.search(/^\s*location\s/m));
   for (const [, header] of IDENTITY) {
-    const cleared = new RegExp(`proxy_set_header\\s+${header}\\s+"(?:|false)"`, 'i').test(
-      serverLevel
+    const cleared = new RegExp(`proxy_set_header\\s+${header}\\s+"(?:|false)"`, "i").test(
+      serverLevel,
     );
     if (!cleared) {
       failures.push(
         `the server-level block never clears ${header}, so a location that declares no ` +
-          `proxy_set_header of its own forwards whatever the CLIENT sent under that name`
+          `proxy_set_header of its own forwards whatever the CLIENT sent under that name`,
       );
     }
   }
@@ -705,16 +754,16 @@ for (const route of CLOSED_TO_ANONYMOUS) {
 // header set a proxy_pass uses is the nearest level, itself first, that declares any; that level must
 // empty the credential. Every location is read whatever its modifier (`=`, `^~`, a regex, a named
 // `@`); an `if` block is counted as part of its location.
-const INTERNAL_CREDENTIAL = 'X-Internal-Secret';
+const INTERNAL_CREDENTIAL = "X-Internal-Secret";
 
 /**
  * Every way `conf` (the nginx config, one directive per line) forwards a client-sent internal
  * credential, and how many proxying locations it read.
  */
 function internalCredentialFailures(conf) {
-  const lines = conf.split('\n').map((l) => l.replace(/\\n\\\s*$/, '').trimEnd());
-  const clearedLine = new RegExp(`^\\s*proxy_set_header\\s+${INTERNAL_CREDENTIAL}\\s+"";`, 'i');
-  const server = { path: '(server)', parent: null, proxies: false, declares: false, clears: false };
+  const lines = conf.split("\n").map((l) => l.replace(/\\n\\\s*$/, "").trimEnd());
+  const clearedLine = new RegExp(`^\\s*proxy_set_header\\s+${INTERNAL_CREDENTIAL}\\s+"";`, "i");
+  const server = { path: "(server)", parent: null, proxies: false, declares: false, clears: false };
   const found = [];
   // The stack holds the LEVEL each open brace belongs to: a location pushes itself, any other block
   // (an `if`, the server itself) pushes the level it sits in.
@@ -751,13 +800,13 @@ function internalCredentialFailures(conf) {
       found.push(
         effective === block
           ? `nginx location "${block.path}" declares its own proxy_set_header and never empties ${INTERNAL_CREDENTIAL}, so it forwards whatever the CLIENT sent under that name`
-          : `nginx location "${block.path}" proxies with the headers it inherits from the enclosing location "${effective.path}", which never empties ${INTERNAL_CREDENTIAL}, so it forwards whatever the CLIENT sent under that name`
+          : `nginx location "${block.path}" proxies with the headers it inherits from the enclosing location "${effective.path}", which never empties ${INTERNAL_CREDENTIAL}, so it forwards whatever the CLIENT sent under that name`,
       );
     }
   }
   if (!server.clears) {
     found.push(
-      `the server-level block never clears ${INTERNAL_CREDENTIAL}: the edge must never forward the internal credential`
+      `the server-level block never clears ${INTERNAL_CREDENTIAL}: the edge must never forward the internal credential`,
     );
   }
   return { found, proxying: proxying.length };
@@ -769,28 +818,28 @@ function internalCredentialFailures(conf) {
   const SERVER_CLEARS = 'server {\n  proxy_set_header X-Internal-Secret "";\n';
   const cases = [
     [
-      'a nested location that declares nothing inherits from its ENCLOSING location, which never clears',
+      "a nested location that declares nothing inherits from its ENCLOSING location, which never clears",
       `${SERVER_CLEARS}  location ^~ /a/ {\n    proxy_set_header Host $host;\n    location ~ /a/b {\n      proxy_pass http://x;\n    }\n  }\n}`,
       false,
     ],
     [
-      'the same nesting, the enclosing location clearing',
+      "the same nesting, the enclosing location clearing",
       `${SERVER_CLEARS}  location ^~ /a/ {\n    proxy_set_header X-Internal-Secret "";\n    location ~ /a/b {\n      proxy_pass http://x;\n    }\n  }\n}`,
       true,
     ],
     [
-      'a location declaring its own headers without clearing',
+      "a location declaring its own headers without clearing",
       `${SERVER_CLEARS}  location /a {\n    proxy_set_header Host $host;\n    proxy_pass http://x;\n  }\n}`,
       false,
     ],
     [
-      'a location declaring nothing, under a server that clears',
+      "a location declaring nothing, under a server that clears",
       `${SERVER_CLEARS}  location /a {\n    if ($x) {\n      return 204;\n    }\n    proxy_pass http://x;\n  }\n}`,
       true,
     ],
     [
-      'a server that never clears',
-      'server {\n  proxy_set_header Host $host;\n  location /a {\n    proxy_pass http://x;\n  }\n}',
+      "a server that never clears",
+      "server {\n  proxy_set_header Host $host;\n  location /a {\n    proxy_pass http://x;\n  }\n}",
       false,
     ],
   ];
@@ -798,17 +847,17 @@ function internalCredentialFailures(conf) {
     const { found } = internalCredentialFailures(conf);
     if ((found.length === 0) !== passes) {
       failures.push(
-        `SELF-TEST: ${label} should ${passes ? 'pass' : 'fail'} the ${INTERNAL_CREDENTIAL} check, and ${passes ? `failed: ${found.join('; ')}` : 'passed'}`
+        `SELF-TEST: ${label} should ${passes ? "pass" : "fail"} the ${INTERNAL_CREDENTIAL} check, and ${passes ? `failed: ${found.join("; ")}` : "passed"}`,
       );
     }
   }
 }
 
 {
-  const { found, proxying } = internalCredentialFailures(readFileSync(NGINX, 'utf8'));
+  const { found, proxying } = internalCredentialFailures(readFileSync(NGINX, "utf8"));
   if (proxying < 20) {
     failures.push(
-      `the ${INTERNAL_CREDENTIAL} check found only ${proxying} proxying locations - the parser no longer reads the config`
+      `the ${INTERNAL_CREDENTIAL} check found only ${proxying} proxying locations - the parser no longer reads the config`,
     );
   }
   failures.push(...found);
@@ -821,11 +870,11 @@ for (const loc of locations) {
   for (const [variable, header] of IDENTITY) {
     if (!loc.sets.has(variable)) {
       failures.push(
-        `nginx location "${loc.path}" carries auth_request and never does \`auth_request_set ${variable}\` - the upstream is handed half an identity, and which half decides whether it refuses`
+        `nginx location "${loc.path}" carries auth_request and never does \`auth_request_set ${variable}\` - the upstream is handed half an identity, and which half decides whether it refuses`,
       );
     } else if (!loc.forwards.has(header)) {
       failures.push(
-        `nginx location "${loc.path}" sets ${variable} from the sub-request and never forwards it as ${header} - a value read and dropped is the same as one never read`
+        `nginx location "${loc.path}" sets ${variable} from the sub-request and never forwards it as ${header} - a value read and dropped is the same as one never read`,
       );
     }
   }
@@ -834,19 +883,19 @@ for (const loc of locations) {
 // An `auth_request` location whose upstream serves nothing under it guards nothing, and reads in
 // the config as though it does. `/api/groups` was exactly that until 2026-09-10.
 for (const loc of locations) {
-  const prefix = (loc.rewriteTo ?? loc.path).replace(/\/$/, '');
+  const prefix = (loc.rewriteTo ?? loc.path).replace(/\/$/, "");
   const served = rustRoutes.has(loc.upstream)
     ? rustRoutes.get(loc.upstream).some((r) => {
-        const path = r.route.split(' ')[1];
+        const path = r.route.split(" ")[1];
         return path === prefix || path.startsWith(`${prefix}/`);
       })
     : [...allRoutes.keys()].some((route) => {
-        const path = `/api${route.split(' ')[1]}`;
+        const path = `/api${route.split(" ")[1]}`;
         return path === prefix || path.startsWith(`${prefix}/`);
       });
   if (!served) {
     failures.push(
-      `nginx location "${loc.path}" carries auth_request and proxies to "${loc.upstream}", which serves no route under it - the block decorates nothing`
+      `nginx location "${loc.path}" carries auth_request and proxies to "${loc.upstream}", which serves no route under it - the block decorates nothing`,
     );
   }
 }
@@ -858,13 +907,13 @@ const total = [...allRoutes.values()].flat().length;
 
 if (failures.length > 0) {
   console.error(
-    `FAIL: ${failures.length} problem(s) - a route behind auth_request answers anybody, or this gate cannot see whether one does:\n`
+    `FAIL: ${failures.length} problem(s) - a route behind auth_request answers anybody, or this gate cannot see whether one does:\n`,
   );
   for (const f of failures) console.error(`  ${f}`);
   console.error(
     `\n\`auth_request\` answers 200 for a logged-out caller, so it identifies and never refuses.` +
       `\nAdd the service's guard (NginxAuthGuard / HeaderAuthGuard), or declare the route in` +
-      `\nPUBLIC_BY_INTENT with the reason it is meant to answer anybody.`
+      `\nPUBLIC_BY_INTENT with the reason it is meant to answer anybody.`,
   );
   process.exit(1);
 }
@@ -872,5 +921,5 @@ if (failures.length > 0) {
 console.log(
   `OK: ${locations.length} auth_request locations, ${guarded}/${total} controller routes authorized, ` +
     `${rustAuthorized}/${rustChecked} Axum routes behind one authorized, ` +
-    `${matchedDeclarations.size} declared public by intent.`
+    `${matchedDeclarations.size} declared public by intent.`,
 );

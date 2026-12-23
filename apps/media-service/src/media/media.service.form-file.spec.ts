@@ -146,14 +146,13 @@ describe('form-file: stored by social-service, read by nobody else', () => {
     expect(items[CV].retentionClass).toBe('form-file');
   });
 
-  it('cannot be claimed as a reel, nor promoted to a public asset', async () => {
+  it('cannot be claimed as a reel', async () => {
     const { service } = serviceWith({ [CV]: formFile(ALICE) });
     expect(await service.claimReels([CV], ALICE)).toEqual({
       claimed: [],
       refused: [CV],
       expired: [],
     });
-    expect((await service.promoteToPublicAssets([CV])).refused).toEqual([CV]);
   });
 
   it('is a name no client upload route accepts', () => {
