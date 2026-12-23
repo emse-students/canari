@@ -1,3 +1,3 @@
-### Fixed - a video shows one play arrow, never the engine's grey one as well
+### Fixed - a video shows ONE play arrow, always the flat white one
 
-The shared-media tiles, the composer's picked-video preview, the trim preview and the reel editor drew the Android WebView's own grey play button (or the engine's start button) before their first frame, next to or instead of Canari's white one. Those elements now stay transparent (or carry the transparent poster) until a frame exists, and the engine's start and overlay buttons are hidden by CSS.
+The play/pause pop of a gesture was a dark glass triangle next to the white resting one (the "black arrow"), and the resting glyph hid a frame after the pop mounted. Both are now the same flat white glyph, swapped in one render; while paused in the viewer only the big centred button offers Play (the bar chip is Pause only). The shared-media tiles, the picked-video and trim previews and the reel editor no longer let the engine draw its own play glyph before their first frame ([design](docs/wiki/frontend/modules/video-player.md)).

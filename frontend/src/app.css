@@ -2516,18 +2516,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   box-shadow: var(--glass-video-rim), var(--glass-video-shade);
   color: var(--color-white);
 }
-/* THE FAKE GLASS OF A GLYPH THAT HAS NO BOX (`VideoGlassGlyph`: the pop's play triangle and pause bars):
-   the same fill and sheen as `.glass-video`, clipped to the shape by the element's own `clip-path`.
-   No border and no box shadow - a clipped element cannot carry them - so the rim and the shadow are
-   drawn beside it in SVG. No `backdrop-filter`: nothing in the player blurs. */
-.glass-video-shape {
-  background: var(--glass-video-sheen), var(--glass-video-fill);
-}
 /* THE iOS ENHANCEMENT, ON TOP OF THE SAME RECIPE (`data-glass='blur'`, `utils/videoGlass.ts`): the blur,
    and a lighter fill so it reads as the same object. Reduced transparency and more contrast reset the
    two tokens below to none / solid, so the same rule serves them. */
-.glass-video[data-glass='blur'],
-.glass-video-shape[data-glass='blur'] {
+.glass-video[data-glass='blur'] {
   background: var(--glass-video-sheen), var(--glass-video-fill-blur);
   -webkit-backdrop-filter: var(--glass-video-blur);
   backdrop-filter: var(--glass-video-blur);

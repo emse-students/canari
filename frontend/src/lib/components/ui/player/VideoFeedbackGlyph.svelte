@@ -8,7 +8,7 @@
   import { m } from '$lib/paraglide/messages';
   import { videoGlass } from '$lib/utils/videoGlass';
   import { videoSound } from '$lib/stores/videoSound.svelte';
-  import VideoGlassGlyph from './VideoGlassGlyph.svelte';
+  import VideoRestingPlay from './VideoRestingPlay.svelte';
 
   /**
    * THE FEEDBACK OF A GESTURE, NEVER A STATE (user, 2026-10-23; owner, 2026-11-09): the icon of what
@@ -31,25 +31,17 @@
     /** What just happened, and a counter that makes the same kind twice pop twice. */
     feedback: { kind: VideoFeedbackKind; n: number } | null;
     /**
-     * Whether a PLAY or PAUSE pop is on screen, reported on every change. The player hides its resting
-     * play triangle meanwhile: one glyph at the centre at any instant (owner, 2026-11-15).
+     * The gesture whose glyph has finished: it, and its announcement, are gone. BINDABLE so a player
+     * derives "a play or pause pop is on screen" from the SAME two values (`feedback`, this) and hides
+     * its resting glyph in the very render that mounts the pop - never through a flag an effect sets
+     * a frame later (owner, 2026-12-23: one glyph at the centre at any instant).
      */
-    onTransport?: (showing: boolean) => void;
+    doneN?: number | null;
   }
 
-  let { feedback, onTransport }: Props = $props();
+  let { feedback, doneN = $bindable(null) }: Props = $props();
 
-  /** The gesture whose glyph has finished: it, and its announcement, are gone. */
-  let doneN = $state<number | null>(null);
   const live = $derived(feedback !== null && feedback.n !== doneN ? feedback : null);
-
-  const transportShowing = $derived(live?.kind === 'play' || live?.kind === 'pause');
-  $effect(() => {
-    const showing = transportShowing;
-    onTransport?.(showing);
-    // A player leaving mid-pop must not leave its flag up.
-    return () => onTransport?.(false);
-  });
 
   const announcement = $derived(
     live?.kind === 'sound-on'
@@ -65,8 +57,8 @@
 {#key live?.n}
   {#if live}
     {@const n = live.n}
-    <!-- Play and pause are the glass SHAPE with no disc (VideoGlassGlyph, owner 2026-11-09); the
-         two sound states stay a glass chip, which is their shape. -->
+    <!-- Play and pause are the ONE flat white glyph (`VideoRestingPlay`, owner 2026-12-23); the two
+         sound states stay a glass chip, which is their shape. -->
     <div
       class="video-feedback-glyph pointer-events-none absolute top-1/2 left-1/2 z-30 flex items-center justify-center {live.kind ===
         'play' || live.kind === 'pause'
@@ -78,7 +70,7 @@
       onanimationend={() => (doneN = n)}
     >
       {#if live.kind === 'pause' || live.kind === 'play'}
-        <VideoGlassGlyph kind={live.kind} size={64} />
+        <VideoRestingPlay kind={live.kind} size={64} />
       {:else if live.kind === 'sound-on' && !videoSound.deviceSilent}
         <Volume2 size={22} strokeWidth={2.25} class="text-accent drop-shadow" />
       {:else}

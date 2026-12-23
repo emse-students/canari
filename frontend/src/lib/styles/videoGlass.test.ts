@@ -26,8 +26,8 @@ function block(head: string): string {
 }
 
 describe('the video fake glass', () => {
-  it.each(['.glass-video {', '.glass-video-shape {'])('%s carries no backdrop filter', (head) => {
-    const rule = block(head);
+  it('.glass-video carries no backdrop filter', () => {
+    const rule = block('.glass-video {');
     expect(rule).not.toMatch(/backdrop-filter/);
     expect(rule).toContain('var(--glass-video-fill)');
     expect(rule).toContain('var(--glass-video-sheen)');
@@ -43,7 +43,7 @@ describe('the video fake glass', () => {
   });
 
   it("the blur is one rule, on `[data-glass='blur']`, over the same recipe with a lighter fill", () => {
-    const rule = block(".glass-video[data-glass='blur'],");
+    const rule = block(".glass-video[data-glass='blur'] {");
     expect(rule).toContain('backdrop-filter: var(--glass-video-blur);');
     expect(rule).toContain('-webkit-backdrop-filter: var(--glass-video-blur);');
     expect(rule).toContain('var(--glass-video-sheen)');

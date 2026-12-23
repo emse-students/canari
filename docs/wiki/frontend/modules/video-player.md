@@ -60,7 +60,7 @@ web, on every surface:
 | Time bubble while dragging | every scrubber | (b) | `.glass-video` pill |
 | Control bar (play/pause, time, scrubber, speaker, full screen) | lightbox | (b) | ONE `.glass-video` pill; its buttons draw no chip of their own |
 | Volume slider rising above the speaker | every player, under a mouse | (b) | `.glass-video` pill |
-| Play/pause pop at the centre (600 ms) | chat-viewer, reel, feed, conversation | (b) | `VideoGlassGlyph` |
+| Play/pause pop at the centre (600 ms) | chat-viewer, reel, feed, conversation | (a) | `VideoRestingPlay` (`kind` play or pause): THE SAME FLAT WHITE GLYPH as the resting one, SUPERSEDED 2026-12-23 (was a dark glass triangle: read as a second, black arrow) |
 | Sound pop at the centre | same | (b) | `.glass-video` chip, 22 px glyphs |
 
 Removed instead of aligned: the chat's expand chip and pause chip (see the section above).
@@ -68,8 +68,12 @@ Removed instead of aligned: the chat's expand chip and pause chip (see the secti
 **ONE GLYPH AT THE CENTRE AT ANY INSTANT** (owner, 2026-11-15: at a pause the pop's glass bars and the
 resting triangle were drawn together, superimposed - *"c'est moche"*). The cause: two elements keyed on
 two different states, the gesture (`feedback`) and `paused`. The resting triangle now waits while a
-play/pause pop is on screen: `VideoFeedbackGlyph` reports `onTransport`, which owns the pop's lifetime
-(its `animationend`, also under `prefers-reduced-motion`, where it is a fade) - no timer. Test:
+play/pause pop is on screen. Since 2026-12-23 that is DERIVED in `VideoPlayer` from `feedback` and the
+bound `doneN` (the pop's `animationend`, also under `prefers-reduced-motion`, where it is a fade),
+the two values the pop is drawn from, so the resting glyph hides in the SAME render that mounts the pop
+(it was a flag an effect set a frame later) - no timer. **While PAUSED in the viewer the bar's chip is
+only ever Pause** (its slot stays, hidden and inert, so the bar does not shift); the big centred
+glyph, a real button, is the one play affordance (owner, 2026-12-23). Test:
 `VideoPlayer.svelte.test.ts`, "never two of the play and pause glyphs".
 
 ### Owner, 2026-11-15: one recipe, the blur is an iOS enhancement on top; Android measured and refused
@@ -413,7 +417,6 @@ allows them ([controls](../controls.md)).
 | `VideoSoundButton` | the speaker: state by shape (struck / waves) and `aria-pressed`; the sound-on glyph is the only yellow glyph |
 | ~~`VideoExpandButton`~~ | DELETED 2026-11-15: a tap opens the viewer, with no chip |
 | `VideoPlayGlyph` | the play button: a rounded triangle that IS the glass, no disc, in an invisible 64 px (72 px `lg`) hit square; shown only when it answers "is this playing?" |
-| `VideoGlassGlyph` | the shape itself - play triangle or pause bars - clipped out of a `.glass-video-shape` layer, with an SVG rim and a sibling shadow; also the feedback glyph's play/pause and the poster's triangle |
 | `VideoScrubber` | `line` (2 px, 32 px to touch, thickens with a handle while touched) and `bar` (4 px with buffered); the played part is yellow; a glass time bubble above the handle while dragged |
 | `VideoFeedbackGlyph` | the pop of what a gesture just did (sound on/off, pause, play), a CSS animation that ends invisible - no timer; a sound change is announced (`aria-live="polite"`), an autoplay never is |
 
@@ -716,7 +719,7 @@ second meter, no second law, no second route.
 > behind it, on every surface at once (viewer, reels, feed, chat, live, the poster before a first
 > frame). The pause bars the same way where they are shown (the gesture's feedback glyph).
 
-How it is built (`VideoGlassGlyph`, geometry in `utils/videoGlassGlyph.ts`): a rounded triangle path
+**SUPERSEDED 2026-12-23 (owner): there is ONE play glyph, the flat white `VideoRestingPlay`, resting and in the gesture's pop; `VideoGlassGlyph`, `utils/videoGlassGlyph.ts` and `.glass-video-shape` are deleted.** What follows is the history of the glass glyph: how it was built (`VideoGlassGlyph`, geometry in `utils/videoGlassGlyph.ts`): a rounded triangle path
 authored on 64 units and scaled to the box in pixels, used three times - the `clip-path: path()` of a
 `.glass-video-shape` layer (the video's blur and dark tint exist only inside the shape), a thin light
 stroke along it (the rim, a gradient bright at the top-left edge, in SVG because a clipped element

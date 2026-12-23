@@ -12,7 +12,7 @@
   import { videoTapAction } from '$lib/utils/videoTapAction';
   import { videoGlass } from '$lib/utils/videoGlass';
   import { useViewerChrome } from '$lib/utils/videoViewerChrome.svelte';
-  import { CircleAlert, Ellipsis, Maximize, Minimize, Pause, Play } from '@lucide/svelte';
+  import { CircleAlert, Ellipsis, Maximize, Minimize, Pause } from '@lucide/svelte';
   import { videoGestures } from '$lib/actions/videoGestures';
   import VideoChipButton from '$lib/components/ui/player/VideoChipButton.svelte';
   import VideoPlayGlyph from '$lib/components/ui/player/VideoPlayGlyph.svelte';
@@ -461,14 +461,19 @@
   /** What the reader's last gesture did, for the glyph (`VideoFeedbackGlyph`). */
   let feedback = $state<{ kind: VideoFeedbackKind; n: number } | null>(null);
   let feedbackCount = 0;
+  /** The gesture whose pop has ended (`VideoFeedbackGlyph`'s `animationend`, bound). */
+  let feedbackDoneN = $state<number | null>(null);
   /**
-   * A play or pause POP is on screen (reported by `VideoFeedbackGlyph`, which owns its lifetime). The
-   * resting play triangle waits for it to end: at a pause both used to be drawn at once, the pop's glass
-   * bars over the resting triangle (owner, 2026-11-15, "c'est moche"). Two elements keyed on two
-   * different states (the gesture, `paused`) drew the same centre; now ONE shows at any instant, the
-   * pop first and the resting triangle after it, sequenced by the pop's own `animationend`.
+   * A play or pause POP is on screen. DERIVED from `feedback` and `feedbackDoneN`, the two values the
+   * pop itself is drawn from, so the resting triangle hides in the SAME render that mounts the pop and
+   * returns in the one that ends it (owner, 2026-12-23: never two glyphs at the centre, not even for
+   * a frame; it was a flag an effect set after the pop had mounted).
    */
-  let transportPopping = $state(false);
+  const transportPopping = $derived(
+    feedback !== null &&
+      (feedback.kind === 'play' || feedback.kind === 'pause') &&
+      feedback.n !== feedbackDoneN
+  );
   function showFeedback(kind: VideoFeedbackKind) {
     feedback = { kind, n: ++feedbackCount };
   }
@@ -1094,7 +1099,7 @@
       <VideoPlayGlyph
         onclick={togglePlay}
         size={minimal ? 'lg' : 'md'}
-        tabindex={-1}
+        tabindex={minimal || inline ? -1 : 0}
         decorative={variant === 'chat' && !!onOpen}
       />
     {/if}
@@ -1105,7 +1110,7 @@
     {/if}
 
     <!-- THE GLYPH IS THE FEEDBACK OF A GESTURE, NEVER A STATE: a tap's sound, a reel's pause. -->
-    <VideoFeedbackGlyph {feedback} onTransport={(showing) => (transportPopping = showing)} />
+    <VideoFeedbackGlyph {feedback} bind:doneN={feedbackDoneN} />
 
     {#if inline}
       <!-- AN INLINE VIDEO'S CHROME (owner, 2026-11-10: minimal, as Instagram and CanaReels; owner,
@@ -1212,17 +1217,18 @@
           data-glass={videoGlass()}
           data-video-bar
         >
-          <VideoChipButton
-            label={paused ? m.video_play_label() : m.video_pause_label()}
-            onclick={togglePlay}
-            glass={false}
+          <!-- WHILE PAUSED THE BIG CENTRED GLYPH IS THE ONE PLAY AFFORDANCE (owner, 2026-12-23): this chip
+               is only ever Pause. Its slot stays (hidden, out of the tab order and the tree) so the bar
+               does not shift when the video starts; Space and K still toggle from the keyboard. -->
+          <span
+            class={paused ? 'invisible' : ''}
+            aria-hidden={paused ? 'true' : undefined}
+            inert={paused}
           >
-            {#if paused}
-              <Play size={20} strokeWidth={2.25} fill="currentColor" class="drop-shadow" />
-            {:else}
+            <VideoChipButton label={m.video_pause_label()} onclick={togglePlay} glass={false}>
               <Pause size={20} strokeWidth={2.25} fill="currentColor" class="drop-shadow" />
-            {/if}
-          </VideoChipButton>
+            </VideoChipButton>
+          </span>
 
           <span class="text-2xs shrink-0 font-semibold tabular-nums" aria-hidden="true">
             {formatVideoTime(currentTime)} / {formatVideoTime(duration)}

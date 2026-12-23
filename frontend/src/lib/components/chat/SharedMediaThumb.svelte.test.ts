@@ -51,4 +51,25 @@ describe('SharedMediaThumb play glyph', () => {
     expect(target.querySelector('[data-video-resting-play]')).not.toBeNull();
     expect(target.querySelector('.glass-video-shape'), 'flat at rest').toBeNull();
   });
+
+  it('keeps the video transparent until its first frame, so the engine glyph never shows beside ours', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    mounted.push(
+      mount(SharedMediaThumb, {
+        target,
+        props: { media: { mediaId: 'm1', type: 'video' } as MediaRef },
+      })
+    );
+    flushSync();
+    await tick();
+    await Promise.resolve();
+    flushSync();
+    const video = target.querySelector('video')!;
+    expect(video.getAttribute('src')).toBe('blob:video-thumb#t=0.1');
+    expect(video.classList.contains('opacity-0')).toBe(true);
+    video.dispatchEvent(new Event('loadeddata'));
+    flushSync();
+    expect(video.classList.contains('opacity-0')).toBe(false);
+  });
 });
