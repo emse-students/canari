@@ -1,6 +1,6 @@
 ## P2 - Calendrier personal layer: adversarial review of the MLS part and a two-device reading
 
-target: 1.12.2
+target: 1.12.3
 
 The layer itself is built and merged (#5073, owner decision 2026-12-19: [decision](../decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md), [mechanism](../timetable.md#the-personal-layer-2026-12-19)). What is left:
 

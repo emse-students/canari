@@ -1,4 +1,4 @@
-## P2 - Reading deferred to 1.12.3 - iOS: the header pill of a named group draws its picture
+## P2 - Reading owed - iOS: the header pill of a named group draws its picture
 
 target: 1.12.3
 

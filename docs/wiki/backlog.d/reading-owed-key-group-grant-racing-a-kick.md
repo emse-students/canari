@@ -1,4 +1,4 @@
-## P2 - Reading deferred to 1.12.3 - dev: a key-group grant racing a kick leaves no stalled grant
+## P2 - Reading owed - dev: a key-group grant racing a kick leaves no stalled grant
 
 target: 1.12.3
 
