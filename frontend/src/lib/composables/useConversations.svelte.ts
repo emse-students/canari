@@ -2600,13 +2600,21 @@ export function useConversations() {
     // its outcome, so a transport failure is read, logged and applied once, not once per caller.
     await rosterLoads.run(
       id,
-      async () => {
+      async (isCurrent) => {
         try {
           const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+          // A fresher read of this group started meanwhile (a write happened): its answer wins.
+          if (!isCurrent()) return;
           groupMembers = view.members;
           groupMembersWithoutDevice = view.withoutDevice;
           groupMembersJoining = view.joining;
         } catch (e) {
+          if (!isCurrent()) {
+            ctx.log(
+              `[GroupMembers] roster of ${id.slice(0, 8)} failed but a fresher read superseded it`
+            );
+            return;
+          }
           const verdict = rosterReadVerdict(id, e);
           console[verdict.level](verdict.line);
           // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
@@ -3359,7 +3367,7 @@ export function useConversations() {
           addMessageToChat: ctx.addMessageToChat,
         }),
       report: reportLostInvitation,
-      afterCompleted: (convo) => loadGroupMembers(convo.id, ctx),
+      afterCompleted: (convo) => loadGroupMembers(convo.id, ctx, { fresh: true }),
     });
   }
 
@@ -3980,7 +3988,7 @@ export function useConversations() {
     if (!recorded) return;
     membershipCache.delete(convo.id);
     groupMembers = groupMembers.filter((m) => m !== memberId);
-    await loadGroupMembers(convo.id, ctx).catch((e: unknown) =>
+    await loadGroupMembers(convo.id, ctx, { fresh: true }).catch((e: unknown) =>
       ctx.log(`[REMOVE_MEMBER] member list not reread after the removal: ${String(e)}`)
     );
   }

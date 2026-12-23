@@ -6,6 +6,7 @@ import {
   PendingPullIncompleteError,
 } from './mlsDeliveryApi';
 import { ADDRESSED_HISTORY_CAPABILITY } from './frameDelivery';
+import { StalledRequestError } from './progressDeadline';
 
 /**
  * The pending pull is the catch-up path of a device that fell behind, so what these tests pin is
@@ -593,35 +594,65 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     );
   });
 
-  it('retries a page whose head never came at the SAME size, then reports the link', async () => {
-    vi.useFakeTimers();
-    try {
-      // A server (or a black-holed link) that never answers at all: no head arrives on any attempt.
-      // Nothing about page SIZE was tested, so the limit never moves (iOS 1.12.1: the old ladder
-      // walked 500 down to 15 on a mailbox of a few rows, 50 s for nothing). The retry is bounded by
-      // a count, and the pull ends by REPORTING an incomplete listing rather than by hanging.
-      const fetchFn = vi.fn().mockImplementation(
-        (_url: string, init: { signal: AbortSignal }) =>
-          new Promise((_resolve, reject) => {
-            init.signal.addEventListener('abort', () => reject(new Error('aborted')));
-          })
+  it('retries a silent head at the SAME size, then halves: an oversized page is head-silent too', async () => {
+    // A server that builds an oversized page before sending any head looks exactly like a black-holed
+    // link. The same-size retries (a count) absorb the link; if the silence stays, only a smaller
+    // page can drain the old server, so the ladder runs on - bounded: retries per size, nine sizes.
+    const silent = new StalledRequestError(1_000, false, 0);
+    let answeredSmall = 0;
+    const fetchFn = vi.fn().mockImplementation((url: string) => {
+      const limit = Number(new URL(url).searchParams.get('limit'));
+      if (limit > 100) return Promise.reject(silent);
+      answeredSmall += 1;
+      return Promise.resolve(
+        answeredSmall === 1 ? json(page(2, '2026-01-01T00:00:00.000Z')) : json([])
       );
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-      const pending = api(fetchFn).pullPendingMessagesJson({ stallTimeoutMs: 1_000 });
-      const assertion = expect(pending).rejects.toBeInstanceOf(PendingPageNeverArrivedError);
-      await vi.advanceTimersByTimeAsync(20_000);
-      await assertion;
-      const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
-      expect(limits).toEqual(['500', '500', '500']);
-      expect(warn.mock.calls.some(([m]) => String(m).includes('no response head'))).toBe(true);
-      warn.mockRestore();
-    } finally {
-      vi.useRealTimers();
-    }
+    const rows = await api(fetchFn).pullPendingMessagesJson();
+
+    expect(rows).toHaveLength(2);
+    const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
+    expect(limits.slice(0, 7)).toEqual(['500', '500', '500', '250', '250', '250', '125']);
+    expect(warn.mock.calls.some(([m]) => String(m).includes('no response head'))).toBe(true);
+    warn.mockRestore();
   });
 
-  it('answers at the same size once the link comes back after a silent head', async () => {
+  it('a silent link ends the pull typed, in a bounded number of attempts', async () => {
+    const fetchFn = vi.fn().mockRejectedValue(new StalledRequestError(1_000, false, 0));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await expect(api(fetchFn).pullPendingMessagesJson()).rejects.toBeInstanceOf(
+      PendingPageNeverArrivedError
+    );
+
+    // Three asks per size (one plus HEAD_SILENT_RETRIES) down the nine sizes: 27, then it reports.
+    expect(fetchFn).toHaveBeenCalledTimes(27);
+    warn.mockRestore();
+  });
+
+  it('a failure after the head starts the silent count again', async () => {
+    const silent = new StalledRequestError(1_000, false, 0);
+    const fetchFn = vi
+      .fn()
+      .mockRejectedValueOnce(silent)
+      .mockRejectedValueOnce(silent)
+      .mockRejectedValueOnce(new StalledRequestError(1_000, true, 3))
+      .mockRejectedValueOnce(silent)
+      .mockRejectedValueOnce(silent)
+      .mockResolvedValueOnce(json([]));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await api(fetchFn).pullPendingMessagesJson();
+
+    const limits = fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
+    // 2 silent retries at 500, a post-head stall halves, then 2 more silent retries at 250 (no halving).
+    expect(limits).toEqual(['500', '500', '500', '250', '250', '250']);
+    warn.mockRestore();
+  });
+
+  it('answers at the same size once the link comes back after a silent head (and a good head resets the count)', async () => {
     vi.useFakeTimers();
     try {
       let calls = 0;

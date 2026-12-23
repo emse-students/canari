@@ -18,6 +18,7 @@ import {
 import { TokenAccountChangedError } from '$lib/utils/renewOn401';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { RefreshFailedError, SessionExpiredError, TransientAnswerError } from '$lib/stores/auth';
+import { StalledRequestError } from './progressDeadline';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
 
 const ACCEPTED = { accepted: true, newEpoch: 2 };
@@ -257,6 +258,19 @@ describe('the pending pull answered 401', () => {
     expect(rows).toHaveLength(1);
     expect(limits(f)).toEqual(['500', '500', '250', '250']);
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('a RESEND whose head never came is asked again at the SAME size', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(answer(401))
+      .mockRejectedValueOnce(new StalledRequestError(1_000, false, 0))
+      .mockResolvedValueOnce(page([{ createdAt: 'a' }]))
+      .mockResolvedValueOnce(page([]));
+    const refresh = vi.fn().mockResolvedValue('fresh');
+    const rows = await api(f, refresh).pullPendingMessagesJson();
+    expect(rows).toHaveLength(1);
+    expect(limits(f)).toEqual(['500', '500', '500', '500']);
   });
 
   it('a renewal slower than the stall timer does not halve the page', async () => {

@@ -27,18 +27,45 @@ describe('RosterLoadFlight', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('never joins nor is joined by a fresh read', async () => {
+  it('a fresh read never joins a run in flight, and supersedes its write', async () => {
     const flight = new RosterLoadFlight();
     const gate = deferred();
-    const slow = vi.fn(() => gate.promise);
-    const fresh = vi.fn(async () => {});
-    const first = flight.run('g1', slow);
-    await flight.run('g1', fresh, { fresh: true });
-    const later = flight.run('g1', slow);
+    const applied: string[] = [];
+    // A run started BEFORE a write: it answers the roster as it was, late.
+    const old = flight.run('g1', async (isCurrent) => {
+      await gate.promise;
+      if (isCurrent()) applied.push('old');
+    });
+    const fresh = flight.run(
+      'g1',
+      async (isCurrent) => {
+        if (isCurrent()) applied.push('fresh');
+      },
+      { fresh: true }
+    );
     gate.resolve();
-    await Promise.all([first, later]);
-    expect(fresh).toHaveBeenCalledTimes(1);
-    expect(slow).toHaveBeenCalledTimes(1);
+    await Promise.all([old, fresh]);
+    expect(applied).toEqual(['fresh']);
+  });
+
+  it('a non-fresh caller after a write joins the fresh run, never the pre-write one', async () => {
+    const flight = new RosterLoadFlight();
+    const gate = deferred();
+    const seen: string[] = [];
+    const old = flight.run('g1', async () => {
+      await gate.promise;
+      seen.push('old');
+    });
+    const fresh = vi.fn(async () => {
+      seen.push('fresh');
+    });
+    const writer = flight.run('g1', fresh, { fresh: true });
+    const later = vi.fn(async () => {});
+    await flight.run('g1', later);
+    expect(later).not.toHaveBeenCalled();
+    gate.resolve();
+    await Promise.all([old, writer]);
+    expect(seen).toContain('fresh');
   });
 
   it('holds nothing past the answer: the next call loads again', async () => {

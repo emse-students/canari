@@ -1589,12 +1589,13 @@ export class MlsDeliveryApi {
         // alike: a server that never started answering (the size question) from a transfer that
         // started and stopped (the link). Nine identical "did not arrive" lines said neither.
         //
-        // BUT A HEAD THAT NEVER CAME SAYS NOTHING ABOUT SIZE: the server had not started answering,
-        // so no page-size hypothesis was tested (iOS 1.12.1, a black-holed link: 125 -> 250 -> 125 ->
-        // 62 -> 31 -> 15 on a mailbox of 0-5 rows, ~50 s added, while an immediate retry at the same
-        // size answered in 170 ms). Only a stall AFTER the head (`headReceived`) or an interrupted body
-        // is evidence the page is too big. A head-silent stall is asked again at the SAME size, at most
-        // `HEAD_SILENT_RETRIES` times in a row: the bound is a count, the proof that this ends.
+        // BUT A HEAD THAT NEVER CAME IS NOT YET A SIZE FACT: a black-holed link looks exactly like
+        // this (iOS 1.12.1: 125 -> 250 -> 125 -> 62 -> 31 -> 15 on a mailbox of 0-5 rows, ~50 s added,
+        // while an immediate retry at the same size answered in 170 ms). So a head-silent stall is
+        // asked again at the SAME size, at most `HEAD_SILENT_RETRIES` times in a row. If it stays
+        // silent, it FALLS THROUGH to halving: a server that builds an oversized page before sending
+        // any head (the 12 MB case above) is head-silent too, and only a smaller page drains it.
+        // Terminates on counts alone: bounded retries per size, nine sizes.
         if (e instanceof StalledRequestError && !e.headReceived) {
           headSilentStreak += 1;
           if (headSilentStreak <= HEAD_SILENT_RETRIES) {
@@ -1604,10 +1605,12 @@ export class MlsDeliveryApi {
             return;
           }
           console.warn(
-            `[PENDING] no response head ${headSilentStreak} times in a row at limit=${pageLimit} - the link is not answering, the pull is incomplete`
+            `[PENDING] no response head ${headSilentStreak} times in a row at limit=${pageLimit} - the page may be too big to build, halving`
           );
-          throw new PendingPageNeverArrivedError(e);
         }
+        // The streak counts CONSECUTIVE head-silent stalls at one size: a step down, or a failure
+        // after the head, starts the count again.
+        headSilentStreak = 0;
         if (pageLimit > 1) {
           pageLimit = Math.max(1, Math.floor(pageLimit / 2));
           console.warn(
