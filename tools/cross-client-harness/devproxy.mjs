@@ -40,9 +40,9 @@
  *
  * ## Operating it
  *
- *   bun devproxy.mjs start --serial fa71073b [--port 18080] [--control 18081] [--host dev.canari-emse.fr] [--mode pass]
+ *   bun devproxy.mjs start --serial <serial> [--port 18080] [--control 18081] [--host dev.canari-emse.fr] [--mode pass]
  *   bun devproxy.mjs hold|fail|release|pass|status [--control 18081]
- *   bun devproxy.mjs off --serial fa71073b
+ *   bun devproxy.mjs off --serial <serial>
  *
  * The control channel is a loopback HTTP port (`POST /mode/<mode>`, `GET /status`). Every transition
  * and every CONNECT decision is a log line with its host, so a row can join them to the phone's log.
@@ -50,6 +50,7 @@
 import { createServer, connect } from 'node:net';
 import { createServer as createHttp } from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { assertSerial } from './devfault.mjs';
 
 /** The modes, in the order of the table above. */
 export const MODES = ['pass', 'hold', 'fail'];
@@ -228,6 +229,7 @@ export async function startProxy(opts = {}) {
 
 /** Runs adb for one serial. `MSYS_NO_PATHCONV` is set: Git Bash must not rewrite a remote path. */
 function adb(serial, args) {
+  assertSerial(serial);
   const r = spawnSync('adb', ['-s', serial, ...args], {
     encoding: 'utf8',
     env: { ...process.env, MSYS_NO_PATHCONV: '1' },
@@ -272,8 +274,7 @@ async function control(argv, method, path) {
 async function main(argv) {
   const cmd = argv[0];
   if (cmd === 'start') {
-    const serial = arg(argv, 'serial');
-    if (!serial) throw new Error('--serial is required (the one device to point)');
+    const serial = assertSerial(arg(argv, 'serial'));
     const proxy = await startProxy({
       port: Number(arg(argv, 'port', '18080')),
       held: arg(argv, 'host', 'dev.canari-emse.fr').split(','),
@@ -310,7 +311,7 @@ async function main(argv) {
     return;
   }
   if (cmd === 'off') {
-    releaseDevice(arg(argv, 'serial'), Number(arg(argv, 'port', '18080')));
+    releaseDevice(assertSerial(arg(argv, 'serial')), Number(arg(argv, 'port', '18080')));
     console.log('[devproxy] device proxy cleared');
     return;
   }

@@ -28,9 +28,9 @@
  * fetch: `--on-log <regex>` follows the phone's logcat and applies the fault on the first line that
  * matches (e.g. `processWelcomeRequestBackground: run start group=`). It ends on a FACT, never a clock.
  *
- *   bun devfault.mjs on  --serial fa71073b [--on-log 'run start group=']
- *   bun devfault.mjs off --serial fa71073b
- *   bun devfault.mjs status --serial fa71073b
+ *   bun devfault.mjs on  --serial <serial> [--on-log 'run start group=']
+ *   bun devfault.mjs off --serial <serial>
+ *   bun devfault.mjs status --serial <serial>
  *
  * `on` records the previous mode and specifier in a state file and `off` restores EXACTLY those, then
  * reads them back; a phone left with a broken resolver has no internet at all, so a setting that does
@@ -67,35 +67,71 @@ export const readSetting = (out) => (out.trim() === 'null' || out.trim() === '' 
 /** True when `line` should fire the `--on-log` trigger. */
 export const triggers = (line, re) => re.test(line);
 
-const stateFile = (serial) => join(tmpdir(), `canari-devfault-${serial}.json`);
+/** An adb serial is letters, digits, `.`, `:`, `_` and `-` (USB serials and `host:port`); anything else is refused. */
+export function assertSerial(serial) {
+  if (typeof serial !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(serial)) {
+    throw new Error(`--serial is required and must be an adb serial (the ONE device acted on), got "${serial}"`);
+  }
+  return serial;
+}
 
-function adb(serial, args) {
-  const r = spawnSync('adb', ['-s', serial, ...args], { encoding: 'utf8', env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+/** The record of what `on` found, one file per device; the name is the sanitised serial. */
+export const stateFile = (serial) => join(tmpdir(), `canari-devfault-${assertSerial(serial).replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+
+/** The real adb runner; tests pass a stub with the same shape `(serial, args) => stdout`. */
+export function realAdb(serial, args) {
+  const r = spawnSync('adb', ['-s', assertSerial(serial), ...args], { encoding: 'utf8', env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
   if (r.status !== 0) throw new Error(`adb ${args.join(' ')} failed: ${r.stderr || r.stdout}`);
   return r.stdout;
 }
-const get = (serial, key) => readSetting(adb(serial, ['shell', 'settings', 'get', 'global', key]));
+const getter = (run) => (serial, key) => readSetting(run(serial, ['shell', 'settings', 'get', 'global', key]));
 
-/** Applies the fault. Idempotent: a second `on` keeps the FIRST run's record of the previous values. */
-export function faultOn(serial, log = console.log) {
+/**
+ * Applies the fault. Idempotent: a second `on` keeps the FIRST run's record of the previous values.
+ * The record is written BEFORE the first write; a read-back that fails rolls the device back to the
+ * record before throwing, so a failed `on` never leaves the resolver broken.
+ */
+export function faultOn(serial, log = console.log, run = realAdb) {
+  const get = getter(run);
   const file = stateFile(serial);
   if (!existsSync(file)) {
     const previous = { mode: get(serial, 'private_dns_mode') ?? 'opportunistic', specifier: get(serial, 'private_dns_specifier') };
     writeFileSync(file, JSON.stringify(previous));
   }
   const previous = JSON.parse(readFileSync(file, 'utf8'));
-  for (const w of settingsWrites('on', previous)) adb(serial, w);
-  if (get(serial, 'private_dns_mode') !== 'hostname' || get(serial, 'private_dns_specifier') !== BLACKHOLE) {
-    throw new Error('the fault did not read back');
+  try {
+    for (const w of settingsWrites('on', previous)) run(serial, w);
+    if (get(serial, 'private_dns_mode') !== 'hostname' || get(serial, 'private_dns_specifier') !== BLACKHOLE) {
+      throw new Error('the fault did not read back');
+    }
+  } catch (e) {
+    log(`${new Date().toISOString()} [devfault] ${serial} ON FAILED (${e.message}) - rolling back`);
+    faultOff(serial, log, run);
+    throw e;
   }
   log(`${new Date().toISOString()} [devfault] ${serial} DNS BLACKHOLE ON (was ${previous.mode}/${previous.specifier})`);
 }
 
-/** Restores exactly what `on` found and reads it back. */
-export function faultOff(serial, log = console.log) {
+/**
+ * Restores exactly what `on` found and reads it back. WITHOUT a record it never assumes the default
+ * (that would overwrite a resolver this tool never touched): if the device is still blackholed it
+ * REFUSES and says what to set by hand, otherwise there is nothing to restore. Safe to run twice.
+ */
+export function faultOff(serial, log = console.log, run = realAdb) {
+  const get = getter(run);
   const file = stateFile(serial);
-  const previous = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { mode: 'opportunistic', specifier: null };
-  for (const w of settingsWrites('off', previous)) adb(serial, w);
+  if (!existsSync(file)) {
+    if (get(serial, 'private_dns_specifier') === BLACKHOLE) {
+      throw new Error(
+        `no record of the previous resolver for ${serial} and it is still on ${BLACKHOLE}: set it by hand ` +
+          `(adb -s ${serial} shell settings put global private_dns_mode <mode>; settings put|delete global private_dns_specifier)`
+      );
+    }
+    log(`${new Date().toISOString()} [devfault] ${serial} nothing to restore (no record, not blackholed)`);
+    return;
+  }
+  const previous = JSON.parse(readFileSync(file, 'utf8'));
+  for (const w of settingsWrites('off', previous)) run(serial, w);
   if (get(serial, 'private_dns_mode') !== previous.mode || get(serial, 'private_dns_specifier') !== previous.specifier) {
     throw new Error('the restore did not read back');
   }
@@ -103,29 +139,55 @@ export function faultOff(serial, log = console.log) {
   log(`${new Date().toISOString()} [devfault] ${serial} DNS restored to ${previous.mode}/${previous.specifier}`);
 }
 
-/** Follows logcat and applies the fault on the first line matching `re`. Resolves with that line. */
-export function armOnLog(serial, re, log = console.log) {
+const realLogcat = (serial) =>
+  spawn('adb', ['-s', assertSerial(serial), 'logcat', '-v', 'threadtime', '-T', '1'], { env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+
+/**
+ * Follows logcat and applies the fault on the first line matching `re`. Resolves with that line.
+ * Rejects if adb drops (`error`, or `close` before a match), so a dropped adb never hangs the rig;
+ * a SIGINT/SIGTERM while armed or after applying restores the device before exiting.
+ */
+export function armOnLog(serial, re, log = console.log, run = realAdb, spawnLogcat = realLogcat) {
   return new Promise((resolve, reject) => {
-    const child = spawn('adb', ['-s', serial, 'logcat', '-v', 'threadtime', '-T', '1'], { env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+    const child = spawnLogcat(serial);
     let buf = '';
+    let settled = false;
+    const finish = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      fn(v);
+    };
+    const onSignal = (sig) => {
+      log(`${new Date().toISOString()} [devfault] ${sig} - restoring`);
+      try {
+        faultOff(serial, log, run);
+      } catch (e) {
+        log(`${new Date().toISOString()} [devfault] RESTORE FAILED: ${e.message}`);
+      } finally {
+        process.exit(130);
+      }
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
     log(`${new Date().toISOString()} [devfault] armed on /${re.source}/`);
     child.stdout.on('data', (d) => {
       buf += d;
       const lines = buf.split('\n');
       buf = lines.pop();
       for (const line of lines) {
-        if (!triggers(line, re)) continue;
-        child.kill();
+        if (settled || !triggers(line, re)) continue;
         try {
-          faultOn(serial, log);
-          resolve(line);
+          faultOn(serial, log, run);
+          finish(resolve, line);
         } catch (e) {
-          reject(e);
+          finish(reject, e);
         }
         return;
       }
     });
-    child.on('error', reject);
+    child.on('error', (e) => finish(reject, new Error(`logcat failed: ${e.message}`)));
+    child.on('close', (code) => finish(reject, new Error(`logcat ended (code ${code}) before a line matched`)));
   });
 }
 
@@ -136,14 +198,13 @@ function arg(argv, name) {
 
 if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
-  const serial = arg(rest, 'serial');
-  if (!serial) throw new Error('--serial is required: the fault names the ONE device it acts on');
+  const serial = assertSerial(arg(rest, 'serial'));
   if (cmd === 'on') {
     const onLog = arg(rest, 'on-log');
     if (onLog) console.log(`triggered by: ${await armOnLog(serial, new RegExp(onLog))}`);
     else faultOn(serial);
   } else if (cmd === 'off') faultOff(serial);
-  else if (cmd === 'status') console.log(`${get(serial, 'private_dns_mode')}/${get(serial, 'private_dns_specifier')}`);
+  else if (cmd === 'status') console.log(`${getter(realAdb)(serial, 'private_dns_mode')}/${getter(realAdb)(serial, 'private_dns_specifier')}`);
   else {
     console.error('usage: devfault.mjs on|off|status --serial S [--on-log REGEX]');
     process.exit(2);

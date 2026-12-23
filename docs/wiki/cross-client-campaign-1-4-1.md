@@ -142,7 +142,7 @@ verdict. The old board holds 52 draws on one build; a race measured once is a co
 | `W1` `W2` | the two Chrome profiles, CDP 9224 / 9223. **On dev they are NEW devices** (another origin is another device, rule 5b) - the local estate's state is untouched | owner / peer |
 | `W3` | a third profile: the owner's second web device, or a fresh device a row mints | owner |
 | `W4`..`W8` | further profiles, headless allowed, for the large group and the fourth account | third / fourth / owner |
-| `A1` | the Mi 9T (`fa71073b`) over `adb`, R2's debug APK; for the mixed-version rows the `v1.4.0` debug APK | owner |
+| `A1` | the Mi 9T (its serial is in the machine-local `names.mjs`) over `adb`, R2's debug APK; for the mixed-version rows the `v1.4.0` debug APK | owner |
 | `I1` | the iPhone 12 through `tools/ios-device` (WDA + the inspector bridge), the pre-release build | owner |
 | - | **the Pixel 6a is the owner's personal phone and is never a test device** | - |
 
