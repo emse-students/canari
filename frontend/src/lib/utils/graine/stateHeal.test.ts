@@ -1,0 +1,247 @@
+import type { StateRecordsAnswer, WorkspaceDetailDto } from '$lib/services/ChannelService';
+import {
+  healCommunityState,
+  missingStateScopes,
+  planStateHeal,
+  type StateHealDeps,
+} from './stateHeal';
+import type { StateWriteOutcome, StateWriteRequest } from './stateWriter';
+
+/**
+ * The mirrored heal: which scopes it seals, in which order, from which tab, and what it refuses to
+ * seal (sealed-names, protocol section 6).
+ */
+
+const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
+const S1 = '11111111-1c2d-4e7f-8a90-123456789abc';
+const S2 = '22222222-1c2d-4e7f-8a90-123456789abc';
+const row = (kind: string, channelId: string | null = null) =>
+  ({ kind, channelId, workspaceId: WS, counter: 1, sessionId: `s-${kind}` }) as never;
+
+let answer: StateRecordsAnswer;
+/** What the second read of the revisions answers (defaults to the first, unchanged). */
+let afterAnswer: StateRecordsAnswer | null;
+let reads: number;
+let detail: WorkspaceDetailDto;
+let leader: boolean;
+let written: StateWriteRequest[];
+let outcomes: (StateWriteOutcome | (() => Promise<StateWriteOutcome>))[];
+let inFlight: number;
+let maxInFlight: number;
+
+function deps(): StateHealDeps {
+  return {
+    api: {
+      getStateRecords: async () => {
+        reads++;
+        return reads >= 2 && afterAnswer ? afterAnswer : answer;
+      },
+      getWorkspaceDetailById: async () => detail,
+    },
+    write: async (request) => {
+      written.push(request);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        const next = outcomes.shift() ?? 'confirmed';
+        return typeof next === 'function' ? await next() : next;
+      } finally {
+        inFlight--;
+      }
+    },
+    isLeader: () => leader,
+  };
+}
+
+beforeEach(() => {
+  reads = 0;
+  afterAnswer = null;
+  leader = true;
+  written = [];
+  outcomes = [];
+  inFlight = 0;
+  maxInFlight = 0;
+  answer = {
+    writerEnabled: true,
+    records: [],
+    plainRevs: { community: 2, roles: 1, salons: { [S2]: 5, [S1]: 3 } },
+  };
+  detail = {
+    workspace: { name: 'BDE', slug: 'bde' } as never,
+    channels: [
+      { id: S1, workspaceId: WS, name: 'general' },
+      { id: S2, workspaceId: WS, name: 'bureau' },
+    ] as never,
+    members: [],
+    roles: [
+      { id: 'r1', name: 'Administrateur', displayLabel: 'Chefs' },
+      { id: 'r2', name: 'Membre', displayLabel: null },
+    ],
+  };
+});
+
+describe('which scopes are missing', () => {
+  it('lists the community, the roles and every salon without a current record, in a fixed order', () => {
+    expect(missingStateScopes(WS, answer)).toEqual([
+      { kind: 'community', workspaceId: WS },
+      { kind: 'roles', workspaceId: WS },
+      { kind: 'salon', channelId: S1 },
+      { kind: 'salon', channelId: S2 },
+    ]);
+  });
+
+  it('leaves out what already has a record, whoever wrote it', () => {
+    answer.records = [row('community'), row('salon', S1)];
+    expect(missingStateScopes(WS, answer)).toEqual([
+      { kind: 'roles', workspaceId: WS },
+      { kind: 'salon', channelId: S2 },
+    ]);
+  });
+
+  it('a fully sealed community has nothing missing', () => {
+    answer.records = [row('community'), row('roles'), row('salon', S1), row('salon', S2)];
+    expect(missingStateScopes(WS, answer)).toEqual([]);
+  });
+});
+
+describe('planning the step (read only)', () => {
+  it('reports the count while the writer is on, and nothing while it is off', async () => {
+    expect(await planStateHeal(WS, deps())).toEqual({ writerEnabled: true, missing: 4 });
+    answer.writerEnabled = false;
+    expect(await planStateHeal(WS, deps())).toEqual({ writerEnabled: false, missing: 0 });
+    expect(written).toEqual([]);
+  });
+
+  it('a failed read offers nothing and says so in the log', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failing = deps();
+    failing.api.getStateRecords = async () => {
+      throw new Error('offline');
+    };
+    expect(await planStateHeal(WS, failing)).toEqual({ writerEnabled: false, missing: 0 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+    warn.mockRestore();
+  });
+});
+
+describe('the heal', () => {
+  it('seals every missing scope as MIRRORED, against the revision read, with the served plaintext', async () => {
+    const report = await healCommunityState(WS, deps());
+    expect(report).toEqual({ missing: 4, sealed: 4, skipped: 0, stoppedBecause: null });
+    expect(written.map((w) => w.origin)).toEqual(['mirrored', 'mirrored', 'mirrored', 'mirrored']);
+    expect(written.map((w) => [w.scope.kind, w.basedOnPlainRev, w.content])).toEqual([
+      ['community', 2, { kind: 'community', name: 'BDE', slug: 'bde' }],
+      ['roles', 1, { kind: 'roles', labels: { r1: 'Chefs' } }],
+      ['salon', 3, { kind: 'salon', name: 'general' }],
+      ['salon', 5, { kind: 'salon', name: 'bureau' }],
+    ]);
+  });
+
+  it('is SEQUENTIAL: the next write starts only after the previous one ended', async () => {
+    // MUTATION: a Promise.all over the scopes makes maxInFlight 4.
+    outcomes = Array.from(
+      { length: 4 },
+      () => () => new Promise<StateWriteOutcome>((r) => setTimeout(() => r('confirmed'), 1))
+    );
+    await healCommunityState(WS, deps());
+    expect(written).toHaveLength(4);
+    expect(maxInFlight).toBe(1);
+  });
+
+  it('writes NOTHING from a follower tab', async () => {
+    // MUTATION: dropping the leader check writes four records from a tab that must not.
+    leader = false;
+    expect(await healCommunityState(WS, deps())).toMatchObject({ stoppedBecause: 'not-leader' });
+    expect(written).toEqual([]);
+    expect(reads).toBe(0);
+  });
+
+  it('writes nothing while the server switch is off', async () => {
+    answer.writerEnabled = false;
+    expect(await healCommunityState(WS, deps())).toMatchObject({ stoppedBecause: 'writer-off' });
+    expect(written).toEqual([]);
+  });
+
+  it('a community with no record gets exactly one per scope, and a second run adds none', async () => {
+    await healCommunityState(WS, deps());
+    expect(written).toHaveLength(4);
+    // The server now holds them all: the list answer reports nothing missing, so nothing is written.
+    answer.records = [row('community'), row('roles'), row('salon', S1), row('salon', S2)];
+    reads = 0;
+    written = [];
+    expect(await healCommunityState(WS, deps())).toEqual({
+      missing: 0,
+      sealed: 0,
+      skipped: 0,
+      stoppedBecause: null,
+    });
+    expect(written).toEqual([]);
+  });
+
+  it('never touches a scope that already holds a record', async () => {
+    // MUTATION: walking every scope instead of the missing ones re-seals the authored record.
+    answer.records = [row('community'), row('salon', S1)];
+    await healCommunityState(WS, deps());
+    expect(written.map((w) => w.scope.kind)).toEqual(['roles', 'salon']);
+    expect((written[1].scope as { channelId: string }).channelId).toBe(S2);
+  });
+
+  it('skips a scope whose revision moved while the plaintext was read, and one that got a record', async () => {
+    // MUTATION: sealing against the first revision regardless seals a name under a revision that names another text.
+    afterAnswer = {
+      ...answer,
+      records: [row('roles')],
+      plainRevs: { community: 3, roles: 1, salons: { [S1]: 3, [S2]: 5 } },
+    };
+    const report = await healCommunityState(WS, deps());
+    expect(written.map((w) => w.scope.kind)).toEqual(['salon', 'salon']);
+    expect(report).toEqual({ missing: 4, sealed: 2, skipped: 2, stoppedBecause: null });
+  });
+
+  it('skips a salon the plaintext read does not list, and logs it', async () => {
+    detail.channels = detail.channels.filter((c) => c.id !== S2);
+    const report = await healCommunityState(WS, deps());
+    expect(written.map((w) => w.scope.kind)).toEqual(['community', 'roles', 'salon']);
+    expect(report).toMatchObject({ sealed: 3, skipped: 1 });
+  });
+
+  it('stops at the first failure that the next scope would share, and reports what was sealed', async () => {
+    outcomes = ['confirmed', 'key-group-unavailable'];
+    const report = await healCommunityState(WS, deps());
+    expect(written).toHaveLength(2);
+    expect(report).toEqual({
+      missing: 4,
+      sealed: 1,
+      skipped: 3,
+      stoppedBecause: 'key-group-unavailable',
+    });
+  });
+
+  it('a refusal of one scope (an authored record appeared) leaves the others to go on', async () => {
+    outcomes = ['refused', 'already-sealed'];
+    const report = await healCommunityState(WS, deps());
+    expect(written).toHaveLength(4);
+    expect(report).toEqual({ missing: 4, sealed: 2, skipped: 2, stoppedBecause: null });
+  });
+
+  it('is one flight per community: a second call joins the running one', async () => {
+    outcomes = [() => new Promise<StateWriteOutcome>((r) => setTimeout(() => r('confirmed'), 5))];
+    const [a, b] = await Promise.all([
+      healCommunityState(WS, deps()),
+      healCommunityState(WS, deps()),
+    ]);
+    expect(a).toBe(b);
+    expect(written).toHaveLength(4);
+  });
+
+  it('never rejects: a failed read ends the run, logged', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failing = deps();
+    failing.api.getWorkspaceDetailById = async () => {
+      throw new Error('offline');
+    };
+    expect(await healCommunityState(WS, failing)).toMatchObject({ stoppedBecause: 'retry-later' });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('the heal failed'));
+    error.mockRestore();
+  });
+});

@@ -19,8 +19,8 @@
  *
  * Only the LEADER tab writes (a seal mints and distributes with the leader's MLS state), and only
  * when the server's switch is on (`writerEnabled` of the records answer, read first: no client
- * learns that writing is off by being refused). Every write is `origin: authored` here: the mirrored
- * heal is its own later step.
+ * learns that writing is off by being refused). A write is `origin: authored` unless the heal
+ * (`stateHeal.ts`) asks for `mirrored`: that one is written ONLY over a record the server does not hold.
  *
  * Protocol: `docs/wiki/protocols/sealed-names-slice-e1-protocol.md`.
  */
@@ -61,7 +61,7 @@ import {
 import { stateChannelIdOf, stateScopeOf, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
-/** What a caller asks for: the record and its new content. Always `authored`. */
+/** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
   workspaceId: string;
   scope: StateScope;
@@ -72,11 +72,14 @@ export interface StateWriteRequest {
    * write would move it, and the sealed content would no longer be what that revision named.
    */
   basedOnPlainRev: number;
+  /** Default `authored`. `mirrored` is the heal: the server's plaintext re-sealed, never over a record already held. */
+  origin?: 'authored' | 'mirrored';
 }
 
 /** How a write ended, for the log and the tests. */
 export type StateWriteOutcome =
   | 'confirmed'
+  | 'already-sealed'
   | 'won-by-a-lost-response'
   | 'writer-off'
   | 'not-leader'
@@ -174,6 +177,7 @@ async function writeOne(
   deps: StateWriterDeps
 ): Promise<StateWriteOutcome> {
   const { workspaceId, scope, content, basedOnPlainRev } = request;
+  const origin = request.origin ?? 'authored';
   const stateChannelId = stateChannelIdOf(scope);
   console.debug(`[STATE] write ${scope.kind} record of ${workspaceId.slice(0, 8)}`);
   if (!deps.isLeader()) {
@@ -201,12 +205,20 @@ async function writeOne(
     return 'writer-off';
   }
   const current = currentRowOf(answer, scope);
+  if (origin === 'mirrored' && current) {
+    // THE HEAL SEALS WHAT HAS NO RECORD: one held already (by a rename, or by another admin's heal
+    // a moment ago) is never replaced by the server's plaintext.
+    console.info(
+      `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}), the mirrored write is skipped`
+    );
+    return 'already-sealed';
+  }
   const counter =
     Math.max(current?.counter ?? 0, notedStateCounter(deps.userId, workspaceId, stateChannelId)) +
     1;
   const body: StateRecordBody = {
     content,
-    origin: 'authored',
+    origin,
     basedOnPlainRev,
   };
 
@@ -261,7 +273,7 @@ async function writeOne(
     counter,
     sessionId: draft.sessionId,
     basedOnPlainRev: body.basedOnPlainRev,
-    originHint: 'authored',
+    originHint: origin,
     nonce: sealed.nonce,
     ciphertext: sealed.ciphertext,
     signature: sealed.signature,

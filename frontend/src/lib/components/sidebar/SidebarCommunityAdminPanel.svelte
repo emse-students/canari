@@ -27,6 +27,7 @@
   import Avatar from '../shared/Avatar.svelte';
   import UserName from '../shared/UserName.svelte';
   import CommunityRoleNames from './CommunityRoleNames.svelte';
+  import CommunitySealNames from './CommunitySealNames.svelte';
   import PermissionGrid, {
     type PermissionGridRole,
     type PermissionGridOverride,
@@ -858,6 +859,10 @@
               <span class="text-text-muted text-xs">{m.chat_community_e2e_description()}</span>
             </div>
           </div>
+
+          {#if canManage && selectedWorkspace?.workspaceDbId}
+            <CommunitySealNames workspaceId={selectedWorkspace.workspaceDbId} />
+          {/if}
 
           {#if canManage}
             <div class="border-cn-border bg-cn-surface space-y-3 rounded-xl border p-4 shadow-sm">

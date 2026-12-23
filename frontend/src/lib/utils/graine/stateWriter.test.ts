@@ -213,6 +213,43 @@ describe('writing a state record', () => {
   });
 });
 
+describe('a mirrored write (the heal)', () => {
+  it('puts it labelled mirrored, and the sealed body says so too', async () => {
+    // MUTATION: a writer that hardcodes `authored` sends the wrong hint and seals the wrong origin.
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    const put = putBodies[0];
+    expect(put.originHint).toBe('mirrored');
+    const session = sessions.get(put.sessionId)!;
+    const opened = await openStateRecord({
+      scope,
+      counter: put.counter,
+      sessionId: put.sessionId,
+      minterUserId: 'carol',
+      seed: fromBase64(session.seedB64),
+      signingPublicKey: fromBase64(session.v2!.signingPublicKeyB64),
+      sealed: { nonce: put.nonce, ciphertext: put.ciphertext, signature: put.signature },
+      engine: webCryptoEngine,
+    });
+    expect(opened.origin).toBe('mirrored');
+  });
+
+  it('is skipped, nothing sent, when the server already holds a record of that scope', async () => {
+    // MUTATION: without the check a mirrored write replaces the record that is there.
+    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('an authored write still goes over a held record (only the heal defers)', async () => {
+    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
+  });
+});
+
 describe('a crash and a lost response', () => {
   it('resumes after the PUT without putting again, and ends confirmed', async () => {
     distributeFails = true;
