@@ -194,6 +194,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // left nobody can send it again (a replay needs the same writer).
   'comment_client_ids.userId': { action: 'anonymise' },
   'queued_edit_ids.userId': { action: 'anonymise' },
+  // Migration 244: the journal of a Lydia account keeps its facts and loses WHO did them with the account.
+  'lydia_account_events.actor': { action: 'anonymise' },
+  // The admin who last replaced a credential or a Business key: the platform record stays, the id goes.
+  'lydia_platform_credentials.changedBy': { action: 'anonymise' },
+  'lydia_business_key_status.changedBy': { action: 'anonymise' },
   // The outbox entry of a salon row (migration 093): its mentions are ids of OTHER accounts, but it
   // lives only until the broadcast and the push are handed off (seconds, or the next boot after a
   // crash), and it cascades with its message - an erased author's messages are deleted below.
@@ -1181,6 +1186,19 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'reactions',
     sql: `UPDATE posts SET reactions = reactions - $1 WHERE reactions ? $1`,
+  },
+  // Migration 244: who changed a Lydia credential or key, and who acted on an account's journal.
+  {
+    label: 'lydia_account_events',
+    sql: `UPDATE lydia_account_events SET actor = NULL WHERE actor = $1`,
+  },
+  {
+    label: 'lydia_platform_credentials_changed_by',
+    sql: `UPDATE lydia_platform_credentials SET "changedBy" = $2 WHERE "changedBy" = $1`,
+  },
+  {
+    label: 'lydia_business_key_status_changed_by',
+    sql: `UPDATE lydia_business_key_status SET "changedBy" = NULL WHERE "changedBy" = $1`,
   },
 ];
 

@@ -2220,14 +2220,19 @@ export class AssociationsController {
   @Post(':id/lydia-complete')
   async markLydiaComplete(
     @Param('id') id: string,
-    @Headers('x-internal-secret') internalSecret: string
+    @Headers('x-internal-secret') internalSecret: string,
+    @Headers('x-actor-id') actor?: string
   ) {
     assertInternalSecret(internalSecret);
     const vendorToken = await this.service.lydiaVendorTokenOf(id);
     if (!vendorToken) {
       throw new BadRequestException(associationRefusal('LYDIA_ACCOUNT_NOT_LINKED'));
     }
-    await this.productsService.markLydiaReady(vendorToken, 'admin', { path: 'admin', id });
+    await this.productsService.markLydiaReady(vendorToken, 'admin', {
+      path: 'admin',
+      id,
+      actor: actor?.slice(0, 64),
+    });
   }
 
   /** Unlinks the association's Lydia Business; called internally by core-service. */

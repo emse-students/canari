@@ -217,6 +217,18 @@ export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
  */
 export const LYDIA_PROVIDER_UNKNOWN = 'LYDIA_PROVIDER_UNKNOWN';
 
+/** The Provider pair the platform holds, read from the vault at each call; a part is null when not stored. */
+export interface LydiaProviderCredentials {
+  providerToken: string | null;
+  providerPrivateToken: string | null;
+}
+
+/** Where the provider reads the pair: the vault in production code, a fixed pair in a spec. */
+export type LydiaCredentialsSource = () => Promise<LydiaProviderCredentials>;
+
+/** What a check of a pasted or stored credential found out. */
+export type LydiaProbeResult = 'ok' | 'refused' | 'unreachable';
+
 /** Whether a refusal is error 104 on `request/do`: our Provider token (`LYDIA_PROVIDER_UNKNOWN`). */
 function isProviderTokenRefusal(path: string, errorCode: unknown): boolean {
   return path === '/api/request/do' && String(errorCode) === '104';
@@ -538,23 +550,21 @@ export class LydiaPaymentProvider implements PaymentProvider {
   readonly id = 'lydia' as const;
   private readonly logger = new Logger(LydiaPaymentProvider.name);
   private readonly baseUrl: string;
-  private readonly providerToken: string | undefined;
 
-  /** The Provider PRIVATE token: it signs the cashier calls (`signLydiaRequest`). Never logged. */
-  private readonly providerPrivateToken: string | undefined;
+  /**
+   * The Provider pair is read from the platform's vault (the database, through social-service) at
+   * EVERY call and never kept: an admin who replaces a token changes the next call, with no restart
+   * and no copy to go stale. The PRIVATE token signs the cashier calls (`signLydiaRequest`). Never logged.
+   */
+  private readonly credentials: LydiaCredentialsSource;
 
-  constructor(env: {
-    LYDIA_ENV?: string;
-    LYDIA_PROVIDER_TOKEN?: string;
-    LYDIA_PROVIDER_PRIVATE_TOKEN?: string;
-  }) {
+  constructor(env: { LYDIA_ENV?: string }, credentials: LydiaCredentialsSource) {
+    this.credentials = credentials;
     this.baseUrl =
       (env.LYDIA_ENV || '').trim().toLowerCase() === 'production'
         ? PRODUCTION_BASE_URL
         : HOMOLOGATION_BASE_URL;
-    this.providerToken = env.LYDIA_PROVIDER_TOKEN;
-    this.providerPrivateToken = env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || undefined;
-    this.logger.log(`Lydia configured: ${this.isConfigured() ? 'yes' : 'no'} (${this.baseUrl})`);
+    this.logger.log(`Lydia provider built for ${this.baseUrl}; its tokens come from the vault`);
   }
 
   /**
@@ -576,8 +586,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     return `${publicApiBase()}/api/payments/lydia-business-webhook`;
   }
 
-  isConfigured(): boolean {
-    return !!this.providerToken;
+  async isConfigured(): Promise<boolean> {
+    return !!(await this.credentials()).providerToken;
   }
 
   /**
@@ -731,7 +741,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * here - only the provider_token and the target vendor_token, both already available.
    */
   async createCheckoutSession(params: CreateCheckoutSessionParams): Promise<CheckoutSessionResult> {
-    if (!this.providerToken) throw checkoutRequestInvalid('Lydia not configured');
+    const providerToken = (await this.credentials()).providerToken;
+    if (!providerToken) throw checkoutRequestInvalid('Lydia not configured');
     if (!params.connectAccountId) {
       throw checkoutRequestInvalid('Lydia checkout requires a target vendor_token');
     }
@@ -767,7 +778,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
       recipient,
       message: description,
       vendor_token: params.connectAccountId,
-      provider_token: this.providerToken,
+      provider_token: providerToken,
       payment_method: 'auto',
       browser_success_url: params.successUrl,
       browser_fail_url: params.cancelUrl,
@@ -886,7 +897,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
     phone: string,
     role: LydiaCashierRole
   ): Promise<void> {
-    const key = this.cashierKeyOrThrow(associationId, phone);
+    const { providerToken, key } = await this.cashierKeyOrThrow(associationId, phone);
     const wanted = LYDIA_CASHIER_ROLE_PERMISSIONS[role];
     const signed: Record<string, string> = {
       cashier_phone: phone,
@@ -898,7 +909,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
         `${phone.slice(-2)}, ${wanted.length} right(s))`
     );
     await this.cashierCall(associationId, 'business/addcashier', {
-      provider_token: this.providerToken ?? '',
+      provider_token: providerToken,
       vendor_token: vendorToken,
       ...signed,
       notify: 'yes',
@@ -977,8 +988,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     contextPhone: string,
     cashierPhone: string
   ): Promise<LydiaCashierRemoval> {
-    this.cashierKeyOrThrow(associationId, contextPhone);
-    this.cashierKeyOrThrow(associationId, cashierPhone);
+    await this.cashierKeyOrThrow(associationId, contextPhone);
+    await this.cashierKeyOrThrow(associationId, cashierPhone);
     // Each call bounded so the three answer within social's wait (`LYDIA_REMOVAL_STEP_TIMEOUT_MS`).
     const step = LYDIA_REMOVAL_STEP_TIMEOUT_MS;
     await this.assertRemovalPreconditions(associationId, vendorToken, contextPhone, step);
@@ -1028,7 +1039,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
     phone: string,
     timeoutMs: number = LYDIA_CALL_TIMEOUT_MS
   ): Promise<LydiaCashierReading> {
-    this.cashierKeyOrThrow(associationId, phone);
+    await this.cashierKeyOrThrow(associationId, phone);
     const answer = await this.cashierCall(
       associationId,
       'business/getpermission',
@@ -1062,11 +1073,15 @@ export class LydiaPaymentProvider implements PaymentProvider {
   }
 
   /** The Provider private token, after the checks every cashier call makes BEFORE contacting Lydia. */
-  private cashierKeyOrThrow(associationId: string, phone: string): string {
-    if (!this.providerToken || !this.providerPrivateToken) {
+  private async cashierKeyOrThrow(
+    associationId: string,
+    phone: string
+  ): Promise<{ providerToken: string; key: string }> {
+    const { providerToken, providerPrivateToken } = await this.credentials();
+    if (!providerToken || !providerPrivateToken) {
       this.logger.error(
         `[LYDIA-CASHIER] association ${associationId}: refused before any call - ` +
-          `LYDIA_PROVIDER_TOKEN / LYDIA_PROVIDER_PRIVATE_TOKEN not configured`
+          `the Provider token pair is not stored (Admin > Plateforme)`
       );
       throw new ServiceUnavailableException({
         code: LYDIA_CASHIER_NOT_CONFIGURED,
@@ -1080,7 +1095,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
         message: 'The phone number must be written +33...',
       });
     }
-    return this.providerPrivateToken;
+    return { providerToken, key: providerPrivateToken };
   }
 
   /** One cashier call through `postForm`, its failures typed (see `addBusinessHolder`). */
@@ -1155,7 +1170,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     requestId: string,
     connectAccountId: string
   ): Promise<CancelRequestOutcome> {
-    if (!this.providerToken) throw new BadRequestException('Lydia not configured');
+    const providerToken = (await this.credentials()).providerToken;
+    if (!providerToken) throw new BadRequestException('Lydia not configured');
     if (!/^\d+$/.test(requestId)) {
       // Lydia refuses a request_uuid here (error 1): the numeric id is the only one it accepts.
       throw new BadRequestException(`Lydia request/cancel needs the numeric request_id`);
@@ -1260,7 +1276,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
     lookup: CheckoutRequestLookup,
     connectAccountId: string
   ): Promise<CheckoutRequestState> {
-    if (!this.providerToken) throw new BadRequestException('Lydia not configured');
+    const providerToken = (await this.credentials()).providerToken;
+    if (!providerToken) throw new BadRequestException('Lydia not configured');
     if (!connectAccountId) {
       throw new BadRequestException('Lydia request/state requires the vendor_token');
     }
@@ -1313,7 +1330,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * that POST is unsigned and decides nothing (webhook.controller.ts).
    */
   async createOnboarding(params: OnboardingParams): Promise<OnboardingResult> {
-    if (!this.providerToken) throw new BadRequestException('Lydia not configured');
+    const providerToken = (await this.credentials()).providerToken;
+    if (!providerToken) throw new BadRequestException('Lydia not configured');
     const profile = params.legalProfile;
     if (
       !profile?.name ||
@@ -1340,7 +1358,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
       }>(
         '/api/business/create',
         {
-          provider_token: this.providerToken,
+          provider_token: providerToken,
           name: profile.name,
           address: profile.address,
           zipcode: profile.zipcode,
@@ -1426,6 +1444,80 @@ export class LydiaPaymentProvider implements PaymentProvider {
     this.logger.log(
       `[LYDIA] business/create for association ${associationId}: private token confirmed by auth/vendortoken`
     );
+  }
+
+  /** Which Lydia environment this provider talks to, for the admin screen's badge. */
+  environment(): 'production' | 'homologation' {
+    return this.baseUrl === PRODUCTION_BASE_URL ? 'production' : 'homologation';
+  }
+
+  /**
+   * Whether `token` is a Provider public token of THIS environment, with a call that creates nothing:
+   * `business/create` carrying only `provider_token` answers error 1 (a parameter is missing) when
+   * Lydia knows the token in this environment and 104 ("Provider inconnu") otherwise - the other
+   * environment's tokens included (measured 2026-10-23, docs/wiki/lydia-api.md section 1). Any other
+   * answer, or none, is `unreachable`: nothing is concluded. The token is never logged.
+   */
+  async probeProviderPublicToken(token: string): Promise<LydiaProbeResult> {
+    this.logger.log(
+      '[LYDIA-CREDENTIALS] checking a Provider public token with business/create (no field but the token)'
+    );
+    try {
+      const answer = await this.postForm<Record<string, unknown>>(
+        '/api/business/create',
+        { provider_token: token },
+        ['1', '104'],
+        LYDIA_ONBOARDING_STEP_TIMEOUT_MS.verify
+      );
+      const code = String(answer.error ?? (answer as { code?: unknown }).code ?? '');
+      if (code === '1') return 'ok';
+      if (code === '104') return 'refused';
+      this.logger.warn(
+        `[LYDIA-CREDENTIALS] Provider public token check: unexpected answer (code '${code}') - nothing concluded`
+      );
+      return 'unreachable';
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[LYDIA-CREDENTIALS] Provider public token check could not conclude: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return 'unreachable';
+    }
+  }
+
+  /**
+   * Whether `key` is the Business private token of `vendorToken`: `auth/vendortoken` answers status
+   * ok when they pair, error 103 when not; it changes nothing at Lydia. Error 102 (the vendor token
+   * is unknown to Lydia) says nothing about the KEY, so it concludes nothing, like every other
+   * answer: `unreachable`. The key is never logged.
+   */
+  async probeBusinessKey(vendorToken: string, key: string): Promise<LydiaProbeResult> {
+    this.logger.debug('[LYDIA-CREDENTIALS] checking a Business key with auth/vendortoken');
+    try {
+      const answer = await this.postForm<{ status?: unknown }>(
+        '/api/auth/vendortoken',
+        { vendor_token: vendorToken, vendor_id: key },
+        [LYDIA_VENDOR_TOKEN_MISMATCH, '102'],
+        LYDIA_ONBOARDING_STEP_TIMEOUT_MS.verify
+      );
+      const code = String(answer.error ?? '');
+      if (code === LYDIA_VENDOR_TOKEN_MISMATCH) return 'refused';
+      if (code === '102') {
+        this.logger.warn(
+          '[LYDIA-CREDENTIALS] Business key check: Lydia does not know that vendor token - nothing concluded about the key'
+        );
+        return 'unreachable';
+      }
+      if (answer.status === 'ok') return 'ok';
+      this.logger.warn(
+        '[LYDIA-CREDENTIALS] Business key check: neither ok nor a refusal - nothing concluded'
+      );
+      return 'unreachable';
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[LYDIA-CREDENTIALS] Business key check could not conclude: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return 'unreachable';
+    }
   }
 
   async getAccountStatus(_accountId: string): Promise<{ chargesEnabled: boolean }> {
