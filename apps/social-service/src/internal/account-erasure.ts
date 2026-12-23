@@ -194,6 +194,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // left nobody can send it again (a replay needs the same writer).
   'comment_client_ids.userId': { action: 'anonymise' },
   'queued_edit_ids.userId': { action: 'anonymise' },
+  // Migration 244: the journal of a Lydia account keeps its facts and loses WHO did them with the account.
+  'lydia_account_events.actor': { action: 'anonymise' },
   // The outbox entry of a salon row (migration 093): its mentions are ids of OTHER accounts, but it
   // lives only until the broadcast and the push are handed off (seconds, or the next boot after a
   // crash), and it cascades with its message - an erased author's messages are deleted below.
@@ -1313,6 +1315,10 @@ export const ERASURE_CLAIM_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'queued_edit_ids',
     sql: `UPDATE queued_edit_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+  {
+    label: 'lydia_account_events',
+    sql: `UPDATE lydia_account_events SET actor = NULL WHERE actor = $1`,
   },
 ];
 

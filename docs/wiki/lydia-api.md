@@ -29,7 +29,8 @@ No token, signature or key value appears in this repository, on this page or any
   a callback verifying with it. **Canari captures it at creation** (enrolment lot 1): the onboarding
   sends the pair to `auth/vendortoken`, and only an `ok` links the Business, the key stored encrypted
   exactly as a pasted one; a 103 links nothing ([payments](frontend/modules/payments.md#the-key-is-captured-at-businesscreate-enrolment-lot-1)).
-  The paste field of PR #1940 is gone; its route answers a typed 410 to old store builds.
+  The paste field of PR #1940 is gone with its route (removed 2026-11-29); a key is replaced by a platform admin only.
+- **Nothing rotates a token for us** (Lydia's own `api_data.json`, 34 endpoints, read 2026-12-23): no endpoint lets a Provider rotate, regenerate or read any token, Business or Provider, and no webhook announces a change. A rotation is Lydia's act, and it happened to the Provider public token on 2026-12-23 without warning. Canari can only detect it and accept the new value, on Admin > Plateforme ([decision](decisions/2026-12-23/lydia-credentials-in-platform-admin.md)). **What checks each credential without an effect:** the Provider public token - `business/create` with only `provider_token` (error 1 known, 104 unknown here); a Business key - `auth/vendortoken` (`ok` pairs, 103 or 102 refuse). **The Provider PRIVATE token has no side-effect-free check documented**: the only call it signs, `business/addcashier`, grants rights.
 - Lydia can regenerate a Business private token; the old one is invalid at once (csm, 2026-10-20). Nothing
   here regenerates it.
 - Lydia asked that the `vendor_token_id` stay strictly private in the backend (csm).

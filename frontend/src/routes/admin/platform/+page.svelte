@@ -15,6 +15,7 @@
   import { m } from '$lib/paraglide/messages';
   import Picker from '$lib/components/ui/Picker.svelte';
   import LydiaContractPanel from '$lib/components/admin/LydiaContractPanel.svelte';
+  import LydiaCredentialsPanel from '$lib/components/admin/LydiaCredentialsPanel.svelte';
   import VssSchemePanel from '$lib/components/admin/VssSchemePanel.svelte';
   import PlatformConfigJournal from '$lib/components/admin/PlatformConfigJournal.svelte';
   import RetentionAppliedNotice from '$lib/components/admin/RetentionAppliedNotice.svelte';
@@ -959,6 +960,8 @@
     </form>
 
     <LydiaContractPanel />
+
+    <LydiaCredentialsPanel />
 
     <VssSchemePanel />
 

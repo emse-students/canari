@@ -757,7 +757,7 @@ back to `disabled`.
 
 **Where the key came from until enrolment lot 1: the payout manager typed it** (now captured at
 `business/create`, [below](#the-key-is-captured-at-businesscreate-enrolment-lot-1)). `PUT /api/associations/:id/lydia-business-key`
-(`MANAGE_PAYOUT_ACCOUNT`, the permission of every other Lydia route) stores it ENCRYPTED in
+(`MANAGE_PAYOUT_ACCOUNT`, REMOVED since 2026-11-29) stored it ENCRYPTED in
 `associations."lydiaBusinessKeyCiphertext"` (migration 100): AES-256-GCM (`common/secret-box.ts`)
 under a key derived by HKDF from `LYDIA_KEY_ENCRYPTION_SECRET`, with `<associationId>:<vendorToken>` as
 additional data, so a ciphertext copied to another row, or kept across a re-onboarding to another
@@ -989,6 +989,8 @@ The codes are one file, `libs/contracts/lydia-refusal-codes.json`, asserted by c
 frontend. Core redacts `cashier_phone`, `phone`, `firstname`, `lastname` and `name` (with the private
 token fields) at ANY depth of a Lydia answer before logging it. The screen never shows the `vendor_token`, and the "Ouvrir le tableau de bord Lydia" button
 is gone (its link answered 404 to anyone not signed in to Lydia's console).
+
+**Every Lydia credential is managed by the platform admins since 2026-12-23** ([decision](../../decisions/2026-12-23/lydia-credentials-in-platform-admin.md)): Admin > Plateforme lists the Provider pair and the key of every association account (active, bridge standby, historical), each pasted value checked against Lydia first (`business/create` with only the token; `auth/vendortoken` for a Business key), shown masked, re-checked daily by core-service (`LydiaCredentialsService`). The vault is social-service's (`lydia_platform_credentials`, `lydia_business_key_status`, migration 244; `internal/payments/lydia-credentials/*`); core reads the Provider pair from it at EVERY call and reads the environment only once, to seed an empty vault. Each account also carries a durable JOURNAL (`lydia_account_events`: webhooks received, readiness changes with Lydia's code and sentence, manual validations, checks, key changes, never a value), drawn on the same screen - the evidence when Lydia says "validated" and payments are refused. `payout-account` answers `lydiaKeyRefused` and the panel tells the managers to contact the platform admins - they paste nothing.
 
 **The paste field is gone** (production has no linked Business without a stored key, counted
 2026-10-30). The `PUT lydia-business-key` shim (a typed `410 LYDIA_KEY_PASTE_RETIRED`) and the `GET` status

@@ -105,3 +105,31 @@ export function mayEditAPriceUrl(userId: string, isGlobalAdmin: boolean): string
     `internal/payments/may-edit-a-price?userId=${encodeURIComponent(userId)}&globalAdmin=${isGlobalAdmin ? 'true' : 'false'}`
   );
 }
+
+/**
+ * Internal routes of the vault holding the platform's Lydia credentials (social-service,
+ * `InternalLydiaCredentialsController`): the Provider pair, every Business key's status and the
+ * result of each check. Values travel in bodies, never in the path.
+ */
+export function internalLydiaCredentialsUrl(
+  route:
+    | 'provider-pair'
+    | 'provider'
+    | 'provider-check'
+    | 'overview'
+    | 'business-key'
+    | 'business-tokens'
+    | 'business-check'
+    | 'webhook-event'
+): string {
+  return socialUrl(`internal/payments/lydia-credentials/${route}`);
+}
+
+/** Adds the acting admin's id (`X-Actor-Id`) to an internal request, for the account's journal. */
+export function withActor<T extends { headers?: Record<string, string> | object }>(
+  config: T,
+  actorId: string | undefined
+): T {
+  if (!actorId) return config;
+  return { ...config, headers: { ...(config.headers as object), 'X-Actor-Id': actorId } };
+}

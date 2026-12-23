@@ -41,6 +41,7 @@ import { PaidNotGrantedScheduler } from './paid-not-granted.scheduler';
 import { PosterService } from './poster.service';
 import { LydiaCashierNotifier, LydiaPaymentsNotifier } from './lydia-payments-notifier.service';
 import { LydiaCashiersService } from './lydia-cashiers.service';
+import { LydiaCredentialsService } from './lydia-credentials.service';
 import { AssociationsController } from './associations.controller';
 import { AssociationCategoriesController } from './association-categories.controller';
 import { PosterController } from './poster.controller';
@@ -121,6 +122,7 @@ import { RefundsController } from './refunds/refunds.controller';
     LydiaPaymentsNotifier,
     LydiaCashierNotifier,
     LydiaCashiersService,
+    LydiaCredentialsService,
     RefundsService,
     LydiaRefundNotifier,
     // THE WAITING LIST'S ONE NOTICE, provided HERE so both its promoters reach the same instance: a
@@ -151,6 +153,7 @@ import { RefundsController } from './refunds/refunds.controller';
     LydiaPaymentsNotifier,
     LydiaCashierNotifier,
     LydiaCashiersService,
+    LydiaCredentialsService,
     // The admin queues' notices write through it (`AdminQueuesModule`), with the same mapping.
     // Exported from HERE and not reached through `PostsModule`, because `PostsModule` imports
     // `ModerationModule`, which imports `AdminQueuesModule` (a report is announced when filed): an

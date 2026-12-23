@@ -124,6 +124,7 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
     // The bridge's table (lydia-account-bridge.ts), read by every Lydia path: twice, idempotent.
     await admin.query(migration('167_lydia_account_bridge.sql'));
     await admin.query(migration('167_lydia_account_bridge.sql'));
+    await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query('RESET lock_timeout');
     await admin.query(
       `CREATE TABLE users (id varchar(255) PRIMARY KEY, "firstName" text, "lastName" text,

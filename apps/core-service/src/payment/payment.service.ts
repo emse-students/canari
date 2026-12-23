@@ -15,6 +15,7 @@ import {
   type RequestStateVerification,
 } from './lydia-state-verification';
 import { PlatformService } from '../platform/platform.service';
+import { LydiaVault } from './lydia-vault';
 
 import type {
   BusinessLegalProfile,
@@ -41,8 +42,9 @@ export type { ConnectBalanceSummary };
  * /api/users/admin/platform), not an env var - PlatformService reads straight from Postgres on
  * every call with no caching (same pattern as maintenanceEnabled / minClientVersion), so flipping
  * the switch in the admin UI takes effect immediately, no restart.
- * The Lydia provider is built once at startup from its env-held secrets
- * (LYDIA_PROVIDER_TOKEN) - only the choice of WHETHER it is live moves to the DB. Callbacks verify
+ * The Lydia provider is built once at startup; its Provider pair is read from the vault (the
+ * database, through social-service) at every call, never from the environment - the platform admins
+ * replace it on Admin > Plateforme. Whether it is live is the DB choice above. Callbacks verify
  * with each association's own Business key, never a platform secret (`verifyLydiaRequestCallback`).
  *
  * Line items are translated here from the `price_data` wire contract (still used by
@@ -51,15 +53,25 @@ export type { ConnectBalanceSummary };
 @Injectable()
 export class PaymentService {
   private readonly lydiaProvider: LydiaPaymentProvider;
+  /** The vault of the platform's Lydia credentials (social-service). */
+  readonly vault = new LydiaVault();
   private readonly disabledProvider = new DisabledPaymentProvider();
   private readonly logger = new Logger(PaymentService.name);
 
   constructor(private readonly platformService: PlatformService) {
-    this.lydiaProvider = new LydiaPaymentProvider({
-      LYDIA_ENV: process.env.LYDIA_ENV,
-      LYDIA_PROVIDER_TOKEN: process.env.LYDIA_PROVIDER_TOKEN,
-      LYDIA_PROVIDER_PRIVATE_TOKEN: process.env.LYDIA_PROVIDER_PRIVATE_TOKEN,
-    });
+    this.lydiaProvider = new LydiaPaymentProvider({ LYDIA_ENV: process.env.LYDIA_ENV }, () =>
+      this.vault.providerPair()
+    );
+  }
+
+  /** The Lydia provider, whichever provider is active: the credentials checks use its probes. */
+  get lydia(): LydiaPaymentProvider {
+    return this.lydiaProvider;
+  }
+
+  /** The decrypted Business key of `vendorToken`, or null (for the checks; never logged). */
+  businessKeyOf(vendorToken: string): Promise<string | null> {
+    return this.fetchLydiaBusinessKey(vendorToken);
   }
 
   /**
