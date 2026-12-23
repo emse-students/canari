@@ -44,7 +44,7 @@ The PC (the newcomer) and the referent's phone (the approver) already know how: 
   account column: it names a hash, a time and ciphertext).
 - **The approver is always the referent's own phone**: `add-device` of one's OWN account needs one
   device, so a referent never needs a colleague to add their PC (the `own` row of the table in
-  [vss-dossiers](vss-dossiers.md#the-chain)). A colleague's PC is never added by this gesture.
+  [vss-dossiers](vss-dossiers.md#the-referent-chain)). A colleague's PC is never added by this gesture.
 
 After the entry is in the log, the existing machinery runs unchanged on the PC: it reads the chain
 (anchored), and the walk hands it the past, as for any new phone (a key per dossier generation is sealed to its
