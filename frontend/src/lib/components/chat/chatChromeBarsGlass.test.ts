@@ -100,7 +100,12 @@ describe('the pending-messages pill and the top fade (phone chat)', () => {
     const stops = scroll.match(/calc\(var\(--chat-fade-end\) \* [0-9.]+\)/g) ?? [];
     expect(stops.length).toBeGreaterThanOrEqual(20); // ten stops, in both prefixed and plain mask
     expect(scroll).toMatch(/transparent 0,\s+rgb\(0 0 0 \/ 0\.028\) calc/);
-    expect(scroll).toContain('#000 calc(var(--chat-fade-end) * 1)');
+    expect(scroll).toContain('rgb(0 0 0 / 1) calc(var(--chat-fade-end) * 1)');
+    // Both properties carry the SAME ramp, or one engine (WebKit takes the prefixed one) loses it.
+    const ramp = (prop: string) =>
+      scroll.match(new RegExp(`(?<![-\\w])${prop}: (linear-gradient\\([^;]*\\));`))?.[1];
+    expect(ramp('mask-image')).toBeTruthy();
+    expect(ramp('-webkit-mask-image')).toBe(ramp('mask-image'));
     expect(scroll).toContain('var(--chat-header-height, 0px) + 0.75rem');
   });
 });

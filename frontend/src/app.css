@@ -2620,7 +2620,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
       rgb(0 0 0 / 0.784) calc(var(--chat-fade-end) * 0.7),
       rgb(0 0 0 / 0.896) calc(var(--chat-fade-end) * 0.8),
       rgb(0 0 0 / 0.972) calc(var(--chat-fade-end) * 0.9),
-      #000 calc(var(--chat-fade-end) * 1)
+      rgb(0 0 0 / 1) calc(var(--chat-fade-end) * 1)
     );
     mask-image: linear-gradient(
       to bottom,
@@ -2634,7 +2634,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
       rgb(0 0 0 / 0.784) calc(var(--chat-fade-end) * 0.7),
       rgb(0 0 0 / 0.896) calc(var(--chat-fade-end) * 0.8),
       rgb(0 0 0 / 0.972) calc(var(--chat-fade-end) * 0.9),
-      #000 calc(var(--chat-fade-end) * 1)
+      rgb(0 0 0 / 1) calc(var(--chat-fade-end) * 1)
     );
   }
 
