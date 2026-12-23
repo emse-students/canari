@@ -9,7 +9,7 @@
  *   line reason say who calls it instead (or until when it stays).
  * - `ORPHANS_TO_DECIDE` - the route is NOT decided: nobody calls it and nobody has said it may
  *   stay. It is listed so the gate lands green, dated, with what was found and a recommendation,
- *   and `docs/wiki/backlog.d/route-callers-orphans.md` is the entry that empties it. NEVER add a
+ *   and a backlog entry empties it (the list is empty today). NEVER add a
  *   new orphan here to get past the gate: a new route needs its caller (or an exception) in the
  *   pull request that adds it.
  *
