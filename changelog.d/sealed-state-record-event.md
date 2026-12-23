@@ -1,3 +1,0 @@
-### Changed - a rename of a sealed name reaches a peer when its record is written
-
-The server can publish an ids-only `workspace.state.written` event once a sealed state record is confirmed, to the people it is served to, and a device re-reads its opened names on it (one coalesced read, so a burst is never a storm). It ships OFF (`SEALED_STATE_EVENT_ENABLED`) until the floor reaches the build that routes it, so an older app prints nothing. A rename's own event came before its record, so a peer used to see it only at the next listing ([slice E2](docs/wiki/protocols/sealed-names-slice-e2.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md#workspacestatewritten-is-gated-behind-a-server-switch-2026-12-22)).
