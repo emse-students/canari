@@ -41,6 +41,27 @@ describe('the composer band', () => {
     expect(body).not.toMatch(/background:\s*(#|rgb|oklch|var\(--cn-)/);
   });
 
+  /**
+   * NO OTHER RULE MAY TAKE THE FILL BACK (owner's report on 1.12.2-alpha.6, the Mi 9T in dark
+   * theme: the thread showed through the composer and between the GIF picker's tiles). A
+   * `[data-theme='dark'] .chat-composer-footer { background: transparent }` of 2026-05-15 outranked
+   * the opaque base rule of 2026-09-18 by specificity, so the fix above never reached the dark theme.
+   * Any rule naming the footer may set a background only from the thread ground.
+   */
+  it('is not made see-through again by a theme or any other rule naming the footer', () => {
+    // Every innermost rule (a selector list and its declarations), however the footer is named in
+    // that list: alone, in a comma group, under `:is()`, or nested in a media block.
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(([, selector]) =>
+      selector.includes('chat-composer-footer')
+    );
+    expect(rules.length).toBeGreaterThan(2);
+    for (const [, , body] of rules) {
+      for (const decl of body.match(/background(-color)?:[^;]*/g) ?? []) {
+        expect(decl).toMatch(/^background:\s*var\(--chat-thread-ground/);
+      }
+    }
+  });
+
   it('takes the app background below 768px and the card surface above it', () => {
     expect(css).toContain('--chat-thread-ground: var(--cn-bg);');
     expect(css).toContain('--chat-thread-ground: var(--cn-surface);');

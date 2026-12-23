@@ -2942,10 +2942,6 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
   transition: padding-bottom 180ms ease;
 }
 
-[data-theme='dark'] .chat-composer-footer {
-  background: transparent;
-}
-
 /* THE COMPOSER BAND. Measured on the reference: its icon buttons sit as bare circles and the only
    thing carrying a fill is the text field - a pill on the control surface, with no container
    border, fill or shadow around the row at all. Canari had that row wrapped in a BORDERED, filled,
