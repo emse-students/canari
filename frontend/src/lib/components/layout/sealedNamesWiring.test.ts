@@ -80,6 +80,18 @@ describe('slice E2d - a community is reached by its id, never by its slug', () =
     expect(roles).not.toContain('getWorkspaceBySlug');
   });
 
+  it('a community row with no id is a user-facing error and an accusing log, never a blank panel', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    expect(panel).toMatch(
+      /Log\.w\('ADMIN', 'ERROR the community row holds no id: the members are not read'\);\s*membersError = m\.chat_community_load_members_error\(\);/
+    );
+    expect(panel).toMatch(
+      /Log\.w\('ADMIN', 'ERROR the community row holds no id: the roles are not read'\);\s*rolesError = m\.chat_community_roles_load_error\(\);/
+    );
+    expect(joinPage).toContain("Log.w('JOIN', 'ERROR the accept answer carries no community id");
+    expect(joinPage).not.toContain('console.warn');
+  });
+
   it('the delete dialog compares the typed text with the shown name on the device (row 7)', () => {
     const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
     expect(panel).toMatch(/requireText: name,/);

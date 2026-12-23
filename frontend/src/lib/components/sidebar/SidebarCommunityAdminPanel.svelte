@@ -314,7 +314,8 @@
     if (!selectedWorkspace) return;
     const workspaceDbId = selectedWorkspace.workspaceDbId;
     if (!workspaceDbId) {
-      console.warn('[ADMIN] the community row holds no id: the members are not read');
+      Log.w('ADMIN', 'ERROR the community row holds no id: the members are not read');
+      membersError = m.chat_community_load_members_error();
       return;
     }
     const loadToken = ++membersLoadToken;
@@ -356,7 +357,8 @@
     if (!selectedWorkspace) return;
     const workspaceDbId = selectedWorkspace.workspaceDbId;
     if (!workspaceDbId) {
-      console.warn('[ADMIN] the community row holds no id: the roles are not read');
+      Log.w('ADMIN', 'ERROR the community row holds no id: the roles are not read');
+      rolesError = m.chat_community_roles_load_error();
       return;
     }
     rolesLoading = true;

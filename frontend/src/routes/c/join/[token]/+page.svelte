@@ -125,7 +125,7 @@
    */
   async function firstChannelOf(workspaceId: string | undefined): Promise<string | null> {
     if (!workspaceId) {
-      console.warn('[JOIN] the accept answer carries no community id: no landing channel resolved');
+      Log.w('JOIN', 'ERROR the accept answer carries no community id: no landing channel resolved');
       return null;
     }
     try {

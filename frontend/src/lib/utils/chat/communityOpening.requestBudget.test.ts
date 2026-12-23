@@ -74,3 +74,11 @@ describe('the community role grid read - request budget', () => {
     expect(requests.list.some((r) => r.url.includes('/roles/'))).toBe(false);
   });
 });
+
+describe('the community role grid read - an empty id', () => {
+  it('is refused before any request, and nothing is opened', async () => {
+    requests.list = [];
+    await expect(readCommunityRoles('')).rejects.toThrow('no community id');
+    expect(requests.list).toEqual([]);
+  });
+});

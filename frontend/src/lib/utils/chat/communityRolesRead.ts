@@ -24,6 +24,13 @@ export interface ListedRole {
 export async function readCommunityRoles(
   workspaceId: string
 ): Promise<{ roles: ListedRole[]; permissions: Record<string, string[]> }> {
+  if (!workspaceId) {
+    Log.w(
+      'STATE',
+      'ERROR readCommunityRoles called with no community id: refused, nothing is read'
+    );
+    throw new Error('readCommunityRoles: no community id');
+  }
   Log.d('readCommunityRoles', { workspaceId: workspaceId.slice(0, 8) });
   const wsData = (await channelService.getWorkspaceDetailById(workspaceId)) as {
     roles?: ListedRole[];
