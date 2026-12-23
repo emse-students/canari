@@ -102,7 +102,7 @@ export interface LydiaBusinessKeyStatus {
 }
 
 /** The counts of a "check everything" run (core-service `LydiaCheckTally`). */
-export interface LydiaCheckTally {
+interface LydiaCheckTally {
   ok: number;
   refused: number;
   /** Lydia gave no answer to conclude on. */
