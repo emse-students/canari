@@ -48,6 +48,7 @@ const RAW_TABLES = [
   'lydia_platform_credentials',
   'lydia_business_key_status',
   'lydia_account_events',
+  'lydia_check_runs',
   // The global association categories, read by no code since migration 147 (per-map carte zones)
   // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
   // Removed from this list BY the drop migration

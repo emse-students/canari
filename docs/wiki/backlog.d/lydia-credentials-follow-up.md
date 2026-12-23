@@ -8,7 +8,7 @@ _2026-12-23: filed with the PR that built the screen ([decision](../decisions/20
 (active, standby, historical), checked against Lydia before it is taken, shown masked, checked daily;
 the association's payments panel carries an alert when Lydia refuses its key. Migration 244 (additive).
 
-**Also built:** the per-account journal (`lydia_account_events`) shown on the screen.
+**Also built:** the per-account journal (`lydia_account_events`) shown on the screen, webhooks folded per token and event (one row with a count), and the daily check claimed once a day from durable state (`lydia_check_runs`).
 
 **Remains:**
 1. After production AND dev show both Provider tokens "set" on the screen (the one-shot seed ran),

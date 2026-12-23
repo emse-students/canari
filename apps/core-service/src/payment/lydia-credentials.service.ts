@@ -63,9 +63,13 @@ export interface LydiaCredentialsOverview {
   businesses: BusinessKeyView[];
 }
 
-/** The daily check runs once the process is up for this long, then every day. */
+/**
+ * The daily check is POLLED at this rhythm after the process is up for a while, and runs only when
+ * the vault's durable claim says a day passed since the last one (never from a clock of this
+ * process: every restart and every instance asks the same row).
+ */
 const FIRST_CHECK_DELAY_MS = 2 * 60_000;
-const CHECK_INTERVAL_MS = 24 * 60 * 60_000;
+const CHECK_POLL_INTERVAL_MS = 6 * 60 * 60_000;
 /** A callback that fails to verify triggers one re-check of its Business, at most this often. */
 const RECHECK_MIN_GAP_MS = 5 * 60_000;
 
@@ -98,7 +102,7 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     if (process.env.JEST_WORKER_ID !== undefined) return;
     void this.seedFromEnv();
     const first = setTimeout(() => void this.dailyCheck(), FIRST_CHECK_DELAY_MS);
-    const every = setInterval(() => void this.dailyCheck(), CHECK_INTERVAL_MS);
+    const every = setInterval(() => void this.dailyCheck(), CHECK_POLL_INTERVAL_MS);
     first.unref?.();
     every.unref?.();
     this.timers = [first, every];
@@ -109,28 +113,27 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     this.timers = [];
   }
 
-  /** The one-shot move of the env pair into an EMPTY vault. Never replaces, never throws. */
+  /**
+   * The one-shot move of the env pair into an EMPTY vault: the pair goes in together or not at all,
+   * and never beside a row an admin already pasted (the vault decides, under a lock). Never throws.
+   */
   async seedFromEnv(): Promise<void> {
     this.logger.log(`${TAG} seeding the vault from the environment pair if it holds none`);
-    const pairs = [
-      ['provider_public', process.env.LYDIA_PROVIDER_TOKEN?.trim()],
-      ['provider_private', process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim()],
-    ] as const;
-    for (const [kind, value] of pairs) {
-      if (!value) {
-        this.logger.debug(`${TAG} no environment value for ${kind} - nothing to seed`);
-        continue;
-      }
-      try {
-        const written = await this.payments.vault.storeProvider(kind, value, 'seed', null, true);
-        this.logger.log(
-          `${TAG} ${kind}: ${written ? 'seeded from the environment' : 'vault already holds it'}`
-        );
-      } catch (err: unknown) {
-        this.logger.error(
-          `${TAG} seeding ${kind} failed - an admin must paste it (${describe(err)})`
-        );
-      }
+    const publicToken = process.env.LYDIA_PROVIDER_TOKEN?.trim();
+    const privateToken = process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || null;
+    if (!publicToken) {
+      this.logger.debug(`${TAG} no environment Provider token - nothing to seed`);
+      return;
+    }
+    try {
+      const written = await this.payments.vault.seedProviderPair(publicToken, privateToken, 'seed');
+      this.logger.log(
+        `${TAG} the Provider pair: ${written ? 'seeded from the environment' : 'the vault already holds one'}`
+      );
+    } catch (err: unknown) {
+      this.logger.error(
+        `${TAG} seeding the Provider pair failed - an admin must paste it (${describe(err)})`
+      );
     }
   }
 
@@ -208,6 +211,11 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     const key = typeof raw === 'string' ? raw.trim() : '';
     this.logger.log(`${TAG} [AUDIT] ${actor.slice(0, 8)} pastes a Business key`);
     if (!key) throw refused('empty');
+    // Ours first: a vendor token no association holds is a 404 BEFORE Lydia is asked anything.
+    if (!(await this.holds(vendorToken))) {
+      this.logger.warn(`${TAG} a Business key was pasted for a vendor token no association holds`);
+      throw new NotFoundException({ code: 'LYDIA_BUSINESS_NOT_FOUND' });
+    }
     const probe = await this.payments.lydia.probeBusinessKey(vendorToken, key);
     if (probe === 'refused') {
       this.logger.warn(`${TAG} the pasted Business key does not pair with its Business - refused`);
@@ -227,6 +235,18 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     const row = (await this.overview()).businesses.find((b) => b.vendorToken === vendorToken);
     if (!row) throw new NotFoundException({ code: 'LYDIA_BUSINESS_NOT_FOUND' });
     return row;
+  }
+
+  /** Whether an association holds the Business; a vault that cannot answer is the typed refusal. */
+  private async holds(vendorToken: string): Promise<boolean> {
+    try {
+      return await this.payments.vault.holdsBusiness(vendorToken);
+    } catch (err: unknown) {
+      this.logger.error(
+        `${TAG} the vault could not say whether a Business is held (${describe(err)})`
+      );
+      throw refused('unreachable');
+    }
   }
 
   /** Runs a vault write; a vault that cannot store (no secret) is the typed refusal, not a 500. */
@@ -319,9 +339,24 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     await this.checkBusiness(vendorToken);
   }
 
-  private async dailyCheck(): Promise<void> {
+  /**
+   * The scheduled check: runs when the vault's durable claim is won (once per day across restarts
+   * and instances) and completes it afterwards. A claim that cannot be read skips the run - it is
+   * logged, and the next poll asks again. The screen's button calls `checkAll` directly, ungated.
+   */
+  async dailyCheck(): Promise<void> {
     try {
-      await this.checkAll();
+      if (!(await this.payments.vault.claimDailyCheck())) {
+        this.logger.debug(`${TAG} the daily check is not due, or another instance runs it`);
+        return;
+      }
+      const tally = await this.checkAll();
+      if (tally.ok + tally.refused === 0 && tally.skipped > 0) {
+        // Nothing concluded (Lydia or the vault out of reach): the claim lapses with its lease.
+        this.logger.warn(`${TAG} the daily check concluded nothing - it will be claimed again`);
+        return;
+      }
+      await this.payments.vault.completeDailyCheck();
     } catch (err: unknown) {
       this.logger.error(
         `${TAG} the daily check failed - credentials unwatched today: ${describe(err)}`

@@ -37,17 +37,28 @@ function make(fake: Fake) {
         lastCheckAt: null,
       }));
     }
-    if (sql.startsWith('INSERT INTO lydia_platform_credentials')) {
+    if (sql.startsWith('INSERT INTO lydia_platform_credentials') && !sql.includes("VALUES ('")) {
       const [kind, ciphertext, changedBy, check] = params as [
         string,
         string,
         string,
         string | null,
       ];
-      const exists = fake.creds.has(kind);
-      if (exists && sql.includes('DO NOTHING')) return [];
       fake.creds.set(kind, { ciphertext, changedBy, lastCheckResult: check });
       return [{ kind }];
+    }
+    if (sql.startsWith('LOCK TABLE')) return [];
+    if (sql.startsWith('SELECT 1 FROM lydia_platform_credentials')) {
+      return fake.creds.size > 0 ? [{}] : [];
+    }
+    if (sql.includes('INSERT INTO lydia_platform_credentials') && sql.includes("VALUES ('")) {
+      const kind = /VALUES \('(\w+)'/.exec(sql)![1];
+      fake.creds.set(kind, {
+        ciphertext: params[0] as string,
+        changedBy: params[1] as string,
+        lastCheckResult: null,
+      });
+      return [];
     }
     if (sql.startsWith('UPDATE lydia_platform_credentials')) {
       const [kind, result] = params as [string, string];
@@ -154,13 +165,27 @@ describe('LydiaCredentialsService - the Provider pair', () => {
     });
   });
 
-  it('the boot seed never replaces a stored value', async () => {
+  // The real proof (a second seed against Postgres) is lydia-credentials.integration.spec.ts.
+  it('the seed writes the pair together, and nothing once any Provider row exists', async () => {
     const fake = fresh();
     const { service } = make(fake);
-    await service.setProvider('provider_public', 'admin-value', 'admin-1', 'ok');
-    const written = await service.setProvider('provider_public', 'env-value', 'seed', null, true);
-    expect(written).toBe(false);
-    await expect(service.providerPair()).resolves.toMatchObject({ providerToken: 'admin-value' });
+    await expect(service.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(true);
+    await expect(service.providerPair()).resolves.toEqual({
+      providerToken: 'env-public',
+      providerPrivateToken: 'env-private',
+    });
+    await expect(service.seedProviderPair('other-public', 'other-private', 'seed')).resolves.toBe(
+      false
+    );
+    const pasted = fresh();
+    const second = make(pasted).service;
+    await second.setProvider('provider_public', 'admin-value', 'admin-1', 'ok');
+    // A pasted public token is never paired with the env private token.
+    await expect(second.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(false);
+    await expect(second.providerPair()).resolves.toEqual({
+      providerToken: 'admin-value',
+      providerPrivateToken: null,
+    });
   });
 
   it('shows the last four characters only, never the value', async () => {

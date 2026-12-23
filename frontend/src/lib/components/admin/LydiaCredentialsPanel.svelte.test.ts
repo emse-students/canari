@@ -61,6 +61,8 @@ const overview: LydiaCredentialsOverview = {
       events: [
         {
           at: '2026-12-03T10:00:00Z',
+          firstAt: '2026-12-01T10:00:00Z',
+          count: 60,
           kind: 'webhook',
           result: 'BUSINESS_VALIDATED',
           code: null,
@@ -70,6 +72,8 @@ const overview: LydiaCredentialsOverview = {
         },
         {
           at: '2026-12-04T10:00:00Z',
+          firstAt: '2026-12-04T10:00:00Z',
+          count: 1,
           kind: 'readiness-refused',
           result: 'request-refused',
           code: '5',

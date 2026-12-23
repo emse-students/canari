@@ -28,7 +28,10 @@ export interface LydiaProviderCredentialStatus {
 
 /** One fact of an account's journal (core-service `AccountEventView`): never a secret value. */
 export interface LydiaAccountEvent {
+  /** The last time seen: webhooks and checks are FOLDED, one row per kind and result with a count. */
   at: string;
+  firstAt: string;
+  count: number;
   kind:
     | 'webhook'
     | 'readiness-ready'
@@ -49,6 +52,11 @@ export interface LydiaAccountEvent {
  * payments are refused anyway. The date is drawn beside it by the caller.
  */
 export function describeLydiaEvent(e: LydiaAccountEvent): string {
+  const text = describeLydiaFact(e);
+  return e.count > 1 ? m.admin_lydia_cred_event_repeated({ text, count: e.count }) : text;
+}
+
+function describeLydiaFact(e: LydiaAccountEvent): string {
   switch (e.kind) {
     case 'webhook':
       return e.result === 'BUSINESS_VALIDATED'

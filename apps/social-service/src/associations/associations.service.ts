@@ -115,6 +115,7 @@ import {
   bridgeJoinSql,
   bridgeOfEnrolled,
   lockBridge,
+  lydiaKeyRefused,
   managedVendorTokenSql,
   swapBridge,
   vendorTokensHeldBy,
@@ -6194,15 +6195,13 @@ ${rejectionReason}`
     if (cashiers.some((c) => c.departureUntried)) this.settleCashierDepartures(id, 'payout-read');
     // Lydia refuses the key of a Business the association holds (the platform admins' check): the
     // managers are told to contact them, and paste nothing (owner, 2026-12-23).
-    const refusedRows: unknown[] = await this.assoRepo.query(
-      `SELECT 1 FROM ${HELD_BUSINESSES_SQL} h
-         JOIN lydia_business_key_status s ON s."vendorToken" = h."vendorToken"
-        WHERE h."associationId" = $1 AND s."lastCheckResult" = 'refused' LIMIT 1`,
-      [id]
+    const lydiaKeyRefusedNow = await lydiaKeyRefused(
+      (sql, params) => this.assoRepo.query(sql, params),
+      id
     );
     return {
       lydiaAccountId: business,
-      lydiaKeyRefused: refusedRows.length > 0,
+      lydiaKeyRefused: lydiaKeyRefusedNow,
       lydiaDashboardUrl: historicalCollects ? row.standbyUrl : row.activeUrl,
       // A pending Business is not validated, whatever the historical account's state.
       lydiaOnboardingComplete: historicalCollects ? false : row.activeReady,

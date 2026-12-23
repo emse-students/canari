@@ -1470,7 +1470,7 @@ describe('LydiaPaymentProvider - the checks of a credential, which create nothin
     await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('unreachable');
   });
 
-  it('a Business key is checked with auth/vendortoken: ok pairs, 103 and 102 refuse', async () => {
+  it('a Business key is checked with auth/vendortoken: ok pairs, 103 refuses, 102 (unknown vendor token) concludes nothing', async () => {
     mockedAxios.post.mockResolvedValueOnce({ data: { status: 'ok' } });
     await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('ok');
     const [url, body] = mockedAxios.post.mock.calls[0] as [string, string];
@@ -1482,7 +1482,7 @@ describe('LydiaPaymentProvider - the checks of a credential, which create nothin
     mockedAxios.post.mockResolvedValueOnce({ data: { error: '103', message: 'no match' } });
     await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('refused');
     mockedAxios.post.mockResolvedValueOnce({ data: { error: '102', message: 'unknown' } });
-    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('refused');
+    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('unreachable');
   });
 
   it('reads the Provider pair at EVERY call: a replaced token is the next call token', async () => {

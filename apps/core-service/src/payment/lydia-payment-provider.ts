@@ -1486,8 +1486,9 @@ export class LydiaPaymentProvider implements PaymentProvider {
 
   /**
    * Whether `key` is the Business private token of `vendorToken`: `auth/vendortoken` answers status
-   * ok when they pair, error 103 (or 102, unknown vendor token) when not; it changes nothing at Lydia.
-   * Anything else is `unreachable`. The key is never logged.
+   * ok when they pair, error 103 when not; it changes nothing at Lydia. Error 102 (the vendor token
+   * is unknown to Lydia) says nothing about the KEY, so it concludes nothing, like every other
+   * answer: `unreachable`. The key is never logged.
    */
   async probeBusinessKey(vendorToken: string, key: string): Promise<LydiaProbeResult> {
     this.logger.debug('[LYDIA-CREDENTIALS] checking a Business key with auth/vendortoken');
@@ -1499,7 +1500,13 @@ export class LydiaPaymentProvider implements PaymentProvider {
         LYDIA_ONBOARDING_STEP_TIMEOUT_MS.verify
       );
       const code = String(answer.error ?? '');
-      if (code === LYDIA_VENDOR_TOKEN_MISMATCH || code === '102') return 'refused';
+      if (code === LYDIA_VENDOR_TOKEN_MISMATCH) return 'refused';
+      if (code === '102') {
+        this.logger.warn(
+          '[LYDIA-CREDENTIALS] Business key check: Lydia does not know that vendor token - nothing concluded about the key'
+        );
+        return 'unreachable';
+      }
       if (answer.status === 'ok') return 'ok';
       this.logger.warn(
         '[LYDIA-CREDENTIALS] Business key check: neither ok nor a refusal - nothing concluded'

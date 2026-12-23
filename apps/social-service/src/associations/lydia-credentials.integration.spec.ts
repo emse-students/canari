@@ -1,0 +1,188 @@
+/**
+ * THE LYDIA CREDENTIALS VAULT AGAINST A REAL POSTGRESQL (migration 244).
+ *
+ * What the SQL-text fake of `lydia-credentials.service.spec.ts` cannot prove: that a second seed
+ * replaces no row (and that four simultaneous seeds write once), that webhooks and checks are FOLDED
+ * (N identical messages leave ONE row with a count, so a repeated message neither grows the table
+ * nor pushes the manual validation off the account's screen), that the per-kind read is bounded, that
+ * a verdict is bound to the key it ran on, and that the daily check is claimed once per period from
+ * durable state. Migration 244 runs twice: CD may replay it.
+ *
+ * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files:
+ *
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- lydia-credentials.integration
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Logger } from '@nestjs/common';
+import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { Association } from './entities/association.entity';
+import { LydiaCredentialsService } from './lydia-credentials.service';
+import { appendLydiaAccountEvent } from './lydia-account-events';
+import { SECRET_BOX_ENV } from '../common/secret-box';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+
+const URL = process.env.SOCIAL_IT_DATABASE_URL;
+const maybe = URL ? describe : describe.skip;
+
+const ASSO = '00000000-0000-4000-8000-0000000002a1';
+const VENDOR = 'vendor-token-of-the-vault-it';
+const migration = (name: string) => readFileSync(join(__dirname, '../migrations', name), 'utf8');
+
+maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)', () => {
+  const schema = `lydia_vault_it_${Math.random().toString(36).slice(2, 10)}`;
+  let admin: Client;
+  let ds: DataSource;
+  let vault: LydiaCredentialsService;
+  let savedSecret: string | undefined;
+
+  beforeAll(async () => {
+    for (const level of ['log', 'warn', 'debug', 'error'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+    }
+    admin = new Client({ connectionString: URL });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    await admin.query(`SET search_path TO ${schema},public`);
+    ds = new DataSource({
+      type: 'postgres',
+      url: URL,
+      entities: [Association],
+      synchronize: true,
+      uuidExtension: 'pgcrypto',
+      installExtensions: false,
+      extra: { options: `-c search_path=${schema},public`, application_name: schema },
+    });
+    await ds.initialize();
+    await admin.query(migration('167_lydia_account_bridge.sql'));
+    await admin.query(migration('244_lydia_credentials_vault.sql'));
+    await admin.query(migration('244_lydia_credentials_vault.sql'));
+    await admin.query('RESET lock_timeout');
+    savedSecret = process.env[SECRET_BOX_ENV];
+    process.env[SECRET_BOX_ENV] = 'throwaway-encryption-secret-0123456789abcdef';
+    await ds.query(
+      `INSERT INTO associations (id, name, slug, "createdBy", "lydiaAccountId") VALUES ($1, 'Vault asso', 'vault-asso', 'it', $2)`,
+      [ASSO, VENDOR]
+    );
+    const repo = ds.getRepository(Association);
+    vault = new LydiaCredentialsService(repo);
+  });
+
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    if (savedSecret === undefined) delete process.env[SECRET_BOX_ENV];
+    else process.env[SECRET_BOX_ENV] = savedSecret;
+    await ds?.destroy();
+    await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin?.end();
+  });
+
+  const count = async (sql: string): Promise<number> => Number((await ds.query(sql))[0].n);
+
+  it('a second seed replaces no row, and four simultaneous seeds write once', async () => {
+    await ds.query(`DELETE FROM lydia_platform_credentials`);
+    const results = await Promise.all(
+      [1, 2, 3, 4].map((i) => vault.seedProviderPair(`env-public-${i}`, `env-private-${i}`, 'seed'))
+    );
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const first = await vault.providerPair();
+    await expect(vault.seedProviderPair('later-public', 'later-private', 'seed')).resolves.toBe(
+      false
+    );
+    await expect(vault.providerPair()).resolves.toEqual(first);
+    expect(await count(`SELECT count(*) AS n FROM lydia_platform_credentials`)).toBe(2);
+  });
+
+  it('a pasted public token is never paired with the env private token', async () => {
+    await ds.query(`DELETE FROM lydia_platform_credentials`);
+    await vault.setProvider('provider_public', 'pasted-public', 'admin-1', 'ok');
+    await expect(vault.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(false);
+    await expect(vault.providerPair()).resolves.toEqual({
+      providerToken: 'pasted-public',
+      providerPrivateToken: null,
+    });
+  });
+
+  it('N identical webhooks leave ONE row per event, and the manual validation stays on screen', async () => {
+    await appendLydiaAccountEvent(ds.manager, {
+      vendorToken: VENDOR,
+      associationId: ASSO,
+      kind: 'manual-validation',
+      actor: 'admin-1',
+    });
+    for (let i = 0; i < 60; i++) {
+      await expect(vault.recordWebhook(VENDOR, 'BUSINESS_VALIDATED')).resolves.toBe(true);
+    }
+    await vault.recordWebhook(VENDOR, 'BUSINESS_REFUSED');
+    expect(
+      await count(`SELECT count(*) AS n FROM lydia_account_events WHERE kind = 'webhook'`)
+    ).toBe(2);
+    const journal = (await vault.journalsByToken()).get(VENDOR) ?? [];
+    expect(journal.some((e) => e.kind === 'manual-validation' && e.actor === 'admin-1')).toBe(true);
+    expect(journal.find((e) => e.result === 'BUSINESS_VALIDATED')).toMatchObject({ count: 60 });
+  });
+
+  it('a stranger vendor token journals nothing, however often it is sent', async () => {
+    for (let i = 0; i < 5; i++)
+      await vault.recordWebhook('nobody-holds-this', 'BUSINESS_VALIDATED');
+    expect(
+      await count(
+        `SELECT count(*) AS n FROM lydia_account_events WHERE "vendorToken" = 'nobody-holds-this'`
+      )
+    ).toBe(0);
+  });
+
+  it('repeated checks fold into one row per result, bounded whatever the table holds', async () => {
+    await vault.setBusinessKey(VENDOR, 'a-business-key', 'admin-1');
+    for (let i = 0; i < 12; i++) await vault.recordBusinessCheck(VENDOR, 'ok');
+    expect(await count(`SELECT count(*) AS n FROM lydia_account_events WHERE kind = 'check'`)).toBe(
+      1
+    );
+    // Far more rows of one plain kind than the screen shows: the others are still all there.
+    for (let i = 0; i < 20; i++) {
+      await appendLydiaAccountEvent(ds.manager, {
+        vendorToken: VENDOR,
+        kind: 'readiness-refused',
+        code: '5',
+      });
+    }
+    const journal = (await vault.journalsByToken()).get(VENDOR) ?? [];
+    expect(journal.filter((e) => e.kind === 'readiness-refused')).toHaveLength(5);
+    for (const kind of ['webhook', 'manual-validation', 'check', 'key-changed']) {
+      expect(journal.some((e) => e.kind === kind)).toBe(true);
+    }
+  });
+
+  it('a verdict speaks for the key it ran on only: a later key write voids it', async () => {
+    await vault.recordBusinessCheck(VENDOR, 'refused');
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
+    const shown = async () =>
+      (await vault.businessStatuses()).find((b) => b.vendorToken === VENDOR)!.lastCheckResult;
+    expect(await shown()).toBe('refused');
+    await ds.query(
+      `UPDATE associations SET "lydiaBusinessKeyCiphertext" = "lydiaBusinessKeyCiphertext" || 'x' WHERE id = $1`,
+      [ASSO]
+    );
+    expect(await shown()).toBeNull();
+  });
+
+  it('the daily check is claimed once per period, from the durable row', async () => {
+    await ds.query(`DELETE FROM lydia_check_runs`);
+    const claims = await Promise.all([1, 2, 3].map(() => vault.claimDailyCheck()));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    // Claimed and not completed: refused while the lease is fresh.
+    await expect(vault.claimDailyCheck()).resolves.toBe(false);
+    await vault.completeDailyCheck();
+    await expect(vault.claimDailyCheck()).resolves.toBe(false);
+    await ds.query(
+      `UPDATE lydia_check_runs SET "claimedAt" = now() - interval '26 hours', "completedAt" = now() - interval '25 hours'`
+    );
+    await expect(vault.claimDailyCheck()).resolves.toBe(true);
+    // A run that died holds the claim only for its lease.
+    await ds.query(
+      `UPDATE lydia_check_runs SET "claimedAt" = now() - interval '2 hours', "completedAt" = now() - interval '30 hours'`
+    );
+    await expect(vault.claimDailyCheck()).resolves.toBe(true);
+  });
+});

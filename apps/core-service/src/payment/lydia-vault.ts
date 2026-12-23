@@ -32,7 +32,10 @@ export interface VaultBusinessStatus {
 
 /** One journal row of a Lydia account. */
 export interface VaultAccountEvent {
+  /** The last time seen (a folded row: webhook or check). */
   at: string;
+  firstAt: string;
+  count: number;
   kind: string;
   result: string | null;
   code: string | null;
@@ -68,21 +71,59 @@ export class LydiaVault {
     };
   }
 
-  /** Stores a Provider credential; `seedOnly` never replaces one. Answers whether a row was written. */
+  /** Stores (replaces) a Provider credential an admin pasted. */
   async storeProvider(
     kind: VaultProviderStatus['kind'],
     value: string,
     actor: string,
-    check: 'ok' | null,
-    seedOnly = false
-  ): Promise<boolean> {
-    this.logger.debug(`[LYDIA-CREDENTIALS] storing ${kind} (seedOnly=${seedOnly})`);
-    const { data } = await axios.put<{ written: boolean }>(
+    check: 'ok' | null
+  ): Promise<void> {
+    this.logger.debug(`[LYDIA-CREDENTIALS] storing ${kind}`);
+    await axios.put(
       internalLydiaCredentialsUrl('provider'),
-      { kind, value, actor, ...(check ? { check } : {}), seedOnly },
+      { kind, value, actor, ...(check ? { check } : {}) },
+      this.config()
+    );
+  }
+
+  /** Seeds an EMPTY vault with the pair (both or none, never replacing); whether it was written. */
+  async seedProviderPair(
+    publicToken: string,
+    privateToken: string | null,
+    actor: string
+  ): Promise<boolean> {
+    this.logger.debug('[LYDIA-CREDENTIALS] seeding the Provider pair');
+    const { data } = await axios.post<{ written: boolean }>(
+      internalLydiaCredentialsUrl('provider-seed'),
+      { publicToken, ...(privateToken ? { privateToken } : {}), actor },
       this.config()
     );
     return data?.written === true;
+  }
+
+  /** Whether an association holds the Business of this vendor token. */
+  async holdsBusiness(vendorToken: string): Promise<boolean> {
+    const { data } = await axios.post<{ held: boolean }>(
+      internalLydiaCredentialsUrl('business-held'),
+      { vendorToken },
+      this.config()
+    );
+    return data?.held === true;
+  }
+
+  /** Claims the daily check: true for ONE caller per day across restarts and instances. */
+  async claimDailyCheck(): Promise<boolean> {
+    const { data } = await axios.post<{ claimed: boolean }>(
+      internalLydiaCredentialsUrl('daily-check-claim'),
+      {},
+      this.config()
+    );
+    return data?.claimed === true;
+  }
+
+  /** Marks the claimed daily check completed. */
+  async completeDailyCheck(): Promise<void> {
+    await axios.post(internalLydiaCredentialsUrl('daily-check-complete'), {}, this.config());
   }
 
   /** Records a Provider credential's check result. */

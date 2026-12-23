@@ -39,8 +39,13 @@ import { UserTag } from '../users/entities/user-tag.entity';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { UserTagService } from '../users/user-tag.service';
 import { PostNotification } from '../posts/entities/post-notification.entity';
-import { SECRET_BOX_ENV } from '../common/secret-box';
-import { AssociationsService } from './associations.service';
+import { SECRET_BOX_ENV, sealSecret } from '../common/secret-box';
+import { LydiaCredentialsService } from './lydia-credentials.service';
+import {
+  AssociationsService,
+  LYDIA_BUSINESS_KEY_PURPOSE,
+  lydiaBusinessKeyContext,
+} from './associations.service';
 import {
   LYDIA_BUSINESS_HOLDS_PAYMENTS,
   LYDIA_BUSINESS_PENDING_VALIDATION,
@@ -331,10 +336,26 @@ maybe(
       // Lydia refusing the key of ANY Business the association holds (here the pending one) raises the
       // managers' alert, and a later ok check lowers it.
       expect(managers.lydiaKeyRefused).toBe(false);
+      const vault = new LydiaCredentialsService(ds.getRepository(Association));
+      await vault.recordBusinessCheck(ENROLLED, 'refused');
+      expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(true);
+      takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
+      // The verdict belongs to the key it ran on: ANY later write of the key (here the onboarding
+      // path's own column write) makes it inapplicable until the next check.
       await ds.query(
-        `INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult") VALUES ($1, now(), 'refused')`,
-        [ENROLLED]
+        `UPDATE lydia_account_bridges SET "standbyKeyCiphertext" = $2 WHERE "associationId" = $1`,
+        [
+          BDE,
+          sealSecret(
+            LYDIA_BUSINESS_KEY_PURPOSE,
+            lydiaBusinessKeyContext(BDE, ENROLLED),
+            ENROLLED_KEY
+          ),
+        ]
       );
+      expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(false);
+      await vault.recordBusinessCheck(ENROLLED, 'refused');
+      takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
       expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(true);
       await ds.query(`DELETE FROM lydia_business_key_status WHERE "vendorToken" = $1`, [ENROLLED]);
       const globalAdmin = await associations.getPayoutAccount(BDE, { isGlobalAdmin: true });

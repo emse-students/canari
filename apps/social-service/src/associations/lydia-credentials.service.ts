@@ -3,10 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
 import { Association } from './entities/association.entity';
 import { LYDIA_BUSINESS_KEY_PURPOSE, lydiaBusinessKeyContext } from './associations.service';
-import { HELD_BUSINESSES_SQL, lockBridge } from './lydia-account-bridge';
+import { HELD_BUSINESSES_SQL, HELD_KEY_HASH_SQL, lockBridge } from './lydia-account-bridge';
+import { createHash } from 'node:crypto';
 import { openSecret, sealSecret, SecretBoxUnavailableError } from '../common/secret-box';
 import { sanitizeLog } from '../common/log.utils';
-import { appendLydiaAccountEvent } from './lydia-account-events';
+import { appendLydiaAccountEvent, LYDIA_ACCOUNT_EVENT_KINDS } from './lydia-account-events';
 import { associationRefusal } from '../common/association-refusal-codes';
 
 /** Log tag of every line of the platform's Lydia credentials vault. */
@@ -46,9 +47,25 @@ export interface ProviderCredentialStatus {
   lastCheckResult: LydiaCheckResult | null;
 }
 
-/** One journal row as the admin screen reads it. */
+/** The most rows of ONE kind the screen reads per account: no kind can push another out. */
+export const LYDIA_JOURNAL_ROWS_PER_KIND = 5;
+
+/** The check of the credentials runs once per this long, across restarts and instances. */
+export const LYDIA_DAILY_CHECK_PERIOD_HOURS = 24;
+
+/** A claim of the daily check older than this is a run that died: another may take over. */
+export const LYDIA_DAILY_CHECK_LEASE_HOURS = 1;
+
+/** sha256 of a sealed key, as `lydia_business_key_status."checkedKeyHash"` stores it. */
+const sealedHash = (sealed: string): string =>
+  createHash('sha256').update(sealed, 'utf8').digest('hex');
+
+/** One journal row as the admin screen reads it (a folded row carries `count` and `firstAt`). */
 export interface AccountEventView {
+  /** The last time seen, for a folded row. */
   at: string;
+  firstAt: string;
+  count: number;
   kind: string;
   result: string | null;
   code: string | null;
@@ -123,45 +140,118 @@ export class LydiaCredentialsService {
     };
   }
 
+  private sealProvider(kind: LydiaProviderKind, value: string): string {
+    try {
+      return sealSecret(LYDIA_PROVIDER_CREDENTIAL_PURPOSE, providerContext(kind), value);
+    } catch (err: unknown) {
+      if (err instanceof SecretBoxUnavailableError) throw this.storageUnavailable(kind);
+      throw err;
+    }
+  }
+
   /**
-   * Seals and stores a Provider credential. `onlyIfAbsent` is the boot seed from the env pair: it
-   * never replaces a row. `check` is the result of the check core ran BEFORE (null: not checkable).
-   * Returns whether a row was written.
+   * Seals and stores (replaces) a Provider credential an admin pasted. `check` is the result of the
+   * check core ran BEFORE (null: not checkable).
    */
   async setProvider(
     kind: LydiaProviderKind,
     value: string,
     actor: string,
-    check: LydiaCheckResult | null,
-    onlyIfAbsent = false
-  ): Promise<boolean> {
+    check: LydiaCheckResult | null
+  ): Promise<void> {
     this.logger.log(
-      `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] ${kind} ${onlyIfAbsent ? 'seeded' : 'replaced'} by ${sanitizeLog(actor)}`
+      `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] ${kind} replaced by ${sanitizeLog(actor)}`
     );
-    let sealed: string;
-    try {
-      sealed = sealSecret(LYDIA_PROVIDER_CREDENTIAL_PURPOSE, providerContext(kind), value);
-    } catch (err: unknown) {
-      if (err instanceof SecretBoxUnavailableError) throw this.storageUnavailable(kind);
-      throw err;
-    }
-    const rows: unknown[] = await this.assoRepo.query(
+    const sealed = this.sealProvider(kind, value);
+    await this.assoRepo.query(
       `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy", "lastCheckAt", "lastCheckResult")
        VALUES ($1, $2, $3, CASE WHEN $4::varchar IS NULL THEN NULL ELSE now() END, $4)
-       ON CONFLICT (kind) DO ${
-         onlyIfAbsent
-           ? 'NOTHING'
-           : `UPDATE SET ciphertext = EXCLUDED.ciphertext, "changedAt" = now(),
-              "changedBy" = EXCLUDED."changedBy", "lastCheckAt" = EXCLUDED."lastCheckAt",
-              "lastCheckResult" = EXCLUDED."lastCheckResult"`
-       }
-       RETURNING kind`,
+       ON CONFLICT (kind) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, "changedAt" = now(),
+         "changedBy" = EXCLUDED."changedBy", "lastCheckAt" = EXCLUDED."lastCheckAt",
+         "lastCheckResult" = EXCLUDED."lastCheckResult"`,
       [kind, sealed, actor, check]
     );
-    if (onlyIfAbsent && rows.length === 0) {
-      this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} ${kind} already stored - seed skipped`);
-    }
+  }
+
+  /**
+   * The one-time seed of an EMPTY vault from the env pair: the pair is stored together or not at
+   * all, and only when NO Provider row exists (so a pasted public token is never paired with the
+   * env private token of another Provider). The table is locked for the decision, so two instances
+   * booting together seed once. Returns whether the pair was written.
+   */
+  async seedProviderPair(
+    publicToken: string,
+    privateToken: string | null,
+    actor: string
+  ): Promise<boolean> {
+    this.logger.log(
+      `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] the Provider pair is seeded (${sanitizeLog(actor)})`
+    );
+    const sealedPublic = this.sealProvider('provider_public', publicToken);
+    const sealedPrivate = privateToken ? this.sealProvider('provider_private', privateToken) : null;
+    return this.assoRepo.manager.transaction(async (manager) => {
+      await manager.query(`LOCK TABLE lydia_platform_credentials IN SHARE ROW EXCLUSIVE MODE`);
+      const existing: unknown[] = await manager.query(
+        `SELECT 1 FROM lydia_platform_credentials LIMIT 1`
+      );
+      if (existing.length > 0) {
+        this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} the vault is not empty - seed skipped`);
+        return false;
+      }
+      await manager.query(
+        `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy") VALUES ('provider_public', $1, $2)`,
+        [sealedPublic, actor]
+      );
+      if (sealedPrivate) {
+        await manager.query(
+          `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy") VALUES ('provider_private', $1, $2)`,
+          [sealedPrivate, actor]
+        );
+      }
+      return true;
+    });
+  }
+
+  /** Whether an association holds the Business `vendorToken`: core asks BEFORE it probes Lydia. */
+  async holdsBusiness(vendorToken: string): Promise<boolean> {
+    const rows: unknown[] = await this.assoRepo.query(
+      `SELECT 1 FROM ${HELD_BUSINESSES_SQL} h WHERE h."vendorToken" = $1 LIMIT 1`,
+      [vendorToken]
+    );
     return rows.length > 0;
+  }
+
+  /**
+   * Claims the daily check of the credentials: true for ONE caller per period. Idempotence comes
+   * from the durable row, never a clock in a process: a check completed less than a day ago, or one
+   * claimed less than a lease ago and not yet completed, refuses the claim.
+   */
+  async claimDailyCheck(): Promise<boolean> {
+    await this.assoRepo.query(
+      `INSERT INTO lydia_check_runs (id) VALUES (1) ON CONFLICT (id) DO NOTHING`
+    );
+    const rows: unknown[] = await this.assoRepo.query(
+      // A CTE: an UPDATE's own result is not a plain row list through the driver.
+      `WITH claimed AS (
+         UPDATE lydia_check_runs SET "claimedAt" = now()
+          WHERE id = 1
+            AND ("completedAt" IS NULL OR "completedAt" < now() - make_interval(hours => $1))
+            AND ("claimedAt" IS NULL OR "claimedAt" <= "completedAt"
+                 OR "claimedAt" < now() - make_interval(hours => $2))
+          RETURNING id)
+       SELECT id FROM claimed`,
+      [LYDIA_DAILY_CHECK_PERIOD_HOURS, LYDIA_DAILY_CHECK_LEASE_HOURS]
+    );
+    this.logger.log(
+      `${LYDIA_CREDENTIALS_LOG_TAG} the daily check is ${rows.length > 0 ? 'claimed' : 'not due or already running'}`
+    );
+    return rows.length > 0;
+  }
+
+  /** Marks the daily check completed (the claim's other half). */
+  async completeDailyCheck(): Promise<void> {
+    this.logger.log(`${LYDIA_CREDENTIALS_LOG_TAG} the daily check is completed`);
+    await this.assoRepo.query(`UPDATE lydia_check_runs SET "completedAt" = now() WHERE id = 1`);
   }
 
   /** Records the result of a check of a Provider credential. */
@@ -238,7 +328,9 @@ export class LydiaCredentialsService {
     }> = await this.assoRepo.query(
       `SELECT h."associationId", a.name, h."vendorToken", h.sealed, h.role,
               b."historicalVendorToken" AS "historicalToken",
-              s."changedAt", s."changedBy", s."lastCheckAt", s."lastCheckResult"
+              s."changedAt", s."changedBy",
+              CASE WHEN s."checkedKeyHash" = ${HELD_KEY_HASH_SQL} THEN s."lastCheckAt" END AS "lastCheckAt",
+              CASE WHEN s."checkedKeyHash" = ${HELD_KEY_HASH_SQL} THEN s."lastCheckResult" END AS "lastCheckResult"
          FROM ${HELD_BUSINESSES_SQL} h
          JOIN associations a ON a.id = h."associationId"
          LEFT JOIN lydia_account_bridges b ON b."associationId" = h."associationId"
@@ -337,11 +429,11 @@ export class LydiaCredentialsService {
         }
       }
       await manager.query(
-        `INSERT INTO lydia_business_key_status ("vendorToken", "changedAt", "changedBy", "lastCheckAt", "lastCheckResult")
-         VALUES ($1, now(), $2, now(), 'ok')
+        `INSERT INTO lydia_business_key_status ("vendorToken", "changedAt", "changedBy", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
+         VALUES ($1, now(), $2, now(), 'ok', $3)
          ON CONFLICT ("vendorToken") DO UPDATE SET "changedAt" = now(), "changedBy" = EXCLUDED."changedBy",
-           "lastCheckAt" = now(), "lastCheckResult" = 'ok'`,
-        [vendorToken, actor]
+           "lastCheckAt" = now(), "lastCheckResult" = 'ok', "checkedKeyHash" = EXCLUDED."checkedKeyHash"`,
+        [vendorToken, actor, sealedHash(sealed)]
       );
       await appendLydiaAccountEvent(manager, {
         vendorToken,
@@ -370,10 +462,14 @@ export class LydiaCredentialsService {
     } else {
       this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} a Business key checked: ok`);
     }
+    // The verdict is bound to the key it ran on (its hash, read here): a later write of the key,
+    // by whichever path, makes it inapplicable.
     await this.assoRepo.query(
-      `INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult")
-       VALUES ($1, now(), $2)
-       ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(), "lastCheckResult" = EXCLUDED."lastCheckResult"`,
+      `INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
+       SELECT $1::varchar, now(), $2::varchar, ${HELD_KEY_HASH_SQL} FROM ${HELD_BUSINESSES_SQL} h
+        WHERE h."vendorToken" = $1 AND h.sealed IS NOT NULL LIMIT 1
+       ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(),
+         "lastCheckResult" = EXCLUDED."lastCheckResult", "checkedKeyHash" = EXCLUDED."checkedKeyHash"`,
       [vendorToken, result]
     );
     await appendLydiaAccountEvent(this.assoRepo.manager, { vendorToken, kind: 'check', result });
@@ -404,21 +500,42 @@ export class LydiaCredentialsService {
     return true;
   }
 
-  /** The latest journal rows of every account, newest first, at most `perAccount` each. */
-  async journalsByToken(perAccount = 8): Promise<Map<string, AccountEventView[]>> {
-    const rows: Array<AccountEventView & { vendorToken: string; at: Date }> =
-      await this.assoRepo.query(
-        `SELECT * FROM (
-           SELECT "vendorToken", at, kind, result, code, sentence, actor, last4,
-                  row_number() OVER (PARTITION BY "vendorToken" ORDER BY at DESC, id DESC) AS rn
-             FROM lydia_account_events) e WHERE rn <= $1 ORDER BY at DESC`,
-        [perAccount]
-      );
+  /**
+   * The journal of every held account, newest first: at most {@link LYDIA_JOURNAL_ROWS_PER_KIND}
+   * rows of EACH kind, read per (account, kind) through the `(vendorToken, kind, at DESC)` index. A
+   * kind that is plentiful therefore never evicts another from the screen, and the read is bounded
+   * by accounts x kinds, never by the size of the table.
+   */
+  async journalsByToken(): Promise<Map<string, AccountEventView[]>> {
+    const rows: Array<{
+      vendorToken: string;
+      at: Date;
+      firstAt: Date;
+      count: number;
+      kind: string;
+      result: string | null;
+      code: string | null;
+      sentence: string | null;
+      actor: string | null;
+      last4: string | null;
+    }> = await this.assoRepo.query(
+      `SELECT e."vendorToken", e.at, e."firstAt", e.count, e.kind, e.result, e.code, e.sentence, e.actor, e.last4
+         FROM (SELECT DISTINCT h."vendorToken" FROM ${HELD_BUSINESSES_SQL} h) t
+         CROSS JOIN unnest($2::text[]) AS k(kind)
+         CROSS JOIN LATERAL (
+           SELECT * FROM lydia_account_events x
+            WHERE x."vendorToken" = t."vendorToken" AND x.kind = k.kind
+            ORDER BY x.at DESC, x.id DESC LIMIT $1) e
+        ORDER BY e.at DESC`,
+      [LYDIA_JOURNAL_ROWS_PER_KIND, [...LYDIA_ACCOUNT_EVENT_KINDS]]
+    );
     const out = new Map<string, AccountEventView[]>();
     for (const r of rows) {
       const list = out.get(r.vendorToken) ?? [];
       list.push({
         at: new Date(r.at).toISOString(),
+        firstAt: new Date(r.firstAt).toISOString(),
+        count: Number(r.count),
         kind: r.kind,
         result: r.result,
         code: r.code,
@@ -429,17 +546,6 @@ export class LydiaCredentialsService {
       out.set(r.vendorToken, list);
     }
     return out;
-  }
-
-  /** Whether Lydia refused the key of ANY Business the association holds: the managers' alert. */
-  async keyRefusedFor(associationId: string): Promise<boolean> {
-    const rows: unknown[] = await this.assoRepo.query(
-      `SELECT 1 FROM ${HELD_BUSINESSES_SQL} h
-         JOIN lydia_business_key_status s ON s."vendorToken" = h."vendorToken"
-        WHERE h."associationId" = $1 AND s."lastCheckResult" = 'refused' LIMIT 1`,
-      [associationId]
-    );
-    return rows.length > 0;
   }
 
   private storageUnavailable(what: string): ServiceUnavailableException {

@@ -19,7 +19,7 @@ import {
 } from '../associations/lydia-credentials.service';
 import { assertInternalSecret } from './internal-secret.util';
 
-/** Body of the Provider credential write (admin paste, or the boot seed). */
+/** Body of the Provider credential write (an admin's paste). */
 export class SetProviderCredentialDto {
   @IsIn(LYDIA_PROVIDER_KINDS as unknown as string[])
   kind!: LydiaProviderKind;
@@ -38,9 +38,33 @@ export class SetProviderCredentialDto {
   @IsOptional()
   @IsIn(['ok'])
   check?: 'ok';
+}
+
+/** Body of the one-time seed of an empty vault from the env pair. */
+export class SeedProviderPairDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(512)
+  publicToken!: string;
 
   @IsOptional()
-  seedOnly?: boolean;
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(512)
+  privateToken?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  actor!: string;
+}
+
+/** Body of a question about one vendor token. */
+export class VendorTokenDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(256)
+  vendorToken!: string;
 }
 
 /** Body of a recorded check result. */
@@ -105,23 +129,64 @@ export class InternalLydiaCredentialsController {
     return this.credentials.providerPair();
   }
 
-  /** Stores (or, `seedOnly`, seeds) a Provider credential. */
+  /** Stores (replaces) a Provider credential an admin pasted. */
   @Put('provider')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store')
+  @HttpCode(204)
   async setProvider(
     @Headers('x-internal-secret') secret: string,
     @Body() body: SetProviderCredentialDto
+  ): Promise<void> {
+    assertInternalSecret(secret);
+    await this.credentials.setProvider(body.kind, body.value, body.actor, body.check ?? null);
+  }
+
+  /** Seeds an EMPTY vault with the env pair (both or none); never replaces a row. */
+  @Post('provider-seed')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async seedProviderPair(
+    @Headers('x-internal-secret') secret: string,
+    @Body() body: SeedProviderPairDto
   ): Promise<{ written: boolean }> {
     assertInternalSecret(secret);
-    const written = await this.credentials.setProvider(
-      body.kind,
-      body.value,
-      body.actor,
-      body.check ?? null,
-      body.seedOnly === true
-    );
-    return { written };
+    return {
+      written: await this.credentials.seedProviderPair(
+        body.publicToken,
+        body.privateToken ?? null,
+        body.actor
+      ),
+    };
+  }
+
+  /** Whether an association holds the Business of a vendor token. */
+  @Post('business-held')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async businessHeld(
+    @Headers('x-internal-secret') secret: string,
+    @Body() body: VendorTokenDto
+  ): Promise<{ held: boolean }> {
+    assertInternalSecret(secret);
+    return { held: await this.credentials.holdsBusiness(body.vendorToken) };
+  }
+
+  /** Claims the daily check of the credentials (true once per period, across instances). */
+  @Post('daily-check-claim')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async claimDailyCheck(
+    @Headers('x-internal-secret') secret: string
+  ): Promise<{ claimed: boolean }> {
+    assertInternalSecret(secret);
+    return { claimed: await this.credentials.claimDailyCheck() };
+  }
+
+  /** Marks the claimed daily check completed. */
+  @Post('daily-check-complete')
+  @HttpCode(204)
+  async completeDailyCheck(@Headers('x-internal-secret') secret: string): Promise<void> {
+    assertInternalSecret(secret);
+    await this.credentials.completeDailyCheck();
   }
 
   /** Records the result of a Provider credential check (`subject` is the kind). */

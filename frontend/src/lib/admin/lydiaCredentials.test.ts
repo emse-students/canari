@@ -117,7 +117,16 @@ describe('lydiaCredentials client', () => {
 
   it('words each journal fact in plain French and carries no secret', () => {
     const at = '2026-12-04T10:00:00Z';
-    const base = { at, result: null, code: null, sentence: null, actorName: null, last4: null };
+    const base = {
+      at,
+      firstAt: at,
+      count: 1,
+      result: null,
+      code: null,
+      sentence: null,
+      actorName: null,
+      last4: null,
+    };
     expect(describeLydiaEvent({ ...base, kind: 'webhook', result: 'BUSINESS_VALIDATED' })).toBe(
       m.admin_lydia_cred_event_webhook_validated()
     );
@@ -129,6 +138,15 @@ describe('lydiaCredentials client', () => {
     ).toBe(m.admin_lydia_cred_event_key({ name: 'Ada', last4: 'ab12' }));
     expect(describeLydiaEvent({ ...base, kind: 'check', result: 'refused' })).toBe(
       m.admin_lydia_cred_event_check_refused()
+    );
+    // A folded row says how many times it was seen, so one line stands for the whole run.
+    expect(
+      describeLydiaEvent({ ...base, kind: 'webhook', result: 'BUSINESS_VALIDATED', count: 60 })
+    ).toBe(
+      m.admin_lydia_cred_event_repeated({
+        text: m.admin_lydia_cred_event_webhook_validated(),
+        count: 60,
+      })
     );
   });
 });

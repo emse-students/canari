@@ -5285,6 +5285,7 @@
   "admin_lydia_cred_event_manual": "Validé à la main par {name}.",
   "admin_lydia_cred_event_check_ok": "Vérification : Lydia accepte la clé.",
   "admin_lydia_cred_event_check_refused": "Vérification : Lydia refuse la clé.",
+  "admin_lydia_cred_event_repeated": "{text} (nombre de fois : {count}, date de la dernière)",
   "admin_lydia_cred_event_key": "Clé changée par {name} (elle se termine par {last4}).",
   "payments_lydia_key_refused": "Lydia refuse la clé de ton compte. Contacte l'administrateur de la plateforme, il s'en occupe : tu n'as rien à coller.",
   "payments_lydia_key_refused_info_label": "Pourquoi est-ce important ?",

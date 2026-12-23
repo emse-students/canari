@@ -7,7 +7,11 @@ const ADMIN = 'admin-user-id-0001';
 
 function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResult } = {}) {
   const vault = {
-    storeProvider: jest.fn().mockResolvedValue(true),
+    storeProvider: jest.fn().mockResolvedValue(undefined),
+    seedProviderPair: jest.fn().mockResolvedValue(true),
+    holdsBusiness: jest.fn(async (v: string) => v !== 'v-nobody'),
+    claimDailyCheck: jest.fn().mockResolvedValue(true),
+    completeDailyCheck: jest.fn().mockResolvedValue(undefined),
     storeBusinessKey: jest.fn().mockResolvedValue(undefined),
     recordProviderCheck: jest.fn().mockResolvedValue(undefined),
     recordBusinessCheck: jest.fn().mockResolvedValue(undefined),
@@ -43,6 +47,8 @@ function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResul
           events: [
             {
               at: 't',
+              firstAt: 't',
+              count: 1,
               kind: 'manual-validation',
               result: 'admin',
               code: null,
@@ -125,6 +131,15 @@ describe('LydiaCredentialsService - a value is checked before it is taken', () =
     expect(vault.storeBusinessKey).not.toHaveBeenCalled();
   });
 
+  it('a vendor token no association holds is a 404 BEFORE Lydia is asked anything', async () => {
+    const { service, lydia, vault } = make();
+    await expect(service.setBusinessKey('v-nobody', 'k', ADMIN)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(lydia.probeBusinessKey).not.toHaveBeenCalled();
+    expect(vault.storeBusinessKey).not.toHaveBeenCalled();
+  });
+
   it('an empty paste is refused before Lydia is asked', async () => {
     const { service, lydia } = make();
     await expect(service.setProvider('public', '   ', ADMIN)).rejects.toMatchObject({
@@ -189,32 +204,61 @@ describe('LydiaCredentialsService - the daily check covers every Business key', 
   });
 });
 
-describe('LydiaCredentialsService - the env pair seeds an empty vault, once', () => {
+describe('LydiaCredentialsService - the env pair seeds an empty vault, once, as a pair', () => {
   const OLD = { ...process.env };
   afterEach(() => {
     process.env = { ...OLD };
   });
 
-  it('seeds each env value with seedOnly and never replaces; absent values seed nothing', async () => {
+  it('hands the whole pair to the vault in ONE call (the vault decides, never per kind)', async () => {
     process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
-    delete process.env.LYDIA_PROVIDER_PRIVATE_TOKEN;
+    process.env.LYDIA_PROVIDER_PRIVATE_TOKEN = 'env-priv';
     const { service, vault } = make();
     await service.seedFromEnv();
-    expect(vault.storeProvider).toHaveBeenCalledTimes(1);
-    expect(vault.storeProvider).toHaveBeenCalledWith(
-      'provider_public',
-      'env-pub',
-      'seed',
-      null,
-      true
-    );
+    expect(vault.seedProviderPair).toHaveBeenCalledTimes(1);
+    expect(vault.seedProviderPair).toHaveBeenCalledWith('env-pub', 'env-priv', 'seed');
+    expect(vault.storeProvider).not.toHaveBeenCalled();
+  });
+
+  it('seeds nothing without an environment public token', async () => {
+    delete process.env.LYDIA_PROVIDER_TOKEN;
+    process.env.LYDIA_PROVIDER_PRIVATE_TOKEN = 'env-priv';
+    const { service, vault } = make();
+    await service.seedFromEnv();
+    expect(vault.seedProviderPair).not.toHaveBeenCalled();
   });
 
   it('a vault that cannot be reached is logged, never thrown', async () => {
     process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
     const { service, vault } = make();
-    vault.storeProvider.mockRejectedValue(new Error('down'));
+    vault.seedProviderPair.mockRejectedValue(new Error('down'));
     await expect(service.seedFromEnv()).resolves.toBeUndefined();
+  });
+});
+
+describe('LydiaCredentialsService - the daily check is claimed from durable state', () => {
+  it('runs the check and completes the claim when the claim is won', async () => {
+    const { service, vault, lydia } = make();
+    await service.dailyCheck();
+    expect(lydia.probeBusinessKey).toHaveBeenCalled();
+    expect(vault.completeDailyCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing when a check ran in the last day (the claim is refused)', async () => {
+    const { service, vault, lydia } = make();
+    vault.claimDailyCheck.mockResolvedValue(false);
+    await service.dailyCheck();
+    expect(lydia.probeBusinessKey).not.toHaveBeenCalled();
+    expect(lydia.probeProviderPublicToken).not.toHaveBeenCalled();
+    expect(vault.completeDailyCheck).not.toHaveBeenCalled();
+  });
+
+  it('a check that concluded nothing leaves the claim to lapse', async () => {
+    const { service, vault, lydia } = make();
+    lydia.probeBusinessKey.mockResolvedValue('unreachable');
+    lydia.probeProviderPublicToken.mockResolvedValue('unreachable');
+    await service.dailyCheck();
+    expect(vault.completeDailyCheck).not.toHaveBeenCalled();
   });
 });
 

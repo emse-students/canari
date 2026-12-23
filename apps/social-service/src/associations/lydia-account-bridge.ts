@@ -107,6 +107,32 @@ export const HELD_BUSINESSES_SQL = `(
     FROM lydia_account_bridges b WHERE ${bridgeStandbyTokenSql('b')} IS NOT NULL
 )`;
 
+/**
+ * The hash of the sealed key of a {@link HELD_BUSINESSES_SQL} row (alias `h`), as
+ * `lydia_business_key_status."checkedKeyHash"` stores it: a check speaks for THAT key only.
+ */
+export const HELD_KEY_HASH_SQL = `encode(sha256(convert_to(h.sealed, 'UTF8')), 'hex')`;
+
+/**
+ * Whether Lydia refused the CURRENT key of a Business an association still collects with or is
+ * waiting to collect with (active or pending - a retired Business holds no payment to take): the
+ * managers' alert. A verdict recorded on an earlier key never counts, whatever wrote the new key.
+ * The ONE copy of the question; `query` is a repository's or a transaction's.
+ */
+export async function lydiaKeyRefused(
+  query: (sql: string, params: unknown[]) => Promise<unknown>,
+  associationId: string
+): Promise<boolean> {
+  const rows = (await query(
+    `SELECT 1 FROM ${HELD_BUSINESSES_SQL} h
+       JOIN lydia_business_key_status s ON s."vendorToken" = h."vendorToken"
+      WHERE h."associationId" = $1 AND h.role IN ('active', 'pending')
+        AND s."lastCheckResult" = 'refused' AND s."checkedKeyHash" = ${HELD_KEY_HASH_SQL} LIMIT 1`,
+    [associationId]
+  )) as unknown[];
+  return rows.length > 0;
+}
+
 /** The role of a Business in {@link HELD_BUSINESSES_SQL}. */
 export type HeldBusinessRole = 'active' | 'pending' | 'retired';
 

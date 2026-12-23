@@ -23,7 +23,9 @@ refused paste keeps the previous value.
    characters, when it was changed, by whom, and the result and date of the last check against Lydia.
    (The vendor token is public and drawn whole.)
 3. **The database is the ONE source** of the Provider pair. At first start core moves the current env
-   pair into the vault (`LydiaCredentialsService.seedFromEnv`, an INSERT that never replaces a row);
+   pair into the vault (`LydiaCredentialsService.seedFromEnv`: ONE call, and the vault writes the pair
+   together, under a table lock, only when it holds NO Provider row - so a pasted public token is never
+   paired with the env private token, and two instances booting together seed once);
    from then on nothing reads the env values: `LydiaPaymentProvider` takes a credentials source and asks
    the vault at EVERY call. There is no fallback from the vault to the env (a fallback is a signal, never
    a path). Sealed like the Business keys: AES-256-GCM, `common/secret-box.ts`, HKDF from
@@ -35,23 +37,30 @@ refused paste keeps the previous value.
    | Credential | Check | Verdict |
    |---|---|---|
    | Provider public token | `business/create` carrying ONLY `provider_token` | error 1 = known here; 104 = unknown here (or the other environment's) |
-   | Business private key | `auth/vendortoken` (`vendor_token`, `vendor_id`) | `status: ok` pairs; 103 or 102 refuse |
+   | Business private key | `auth/vendortoken` (`vendor_token`, `vendor_id`) | `status: ok` pairs; 103 refuses; 102 (vendor token unknown) says nothing about the key, so it concludes nothing |
    | **Provider PRIVATE token** | **none** | Lydia documents no call that verifies it without an effect: it only signs `business/addcashier`, which GRANTS rights. It is stored as pasted, shown "non verifiable" on the screen, and proves itself at its first use (the next Responsable add) |
 
    An unreachable Lydia concludes nothing: nothing is taken, and a daily check that cannot reach Lydia
    records nothing, so an outage never erases a refusal.
 5. **Daily check, every key.** Core checks the Provider public token and `auth/vendortoken` over EVERY
    stored Business key - each association's active key AND each bridge's standby key (the BDE and Le
-   Cercle hold a historical account active and a Canari-enrolled one on standby) - once the process has
-   run two minutes, then every 24 h (the repo's core-service periodic jobs are `setInterval`, `unref`ed;
-   a restart re-runs it). Each result is recorded beside the key. A refusal is an ERROR line
+   Cercle hold a historical account active and a Canari-enrolled one on standby) - once a day. The
+   rhythm comes from durable state, never from a process clock: core polls (first after two minutes, then
+   every six hours, `setInterval`, `unref`ed) and RUNS only when it wins the claim in `lydia_check_runs`
+   (one row: the claim and the completion), refused while a check completed less than 24 h ago or another
+   instance holds a claim younger than its one-hour lease. A restart or a second instance therefore never
+   repeats the day's check; a run that concluded nothing leaves its claim to lapse. The screen's "Tout
+   verifier" button is not gated. Each result is recorded beside the key. A refusal is an ERROR line
    (`[LYDIA-CREDENTIALS]`, no value) and a red row on the screen with a count banner.
 6. **Association side.** `GET /api/associations/:id/payout-account` answers `lydiaKeyRefused` (true when
-   the last check of ANY Business the association holds was a refusal); the payments panel shows a short
+   the last check of an ACTIVE or PENDING Business of the association was a refusal, on the key it holds
+   NOW: a verdict stores the hash of the key it ran on, so any later write of the key - the admin
+   replace, the onboarding link, a re-issue - makes it inapplicable without any writer having to reset it); the payments panel shows a short
    alert "contact the platform admin" and nothing to paste. A callback whose signature fails to verify
    triggers ONE re-check of its Business (at most every five minutes, a load limit on calls to Lydia):
    the alert always rests on Lydia's own answer, never on a body anyone could forge.
-7. **Where the code lives.** Social-service holds the encryption secret, so it holds the vault (table
+7. **Where the code lives.** A paste for a vendor token no association holds is a 404 asked of the vault
+   BEFORE Lydia is probed. Social-service holds the encryption secret, so it holds the vault (table
    `lydia_platform_credentials`, `lydia_business_key_status`, migration 244, additive and not held) and
    exposes it on `internal/payments/lydia-credentials/*` (X-Internal-Secret, never routed by nginx).
    Core-service owns the admin routes (`users/admin/platform/lydia-credentials`), the checks (it holds the
@@ -63,11 +72,16 @@ refused paste keeps the previous value.
    for this account?" could not be answered. Table `lydia_account_events` (migration 244, append-only, only
    `appendLydiaAccountEvent` writes it) holds, for every held Business (active, standby, historical) or
    one whose enrolment is in flight: each business webhook received (type, always UNSIGNED, time -
-   journaled by core before it acts, only for a token an account holds or is enrolling, so a forger cannot
-   grow the table), each readiness change (the Lydia code 5 or 2701 and its stored sentence, or `ready`),
+   journaled by core before it acts, only for a token an account holds or is enrolling), each readiness change (the Lydia code 5 or 2701 and its stored sentence, or `ready`),
    each manual validation (the admin's id, sent as `X-Actor-Id`), each credential check (result) and each
-   key change (actor and last four characters, NEVER the value). The screen shows the latest eight per
-   account, newest first, in plain French behind a "Historique du compte" disclosure. The `actor` column is
+   key change (actor and last four characters, NEVER the value). **Webhooks are folded per token and
+   event, and checks per token and result**: one row each, carrying a count, the first and the last time
+   seen (a unique index and an upsert), so a message that repeats - the route is public upstream and the
+   tokens are not secret - can neither grow the table nor push the other facts out of the screen. Every
+   other kind is one row per real event. The screen reads the latest FIVE rows of EACH kind per account
+   (a per-account, per-kind read on the `(vendorToken, kind, at DESC)` index, bounded by accounts times
+   kinds, never by the table), newest first, in plain French behind a "Historique du compte" disclosure; a
+   folded row says how many times it was seen. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
 
 ## What the lead removes next (owner-only files untouched here)

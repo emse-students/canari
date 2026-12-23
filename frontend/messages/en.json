@@ -5257,6 +5257,7 @@
   "admin_lydia_cred_event_manual": "Validated by hand by {name}.",
   "admin_lydia_cred_event_check_ok": "Check: Lydia accepts the key.",
   "admin_lydia_cred_event_check_refused": "Check: Lydia refuses the key.",
+  "admin_lydia_cred_event_repeated": "{text} (times seen: {count}, date of the latest)",
   "admin_lydia_cred_event_key": "Key changed by {name} (it ends with {last4}).",
   "payments_lydia_key_refused": "Lydia refuses the key of your account. Contact the platform administrator, who will deal with it: you have nothing to paste.",
   "payments_lydia_key_refused_info_label": "Why does it matter?",
