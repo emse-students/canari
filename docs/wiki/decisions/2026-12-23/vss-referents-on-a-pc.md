@@ -38,5 +38,12 @@
    other device of the referent and the colleagues' phones are told "X a ajouté un ordinateur" from the chain.
 4. **Synced passkeys are accepted and said plainly** behind an (i): opening needs the cloud account (Apple or
    Google) AND a copy of the browser data. The backup flags are read and kept.
-5. **The rule's compatibility**: a release floor (the rule ships in the phones first, the web opens after) rather
-   than a new chain label, which would fork every signed chain.
+5. **The rule's compatibility** (lead's decision, reversible): a NEW wire entry type 12 `add-own-web-device`,
+   the only way a PC is admitted; type 4, add-referent, genesis and a strong add-device carrying a `web` card are
+   void; every chain entry signed by a `web` device is void. An old phone returns update-required at the PC's
+   admission, for that scheme only. This replaces the release floor of the first design (a server could stop
+   sending the floor, released cores do not enforce a platform byte, and a global floor locks everyone out), and
+   no new chain label. Dossier-level steps stay allowed from a PC on purpose.
+6. **A copied PC key is accepted, with rotation.** One load of a trapped page while the space is open can copy the
+   PC's own secret and read every later dossier generation sealed to it, silently, as long as the PC stays in the
+   team. Mitigation: re-pairing removes the old PC device first; an (i) advises re-pairing from time to time.

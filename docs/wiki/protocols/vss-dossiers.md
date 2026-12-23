@@ -118,9 +118,9 @@ bringing one is void. `vss-dead-keys.txt` holds both copies to it.
   chain cannot be repaired from inside, and a new pin is the recovery.
 - Removing a referent shows whom they coopted and can remove them in the same act.
 - Every device entry carries its platform, so a key claimed outside an app is visible to all.
-- **Planned ([vss-referent-pc](vss-referent-pc.md))**: an entry signed by a device whose platform is `web`
-  is void for every governing act (add or remove a device, add a referent, propose, approve, succeed the root);
-  it ships as a release floor before any `web` device can exist.
+- **Planned ([vss-referent-pc](vss-referent-pc.md))**: a new entry type 12 `add-own-web-device` is the only way a
+  `web` device is admitted; every chain entry signed by a `web` device is void, and type 4, `add-referent` or
+  `genesis` carrying a `web` card is void. Old cores answer update-required at type 12.
 
 **Pins.** Each app release compiles, per dispositif open to real deposits, the genesis hash and a
 **checkpoint**: the length and hash of the chain at that date. A chain that does not contain both is
