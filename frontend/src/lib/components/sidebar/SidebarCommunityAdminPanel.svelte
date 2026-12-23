@@ -312,11 +312,17 @@
   /** Loads members + their highest role from the workspace listing (server-authoritative). */
   async function loadCommunityMembers() {
     if (!selectedWorkspace) return;
+    const workspaceDbId = selectedWorkspace.workspaceDbId;
+    if (!workspaceDbId) {
+      Log.w('ADMIN', 'ERROR the community row holds no id: the members are not read');
+      membersError = m.chat_community_load_members_error();
+      return;
+    }
     const loadToken = ++membersLoadToken;
     membersLoading = true;
     membersError = '';
     try {
-      const wsData = (await channelService.getWorkspaceBySlug(selectedWorkspace.id)) as {
+      const wsData = (await channelService.getWorkspaceDetailById(workspaceDbId)) as {
         members?: Array<{ userId: string; roleIds?: string[] }>;
         roles?: Array<{
           id: string;
@@ -349,6 +355,12 @@
   /** Loads workspace roles and their base permissions for the permission grid. */
   async function loadRolesAndPermissions() {
     if (!selectedWorkspace) return;
+    const workspaceDbId = selectedWorkspace.workspaceDbId;
+    if (!workspaceDbId) {
+      Log.w('ADMIN', 'ERROR the community row holds no id: the roles are not read');
+      rolesError = m.chat_community_roles_load_error();
+      return;
+    }
     rolesLoading = true;
     rolesError = '';
     try {
@@ -356,7 +368,7 @@
       // permissions, where this used to ask once per role (5 to 15 distinct addresses). A role
       // WITHOUT its list is not a role that grants nothing (a Moderateur role drawn as emptied,
       // production 2026-11-10): the helper throws, and the whole load fails out loud, below.
-      const { roles: listed, permissions } = await readCommunityRoles(selectedWorkspace.id);
+      const { roles: listed, permissions } = await readCommunityRoles(workspaceDbId);
       applyListedRoles(listed);
       globalChannels.setRolePermissions(permissions);
     } catch (e) {

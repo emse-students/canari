@@ -125,6 +125,19 @@ export class ChannelsController {
     return this.service.getWorkspaceBySlug(slug, xUserId.trim().toLowerCase());
   }
 
+  /**
+   * The same answer as `workspaces/by-slug/:slug`, looked up by the community's id (sealed names,
+   * slice E2d). Declared AFTER by-slug so a slug named `detail` still reaches by-slug.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('workspaces/:workspaceId/detail')
+  getWorkspaceDetailById(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string
+  ) {
+    return this.service.getWorkspaceDetailById(workspaceId, xUserId.trim().toLowerCase());
+  }
+
   /** Returns all workspaces the calling user belongs to. */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/user/me')

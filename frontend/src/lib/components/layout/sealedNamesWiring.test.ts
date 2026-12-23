@@ -62,3 +62,39 @@ describe('/c/join/[token] - the named form of a link', () => {
     expect(joinPage).not.toContain('voucherFromInviteFragment(inviteFragment');
   });
 });
+
+describe('slice E2d - a community is reached by its id, never by its slug', () => {
+  it('lands a fresh joiner through the id the accept answer carries', () => {
+    expect(joinPage).toContain('const { workspaceId } = await channelService.acceptInvite');
+    expect(joinPage).toContain('channelService.getWorkspaceDetailById(workspaceId)');
+    expect(joinPage).not.toContain('getWorkspaceBySlug');
+  });
+
+  it('the admin panel and the role grid read the detail by the community id', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    const roles = read('src/lib/utils/chat/communityRolesRead.ts');
+    expect(panel).toContain('channelService.getWorkspaceDetailById(workspaceDbId)');
+    expect(panel).toContain('readCommunityRoles(workspaceDbId)');
+    expect(panel).not.toContain('getWorkspaceBySlug');
+    expect(roles).toContain('getWorkspaceDetailById(workspaceId)');
+    expect(roles).not.toContain('getWorkspaceBySlug');
+  });
+
+  it('a community row with no id is a user-facing error and an accusing log, never a blank panel', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    expect(panel).toMatch(
+      /Log\.w\('ADMIN', 'ERROR the community row holds no id: the members are not read'\);\s*membersError = m\.chat_community_load_members_error\(\);/
+    );
+    expect(panel).toMatch(
+      /Log\.w\('ADMIN', 'ERROR the community row holds no id: the roles are not read'\);\s*rolesError = m\.chat_community_roles_load_error\(\);/
+    );
+    expect(joinPage).toContain("Log.w('JOIN', 'ERROR the accept answer carries no community id");
+    expect(joinPage).not.toContain('console.warn');
+  });
+
+  it('the delete dialog compares the typed text with the shown name on the device (row 7)', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    expect(panel).toMatch(/requireText: name,/);
+    expect(panel).toContain("onDeleteWorkspace?.(selectedWorkspace?.workspaceDbId ?? '', name);");
+  });
+});

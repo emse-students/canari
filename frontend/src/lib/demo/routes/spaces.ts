@@ -46,7 +46,7 @@ const DETAIL: WorkspaceDetailDto = {
 };
 
 get<WorkspaceDto[]>('/api/channels/workspaces/user/me', () => [DEMO_WORKSPACE]);
-get<WorkspaceDetailDto>('/api/channels/workspaces/by-slug/:slug', () => DETAIL);
+get<WorkspaceDetailDto>('/api/channels/workspaces/:id/detail', () => DETAIL);
 get('/api/channels/unread-counts', () => ({ asOf: DEMO_NOW_MS, counts: {} }));
 get<ChannelDto[]>('/api/channels/workspace/:id/user/me', () => DEMO_CHANNELS);
 // The sealed state records (sealed-names): the demo community has none, and says the writer is off.

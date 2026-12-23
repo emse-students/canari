@@ -143,6 +143,7 @@ maybe('accepting a community invite link against PostgreSQL', () => {
     const { id, token } = await link(3);
     await expect(service.acceptWorkspaceInvite(token, 'joiner-a')).resolves.toEqual({
       workspaceSlug: 'w-invite',
+      workspaceId: WS,
       alreadyMember: false,
     });
     const [row]: { roleIds: string }[] = await q(
