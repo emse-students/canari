@@ -114,13 +114,9 @@ deleted in the pull request that added this gate, with its service code, its tes
 
 ## Orphans to decide (owner, 2026-12-23)
 
-One route stays in `ORPHANS_TO_DECIDE`: the lead keeps it because it gets a screen (the space moderation list); the backlog entry
-[route-callers-orphans](backlog.d/route-callers-orphans.md) is the screen or the removal. **Never add a new one:** a new
-route needs its caller, or an exception with a reason, in the pull request that adds it.
-
-| Route                                | Service | What was found                                                                                    | Recommendation                                   |
-| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `GET /api/posts/space-pins/:spaceId` | social  | the governor's list of a space's pins; the pin and unpin routes have a screen, the list never did | add it to the space moderation screen, or remove |
+`ORPHANS_TO_DECIDE` is EMPTY since 2026-12-23: the last one, `GET /api/posts/space-pins/:spaceId`, got its screen (the
+moderation "Epingles" tab, [admin](frontend/modules/admin.md#moderation)). **Never add one:** a new route needs its
+caller, or an exception with a reason, in the pull request that adds it.
 
 ## Adding a route
 

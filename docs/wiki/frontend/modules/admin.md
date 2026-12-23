@@ -638,7 +638,7 @@ sent to Google Play.
 
 ## Moderation
 
-Three tabs (plus the withdrawn broadcasters, the journal and, for the platform admin, the pinned posts - below), open to a content moderator (BDE `MODERATE`) or a platform admin - the same tier every
+Three tabs (plus the withdrawn broadcasters, the journal and the pinned posts - below), open to a content moderator (BDE `MODERATE`) or a platform admin - the same tier every
 endpoint behind them accepts:
 
 | Tab | Reads | Acts |
@@ -647,13 +647,12 @@ endpoint behind them accepts:
 | Hidden posts | `GET /api/posts/hidden` | unhide, delete, mute; the row names the publishing association first (`associationId`, `associationName`, `associationLogoUrl`, all from the `associations` table via a LEFT JOIN, never rebuilt from a slug) and the author second |
 | Muted users | `GET /api/moderation/muted` | unmute |
 
-**Pinned tab (owner, 2026-12-23), platform admin only.** `ModerationPinsList`: a space picker (`listSpaces`, which only
-the platform admin may call, so the tab is drawn for that tier and a `?tab=pins` of anyone else lands on Reports),
-then `GET /api/posts/space-pins/:spaceId` (`listSpacePins`) as rows - "Affiche en tete" for the 3 shown, "En attente"
+**Pinned tab (owner, 2026-12-23), for whoever holds the pin right.** `ModerationPinsList`: a space picker fed by
+`GET /api/posts/space-pins/spaces` (`listPinnableSpaces`: every space for the platform admin, the spaces whose BDE the
+caller holds `MODERATE` in otherwise - the predicate of `MAY_PIN_IN_SPACE_SQL`, `PINNABLE_SPACES_SQL`), then `GET /api/posts/space-pins/:spaceId` (`listSpacePins`) as rows - "Affiche en tete" for the 3 shown, "En attente"
 for the rest - with the post's text from one `getPostsByIds` (a post the reader may not see reads "Post indisponible")
 and a "Desepingler" button on each, the same `unpinPost` as the post card's menu; the list is read again after an unpin
-(the server promotes a pending pin). A BDE `MODERATE` holder of a space may pin there but has no way to list spaces yet:
-[backlog entry](../../backlog.d/space-pins-bde-moderator-spaces.md).
+(the server promotes a pending pin).
 
 **There is ONE report store.** `content_reports`, written by `POST /api/moderation/reports` and read
 by this queue. A second one existed until 2026-08-27 - a `reports` JSONB column on `posts`, written

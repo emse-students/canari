@@ -85,10 +85,7 @@
   type Tab = (typeof TABS)[number];
 
   // `?tab=` keeps the segment across a reload; written as a shallow `goto`, see `tabQuery`.
-  // The pins tab lists spaces, which only the platform admin may enumerate (`listSpaces`): drawn for that tier, and a `?tab=pins` of anyone else lands on the reports.
-  const showPinsTab = isGlobalAdmin();
-  const firstTab = parseTab(page.url.searchParams.get('tab'), TABS, 'reports');
-  let tab = $state<Tab>(firstTab === 'pins' && !showPinsTab ? 'reports' : firstTab);
+  let tab = $state<Tab>(parseTab(page.url.searchParams.get('tab'), TABS, 'reports'));
   let reports = $state<ContentReport[]>([]);
   let mutedUsers = $state<MutedUser[]>([]);
   let hiddenPosts = $state<HiddenPost[]>([]);
@@ -727,7 +724,7 @@
       badgeClass: 'bg-red-500 text-white',
     },
     { key: 'journal', label: m.moderation_journal_tab(), icon: ScrollText },
-    ...(showPinsTab ? [{ key: 'pins' as const, label: m.moderation_pins_tab(), icon: Pin }] : []),
+    { key: 'pins', label: m.moderation_pins_tab(), icon: Pin },
   ]}
   value={tab}
   onSelect={switchTab}
@@ -1374,7 +1371,7 @@
   />
 {/if}
 
-{#if tab === 'pins' && showPinsTab}
+{#if tab === 'pins'}
   <ModerationPinsList />
 {/if}
 

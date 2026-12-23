@@ -4,7 +4,7 @@ const apiFetch = vi.fn();
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: (...a: unknown[]) => apiFetch(...a) }));
 vi.mock('$lib/utils/apiUrl', () => ({ socialUrl: () => 'https://x.test' }));
 
-import { listSpacePins } from './api';
+import { listPinnableSpaces, listSpacePins } from './api';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -28,5 +28,14 @@ describe('listSpacePins', () => {
   it('throws on a refusal (a caller who may not pin there)', async () => {
     apiFetch.mockResolvedValue(json(403, { code: 'space_pin_forbidden', message: 'no' }));
     await expect(listSpacePins('space-1')).rejects.toBeTruthy();
+  });
+});
+
+describe('listPinnableSpaces', () => {
+  it('reads GET /api/posts/space-pins/spaces', async () => {
+    const spaces = [{ id: 's1', formation: 'ISMIN', campus: 'GARDANNE' }];
+    apiFetch.mockResolvedValue(json(200, spaces));
+    expect(await listPinnableSpaces()).toEqual(spaces);
+    expect(apiFetch.mock.calls[0][0]).toBe('https://x.test/api/posts/space-pins/spaces');
   });
 });

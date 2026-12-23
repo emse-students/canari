@@ -10,18 +10,15 @@ import { m } from '$lib/paraglide/messages';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
 const api = vi.hoisted(() => ({
-  listSpaces: vi.fn(),
+  listPinnableSpaces: vi.fn(),
   listSpacePins: vi.fn(),
   getPostsByIds: vi.fn(),
   unpinPost: vi.fn(),
   showToast: vi.fn(),
 }));
-vi.mock('$lib/associations/api', async (orig) => ({
-  ...(await orig<typeof import('$lib/associations/api')>()),
-  listSpaces: api.listSpaces,
-}));
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
+  listPinnableSpaces: api.listPinnableSpaces,
   listSpacePins: api.listSpacePins,
   getPostsByIds: api.getPostsByIds,
   unpinPost: api.unpinPost,
@@ -64,9 +61,9 @@ async function chooseSpace(target: HTMLElement, n: number) {
 
 beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
-  api.listSpaces.mockResolvedValue([
-    { id: 's1', formation: 'ISMIN', campus: 'GARDANNE', openedAt: '2026-01-01', bde: null },
-    { id: 's2', formation: 'ICM', campus: 'SAINT_ETIENNE', openedAt: '2026-01-01', bde: null },
+  api.listPinnableSpaces.mockResolvedValue([
+    { id: 's1', formation: 'ISMIN', campus: 'GARDANNE' },
+    { id: 's2', formation: 'ICM', campus: 'SAINT_ETIENNE' },
   ]);
   api.getPostsByIds.mockResolvedValue({
     p1: { post: { id: 'p1', markdown: '# Welcome **all**' } },
@@ -77,6 +74,13 @@ describe('ModerationPinsList', () => {
   it('asks for a space first and reads no pins before one is chosen', async () => {
     const target = await render();
     expect(target.querySelector('[data-moderation-pins-pick]')).not.toBeNull();
+    expect(api.listSpacePins).not.toHaveBeenCalled();
+  });
+
+  it('says so, and offers no picker choice, for a holder who governs no space', async () => {
+    api.listPinnableSpaces.mockResolvedValue([]);
+    const target = await render();
+    expect(target.querySelector('[data-moderation-pins-no-space]')).not.toBeNull();
     expect(api.listSpacePins).not.toHaveBeenCalled();
   });
 

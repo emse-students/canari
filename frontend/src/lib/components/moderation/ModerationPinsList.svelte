@@ -7,11 +7,12 @@
   import { Log } from '$lib/utils/Log';
   import { createLatestOnly } from '$lib/utils/latestOnly';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { listSpaces, type SpaceRow } from '$lib/associations/api';
   import {
     getPostsByIds,
+    listPinnableSpaces,
     listSpacePins,
     unpinPost,
+    type PinnableSpace,
     type PostByIdResult,
     type SpacePinEntry,
   } from '$lib/posts/api';
@@ -24,14 +25,15 @@
    *
    * Reads `GET /api/posts/space-pins/:spaceId`, which the server refuses to anyone who may not pin
    * in that space (platform admin, or `MODERATE` in the space's BDE): who may pin is who sees this.
-   * The space list is the platform admin's (`listSpaces`), so the tab is drawn for that tier.
+   * The picker is `listPinnableSpaces`: every space for the platform admin, the spaces of their BDE
+   * for a `MODERATE` holder - the same predicate, so the tab is for whoever holds the pin right.
    */
   interface PinRow extends SpacePinEntry {
     /** The post's first line, or `null` when the server did not serve it to this reader. */
     excerpt: string | null;
   }
 
-  let spaces = $state<SpaceRow[]>([]);
+  let spaces = $state<PinnableSpace[]>([]);
   let spaceId = $state('');
   let rows = $state<PinRow[]>([]);
   let loadingSpaces = $state(true);
@@ -61,7 +63,7 @@
   async function loadSpaces() {
     Log.d('ModerationPinsList.loadSpaces', 'reading the spaces');
     try {
-      spaces = await listSpaces();
+      spaces = await listPinnableSpaces();
     } catch (err) {
       Log.d('ModerationPinsList.loadSpaces failed', err);
       error = m.moderation_pins_load_spaces_error();
@@ -145,7 +147,11 @@
     </div>
   {/if}
 
-  {#if !spaceId}
+  {#if !loadingSpaces && spaces.length === 0 && !error}
+    <p class="text-text-muted py-10 text-center text-sm" data-moderation-pins-no-space>
+      {m.moderation_pins_no_space()}
+    </p>
+  {:else if !spaceId}
     <p class="text-text-muted py-10 text-center text-sm" data-moderation-pins-pick>
       {m.moderation_pins_pick()}
     </p>
