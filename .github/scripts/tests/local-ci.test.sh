@@ -167,6 +167,23 @@ out=$(push_hook "$head") || rc=$?
 check "the same commit pushed again is not re-checked (the stamp)" "a verified commit was checked again or refused (rc=$rc): $out" \
   test "$rc" -eq 0 -a -n "$(grep -F 'already passed every local check' <<<"$out" || true)" -a -z "$(grep -F '] control-characters' <<<"$out" || true)"
 
+# A remote head PAST the stamp (the branch updated with main on GitHub) is the base, not the stamp:
+# the range from the older stamp would carry every file the update brought in.
+git -C "$p" switch -q -c updated
+echo "merged" >"$p/merged.txt"
+git -C "$p" add merged.txt
+git -C "$p" commit -qm "remote update"
+remote_head=$(git -C "$p" rev-parse HEAD)
+echo "next" >"$p/next.txt"
+git -C "$p" add next.txt
+git -C "$p" commit -qm next
+rc=0
+out=$(push_hook "$(git -C "$p" rev-parse HEAD)" refs/heads/updated "$remote_head") || rc=$?
+check "a stamp older than the remote head is not the base" "the older stamp was taken as the base (rc=$rc): $out" \
+  test "$rc" -eq 0 -a -z "$(grep -F 'was verified; checking only' <<<"$out" || true)" -a -n "$(grep -F "against ${remote_head:0:12}" <<<"$out" || true)"
+git -C "$p" switch -q feature
+printf '%s\n' "$head" >"$stamp_file"
+
 rc=0
 out=$(push_hook "$head" refs/heads/main "$ZERO") || rc=$?
 check "a push to main is refused by name" "a push to main was let through (rc=$rc): $out" \

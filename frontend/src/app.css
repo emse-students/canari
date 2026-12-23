@@ -2597,20 +2597,44 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   .chat-glass-chrome .chat-messages-scroll {
     padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
     scroll-padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
-    /* MESSAGES FADE OUT UNDER THE FLOATING HEADER instead of being sliced behind it (owner,
-       2026-12-23). One mask on the scroller, so no per-message work and a static paint while
-       scrolling. It is opaque from 0.5rem below the header, 0.25rem ABOVE the padding, so the
-       oldest message at scrollTop 0 sits fully in the clear. A mask paints only, it takes no
-       touch: pointer events, and the siblings (banners, chips, composer), are untouched. */
+    /* MESSAGES DISSOLVE UNDER THE FLOATING HEADER instead of being sliced behind it (owner,
+       2026-12-23, twice: "je vois toujours distinctement la barre"). The scroller itself starts
+       BELOW the status bar (the app shell pads the safe area), so its top edge is a hard clip: the
+       first version, a LINEAR ramp from alpha 0, still showed that edge on a dark image because a
+       linear ramp gains 10% in its first tenth. The ramp is now a smoothstep (3t^2 - 2t^3, eleven
+       stops): alpha stays near 0 at the clip so nothing reads as an edge, and it eases into full
+       opacity at `--chat-fade-end`, 0.5rem below the header, 0.25rem ABOVE the padding, so the
+       oldest message at scrollTop 0 sits fully in the clear. One mask on the scroller: no
+       per-message work, a static paint while scrolling. A mask paints only, it takes no touch:
+       pointer events, and the siblings (banners, chips, composer), are untouched. */
+    --chat-fade-end: calc(var(--chat-header-height, 0px) + 0.5rem);
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--chat-header-height, 0px) + 0.5rem)
+      rgb(0 0 0 / 0.028) calc(var(--chat-fade-end) * 0.1),
+      rgb(0 0 0 / 0.104) calc(var(--chat-fade-end) * 0.2),
+      rgb(0 0 0 / 0.216) calc(var(--chat-fade-end) * 0.3),
+      rgb(0 0 0 / 0.352) calc(var(--chat-fade-end) * 0.4),
+      rgb(0 0 0 / 0.5) calc(var(--chat-fade-end) * 0.5),
+      rgb(0 0 0 / 0.648) calc(var(--chat-fade-end) * 0.6),
+      rgb(0 0 0 / 0.784) calc(var(--chat-fade-end) * 0.7),
+      rgb(0 0 0 / 0.896) calc(var(--chat-fade-end) * 0.8),
+      rgb(0 0 0 / 0.972) calc(var(--chat-fade-end) * 0.9),
+      rgb(0 0 0 / 1) calc(var(--chat-fade-end) * 1)
     );
     mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--chat-header-height, 0px) + 0.5rem)
+      rgb(0 0 0 / 0.028) calc(var(--chat-fade-end) * 0.1),
+      rgb(0 0 0 / 0.104) calc(var(--chat-fade-end) * 0.2),
+      rgb(0 0 0 / 0.216) calc(var(--chat-fade-end) * 0.3),
+      rgb(0 0 0 / 0.352) calc(var(--chat-fade-end) * 0.4),
+      rgb(0 0 0 / 0.5) calc(var(--chat-fade-end) * 0.5),
+      rgb(0 0 0 / 0.648) calc(var(--chat-fade-end) * 0.6),
+      rgb(0 0 0 / 0.784) calc(var(--chat-fade-end) * 0.7),
+      rgb(0 0 0 / 0.896) calc(var(--chat-fade-end) * 0.8),
+      rgb(0 0 0 / 0.972) calc(var(--chat-fade-end) * 0.9),
+      rgb(0 0 0 / 1) calc(var(--chat-fade-end) * 1)
     );
   }
 

@@ -499,11 +499,15 @@ mode_push() {
 
 # The base the plan starts from: <base>, or the verified commit (the stamp) when HEAD contains it -
 # its tree passed every check its range owed, so the tree difference from it is exactly what came
-# in since.
+# in since. A stamp OLDER than <base> (an ancestor of it) is not taken: a branch brought up to date
+# with main on GitHub (`gh pr update-branch`) has a remote head past the stamp, and the range from
+# the stamp would carry all of main's merged files - thousands of paths, past the argument limit
+# of the changed-files lint.
 stamp_base() { # <base> <head>
   local stamped
   stamped="$(cat "$STAMP" 2>/dev/null || true)"
-  if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null; then
+  if [ -n "$stamped" ] && [ "$stamped" != "$2" ] && git merge-base --is-ancestor "$stamped" "$2" 2>/dev/null &&
+    ! { [ "$stamped" != "$1" ] && git merge-base --is-ancestor "$stamped" "$1" 2>/dev/null; }; then
     say "[push] ${stamped:0:12} was verified; checking only what has come in since" >&2
     echo "$stamped"
     return 0
