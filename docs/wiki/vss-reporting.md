@@ -46,8 +46,6 @@ What it does NOT cover, stated as plainly:
 
 ## Dispositifs - the unit of everything
 
-The steps from creating the first real one to opening it: [vss-first-scheme](vss-first-scheme.md).
-
 A **dispositif** is one reporting scheme: its referent chain, its form, its emergency resources, its
 acknowledgement text and its dossiers. The model is multi-dispositif from the start; ONE is created,
 for the student association of the Saint-Etienne campus. Another campus gets its own without a
@@ -260,16 +258,8 @@ The screens, the door, joining face to face, the handover walk, and how an act i
   questions, the emergency resources list. None blocks the demo. (Retention and erase delay are decided
   and changeable per scheme: 5 years, 14 days.)
 
-## Slices (planned)
+## Slices (all built)
 
-1. Core and server: the sealing and chain rules, dispositifs, the unauthenticated routes,
-   proof-of-work, the switch.
-2. Depositor: the form, the deposit, the follow-up code, the chat.
-3. Referents, in two parts. **3a (built)**: the locked space, the team and its acts, cooptation face to
-   face, reading and answering, the handover walk, the signed document, the administrator's creation.
-   **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
-   attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
-   entries a restored server lost.
-4. (BUILT, 2026-12-19) Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
-   decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
-   protocol already carried them with the life cycle, and the reminder is read from them.
+Core and server; the depositor's pages; the referents' space (locked space, team, cooptation, handover, signed
+document, notes, attachments, notifications); the life cycle (2026-12-19). Opening the first real scheme:
+[vss-first-scheme](vss-first-scheme.md).
