@@ -550,9 +550,7 @@ const BENIGN = [
 // and its 404 is the same benign case reaching the same fallback. Found 2026-08-23 on GRP-7, where
 // it was the only thing standing between a correct check and a clean run. Still an ENUMERATION, not
 // a widening - `[0-9a-f]{64}|system` cannot match an arbitrary path segment.
-const BENIGN_HTTP = [
-  { path: /\/api\/users\/(?:[0-9a-f]{64}|system)\/avatar$/, status: [404] },
-];
+const BENIGN_HTTP = [{ path: /\/api\/users\/(?:[0-9a-f]{64}|system)\/avatar$/, status: [404] }];
 
 /** True when this exact (path, status) pair is one of the understood failures. */
 const isBenignFailure = (pathname, status) =>
@@ -1463,7 +1461,10 @@ export function consoleDump(observers) {
  * @returns {{text: string, level: string}[]}
  */
 export function consoleEntries(cx) {
-  return entriesOf((cx.consumed ?? []).concat(cx.events)).map(({ text, level }) => ({ text, level }));
+  return entriesOf((cx.consumed ?? []).concat(cx.events)).map(({ text, level }) => ({
+    text,
+    level,
+  }));
 }
 
 /**
@@ -2860,7 +2861,6 @@ export const AUTH_TEARDOWN_NARRATION = [/^\[A\] clear$/, /^\[A\] ws-$/];
  */
 export const BLOCK_LIST_READ_NARRATION = [/^\[blocks\.listBlockedUsers\]$/];
 
-
 /** The overlay stack registering and releasing the panels a check opens, and a navigation closing them. */
 export const OVERLAY_STACK_NARRATION = [
   /^\[overlayStack\] (?:register|release) \w+#\d+, depth \d+$/,
@@ -2868,7 +2868,8 @@ export const OVERLAY_STACK_NARRATION = [
 ];
 
 /** The drain's checkpoint of progress markers: a boot step, said once per ingest. */
-export const BULK_INGEST_CHECKPOINT = /^\[MLS\] Bulk ingest checkpoint landed - committing its progress markers\.$/;
+export const BULK_INGEST_CHECKPOINT =
+  /^\[MLS\] Bulk ingest checkpoint landed - committing its progress markers\.$/;
 /**
  * THE DECISIONS A WEB SEAT LOGS AT DEBUG WHILE IT COMES UP, read on ADM-11 and ADM-12 against dev
  * (2026-12-22), where W6 was PASS-DIRTY on them with no warn and no error. Each is the entry or
@@ -2881,10 +2882,7 @@ export const BULK_INGEST_CHECKPOINT = /^\[MLS\] Bulk ingest checkpoint landed - 
  * `atLevels(['debug'])`, so the same words at another level stay dirt too.
  */
 export const STARTUP_DECISION_NARRATION = [
-  atLevels(
-    ['debug'],
-    /^\[NAV\] place-seen \S+: baseline (?:null|\d+) -> \d+ \(total \d+\)$/
-  ),
+  atLevels(['debug'], /^\[NAV\] place-seen \S+: baseline (?:null|\d+) -> \d+ \(total \d+\)$/),
   atLevels(
     ['debug'],
     /^\[liveListSignal\] (?:(?:frame|socket-open): (?:no feed card is mounted here, nothing asked|the feed card reads the list)|another tab heard a change of the live list)$/
@@ -3445,8 +3443,8 @@ export const DEVICE_PANEL_NARRATION = [
  * re-encode, the upload and the publish. Measured on the Mi 9T on 2026-10-02, where they were the
  * whole of REEL-1's and REEL-2's `unexplained`. A failure spelling - `the reel limits could not be
  * read`, `failed at`, `cancelled by the member` after a publish - is NOT here: it is the finding.
- * The feed the reel lands on adds two lines of its own (`[media-seg]` streaming a feed video,
- * `[my-reels]` holding the member's list) and the caption field one (`KeyboardHeightMemory`).
+ * The feed the reel lands on adds a line of its own (`[media-seg]` streaming a feed video) and the
+ * caption field one (`KeyboardHeightMemory`).
  */
 export const REEL_NARRATION = [
   /^\[camera\] opening (environment|user)$/,
@@ -3466,8 +3464,6 @@ export const REEL_NARRATION = [
   /^\[video-prep\] done in \d+ ms: \d+ -> \d+ bytes, .+$/,
   /^\[media\] encryptAndUpload: .+, \d+ bytes, .+$/,
   /^\[media-seg\] stream \S+ \(.+\) through MediaSource$/,
-  /^\[my-reels\] \d+ live reels$/,
-  /^\[my-reels\] \S+ is newer than the list: asking again$/,
   /^\[VIDEO\] viewer opens with (the app's|its own) sound$/,
   /^\[KeyboardHeightMemory\] portrait: \d+px$/,
 ];

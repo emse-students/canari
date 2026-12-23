@@ -117,7 +117,7 @@ and [`mls-graine-state-machine.md`](mls-graine-state-machine.md) - the same ladd
    push-cache merge on resume (`mergeFcmMessagesAndAnnounce`), and discovery. The restore's prune
    keeps a row written after it read the store, which that read could not have returned.
 
-5. **Stale / kick flows** - Server metadata (`DeviceGroupMembership`, whose enum is exactly `pending` | `active` - `welcome_sent`, `welcome_received` and `stale` were retired by `001_device_group_status_enum.sql` and this page named them for a year afterwards) must match MLS reality. After remove commits, the client calls **`POST /api/mls/kick-stale-device`** (single device; used by `kickStaleDevice()` in MLS services) or **`POST /api/mls/kick-stale-user`** (all devices of a user).
+5. **Stale / kick flows** - Server metadata (`DeviceGroupMembership`, whose enum is exactly `pending` | `active` - `welcome_sent`, `welcome_received` and `stale` were retired by `001_device_group_status_enum.sql` and this page named them for a year afterwards) must match MLS reality. After remove commits, the client calls **`POST /api/mls/kick-stale-device`** (single device; used by `kickStaleDevice()` in MLS services).
 
 6. **Last resort** - Full resync / re-login / clearing local MLS state is outside normal operation; prefer fixing the specific gap (queue item, epoch, membership row) first.
 
@@ -330,7 +330,7 @@ The other high-count lines of that window are per event: 114 `read_watermark` fr
 | A refused GroupInfo read terminates the ladder | 403 is typed at the throw, survives `externalJoin`, retires the conversation; 401/404/5xx and a `200`-with-`null` stay retryable | `mlsDeliveryApi.groupStatus.test.ts`, `BaseMlsService.externalJoin.test.ts`, `recovery.test.ts` |
 | Every entrance is the seam | `processPendingInvitations` drives `requestReAdd` and never `sendWelcomeRequest`; a rejected seam is logged and the pass continues; a group the server says is gone reaches cleanup instead | `actions.pendingInvitations.test.ts` |
 | The not-ready instant answers "since when" | first mark wins, a second does not move it, cleared marker reads undefined, an unusable value loses only the age | `notReadyRegistry.test.ts` |
-| Kick API | Authenticated clients only | `HeaderAuthGuard` on `kick-stale-device`, `kick-stale-user` |
+| Kick API                                       | Authenticated clients only                                                                                                                                                                                                                           | `HeaderAuthGuard` on `kick-stale-device`                                                                                                                      |
 
 ## Backend identity binding
 

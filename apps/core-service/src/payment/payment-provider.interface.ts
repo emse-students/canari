@@ -163,7 +163,7 @@ export type PaymentProviderId = 'lydia' | 'disabled';
 export interface PaymentProvider {
   readonly id: PaymentProviderId;
 
-  isConfigured(): boolean;
+  isConfigured(): boolean | Promise<boolean>;
 
   createOnboarding(params: OnboardingParams): Promise<OnboardingResult>;
   getAccountStatus(accountId: string): Promise<{ chargesEnabled: boolean }>;

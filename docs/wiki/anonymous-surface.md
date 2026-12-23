@@ -51,7 +51,6 @@ roster's.
 | `GET /api/associations/users/:userId/memberships` | **closed** | a person's profile; the showcase has none |
 | `GET /api/associations/users/:userId/role-history` | **closed** | same |
 | `GET /api/associations/:id/products` | **closed** | the shop; the showcase has none |
-| `GET /api/associations/categories` | **closed** | a legacy shim answering `[]` since migration 147 replaced the global categories by per-map zones; the showcase never read it |
 | `GET /api/forms/:id/calendar-link` | **closed** | an agenda entry; the showcase has no agenda |
 | `GET /api/public/posts` (the 500 newest association posts) | **closed (owner 2026-11-02)** - the route is gone | a feed, not a link preview; its one consumer, the sitemap, lists no post any more |
 | `GET /api/public/associations`, `.../slug/:slug` | kept | the showcase's own source: exactly its entity fields. `?space=<formation>:<campus>` (owner, 2026-11-08) keeps only the entities whose audience reaches that space - for associations the carte's set plus that space's archived ones, which the portail lists in its archived section (`spaces/public-space.ts`) - and 404s another space's page; **lists and institutions are filtered the same way since 2026-11-14** (owner: "Filtrer comme les assos"). Without it the complete list, unchanged: Canari's own sitemap and SEO read it - and so did the portail's directory until its `v1.0.9`, which only named its space for the carte (measured 2026-11-14: 50 associations served where `ICM:saint-etienne` offers 47) |

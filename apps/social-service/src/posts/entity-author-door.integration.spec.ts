@@ -28,7 +28,6 @@ import {
   createBellTargetTables,
   createPostNotificationsTable,
 } from './post-notifications.it-schema';
-import { PostsService } from './posts.service';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -245,26 +244,6 @@ maybe("an entity's post: the author's door follows the membership, against Postg
     await leave('away');
     try {
       expect(await notifications().postAuthorIsTold(P_AWAY)).toBe(false);
-    } finally {
-      await join_('away');
-    }
-  });
-
-  it("a member's own reels (`getMyReels`, with their keys) list an entity's reel only while they are a member", async () => {
-    const posts = new PostsService(
-      { manager } as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never
-    );
-    const listed = async () =>
-      ((await posts.getMyReels('away')).reels as { id: string }[]).map((r) => r.id).sort();
-    expect(await listed()).toEqual([R_AWAY, R_AWAY_OWN]);
-    await leave('away');
-    try {
-      expect(await listed()).toEqual([R_AWAY_OWN]);
     } finally {
       await join_('away');
     }

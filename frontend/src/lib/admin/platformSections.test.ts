@@ -8,6 +8,8 @@ import {
 } from './platformSections';
 import { adminTrail, mayOpenAdminPath } from './adminSections';
 import type { PlatformConfig } from './platformConfig';
+import { m } from '$lib/paraglide/messages';
+import { lydiaCredentialsState } from './lydiaCredentialsState.svelte';
 
 const TIERS = {
   isGlobalAdmin: true,
@@ -37,11 +39,32 @@ describe('platform sections', () => {
     }
   });
 
-  it('Paiements is a small hub of the provider and the contract', () => {
+  it('Paiements is a small hub of the provider, the contract and the credentials', () => {
     expect(platformChildRows('payments', null).map((r) => r.key)).toEqual([
       'payments/provider',
       'payments/contract',
+      'payments/credentials',
     ]);
+  });
+
+  it('the credentials row says how many keys are refused, else that all is checked', () => {
+    const credentials = () =>
+      platformChildRows('payments', null).find((r) => r.key === 'payments/credentials')!.summary;
+    expect(credentials()).toBe(m.admin_platform_section_credentials_desc());
+    const key = (result: 'ok' | 'refused') => ({ lastCheckResult: result, set: true });
+    lydiaCredentialsState.overview = {
+      environment: 'production',
+      provider: { public: key('ok'), private: key('ok') },
+      businesses: [key('refused'), key('ok')],
+    } as never;
+    expect(credentials()).toBe(m.admin_platform_state_credentials_refused({ count: 1 }));
+    lydiaCredentialsState.overview = {
+      environment: 'production',
+      provider: { public: key('ok'), private: key('ok') },
+      businesses: [key('ok')],
+    } as never;
+    expect(credentials()).toBe(m.admin_platform_state_credentials_ok());
+    lydiaCredentialsState.overview = null;
   });
 
   it('parses a typed segment, and refuses an unknown or empty one', () => {

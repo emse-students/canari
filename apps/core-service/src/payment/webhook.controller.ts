@@ -15,6 +15,7 @@ import axios from 'axios';
 import { PaymentService } from './payment.service';
 import type { LydiaCallbackVerdict } from './lydia-callback-verification';
 import { parseLydiaOrderRef } from './lydia-order-ref';
+import { LydiaCredentialsService } from './lydia-credentials.service';
 import {
   internalLydiaBusinessOfVendorTokenUrl,
   internalLydiaReadinessUrl,
@@ -89,7 +90,10 @@ function describeEventName(event: string): string {
 export class PaymentWebhookController {
   private readonly logger = new Logger(PaymentWebhookController.name);
 
-  constructor(private readonly paymentService: PaymentService) {}
+  constructor(
+    private readonly paymentService: PaymentService,
+    private readonly credentials: LydiaCredentialsService
+  ) {}
 
   /**
    * Hands a VERIFIED confirm callback to social-service as a TRIGGER, never as the payment itself:
@@ -244,6 +248,12 @@ export class PaymentWebhookController {
           `reason=${verdict.reason}, content-type=${describeContentType(contentType)}, ` +
           `${describeFieldNames(body)})`
       );
+      // A held Business whose callback no longer verifies: ask Lydia whether its key still pairs, so the
+      // association's alert rests on Lydia's answer and not on a body anyone could forge.
+      const claimed = typeof body?.vendor_token === 'string' ? body.vendor_token : '';
+      if (verdict.reason === 'mismatch' && claimed) {
+        void this.credentials.recheckAfterBadCallback(claimed);
+      }
       throw new BadRequestException('Invalid signature');
     }
     const verifiedVendorToken = verdict.vendorToken;
@@ -374,6 +384,12 @@ export class PaymentWebhookController {
       );
       return { received: true };
     }
+    // The durable journal of the account: every business webhook received, whatever it then does.
+    this.paymentService.vault.recordWebhook(vendorToken, event).catch((err: unknown) => {
+      this.logger.warn(
+        `[LYDIA-BUSINESS-WEBHOOK] the webhook could not be journaled: ${describeHttpError(err as Error)}`
+      );
+    });
     if (event === 'BUSINESS_VALIDATED') {
       let applied: { outcome?: string; associationId?: string | null };
       try {

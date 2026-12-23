@@ -33,7 +33,7 @@ audience rules are on [profiles-and-access](../profiles-and-access.md).
 | `POST\|DELETE /:postId/reactions`, `POST /:postId/polls/:pollId/vote`, `POST /:postId/comments` | Interactions |
 | `PATCH /:postId/pin`, `PATCH /:postId/unpin`, `GET /space-pins/:spaceId` | A pin is per space (`SpacePinsService`), body `{ spaceId }`: the platform admin, or `MODERATE` in that space's BDE; at most `SPACE_PIN_LIMIT` = 3 shown per space, the rest `pending` |
 | `POST /:postId/republication-requests`, `GET /me/republication-requests[/count]`, `DELETE /:postId/republications/:associationId` | A personal post carried by an association (needs the author's consent; the author answers through `POST /api/associations/proposals/:id/accept\|refuse`, `409 PROPOSAL_SENDER_GONE` when the asker no longer speaks for the association) |
-| `GET /reel-limits`, `GET /my-reels` | Reel numbers, the author's reels with `expiringSoon` |
+| `GET /reel-limits` | Reel numbers |
 | `GET\|PUT /me/bells[/:kind/:targetId]` | The caller's bells |
 | `POST\|DELETE /users/:userId/follow`, `GET users/:userId/follow-status`, `GET me/followers`, `DELETE me/followers/:userId`, `GET me/follow-requests[/sent]`, `POST me/follow-requests/:userId/accept\|refuse` | Follow requests |
 
@@ -87,7 +87,7 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
   (proposals, event validation, mentions, replies, reactions, comments) are never withheld; a
   `live_started` push is withheld at `none` only. Design:
   [engagement](../engagement.md#the-bell---data-model-and-how-it-combines-with-categories-and-mutes).
-- Legacy association mute routes (`/api/associations/:id/push-mute`) read and write `account_bells`
+- The legacy association mute routes (`/api/associations/:id/push-mute`) were removed 2026-12-23
   ([legacy-compatibility](../legacy-compatibility.md)).
 
 ### A follow of a person is a request first

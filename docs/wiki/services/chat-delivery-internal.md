@@ -46,7 +46,7 @@ door onto the same lock (`utils/add-lock.ts`). Both doors check the group with `
 | GET | `/api/calls/ongoing` | the group call of `groupId` this member may join now, or `{ ongoing: null }` |
 | POST | `/api/internal/calls/:roomId/room-empty` | call-service only (bearer signed with `CALL_ROOM_SECRET`): a group room emptied, end every member's ring |
 | GET | `/api/calls/sibling-status` | whether another device of the account is in a call; its only consumer is the sibling toast, asked at a session start and when told: setting or clearing a device's presence publishes one `calls.sibling.changed` frame (`tellSiblingsCallChanged`, never failing the write), the socket reopening asks too, and a bare web focus asks nothing (`siblingCallSignal.ts`) |
-| POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/tracks/close`, `/roster`, `/leave` | the Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare`: a seat per user claimed with the room token, every pull checked against the room's seats; `503/502 GROUP_CALL_RELAY_UNAVAILABLE`, `409 GROUP_CALL_ROOM_FULL` |
+| POST, PUT, GET | `/api/calls/sfu/session`, `/tracks`, `/renegotiate`, `/roster`, `/leave` | the Cloudflare Realtime proxy of a group call whose room says `mode: cloudflare`: a seat per user claimed with the room token, every pull checked against the room's seats; `503/502 GROUP_CALL_RELAY_UNAVAILABLE`, `409 GROUP_CALL_ROOM_FULL` |
 
 **Kill switch.** `initiate`, `room-token`, `ring` and `ice-servers` read `platform_config.calls_mode`
 (core-service's row, plain SQL, on every request, never cached): `off` answers `403 CALLS_DISABLED`,

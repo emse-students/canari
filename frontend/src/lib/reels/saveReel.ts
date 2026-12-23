@@ -1,7 +1,7 @@
 /**
  * SAVING ONE OF THE MEMBER'S REELS BEFORE THE SERVER DELETES IT (C6).
  *
- * The video is read out of the app's media cache (decrypted with the key `my-reels` handed over),
+ * The video is read out of the app's media cache (decrypted with the key of the ref the viewer's player already holds),
  * then given to the phone's gallery (`tauri-plugin-gallery`) or, on the web and the desktop app,
  * to the browser's download / the save dialog (`saveBlobAs`). A reel is the fragmented H.264/AAC MP4
  * every reel was prepared into (C3), which both Photos and Android's gallery play. A FEED VIDEO

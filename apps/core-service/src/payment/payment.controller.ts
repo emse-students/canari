@@ -26,7 +26,11 @@ import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import type { WireLineItem } from './payment-provider.interface';
 import { parseLydiaOrderRef } from './lydia-order-ref';
 import axios from 'axios';
-import { internalSocialRequestConfig, internalPaymentAccountUrl } from './social-internal-client';
+import {
+  internalSocialRequestConfig,
+  internalPaymentAccountUrl,
+  withActor,
+} from './social-internal-client';
 import { socialUrl } from '../internal/service-urls';
 import { describeHttpError } from '../common/http-error-log';
 import { assertCanManageAssociation } from './manage-permission';
@@ -846,7 +850,10 @@ export class PaymentController {
   @Post('complete-lydia-account/:associationId')
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @HttpCode(200)
-  async completeLydiaAccount(@Param('associationId') associationId: string) {
+  async completeLydiaAccount(
+    @Param('associationId') associationId: string,
+    @Headers('x-user-id') actorId?: string
+  ) {
     this.logger.log(`Lydia onboarding validated by hand for association ${associationId}`);
 
     const assoRes = await axios.get<{ lydiaAccountId?: string | null }>(
@@ -864,7 +871,7 @@ export class PaymentController {
       await axios.post(
         socialUrl(`associations/${encodeURIComponent(associationId)}/lydia-complete`),
         undefined,
-        internalSocialRequestConfig()
+        withActor(internalSocialRequestConfig(), actorId)
       );
     } catch (err: unknown) {
       const error = err as Error & { response?: { data?: unknown } };

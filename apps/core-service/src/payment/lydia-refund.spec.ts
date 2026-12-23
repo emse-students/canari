@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { fixedLydiaCredentials } from '../testing/lydia-credentials';
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -27,7 +28,7 @@ const ORDER_REF =
   'product:0f8e4c3a-1b2c-4d5e-8f90-123456789abc:1a2b3c4d-1b2c-4d5e-8f90-123456789abc';
 
 function provider() {
-  return new LydiaPaymentProvider({ LYDIA_ENV: 'homologation', LYDIA_PROVIDER_TOKEN: 'pt' });
+  return new LydiaPaymentProvider({ LYDIA_ENV: 'homologation' }, fixedLydiaCredentials('pt'));
 }
 
 beforeEach(() => {

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { fixedLydiaCredentials } from '../testing/lydia-credentials';
 import { BadRequestException, Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -40,10 +41,10 @@ jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 function makeProvider() {
-  return new LydiaPaymentProvider({
-    LYDIA_ENV: 'homologation',
-    LYDIA_PROVIDER_TOKEN: 'provider-token',
-  });
+  return new LydiaPaymentProvider(
+    { LYDIA_ENV: 'homologation' },
+    fixedLydiaCredentials('provider-token')
+  );
 }
 
 describe('LydiaPaymentProvider.createCheckoutSession', () => {
@@ -910,11 +911,10 @@ describe('LydiaPaymentProvider.addBusinessHolder - the Responsable (lot 2)', () 
   const allRights = Object.fromEntries(LYDIA_CASHIER_PERMISSIONS.map((n) => [n, '1']));
 
   function withKey() {
-    return new LydiaPaymentProvider({
-      LYDIA_ENV: 'homologation',
-      LYDIA_PROVIDER_TOKEN: 'provider-token',
-      LYDIA_PROVIDER_PRIVATE_TOKEN: PRIVATE,
-    });
+    return new LydiaPaymentProvider(
+      { LYDIA_ENV: 'homologation' },
+      fixedLydiaCredentials('provider-token', PRIVATE)
+    );
   }
 
   beforeEach(() => {
@@ -1073,10 +1073,10 @@ describe('LydiaPaymentProvider - the log of a Lydia answer', () => {
     mockedAxios.post
       .mockResolvedValueOnce({ data: { error: '0', request_id: 'secret-id' } })
       .mockResolvedValueOnce({ data: { weird: true } });
-    const provider = new LydiaPaymentProvider({
-      LYDIA_ENV: 'homologation',
-      LYDIA_PROVIDER_TOKEN: 'provider-token',
-    });
+    const provider = new LydiaPaymentProvider(
+      { LYDIA_ENV: 'homologation' },
+      fixedLydiaCredentials('provider-token')
+    );
     const post = (p: string, f: object) =>
       (provider as unknown as { postForm(p: string, f: object): Promise<unknown> }).postForm(p, f);
 
@@ -1104,10 +1104,10 @@ describe('LydiaPaymentProvider - the log of a Lydia answer', () => {
     mockedAxios.post
       .mockResolvedValueOnce({ data: { state: '6', signature: 'sig-secret' } })
       .mockResolvedValueOnce({ data: { signature: 'sig-secret' } });
-    const provider = new LydiaPaymentProvider({
-      LYDIA_ENV: 'homologation',
-      LYDIA_PROVIDER_TOKEN: 'provider-token',
-    });
+    const provider = new LydiaPaymentProvider(
+      { LYDIA_ENV: 'homologation' },
+      fixedLydiaCredentials('provider-token')
+    );
     const post = (p: string, k: string) =>
       (
         provider as unknown as {
@@ -1149,11 +1149,10 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
   const preconditionsMet = { data: { error: '0', data: rightsOf(LYDIA_CASHIER_PERMISSIONS) } };
 
   function withKey() {
-    return new LydiaPaymentProvider({
-      LYDIA_ENV: 'homologation',
-      LYDIA_PROVIDER_TOKEN: 'provider-token',
-      LYDIA_PROVIDER_PRIVATE_TOKEN: PRIVATE,
-    });
+    return new LydiaPaymentProvider(
+      { LYDIA_ENV: 'homologation' },
+      fixedLydiaCredentials('provider-token', PRIVATE)
+    );
   }
 
   beforeEach(() => {
@@ -1429,13 +1428,71 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
 
   it('no Provider key: the removal is refused before any call', async () => {
     await expect(
-      new LydiaPaymentProvider({ LYDIA_ENV: 'homologation' }).removeCashier(
-        'asso-1',
-        'vendor-1',
-        CONTEXT_PHONE,
-        PHONE
-      )
+      new LydiaPaymentProvider(
+        { LYDIA_ENV: 'homologation' },
+        fixedLydiaCredentials()
+      ).removeCashier('asso-1', 'vendor-1', CONTEXT_PHONE, PHONE)
     ).rejects.toMatchObject({ response: { code: LYDIA_CASHIER_NOT_CONFIGURED } });
     expect(mockedAxios.post.mock.calls).toHaveLength(0);
+  });
+});
+
+describe('LydiaPaymentProvider - the checks of a credential, which create nothing', () => {
+  const make = () =>
+    new LydiaPaymentProvider({ LYDIA_ENV: 'homologation' }, fixedLydiaCredentials());
+
+  beforeEach(() => {
+    mockedAxios.post.mockReset();
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+  });
+
+  it('a Provider public token is checked with business/create carrying NOTHING but the token', async () => {
+    mockedAxios.post.mockResolvedValue({ data: { error: '1', message: 'Parametre manquant' } });
+    await expect(make().probeProviderPublicToken('tok-A')).resolves.toBe('ok');
+    const [url, body] = mockedAxios.post.mock.calls[0] as [string, string];
+    expect(url).toContain('/api/business/create.json');
+    expect([...new URLSearchParams(body).keys()]).toEqual(['provider_token']);
+  });
+
+  it('error 104 (unknown here, or another environment) is a refusal', async () => {
+    mockedAxios.post.mockResolvedValue({
+      data: { status: 'error', code: 104, message: 'Provider inconnu' },
+    });
+    await expect(make().probeProviderPublicToken('tok-A')).resolves.toBe('refused');
+  });
+
+  it('a transport failure concludes nothing', async () => {
+    mockedAxios.post.mockRejectedValue(new Error('ECONNRESET'));
+    await expect(make().probeProviderPublicToken('tok-A')).resolves.toBe('unreachable');
+    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('unreachable');
+  });
+
+  it('a Business key is checked with auth/vendortoken: ok pairs, 103 refuses, 102 (unknown vendor token) concludes nothing', async () => {
+    mockedAxios.post.mockResolvedValueOnce({ data: { status: 'ok' } });
+    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('ok');
+    const [url, body] = mockedAxios.post.mock.calls[0] as [string, string];
+    expect(url).toContain('/api/auth/vendortoken.json');
+    expect(Object.fromEntries(new URLSearchParams(body))).toEqual({
+      vendor_token: 'v',
+      vendor_id: 'k',
+    });
+    mockedAxios.post.mockResolvedValueOnce({ data: { error: '103', message: 'no match' } });
+    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('refused');
+    mockedAxios.post.mockResolvedValueOnce({ data: { error: '102', message: 'unknown' } });
+    await expect(make().probeBusinessKey('v', 'k')).resolves.toBe('unreachable');
+  });
+
+  it('reads the Provider pair at EVERY call: a replaced token is the next call token', async () => {
+    let token: string | null = 'first';
+    const provider = new LydiaPaymentProvider({ LYDIA_ENV: 'homologation' }, async () => ({
+      providerToken: token,
+      providerPrivateToken: null,
+    }));
+    await expect(provider.isConfigured()).resolves.toBe(true);
+    token = null;
+    await expect(provider.isConfigured()).resolves.toBe(false);
   });
 });

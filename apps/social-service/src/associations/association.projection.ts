@@ -101,6 +101,8 @@ export type AssociationPayoutAccount = Pick<
   payoutManagerIds?: string[];
   /** `detail`: Lydia's own sentence of the refusal (display only), for the managers' card. */
   readiness: { cause: LydiaReadinessCause; at: string; detail: string | null } | null;
+  /** Lydia refuses the key of a Business the association holds: the managers contact the platform admins. */
+  lydiaKeyRefused: boolean;
   enrolmentInFlightSince: string | null;
   /** The Responsable step's claim (`lydiaResponsableStartedAt`), for the global admin's clear. */
   responsableInFlightSince: string | null;

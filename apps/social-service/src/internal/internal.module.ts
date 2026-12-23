@@ -12,6 +12,7 @@ import { InternalPaymentsController } from './internal-payments.controller';
 import { InternalPresenceController } from './internal-presence.controller';
 import { InternalModerationController } from './internal-moderation.controller';
 import { InternalLydiaKeyController } from './internal-lydia-key.controller';
+import { InternalLydiaCredentialsController } from './internal-lydia-credentials.controller';
 import { InternalLydiaEnrolmentController } from './internal-lydia-enrolment.controller';
 import { InternalLydiaCashiersController } from './internal-lydia-cashiers.controller';
 import { PostsModule } from '../posts/posts.module';
@@ -78,6 +79,7 @@ import { HttpModule } from '@nestjs/axios';
     InternalPresenceController,
     InternalModerationController,
     InternalLydiaKeyController,
+    InternalLydiaCredentialsController,
     InternalLydiaEnrolmentController,
     InternalLydiaCashiersController,
     InternalPaymentsController,
