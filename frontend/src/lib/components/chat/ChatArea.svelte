@@ -91,6 +91,7 @@
   import type { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
   import { getKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
   import { swipeBack } from '$lib/actions/swipeBack';
+  import { swipeDownDismissKeyboard } from '$lib/actions/swipeDownDismissKeyboard';
   import {
     armHistoryOverlayGesture,
     backHistoryOverlayFromGesture,
@@ -2650,6 +2651,7 @@
         bind:this={chatContainer}
         data-keyboard-ride="last-row"
         data-keyboard-leaf
+        use:swipeDownDismissKeyboard
         onscroll={handleScroll}
         class="chat-messages-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-3 py-3 transition-opacity duration-150 md:px-6 md:py-6 {hideDuringEntry
           ? 'opacity-0'
