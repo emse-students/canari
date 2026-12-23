@@ -97,7 +97,7 @@ describe('PostsController - the routes ask the per-post visibility first', () =>
       controller.addReaction('me', POST, { reactionType: 'like' } as never)
     ).resolves.toBe(served);
     await expect(controller.removeReaction('me', POST)).resolves.toBe(served);
-    expect(serveReactionsTo).toHaveBeenNthCalledWith(1, POST, 'me', stored);
+    expect(serveReactionsTo).toHaveBeenNthCalledWith(1, POST, 'me', stored, true);
     expect(serveReactionsTo).toHaveBeenNthCalledWith(2, POST, 'me', stored);
   });
 
@@ -108,4 +108,31 @@ describe('PostsController - the routes ask the per-post visibility first', () =>
     );
     expect(associations.findCalendarEventByLinkedPost).not.toHaveBeenCalled();
   });
+});
+
+/**
+ * THE FEED'S GATE IS FOR THE FEED (owner, 2026-12-23): the routes that open a post BY ITS ID carry no
+ * `FeedAudienceGuard`, so a signed-in account outside the feed's audience (a staff member with no
+ * space, no membership) opens a post by its link; the lists and the search keep the gate.
+ */
+describe('PostsController - which routes carry the feed gate', () => {
+  const guardsOf = (method: keyof PostsController): unknown[] =>
+    (Reflect.getMetadata('__guards__', PostsController.prototype[method]) ?? []) as unknown[];
+  const hasFeedGate = (method: keyof PostsController) =>
+    guardsOf(method).some((g) => (g as { name?: string }).name === 'FeedAudienceGuard');
+
+  it.each(['getPost', 'getPostsByIds', 'listComments', 'getPostCalendarLink'] as const)(
+    '%s (by id) has no feed gate',
+    (method) => {
+      expect(guardsOf(method).length).toBeGreaterThan(0);
+      expect(hasFeedGate(method)).toBe(false);
+    }
+  );
+
+  it.each(['listPosts', 'searchPosts', 'searchComments', 'listSuggestedPosts'] as const)(
+    '%s (a list) keeps the feed gate',
+    (method) => {
+      expect(hasFeedGate(method)).toBe(true);
+    }
+  );
 });

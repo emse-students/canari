@@ -146,6 +146,15 @@ describe('ModerationService - reports', () => {
       expect(reportRepo.count).not.toHaveBeenCalled();
     });
 
+    it('asks the audience with the LINK DOOR: a post opened by its link is reported like one opened from the feed', async () => {
+      await report('post', POST_ID);
+      const audience = (reportRepo.manager.query.mock.calls as [string][])
+        .map(([sql]) => sql)
+        .find((sql) => sql.includes('AS visible'));
+      // The door's own marker (`postLinkDoorSql`): a replay has none.
+      expect(audience).toContain("kind IS DISTINCT FROM 'replay'");
+    });
+
     it('refuses a post id that is not one without asking the database', async () => {
       await expect(report('post', 'not-a-uuid')).rejects.toMatchObject({ status: 404 });
       expect(reportRepo.manager.query).not.toHaveBeenCalled();

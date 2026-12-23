@@ -292,27 +292,44 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
   });
 
   describe('the pull: an association republishes what its publisher sees', () => {
-    it('refuses a post the actor cannot see, even with the right to publish (404)', async () => {
-      // bGa publishes for A2 but is in Gardanne; P1 reaches ICM Saint-Etienne only.
-      await expect(republications.republish(P(1), A2, 'bGa', false)).rejects.toBeInstanceOf(
-        NotFoundException
+    /** Undoes a republication a test made, so the next one starts from the seeded rows. */
+    const unrepublish = async (post: string, asso: string) => {
+      await q(`DELETE FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`, [
+        post,
+        asso,
+      ]);
+      await q(`DELETE FROM post_told WHERE "postId" = $1`, [post]);
+    };
+
+    it('republishes a post the actor holds only BY ITS LINK, given the right to publish (owner, 2026-12-23)', async () => {
+      // bGa publishes for A2 but is in Gardanne; P1 reaches ICM Saint-Etienne only - and since the
+      // link door (post-link-door.integration.spec.ts) the by-id write opens to any signed-in reader.
+      expect(await sees(P(1), 'bGa')).toBe(false);
+      try {
+        await expect(republications.republish(P(1), A2, 'bGa', false)).resolves.toMatchObject({
+          postId: P(1),
+        });
+      } finally {
+        await unrepublish(P(1), A2);
+      }
+    });
+
+    it('refuses the same post to an actor with no right to publish as the association (403, not a 404)', async () => {
+      // The door opens the POST, never the association: the right to publish is its own check.
+      await expect(republications.republish(P(1), A2, 'cGa', false)).rejects.toBeInstanceOf(
+        ForbiddenException
       );
     });
 
-    it("a platform admin republishes only what they see as an ordinary reader: the by-id read is moderation's (2026-11-14)", async () => {
+    it("a platform admin republishes as an ordinary reader: the by-id read is moderation's, so only the link door opens a post outside their audience (2026-11-14, 2026-12-23)", async () => {
       // bGa, made a platform admin: still in Gardanne, still outside P1's audience.
       await q(`UPDATE users SET admin = true WHERE id = 'bGa'`);
       try {
-        await expect(republications.republish(P(1), A2, 'bGa', true)).rejects.toBeInstanceOf(
-          NotFoundException
-        );
-        expect(
-          await q(
-            `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
-            [P(1), A2]
-          )
-        ).toEqual([]);
+        await expect(republications.republish(P(1), A2, 'bGa', true)).resolves.toMatchObject({
+          postId: P(1),
+        });
       } finally {
+        await unrepublish(P(1), A2);
         await q(`UPDATE users SET admin = false WHERE id = 'bGa'`);
       }
     });

@@ -640,6 +640,14 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
         ok: true,
         reactions: {},
       });
+      // The ADD route passed the gate (`opened`): by its link the post opens to this reader too.
+      expect(await posts.serveReactionsTo(POST, 'outsider', stored, true)).toBe(stored);
+      // A grant-only reader keeps the withheld answer whatever the door: their door is the grant.
+      expect(await posts.serveReactionsTo(POST, 'grantGa', stored, true)).toEqual({
+        ok: true,
+        reactions: { grantGa: 'love' },
+        otherReactionCounts: { like: 1, love: 1 },
+      });
     });
 
     it('a poll vote stays closed to a grant: the OFF and ON readers alike, never the native one', async () => {

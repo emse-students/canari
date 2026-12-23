@@ -430,7 +430,8 @@ export class ModerationService {
     const verdict = await readPostOpenVerdict(
       this.reportRepo.manager,
       post,
-      { viewerId: reporterId },
+      // A post opened by its link is reported like one opened from the feed (linkDoor).
+      { viewerId: reporterId, linkDoor: true },
       // A comment is reported by who may READ it: a named reader the comments are withheld from
       // gets the 404 of a missing one (owner, 2026-11-04).
       contentType === 'comment' ? 'COMMENT' : 'READ_OR_REACT'

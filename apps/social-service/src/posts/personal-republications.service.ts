@@ -521,7 +521,11 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     actorId: string
   ): Promise<void> {
     const rows: { visible: boolean }[] = await manager.query(
-      `SELECT ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS visible
+      `SELECT ${postVisibleToViewerSql('posts', '$2', {
+        readGrants: false,
+        memberReposts: false,
+        linkDoor: true,
+      })} AS visible
          FROM posts WHERE posts.id = $1`,
       [postId, actorId]
     );

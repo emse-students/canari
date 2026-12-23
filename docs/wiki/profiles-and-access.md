@@ -909,6 +909,19 @@ dans ses espaces"*): a BDE moderator in scope reads all three as an admin does.
 - The `custom` feed's promo/formation filters still read the legacy `users.promo`/`formation`
   columns; they only narrow, after visibility.
 
+#### A post opens by its link (owner, 2026-12-23)
+
+**The rule.** Opening a post BY ITS ID - the read, a reaction, a comment, a vote, a report, a
+republication - admits any SIGNED-IN account the post's public admits (`postLinkDoorSql`: the
+"Entre etudiants" switch and an institution's public still apply, so staff never open a students-only
+post), outside the post's audience, with every right of that audience except a member repost. Lists
+(feed, search, profile lists, agenda), counts, announcements and every notification fan-out keep the
+space predicate exactly. A reader with any native door (a read grant included) keeps that door's
+limits. A live replay, an expired reel, a post moderation hid, a block and a review account's boundary
+stay refused, and the by-id routes carry no feed gate (a staff account with no space opens it too). Decision, charter reading and the table of every consumer:
+[posts-open-by-link](decisions/2026-12-23/posts-open-by-link.md). Proof:
+`post-link-door.integration.spec.ts`.
+
 #### The author's door: an entity's post belongs to the entity (2026-11-14)
 
 **The rule.** `authorDoorHoldsSql` (`spaces/reader-spaces.ts`) is the one fragment: the writer of a

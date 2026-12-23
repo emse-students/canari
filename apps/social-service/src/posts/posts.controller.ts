@@ -371,8 +371,11 @@ export class PostsController {
     return this.service.createPost({ ...body, authorId: xUserId, anonymous }, isGlobalAdmin);
   }
 
-  /** Association agenda entry linked to this post (same association), if configured. */
-  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  /**
+   * Association agenda entry linked to this post (same association), if configured. NO FEED GATE:
+   * the post it belongs to opens by its link (`assertVisible`, below), so does its event.
+   */
+  @UseGuards(NginxAuthGuard)
   @Get(':postId/calendar-link')
   async getPostCalendarLink(
     @Param('postId') postId: string,
@@ -412,8 +415,9 @@ export class PostsController {
    * address per post, which the host's crawl protection counts one by one. Same guards, same
    * per-post verdict (`getByIds` asks `getById`), so it discloses nothing the single read did not.
    * A path of its own: no `:postId` route matches `by-ids` on POST. Old clients keep the single read.
+   * NO FEED GATE, as the single read: a post opens by its link outside the feed's audience (2026-12-23).
    */
-  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @UseGuards(NginxAuthGuard)
   @HttpPost('by-ids')
   async getPostsByIds(
     @Body() body: PostsByIdsDto,
@@ -432,8 +436,12 @@ export class PostsController {
    * Returns a single post by its ID. Whoever MODERATES it (a platform admin, a BDE moderator in
    * scope - `getById` asks `mayReadToModeratePost`) reads it to moderate, hidden or outside their audience
    * included; the author may load their own post before its scheduled publication date.
+   *
+   * NO FEED GATE (owner, 2026-12-23): the feed's audience says who may use the FEED, and a post opens
+   * by its link to any signed-in account its public admits - a staff account with no space and no
+   * membership included. `getById` is the one verdict, and a 404 for whoever it refuses.
    */
-  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @UseGuards(NginxAuthGuard)
   @Get(':postId')
   getPost(
     @Param('postId') postId: string,
@@ -533,8 +541,9 @@ export class PostsController {
     await this.assertNotMuted(xUserId);
     const { post } = await this.service.assertVisible(postId, xUserId, 'READ_OR_REACT');
     const answer = await this.interactions.addReaction(postId, xUserId, body.reactionType, post);
-    // The stored map names who reacted: served per reader, like every other read of it.
-    return this.service.serveReactionsTo(postId, xUserId, answer);
+    // The stored map names who reacted: served per reader, like every other read of it. The gate above
+    // opened the post to this reader (by its link too), hence `opened`.
+    return this.service.serveReactionsTo(postId, xUserId, answer, true);
   }
 
   /** Removes the calling user's reaction from a post. */
@@ -547,8 +556,11 @@ export class PostsController {
     return this.service.serveReactionsTo(postId, xUserId, answer);
   }
 
-  /** One page of comments as whole threads: `?cursor=<position>&limit=20&order=recent|oldest`. */
-  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  /**
+   * One page of comments as whole threads: `?cursor=<position>&limit=20&order=recent|oldest`. No feed
+   * gate: the comments of a post opened by its link are read by the same reader (2026-12-23).
+   */
+  @UseGuards(NginxAuthGuard)
   @Get(':postId/comments')
   listComments(
     @Headers('x-user-id') xUserId: string,

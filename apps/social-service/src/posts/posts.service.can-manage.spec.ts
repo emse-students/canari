@@ -627,6 +627,16 @@ describe('PostsService post management rights', () => {
       expect('authorId' in row).toBe(served);
     });
 
+    it('a by-id gate asks the audience WITH the link door (owner, 2026-12-23)', async () => {
+      const { service, postRepo } = makeService(assoPost, {}, [], []);
+      await service.assertVisible('p1', 'reader', 'READ_OR_REACT');
+      const audience = ((postRepo.manager.query as jest.Mock).mock.calls as [string][])
+        .map(([sql]) => sql)
+        .find((sql) => sql.includes('AS visible'));
+      // The door's own marker (`postLinkDoorSql`); `post-link-door.integration.spec.ts` runs it.
+      expect(audience).toContain("kind IS DISTINCT FROM 'replay'");
+    });
+
     it.each(READERS)('in /posts/hidden, %s: writer served = %s', async (_who, served, reader) => {
       const { service, postRepo } = makeService(
         assoPost,

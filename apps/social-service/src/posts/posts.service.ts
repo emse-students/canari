@@ -774,7 +774,7 @@ export class PostsService {
     if (postIds.length === 0) return new Set();
     const rows: unknown = await this.postRepo.manager.query(
       `SELECT posts.id FROM posts WHERE posts.id = ANY($1::uuid[])
-         AND ${postVisibleToViewerSql('posts', '$2')}`,
+         AND ${postVisibleToViewerSql('posts', '$2', { linkDoor: true })}`,
       [postIds, viewerId]
     );
     const ids = new Set((Array.isArray(rows) ? (rows as { id: string }[]) : []).map((r) => r.id));
@@ -815,9 +815,9 @@ export class PostsService {
     if (postIds.length === 0) return { grantFreeIds, firstHandIds };
     const rows: unknown = await this.postRepo.manager.query(
       `SELECT posts.id,
-              ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS "firstHand"
+              ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false, linkDoor: true })} AS "firstHand"
          FROM posts WHERE posts.id = ANY($1::uuid[])
-         AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false })}`,
+         AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, linkDoor: true })}`,
       [postIds, viewerId]
     );
     for (const r of Array.isArray(rows) ? (rows as { id: string; firstHand: boolean }[]) : []) {
@@ -897,7 +897,7 @@ export class PostsService {
             AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= now())
             AND (posts."expiresAt" IS NULL OR posts."expiresAt" > now())
             AND posts.kind <> 'replay'
-            AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })}
+            AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false, linkDoor: true })}
             AND NOT EXISTS (SELECT 1 FROM user_blocks req_block
               WHERE (req_block."blockerId" = $2 AND req_block."blockedId" = posts."authorId")
                  OR (req_block."blockerId" = posts."authorId" AND req_block."blockedId" = $2))`,
@@ -3507,7 +3507,14 @@ export class PostsService {
     },
     intent: PostAccessIntent
   ): Promise<PostOpenVerdict> {
-    const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
+    // Every caller of this gate holds a post ID (a read, a reaction, a comment, a vote, a share),
+    // so the link door is open here; the mention fan-out asks `readPostOpenVerdict` itself, without.
+    const verdict = await readPostOpenVerdict(
+      this.postRepo.manager,
+      post,
+      { ...opts, linkDoor: true },
+      intent
+    );
     if (verdict.refusal === null) return verdict;
     this.logger.debug(
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
@@ -3525,18 +3532,23 @@ export class PostsService {
    * (`commentsWithheldFromViewerSql`, owner 2026-11-04) gets their own entry and
    * `otherReactionCounts`; a reader who cannot open the post at all - the removal is not gated, it
    * adds nothing - gets their own entry only, so an id lifted from a link never lists its reactors.
+   *
+   * `opened` (the ADD route, which passed `assertVisible`): the reader has opened the post, by its
+   * link too (2026-12-23), so the link door counts. The removal never passes it: it asks the audience
+   * alone, and hands an id's holder their own entry (it checks no hide, block or expiry).
    */
   async serveReactionsTo(
     postId: string,
     viewerId: string,
-    answer: { ok: boolean; reactions: Record<string, string> }
+    answer: { ok: boolean; reactions: Record<string, string> },
+    opened = false
   ): Promise<{
     ok: boolean;
     reactions: Record<string, string>;
     otherReactionCounts?: Record<string, number>;
   }> {
     const rows: { visible: boolean; withheld: boolean }[] = await this.postRepo.manager.query(
-      `SELECT ${postVisibleToViewerSql('posts', '$2')} AS visible,
+      `SELECT ${postVisibleToViewerSql('posts', '$2', { linkDoor: opened })} AS visible,
               ${commentsWithheldFromViewerSql('posts', '$2')} AS withheld
          FROM posts WHERE posts.id = $1`,
       [postId, viewerId]

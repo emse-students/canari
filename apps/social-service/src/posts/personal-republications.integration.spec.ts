@@ -544,10 +544,13 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       await expect(ask(P(15), AG, 'pr')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('offers nothing on a post the reader does not see', async () => {
+    it('offers a post the reader holds only by its link like any other (owner, 2026-12-23), and nothing on a post the link refuses', async () => {
+      // The outsider shares no space with P(1)'s author: the card offers the ask, since the link opens it.
       const offer = await offerFor('outsider', [P(1)]);
       expect([...offer.personalRepublishAsIds]).toEqual([AG]);
-      expect(offer.requestablePersonalIds.size).toBe(0);
+      expect([...offer.requestablePersonalIds]).toEqual([P(1)]);
+      // An anonymous post is never offered (an association beside it would unmask it).
+      expect((await offerFor('outsider', [P(2)])).requestablePersonalIds.size).toBe(0);
     });
 
     it('NO CHAIN (WP-F6): an officer who sees a post only through a member repost is offered nothing, and asking is a 404', async () => {
@@ -571,11 +574,17 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
   });
 
   describe('what may not be asked', () => {
-    it('a post the proposer cannot see is a 404, before anything about it is confirmed', async () => {
+    it('a post the link does not open is a 404, before anything about it is confirmed', async () => {
+      // P(3) is hidden by moderation: the by-id gate refuses it whatever door the reader holds.
+      expect(await refusedWith(ask(P(3), AG, 'outsider'))).toBeInstanceOf(NotFoundException);
+    });
+
+    it('an anonymous post asked by a link reader is refused with its code, the author still unmasked to nobody', async () => {
+      // Since the link door the outsider opens P(2) like anyone, and the refusal is the anonymous one.
       expect(await sees(P(2), 'outsider')).toBe(false);
-      // P(2) is ANONYMOUS: the outsider must not learn even that.
       const err = await refusedWith(ask(P(2), AG, 'outsider'));
-      expect(err).toBeInstanceOf(NotFoundException);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.anonymous);
     });
 
     it('an anonymous post is refused with its code: an association beside it would unmask it', async () => {

@@ -68,7 +68,8 @@ const moderationReadLog = new Logger('PostModerationRead');
  *
  * The terms, IN THIS ORDER (the order is the read's, and it matters for what a refusal reveals):
  * 1. a reel past its month is gone for everyone (`isExpiredPost`);
- * 2. the audience - `postVisibleToViewerSql`. Every term below it is passed ONLY by `allowHidden`,
+ * 2. the audience - `postVisibleToViewerSql`, plus the LINK DOOR for a caller that passes `linkDoor`
+ *    (a by-id path: any signed-in reader the post's public admits, outside its audience). Every term below it is passed ONLY by `allowHidden`,
  *    the MODERATION READ: the caller moderates this post (`AssociationsService.mayReadToModeratePost`,
  *    asked by the read that passes it - the post by id, its comment page, a replay's moderation
  *    read; owner 2026-11-15, "Oui, dans ses espaces"). Every other caller - a reaction, a comment, a
@@ -101,6 +102,13 @@ export async function readPostOpenVerdict(
     /** The moderation read's capacity, for its journal row: the platform admin's claim. */
     isGlobalAdmin?: boolean;
     /**
+     * THE LINK DOOR (owner, 2026-12-23, `postLinkDoorSql`): the post was reached BY ITS ID, so a
+     * signed-in reader its public admits opens it outside its audience. A caller that ACTS ON AN ID
+     * the reader holds passes it; a FAN-OUT (a mention's recipients, which would push the text of a
+     * post to someone never shown it) never does - the default is the audience alone.
+     */
+    linkDoor?: boolean;
+    /**
      * A PURE READ (never a reaction, a comment, a vote or a share): a post moderation hid opens,
      * read-only, to the person whose content it is - its author, or for content in an association's
      * name any holder of it (decision 14: "savoir seulement", principle 1, it is theirs). Every
@@ -123,6 +131,7 @@ export async function readPostOpenVerdict(
     `SELECT ${postVisibleToViewerSql('posts', '$2', {
       adminSeesCohort: opts.adminSeesCohort === true,
       readGrants: intent !== 'VOTE',
+      linkDoor: opts.linkDoor === true,
     })} AS visible FROM posts WHERE posts.id = $1`,
     [post.id, opts.viewerId ?? null]
   );

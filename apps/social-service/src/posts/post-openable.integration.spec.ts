@@ -323,7 +323,7 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
       expect(await verdict(post, 'grantAdmin', 'COMMENT', true)).toBeNull();
     });
 
-    it('a mention never reaches an admin outside the audience, nor a report from one files', async () => {
+    it('a mention never reaches an admin outside the audience; a report from one files only as the ordinary reader they are (the link door, 2026-12-23)', async () => {
       expect(
         await new PostNotificationsService(
           {} as never,
@@ -337,21 +337,36 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
           'READ_OR_REACT'
         )
       ).toEqual(['adminInside']);
-      const save = jest.fn();
+      const save = jest.fn((r: object) => Promise.resolve({ id: 'r1', ...r }));
       const moderation = new ModerationService(
-        { manager, findOne: jest.fn(() => Promise.resolve(null)), save } as never,
+        {
+          manager,
+          findOne: jest.fn(() => Promise.resolve(null)),
+          create: jest.fn((r: unknown) => r),
+          count: jest.fn(() => Promise.resolve(1)),
+          save,
+        } as never,
         {} as never,
         {} as never
       );
+      // Outside the audience the admin holds only the link door, which every signed-in reader holds.
+      await moderation.createReport({
+        reporterId: 'adminOutside',
+        contentType: 'post',
+        contentId: P_PERSONAL,
+        reason: 'spam',
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+      // ... and the door never opens a post moderation hid: no report on it.
       await expect(
         moderation.createReport({
           reporterId: 'adminOutside',
           contentType: 'post',
-          contentId: P_PERSONAL,
+          contentId: P_HIDDEN,
           reason: 'spam',
         })
       ).rejects.toMatchObject({ status: 404 });
-      expect(save).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -457,12 +472,14 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     });
 
     it.each(['modOutOfScope', 'plainMember'])(
-      '%s gets the ordinary answer: the 404 of an outsider, by id and on the comments',
+      '%s gets the ordinary answer: the link door on a post, the 403 on a hidden one - never the moderation read',
       async (who) => {
-        for (const postId of [P_PERSONAL, P_HIDDEN]) {
-          expect(await status(service.getById(postId, { viewerId: who }))).toBe(404);
-          expect(await status(service.listComments(postId, who, {}))).toBe(404);
-        }
+        // Outside the audience (and the BDE's scope) the post opens by its link, as for any reader ...
+        expect(await status(service.getById(P_PERSONAL, { viewerId: who }))).toBe('open');
+        expect(await status(service.listComments(P_PERSONAL, who, {}))).toBe('open');
+        // ... and what moderation hid stays closed: only the moderation read opens it.
+        expect(await status(service.getById(P_HIDDEN, { viewerId: who }))).toBe(403);
+        expect(await status(service.listComments(P_HIDDEN, who, {}))).toBe(403);
       }
     );
 
@@ -788,9 +805,10 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     });
 
     it.each(['READ_OR_REACT', 'COMMENT', 'VOTE'] as const)(
-      'outside its audience, the moderator is refused a write of intent %s (no write asks the moderation read)',
+      'a write of intent %s asks the ordinary reader gate: the link door on a post, the 403 on a hidden one (no write asks the moderation read)',
       async (intent) => {
-        expect(await status(service.assertVisible(P_PERSONAL, 'modInScope', intent))).toBe(404);
+        expect(await status(service.assertVisible(P_PERSONAL, 'modInScope', intent))).toBe('open');
+        expect(await status(service.assertVisible(P_HIDDEN, 'modInScope', intent))).toBe(403);
       }
     );
   });
@@ -901,8 +919,13 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
       }
     });
 
+    it('files a report on a post the reporter holds only by its link (2026-12-23)', async () => {
+      const { s, done } = report('outsider', 'post', P_PERSONAL);
+      await done;
+      expect(s.reportRepo.save).toHaveBeenCalled();
+    });
+
     it.each([
-      ['outsider', P_PERSONAL],
       ['blockedByAuthor', P_PERSONAL],
       ['blockedTheAuthor', P_PERSONAL],
       ['reader', P_HIDDEN],
@@ -925,7 +948,7 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     });
 
     it('refuses a comment under a post the reporter may not open, or by a writer a block hides', async () => {
-      for (const who of ['outsider', 'blockedByAuthor', 'blockedTheCommenter']) {
+      for (const who of ['blockedByAuthor', 'blockedTheCommenter']) {
         const { s, done } = report(who, 'comment', 'c-plain');
         await expect(done).rejects.toMatchObject({ status: 404 });
         expect(s.reportRepo.save).not.toHaveBeenCalled();

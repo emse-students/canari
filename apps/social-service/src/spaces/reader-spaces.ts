@@ -710,9 +710,29 @@ export function institutionReachNotForStudentsSql(item: string): string {
  *   its audience. A membership is not narrowed (D21), and a republisher reaches its own readers (G4);
  * - "Tous" and "Personnel" also open it to the staff of a ticked space's campus
  *   ({@link institutionReachStaffCampusDoorSql}, owner 2026-11-14), a door of its own beside the rules.
+ * - THE LINK DOOR, only when a BY-ID caller asks (`linkDoor: true`, {@link postLinkDoorSql}, owner
+ *   2026-12-23): any signed-in reader the post's public admits who has no native door at all. A LIST
+ *   never asks it. EVERY DOOR of this predicate is therefore one of: the native ones above (lists and
+ *   by-id alike), or this one (by id only); the table of who asks which is in
+ *   docs/wiki/decisions/2026-12-23/posts-open-by-link.md.
  * Read from the row: an edit narrows or widens the post for every path at once.
  */
 export function postVisibleToUserSql(
+  post: string,
+  user: string,
+  opts: { adminSeesCohort?: boolean; linkDoor?: boolean } & ReadOpts & FollowerOpts = {}
+): string {
+  const native = postVisibleNativelyToUserSql(post, user, opts);
+  if (opts.linkDoor !== true) return native;
+  return `(${native}\n    OR ${postLinkDoorSql(post, user)})`;
+}
+
+/**
+ * {@link postVisibleToUserSql} WITHOUT the link door: the post's native doors, as the options turn
+ * them on. The body of the predicate; the link door ({@link postLinkDoorSql}) is ORed over it by the
+ * by-id paths alone.
+ */
+function postVisibleNativelyToUserSql(
   post: string,
   user: string,
   opts: { adminSeesCohort?: boolean } & ReadOpts & FollowerOpts = {}
@@ -730,6 +750,33 @@ export function postVisibleToUserSql(
       ${d.association}
       OR ${d.staffCampus}
       OR ${d.entityRepublication}${repostClause})))))`;
+}
+
+/**
+ * THE LINK DOOR (owner, 2026-12-23, docs/wiki/decisions/2026-12-23/posts-open-by-link.md): a post
+ * opens BY ITS ID to any signed-in account that its public admits ({@link postPublicAdmitsUserSql}:
+ * the "Entre etudiants" switch and an institution's public stay what they are, so a staff account
+ * never opens a students-only post) and that stands on its author's side of the review cohort's
+ * boundary. The id IS the capability: whoever was sent the link may read, react, comment, vote and
+ * republish, as the audience would. Never a LIST: it is ORed by `postVisibleToUserSql` ONLY when a
+ * by-id caller asks (`linkDoor: true`), so the feed, the search, the profile lists, the agenda, the
+ * announcements and every fan-out keep the space predicate exactly.
+ *
+ * Two exclusions, each by construction:
+ * - A LIVE REPLAY is the broadcaster on screen, never wider than its live (live-replays.md), so
+ *   `kind = 'replay'` has no link door.
+ * - A viewer with ANY native door is left to it: the term is ANDed with "no native door at all"
+ *   (every door, grants and member reposts included). So a named reader whose grant opens a post keeps
+ *   the grant's limits (no vote, no comments unless their switch is on), a first-hand test
+ *   (`memberReposts: false`) is never widened, and `commentsWithheldFromViewerSql`, which reads the
+ *   native predicate, never holds a link reader's comments back.
+ * Published, not expired, not hidden and not blocked stay `readPostOpenVerdict`'s terms.
+ */
+export function postLinkDoorSql(post: string, user: string): string {
+  return `(${post}.kind IS DISTINCT FROM 'replay'
+    AND ${postPublicAdmitsUserSql(post, user)}
+    AND ${sameSideOfReviewCohortSql(`${post}."authorId"`, `${user}.id`)}
+    AND NOT ${postVisibleNativelyToUserSql(post, user, { readGrants: true })})`;
 }
 
 /** The doors of {@link postVisibilityDoors}, as the options turn them on. */
@@ -1020,6 +1067,8 @@ export function postVisibleToViewerSql(
   opts: {
     adminSeesCohort?: boolean;
     readGrants?: boolean;
+    /** A BY-ID caller only ({@link postLinkDoorSql}): never a list, never a fan-out. */
+    linkDoor?: boolean;
   } & FollowerOpts = {}
 ): string {
   // Grants count by default (every READ path); a WRITE that a grant never opened - a vote, a
