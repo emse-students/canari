@@ -620,6 +620,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       contains(fromJSON('["all", "arming-bypass"]'), inputs.job))
     runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
     timeout-minutes: 5
     permissions:
       contents: read
@@ -650,6 +652,14 @@ jobs:
           CONTROL_REPO: ${{ github.repository }}
           SIBLINGS: 'emse-students/Sky emse-students/MiGallery emse-students/refonte-portail-etu'
         run: bash .github/scripts/sibling-arming-bypass.sh
+
+      # The two rulesets the `automerge-app` environment's policy rests on (release/v* branches and v*
+      # tags creatable only by admins and the App) are settings with no commit: asserted here, every morning.
+      - name: Assert the release refs are creatable only by admins and the App
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/release-ref-rulesets.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE ACTIONS CACHE QUOTA IS 10 GB, AND BUILDKIT NEVER EVICTS
@@ -1229,6 +1239,8 @@ jobs:
       github.event.schedule == '0 9 * * *' ||
       (github.event_name == 'workflow_dispatch' && inputs.job == 'cargo-lock-refresh')
     runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
     timeout-minutes: 20
     # ONE RUN AT A TIME: two runs reading "no refresh pull request yet" at once would both build
     # one. The second waits and then finds the first one's pull request - durable state again.

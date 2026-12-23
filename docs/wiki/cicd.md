@@ -4168,24 +4168,36 @@ Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The converge
 
 ### Who arms a pull request: the maintainer and Dependabot by themselves, everyone else by label AND a maintainer's approval (2026-12-16)
 
-**The owner's decision** ([decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)): a pull
-request whose author is neither the repository owner's account nor Dependabot is NOT armed on opening.
+**The owner's decision** ([decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)); **since 2026-12-19
+a maintainer is a ROLE, not an account** ([decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md)): a pull
+request whose author has neither the `admin` nor the `maintain` role on the repository (read live) and is not Dependabot is NOT armed on opening.
 It needs TWO things, both on its current head commit: **the `ready-to-merge` label**, put on by somebody
 with write access (its author, when happy with the result), AND **an approval by a maintainer** (a
 repository role in `MAINTAINER_ROLES`) who is neither its author nor somebody who pushed to its branch.
-The owner's account is the one exception to the last rule: it may repair a contributor's branch and then
-approve its last commit, because its own commits need no approval anywhere and it is, for now, the only
-maintainer (2026-12-17, #4969).
+An `admin` is the one exception to the last rule: an admin may repair a contributor's branch and then
+approve its last commit, because an admin's own commits need no approval anywhere (2026-12-17, #4969; by
+role since 2026-12-19, a `maintain` approver who pushed still does not count).
 A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
-for it. The owner's and Dependabot's pull requests are as before: automatic, no label, no approval.
+for it. A pull request by an admin or maintain-role author, and Dependabot's, are automatic: no label, no
+approval (the author's own role is the approval, and `Maintainer approval` is posted green). **The
+exemption follows who PUSHED, never what the commits claim** (commit logins come from forgeable e-mails):
+the `approval` step records, per head, a `Branch lineage` CHECK RUN made with the App's token (`v1;m=<1|0>;p=<pushers>`; only the App's own check runs are read) from the
+`synchronize` event's sender; `m` stays 1 only while every push was a maintainer's, and a maintainer's
+`opened` / `reopened` / `ready_for_review` vouches for the head. A maintainer author is exempt only on a head
+whose marker, made by the App, says `m=1`; otherwise the PR is disarmed and takes the contributor path.
+The same markers feed the "an approver who pushed does not count" rule. More than 250 commits, or a role or a
+status that cannot be read, fail closed (`::error::`). The step judges this once and hands `exempt`,
+`lineage_lost` and its head to the arming step. The App key lives only in the `automerge-app` environment (main, `release/v*`, tags `v*`, which only admins and the App may create: two rulesets); every job that mints the token declares it, asserted by `app-token-environment.test.mjs`, and the two rulesets by the morning `arming-bypass` job (`release-ref-rulesets.sh`). Reasoning and limits:
+[decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
+**No account name is written in the workflow** (owner, 2026-12-19, "Je n'aime pas le fait de hardcoder des trucs").
 
-Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `READY_LABEL`), inside a
+The label name and the roles live ONCE, in the workflow's top-level `env` (`READY_LABEL`, `MAINTAINER_ROLES`), inside a
 `canari-only` region; the concurrency group cannot read `env`, so it spells the label too, and
-`arm-auto-merge-app.test.sh` B37a-c asserts that the login is written once and the two spellings agree.
+`arm-auto-merge-app.test.sh` B37a-c asserts that no login variable exists and the two label spellings agree.
 
 | Author | Event | Armed? |
 | --- | --- | --- |
-| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
+| an author with the `admin` or `maintain` role (read live), Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
 | anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
 | same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
 | same | label put by a login with write access, then a maintainer approves | **no, until the label is put on again** (take it off and back on): an approval raises no run, see below |
