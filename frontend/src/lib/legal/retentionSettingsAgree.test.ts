@@ -63,8 +63,8 @@ describe('the copies of the retention durations', () => {
     expect(page).not.toMatch(/CanaReels de conversation : 30 jours/);
   });
 
-  it('the admin page offers every setting and labels each', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
+  it('the data section offers every setting and labels each', () => {
+    const page = read('frontend/src/lib/components/admin/platform/DataSection.svelte');
     expect(page).toContain('RETENTION_ADMIN_SETTINGS as setting');
     for (const { key } of RETENTION_ADMIN_SETTINGS) {
       expect(page).toMatch(new RegExp(`\\b${key}: m\\.admin_platform_retention_`));

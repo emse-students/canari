@@ -30,6 +30,11 @@ No token, signature or key value appears in this repository, on this page or any
   sends the pair to `auth/vendortoken`, and only an `ok` links the Business, the key stored encrypted
   exactly as a pasted one; a 103 links nothing ([payments](frontend/modules/payments.md#the-key-is-captured-at-businesscreate-enrolment-lot-1)).
   The paste field of PR #1940 is gone; its route answers a typed 410 to old store builds.
+- **Lydia can rotate the platform's Provider public token without notice** (measured 2026-12-23, production):
+  the old one then answers `Provider inconnu` (code 104) on `business/create` and payment requests were
+  refused until the new one was stored in the production secrets; the Provider private token was unchanged.
+  Incident: [CHANGELOG](../../CHANGELOG.md). A platform-admin screen for these
+  credentials is being built in another pull request.
 - Lydia can regenerate a Business private token; the old one is invalid at once (csm, 2026-10-20). Nothing
   here regenerates it.
 - Lydia asked that the `vendor_token_id` stay strictly private in the backend (csm).

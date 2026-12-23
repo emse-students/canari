@@ -524,7 +524,7 @@ ak_dry_run_recreates() {
 
 # ak_redact_blueprint_output  - the applier's output on stdin, as the PUBLIC job log may show it:
 # a CHANGED line keeps its object and field and loses its values (they can be callbacks, names or
-# addresses); an indented validation line and any line that is not the applier's own (a traceback can
+# addresses); a REASON line (why an entry failed) is kept; an indented validation line and any line that is not the applier's own (a traceback can
 # quote a value) are withheld and counted. The full text is read on the host, by a person.
 ak_redact_blueprint_output() {
   awk '
@@ -535,6 +535,10 @@ ak_redact_blueprint_output() {
     }
     # A HELD blueprint is named by apply-blueprints.sh with its file name alone: kept, it is a notice.
     /^::warning title=MiConnect blueprint HELD::held\/[A-Za-z0-9._-]+ is NOT applied/ { print; next }
+    # A REASON line is the applier report of why an entry failed, built from an allowlist (model,
+    # identifier KEYS, field names, error codes, class names - no message, no value): kept, capped again.
+    # Its full text is on the indented DETAIL lines, withheld below, readable on the host.
+    /^\[miconnect-blueprints\] REASON / { print substr($0, 1, 500); next }
     /^\[miconnect-blueprints\]   / { withheld++; next }
     /^\[miconnect-blueprints\] / { print; next }
     NF { withheld++ }

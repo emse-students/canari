@@ -220,6 +220,19 @@ describe('readOpenedState', () => {
     expect(engineUses).toBe(0);
   });
 
+  it('refuses a row whose clear origin differs from the origin the writer signed', async () => {
+    // MUTATION: without the check a record signed authored but stated mirrored (or the reverse) is shown.
+    const row = await serve({ kind: 'salon', channelId: CH }, salonBody('liar'));
+    answer.records = [
+      { ...row, originHint: row.originHint === 'authored' ? 'mirrored' : 'authored' },
+    ];
+    expect((await readOpenedState(WS, deps()))?.salons.size).toBe(0);
+    // A refused row never advances the floor this device keeps for the record.
+    expect(notedStateCounter('dave', WS, stateChannelIdOf({ kind: 'salon', channelId: CH }))).toBe(
+      0
+    );
+  });
+
   it('refuses a session stored for another text, before any open', async () => {
     answer.records = [
       await serve({ kind: 'salon', channelId: CH }, salonBody('x'), {

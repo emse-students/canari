@@ -172,6 +172,33 @@ eq "  the object and field of a change are kept" "$(grep -cxF '[miconnect-bluepr
 eq "  its values are not" "$(grep -c 'secret.example' <<<"$redacted")" 0
 eq "  validation lines and foreign lines are withheld and counted" "$(grep -c 'private-thing' <<<"$redacted")/$(grep -c '2 other line(s) withheld' <<<"$redacted")" 0/1
 eq "  the change count still reaches the verdict" "$(ak_blueprint_drift_verdict <<<"$redacted")" drift:1
+echo "apply-blueprints.py reports WHY an entry failed, and never a secret (pure helpers, run without authentik):"
+PYTHON_BIN=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then PYTHON_BIN="$cand"; break; fi
+done
+if [ -n "$PYTHON_BIN" ]; then
+  if "$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py"; then
+    pass "the failure reason is printed per entry, scrubbed and bounded"
+    dump="$("$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py" --dump | tr -d '\r')"
+    public="$(ak_redact_blueprint_output <<<"$dump")"
+    eq "  through the real public filter, the REASON lines stay" "$(grep -c '^\[miconnect-blueprints\] REASON .*oauthsource keys=name,password,slug' <<<"$public")" 1
+    leaked=0
+    for v in "pa'ss-word" "abc def ghi" "def ghi" "hunter2-token" "callback.example" "Object-Named-Zed" "slug-value-77" "key-data-material" "p@ss=w0rd"; do
+      grep -qF -- "$v" <<<"$public" && { leaked=$((leaked + 1)); echo "    leaked: $v"; }
+    done
+    eq "  no adversarial value survives the filter" "$leaked" 0
+    eq "  the indented DETAIL lines are withheld and counted" "$(grep -c 'DETAIL' <<<"$public")/$(grep -c 'other line(s) withheld' <<<"$public")" 0/1
+  else
+    fail "the failure reason helpers"
+  fi
+else
+  if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ]; then
+    fail "no usable python in CI: the failure-report test cannot run"
+  else
+    echo "  (no python here: the failure-report test is skipped locally, it fails in CI)"
+  fi
+fi
 
 echo "the blueprint drift verdict reads the dry run's change count:"
 eq "0 changes: clean" "$(printf '[miconnect-blueprints] applied 50-providers.yaml\n[miconnect-blueprints] 0 change(s)\n' | ak_blueprint_drift_verdict)" clean

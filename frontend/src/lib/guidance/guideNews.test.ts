@@ -63,6 +63,24 @@ const pkg = JSON.parse(readFileSync(resolve(here, '../../../package.json'), 'utf
 const storeNotes = readFileSync(resolve(here, '../../../../store/whats-new.txt'), 'utf8');
 
 describe("what's new is declared for THIS version only", () => {
+  /**
+   * The base version the news must name. The release's news gate runs BEFORE the bump writes
+   * package.json, so the news (and the store notes) of the next version legitimately land while the
+   * package still names the previous one: in that window the store notes' version is the target.
+   * Never ahead of it: a package newer than the notes is stale notes.
+   */
+  const newsBase = (): string => {
+    const notes = storeNotesVersion(storeNotes) as string;
+    const num = (v: string) => v.replace(/-.*$/, '').split('.').map(Number);
+    const [a, b] = [num(pkg.version), num(notes)];
+    const ahead = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    expect(
+      ahead,
+      `package ${pkg.version} is ahead of the store notes ${notes}`
+    ).toBeLessThanOrEqual(0);
+    return baseVersionId(notes);
+  };
+
   it('follows the store notes: the declared news names the version of store/whats-new.txt', () => {
     const notesVersion = storeNotesVersion(storeNotes);
     expect(notesVersion, 'store/whats-new.txt needs a first line "version: X.Y.Z"').not.toBeNull();
@@ -99,15 +117,15 @@ describe("what's new is declared for THIS version only", () => {
   it('names the base version of frontend/package.json in every declared id', () => {
     for (const g of GUIDES.filter((x) => x.news)) {
       // A version's news may be split in two ids: the general one, and `-mail` for a step that waits
-      // on a server mode (guides/whatsNew1122.ts).
+      // on a server mode (guides/whatsNew1123.ts).
       expect(g.id.replace(/-mail$/, ''), `${g.id} is stale for app ${pkg.version}`).toBe(
-        `whats-new-${baseVersionId(pkg.version)}`
+        `whats-new-${newsBase()}`
       );
     }
   });
 
   it('declares exactly the general id, or the general id plus its -mail twin, or NO_NEWS_FOR', () => {
-    const base = `whats-new-${baseVersionId(pkg.version)}`;
+    const base = `whats-new-${newsBase()}`;
     const ids = GUIDES.filter((g) => g.news)
       .map((g) => g.id as string)
       .sort();
