@@ -193,7 +193,11 @@ if [ -n "$PYTHON_BIN" ]; then
     fail "the failure reason helpers"
   fi
 else
-  echo "  (no python here: covered in CI)"
+  if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ]; then
+    fail "no usable python in CI: the failure-report test cannot run"
+  else
+    echo "  (no python here: the failure-report test is skipped locally, it fails in CI)"
+  fi
 fi
 
 echo "the blueprint drift verdict reads the dry run's change count:"

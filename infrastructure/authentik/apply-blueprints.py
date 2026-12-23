@@ -65,7 +65,17 @@ def log(message):
 REASON_PREFIX = "REASON"
 REASON_MAX = 400
 _NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
-_CODE = re.compile(r"[a-z0-9_]{1,40}")
+# Stock DRF/Django error codes: anything else is printed as `invalid` (a custom code can carry text).
+STOCK_CODES = frozenset(
+    "required invalid unique does_not_exist null blank max_length min_length max_value min_value "
+    "invalid_choice incorrect_type incorrect_match not_a_list not_a_dict empty max_string_length "
+    "max_digits max_decimal_places max_whole_digits date datetime time overflow no_name "
+    "invalid_image unique_together".split()
+)
+# The only event texts (up to the first colon) printed publicly: authentik's own importer warnings.
+KNOWN_EVENT_HEADS = frozenset({"Entry invalid", "Blueprint validation failed", "Invalid blueprint version",
+                               "App or Model does not exist", "Integrity error persists on retry",
+                               "Entry invalid on retry"})
 _SECRET_VALUE = re.compile(
     r"(?i)(" + "|".join(sorted(SECRETS)) + r")(['\"]?\s*[:=]\s*)(\[[^\]]*\]|\{[^}]*\}|'[^']*'|\"[^\"]*\"|[^\s,}]+)"
 )
@@ -82,20 +92,23 @@ def scrub(text):
     return text[: REASON_MAX * 3]
 
 
-def error_codes(detail, prefix=""):
-    """`field=code,code` for every failing DRF field: names and codes only, never a message."""
+def error_codes(detail, prefix="", depth=0):
+    """`field=code,code` for every failing DRF field: names and stock codes only, never a message.
+    Top-level field names come from the model and are shape-checked; a key BELOW them is a key of a
+    JSON field's own content (user data), so it prints as `<redacted>`."""
     out = []
     if isinstance(detail, dict):
         for field, sub in detail.items():
-            out += error_codes(sub, f"{prefix}{safe_name(str(field))}.")
+            name = safe_name(str(field)) if depth == 0 else "<redacted>"
+            out += error_codes(sub, f"{prefix}{name}.", depth + 1)
     elif isinstance(detail, (list, tuple)):
         codes = []
         for item in detail:
             if isinstance(item, (dict, list, tuple)):
-                out += error_codes(item, prefix)
+                out += error_codes(item, prefix, depth)
                 continue
             code = getattr(item, "code", None)
-            codes.append(code if isinstance(code, str) and _CODE.fullmatch(code) else "invalid")
+            codes.append(code if isinstance(code, str) and code in STOCK_CODES else "invalid")
         if codes:
             out.append(f"{prefix.rstrip('.') or '_'}={','.join(sorted(set(codes)))}")
     return out
@@ -107,6 +120,7 @@ def entry_label(entry):
     model, identifiers = get("model"), get("identifiers")
     if not model:
         return ""
+    # Identifier keys are written by the repository's own blueprints (public), shape-checked anyway.
     keys = sorted(safe_name(str(k)) for k in identifiers) if isinstance(identifiers, dict) else []
     return f"{safe_name(str(model))} keys={','.join(keys)}"
 
@@ -116,7 +130,7 @@ def reason_lines(file_name, events, raised=None):
 
     `events` are the importer's LogEvents (or dicts); `raised` the EntryInvalidError a second,
     raising validation produced, or None. The event text is cut at its first colon (what follows is
-    the exception message, which can echo a value) and kept only if it is plain words.
+    the exception message, which can echo a value) and kept only if it is a known authentik importer message.
     """
     lines = []
     for ev in events:
@@ -126,7 +140,7 @@ def reason_lines(file_name, events, raised=None):
         if level not in ("warning", "error", "critical"):
             continue
         head = str(get("event", "")).split(":", 1)[0].strip()
-        parts = [f"{safe_name(file_name)} {level}: {head if re.fullmatch(r'[A-Za-z ]{1,40}', head) else '<event>'}"]
+        parts = [f"{safe_name(file_name)} {level}: {head if head in KNOWN_EVENT_HEADS else '<event>'}"]
         label = entry_label(attrs["entry"]) if attrs.get("entry") is not None else ""
         if label:
             parts.append(f"entry {label}")

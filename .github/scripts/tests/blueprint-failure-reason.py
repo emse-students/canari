@@ -16,7 +16,7 @@ import sys
 source = open(sys.argv[1], encoding="utf-8").read()
 tree = ast.parse(source)
 FUNCS = {"log", "safe_name", "scrub", "error_codes", "entry_label", "reason_lines", "explain_failure"}
-ASSIGNED = {"SECRETS", "REASON_PREFIX", "REASON_MAX", "_NAME", "_CODE", "_SECRET_VALUE"}
+ASSIGNED = {"SECRETS", "REASON_PREFIX", "REASON_MAX", "_NAME", "STOCK_CODES", "KNOWN_EVENT_HEADS", "_SECRET_VALUE"}
 chunks = []
 for node in tree.body:
     if isinstance(node, ast.FunctionDef) and node.name in FUNCS:
@@ -124,9 +124,15 @@ check("the full text is on indented DETAIL lines (withheld publicly)", len(host)
 check("a quoted secret field value is scrubbed even on the host", "<hidden>" in "\n".join(host) and "pa'ss-word" not in "\n".join(host))
 
 dict_lines = ns["reason_lines"]("f.yaml", [{"event": "x", "log_level": "warning", "attributes": {}}])
-check("a plain dict event is read too", dict_lines[0].startswith("REASON f.yaml warning: x"))
+check("a plain dict event is read too", dict_lines[0].startswith("REASON f.yaml warning: <event>"))
 
 silent = ns["reason_lines"]("20-x.yaml", [Event("dbg", "debug", {})])
+hunt = ns["reason_lines"]("20-x.yaml", [Event("Object named hunter", "warning", {})])
+check("an event text that is not a known authentik message prints <event>", "<event>" in hunt[0] and "hunter" not in hunt[0])
+nested = ns["error_codes"]({"attrs": {"nested": {"hunter2": [ErrorDetail("x", "required")]}}, "name": [ErrorDetail("y", "hunter-custom-code")]})
+check("a key below the first level is redacted, a custom code is 'invalid', a stock code stays", nested == ["attrs.<redacted>.<redacted>=required", "name=invalid"])
+check("a top-level field name is shape-checked", ns["error_codes"]({"bad name": [ErrorDetail("z", "unique")]}) == ["<redacted>=unique"])
+
 check("a failure with no entry warning says so instead of staying silent", "no entry warning" in silent[0])
 
 weird = ns["reason_lines"]("20-x.yaml", [Event("Entry invalid: secret", "warning", {"entry": {"model": "a b c", "identifiers": {"x y": 1}}})])
