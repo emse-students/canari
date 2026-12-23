@@ -19,6 +19,8 @@
   import { shouldConfirmLeave } from '$lib/canaquiz/leaveGuard';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
+  import { GameScreenHold, gameNeedsScreen } from '$lib/canaquiz/gameScreenHold';
+  import { screenAwakeHolder } from '$lib/mobile/screenAwake';
 
   let session = $state<GameSession | null>(null);
   let mine = $state<CanaquizCharacter>({ ...DEFAULT_CHARACTER });
@@ -42,9 +44,15 @@
     }
   });
   let left = false;
+  // The device stays awake from the lobby to the last ranking: a dimmed projector or a locked phone drops out.
+  const screenHold = new GameScreenHold(screenAwakeHolder('canaquiz'));
+  const stopWatching = screenHold.watchVisibility();
+  $effect(() => screenHold.sync(gameNeedsScreen(game)));
   onDestroy(() => {
     left = true;
     session?.close();
+    stopWatching();
+    screenHold.sync(false);
   });
 
   /** Writes the page's own address in place: no history entry, Back still leaves the game. */
@@ -150,7 +158,12 @@
     {busy}
     backHref={BACK_TO}
   />
-  {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
+  {#if failure}<p class="fail" role="alert">{failure}</p>{:else if session?.offline}<p
+      class="fail"
+      role="status"
+    >
+      {m.canaquiz_game_offline()}
+    </p>{/if}
 {:else if !resuming}
   <JoinFlow
     initialCode={page.url.searchParams.get('code') ?? ''}

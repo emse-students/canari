@@ -9,6 +9,19 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 
+/** First wait before a guest socket is reopened, and the ceiling the doubling stops at. */
+const GUEST_RECONNECT_BASE_MS = 2000;
+const GUEST_RECONNECT_MAX_MS = 30_000;
+
+/**
+ * How long to wait before the n-th consecutive reconnect (0 based): 2 s, 4 s, ... 30 s. A refused
+ * socket (the gateway's pool full, a 503) is therefore asked for less and less often, never in a
+ * tight loop, and an open resets the count.
+ */
+export function guestReconnectDelay(attempt: number): number {
+  return Math.min(GUEST_RECONNECT_MAX_MS, GUEST_RECONNECT_BASE_MS * 2 ** Math.max(0, attempt));
+}
+
 /**
  * One screen's view of a live game. The server owns the clock and the state: this class only asks
  * for the screen's OWN scoped view (a signal frame says "ask again", it carries nothing), and asks
@@ -36,6 +49,10 @@ export class GameSession {
   private closed = false;
   /** Set once the server refused this screen's pass: nothing is worth reconnecting for. */
   private refused = false;
+  /** Consecutive guest-socket reconnects without an open: the wait doubles up to a ceiling. */
+  private reconnects = 0;
+  /** The pending guest-socket reopen; cleared by `close()` so a close-then-open never doubles a socket. */
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(gameId: string, client: GameClient, guestToken: string | null = null) {
     this.gameId = gameId;
@@ -87,10 +104,12 @@ export class GameSession {
         this.stopLink();
         this.stopLink = null;
       }
+      this.dropGuestSocketIfTerminal();
     } catch (err) {
       Log.w('CANAQUIZ', `refresh (${why}) failed`, err);
       if (err instanceof ApiRefusalError && [401, 403, 404].includes(err.status)) {
         this.refused = true;
+        this.dropGuestSocketIfTerminal();
       }
       this.failed = true;
       // A status code is an answer (retrying it changes nothing); only silence is owed a re-read.
@@ -102,6 +121,14 @@ export class GameSession {
         void this.refresh('folded');
       }
     }
+  }
+
+  /**
+   * Whether the "connection lost" notice is due: the last read failed AND it was not an answer. A
+   * refused pass (401/403/404) is the server speaking, not the network lost: no banner for it.
+   */
+  get offline(): boolean {
+    return this.failed && !this.refused;
   }
 
   /** Whether the server refused this screen its state (401, 403, 404): it is not in this game. */
@@ -147,7 +174,10 @@ export class GameSession {
     const socket = new WebSocket(url);
     this.socket = socket;
     // A frame sent before the socket opened is lost: read the state once it is open.
-    socket.onopen = () => void this.refresh('guest socket open');
+    socket.onopen = () => {
+      this.reconnects = 0;
+      void this.refresh('guest socket open');
+    };
     socket.onmessage = (event) => {
       try {
         const frame = JSON.parse(String(event.data)) as {
@@ -168,12 +198,27 @@ export class GameSession {
         Log.i('CANAQUIZ', 'guest socket closed on a terminal state, not reconnecting');
         return;
       }
-      Log.w('CANAQUIZ', 'guest socket closed, reconnecting');
-      setTimeout(() => {
+      const wait = guestReconnectDelay(this.reconnects++);
+      Log.w('CANAQUIZ', `guest socket closed, reconnecting in ${wait} ms`);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
         if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
-      }, 2000);
+      }, wait);
     };
     socket.onerror = () => Log.w('CANAQUIZ', 'guest socket error');
+  }
+
+  /**
+   * A guest whose game is over (or who was removed, or whose pass was refused) has nothing left to
+   * hear: its receive-only socket is closed HERE, so it never sits in the gateway's guest pool until
+   * the 12 h pass expires. The close is the client's own, decided from the state it read.
+   */
+  private dropGuestSocketIfTerminal(): void {
+    if (!this.socket || !this.isTerminal()) return;
+    Log.i('CANAQUIZ', 'terminal state, the guest socket is closed');
+    const socket = this.socket;
+    this.socket = null;
+    socket.close();
   }
 
   /**
@@ -197,6 +242,8 @@ export class GameSession {
     this.stopReconnect = null;
     if (this.deadline) clearTimeout(this.deadline);
     this.deadline = null;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.socket?.close();
     this.socket = null;
   }

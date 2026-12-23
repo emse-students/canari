@@ -8720,6 +8720,7 @@
   "canaquiz_game_load_failed": "Could not load the game right now.",
   "canaquiz_game_retry": "Try again",
   "canaquiz_game_answer_failed": "Your answer could not be sent.",
+  "canaquiz_game_offline": "Connection lost, resuming as soon as the network is back.",
   "canaquiz_game_host_start": "Start the game",
   "canaquiz_game_host_reveal": "Stop the clock",
   "canaquiz_game_host_ranking": "Leaderboard",

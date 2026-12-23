@@ -8720,6 +8720,7 @@
   "canaquiz_game_load_failed": "Impossible de charger la partie pour le moment.",
   "canaquiz_game_retry": "Réessayer",
   "canaquiz_game_answer_failed": "Ta réponse n'a pas pu être envoyée.",
+  "canaquiz_game_offline": "Connexion perdue, on reprend dès que le réseau revient.",
   "canaquiz_game_host_start": "Lancer la partie",
   "canaquiz_game_host_reveal": "Arrêter le temps",
   "canaquiz_game_host_ranking": "Classement",

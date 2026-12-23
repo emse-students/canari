@@ -1401,10 +1401,10 @@ static void CanariObserveCallProximity(void) {
   NSLog(@"[CanariIOS] listening for the call proximity");
 }
 
-/// THE SCREEN STAYS ON DURING A VIDEO CALL, A LIVE AND A PUBLISH BEING SENT. WKWebView refuses the
+/// THE SCREEN STAYS ON DURING A VIDEO CALL, A LIVE, A PUBLISH BEING SENT AND A CANAQUIZ GAME. WKWebView refuses the
 /// Screen Wake Lock API (`NotAllowedError`), so the page posts through
 /// `webkit.messageHandlers.canariIdleTimer` (`screenAwake.ts`) `{owner, hold}` - `owner` is `call`,
-/// `live` or `publish` - when a holder takes or lets go of the screen, and `{reset: true}` once at
+/// `live`, `publish` or `canaquiz` - when a holder takes or lets go of the screen, and `{reset: true}` once at
 /// every page boot, so a reload or a WebContent kill mid-call never leaves the screen on.
 ///
 /// A SET OF OWNERS, NOT A BOOLEAN: a call and a live can overlap, and the release of one must not

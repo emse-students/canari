@@ -18,9 +18,12 @@
     startGame,
   } from '$lib/canaquiz/gameApi';
   import { hostNext, joinTarget } from '$lib/canaquiz/gameView';
+  import { endThenLeave } from '$lib/canaquiz/hostStop';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { GameScreenHold, gameNeedsScreen } from '$lib/canaquiz/gameScreenHold';
+  import { screenAwakeHolder } from '$lib/mobile/screenAwake';
 
   const gameId = $derived(page.params.gameId ?? '');
   const quizTitle = $derived(page.url.searchParams.get('t') || m.canaquiz_title());
@@ -40,7 +43,15 @@
     session = s;
     await s.open();
   });
-  onDestroy(() => session?.close());
+  // The device stays awake from the lobby to the last ranking: a dimmed projector or a locked phone drops out.
+  const screenHold = new GameScreenHold(screenAwakeHolder('canaquiz'));
+  const stopWatching = screenHold.watchVisibility();
+  $effect(() => screenHold.sync(gameNeedsScreen(game)));
+  onDestroy(() => {
+    session?.close();
+    stopWatching();
+    screenHold.sync(false);
+  });
 
   $effect(() => {
     const code = game?.code;
@@ -54,32 +65,35 @@
       );
   });
 
+  /** Runs one host command; true only when the server accepted it (a refusal or a busy bar is false). */
   async function command(
     run: () => Promise<void>,
     failureText: string = m.canaquiz_game_host_failed()
-  ): Promise<void> {
-    if (busy) return;
+  ): Promise<boolean> {
+    if (busy) return false;
     busy = true;
     failure = null;
     try {
       await run();
       await session?.refresh('host command');
+      return true;
     } catch (err) {
       Log.w('CANAQUIZ', 'host command refused', err);
       failure = failureText;
       await session?.refresh('host command failed');
+      return false;
     } finally {
       busy = false;
     }
   }
 
-  function advance(): Promise<void> {
-    if (!game || !next) return Promise.resolve();
+  function advance(): Promise<boolean> {
+    if (!game || !next) return Promise.resolve(false);
     const s = game;
     return command(() => (s.status === 'lobby' ? startGame(gameId) : nextGame(gameId, next.from)));
   }
 
-  function kick(playerId: string): Promise<void> {
+  function kick(playerId: string): Promise<boolean> {
     return command(() => removePlayer(gameId, playerId), m.canaquiz_game_kick_failed());
   }
 
@@ -90,19 +104,22 @@
     await kick(playerId);
   }
 
-  function hideName(playerId: string, hidden: boolean): Promise<void> {
+  function hideName(playerId: string, hidden: boolean): Promise<boolean> {
     return command(() => setNameHidden(gameId, playerId, hidden), m.canaquiz_game_hide_failed());
   }
 
-  function hideText(text: string): Promise<void> {
+  function hideText(text: string): Promise<boolean> {
     const index = game?.index ?? -1;
     return command(() => hideTypedText(gameId, index, text), m.canaquiz_game_hide_failed());
   }
 
   async function stop(): Promise<void> {
     if (!(await showConfirm(m.canaquiz_game_host_stop_confirm(), { danger: true }))) return;
-    await command(() => endGame(gameId));
-    await goto(resolve('/canaquiz'));
+    // A refused end leaves the host on the screen of a game still running: leaving would orphan it.
+    await endThenLeave(
+      () => command(() => endGame(gameId)),
+      () => goto(resolve('/canaquiz'))
+    );
   }
 
   const label = $derived(
@@ -139,6 +156,7 @@
     {/if}
     <div class="bar">
       {#if failure}<span role="alert">{failure}</span>{/if}
+      {#if session.offline}<span role="status">{m.canaquiz_game_offline()}</span>{/if}
       {#if game.status === 'lobby'}
         <Button
           variant="secondary"
