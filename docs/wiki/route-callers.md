@@ -72,7 +72,7 @@ HTTP path.
 
 Category is one of `external-callback`, `internal-service`, `operations-tool`, `legacy-shim` (carries
 its removal condition from [legacy compatibility](legacy-compatibility.md)), `public-api` (carries
-`callerRepo`), `edge-alias`, `built-indirectly` (carries `evidence`). The list is
+`callerRepo`), `edge-alias`, `built-indirectly` (carries `evidence`), `built-ahead` (a route built ahead of its caller: carries `callerSlice` and `evidence`, and is removed when the caller lands). The list is
 `.github/scripts/lib/route-callers-exceptions.mjs`; an entry may carry `evidence: { file, includes }`, which
 the test re-reads. The public-api entries cite what this repository holds of the caller (the `createRemoteJWKSet` call in `libs/handoff`, the wiki page of the showcase or of the Cercle link), and the edge alias cites the nginx `location /api/call`; the sibling repositories themselves are not scanned.
 

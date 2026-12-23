@@ -28,6 +28,10 @@
  * - `built-indirectly` - a caller exists but assembles the path across statements or files, which
  *   a text scan cannot join; `evidence: { file, includes }` names it and the test re-reads it, so
  *   an entry whose caller is deleted fails.
+ * - `built-ahead` - a route built before the screen that will call it, in a named slice of a decided
+ *   plan: `callerSlice` names that slice, `evidence: { file, includes }` is the plan text naming it,
+ *   re-read by the test. The entry is DELETED when the caller lands (the redundant-entry check fails
+ *   it then), so it never outlives its slice.
  */
 export const CATEGORIES = {
   'external-callback': [],
@@ -37,6 +41,7 @@ export const CATEGORIES = {
   'public-api': ['callerRepo'],
   'edge-alias': [],
   'built-indirectly': ['evidence'],
+  'built-ahead': ['callerSlice', 'evidence'],
 };
 
 export const EXCEPTIONS = [
@@ -194,6 +199,21 @@ export const EXCEPTIONS = [
     reason:
       'builds up to the release before #5222 open a community by slug; the client now asks by id',
   },
+  // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
+  ...[
+    'POST /api/vss/pairing/:address',
+    'GET /api/vss/pairing/:address',
+    'POST /api/vss/pairing/:address/ack',
+  ].map((route) => ({
+    route,
+    category: 'built-ahead',
+    callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
+    evidence: {
+      file: 'docs/wiki/protocols/vss-referent-pc-slices.md',
+      includes: 'Slice 3, built (2026-12-23): the pairing mailbox',
+    },
+    reason: 'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
+  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'PUT /api/media/upload/session/:id/parts/:index',

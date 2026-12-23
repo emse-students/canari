@@ -213,6 +213,13 @@ expect(
   }).some((f) => f.includes('evidence'))
 );
 expect(
+  'a built-ahead entry without its slice fails',
+  checkRouteCallers({
+    ...lonely,
+    exceptions: [{ route: 'GET /api/lonely', category: 'built-ahead', reason: 'r' }],
+  }).some((f) => f.includes("needs 'callerSlice'"))
+);
+expect(
   'an orphan with nothing found fails',
   checkRouteCallers({ ...lonely, orphans: [{ route: 'GET /api/lonely' }] }).some((f) =>
     f.includes('recommendation')
