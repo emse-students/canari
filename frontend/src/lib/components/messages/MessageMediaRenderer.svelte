@@ -28,6 +28,8 @@
   import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
   import AppLink from '$lib/components/shared/AppLink.svelte';
   import MessageInlineText from './MessageInlineText.svelte';
+  import InlineFormatSpan from './InlineFormatSpan.svelte';
+  import { formatInlineSegments } from '$lib/utils/chat/inlineFormat';
   import ConversationMediaViewer from '$lib/components/chat/ConversationMediaViewer.svelte';
   import { useChatMediaSequence } from '$lib/utils/chat/chatMediaSequence';
   import { buildViewerSequence, viewerItemKey } from '$lib/utils/chat/viewerSequence';
@@ -961,12 +963,14 @@
         ? 'mt-1.5 w-[calc(17rem-1.5rem)] max-w-full'
         : 'mt-2'}"
     >
-      {#each textSegments as segment, index (`${segment.type}-${segment.value}-${index}`)}
-        {#if segment.type === 'link'}
-          <AppLink href={segment.value} />
-        {:else}
-          <MessageInlineText text={segment.value} onOwnBubble={onAmber} {everyoneHonoured} />
-        {/if}
+      {#each formatInlineSegments(textSegments) as segment, index (`${segment.type}-${segment.value}-${index}`)}
+        <InlineFormatSpan style={segment.style}>
+          {#if segment.type === 'link'}
+            <AppLink href={segment.value} />
+          {:else}
+            <MessageInlineText text={segment.value} onOwnBubble={onAmber} {everyoneHonoured} />
+          {/if}
+        </InlineFormatSpan>
       {/each}
     </p>
   {/if}

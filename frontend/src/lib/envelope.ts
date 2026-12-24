@@ -16,7 +16,7 @@ import { isMediaLoudness } from '$lib/video/loudnessMeter';
 import { isMediaBatch } from '$lib/mediaBatch';
 import type { MessageReference } from '$lib/types';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
-import { extractFirstUrl, gifPreviewUrl } from '$lib/utils/chat/messageDisplay';
+import { extractFirstUrl, gifPreviewUrl, stripInlineFormat } from '$lib/utils/chat/messageDisplay';
 import { m } from '$lib/paraglide/messages';
 import { noticeDisplayText } from '$lib/utils/chat/noticeText';
 import { peekUserDisplayName } from '$lib/utils/users/displayName';
@@ -257,7 +257,7 @@ export function getPreviewText(
     case 'media':
       return previewForMedia(
         env.media,
-        env.caption ? formatMentionsForPreview(env.caption) : undefined
+        env.caption ? formatMentionsForPreview(stripInlineFormat(env.caption)) : undefined
       );
     case 'system':
       return formatMentionsForPreview(
@@ -287,7 +287,7 @@ function previewForTextMessage(text: string): string {
       return m.chat_preview_link();
     }
   }
-  return formatMentionsForPreview(text);
+  return formatMentionsForPreview(stripInlineFormat(text));
 }
 
 /** Parse a stored content string back into a MessageEnvelope. */
