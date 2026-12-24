@@ -108,7 +108,7 @@ describe('forwardMessage marks a media forward', () => {
     const ctx = ctxFor();
     const { useMessaging } = await import('./useMessaging.svelte');
     const result = await useMessaging().forwardMessage(photo, DM, ctx);
-    expect(result, JSON.stringify(ctx.log.mock?.calls ?? result)).toMatchObject({ success: true });
+    expect(result, JSON.stringify(result)).toMatchObject({ success: true });
     // The frame that leaves.
     const frame = (sendFrameFromThisTab.mock.calls[0] as unknown as unknown[])[2] as Uint8Array;
     expect(decodeAppMessage(frame)?.media?.forwarded).toBe(true);
