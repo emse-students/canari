@@ -44,6 +44,7 @@ use crate::commands::at_rest_key::{
 use crate::commands::background_flush::{begin_background_flush, end_background_flush};
 #[cfg(feature = "bench-observables")]
 use crate::commands::bench::bench_native_store;
+use crate::commands::channel_names::{forget_channel_names, store_channel_names};
 use crate::commands::conversation_nicknames::{
     forget_conversation_nicknames, store_conversation_nicknames,
 };
@@ -2263,6 +2264,8 @@ pub fn run() {
             forget_conversation_nicknames,
             store_group_names,
             forget_group_names,
+            store_channel_names,
+            forget_channel_names,
             native_credential_probe,
             store_seen_posts,
             forget_seen_posts,

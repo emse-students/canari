@@ -10,8 +10,6 @@
  *
  *   CHAT_DELIVERY_IT_DATABASE_URL=postgres://user:pass@localhost:5432/db bun run test -- pull-keyset
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { BadRequestException, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -39,49 +37,17 @@ import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { DeviceRoutesOwed } from '../entities/device-routes-owed.entity';
 import { MessagingService } from './messaging.service';
+import { applyMigrationFile } from '../testing/applyMigrationFile';
 import { isolatedSource, dropIsolatedDatabase } from '../testing/isolatedDatabase';
 import { PENDING_FETCH_CHUNK_ROWS } from '../retention.constants';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-const MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '225_queued_message_pull_keyset_index.sql'),
-  'utf8'
-);
+const MIGRATION_FILE = '225_queued_message_pull_keyset_index.sql';
 
-/**
- * The migration's statements one by one, as psql sends them (no `--single-transaction`:
- * `CREATE INDEX CONCURRENTLY` refuses a transaction block). Splits on a `;` ending a line, outside
- * a `$` body.
- */
-function statements(sql: string): string[] {
-  const out: string[] = [];
-  let current = '';
-  let inBody = false;
-  for (const line of sql.split('\n')) {
-    if (/^\s*--/.test(line) && !inBody) continue;
-    current += `${line}\n`;
-    if ((line.match(/\$\$/g) ?? []).length % 2 === 1) inBody = !inBody;
-    if (!inBody && /;\s*$/.test(line)) {
-      out.push(current.trim());
-      current = '';
-    }
-  }
-  if (current.trim()) out.push(current.trim());
-  return out;
-}
-
-/** Applies the migration over ONE session, statement by statement, as the deploy's psql does. */
-async function applyMigration(ds: DataSource): Promise<void> {
-  const runner = ds.createQueryRunner();
-  await runner.connect();
-  try {
-    for (const statement of statements(MIGRATION)) await runner.query(statement);
-  } finally {
-    await runner.release();
-  }
-}
+/** Applies migration 225 over ONE session, as the deploy's psql does. */
+const applyMigration = (ds: DataSource): Promise<void> => applyMigrationFile(ds, MIGRATION_FILE);
 
 const ENTITIES = [
   QueuedMessage,

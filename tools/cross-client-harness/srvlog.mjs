@@ -839,7 +839,7 @@ const NOTABLE = [
   /\[DeviceSignatureKeysService\] \[DEVICE_KEY\] RECORDED source=register-device user=\S+ device=\S+ new=[01]$/,
   /\[DeviceSignatureKeysService\] \[DEVICE_KEY\] (served|dated) user=\S+ device=\S+ keys=\d+$/,
   // The legacy-cotisation claim looked up at sign-in and finding no row for this account - the
-  // ordinary answer for most accounts ([cotisations](../../docs/wiki/cotisations.md)).
+  // ordinary answer for most accounts ([cotisations](../../docs/wiki/cotisations-legacy-seeding.md)).
   /\[LegacyCotisationService\] \[legacy\] no match key for user=\S+ \(promo=\d+\)$/,
   // THE SEED-REQUEST ELECTION READING PRESENCE (v0.18.26) - including `0/N`, where the request
   // waits for a member to come online, which is the mechanism working rather than failing.

@@ -89,6 +89,10 @@
   import type { MentionRosterMember } from '$lib/utils/users/mentionRoster';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
   import MediaThumbRemoveButton from '$lib/components/posts/MediaThumbRemoveButton.svelte';
+  import {
+    isQuoteParentDeleted,
+    resolveDeletedQuoteParents,
+  } from '$lib/utils/chat/deletedQuoteParents.svelte';
   import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
 
   interface ReplyTo {
@@ -648,6 +652,19 @@
     return `${normalized.slice(0, 93)}…`;
   }
 
+  /**
+   * The message being answered was deleted for everyone while composing: the strip shows the same
+   * placeholder as a thread quote (`isQuoteParentDeleted`), never the stale snapshot.
+   */
+  const replyParentDeleted = $derived(
+    isQuoteParentDeleted(conversationId, replyingTo?.id, undefined)
+  );
+  $effect(() => {
+    if (conversationId && replyingTo?.id) {
+      void resolveDeletedQuoteParents(conversationId, [replyingTo.id]);
+    }
+  });
+
   let replyPreviewText = $derived.by(() => {
     if (!replyingTo || !replyingTo.content) return '';
     try {
@@ -959,7 +976,14 @@
               })}
             </span>
           </div>
-          {#if replyGifUrl}
+          {#if replyParentDeleted}
+            <div
+              class="text-text-muted truncate text-xs leading-snug font-medium italic"
+              data-testid="reply-strip-deleted"
+            >
+              {m.msg_quote_deleted()}
+            </div>
+          {:else if replyGifUrl}
             <ReplyGifThumb
               url={replyGifUrl}
               class="text-text-muted text-xs"

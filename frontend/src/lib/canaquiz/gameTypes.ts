@@ -2,7 +2,13 @@
 
 export type GameStatus = 'lobby' | 'question' | 'reveal' | 'ranking' | 'finished';
 export type GameMode = 'projector' | 'projector_phones' | 'phones';
-type QuestionKind = 'multiple_choice' | 'true_false' | 'typed_answer' | 'poll' | 'slide';
+type QuestionKind =
+  | 'multiple_choice'
+  | 'true_false'
+  | 'typed_answer'
+  | 'ordering'
+  | 'poll'
+  | 'slide';
 
 /** A question as a player may see it: never the answer key. */
 interface PublicQuestion {
@@ -12,6 +18,8 @@ interface PublicQuestion {
   timeLimitSec: number;
   multi?: boolean;
   choices?: string[];
+  /** Ordering: the items in the order they are SHOWN; an answer lists positions in this list. */
+  items?: string[];
   body?: string | null;
 }
 
@@ -20,7 +28,7 @@ interface RevealView {
   index: number;
   kind: QuestionKind;
   scored: boolean;
-  /** Choice indices for a choice question, accepted spellings for a typed one. */
+  /** Choice indices for a choice question, accepted spellings for a typed one, display positions in the right order for an ordering. */
   correct: number[] | string[] | null;
   counts: number[] | null;
   answered: number;
@@ -105,7 +113,11 @@ export interface GameState {
 }
 
 /** An answer as the server takes it. */
-export type AnswerBody = { choices: number[] } | { value: boolean } | { text: string };
+export type AnswerBody =
+  | { choices: number[] }
+  | { value: boolean }
+  | { text: string }
+  | { order: number[] };
 
 /** One question of the host's results: what was asked and how the room answered (hidden text left out). */
 interface QuestionResult {

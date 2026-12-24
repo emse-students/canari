@@ -15,6 +15,8 @@ export const CANAQUIZ_MIN_CHOICES = 2;
 export const CANAQUIZ_MAX_CHOICES = 6;
 export const CANAQUIZ_MAX_ACCEPTED_ANSWERS = 4;
 export const CANAQUIZ_MAX_TYPED_ANSWER_LENGTH = 20;
+export const CANAQUIZ_MIN_ORDER_ITEMS = 3;
+export const CANAQUIZ_MAX_ORDER_ITEMS = 4;
 export const CANAQUIZ_MAX_SLIDE_BODY_LENGTH = 500;
 export const CANAQUIZ_MIN_TIME_LIMIT_SEC = 5;
 export const CANAQUIZ_MAX_TIME_LIMIT_SEC = 120;
@@ -23,8 +25,13 @@ export const CANAQUIZ_DEFAULT_TIME_LIMIT_SEC = 20;
 /** What a scored question may be worth, chosen by its creator. */
 export const CANAQUIZ_POINTS_STEPS: readonly number[] = [0, 1000, 2000];
 
-/** The kinds slice 1 holds. The column is a plain varchar: this list and the server validator are the only gate. */
-export const CANAQUIZ_SCORED_KINDS = ['multiple_choice', 'true_false', 'typed_answer'] as const;
+/** The kinds built so far. The column is a plain varchar: this list and the server validator are the only gate. */
+export const CANAQUIZ_SCORED_KINDS = [
+  'multiple_choice',
+  'true_false',
+  'typed_answer',
+  'ordering',
+] as const;
 export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'slide'] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
 export type CanaquizKind = (typeof CANAQUIZ_KINDS)[number];
@@ -50,6 +57,8 @@ export const CANAQUIZ_REASONS = [
   'accepted_count',
   'accepted_text',
   'accepted_duplicate',
+  'items_count',
+  'items_duplicate',
   'slide_body',
   'config_invalid',
   'title_required',

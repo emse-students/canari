@@ -66,3 +66,35 @@ describe('MessageReplyQuote - a truncated quote ends with an ellipsis', () => {
     expect(quoteText('b'.repeat(200)).endsWith('…')).toBe(true);
   });
 });
+
+describe('MessageReplyQuote - a deleted parent', () => {
+  function mountQuote(parentDeleted: boolean, content = 'secret old text') {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(MessageReplyQuote, {
+      target,
+      props: { content, isOwn: false, replierDisplayName: 'Jeanne', parentDeleted },
+    });
+    flushSync();
+    mounted.push(() => unmount(app, { outro: false }));
+    return target;
+  }
+
+  it('shows the neutral placeholder and never the stored snapshot', () => {
+    const target = mountQuote(true);
+    expect(target.textContent).not.toContain('secret old text');
+    expect(target.querySelector('[data-testid="reply-quote-deleted"]')).not.toBeNull();
+    expect(target.querySelector('[data-quote-kind]')!.getAttribute('data-quote-kind')).toBe('text');
+  });
+
+  it('a deleted GIF quote draws no picture', () => {
+    const target = mountQuote(true, 'https://media.tenor.com/x/y.gif');
+    expect(target.querySelector('img')).toBeNull();
+  });
+
+  it('keeps the snapshot while the parent stands', () => {
+    const target = mountQuote(false);
+    expect(target.textContent).toContain('secret old text');
+    expect(target.querySelector('[data-testid="reply-quote-deleted"]')).toBeNull();
+  });
+});

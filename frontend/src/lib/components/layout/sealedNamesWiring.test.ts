@@ -45,6 +45,13 @@ describe('ChatBackgroundService - the sealed names wiring', () => {
     expect(written.match(/refreshOpenedNames/g)).toHaveLength(1);
   });
 
+  it('a state seed re-reads the community through the same coalesced call', () => {
+    expect(shell).toMatch(
+      /setGraineStateSeedListener\(\(workspaceIds\) => \{[\s\S]{0,200}void globalChannels\.refreshOpenedNames\(\s*channelsCtx\(\),\s*\{ workspaceDbId: workspaceId \}/
+    );
+    expect(shell).toContain('setGraineStateSeedListener(null);');
+  });
+
   it('the removed-from toast names the row the device shows, read before the row goes', () => {
     const kicked = handlerOf('onChannelMemberKicked', 6000);
     expect(kicked).toContain('globalChannels.salonNameOf(channelConversationId)');
@@ -124,5 +131,22 @@ describe('useChannelWorkspaces - the automatic heal of the sealed names', () => 
     expect(released).toBeGreaterThan(settled);
     expect(drained).toBeGreaterThan(released);
     expect(composable.match(/drainAutoHeals\(/g)).toHaveLength(1);
+  });
+});
+
+describe('slice E2c - the salon names the native push title is composed from', () => {
+  it('the shell restates the rail names under the account the LIST was drawn for', () => {
+    expect(shell).toContain('heldSalonNames(globalChannels.channelWorkspaces)');
+    expect(shell).toContain('globalChannels.workspacesOwner,\n          heldSalonNames(');
+    expect(shell).toMatch(
+      /openChannelNameMirror\(account\);\s*\}\s*void mirrorChannelNames\(account, salons\)/
+    );
+  });
+
+  it('both sign-out paths remove the copy', () => {
+    expect(read('src/lib/stores/user.ts')).toContain('void forgetChannelNameMirror(leaving)');
+    expect(read('src/lib/composables/session/sessionAuth.ts')).toContain(
+      'void forgetChannelNameMirror(userIdToReset)'
+    );
   });
 });

@@ -342,7 +342,7 @@
         <textarea
           bind:value={caption}
           rows="5"
-          class="text-text-main placeholder:text-text-muted w-full flex-1 resize-none bg-transparent text-base outline-none"
+          class="text-text-main placeholder:text-text-placeholder w-full flex-1 resize-none bg-transparent text-base outline-none"
           placeholder={m.reels_publish_caption_placeholder()}
           disabled={publishing}
           data-reel-caption></textarea>

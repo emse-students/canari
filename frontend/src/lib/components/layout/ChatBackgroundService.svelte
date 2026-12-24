@@ -204,6 +204,12 @@
     type GroupNameStandings,
     openGroupNameMirror,
   } from '$lib/utils/chat/groupNameMirror';
+  import {
+    heldSalonNames,
+    mirrorChannelNames,
+    openChannelNameMirror,
+    type MirroredSalon,
+  } from '$lib/utils/chat/channelNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -223,7 +229,7 @@
     CHANNEL_CONVERSATION_PREFIX,
     isChannelConversationId,
   } from '$lib/utils/chat/channelCrypto';
-  import { setGraineRepairListener } from '$lib/utils/graine/runtime';
+  import { setGraineRepairListener, setGraineStateSeedListener } from '$lib/utils/graine/runtime';
   import {
     channelService,
     type ChannelWritePolicy,
@@ -811,6 +817,36 @@
         openGroupNameMirror(account);
       }
       void mirrorGroupNames(account, names, standings, unnamed);
+    });
+  });
+  // A SALON PUSH IS TITLED BY THE NAMES THIS DEVICE SHOWS (sealed community state, E2c): at E3 the
+  // server holds no name to compose `<community> - #<salon>` from, so a killed app's push path reads
+  // the device's copy (`channelNameMirror.ts`), derived from the rail's rows (the opened sealed
+  // record's name when there is one) and restated whenever it changes. A TEXT key, as above, tagged
+  // with the account the LIST was drawn for (`workspacesOwner`), never the one signed in: a sign-in
+  // without a sign-out must not write the next account's copy with the previous account's names.
+  const channelNamesKey = $derived(
+    globalSession.isLoggedIn && globalChannels.workspacesOwner
+      ? JSON.stringify([
+          globalChannels.workspacesOwner,
+          heldSalonNames(globalChannels.channelWorkspaces),
+        ])
+      : ''
+  );
+  let channelNameMirrorOpenFor: string | null = null;
+  $effect(() => {
+    const key = channelNamesKey;
+    if (!key) {
+      channelNameMirrorOpenFor = null;
+      return;
+    }
+    const [account, salons] = JSON.parse(key) as [string, Record<string, MirroredSalon>];
+    untrack(() => {
+      if (channelNameMirrorOpenFor !== account) {
+        channelNameMirrorOpenFor = account;
+        openChannelNameMirror(account);
+      }
+      void mirrorChannelNames(account, salons);
     });
   });
   // A GROUP NOTIFICATION'S HEADER CIRCLE IS THE GROUP'S PICTURE, never the sender's: the push path
@@ -2183,6 +2219,19 @@
       }
     });
 
+    // A sealed-state SEED that arrives after its record event (or after the listing) is what lets a
+    // name open; the record is not announced again, so the seed's arrival re-reads the community's
+    // names through the same coalesced call a record event uses (sealed-names, slice E2).
+    setGraineStateSeedListener((workspaceIds) => {
+      for (const workspaceId of workspaceIds) {
+        void globalChannels.refreshOpenedNames(
+          channelsCtx(),
+          { workspaceDbId: workspaceId },
+          'a state seed arrived'
+        );
+      }
+    });
+
     // THE RECONNECT, NOT THE BROWSER'S `online` ALONE: `connectivity.onReconnect` fires on the first
     // answer after an `online` hint or a transport failure - the one proof that a listing
     // which gave up on a dead link can now succeed. The decision (retry, or owe it to the listing in
@@ -2247,6 +2296,7 @@
       setSignOutHandler(null);
       setVisitorSignOutHandler(null);
       setGraineRepairListener(null);
+      setGraineStateSeedListener(null);
     };
   });
 

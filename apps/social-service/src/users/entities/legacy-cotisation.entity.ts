@@ -11,7 +11,7 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 
  * list was loaded and would make a failed grant unrecoverable.
  *
  * See migration `059_legacy_cotisations_staging.sql` for why this is staged rather than granted in
- * one pass, and `docs/wiki/cotisations.md` for the wider model.
+ * one pass, and `docs/wiki/cotisations-legacy-seeding.md` for the wider model.
  */
 @Entity('legacy_cotisations')
 export class LegacyCotisation {

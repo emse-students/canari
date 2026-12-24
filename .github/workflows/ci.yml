@@ -484,14 +484,14 @@ jobs:
         env:
           CHAT_DELIVERY_IT_REDIS_URL: redis://localhost:6379
         run: |
-          node --run test -- '(addressing|cloudflare-sfu)\.redis' --json --outputFile "$RUNNER_TEMP/addressing-it.json"
+          node --run test -- '(addressing|cloudflare-sfu|renew)\.redis' --json --outputFile "$RUNNER_TEMP/addressing-it.json"
           node -e '
             const r = require(process.argv[1]);
             if (r.numPendingTests > 0 || r.numPassedTests < 5) {
               console.error(`addressing.redis: ${r.numPassedTests} passed, ${r.numPendingTests} skipped - the script ran nowhere`);
               process.exit(1);
             }
-            for (const file of ["addressing.redis", "cloudflare-sfu.redis"]) {
+            for (const file of ["addressing.redis", "cloudflare-sfu.redis", "renew.redis"]) {
               const ran = r.testResults.find((t) => t.name.includes(file));
               if (!ran || ran.assertionResults.length === 0 || ran.assertionResults.some((a) => a.status !== "passed")) {
                 console.error(`${file}: absent, empty or not all passed - the script ran nowhere`);

@@ -178,6 +178,10 @@ import {
   type ControlRefusal,
 } from '$lib/utils/chat/controlRefusals.svelte';
 import {
+  markQuoteParentDeleted,
+  resetDeletedQuoteParents,
+} from '$lib/utils/chat/deletedQuoteParents.svelte';
+import {
   isChannelConversationId,
   sendEncryptedChannelMessage,
   type ChannelPollDraft,
@@ -690,6 +694,8 @@ export function useMessaging() {
     forgetSalonAttachments();
     // The refused control actions shown are the leaving account's; its persisted list stays its own.
     forgetControlRefusals();
+    // And the deleted-parent ids that quotes read: the next account's quotes start from its own.
+    resetDeletedQuoteParents();
     // So are the new-device alerts on screen; its unseen ones stay persisted for its next session.
     unregisterDeviceNotices();
     // And the join asks on screen: a member of the NEXT account must not answer them.
@@ -3430,6 +3436,8 @@ export function useMessaging() {
     if (waiting.length === 0) return { message: msg, fields: null, consumed: [] };
     const settlement = settleAgainstPending(msg, waiting);
     logDiscarded(settlement, msg.senderId);
+    // A pending deletion that settles is a deletion: quotes of this message follow it.
+    if (settlement.fields?.isDeleted) markQuoteParentDeleted(conversationId, msg.id);
     if (settlement.fields?.reactions) {
       messageReactions.set(conversationId, msg.id, settlement.fields.reactions);
     }
@@ -3563,6 +3571,7 @@ export function useMessaging() {
       const settlement =
         waiting.length > 0 ? settleAgainstPending({ ...row, content }, waiting) : null;
       if (settlement) logDiscarded(settlement, row.senderId);
+      if (settlement?.fields?.isDeleted) markQuoteParentDeleted(normalized, row.id);
       if (settlement) {
         // The same line the ordinary path says (`settledWith`): a parked reaction or edit that
         // settles through the preview upgrade is a settlement too.
@@ -5764,6 +5773,7 @@ export function useMessaging() {
     }
     const msgs = [...convo.messages];
     const idx = msgs.findIndex((m) => m.id === messageId);
+    markQuoteParentDeleted(key, messageId);
     if (idx !== -1) {
       msgs[idx] = { ...msgs[idx], isDeleted: true, content: chat_system_message_deleted() };
       ctx.conversations.set(key, { ...convo, messages: msgs });

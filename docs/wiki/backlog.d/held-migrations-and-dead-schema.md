@@ -126,7 +126,7 @@ accounts that hold a key and no notepad (minted by an older build, never written
 ### P3 - Post-stable proposal for the user: a partial unique index on tier keys (2026-10-26)
 
 A tier key derived from its label is kept unique by an association-level advisory lock around the
-sibling read and the insert ([cotisations](../cotisations.md#a-new-tiers-key-is-derived-from-its-label-server-2026-10-26)).
+sibling read and the insert ([cotisations](../cotisations-tiers.md#a-new-tiers-key-is-derived-from-its-label)).
 Nothing in the schema enforces it: an explicit key from an older client still goes through a
 read-then-insert check without that lock. Wanted: a partial unique index on `(associationId, variantKey)`
 for `membership` products (plus one for the base tier's null key), as a migration needing the owner's yes.

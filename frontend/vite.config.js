@@ -169,11 +169,12 @@ export default defineConfig(async () => ({
     ],
   },
   build: {
-    // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
-    // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
-    // returns the day the shared chunk grows; it is not a blanket raise (docs/wiki/build-warnings.md).
+    // The app's shared chunk measures 1,173.35 kB (2026-12-24; 1,058.59 kB on 2026-12-08, the warning
+    // had already returned), the next is the lazy mediabunny encoder at 769.91 kB. The limit is that
+    // measured size rounded up, so the warning returns the day the shared chunk grows; it is not a
+    // blanket raise (docs/wiki/build-warnings.md, with the chunk's composition).
     // The split that removes the raise is planned: docs/wiki/backlog.d/boot-render-and-load-performance.md.
-    chunkSizeWarningLimit: 1060,
+    chunkSizeWarningLimit: 1180,
   },
   define: {
     // The transcription switch as a literal the bundler folds (see transcriptionSwitchDefine).

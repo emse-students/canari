@@ -124,6 +124,8 @@
     };
     /** The quoted photo or video when the thread holds the original (`quotedVisualMedia`). */
     replyToMedia?: QuotedVisual | null;
+    /** The quoted message is deleted now: the quote shows the placeholder, not its snapshot. */
+    replyToDeleted?: boolean;
     /** Emoji reactions attached to this message. */
     reactions?: MessageReaction[];
     /** User IDs who have read the message, shown in the info tooltip. */
@@ -243,6 +245,7 @@
     isSystem = false,
     replyTo,
     replyToMedia = null,
+    replyToDeleted = false,
     reactions = [],
     readBy = [],
     isLastOwn = false,
@@ -1390,6 +1393,7 @@
             {currentUserId}
             headerShown={senderHeaderShown}
             quotedMedia={replyToMedia}
+            parentDeleted={replyToDeleted}
             {onNavigateToMessage}
           />
         {/if}
@@ -1445,7 +1449,8 @@
               : ''} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : getBubbleShapeClass(
-                  effectiveReplyTo && !isPictureQuote(effectiveReplyTo.content, !!replyToMedia)
+                  effectiveReplyTo &&
+                    (replyToDeleted || !isPictureQuote(effectiveReplyTo.content, !!replyToMedia))
                     ? stackedQuotePosition(groupPosition)
                     : groupPosition,
                   isOwn
