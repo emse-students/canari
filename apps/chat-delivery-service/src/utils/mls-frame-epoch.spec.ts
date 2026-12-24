@@ -3,6 +3,7 @@ import {
   isBeyondPastEpochWindow,
   mlsFrameEpoch,
   publisherAdmissionBase,
+  queuedFrameEpochs,
   readCommitFrame,
   sealedBeforeAdmission,
   withholdSealedBeforeAdmissionRows,
@@ -262,5 +263,24 @@ describe('publisherAdmissionBase', () => {
   it('never records below 0, the base of the first commit', () => {
     expect(publisherAdmissionBase(0)).toBe(0);
     expect(publisherAdmissionBase(1)).toBe(0);
+  });
+});
+
+describe('queuedFrameEpochs', () => {
+  it('names the distinct epochs of the queued frames, ascending, from the header alone', () => {
+    // The service reads only the first 128 characters of a frame: the header is enough.
+    const heads = [frame(2, GROUP, 7n), frame(2, GROUP, 5n), frame(2, GROUP, 7n)].map((f) =>
+      f.slice(0, 128)
+    );
+    expect(queuedFrameEpochs(heads)).toEqual({ count: 3, epochs: [5, 7], unreadable: 0 });
+  });
+
+  it('answers none for an empty queue, and counts a frame it cannot read as unreadable (unknown)', () => {
+    expect(queuedFrameEpochs([])).toEqual({ count: 0, epochs: [], unreadable: 0 });
+    expect(queuedFrameEpochs([null, 'AAAA', frame(2, GROUP, 3n).slice(0, 128)])).toEqual({
+      count: 3,
+      epochs: [3],
+      unreadable: 2,
+    });
   });
 });
