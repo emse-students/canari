@@ -62,5 +62,5 @@ chiffrement.
 
 ## Pour aller plus loin
 
-La [politique de confidentialité](/legal/privacy) est le texte de référence, avec les durées de
+La politique de confidentialité (`/legal/privacy`) est le texte de référence, avec les durées de
 conservation, et dit aussi par quels prestataires (Google, Apple) passent les notifications. Le code de Canari est public : les personnes qui veulent vérifier peuvent le lire.
