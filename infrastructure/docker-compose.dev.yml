@@ -681,6 +681,10 @@ services:
       DELIVERY_INTERNAL_URL: http://mesh:3010
       PAYMENT_SERVICE_URL: http://mesh:3012
       FRONTEND_URL: ${FRONTEND_URL:-}
+      # Dev-only fault seam (tools/cross-client-harness/README.md, fault table): a request may hold a
+      # departure open. The service REFUSES TO BOOT with this set on an estate whose FRONTEND_URL is not
+      # dev's; production's compose never names it.
+      DEV_FAULT_HOLD_DEPARTURE: "true"
       # The estate's exact origin list, the one chat-gateway reads: it names the dev-server pair,
       # which this service accepts on no other ground (cors-origins.ts). Production passes none.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:-https://dev.canari-emse.fr}

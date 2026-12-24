@@ -347,12 +347,12 @@ export function kickRaceCycleOwn(
  *
  * @param {number} i the cycle, from 1
  * @param {object} c
- * @param {'kick-first'|'between'} c.order
+ * @param {'kick-first'|'between'|'held-departure'} c.order
  * @param {number|null} c.grant the grant's answer
  * @param {boolean|null} c.commitHeld `between`: the granter's commit POST was held after the PATCH
  * @param {{refused: {level: string}[], notAdmitted: number, loud: number}} c.gate the granter's admit narration
  */
-export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate }) {
+export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate, departureOwedSeen }) {
   const refused = gate?.refused ?? [];
   const out = [];
   if (order === 'kick-first') {
@@ -363,6 +363,25 @@ export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate }) {
     out.push({
       what: `cycle ${i} (kick-first): no Add was built, so the granter named no admit (${refused.length} refusal line(s), ${gate?.loud ?? 0} loud)`,
       ok: refused.length === 0 && (gate?.loud ?? 0) === 0,
+    });
+  } else if (order === 'held-departure') {
+    out.push({
+      what: `cycle ${i} (held-departure): the server reported the departure begun before the grant was sent (${departureOwedSeen === true ? 'owed' : 'NOT seen owed'})`,
+      ok: departureOwedSeen === true,
+    });
+    out.push({
+      what: `cycle ${i} (held-departure): the Add was built and held while the departure was open (${commitHeld === true ? 'held' : 'NOT held'})`,
+      ok: commitHeld === true,
+    });
+    out.push({
+      what: `cycle ${i} (held-departure): the gate refused it once, at LOG, with cause "departure in progress" (${refused.map((x) => x.level).join(', ') || 'never said'})`,
+      ok:
+        refused.length === 1 &&
+        refused.every((x) => x.level !== 'warning' && x.level !== 'error' && /departure in progress/.test(x.text ?? '')),
+    });
+    out.push({
+      what: `cycle ${i} (held-departure): no "NOT admitted" line and nothing loud (${gate?.notAdmitted ?? 0} / ${gate?.loud ?? 0})`,
+      ok: (gate?.notAdmitted ?? 0) === 0 && (gate?.loud ?? 0) === 0,
     });
   } else if (order === 'between') {
     out.push({

@@ -73,6 +73,7 @@ import {
   type DistributionGroupRef,
   type DistributionScope,
 } from './distribution-group.client';
+import { holdDepartureIfArmed } from '../dev-fault/dev-fault-hold-departure';
 import {
   READ_OUTCOME_SQL,
   COMMUNITY_REMOVAL_LOCK_SQL,
@@ -1021,6 +1022,8 @@ export class ChannelService implements OnApplicationBootstrap {
         }
       }
 
+      // Dev-only seam: a no-op unless the request armed it (dev-fault/dev-fault-hold-departure.ts).
+      if (begun.length > 0) await holdDepartureIfArmed(`reason=${reason} begun=${begun.length}`);
       await this.withCommunityRemovalLock(workspaceId, async (m) => {
         for (const b of begun) {
           const recorded = (await m.query(RECORD_DEPARTED_SQL, [

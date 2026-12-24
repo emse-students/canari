@@ -132,6 +132,12 @@ ok('RM-5 order: between, the refusal printed as a warning fails', failing(kickRa
 ok('RM-5 order: between, never said fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: quiet })) === 1);
 ok('RM-5 order: between, a NOT admitted line fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: { ...refusedAt('log'), notAdmitted: 1 } })) === 1);
 ok('RM-5 order: between, the Add never held means the window was not built', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: false, gate: refusedAt('log') })) === 1);
+const heldAt = (level, text = 'the gate refused to admit them (admit_refused, departure in progress ... may still be cancelled)') => ({ refused: [{ level, text }], notAdmitted: 0, loud: 0 });
+const held = { order: 'held-departure', grant: 200, commitHeld: true, departureOwedSeen: true };
+ok('RM-5 order: held-departure, owed, built, refused once at log with the cause passes', allOk(kickRaceOrderOwn(1, { ...held, gate: heldAt('log') })));
+ok('RM-5 order: held-departure, a refusal naming another cause fails', failing(kickRaceOrderOwn(1, { ...held, gate: heldAt('log', 'the gate refused to admit them (not entitled)') })) >= 1);
+ok('RM-5 order: held-departure, the departure never seen owed fails', failing(kickRaceOrderOwn(1, { ...held, departureOwedSeen: false, gate: heldAt('log') })) >= 1);
+ok('RM-5 order: held-departure, the refusal as a warning fails', failing(kickRaceOrderOwn(1, { ...held, gate: { ...heldAt('warning'), loud: 1 } })) >= 1);
 ok('RM-5 order: kick-first, grant refused 409 with no admit passes', allOk(kickRaceOrderOwn(1, { order: 'kick-first', grant: 409, commitHeld: null, gate: quiet })));
 ok('RM-5 order: kick-first, a grant that landed fails', failing(kickRaceOrderOwn(1, { order: 'kick-first', grant: 200, commitHeld: null, gate: quiet })) === 1);
 ok('RM-5 order: kick-first, an Add that was built anyway fails', failing(kickRaceOrderOwn(1, { order: 'kick-first', grant: 409, commitHeld: null, gate: refusedAt('log') })) === 1);

@@ -14,7 +14,7 @@
  * invariant is the salon's own - every user the server entitles holds an active seat in the salon's
  * group, and nobody else does (`salonrows.mjs` `salonEntitlement`), read once the seats settled.
  */
-import { awaitMessage, clearOverlays as clearDialogs, evaluate, openChannel, send, until } from '../chat.mjs';
+import { awaitMessage, clearOverlays as clearDialogs, evaluate, openChannel, pollFact, send, until } from '../chat.mjs';
 import { closeOverlays as closePanels } from '../groupnav.mjs';
 import {
   PERMISSION_LABELS,
@@ -39,7 +39,7 @@ import {
 } from '../comm.mjs';
 import { psql } from '../estate.mjs';
 import { armFault } from '../fault.mjs';
-import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, communityRoles, isCommunityMember, salonDistribution, workspaceIdOf } from '../grainedb.mjs';
+import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, communityRoles, departureOwed, isCommunityMember, salonDistribution, workspaceIdOf } from '../grainedb.mjs';
 import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
@@ -53,12 +53,14 @@ if (!SALON_ROWS[id]) {
   process.exit(2);
 }
 const spec = SALON_ROWS[id];
-/** RM-5's ordering: `together` (the race itself), `kick-first` (removal before the Add is built), `between` (removal after the Add is built, before it is submitted). */
+/** RM-5's ordering: `together` (the race itself), `kick-first` (removal before the Add is built), `between` (removal after the Add is built, before it is submitted), `held-departure` (the Add is submitted while the dev-only seam holds the kick's departure open: needs `DEV_FAULT_HOLD_DEPARTURE` on dev). */
 const order = argv.includes('--order') ? argv[argv.indexOf('--order') + 1] : 'together';
-if (!['together', 'kick-first', 'between'].includes(order)) {
-  console.error(`usage: --order together|kick-first|between (got '${order}')`);
+if (!['together', 'kick-first', 'between', 'held-departure'].includes(order)) {
+  console.error(`usage: --order together|kick-first|between|held-departure (got '${order}')`);
   process.exit(2);
 }
+/** How long the dev-only seam holds the kick's departure open (the server caps it at 60 s). */
+const HOLD_DEPARTURE_MS = 45_000;
 const since = new Date().toISOString();
 let seats = null;
 let community = null;
@@ -285,16 +287,34 @@ const ACTIONS = {
       await openChannel(G, c.community, c.salon);
       await openChannelAccess(G);
       const before = { kick: statusCount(K, kickPath, 'DELETE'), grant: statusCount(G, access, 'PATCH') };
-      const fk = await armFault(K, [{ match: kickPath, method: 'DELETE', fault: 'hold once' }]);
+      // `held-departure`: no hold at the client - the kick's URL carries the dev-only seam's parameter, so
+      // the SERVER holds the departure open between its begin and its roster write (HOLD_DEPARTURE_MS).
+      const fk = await armFault(K, [order === 'held-departure' ? { match: kickPath, method: 'DELETE', fault: 'rewrite-url once', url: (u) => `${u}${u.includes('?') ? '&' : '?'}devHoldDepartureMs=${HOLD_DEPARTURE_MS}` } : { match: kickPath, method: 'DELETE', fault: 'hold once' }]);
       // `between` also holds the granter's own commit POST: the Add is BUILT when it is held, and the
       // gate decides only when it is released.
-      const fg = await armFault(G, [{ match: access, method: 'PATCH', fault: 'hold once' }, ...(order === 'between' ? [{ ...COMMIT_POST, fault: 'hold once' }] : [])]);
+      const fg = await armFault(G, [{ match: access, method: 'PATCH', fault: 'hold once' }, ...(order === 'between' || order === 'held-departure' ? [{ ...COMMIT_POST, fault: 'hold once' }] : [])]);
       const consoleFrom = consoleEntries(G).length;
       const gk = outcome(removeCommunityMember(K, c.name(S)));
-      const gg = outcome(grantChannelAccess(G, c.name(S)));
-      let held = (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
+      let departureOwedSeen = null;
+      let gg;
+      if (order === 'held-departure') {
+        // The kick runs first; the grant is sent only once the SERVER says the departure is begun
+        // (the fact, not a sleep), so the Add reaches the gate inside the held window.
+        const groupId = salonDistribution(c.channelId)?.groupId;
+        departureOwedSeen = (await pollFact(() => departureOwed(groupId, u), { timeoutMs: 45_000, everyMs: 1000 })).ok;
+        gg = outcome(grantChannelAccess(G, c.name(S)));
+      } else {
+        gg = outcome(grantChannelAccess(G, c.name(S)));
+      }
+      let held = order === 'held-departure' ? departureOwedSeen === true && (await outcome(fg.awaitHeld(1, 60_000))).ok : (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
       let commitHeld = null;
-      if (order === 'together') {
+      if (order === 'held-departure') {
+        // The Add is BUILT (its commit POST is held) while the departure is owed: submit it now.
+        commitHeld = held;
+        await fg.release();
+        await gg;
+        await gk;
+      } else if (order === 'together') {
         await Promise.all([fk.release(), fg.release()]);
       } else if (order === 'kick-first') {
         // The removal is ANSWERED before the grant is sent: the server refuses a grantee who is no member.
@@ -325,7 +345,7 @@ const ACTIONS = {
       const seated = routed.dist.devices.some((d) => d.userId.toLowerCase() === u.toLowerCase() && d.status === 'active');
       const gate = gateNarrationOf(consoleEntries(G).slice(consoleFrom));
       console.log(`[RM-5] cycle ${i} (${order}): kick ${kick} grant ${grant} commitHeld ${commitHeld} gate ${JSON.stringify(gate)}`);
-      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures, order, commitHeld, gate });
+      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures, order, commitHeld, gate, departureOwedSeen });
     }
 
     // THE CLOSING UNCONTESTED GRANT (#2552): the subject back in, granted with no kick beside it, and
