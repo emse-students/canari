@@ -700,7 +700,7 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
 
     it('migration 246 drops the retired switch table, is idempotent, and its rollback block re-creates it empty', async () => {
       const exists = async () =>
-        (await client.query(`SELECT to_regclass('public.read_grant_readers') AS t`)).rows[0].t;
+        (await client.query(`SELECT to_regclass('read_grant_readers') AS t`)).rows[0].t;
       expect(await exists()).not.toBeNull();
       await client.query(migration('246_read_grant_readers_drop.sql'));
       expect(await exists()).toBeNull();
