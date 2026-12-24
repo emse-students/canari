@@ -82,6 +82,8 @@ import {
   isPublicMlsFrame,
   readCommitFrame,
   sealedBeforeAdmission,
+  queuedFrameEpochs,
+  type QueuedFrameEpochs,
 } from '../utils/mls-frame-epoch';
 import { groupInfoHoldsUser, groupInfoLeafIdentity } from '../utils/mls-group-info';
 import {
@@ -4245,6 +4247,40 @@ export class MessagingService {
    * `gapAt` when an epoch inside the range was never recorded. In both cases the caller owes
    * rung-2 (re-Welcome); with `gapAt`, `commits` still carries the applicable prefix.
    */
+  /**
+   * The epochs of the application frames still queued (undelivered, unacknowledged) for one device of
+   * one group - the fact a background Add's bound is derived from. Commits and Welcomes are not
+   * counted: a commit is replayed from the log, a Welcome is not a frame of a state it joined.
+   * `null` when the group id is not a UUID (nothing is queued under it) is NOT reported as "none":
+   * the answer is {@link QueuedFrameEpochs} with `unreadable` set, so the phone treats it as unknown.
+   */
+  async queuedFrameEpochsOf(
+    groupId: string,
+    userId: string,
+    deviceId: string
+  ): Promise<QueuedFrameEpochs> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
+      this.logger.warn(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
+      return { count: 0, epochs: [], unreadable: 1 };
+    }
+    const rows = await this.queuedMessageRepo
+      .createQueryBuilder('q')
+      .leftJoin('q.payload', 'payload')
+      // The header only: group id (36 bytes) and epoch sit in the first 50 bytes of the frame.
+      .select('LEFT(COALESCE(payload.proto, q.proto), 128)', 'head')
+      .where('q.recipientId = :userId', { userId })
+      .andWhere('q.deviceId = :deviceId', { deviceId })
+      .andWhere('q.groupId = :groupId', { groupId })
+      .andWhere('q.isCommit IS NOT TRUE')
+      .andWhere('q.isWelcome IS NOT TRUE')
+      .getRawMany<{ head: string | null }>();
+    const read = queuedFrameEpochs(rows.map((r) => r.head));
+    this.logger.debug(
+      `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.count} frame(s), epochs [${read.epochs.join(',')}] unreadable=${read.unreadable}`
+    );
+    return read;
+  }
+
   async getCommitsSince(
     groupId: string,
     sinceEpoch: number,

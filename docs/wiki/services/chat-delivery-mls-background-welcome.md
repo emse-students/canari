@@ -101,36 +101,53 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
   lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only
   (`WakeAnswer.carriesEnvelopeId`); a full push has no envelope and nothing to keep (said at WARN).
 
-### A stale base is caught up in memory, within the past-epoch window (2026-12-24)
+### A stale base is caught up in memory, where no queued frame is stranded (2026-12-24)
 
 **Cause.** A cold phone's `mls.bin` stays at the epoch of its last foreground write while the group moves
 (other members commit, nobody opens the app). The prepare built the Add on that epoch, the gate answered
 `409 epoch_mismatch` ("built on base N, the group is at N+4"), the stage was cleared and memoised, and the
 request was left to an app that may not be opened for days (Mi 9T, 42 groups: 6 admitted).
 
-**Fix.** Before the prepare, the service reads the phone's epoch for the group (`nativeGroupEpochWithKey`),
-fetches the group's commits since it (`fetchCommitsFromBackend`, the PushSecret route the message catch-up
-uses; an unreachable server keeps the request, `AdmissionHold.afterCatchUpFetch`) and hands them to
-`nativePrepareWelcomeBackground` (`commitsJson`). `catch_up_within_window` applies them to the loaded
-manager in memory, BEFORE the leaf verdict and the epoch the Add is built on, so the Add is built on the
-group's current epoch and the stage written by the same compare-and-swap carries the caught-up state.
+**Fix.** Before the prepare the service reads the phone's epoch for the group (`nativeGroupEpochWithKey`)
+and asks the server for the group's commits since it, with the queue of THIS device
+(`POST mls/push/commits`: `commits`, `belowFloor`, `gapAt`, `queuedFrames = {count, epochs, unreadable}`,
+read by `AdmissionCatchUp`). `catch_up_bounded` applies the commits to the loaded manager in memory,
+BEFORE the leaf verdict and the epoch the Add is built on, so the Add is built on the group's current epoch
+and the stage written by the same compare-and-swap carries the caught-up state.
 
-**The bound is the key schedule's, not a timer.** At most `CATCH_UP_WINDOW` (2) commits. The written state
-keeps the message secrets of its last two epochs (`max_past_epochs(2)`), so a jump of two or fewer still
-reads every frame sealed at the epochs it skipped; one more and the oldest skipped epoch's frames, still
-queued for the app, would be unreadable for good (principle 2). Beyond the window the prepare refuses
-`catch-up-too-far` (debug, expected) and writes nothing: the foreground's commit replay drains its queue in
-order and owns that gap. A list that does not apply (a hole, a commit of this device's own, the device
-removed) is `catch-up-failed` (warn), nothing written. `one_commit_past_the_window_loses_the_frame_that_the_window_keeps`
-pins the constant against openmls, so it cannot drift silently.
+**The bound is derived from the queue, not from a constant.** The state written is at `E + k` (the phone's
+epoch plus the `k` commits applied); the Add merges on `accepted` (`settle_background_welcome`), so the
+state the app loads next is at `F = E + k + 1`. A state keeps the message secrets of its last two epochs
+(`max_past_epochs(2)`, pinned against openmls by `past_epochs_is_what_openmls_keeps`), so a frame sealed
+at `e` is unreadable from then on when `e + 2 < F`. Frames still queued for the app are exactly what a
+write must not strand, and only the server knows them: it reads the clear header of each undelivered
+application frame of this device in this group (`mlsFrameEpoch`, commits and Welcomes excluded) and names
+the distinct epochs. **The catch-up runs only if no epoch `e` the CURRENT state still reads
+(`e + 2 >= E`) has `e + 2 < F`**; a frame already out of the current window is lost and blocks nothing.
+With nothing queued the whole list applies, however long. The same check runs with `k = 0`: the Add's own
+merge is an advance. A frame at `E - 1` queued behind the commit that moved `mls.bin` to `E` is still readable at `F = E + 1` (the Add alone) but not at `E + 2`, so it allows NO commit to be applied - which is why a count of commits
+could not be the bound. A refusal is `catch-up-too-far` (debug, expected), nothing written; the
+foreground's commit replay drains its queue in order and owns that gap.
 
-**Side effects.** The manager-level records of a merged commit (departures, member sightings, device
-events, pins) live in the sealed state and travel with the write. The commit frames still queued for the
-app are handshakes of a past epoch, which the frame layer already answers `Ok(None)`.
+**Unknown is never "none".** A queue the server did not report (an older server) or could not read
+(`unreadable > 0`) is unknown: with commits to apply the phone prepares nothing on it
+(`catch-up-unchecked`; the service ends the request typed before the prepare). A commit log that cannot
+supply the commits (`belowFloor`, `gapAt`) ends the request typed, left to the foreground. A refusal of
+this device by the log (403, not a member) ends it; no network, a 5xx or a body that cannot be read keeps
+it for a replay. A list that does not apply is `catch-up-failed` (warn). A Remove of this device in the
+list is `evicted-in-catch-up` (debug): the phone left the group, there is nothing to add to. Nothing is
+written on any refusal.
 
-**What it does not do.** A gap past the window (the case of "N+4") still waits for the app; the pre-lock
-`newcomer` verdict is read on the loaded (possibly stale) tree and may refuse a user a missed commit added
-(lifted by the next write to `mls.bin`); the pace of a burst of 42 is untouched
+**The stale memo is no longer a proof on its own.** `welcome_request_known_stale_at` answers
+`stale-epoch-known` only while the commits the phone knows (`E + k`) do not reach the server epoch the
+memo recorded (`serverEpoch`): the same bytes plus newer commits are a newer base. The pre-lock read
+takes the reached epoch from the plan (the service fetches it only when the memo is what would refuse).
+
+**Residual exposure.** A frame that reaches the queue AFTER the read, sealed by a member two epochs
+behind, can still be stranded by the Add's merge; any member's commit has the same effect on every
+device and the foreground has no stronger guarantee. Events of the applied commits stay in the state
+(`pending_device_events`) for the app; the background announces only the Add's own. The pre-lock
+`newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes

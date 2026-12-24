@@ -330,28 +330,4 @@ class AdmissionHoldTest {
     private companion object {
         const val GUARD = 100
     }
-
-    // ---- the stale base: what the commit fetch before the prepare decides ----
-
-    /** Commits go to the prepare; an empty list is a current phone; an unreachable server keeps the request. */
-    @Test
-    fun `the commit fetch hands commits to the prepare, nothing for a current phone, a hold for no network`() {
-        assertEquals(
-            AdmissionHold.CatchUpStep.Commits("[\"a\",\"b\"]"),
-            AdmissionHold.afterCatchUpFetch(ServerFetch.Got("[\"a\",\"b\"]"), "u1"),
-        )
-        assertEquals(AdmissionHold.CatchUpStep.None, AdmissionHold.afterCatchUpFetch(ServerFetch.Got("[]"), "u1"))
-        assertEquals(
-            AdmissionHold.CatchUpStep.Unreachable(End.Hold(Why.UNREACHABLE, "u1")),
-            AdmissionHold.afterCatchUpFetch(ServerFetch.Unreachable("UnknownHostException"), "u1"),
-        )
-    }
-
-    /** An answer that gave no commits is no reason to keep or drop: the prepare is what it was and the gate judges. */
-    @Test
-    fun `a commit fetch answered with no usable list prepares as before`() {
-        listOf(ServerFetch.Answered(403), ServerFetch.Answered(200), ServerFetch.Unreadable("JSONException")).forEach {
-            assertEquals(it.toString(), AdmissionHold.CatchUpStep.None, AdmissionHold.afterCatchUpFetch(it, "u1"))
-        }
-    }
 }

@@ -1,0 +1,72 @@
+/// <reference types="jest" />
+
+import { MessagingService } from './messaging.service';
+import { mlsFrame } from '../testing/mlsFrameFixture';
+
+const GROUP = '68227a77-0515-43d7-b7ee-2943bfa78f1f';
+
+/**
+ * `queuedFrameEpochsOf` - the epochs of the frames still queued for ONE device of ONE group, the
+ * fact a background Add's bound is derived from. The query is faked; what is pinned is what it asks
+ * (this device, this group, no commit, no Welcome) and what is made of the headers it returns.
+ */
+describe('MessagingService.queuedFrameEpochsOf', () => {
+  const build = (heads: Array<string | null>) => {
+    const wheres: Array<[string, unknown]> = [];
+    const qb: Record<string, jest.Mock> = {};
+    for (const m of ['leftJoin', 'select']) qb[m] = jest.fn().mockReturnValue(qb);
+    qb.where = jest.fn().mockImplementation((sql: string, p: unknown) => {
+      wheres.push([sql, p]);
+      return qb;
+    });
+    qb.andWhere = jest.fn().mockImplementation((sql: string, p?: unknown) => {
+      wheres.push([sql, p]);
+      return qb;
+    });
+    qb.getRawMany = jest.fn().mockResolvedValue(heads.map((head) => ({ head })));
+    const service = Object.create(MessagingService.prototype) as MessagingService;
+    Object.assign(service, {
+      queuedMessageRepo: { createQueryBuilder: () => qb },
+      logger: { debug: jest.fn(), warn: jest.fn() },
+    });
+    return { service, wheres };
+  };
+
+  it('names the distinct epochs of the queued application frames of this device and group', async () => {
+    const { service, wheres } = build([
+      mlsFrame(2, GROUP, 4n).slice(0, 128),
+      mlsFrame(2, GROUP, 3n).slice(0, 128),
+      mlsFrame(2, GROUP, 4n).slice(0, 128),
+    ]);
+    await expect(service.queuedFrameEpochsOf(GROUP, 'u1', 'd1')).resolves.toEqual({
+      count: 3,
+      epochs: [3, 4],
+      unreadable: 0,
+    });
+    const sql = wheres.map(([s]) => s).join(' | ');
+    expect(sql).toContain('q.recipientId');
+    expect(sql).toContain('q.deviceId');
+    expect(sql).toContain('q.groupId');
+    expect(sql).toContain('q.isCommit IS NOT TRUE');
+    expect(sql).toContain('q.isWelcome IS NOT TRUE');
+  });
+
+  it('answers none for an empty queue', async () => {
+    const { service } = build([]);
+    await expect(service.queuedFrameEpochsOf(GROUP, 'u1', 'd1')).resolves.toEqual({
+      count: 0,
+      epochs: [],
+      unreadable: 0,
+    });
+  });
+
+  it('never reads a group id that is not a uuid, and says the bound is unknown rather than none', async () => {
+    const { service, wheres } = build([]);
+    await expect(service.queuedFrameEpochsOf('not-a-uuid', 'u1', 'd1')).resolves.toEqual({
+      count: 0,
+      epochs: [],
+      unreadable: 1,
+    });
+    expect(wheres).toHaveLength(0);
+  });
+});

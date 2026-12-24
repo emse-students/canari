@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.call.RingPhoto
 import fr.emse.canari.push.AddLockAnswer
+import fr.emse.canari.push.AdmissionCatchUp
 import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationShortcutIcon
@@ -5330,6 +5331,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         requester: String,
         keyPackageB64: String,
         commitsJson: String,
+        queuedEpochsJson: String,
     ): String
 
     // --- A key group joined from a salon push (channel-encryption section 26) ------------------
@@ -5418,6 +5420,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         stateBytes: ByteArray,
         groupId: String,
         target: String,
+        reachedEpoch: Long,
     ): String
 
     /**
@@ -6852,12 +6855,45 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         //    Either way answering could only be refused again, so no lock and no fetch are spent.
         //    mls.bin is replaced by rename, so this read is whole.
         val current = MlsContextLoader.loadMlsState(this)
-        val known = current?.let {
+        // THE CATCH-UP PLAN, read at most once per run: this phone's epoch for the group and the group's
+        // commits since it, with the epochs of the frames still queued for this device ([AdmissionCatchUp]).
+        // HTTP, outside every lock. Asked for by the stale memo below (which holds only while the
+        // known commits do not reach the epoch it recorded) and by the prepare.
+        var planned: AdmissionCatchUp.Plan? = null
+        fun catchUpPlan(): AdmissionCatchUp.Plan {
+            planned?.let { return it }
+            val epoch = withMlsStateLock(5) {
+                val stateBytes = MlsContextLoader.loadMlsState(this) ?: return@withMlsStateLock -1L
+                nativeGroupEpochWithKey(stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId, groupId)
+            }
+            val plan = when {
+                epoch == null -> AdmissionCatchUp.Plan.Stop(AdmissionHold.afterStateLockBusy(ctx.userId), "the MLS state lock was not acquired for the epoch read")
+                epoch < 0 -> AdmissionCatchUp.plan(ServerFetch.Answered(0), epoch, ctx.userId)
+                else -> AdmissionCatchUp.plan(postPushCommits(groupId, epoch, ctx, secret), epoch, ctx.userId)
+            }
+            planned = plan
+            when (plan) {
+                is AdmissionCatchUp.Plan.Stop -> Log.w(TAG, "processWelcomeRequestBackground: catch-up plan for group=${ConversationRef.of(groupId)}: ${plan.why} -> ${plan.end}") // log-safe: a conversation reference, a fixed phrase with an exception class name or an epoch number
+                is AdmissionCatchUp.Plan.Proceed -> Log.d(TAG, "processWelcomeRequestBackground: epoch=$epoch group=${ConversationRef.of(groupId)} reaches ${plan.reached} with the commits fetched") // log-safe: epoch numbers and a conversation reference
+            }
+            return plan
+        }
+        var known = current?.let {
             nativeWelcomeRequestRefusedBeforeTheLock(
                 filesDir, it, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
-                groupId, "$requesterUserId:$requesterDeviceId",
+                groupId, "$requesterUserId:$requesterDeviceId", -1L,
             )
         }.orEmpty()
+        if (known == "stale-epoch-known") {
+            // A MEMO OF A STALE BASE IS MOOT WHEN THE COMMITS WE CAN FETCH REACH THE EPOCH IT RECORDED.
+            when (val plan = catchUpPlan()) {
+                is AdmissionCatchUp.Plan.Stop -> return plan.end
+                is AdmissionCatchUp.Plan.Proceed -> known = nativeWelcomeRequestRefusedBeforeTheLock(
+                    filesDir, current!!, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
+                    groupId, "$requesterUserId:$requesterDeviceId", plan.reached,
+                )
+            }
+        }
         if (known.isNotEmpty()) {
             val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered"
             // A new person, or a state that is someone else's now, is the ordinary case: said quietly.
@@ -6894,28 +6930,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             Log.d(TAG, "processWelcomeRequestBackground: keyPackage fetched (${keyPackage.length} chars)")
 
             // 2b. THE STALE BASE: a phone behind its group would build the Add on an epoch the gate
-            //     refuses (`epoch_mismatch`). Read this phone's epoch and the group's commits since it
-            //     (HTTP, outside MlsStateLock); the prepare applies them in memory within the
-            //     past-epoch window and refuses (`catch-up-too-far`) past it. A phone that cannot read
-            //     its epoch fetches nothing and prepares as before.
-            val epoch = withMlsStateLock(5) {
-                val stateBytes = MlsContextLoader.loadMlsState(this) ?: return@withMlsStateLock -1L
-                nativeGroupEpochWithKey(stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId, groupId)
-            } ?: return AdmissionHold.afterStateLockBusy(ctx.userId).also {
-                Log.w(TAG, "processWelcomeRequestBackground: MlsStateLock not acquired for the epoch read -> kept for a replay")
-            }
-            val commitsJson = if (epoch < 0) {
-                Log.d(TAG, "processWelcomeRequestBackground: epoch unknown for group=${ConversationRef.of(groupId)} -> prepared without a catch-up") // log-safe: a conversation reference
-                "[]"
-            } else {
-                when (val step = AdmissionHold.afterCatchUpFetch(fetchCommitsFromBackend(groupId, epoch, ctx, secret), ctx.userId)) {
-                    is AdmissionHold.CatchUpStep.Unreachable -> {
-                        Log.w(TAG, "processWelcomeRequestBackground: commit fetch could not reach the server epoch=$epoch group=${ConversationRef.of(groupId)} -> kept for a replay") // log-safe: an epoch number and a conversation reference
-                        return step.end
-                    }
-                    is AdmissionHold.CatchUpStep.Commits -> step.json
-                    AdmissionHold.CatchUpStep.None -> "[]"
-                }
+            //     refuses (`epoch_mismatch`). The plan (read once, above) names the commits to apply in
+            //     memory and the epochs of the frames still queued for this device; the prepare applies
+            //     them only where no queued frame would be stranded (`catch-up-too-far` otherwise).
+            val plan = when (val p = catchUpPlan()) {
+                is AdmissionCatchUp.Plan.Stop -> return p.end
+                is AdmissionCatchUp.Plan.Proceed -> p
             }
 
             // 3. Stage the Add in mls.bin via Rust JNI (compare-and-swap) - MlsStateLock only here.
@@ -6925,7 +6945,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     ?: return@withMlsStateLock JSONObject().put("ok", false).put("reason", BackgroundWelcomeAnswer.STATE_ABSENT)
                 JSONObject(nativePrepareWelcomeBackground(
                     filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
-                    groupId, "$requesterUserId:$requesterDeviceId", keyPackage, commitsJson,
+                    groupId, "$requesterUserId:$requesterDeviceId", keyPackage, plan.commitsJson, plan.queuedEpochsJson,
                 ))
             }
             if (result == null) {
@@ -8973,6 +8993,29 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         ctx: PushContext,
         secret: String,
     ): ServerFetch {
+        return when (val raw = postPushCommits(groupId, sinceEpoch, ctx, secret)) {
+            is ServerFetch.Got -> try {
+                val protos = AdmissionCatchUp.read(raw.body).commitsJson
+                Log.d(TAG, "fetchCommitsFromBackend: commits since epoch=$sinceEpoch")
+                ServerFetch.Got(protos)
+            } catch (e: Exception) {
+                ServerFetch.ofThrowable(e)
+            }
+            else -> raw
+        }
+    }
+
+    /**
+     * `POST mls/push/commits` (PushSecret): the answer's RAW body, as [ServerFetch.Got] - the commits
+     * with `activeEpoch`, `belowFloor`, `gapAt` and `queuedFrames`, which [AdmissionCatchUp] reads in
+     * full and [fetchCommitsFromBackend] reads for the commits alone.
+     */
+    private fun postPushCommits(
+        groupId: String,
+        sinceEpoch: Long,
+        ctx: PushContext,
+        secret: String,
+    ): ServerFetch {
         return try {
             val url = URL("${ctx.baseUrl}/api/mls/push/commits")
             val payload = JSONObject().apply {
@@ -8993,26 +9036,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code != 200 && code != 201) {
-                    Log.e(TAG, "fetchCommitsFromBackend: HTTP $code")
+                    Log.e(TAG, "postPushCommits: HTTP $code")
                     return ServerFetch.Answered(code)
                 }
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val commits = JSONObject(text).optJSONArray("commits") ?: return ServerFetch.Got("[]")
-                // Keep only the ordered base64 commit protos - the shape the native catch-up expects.
-                val protos = JSONArray()
-                for (i in 0 until commits.length()) {
-                    val proto = commits.optJSONObject(i)?.optString("proto")
-                    if (!proto.isNullOrEmpty()) protos.put(proto)
-                }
-                Log.d(TAG, "fetchCommitsFromBackend: ${protos.length()} commit(s) since epoch=$sinceEpoch")
-                ServerFetch.Got(protos.toString())
+                ServerFetch.Got(conn.inputStream.bufferedReader().use { it.readText() })
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
             ServerFetch.ofThrowable(e).also {
                 // WHICH NETWORK REFUSED (2026-12-03): see [networkState].
-                Log.w(TAG, "fetchCommitsFromBackend: ${it.javaClass.simpleName} (${e.javaClass.simpleName}) ${networkState()}") // log-safe: class names and NetworkDiagnostics.line - system constants by name, booleans
+                Log.w(TAG, "postPushCommits: ${it.javaClass.simpleName} (${e.javaClass.simpleName}) ${networkState()}") // log-safe: class names and NetworkDiagnostics.line - system constants by name, booleans
             }
         }
     }
