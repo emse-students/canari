@@ -3,7 +3,7 @@ import path from 'node:path';
 
 /**
  * THE CALLERS OF A CITATION ROUTE ARE LISTED, AND A NEW ONE FAILS HERE
- * (docs/wiki/services/media-reclaim-and-erasure.md, "A citation clears the reservation").
+ * (docs/wiki/services/media-reclaim-and-erasure.md, "Reclaiming public images and vault documents (deletes are reliable)").
  *
  * `internal/owned` and `internal/owned-public` clear a delete reservation on every id they accept
  * ({@link MediaService.ownedBy}, `ownedPublicBy`). That is right for a writer that is about to store
