@@ -110,3 +110,14 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
 - **The second gate of the plan, the e2e round trip, MOVES TO SLICE 4**: slice 3 holds a service-level round trip (the PC
   claims, the phone posts, the PC reads twice, acknowledges, finds nothing) against a real Postgres; the round trip
   between a browser and a phone needs the screens, so it is slice 4's gate.
+
+## Slice 0: lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
+
+The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
+phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, the root
+included (a PC is only ever self-added by type 12, so an exemption would protect nothing; each one come and gone
+still costs every dossier entries). Refused with its own code, `pcs`. The Rust core enforces neither cap (room is
+server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
+of the shared vectors. Raising or dropping the PC cap is a one-line change.
+
+The shared vectors file also carries `const platform_web` (tying the byte across Rust, the server and the frontend), a genesis with a web card, and an `active root` line.
