@@ -330,6 +330,13 @@ export interface AssociationPlacement {
   audiences: AudienceRuleDto[];
   firstAdmin?: FirstAdminDto;
 }
+/** What an accepted association request carries into the create transaction (`createFromRequest`). */
+interface RequestAcceptance {
+  requestId: string;
+  bdeId: string;
+  decider: MemberGranter;
+  firstAdminPermissions: number;
+}
 const ALLOWED_LOGO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 /**
@@ -876,8 +883,62 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
+    placement?: AssociationPlacement
+  ) {
+    return this.createNew(dto, userId, isGlobalAdmin, placement);
+  }
+
+  /**
+   * THE CREATION AN ACCEPTED REQUEST MAKES (owner, 2026-12-24; association-creation-requests.service.ts).
+   *
+   * The same create path as {@link create} (slug, audience copied from the BDE, every rule the
+   * transaction judges), with what a request adds decided INSIDE its one transaction:
+   * - the BDE is a MANDATORY parent, asserted there to still be a BDE governing a space - never the
+   *   display-label fallback of a direct create;
+   * - the DECIDER is judged there: a holder of MANAGE_ASSO in that BDE, or a platform admin where the
+   *   BDE has no such holder at all (the rescue); anyone else is refused;
+   * - the request is claimed (`pending` -> `accepted`, with the new entity's id) in that same
+   *   transaction, so a refusal anywhere leaves the request pending and nothing half-made;
+   * - the requester must still exist and is seated as first admin with the kind's admin preset, the
+   *   DECIDER being the granter; the dependency journal names the decider as the actor.
+   */
+  async createFromRequest(
+    request: {
+      id: string;
+      requesterId: string;
+      name: string;
+      description: string | null;
+      logoUrl: string | null;
+      type: 'association' | 'list';
+      bdeId: string;
+    },
+    decider: MemberGranter,
+    firstAdminPermissions: number
+  ) {
+    this.logger.log(
+      `[create] request ${request.id} accepted by ${decider.userId.slice(0, 8)} for bde ${request.bdeId}`
+    );
+    const dto = {
+      name: request.name,
+      description: request.description ?? undefined,
+      logoUrl: request.logoUrl ?? undefined,
+      type: request.type,
+      parentAssociationId: request.bdeId,
+    } as CreateAssociationDto;
+    return this.createNew(dto, request.requesterId, false, undefined, {
+      requestId: request.id,
+      bdeId: request.bdeId,
+      decider,
+      firstAdminPermissions,
+    });
+  }
+
+  private async createNew(
+    dto: CreateAssociationDto,
+    userId: string,
+    isGlobalAdmin: boolean,
     placement?: AssociationPlacement,
-    requestedFirstAdmin?: FirstAdminDto
+    acceptance?: RequestAcceptance
   ) {
     if (placement && !isGlobalAdmin) {
       this.logger.warn(`[create] placement refused: ${userId.slice(0, 8)} is not a platform admin`);
@@ -906,7 +967,7 @@ export class AssociationsService {
           userId,
           isGlobalAdmin,
           placement,
-          requestedFirstAdmin
+          acceptance
         );
         this.logger.log(`[slug] derived ${candidate} from the name`);
         return saved;
@@ -1031,7 +1092,7 @@ export class AssociationsService {
     userId: string,
     isGlobalAdmin: boolean,
     placement?: AssociationPlacement,
-    requestedFirstAdmin?: FirstAdminDto
+    acceptance?: RequestAcceptance
   ) {
     const asso = this.assoRepo.create({
       ...dto,
@@ -1043,7 +1104,7 @@ export class AssociationsService {
     // A parent the trigger refuses (a race with the check below, or a placement naming a parented
     // governor) reaches the client as the same typed 409 as every other dependency door (F6).
     return withDependencyRefusals(this.logger, `the creation of ${slug}`, () =>
-      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement, requestedFirstAdmin)
+      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement, acceptance)
     );
   }
 
@@ -1054,9 +1115,12 @@ export class AssociationsService {
     userId: string,
     isGlobalAdmin: boolean,
     placement?: AssociationPlacement,
-    requestedFirstAdmin?: FirstAdminDto
+    acceptance?: RequestAcceptance
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // An ACCEPTED REQUEST is judged first, under the request's row lock: still pending, and the
+      // decider still entitled (see `createFromRequest`).
+      const seat = acceptance ? await this.assertAcceptance(manager, acceptance) : null;
       // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
       // lock before the row that stores it is written (ids are not secrets).
       if (dto.logoMediaId2) {
@@ -1064,7 +1128,9 @@ export class AssociationsService {
       }
       // Its base cotisation tag must never coincide with another association's tag names.
       await assertCotisationStemFree(manager, null, asso.slug);
-      const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
+      const dependency = acceptance
+        ? { parentId: acceptance.bdeId, labelId: null }
+        : await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
       asso.parentAssociationId = dependency.parentId;
       asso.displayParentAssociationId = dependency.labelId;
       const saved = await manager.save(asso);
@@ -1075,25 +1141,12 @@ export class AssociationsService {
           saved.id,
           null,
           dependency.parentId,
-          userId,
+          acceptance ? acceptance.decider.userId : userId,
           'create'
         );
       }
-      if (requestedFirstAdmin) {
-        // An ACCEPTED CREATION REQUEST (association-creation-requests.service.ts): the requester is the
-        // first admin, in the same transaction as the row, so a half-made entity never exists. The
-        // deciding BDE manager or platform admin was authorised by the caller before this call.
-        await this.insertMembership(
-          manager,
-          saved,
-          requestedFirstAdmin,
-          0,
-          { userId, isGlobalAdmin },
-          'create.request'
-        );
-        this.logger.log(
-          `[create] ${saved.id} first admin ${requestedFirstAdmin.userId.slice(0, 8)} (accepted request)`
-        );
+      if (acceptance && seat) {
+        await this.sealAcceptance(manager, saved, acceptance, seat, userId);
       }
       if (placement) {
         // Only a platform admin reaches a placement (refused above otherwise).
@@ -1153,6 +1206,102 @@ export class AssociationsService {
       );
       return saved;
     });
+  }
+
+  /**
+   * Judges an accepted request INSIDE the create transaction and returns who grants the first admin's
+   * seat. The request row is locked and must still be pending; the BDE must still be a BDE governing
+   * a space; the decider must hold MANAGE_ASSO in it - or be a platform admin where it has no holder
+   * (the rescue, owner 2026-12-24: a platform admin acts inside an association only once seated,
+   * except to unblock a BDE nobody manages).
+   */
+  private async assertAcceptance(
+    manager: EntityManager,
+    acceptance: RequestAcceptance
+  ): Promise<{ granter: MemberGranter; standing: GranterStanding }> {
+    const { requestId, bdeId, decider } = acceptance;
+    const pending = (await manager.query(
+      `SELECT 1 FROM association_creation_requests WHERE id = $1 AND status = 'pending' FOR UPDATE`,
+      [requestId]
+    )) as unknown[];
+    if (pending.length === 0) {
+      this.logger.warn(`[create] request ${requestId} is not pending any more`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    const governs = (await manager.query(
+      `SELECT 1 FROM associations a WHERE a.id = $1 AND a.type = 'association' AND NOT a.archived AND ${isBdeAssociationSql('a')}`,
+      [bdeId]
+    )) as unknown[];
+    if (governs.length === 0) {
+      this.logger.warn(`[create] request ${requestId}: bde ${bdeId} governs no space`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_BDE_GONE'));
+    }
+    const holders = (await manager.query(
+      `SELECT "userId" FROM association_members
+        WHERE "associationId" = $1 AND (permissions & $2) <> 0`,
+      [bdeId, AssociationPermissionFlag.MANAGE_ASSO]
+    )) as { userId: string }[];
+    if (holders.some((h) => h.userId === decider.userId)) {
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: false },
+        standing: { isGlobalAdmin: false, isSuperAdminOf: true, ownPermissions: 0 },
+      };
+    }
+    if (decider.isGlobalAdmin && holders.length === 0) {
+      this.logger.warn(
+        `[create] request ${requestId}: platform rescue by ${decider.userId.slice(0, 8)}, bde ${bdeId} has no MANAGE_ASSO holder`
+      );
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: true },
+        standing: { isGlobalAdmin: true, isSuperAdminOf: false, ownPermissions: 0 },
+      };
+    }
+    this.logger.warn(
+      `[create] request ${requestId}: ${decider.userId.slice(0, 8)} may not decide for bde ${bdeId}`
+    );
+    throw new ForbiddenException(associationRefusal('ASSOCIATION_REQUEST_DECIDE_FORBIDDEN'));
+  }
+
+  /** The writes an accepted request adds once its entity row exists: seat the requester, claim the request. */
+  private async sealAcceptance(
+    manager: EntityManager,
+    saved: Association,
+    acceptance: RequestAcceptance,
+    seat: { granter: MemberGranter; standing: GranterStanding },
+    requesterId: string
+  ): Promise<void> {
+    const known = (await manager.query(`SELECT 1 FROM users WHERE id::text = $1 LIMIT 1`, [
+      requesterId,
+    ])) as unknown[];
+    if (known.length === 0) {
+      this.logger.warn(`[create] request ${acceptance.requestId}: the requester names no account`);
+      throw new BadRequestException({
+        statusCode: 400,
+        code: ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN,
+        message: 'The requester names no account any more.',
+      });
+    }
+    await this.insertMembership(
+      manager,
+      saved,
+      { userId: requesterId, permissions: acceptance.firstAdminPermissions },
+      0,
+      seat.granter,
+      'create.request',
+      seat.standing
+    );
+    const claimed = (await manager.query(
+      `UPDATE association_creation_requests
+          SET status = 'accepted', "decidedBy" = $2, "decidedAt" = now(), "createdAssociationId" = $3
+        WHERE id = $1 AND status = 'pending' RETURNING id`,
+      [acceptance.requestId, acceptance.decider.userId, saved.id]
+    )) as unknown[];
+    if (claimed.length === 0) {
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    this.logger.log(
+      `[create] ${saved.id} from request ${acceptance.requestId}: first admin ${requesterId.slice(0, 8)}, granted by ${acceptance.decider.userId.slice(0, 8)}`
+    );
   }
 
   /**
@@ -1296,7 +1445,8 @@ export class AssociationsService {
     member: { userId: string; permissions: number; role?: string },
     sortOrder: number,
     granter: MemberGranter,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
@@ -1306,7 +1456,8 @@ export class AssociationsService {
       association.type,
       0,
       permissions,
-      what
+      what,
+      judgedStanding
     );
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
@@ -2507,7 +2658,8 @@ export class AssociationsService {
     kind: Association['type'] | null,
     before: number,
     after: number,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<GranterStanding> {
     // An institution's BDE-only flags are the platform admin's alone, holder or not (2026-12-02):
     // judged first, so the refusal names that rule and not the ceiling.
@@ -2519,7 +2671,9 @@ export class AssociationsService {
       after,
       { associationId, what }
     );
-    const standing = await this.granterStanding(granter, associationId);
+    // A caller that judged the granter itself inside an open transaction (an accepted request: the
+    // new row is invisible to a read outside it) hands the standing over.
+    const standing = judgedStanding ?? (await this.granterStanding(granter, associationId));
     const ceiling = grantCeiling(standing);
     this.logger.debug(
       `[MEMBER-CEILING] ${what} association=${associationId.slice(0, 8)} admin=${standing.isGlobalAdmin} superAdmin=${standing.isSuperAdminOf} ceiling=${ceiling}`

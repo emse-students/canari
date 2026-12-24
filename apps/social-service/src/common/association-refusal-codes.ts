@@ -207,6 +207,7 @@ export const ASSOCIATION_REFUSALS = {
     400,
     'A request is for an association or a list, never an institution',
   ],
+  ASSOCIATION_REQUEST_NAME_REQUIRED: [400, 'A request needs a name'],
   ASSOCIATION_REQUEST_NO_BDE: [400, 'No BDE governs your space, so there is nobody to ask'],
   ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED: [400, 'Choose which BDE the new entity depends on'],
   ASSOCIATION_REQUEST_BDE_NOT_YOURS: [400, 'That BDE does not govern one of your spaces'],

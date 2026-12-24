@@ -9768,6 +9768,7 @@
   "assoc_request_withdraw": "Withdraw",
   "assoc_request_loading_error": "The requests could not be loaded.",
   "assoc_request_err_kind": "You can ask for an association or a list, not an institution.",
+  "assoc_request_err_name_required": "Give the request a name.",
   "assoc_request_err_no_bde": "No BDE governs your space, so nobody can validate your request.",
   "assoc_request_err_bde_choice": "Choose the BDE that will validate your request.",
   "assoc_request_err_bde_not_yours": "That BDE governs none of your spaces.",

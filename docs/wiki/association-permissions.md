@@ -109,11 +109,12 @@ route is not a check in the function.
 
 **A third door, for any student (owner, 2026-12-24): a REQUEST.** A signed-in student files a request
 for an association or a list under the BDE of their space; that BDE's `MANAGE_ASSO` holders or a
-platform admin accept it (`mayAct(user, bde, MANAGE_ASSO)`), which creates the entity through the same
-`create` with the BDE as parent and the requester as first admin
+platform admin - only where the BDE has no manager, the rescue - accept it (`mayAct(user, bde, MANAGE_ASSO)`),
+which creates the entity through `createFromRequest` (the same create path, one transaction) with the BDE
+as parent and the requester as first admin
 ([association-creation-requests](association-creation-requests.md)). An institution is never requestable.
 
-All three routes call the same `AssociationsService.create`. An entity created there may have **no member
+All three routes end in the same create path of `AssociationsService`. An entity created there may have **no member
 at all**, which was already the case for every `POST /associations` create (the creator is never
 added). The zero-member audit of 2026-11-02 found nothing that breaks:
 - the last-admin guards run only when a member holding `MANAGE_MEMBERS` is changed;

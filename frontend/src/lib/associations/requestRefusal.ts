@@ -12,6 +12,8 @@ export function requestRefusalText(err: unknown): string {
   switch (code) {
     case 'ASSOCIATION_REQUEST_KIND_INVALID':
       return m.assoc_request_err_kind();
+    case 'ASSOCIATION_REQUEST_NAME_REQUIRED':
+      return m.assoc_request_err_name_required();
     case 'ASSOCIATION_REQUEST_NO_BDE':
       return m.assoc_request_err_no_bde();
     case 'ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED':

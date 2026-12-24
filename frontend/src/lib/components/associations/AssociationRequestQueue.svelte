@@ -18,7 +18,7 @@
 
   /**
    * THE DECISION QUEUE OF THE ASSOCIATION CREATION REQUESTS (owner, 2026-12-24): what a BDE's
-   * `MANAGE_ASSO` holders and the platform admins accept or refuse, beside the pending-events queue.
+   * `MANAGE_ASSO` holders (and a platform admin, for a BDE with none) accept or refuse, beside the pending-events queue.
    * A caller the server says decides nothing is sent back to the dashboard, as the agenda queue does.
    */
   let requests = $state<AssociationCreationRequest[]>([]);

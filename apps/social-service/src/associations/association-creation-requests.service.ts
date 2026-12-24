@@ -7,10 +7,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { sanitizeLog, describeError } from '../common/log.utils';
-import { isBdeAssociationSql, PLATFORM_ADMINS_SQL } from '../spaces/bde';
+import { PLATFORM_ADMINS_SQL } from '../spaces/bde';
 import { isReaderSpaceSql } from '../spaces/reader-spaces';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { AssociationsService } from './associations.service';
@@ -22,7 +22,6 @@ import {
 } from './entities/association-creation-request.entity';
 import { ALL_CORE_FLAGS, AssociationPermissionFlag } from './entities/association-member.entity';
 import { assertAssociationImageUrl } from './association-image-url';
-import type { CreateAssociationDto } from './dto/association.dto';
 
 /** The notice told to the deciders when a request is filed (a bell row, no push). */
 export const ASSOCIATION_REQUEST_PENDING_NOTICE = 'association_request_pending';
@@ -78,6 +77,19 @@ const REQUESTABLE_BDES_SQL = `SELECT DISTINCT b.id, b.name, b.slug FROM spaces r
 const BDE_ASSO_MANAGERS_SQL = `SELECT DISTINCT rm."userId" FROM association_members rm
   WHERE rm."associationId" = $1 AND (rm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0`;
 
+/** `r`'s BDE has no account holding MANAGE_ASSO: the platform rescue of a request nobody could decide. */
+const BDE_HAS_NO_MANAGER_SQL = `NOT EXISTS (SELECT 1 FROM association_members nm
+  WHERE nm."associationId" = r."bdeId" AND (nm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0)`;
+
+/**
+ * Who decides request `r` (`$1` the account, `$2` whether it is a platform admin): a MANAGE_ASSO holder
+ * of the BDE, or a platform admin where the BDE has none. `mayDecide` is the same rule in code.
+ */
+const MAY_DECIDE_SQL = `(EXISTS (SELECT 1 FROM association_members qm
+    WHERE qm."associationId" = r."bdeId" AND qm."userId" = $1
+      AND (qm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0)
+  OR ($2::boolean AND ${BDE_HAS_NO_MANAGER_SQL}))`;
+
 /** The columns of {@link AssociationRequestView}, for a `WHERE` the caller appends. */
 const VIEW_SQL = `SELECT r.id, r.name, r.description, r.type, r."logoUrl", r.status, r."bdeId",
     b.name AS "bdeName", r."requesterId",
@@ -91,7 +103,7 @@ const VIEW_SQL = `SELECT r.id, r.name, r.description, r.type, r."logoUrl", r.sta
 /**
  * ANY STUDENT ASKS, THE BDE DECIDES (owner, 2026-12-24; docs/wiki/association-creation-requests.md).
  *
- * A request never creates anything by itself: accepting it calls `AssociationsService.create` - the
+ * A request never creates anything by itself: accepting it calls `AssociationsService.createFromRequest` - the
  * ONE creation function, so its parent is the BDE, the audience is copied from the BDE and every rule
  * of a direct create (name uniqueness included, whenever it lands there) applies to a request too.
  * Who decides is `mayAct(user, bde, MANAGE_ASSO)`, the one predicate of association rights.
@@ -137,49 +149,58 @@ export class AssociationCreationRequestsService {
     }
     const name = input.name.trim();
     if (name.length === 0) {
-      throw new BadRequestException(
-        associationRefusal('ASSOCIATION_REQUEST_KIND_INVALID', 'A name is required')
-      );
+      this.logger.warn(`[REQUEST] refused: an empty name`);
+      throw new BadRequestException(associationRefusal('ASSOCIATION_REQUEST_NAME_REQUIRED'));
     }
     const logoUrl = input.logoUrl?.trim() ? input.logoUrl.trim() : null;
     if (logoUrl !== null) assertAssociationImageUrl(logoUrl);
 
-    const { pending, limit } = await this.pendingAllowance(userId);
-    if (pending >= limit) {
-      this.logger.warn(
-        `[REQUEST] refused: ${sanitizeLog(userId.slice(0, 8))} holds ${pending} pending`
-      );
-      throw tooManyPending();
-    }
-
     const bdeId = await this.chooseBde(userId, input.bdeId);
-    if (await this.hasPendingTwin(userId, bdeId, name)) {
-      this.logger.warn(
-        `[REQUEST] refused: ${sanitizeLog(userId.slice(0, 8))} already asked for ${sanitizeLog(name)}`
-      );
-      throw duplicatePending();
-    }
-    let saved: AssociationCreationRequest;
-    try {
-      saved = await this.requests.save(
-        this.requests.create({
-          requesterId: userId,
-          name,
-          description: input.description?.trim() ? input.description.trim() : null,
-          type,
-          logoUrl,
-          bdeId,
-        })
-      );
-    } catch (err) {
-      // The partial unique index is the arbiter of two concurrent identical requests.
-      if (isUniqueViolation(err)) {
-        this.logger.warn(`[REQUEST] refused: a pending twin won the race for ${sanitizeLog(name)}`);
+    // THE LIMIT AND THE INSERT ARE ONE STEP under the requester's advisory lock (a count then an
+    // insert, unlocked, lets ten parallel posts with distinct names all pass): the transaction takes
+    // `pg_advisory_xact_lock(hashtext(requesterId))`, counts, checks the twin, inserts. Another
+    // account's filing never waits on it; the lock is released with the transaction.
+    const saved = await this.requests.manager.transaction(async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [userId]);
+      const [{ n }] = (await manager.query(
+        `SELECT COUNT(*)::int AS n FROM association_creation_requests WHERE "requesterId" = $1 AND status = 'pending'`,
+        [userId]
+      )) as { n: number }[];
+      if (n >= ASSOCIATION_REQUEST_PENDING_LIMIT) {
+        this.logger.warn(
+          `[REQUEST] refused: ${sanitizeLog(userId.slice(0, 8))} holds ${n} pending`
+        );
+        throw tooManyPending();
+      }
+      if (await this.hasPendingTwin(manager, userId, bdeId, name)) {
+        this.logger.warn(
+          `[REQUEST] refused: ${sanitizeLog(userId.slice(0, 8))} already asked for ${sanitizeLog(name)}`
+        );
         throw duplicatePending();
       }
-      this.logger.error(`[REQUEST] save failed: ${describeError(err)}`);
-      throw err;
-    }
+      try {
+        return await manager.save(
+          this.requests.create({
+            requesterId: userId,
+            name,
+            description: input.description?.trim() ? input.description.trim() : null,
+            type,
+            logoUrl,
+            bdeId,
+          })
+        );
+      } catch (err) {
+        // The partial unique index stays the last arbiter of two identical requests.
+        if (isUniqueViolation(err)) {
+          this.logger.warn(
+            `[REQUEST] refused: a pending twin won the race for ${sanitizeLog(name)}`
+          );
+          throw duplicatePending();
+        }
+        this.logger.error(`[REQUEST] save failed: ${describeError(err)}`);
+        throw err;
+      }
+    });
     this.logger.log(`[REQUEST] ${saved.id} filed for bde ${bdeId}`);
     await this.tellDeciders(saved);
     return this.viewOf(saved.id);
@@ -194,38 +215,54 @@ export class AssociationCreationRequestsService {
   }
 
   /**
-   * The pending queue of a decider: a platform admin reads every request, a BDE manager those
-   * addressed to a BDE where they hold `MANAGE_ASSO`. Oldest first - the one that waited longest.
+   * The pending queue of a decider: the requests addressed to a BDE where they hold `MANAGE_ASSO`,
+   * plus - for a platform admin - those whose BDE has NO such holder (the rescue). A platform admin
+   * is not a decider of every BDE: acting inside an association asks for a seat first (owner,
+   * 2026-12-24). Oldest first - the one that waited longest. The SAME predicate as `mayDecide`.
    */
   async pendingFor(userId: string, isGlobalAdmin: boolean): Promise<AssociationRequestView[]> {
     this.logger.debug(
       `[REQUEST] queue of ${sanitizeLog(userId.slice(0, 8))} admin=${isGlobalAdmin}`
     );
-    if (isGlobalAdmin) {
-      return (await this.requests.query(
-        `${VIEW_SQL} WHERE r.status = 'pending' ORDER BY r."createdAt" ASC LIMIT 200`
-      )) as AssociationRequestView[];
-    }
     return (await this.requests.query(
-      `${VIEW_SQL} WHERE r.status = 'pending' AND EXISTS (SELECT 1 FROM association_members qm
-          WHERE qm."associationId" = r."bdeId" AND qm."userId" = $1
-            AND (qm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0)
+      `${VIEW_SQL} WHERE r.status = 'pending' AND ${MAY_DECIDE_SQL}
         ORDER BY r."createdAt" ASC LIMIT 200`,
-      [userId]
+      [userId, isGlobalAdmin]
     )) as AssociationRequestView[];
   }
 
-  /** Whether the account may open the decision queue: a platform admin, or MANAGE_ASSO in some BDE. */
+  /** Whether the account may open the decision queue: it would hold at least one request to decide. */
   async mayDecideSomething(userId: string, isGlobalAdmin: boolean): Promise<boolean> {
-    return isGlobalAdmin || (await this.associations.isAssociationSuperAdmin(userId));
+    if (await this.associations.isAssociationSuperAdmin(userId)) return true;
+    if (!isGlobalAdmin) return false;
+    const rows = (await this.requests.query(
+      `SELECT 1 FROM association_creation_requests r WHERE r.status = 'pending' AND ${BDE_HAS_NO_MANAGER_SQL} LIMIT 1`
+    )) as unknown[];
+    return rows.length > 0;
   }
 
   /**
-   * Accepts a pending request: the entity is created through `AssociationsService.create` with the
-   * BDE as its parent (so the audience is the BDE's, copied once) and the requester as its first
-   * admin with the kind's admin preset. The request is CLAIMED first by one conditional UPDATE, so two
-   * deciders racing create one entity; a create that fails (a name refused, say) gives the claim back
-   * and rethrows, leaving the request pending.
+   * THE ONE ANSWER to "may this account decide a request for this BDE": it holds `MANAGE_ASSO` there
+   * (`mayAct`, with NO admin flag: a bare platform-admin header grants nothing inside an
+   * association), or it is a platform admin and the BDE has no `MANAGE_ASSO` holder at all (the
+   * platform rescue, so a request never waits for nobody). `pendingFor` asks the same in SQL.
+   */
+  async mayDecide(userId: string, isGlobalAdmin: boolean, bdeId: string): Promise<boolean> {
+    if (await this.associations.mayAct(userId, bdeId, AssociationPermissionFlag.MANAGE_ASSO)) {
+      return true;
+    }
+    if (!isGlobalAdmin) return false;
+    const rows = (await this.requests.query(BDE_ASSO_MANAGERS_SQL + ' LIMIT 1', [
+      bdeId,
+    ])) as unknown[];
+    return rows.length === 0;
+  }
+
+  /**
+   * Accepts a pending request through `AssociationsService.createFromRequest`: the claim, the entity,
+   * its audience copied from the BDE and the requester's seat as first admin are ONE transaction, the
+   * decider and the BDE judged inside it, so there is nothing to give back when anything refuses (a
+   * name already taken, say): the request simply stays pending.
    */
   async accept(
     userId: string,
@@ -238,45 +275,13 @@ export class AssociationCreationRequestsService {
     const request = await this.findOrThrow(requestId);
     await this.assertMayDecide(userId, isGlobalAdmin, request);
     if (request.status !== 'pending') throw alreadyDecided();
-    if (!(await this.bdeStillGoverns(request.bdeId))) {
-      this.logger.warn(
-        `[REQUEST] ${requestId} cannot be accepted: bde ${request.bdeId} governs no space`
-      );
-      throw bdeGone();
-    }
-    await this.claim(request, userId, 'accepted');
-    let createdId: string;
-    try {
-      const dto = {
-        name: request.name,
-        description: request.description ?? undefined,
-        logoUrl: request.logoUrl ?? undefined,
-        type: request.type,
-        parentAssociationId: request.bdeId,
-      } as CreateAssociationDto;
-      const created = await this.associations.create(
-        dto,
-        request.requesterId,
-        // The decider was authorised above. The flag lets the creation take the BDE named as its
-        // parent without the REQUESTER holding any BDE right: the requester is a plain student.
-        true,
-        undefined,
-        { userId: request.requesterId, permissions: REQUEST_FIRST_ADMIN_PRESET }
-      );
-      createdId = created.id;
-    } catch (err) {
-      this.logger.warn(
-        `[REQUEST] ${requestId} creation failed, back to pending: ${describeError(err)}`
-      );
-      await this.requests.update(
-        { id: requestId, status: 'accepted', createdAssociationId: IsNull() },
-        { status: 'pending', decidedBy: null, decidedAt: null }
-      );
-      throw err;
-    }
-    await this.requests.update({ id: requestId }, { createdAssociationId: createdId });
-    this.logger.log(`[REQUEST] ${requestId} accepted: ${createdId} created`);
-    await this.tellRequester(request, userId, 'accepted', null, createdId);
+    const created = await this.associations.createFromRequest(
+      request,
+      { userId, isGlobalAdmin },
+      REQUEST_FIRST_ADMIN_PRESET
+    );
+    this.logger.log(`[REQUEST] ${requestId} accepted: ${created.id} created`);
+    await this.tellRequester(request, userId, 'accepted', null, created.id);
     return this.viewOf(requestId);
   }
 
@@ -326,19 +331,13 @@ export class AssociationCreationRequestsService {
     return found;
   }
 
-  /** A platform admin, or a MANAGE_ASSO holder of the request's BDE - `mayAct`, the one predicate. */
+  /** `mayDecide`: a MANAGE_ASSO holder of the request's BDE, or the platform rescue of a BDE nobody manages. */
   private async assertMayDecide(
     userId: string,
     isGlobalAdmin: boolean,
     request: AssociationCreationRequest
   ): Promise<void> {
-    const may = await this.associations.mayAct(
-      userId,
-      request.bdeId,
-      AssociationPermissionFlag.MANAGE_ASSO,
-      { isGlobalAdmin }
-    );
-    if (!may) {
+    if (!(await this.mayDecide(userId, isGlobalAdmin, request.bdeId))) {
       this.logger.warn(
         `[REQUEST] ${request.id} decision refused: ${sanitizeLog(userId.slice(0, 8))} holds no MANAGE_ASSO in ${request.bdeId}`
       );
@@ -363,16 +362,13 @@ export class AssociationCreationRequestsService {
     }
   }
 
-  private async bdeStillGoverns(bdeId: string): Promise<boolean> {
-    const rows = (await this.requests.query(
-      `SELECT 1 FROM associations a WHERE a.id = $1 AND a.type = 'association' AND ${isBdeAssociationSql('a')}`,
-      [bdeId]
-    )) as unknown[];
-    return rows.length > 0;
-  }
-
-  private async hasPendingTwin(userId: string, bdeId: string, name: string): Promise<boolean> {
-    const rows = (await this.requests.query(
+  private async hasPendingTwin(
+    manager: EntityManager,
+    userId: string,
+    bdeId: string,
+    name: string
+  ): Promise<boolean> {
+    const rows = (await manager.query(
       `SELECT 1 FROM association_creation_requests
         WHERE "requesterId" = $1 AND "bdeId" = $2 AND status = 'pending' AND lower(name) = lower($3)`,
       [userId, bdeId, name]
@@ -479,10 +475,6 @@ export class AssociationCreationRequestsService {
 
 function alreadyDecided() {
   return new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
-}
-
-function bdeGone() {
-  return new ConflictException(associationRefusal('ASSOCIATION_REQUEST_BDE_GONE'));
 }
 
 function duplicatePending() {

@@ -9768,6 +9768,7 @@
   "assoc_request_withdraw": "Retirer",
   "assoc_request_loading_error": "Impossible de charger les demandes.",
   "assoc_request_err_kind": "Tu peux demander une association ou une liste, pas une institution.",
+  "assoc_request_err_name_required": "Donne un nom à ta demande.",
   "assoc_request_err_no_bde": "Aucun BDE ne gère ton espace, personne ne peut valider ta demande.",
   "assoc_request_err_bde_choice": "Choisis le BDE qui validera ta demande.",
   "assoc_request_err_bde_not_yours": "Ce BDE ne gère aucun de tes espaces.",

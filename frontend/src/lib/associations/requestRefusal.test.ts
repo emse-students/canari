@@ -5,6 +5,7 @@ import { requestRefusalText } from './requestRefusal';
 
 const CODES = {
   ASSOCIATION_REQUEST_KIND_INVALID: () => m.assoc_request_err_kind(),
+  ASSOCIATION_REQUEST_NAME_REQUIRED: () => m.assoc_request_err_name_required(),
   ASSOCIATION_REQUEST_NO_BDE: () => m.assoc_request_err_no_bde(),
   ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED: () => m.assoc_request_err_bde_choice(),
   ASSOCIATION_REQUEST_BDE_NOT_YOURS: () => m.assoc_request_err_bde_not_yours(),
