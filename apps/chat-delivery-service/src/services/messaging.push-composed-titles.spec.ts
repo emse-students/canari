@@ -13,10 +13,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
-import {
-  CONTENT_FREE_PUSH_TITLE,
-  DEVICE_COMPOSED_TITLES_FLOOR,
-} from '../utils/device-composed-titles';
+import { COMPOSED_TITLES_VERSION, CONTENT_FREE_PUSH_TITLE } from '../utils/device-composed-titles';
 
 const fcmSend = jest.fn();
 jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
@@ -33,14 +30,14 @@ const CHANNEL_PUSH = {
 const TITLE = 'BDE - #general';
 
 /**
- * Sealed names E2c, the server half: a device whose registered build composes the channel title
+ * Sealed names E2c, the server half: a device whose stated capability composes the channel title
  * itself is sent a content-free title and no names; an older or unknown build, and every push while
  * the switch is closed, is exactly what it was. Asserted on what reaches FCM, through the real service.
  */
 describe('MessagingService - device-composed push titles (E2c)', () => {
   let service: MessagingService;
-  /** deviceId -> registered build; a device absent from it has no key package row. */
-  let builds: Record<string, string>;
+  /** deviceId -> the capability it stated; a device absent from it has no key package row. */
+  let stated: Record<string, number>;
 
   const manager = {
     findOne: jest.fn().mockResolvedValue(null),
@@ -73,17 +70,18 @@ describe('MessagingService - device-composed push titles (E2c)', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     delete process.env.PUSH_DEVICE_COMPOSED_TITLES;
-    builds = {};
+    stated = {};
     pushTokenRepo.find.mockResolvedValue([
       token('a', 'new'),
       token('b', 'old'),
       token('c', 'ghost'),
     ]);
     keyPackageRepo.find.mockImplementation(async () =>
-      Object.entries(builds).map(([deviceId, deviceAppVersion]) => ({
+      Object.entries(stated).map(([deviceId, composedTitlesVersion]) => ({
         userId: 'u1',
         deviceId,
-        deviceAppVersion,
+        deviceAppVersion: '1.12.3',
+        composedTitlesVersion,
       }))
     );
     const module: TestingModule = await Test.createTestingModule({
@@ -103,14 +101,14 @@ describe('MessagingService - device-composed push titles (E2c)', () => {
       ],
     }).compile();
     service = module.get(MessagingService);
-    builds = { new: DEVICE_COMPOSED_TITLES_FLOOR, old: '1.0.0' };
+    stated = { new: COMPOSED_TITLES_VERSION, old: 0 };
   });
 
   afterAll(() => {
     delete process.env.PUSH_DEVICE_COMPOSED_TITLES;
   });
 
-  it('switch on: a composing build gets no names, an older and an unknown build keep them', async () => {
+  it('switch on: a device stating 1 gets no names, one stating 0 and one with no key package keep them', async () => {
     process.env.PUSH_DEVICE_COMPOSED_TITLES = '1';
     await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH });
     const sent = sentData();
@@ -140,6 +138,20 @@ describe('MessagingService - device-composed push titles (E2c)', () => {
     await service.sendPushToUser('u1', 'Alice', 'hi', { type: 'social', contentKey: 'x' });
     for (const m of Object.values(sentData())) expect(m.title).toBe('Alice');
     expect(keyPackageRepo.find).not.toHaveBeenCalled();
+  });
+
+  it('a device stating 1 gets no names whatever its version string says (the statement decides)', async () => {
+    process.env.PUSH_DEVICE_COMPOSED_TITLES = '1';
+    stated = { new: 0, old: COMPOSED_TITLES_VERSION };
+    await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH });
+    expect(sentData()['tok-b'].workspaceName).toBeUndefined();
+    expect(sentData()['tok-a'].workspaceName).toBe('BDE');
+  });
+
+  it('shares ONE registry read with the version floor when both apply', async () => {
+    process.env.PUSH_DEVICE_COMPOSED_TITLES = '1';
+    await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH, minAppVersion: '1.0.0' });
+    expect(keyPackageRepo.find).toHaveBeenCalledTimes(1);
   });
 
   it('only the exact value 1 opens the switch', async () => {

@@ -269,7 +269,7 @@ services:
       # table, and a dev sender would reject the rows anyway - two independent reasons, which is
       # what this needs.
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
-      # Sealed names E2c: `1` sends a build that composes channel titles itself no community or salon name (off unless exactly `1`).
+      # Sealed names E2c: exactly `1` sends a device that states it composes channel titles itself a content-free title and no community or salon name; anything else is off.
       PUSH_DEVICE_COMPOSED_TITLES: ${PUSH_DEVICE_COMPOSED_TITLES:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Rich media notifications (WP-XP-3): the push proxy fetches encrypted blobs from

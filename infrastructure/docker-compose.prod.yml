@@ -279,7 +279,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
-      # Sealed names E2c: `1` sends a build that composes channel titles itself no community or salon name (off unless exactly `1`).
+      # Sealed names E2c: exactly `1` sends a device that states it composes channel titles itself a content-free title and no community or salon name; anything else is off.
       PUSH_DEVICE_COMPOSED_TITLES: ${PUSH_DEVICE_COMPOSED_TITLES:-}
       CLOUDFLARE_CALLS_API_TOKEN: ${CLOUDFLARE_CALLS_API_TOKEN:-}
       CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}

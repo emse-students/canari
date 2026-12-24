@@ -1,17 +1,20 @@
-import { appVersionAtLeast } from './app-version';
+/**
+ * The capability a build states on `register-device` when it composes a channel push title ON THE
+ * DEVICE, from its own copy of the community and salon names (sealed-names slice E2c, steps 3 and 4:
+ * docs/wiki/protocols/sealed-names-slice-e2-cd.md). Stored as `key_package."composedTitlesVersion"`
+ * (migration 243), 0 for a build that states nothing. The device's own statement decides, never a
+ * guess from its version string (the precedent is `SELF_CONVERSATION_VERSION`): no client states it
+ * until the readers of E2c steps 3 and 4 ship, so a build that cannot compose is never stripped.
+ */
+export const COMPOSED_TITLES_VERSION = 1;
 
 /**
- * The first build that composes a channel push title ON THE DEVICE, from its own copy of the
- * community and salon names (sealed-names slice E2c, steps 1 to 4:
- * docs/wiki/protocols/sealed-names-slice-e2-cd.md). Below it, a build reads `workspaceName` and
- * `channelName` from the push payload, so the server must keep sending them.
- *
- * Tied to the floor mechanism of docs/wiki/legacy-compatibility.md: it is a CORE version, because
- * `appVersionAtLeast` ignores a pre-release suffix. It names the stable that carries the native
- * readers (E2c steps 3 and 4); the lead re-reads it against `git tag --contains` before the switch is
- * flipped, and flips it only once the legacy floor has passed it.
+ * The capability a registration states: a non-negative integer, else 0 (states nothing - every
+ * build before E2c, and any unreadable value: fail closed, the names are kept).
  */
-export const DEVICE_COMPOSED_TITLES_FLOOR = '1.12.3';
+export function parseComposedTitlesVersion(raw: unknown): number {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 32767 ? raw : 0;
+}
 
 /** The `data` keys that carry a name in a channel push, and that a composing device never receives. */
 export const PUSH_NAME_DATA_KEYS = ['workspaceName', 'channelName'] as const;
@@ -26,8 +29,8 @@ export const CONTENT_FREE_PUSH_TITLE = 'Canari';
 /**
  * THE SWITCH, OFF BY DEFAULT: `PUSH_DEVICE_COMPOSED_TITLES=1` on the host opens it, nothing else. Read
  * at every send (never cached), so a restart of the service is the whole flip. The lead flips it once
- * E2c steps 3 and 4 have shipped AND the legacy floor has passed {@link DEVICE_COMPOSED_TITLES_FLOOR};
- * until then every push is exactly what it was.
+ * E2c steps 3 and 4 have shipped, so a build states the capability; until then no device does and
+ * every push is exactly what it was.
  */
 export function deviceComposedTitlesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PUSH_DEVICE_COMPOSED_TITLES === '1';
@@ -39,13 +42,12 @@ export function carriesPushNames(data: Record<string, string>): boolean {
 }
 
 /**
- * Whether a device's registered build composes titles itself: `true` only when its build is KNOWN
- * (`key_package.deviceAppVersion`, joined to the push token by user and device id) and at least
- * {@link DEVICE_COMPOSED_TITLES_FLOOR}. An unknown build is NOT composing: it keeps the names, since
- * stripping them from a build that cannot compose would draw a blank notification.
+ * Whether a device composes titles itself: only when it STATED the capability
+ * (`key_package.composedTitlesVersion >= COMPOSED_TITLES_VERSION`). Absent, 0 or no key package at
+ * all keeps the names: stripping them from a build that cannot compose would draw a blank notification.
  */
-export function composesTitlesOnDevice(deviceAppVersion: string | null | undefined): boolean {
-  return appVersionAtLeast(deviceAppVersion, DEVICE_COMPOSED_TITLES_FLOOR) === true;
+export function composesTitlesOnDevice(composedTitlesVersion: number | null | undefined): boolean {
+  return (composedTitlesVersion ?? 0) >= COMPOSED_TITLES_VERSION;
 }
 
 /**

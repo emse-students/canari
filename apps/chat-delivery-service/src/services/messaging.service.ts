@@ -170,6 +170,12 @@ import {
   type PushMode,
 } from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
+
+/** What `readDeviceBuilds` reads of a device's registry row. */
+type DeviceBuildRow = Pick<
+  KeyPackage,
+  'userId' | 'deviceId' | 'deviceAppVersion' | 'composedTitlesVersion'
+>;
 import { sameSideOfReviewCohort } from '../review-cohort';
 import {
   SHARED_PAYLOAD_WRITES_ENV,
@@ -10546,16 +10552,13 @@ export class MessagingService {
    */
   private async tokensAbleToOpen(
     tokens: PushToken[],
-    userId: string,
     minAppVersion: string | undefined,
+    rows: DeviceBuildRow[],
+    userId: string,
     traceId: string,
     untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
     const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
     let unknown = 0;
     const kept = tokens.filter((t) => {
@@ -10575,31 +10578,42 @@ export class MessagingService {
   }
 
   /**
-   * The tokens whose device composes the channel title itself (sealed names E2c): every token of the
-   * account whose registered build is at least `DEVICE_COMPOSED_TITLES_FLOOR`, joined by user and device
-   * id to the device registry's `deviceAppVersion` exactly as {@link tokensAbleToOpen} does. Empty,
-   * reading nothing, unless the switch is open AND the push names a community or a salon. A device
-   * whose build was never reported is NOT in the set (it keeps the names).
+   * The device registry rows of an account's tokens (`key_package`, joined by user and device id): the
+   * build a device reported and the capabilities it stated. ONE read, shared by the floor
+   * ({@link tokensAbleToOpen}) and the composed titles ({@link tokensComposingTitles}).
    */
-  private async tokensComposingTitles(
+  private async readDeviceBuilds(userId: string, tokens: PushToken[]): Promise<DeviceBuildRow[]> {
+    if (tokens.length === 0) return [];
+    return this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: {
+        userId: true,
+        deviceId: true,
+        deviceAppVersion: true,
+        composedTitlesVersion: true,
+      },
+    });
+  }
+
+  /**
+   * The tokens whose device composes the channel title itself (sealed names E2c): those whose device
+   * STATED `composedTitlesVersion >= COMPOSED_TITLES_VERSION` on its `register-device`. A device that
+   * stated nothing, or has no key package, keeps the names. Called only when the switch is open AND
+   * the push names a community or a salon (the caller reads nothing otherwise).
+   */
+  private tokensComposingTitles(
     tokens: PushToken[],
+    rows: DeviceBuildRow[],
     userId: string,
-    data: Record<string, string>,
     traceId: string,
     untraced = false
-  ): Promise<Set<string>> {
-    if (!deviceComposedTitlesEnabled() || !carriesPushNames(data) || tokens.length === 0) {
-      return new Set();
-    }
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
-    const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
+  ): Set<string> {
+    const stated = new Map(rows.map((r) => [r.deviceId, r.composedTitlesVersion]));
     const composing = new Set(
-      tokens.filter((t) => composesTitlesOnDevice(versionOf.get(t.deviceId))).map((t) => t.id)
+      tokens.filter((t) => composesTitlesOnDevice(stated.get(t.deviceId))).map((t) => t.id)
     );
-    if (!untraced) {
+    // Said only when it DID something: while no build states the capability, a line per push is noise.
+    if (composing.size > 0 && !untraced) {
       this.logger.log(
         `[SOCIAL_PUSH][${traceId}] device-composed titles user=${userId}: ${composing.size} of ${tokens.length} device(s) sent no names`
       );
@@ -10789,10 +10803,16 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
+    // ONE registry read for both questions asked of a device's row: its build (the floor) and its
+    // stated capability (composed titles, E2c). Nothing is read when neither applies.
+    const composeTitles = deviceComposedTitlesEnabled() && carriesPushNames(data);
+    const deviceRows =
+      minAppVersion || composeTitles ? await this.readDeviceBuilds(userId, allTokens) : [];
     const pushTokens = await this.tokensAbleToOpen(
       allTokens,
-      userId,
       minAppVersion,
+      deviceRows,
+      userId,
       traceId,
       untraced
     );
@@ -10814,7 +10834,9 @@ export class MessagingService {
         : 'full';
     // E2c: a device whose build composes the channel title itself is sent the content-free form (off
     // unless the switch is open), so the envelope is stored once per form.
-    const composing = await this.tokensComposingTitles(pushTokens, userId, data, traceId, untraced);
+    const composing = composeTitles
+      ? this.tokensComposingTitles(pushTokens, deviceRows, userId, traceId, untraced)
+      : new Set<string>();
     const contentOf = (pt: PushToken): { title: string; data: Record<string, string> } =>
       composing.has(pt.id) ? contentFreePush(title, data) : { title, data };
     const envelopes = new Map<string, string>();
