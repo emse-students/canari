@@ -34,7 +34,7 @@ chmod 700 "$TMP"
 export GNUPGHOME="$TMP/keyring"
 mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME" 2>/dev/null || true
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'backup-test@example.invalid' ed25519 cert,sign never >/dev/null 2>&1
-FPR="$(gpg --list-keys --with-colons backup-test@example.invalid | awk -F: '/^fpr/ {print $10; exit}')"
+FPR="$(gpg --list-keys --with-colons backup-test@example.invalid | awk -F: '/^fpr/ && !seen {print $10; seen=1}')"
 gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$FPR" cv25519 encr never >/dev/null 2>&1
 gpg --armor --export "$FPR" >"$TMP/recipient.pub"
 gpg --batch --pinentry-mode loopback --passphrase '' --armor --export-secret-keys "$FPR" >"$TMP/private.asc"
