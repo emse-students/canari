@@ -128,6 +128,9 @@ import { RepeatCounter, cutDeviceId, cutUserId } from '../utils/log-repeat';
 import {
   RENOTIFY_CLAIM_GC_SECONDS,
   RENOTIFY_CLAIM_LUA,
+  RENOTIFY_MAX_DEVICES,
+  RENOTIFY_MAX_READS,
+  RENOTIFY_RELEASE_LUA,
   pickRenotifyTargets,
   renotifyClaimKey,
 } from '../utils/stale-add-renotify';
@@ -10167,20 +10170,30 @@ export class MessagingService {
    *
    * `send-welcome-and-commit` refused `epoch_mismatch`: the committing phone built its Add on a base
    * the group has left, and only that phone's own app can repair it - which may stay shut for days.
-   * The `welcome_request_pending` wake goes AGAIN, but only to the group's other devices that hold the
-   * current epoch, so one of them answers the same request at once. Never to the refusing device (it
-   * just failed) nor to the requester (it has nothing to admit).
+   * The `welcome_request_pending` wake goes AGAIN, but only to the group's other devices that are not
+   * known to be behind, so one of them answers the same request at once. Never to the refusing device
+   * (it just failed) nor to the requester (it has nothing to admit).
    *
-   * CURRENT = NO UNDELIVERED COMMIT QUEUED. Every accepted commit is queued to each device of the
-   * group and leaves the queue only when the device acknowledges it, so a device with none queued has
-   * applied the log up to `activeEpoch`; the server keeps no other per-device epoch.
+   * ONLY WHILE THE ASK IS OPEN, read from the facts the server holds rather than learned by failing:
+   * the request is still in `pending_welcome:<group>` AND {@link askAlreadyAnswered} finds neither an
+   * active seat nor a queued Welcome. A refusal caused by the very Add that admitted the requester
+   * wakes nobody, and a withdrawn ask (a self-joiner) is never reopened.
    *
-   * IDEMPOTENT FROM DURABLE STATE, NEVER A CLOCK: one claim per (group, requester) holds the server
-   * epoch it last woke at, taken by an atomic compare-and-set; a refusal at an epoch already claimed
-   * wakes nobody. A new refusal wakes again only once the epoch has MOVED, i.e. the group changed. The
-   * key's expiry is garbage collection, not logic. Bounded by RENOTIFY_MAX_DEVICES.
+   * NOT KNOWN TO BE BEHIND = no undelivered commit and no queued Welcome of the group for the device:
+   * every accepted commit is queued to each device and leaves the queue only on its acknowledgement.
+   * That is evidence, not proof (the server keeps no per-device epoch). WAKEABLE = an Android push
+   * token, tested BEFORE the cap. A candidate whose OWN Add would strand its queue (the gate's rule
+   * since #5267, {@link framesStrandedByCommit} at the server epoch) is skipped; at most
+   * RENOTIFY_MAX_READS queues are read and RENOTIFY_MAX_DEVICES devices woken.
+   *
+   * IDEMPOTENT FROM DURABLE STATE, NEVER A CLOCK: one claim per (group, canonical requester) holds
+   * the server epoch it was taken at, by an atomic compare-and-set, TAKEN BEFORE the send so two
+   * concurrent refusals cannot both wake, and RELEASED when the send reached no token (nothing woken
+   * is not "answered"). A new refusal wakes again only once the epoch has MOVED. The key's expiry is
+   * garbage collection, not logic.
    *
    * Never throws: the refusal the phone is about to read must not depend on this best-effort wake.
+   * `woken` is what the provider ACCEPTED, not the candidates.
    */
   async renotifyCurrentMembersOfStaleAdd(
     groupId: string,
@@ -10194,6 +10207,7 @@ export class MessagingService {
     this.logger.debug(
       `[WELCOME_RENOTIFY][${traceId}] START group=${groupId} requester=${who} refusedBy=${refusedBy} serverEpoch=${serverEpoch}`
     );
+    let claim: { key: string; epoch: string } | null = null;
     try {
       if (typeof serverEpoch !== 'number' || !Number.isFinite(serverEpoch)) {
         this.logger.warn(
@@ -10201,57 +10215,142 @@ export class MessagingService {
         );
         return { woken: 0, reason: 'no-epoch' };
       }
-      const requesterKey = `${requester.userId}:${requester.deviceId}`;
+      const lower = (id: string) => id.trim().toLowerCase();
+      const requesterKey = `${canonicalUserId(requester.userId)}:${requester.deviceId}`;
+
+      // THE ASK MUST STILL BE OPEN (the facts first, no wake to learn it by).
+      const spellings = [...new Set([`${requester.userId}:${requester.deviceId}`, requesterKey])];
+      const pendingFlags = await Promise.all(
+        spellings.map((k) => this.redis.sismember(`pending_welcome:${groupId}`, k))
+      );
+      if (!pendingFlags.some((f) => Number(f) === 1)) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} no longer pending - nobody re-notified`
+        );
+        return { woken: 0, reason: 'ask-not-pending' };
+      }
+      const answered = await this.askAlreadyAnswered(
+        groupId,
+        requester.userId,
+        requester.deviceId,
+        traceId
+      );
+      if (answered) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} already answered (${answered.cause}) - nobody re-notified`
+        );
+        return { woken: 0, reason: 'ask-answered' };
+      }
+
+      const claimKey = renotifyClaimKey(groupId, requesterKey);
       const claimed = await this.redis.eval(
         RENOTIFY_CLAIM_LUA,
         1,
-        renotifyClaimKey(groupId, requesterKey),
+        claimKey,
         String(serverEpoch),
         String(RENOTIFY_CLAIM_GC_SECONDS)
       );
       if (claimed !== 1) {
         this.logger.debug(
-          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} already answered - not woken again`
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} already woken - not woken again`
         );
         return { woken: 0, reason: 'already-claimed' };
       }
+      claim = { key: claimKey, epoch: String(serverEpoch) };
+
       const roster = await this.deviceGroupRepo.find({
         where: { groupId, status: 'active' },
         select: { userId: true, deviceId: true },
       });
-      const lower = (id: string) => id.trim().toLowerCase();
-      const queuedCommits = roster.length
+      const deviceIds = roster.map((r) => r.deviceId);
+      const behindRows = roster.length
         ? await this.queuedMessageRepo.find({
-            where: {
-              groupId,
-              isCommit: true,
-              deviceId: In(roster.map((r) => r.deviceId)),
-            },
+            where: [
+              { groupId, isCommit: true, deviceId: In(deviceIds) },
+              { groupId, isWelcome: true, deviceId: In(deviceIds) },
+            ],
             select: { recipientId: true, deviceId: true },
           })
         : [];
-      const stale = new Set(queuedCommits.map((q) => `${lower(q.recipientId)}:${q.deviceId}`));
-      const pick = pickRenotifyTargets(roster, refuser, requester, stale);
+      const stale = new Set(behindRows.map((q) => `${lower(q.recipientId)}:${q.deviceId}`));
+      const tokens = roster.length
+        ? await this.pushTokenRepo.find({
+            where: {
+              userId: In([...new Set(roster.flatMap((r) => [r.userId, lower(r.userId)]))]),
+            },
+          })
+        : [];
+      const wakeable = new Set(
+        tokens
+          .filter((t) => t.platform === 'android')
+          .map((t) => `${lower(t.userId)}:${t.deviceId}`)
+      );
+      const pick = pickRenotifyTargets(
+        roster,
+        refuser,
+        { userId: requester.userId, deviceId: requester.deviceId },
+        stale,
+        wakeable,
+        RENOTIFY_MAX_READS
+      );
+
+      // A candidate whose own Add would strand its queue is refused by the gate: not asked.
+      const targets: { userId: string; deviceId: string }[] = [];
+      let skippedStrand = 0;
+      for (const t of pick.targets) {
+        if (targets.length >= RENOTIFY_MAX_DEVICES) break;
+        const queued = await this.queuedFrameEpochsOf(groupId, t.userId, t.deviceId);
+        const { stranded, unknown } = framesStrandedByCommit(queued, serverEpoch);
+        if (stranded.length > 0 || unknown) skippedStrand++;
+        else targets.push(t);
+      }
       this.logger.log(
         `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} refusedBy=${refusedBy} ` +
-          `roster=${roster.length} wake=${pick.targets.length} excluded: refuser=${pick.excludedRefuser} ` +
-          `requester=${pick.excludedRequester} behind=${pick.excludedStale} overCap=${pick.overCap}`
+          `roster=${roster.length} wake=${targets.length} excluded: refuser=${pick.excludedRefuser} ` +
+          `requester=${pick.excludedRequester} behind=${pick.excludedStale} noAndroidToken=${pick.excludedNoToken} ` +
+          `wouldStrand=${skippedStrand} notRead=${pick.overCap}`
       );
-      if (pick.targets.length === 0) return { woken: 0, reason: 'no-current-device' };
-      const keys = new Set(pick.targets.map((t) => `${lower(t.userId)}:${t.deviceId}`));
-      await this.sendFcmWelcomeRequestPending(
-        groupId,
-        pick.targets.map((t) => `${t.userId}:${t.deviceId}`),
-        requesterKey,
-        traceId,
-        keys
+      let accepted = 0;
+      if (targets.length > 0) {
+        accepted = await this.sendFcmWelcomeRequestPending(
+          groupId,
+          targets.map((t) => `${t.userId}:${t.deviceId}`),
+          `${requester.userId}:${requester.deviceId}`,
+          traceId,
+          new Set(targets.map((t) => `${lower(t.userId)}:${t.deviceId}`))
+        );
+      }
+      if (accepted === 0) {
+        await this.releaseRenotifyClaim(claim, traceId);
+        claim = null;
+        return { woken: 0, reason: targets.length === 0 ? 'no-current-device' : 'not-delivered' };
+      }
+      claim = null;
+      this.logger.log(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} accepted=${accepted} of ${targets.length}`
       );
-      return { woken: pick.targets.length, reason: 'woken' };
+      return { woken: accepted, reason: 'woken' };
     } catch (e) {
       this.logger.warn(
-        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} FAILED - the refusal stands, nobody re-notified: ${String(e)}`
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} FAILED - the refusal stands, nobody (more) re-notified: ${String(e)}`
       );
+      if (claim) await this.releaseRenotifyClaim(claim, traceId);
       return { woken: 0, reason: 'failed' };
+    }
+  }
+
+  /** Releases a renotify claim that woke nobody; a failure is said, the claim then stays (bounded: one epoch). */
+  private async releaseRenotifyClaim(
+    claim: { key: string; epoch: string },
+    traceId: string
+  ): Promise<void> {
+    try {
+      await this.redis.eval(RENOTIFY_RELEASE_LUA, 1, claim.key, claim.epoch);
+      this.logger.debug(`[WELCOME_RENOTIFY][${traceId}] nothing woken - claim released`);
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] claim ${claim.key} NOT released after a wake that reached nobody - this epoch will not retry: ${String(e)}`
+      );
     }
   }
 
@@ -10283,8 +10382,8 @@ export class MessagingService {
     traceId: string,
     /** When set, ONLY these `userId:deviceId` devices are woken (the stale-Add re-notification). */
     onlyDevices?: ReadonlySet<string>
-  ): Promise<void> {
-    if (getApps().length === 0) return;
+  ): Promise<number> {
+    if (getApps().length === 0) return 0;
 
     const [requesterUserId, requesterDeviceId] = requesterKey.split(':');
 
@@ -10298,7 +10397,7 @@ export class MessagingService {
     ];
 
     // Batch-load all tokens in a single query instead of one per user.
-    if (uniqueUserIds.length === 0) return;
+    if (uniqueUserIds.length === 0) return 0;
     const allTokens = await this.pushTokenRepo.find({
       where: { userId: In(uniqueUserIds) },
     });
@@ -10322,7 +10421,7 @@ export class MessagingService {
         !isRequesterDevice(pt) &&
         (!onlyDevices || onlyDevices.has(`${pt.userId.trim().toLowerCase()}:${pt.deviceId}`))
     );
-    if (tokens.length === 0) return;
+    if (tokens.length === 0) return 0;
 
     // THE ONE MAP, for the full push and the envelope alike.
     const data = welcomeRequestPendingData(groupId, requesterUserId ?? '', requesterDeviceId ?? '');
@@ -10363,6 +10462,7 @@ export class MessagingService {
       }
     }
 
+    let acceptedCount = 0;
     const delivery = new PushDeliveryTally('welcome_request');
     try {
       await Promise.all(
@@ -10382,6 +10482,7 @@ export class MessagingService {
                 : { token: pt.token, data, android }
             );
             delivery.accepted(pt);
+            acceptedCount++;
             if (envelopeId) delivery.woken(pt, 'envelope');
             this.logger.log(
               `[WELCOME_REQ][${traceId}] FCM welcome_request_pending user=${pt.userId} device=${pt.deviceId} ` +
@@ -10411,6 +10512,7 @@ export class MessagingService {
     } finally {
       this.recordDeliveries(delivery, traceId);
     }
+    return acceptedCount;
   }
 
   /**

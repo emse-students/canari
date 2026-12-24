@@ -245,6 +245,21 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     );
   });
 
+  it('answers the 409 all the same when the re-notification rejects unexpectedly', async () => {
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'epoch_mismatch',
+      currentEpoch: 9,
+    });
+    renotify.mockRejectedValue(new Error('boom'));
+
+    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+    await new Promise((r) => setImmediate(r));
+
+    expect(refusal.status).toBe(409);
+    expect(renotify).toHaveBeenCalledTimes(1);
+  });
+
   it('re-notifies nobody for a refusal that is not a stale base', async () => {
     validateCommit.mockResolvedValue({
       accepted: false,

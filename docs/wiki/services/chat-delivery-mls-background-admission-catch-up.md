@@ -63,25 +63,36 @@ commit accepted under `afterDrain` lets go. Events of the applied commits stay i
 
 ### A refused stale Add wakes the current members (2026-12-24)
 
-When `send-welcome-and-commit` is refused `epoch_mismatch` (the stale base the catch-up above does not
-prevent: a commit landed between the read and the Add), the route also calls
-`renotifyCurrentMembersOfStaleAdd`, not awaited and never rejecting, which re-sends the
-`welcome_request_pending` wake to OTHER devices of the group so one of them answers the same request now
-instead of waiting for the stale phone's app (charter principle 2).
-- **Who.** Active seats of `dm_device_group_memberships`, minus the refusing device and the requester,
-  minus every device with an undelivered commit of the group in its queue (a commit leaves the queue only
-  when the device acknowledges it, so none queued means it applied the log up to `activeEpoch`; the server
-  keeps no other per-device epoch). Android only, as the first wake. Sorted by `userId:deviceId` and capped at 8
-  (`RENOTIFY_MAX_DEVICES`); every exclusion count is on one `[WELCOME_RENOTIFY]` line.
-- **Once, from durable state.** One Redis key per (group, requester), `welcome_renotify:<group>:<requester>`,
-  holds the server epoch it last woke at; an atomic Lua compare-and-set wakes only when the refused epoch is
-  HIGHER. A repeated refusal at the same epoch, from any device, wakes nobody (debug line `already answered`);
-  the wake comes back only when the group moved. The key's 30-day expiry is garbage collection, not logic.
-  No migration (reversible: delete the method and the call).
+When `send-welcome-and-commit` is refused `epoch_mismatch` (a commit landed between the phone's read and its
+Add), the route also calls `renotifyCurrentMembersOfStaleAdd`, not awaited and never rejecting, which re-sends
+`welcome_request_pending` to OTHER devices so one answers the same request now instead of waiting for the
+stale phone's app (charter principle 2).
+- **Only while the ask is open.** The request must still be in `pending_welcome:<group>` AND
+  `askAlreadyAnswered` must find neither an active seat nor a queued Welcome. A refusal caused by the very Add
+  that admitted the requester wakes nobody, a withdrawn ask (a self-joiner) is never reopened, and a member
+  forging wrong-epoch commits cannot trigger wakes for a request that is not open.
+- **Who.** Active seats of `dm_device_group_memberships`, minus the refusing device (its SIBLING device is
+  kept) and the requester, minus every device NOT KNOWN TO BE CURRENT: an undelivered commit or a Welcome of
+  the group still queued for it (a commit leaves the queue on acknowledgement; the server keeps no per-device
+  epoch, so this is evidence, not proof). Then only devices with an ANDROID push token, THEN sorted and capped
+  at 8 (`RENOTIFY_MAX_DEVICES`; web and iOS seats never eat the cap). A candidate whose own Add would strand its
+  queue at the server epoch (`framesStrandedByCommit`, the gate's rule since #5267) is skipped; at most 16
+  queues are read (`RENOTIFY_MAX_READS`). One `[WELCOME_RENOTIFY]` line carries every exclusion count; `woken`
+  is what the provider ACCEPTED.
+- **Once, from durable state, and never burnt by a wake that reached nobody.** One Redis key per
+  (group, CANONICAL requester), `welcome_renotify:<group>:<requester>`, holds the server epoch of the last wake.
+  An atomic Lua compare-and-set TAKES it before the send (two concurrent refusals cannot both wake) and wakes
+  only when the refused epoch is HIGHER; it is RELEASED (compare-and-delete at that epoch) when no device is
+  current, a read failed, or no push was accepted, so a later refusal at the same epoch retries. A repeated
+  refusal after an accepted wake wakes nobody. The 30-day expiry is garbage collection, not logic. No
+  migration (reversible: delete the method and the call). The scripts were run once against `redis:7-alpine`
+  (jest has no Lua engine; its double re-implements the contract).
 - **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a
-  second reader of the queue). `catch-up-too-far` and `queued-frame-would-strand` are decided ON the phone
-  and the server is told nothing, so they do not wake anyone yet: that needs a phone-to-server report, kept
-  in [the entry](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md).
+  second reader of the queue). The phone-side `catch-up-too-far` refusal (before any commit is sent) tells the
+  server nothing, so it wakes nobody yet; that needs a phone-to-server report, kept in
+  [the entry](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md). `queued-frame-would-strand` is
+  also refused by the SERVER on this route since #5267 (`queued_frame_would_strand`, 409) and is not
+  re-notified either: only `epoch_mismatch` is.
 
 **Reading on the Mi 9T, 1.12.3-alpha.2 on dev, `push_mode = wake` (2026-12-23, PARTIAL, the entry stays).** The rig held the
 API with `tools/cross-client-harness/devfault.mjs` (strict Private DNS, applied on the first `run start group=` line, so the

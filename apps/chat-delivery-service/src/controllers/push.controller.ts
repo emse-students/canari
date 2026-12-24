@@ -1541,13 +1541,19 @@ export class PushController {
       // epoch (the claim lives in the service). Not awaited - the phone reads its 409 at once - and
       // never rejecting.
       if (validation.reason === 'epoch_mismatch') {
-        void this.messagingService.renotifyCurrentMembersOfStaleAdd(
-          groupId,
-          { userId, deviceId },
-          { userId: targetUserId, deviceId: targetDeviceId },
-          validation.currentEpoch,
-          traceId
-        );
+        void this.messagingService
+          .renotifyCurrentMembersOfStaleAdd(
+            groupId,
+            { userId, deviceId },
+            { userId: targetUserId, deviceId: targetDeviceId },
+            validation.currentEpoch,
+            traceId
+          )
+          .catch((e: unknown) =>
+            this.logger.warn(
+              `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
+            )
+          );
       }
       throw backgroundWelcomeRefusal({
         status: 'rejected',
