@@ -19,8 +19,8 @@ describe('AssociationCreationRequestsController', () => {
       mine: jest.fn(async () => []),
       mayDecideSomething: jest.fn(async () => false),
       pendingFor: jest.fn(async () => [{ id: 'r' }]),
-      accept: jest.fn(async () => ({ id: 'r' })),
-      refuse: jest.fn(async () => ({ id: 'r' })),
+      accept: jest.fn(async (..._args: unknown[]) => ({ id: 'r' })),
+      refuse: jest.fn(async (..._args: unknown[]) => ({ id: 'r' })),
       withdraw: jest.fn(async () => ({ id: 'r' })),
       ...over,
     };
