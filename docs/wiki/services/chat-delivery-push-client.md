@@ -166,4 +166,5 @@ schedules the next retry.
 
 [chat-delivery](chat-delivery.md), [transport](chat-delivery-push-transport.md),
 [outbox mirror](chat-delivery-push-outbox-mirror.md), [mobile](../frontend/mobile.md),
-[calls](../frontend/modules/calls.md), [content-free-push](../protocols/content-free-push.md).
+[calls](../frontend/modules/calls.md), [content-free-push](../protocols/content-free-push.md),
+[own-device copies cached, the group picture of a background join, the `icon=` field of `[PUSH_SHOW]`](../frontend/modules/chat-catch-up-open-conversation-first.md).

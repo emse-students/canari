@@ -73,6 +73,15 @@ export interface MlsPerGroupDrainHooks {
   /** `pendingCount` is what this drain can apply now - frames a commit holds back are not counted. */
   onDrainStart?: (pendingCount: number) => void;
   onDrainEnd?: (hadWork: boolean) => void | Promise<void>;
+  /**
+   * A LEADING group ({@link MlsPerGroupScheduler.leadGroup}) has nothing left to apply: its buckets
+   * are empty, nothing of its is parked behind a Welcome and no frame of it is in flight - the
+   * scheduler's own proof ({@link MlsPerGroupScheduler.isGroupIdle}), never a clock. Called right after
+   * the frame that emptied it, while the drain goes on for the other groups, so the reader of that
+   * conversation sees its rows without waiting for the whole mailbox. Not awaited by the drain; a
+   * throw is logged and costs nothing.
+   */
+  onLeadGroupDrained?: (groupId: string) => void;
 }
 
 /**
@@ -555,6 +564,26 @@ export class MlsPerGroupScheduler {
     for (const [groupId, waiters] of waiting) {
       for (const { reject } of waiters) reject(reason(groupId));
     }
+  }
+
+  /**
+   * Tells the drain's hooks that a LEADING group has nothing left ({@link MlsPerGroupDrainHooks.onLeadGroupDrained}).
+   * Only a group some caller asked to lead is announced: the others keep the drain's batched close,
+   * which is what keeps the UI from re-rendering per conversation. The orphan bucket is never a group.
+   */
+  private announceLeadGroupDrained(key: string, hooks?: MlsPerGroupDrainHooks): void {
+    if (key === MLS_QUEUE_ORPHAN_KEY || !this.leadGroups.has(key) || !this.isGroupIdle(key)) return;
+    console.log(`[QUEUE] leading group ${key.slice(0, 8)} is drained - its rows may be shown now`);
+    try {
+      hooks?.onLeadGroupDrained?.(key);
+    } catch (e) {
+      console.error(`[QUEUE] onLeadGroupDrained failed for ${key.slice(0, 8)}:`, e);
+    }
+  }
+
+  /** Whether some caller asked {@link leadGroup} for this group and has not released it. */
+  isLeadingGroup(groupId: string): boolean {
+    return this.leadGroups.has(groupId);
   }
 
   /**
@@ -1106,6 +1135,7 @@ export class MlsPerGroupScheduler {
         // finished long before the account's is, and that difference was three minutes on a device
         // rejoining twenty-nine conversations.
         this.notifyGroupIdle();
+        this.announceLeadGroupDrained(picked.key, hooks);
 
         if (this.getPendingCount() > 0) {
           await this.guarded('yieldToMainThread', () => yieldToMainThread());

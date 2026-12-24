@@ -3552,7 +3552,33 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   leadGroup(groupId: string): () => void {
-    return this.messageScheduler.leadGroup(groupId);
+    const release = this.messageScheduler.leadGroup(groupId);
+    // A GROUP THAT HAS NOTHING QUEUED WHEN ITS READER OPENS IT gets no "drained" edge from the loop
+    // (no frame of it will be applied), yet the rows an earlier turn of the round-robin left in an
+    // open window's buffer are its own: shown now, by the same proof.
+    if (this.messageScheduler.draining && this.messageScheduler.isGroupIdle(groupId)) {
+      this.announceGroupDrained(groupId);
+    }
+    return release;
+  }
+
+  /**
+   * Hands a leading group's drained edge to every observer holding rows ({@link BulkIngestObserver.onGroupDrained}),
+   * each isolated like the window's close: one refusing must not stop the next. Not awaited - the
+   * drain must not wait on a store - and every rejection is logged.
+   */
+  protected announceGroupDrained(groupId: string): void {
+    if (this.openBulkIngests.size === 0) return;
+    for (const observer of this.bulkIngestObservers.slice()) {
+      if (!observer.onGroupDrained) continue;
+      try {
+        void Promise.resolve(observer.onGroupDrained(groupId)).catch((e: unknown) => {
+          console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+        });
+      } catch (e) {
+        console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+      }
+    }
   }
 
   /** @inheritdoc */
@@ -4510,6 +4536,9 @@ export abstract class BaseMlsService implements IMlsService {
           // only for a multi-message catch-up. endBulkIngest replays this exact phase.
           drainIngest = this.beginBulkIngest({ bufferUi: true, showOverlay: pendingCount > 1 });
         },
+        // THE CONVERSATION THE READER LEADS draws as soon as its own queue is proven empty, while
+        // the window stays open for everybody else's (`leadGroup`, the chat catch-up page).
+        onLeadGroupDrained: (groupId) => this.announceGroupDrained(groupId),
         onDrainEnd: async () => {
           // THE DRAIN'S CHECKPOINT, asked only by an id that needs it and only once the window has
           // closed (the `finally` below), so it coalesces with the flush `endBulkIngest` started.

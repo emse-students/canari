@@ -159,3 +159,104 @@ describe('BaseMlsService bulk-ingest observers', () => {
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('not open'));
   });
 });
+
+/**
+ * THE LEADING CONVERSATION'S DRAINED EDGE reaches every row-holding observer, in isolation, and only
+ * while a window is open (chat catch-up: the opened conversation draws when its own queue is empty).
+ */
+describe('BaseMlsService leading group drained edge', () => {
+  type EdgeApi = BulkIngestApi & {
+    announceGroupDrained(groupId: string): void;
+    leadGroup(groupId: string): () => void;
+    messageScheduler: {
+      leadGroup: () => () => void;
+      draining: boolean;
+      isGroupIdle: () => boolean;
+    };
+  };
+
+  function makeEdgeHost(
+    observers: BulkIngestObserver[],
+    scheduler: Partial<EdgeApi['messageScheduler']>
+  ) {
+    const proto = BaseMlsService.prototype as unknown as EdgeApi;
+    const host = makeHost(observers) as EdgeApi;
+    host.announceGroupDrained = proto.announceGroupDrained;
+    host.leadGroup = proto.leadGroup;
+    host.messageScheduler = {
+      leadGroup: () => () => {},
+      draining: false,
+      isGroupIdle: () => true,
+      ...scheduler,
+    };
+    return host;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reaches each observer even when an earlier one throws or rejects, and logs both', async () => {
+    const rejects: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn().mockRejectedValue(new Error('refused')),
+    };
+    const throws: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(() => {
+        throw new Error('boom');
+      }),
+    };
+    const ui: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(),
+    };
+    const host = makeEdgeHost([rejects, throws, ui], {});
+    host.beginBulkIngest(PHASE);
+
+    host.announceGroupDrained('g1');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ui.onGroupDrained).toHaveBeenCalledWith('g1');
+    expect(console.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('says nothing when no window is open: there is no buffer to show', () => {
+    const ui: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(),
+    };
+    makeEdgeHost([ui], {}).announceGroupDrained('g1');
+    expect(ui.onGroupDrained).not.toHaveBeenCalled();
+  });
+
+  it('leading a group that is already idle in a running drain announces it at once', () => {
+    const ui: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(),
+    };
+    const host = makeEdgeHost([ui], { draining: true, isGroupIdle: () => true });
+    host.beginBulkIngest(PHASE);
+    host.leadGroup('g1');
+    expect(ui.onGroupDrained).toHaveBeenCalledWith('g1');
+  });
+
+  it('leading a group that still has frames waits for the scheduler edge', () => {
+    const ui: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(),
+    };
+    const host = makeEdgeHost([ui], { draining: true, isGroupIdle: () => false });
+    host.beginBulkIngest(PHASE);
+    host.leadGroup('g1');
+    expect(ui.onGroupDrained).not.toHaveBeenCalled();
+  });
+});

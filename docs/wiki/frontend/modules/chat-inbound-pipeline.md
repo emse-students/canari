@@ -239,6 +239,7 @@ blob is re-uploaded and the CEK travels with it. A reel message is never forward
 
 - [chat.md](chat.md) (index of the chat area)
 - [chat-rows-before-ratchet.md](chat-rows-before-ratchet.md) (decrypt, rows and ratchet durability order)
+- [chat-catch-up-open-conversation-first.md](chat-catch-up-open-conversation-first.md) (the opened conversation leads the drain and draws when its own queue is empty)
 - [chat-outbox-sending.md](chat-outbox-sending.md), [chat-outbox-leader.md](chat-outbox-leader.md) (the send side, leader tab)
 - [chat-channels-and-membership.md](chat-channels-and-membership.md) (removal of conversations)
 - [mls-protocol](../../protocols/mls-protocol.md), [mls-wasm](../mls-wasm.md)
