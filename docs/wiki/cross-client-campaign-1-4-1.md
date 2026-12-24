@@ -449,6 +449,8 @@ reconciliation) is not holding on dev for a fresh device after a revocation wipe
 reconciliation is not in the row's trail (the console is not kept), so which unreadable kind raises it is the first
 thing to read; see the entry `backlog.d/fresh-device-reconciles-for-unentitled-frames.md`.
 
+Re-run 2026-12-24 on `dev.90caf2c` (1.12.3-alpha.3), twice: still FAIL (`bothSettled`, `theVictimHeldTheWorldFirst`), but the reconcile lines are gone (0 `cannot read`, 0 `electing somebody else`) and the stall now has a name: every new device lacks a tile for the account's own self group (`a95daab1`, "Mes notes"), whose join is deferred `peer-unresolved` while its row waits for a Welcome. The row keeps both consoles and names the missing id; the entry carries the mechanism.
+
 ### G-QUOTA (2026-12-23): PASS on dev
 
 A free single-choice form made by W1 with option "Matin" at `quota: 1`: the save kept the quota (`quota: 1` on
