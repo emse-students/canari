@@ -2310,15 +2310,19 @@ export type LogoutOutcome =
  * throw, by TYPE: a resolved fetch is judged by its status and ORIGIN ({@link refusalOrigin}), a
  * {@link TransportFailureError} or {@link RequestDeadlineError} never reached an answer, anything
  * else is accused at error level and also keeps the record (fail safe). Never throws.
+ * `credentials` is `'omit'` for a RETRY of a parked sign-out (see {@link retryPendingRevocations}).
  */
-export async function sendLogout(carried: string | null): Promise<LogoutOutcome> {
+export async function sendLogout(
+  carried: string | null,
+  credentials: RequestCredentials = 'include'
+): Promise<LogoutOutcome> {
   try {
     const res = await trackedFetch(
       fetch,
       `${coreUrl()}/api/auth/logout`,
       {
         method: 'POST',
-        credentials: 'include',
+        credentials,
         headers: carried ? { [REFRESH_HEADER]: carried } : undefined,
       },
       { requestClass: 'write', deadlineMs: LOGOUT_DEADLINE_MS }
@@ -2383,7 +2387,9 @@ export function retryPendingRevocations(reason: string): Promise<void> {
       if (pending.length === 0) return;
       alog(`revocation retry (${reason}): ${pending.length} owed`);
       for (const token of pending) {
-        const outcome = await sendLogout(token);
+        // 'omit': a parked token belongs to a session that signed out, and the jar's cookie to whoever
+        // is signed in NOW - the retry must neither present it nor let the answer expire it.
+        const outcome = await sendLogout(token, 'omit');
         if (outcome.kind === 'unanswered') {
           awarn(`revocation retry (${reason}): no answer (${outcome.detail}) - kept for the next`);
           return;

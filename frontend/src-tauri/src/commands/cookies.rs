@@ -85,8 +85,40 @@ pub(crate) fn flush_webview_cookies() -> bool {
     }
 }
 
+/// The only URL whose cookies these commands touch: the logout route of one of OUR estates. The
+/// page names the estate (it differs per build), Rust checks it against this list, so the commands
+/// are not a general read or write of the WebView jar (an XSS must not reach a cookie of another
+/// host or path).
+const LOGOUT_PATH: &str = "/api/auth/logout";
+const ESTATE_HOSTS: [&str; 3] = ["canari.emse.fr", "canari-emse.fr", "dev.canari-emse.fr"];
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const REFRESH_COOKIE: &str = "canari_refresh";
+/// The `Set-Cookie` line that expires the refresh cookie with the attributes the server issues it
+/// with (host-only, `Path=/api/auth`).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const EXPIRE_REFRESH_COOKIE: &str =
+    "canari_refresh=; Max-Age=0; Path=/api/auth; Secure; SameSite=None";
+
+/// True only for `https://<estate host>/api/auth/logout`, exactly.
+fn is_estate_logout_url(url: &str) -> bool {
+    ESTATE_HOSTS
+        .iter()
+        .any(|h| url == format!("https://{h}{LOGOUT_PATH}"))
+}
+
+/// The value of `name` in a raw `Cookie` header string (`a=1; b=2`), or `None`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn cookie_value(header: &str, name: &str) -> Option<String> {
+    header.split(';').find_map(|part| {
+        let (k, v) = part.split_once('=')?;
+        (k.trim() == name && !v.trim().is_empty()).then(|| v.trim().to_string())
+    })
+}
+
 /// Runs `body` with the WebView's `CookieManager` (a framework class, reachable from a native
-/// thread for the reason `flush_webview_cookies` documents). `None` when no manager could be had.
+/// thread for the reason `flush_webview_cookies` documents), inside a local reference frame so no
+/// local reference leaks. A pending Java exception is cleared on every failure path by `body`
+/// through [`clear_exception`]. `None` when no manager could be had.
 #[cfg(target_os = "android")]
 fn with_cookie_manager<T>(
     what: &str,
@@ -103,47 +135,73 @@ fn with_cookie_manager<T>(
             return None;
         }
     };
-    let class = match env.find_class("android/webkit/CookieManager") {
-        Ok(c) => c,
+    let framed = env.with_local_frame(16, |env| -> Result<Option<T>, jni::errors::Error> {
+        let class = match env.find_class("android/webkit/CookieManager") {
+            Ok(c) => c,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("[Cookies] {what}: find_class(CookieManager) failed: {e}");
+                return Ok(None);
+            }
+        };
+        let manager = match env
+            .call_static_method(
+                &class,
+                "getInstance",
+                "()Landroid/webkit/CookieManager;",
+                &[],
+            )
+            .and_then(|v| v.l())
+        {
+            Ok(m) => m,
+            Err(e) => {
+                clear_exception(env);
+                log::warn!("[Cookies] {what}: CookieManager.getInstance() failed: {e}");
+                return Ok(None);
+            }
+        };
+        Ok(body(env, &manager))
+    });
+    match framed {
+        Ok(v) => v,
         Err(e) => {
-            log::warn!("[Cookies] {what}: find_class(CookieManager) failed: {e}");
-            return None;
+            log::warn!("[Cookies] {what}: the local frame failed: {e}");
+            None
         }
-    };
-    let manager = match env
-        .call_static_method(
-            &class,
-            "getInstance",
-            "()Landroid/webkit/CookieManager;",
-            &[],
-        )
-        .and_then(|v| v.l())
-    {
-        Ok(m) => m,
-        Err(e) => {
-            log::warn!("[Cookies] {what}: CookieManager.getInstance() failed: {e}");
-            return None;
-        }
-    };
-    body(&mut env, &manager)
+    }
 }
 
-/// The raw `Cookie` header string the WebView jar would send to `url` (`a=1; b=2`), HttpOnly cookies
-/// included, or `None` when the jar holds none or could not be read.
+/// Clears a pending Java exception so the next JNI call on this thread is legal. Logged when one was pending.
+#[cfg(target_os = "android")]
+fn clear_exception(env: &mut jni::JNIEnv) {
+    if env.exception_check().unwrap_or(false) {
+        log::warn!("[Cookies] a Java exception was pending - cleared");
+        let _ = env.exception_clear();
+    }
+}
+
+/// The value of the refresh cookie the WebView jar would send to `url` (an estate's logout URL,
+/// checked against an allowlist), or `None` when the jar holds none, the URL is not ours, or the jar
+/// could not be read. ONLY `canari_refresh` is returned, never the rest of the `Cookie` string.
 ///
 /// Read ONLY at sign-out, so the credential of the session that signs out can be parked in the
-/// protected store file and presented to `/logout` by a retry (`docs/wiki/sessions.md`). The page
-/// cannot read an HttpOnly cookie, so this is the one route to it. Off Android: always `None`.
+/// protected store file and presented to `/logout` by a retry (`docs/wiki/account-restore.md`). The
+/// page cannot read an HttpOnly cookie, so this is the one route to it. Off Android: always `None`.
 #[tauri::command]
-pub(crate) fn read_webview_cookies(url: String) -> Option<String> {
+pub(crate) fn read_webview_refresh_cookie(url: String) -> Option<String> {
+    log::debug!("[Cookies] read_webview_refresh_cookie for the sign-out");
+    if !is_estate_logout_url(&url) {
+        log::warn!("[Cookies] read refused: the url is not an estate logout url");
+        return None;
+    }
     #[cfg(target_os = "android")]
     {
-        log::debug!("[Cookies] read_webview_cookies for the sign-out");
-        with_cookie_manager("read cookies", |env, manager| {
+        with_cookie_manager("read cookie", |env, manager| {
             let jurl = match env.new_string(&url) {
                 Ok(s) => s,
                 Err(e) => {
-                    log::warn!("[Cookies] read cookies: new_string failed: {e}");
+                    clear_exception(env);
+                    log::warn!("[Cookies] read cookie: new_string failed: {e}");
                     return None;
                 }
             };
@@ -158,20 +216,22 @@ pub(crate) fn read_webview_cookies(url: String) -> Option<String> {
             {
                 Ok(v) => v,
                 Err(e) => {
+                    clear_exception(env);
                     log::warn!("[Cookies] CookieManager.getCookie() failed: {e}");
                     return None;
                 }
             };
             if value.is_null() {
-                log::debug!("[Cookies] read cookies: the jar holds none for this url");
+                log::debug!("[Cookies] read cookie: the jar holds none for this url");
                 return None;
             }
             let value = jni::objects::JString::from(value);
             let read = env.get_string(&value).map(String::from);
             match read {
-                Ok(s) => Some(s),
+                Ok(s) => cookie_value(&s, REFRESH_COOKIE),
                 Err(e) => {
-                    log::warn!("[Cookies] read cookies: get_string failed: {e}");
+                    clear_exception(env);
+                    log::warn!("[Cookies] read cookie: get_string failed: {e}");
                     None
                 }
             }
@@ -179,39 +239,46 @@ pub(crate) fn read_webview_cookies(url: String) -> Option<String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = url;
         None
     }
 }
 
-/// Expires one cookie in the WebView jar: `set_cookie` is a `Set-Cookie` line that matches the
-/// attributes the cookie was issued with (`Max-Age=0`), applied to `url`, then flushed to disk.
-/// Returns `true` once the jar has been told and flushed. Off Android: `true` (nothing to do).
+/// Expires the refresh cookie in the WebView jar (the cookie line is fixed in Rust) for an
+/// estate's logout URL, then flushes the jar to disk. Returns `true` once the jar has been told and
+/// flushed. Off Android: `true` (nothing to do). A URL that is not an estate's: `false`.
 #[tauri::command]
-pub(crate) fn expire_webview_cookie(url: String, set_cookie: String) -> bool {
+pub(crate) fn expire_webview_refresh_cookie(url: String) -> bool {
+    log::debug!("[Cookies] expire_webview_refresh_cookie");
+    if !is_estate_logout_url(&url) {
+        log::warn!("[Cookies] expire refused: the url is not an estate logout url");
+        return false;
+    }
     #[cfg(target_os = "android")]
     {
-        log::debug!("[Cookies] expire_webview_cookie");
         with_cookie_manager("expire cookie", |env, manager| {
-            let (jurl, jcookie) = match (env.new_string(&url), env.new_string(&set_cookie)) {
-                (Ok(u), Ok(c)) => (u, c),
-                (Err(e), _) | (_, Err(e)) => {
-                    log::warn!("[Cookies] expire cookie: new_string failed: {e}");
-                    return None;
-                }
-            };
+            let (jurl, jcookie) =
+                match (env.new_string(&url), env.new_string(EXPIRE_REFRESH_COOKIE)) {
+                    (Ok(u), Ok(c)) => (u, c),
+                    (Err(e), _) | (_, Err(e)) => {
+                        clear_exception(env);
+                        log::warn!("[Cookies] expire cookie: new_string failed: {e}");
+                        return None;
+                    }
+                };
             if let Err(e) = env.call_method(
                 manager,
                 "setCookie",
                 "(Ljava/lang/String;Ljava/lang/String;)V",
                 &[(&jurl).into(), (&jcookie).into()],
             ) {
+                clear_exception(env);
                 log::warn!("[Cookies] CookieManager.setCookie() failed: {e}");
                 return None;
             }
             match env.call_method(manager, "flush", "()V", &[]) {
                 Ok(_) => Some(true),
                 Err(e) => {
+                    clear_exception(env);
                     log::warn!("[Cookies] CookieManager.flush() failed: {e}");
                     None
                 }
@@ -221,7 +288,43 @@ pub(crate) fn expire_webview_cookie(url: String, set_cookie: String) -> bool {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (url, set_cookie);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_estate_logout_url_is_accepted() {
+        assert!(is_estate_logout_url(
+            "https://canari.emse.fr/api/auth/logout"
+        ));
+        assert!(is_estate_logout_url(
+            "https://dev.canari-emse.fr/api/auth/logout"
+        ));
+        assert!(!is_estate_logout_url(
+            "https://evil.example/api/auth/logout"
+        ));
+        assert!(!is_estate_logout_url(
+            "https://canari.emse.fr/api/auth/refresh"
+        ));
+        assert!(!is_estate_logout_url(
+            "https://canari.emse.fr.evil.example/api/auth/logout"
+        ));
+        assert!(!is_estate_logout_url(
+            "http://canari.emse.fr/api/auth/logout"
+        ));
+    }
+
+    #[test]
+    fn only_the_named_cookie_is_returned() {
+        assert_eq!(
+            cookie_value("a=1; canari_refresh=tok.en=; b=2", REFRESH_COOKIE).as_deref(),
+            Some("tok.en=")
+        );
+        assert_eq!(cookie_value("xcanari_refresh=1", REFRESH_COOKIE), None);
+        assert_eq!(cookie_value("canari_refresh=", REFRESH_COOKIE), None);
     }
 }

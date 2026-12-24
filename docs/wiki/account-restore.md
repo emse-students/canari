@@ -156,19 +156,24 @@ a file holding only parked tokens is proven through the last-event marker, since
 credential). Tests: `auth.durableSignOut.test.ts`, `nativeRefreshToken.test.ts`.
 
 **Android, where the credential is an HttpOnly cookie (built, lead, 2026-12-24; route (a) of the 2026-12-22 design, reversible).**
-The page cannot read the cookie, so at sign-out a native command (`read_webview_cookies`,
-`CookieManager.getCookie`, `commands/cookies.rs`) returns the jar's `Cookie` string and
-`readAndroidRefreshCookie` extracts `canari_refresh`. The value is parked in the SAME protected store file and list
+The page cannot read the cookie, so at sign-out a native command (`read_webview_refresh_cookie`,
+`CookieManager.getCookie`, `commands/cookies.rs`) returns ONLY the `canari_refresh` value, and only for an estate's exact
+logout URL (allowlisted in Rust, so the command is not a general HttpOnly read). The value is parked in the SAME protected store file and list
 (`parkCarriedTokenForRevocation`); that file is already excluded from every Android backup channel
 (`data_extraction_rules.xml`: cloud backup and device transfer exclude `domain="root"`, and
 `allowBackup=false`), so no credential outlives the sign-out in a place a backup carries. Only after the park
-succeeds is the jar cookie expired (`expire_webview_cookie`, `Max-Age=0` with the issuing attributes, then a flush). The
-request and every retry present that exact value in `X-Canari-Refresh`; `POST /api/auth/logout` alone reads that header
-from the app's own WebView origin (`logoutSessionId`, `auth.controller.ts`): the header is the credential the cookie
-would have carried, so nothing new is granted, and a session id alone still revokes nothing (route (b) stays
-rejected). A failed read or park leaves the jar cookie in place, so the sign-out reaches the server as it always did.
+succeeds is the jar cookie expired (`expire_webview_refresh_cookie`, a fixed `Max-Age=0` line in Rust, then a flush). The
+first request and every retry present that exact value in `X-Canari-Refresh`; a RETRY is sent with `credentials: 'omit'`
+(the jar's cookie belongs to whoever signed in since). `POST /api/auth/logout` reads that header from the app's own
+origin and, when it is there, ONLY it (`logoutDecision`, `auth.controller.ts`): a header that does not verify (expired,
+secret rotated) revokes NOTHING and never falls back to the cookie, and the response expires the cookie only when it names
+the same session. **Server-side the header grants nothing the cookie did not; the CLIENT gains a script-visible copy
+of the credential for the length of one sign-out (the page cannot read an HttpOnly cookie, the native command hands the
+value to it), which is why the read is allowlisted, returns only that cookie, and the copy lives in the page only until
+it is parked.** A session id alone still revokes nothing (route (b) stays rejected). A failed read or park leaves the jar
+cookie in place, so the sign-out reaches the server as it always did.
 The retry (`retryPendingRevocations`) now also runs on Android. Tests: `auth.androidSignOut.test.ts`,
-`androidCookies.test.ts`, the two `logout` cases of `auth.controller.spec.ts`. **Owed on the device, procedure:** on the
+the Rust tests in `cookies.rs`, five `logout` cases of `auth.controller.spec.ts`. **Owed on the device, procedure:** on the
 Mi 9T sign in, switch to airplane mode, sign out, confirm `[Cookies] sign-out read: a refresh cookie` and the jar
 holds no `canari_refresh`, leave airplane mode, confirm `revocation retry (online): answered 200 - erased` and the
 `auth_sessions` row gone. The JNI code compiles only for the Android target (the Android build is its compile).

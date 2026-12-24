@@ -62,6 +62,8 @@ const headerOf = (call: unknown[]): string | null =>
   ((call[1] as RequestInit).headers as Record<string, string> | undefined)?.['X-Canari-Refresh'] ??
   null;
 
+const credentialsOf = (call: unknown[]): string | undefined => (call[1] as RequestInit).credentials;
+
 beforeEach(() => {
   jar.cookie = 'rt-android';
   jar.expired = 0;
@@ -95,6 +97,9 @@ describe('an Android sign-out', () => {
     fetchMock.mockResolvedValue(gatewayAnswer(200));
     await next.retryPendingRevocations('start');
     expect(headerOf(fetchMock.mock.calls[0])).toBe('rt-android');
+    // The retry must not carry the jar: its cookie belongs to whoever signed in since, and the
+    // answer's Set-Cookie would expire it.
+    expect(credentialsOf(fetchMock.mock.calls[0])).toBe('omit');
     expect(disk.pending).toEqual([]);
   });
 

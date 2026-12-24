@@ -34,24 +34,6 @@ export async function flushAndroidCookies(reason: string): Promise<void> {
   }
 }
 
-/** The refresh cookie's name, the twin of `REFRESH_COOKIE` in `apps/core-service/src/auth/auth.controller.ts`. */
-export const REFRESH_COOKIE_NAME = 'canari_refresh';
-
-/**
- * The value of `name` in a raw `Cookie` header string (`a=1; b=2`), or `null`. Pure.
- */
-export function cookieValueOf(header: string | null | undefined, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() !== name) continue;
-    const value = part.slice(eq + 1).trim();
-    return value.length > 0 ? value : null;
-  }
-  return null;
-}
-
 /**
  * Reads the refresh cookie of the session that is signing out, out of the WebView jar (the page
  * cannot: it is HttpOnly). Android only; `null` when the jar holds none or could not be read.
@@ -60,8 +42,8 @@ export function cookieValueOf(header: string | null | undefined, name: string): 
 export async function readAndroidRefreshCookie(logoutUrl: string): Promise<string | null> {
   if (!isAndroidTauriRuntime()) return null;
   try {
-    const raw = await invoke<string | null>('read_webview_cookies', { url: logoutUrl });
-    const value = cookieValueOf(raw, REFRESH_COOKIE_NAME);
+    // Rust checks the URL against the estates' logout URLs and returns ONLY the refresh cookie.
+    const value = await invoke<string | null>('read_webview_refresh_cookie', { url: logoutUrl });
     console.debug(`[Cookies] sign-out read: ${value ? 'a refresh cookie' : 'no refresh cookie'}`);
     return value;
   } catch (e) {
@@ -71,17 +53,14 @@ export async function readAndroidRefreshCookie(logoutUrl: string): Promise<strin
 }
 
 /**
- * Expires the refresh cookie in the WebView jar, with the attributes the server issues it with
- * (`Path=/api/auth; Secure; SameSite=None`, host-only), once its value is parked elsewhere.
+ * Expires the refresh cookie in the WebView jar once its value is parked elsewhere (the cookie
+ * line is fixed in Rust, with the attributes the server issues it with).
  * Never throws; `false` when the jar was not told.
  */
 export async function expireAndroidRefreshCookie(logoutUrl: string): Promise<boolean> {
   if (!isAndroidTauriRuntime()) return true;
   try {
-    const ok = await invoke<boolean>('expire_webview_cookie', {
-      url: logoutUrl,
-      setCookie: `${REFRESH_COOKIE_NAME}=; Max-Age=0; Path=/api/auth; Secure; SameSite=None`,
-    });
+    const ok = await invoke<boolean>('expire_webview_refresh_cookie', { url: logoutUrl });
     if (!ok) console.warn('[Cookies] the jar refresh cookie was NOT expired after parking');
     return ok;
   } catch (e) {

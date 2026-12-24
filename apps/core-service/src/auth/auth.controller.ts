@@ -597,27 +597,58 @@ export class AuthController {
   }
 
   /**
-   * The session a logout names. The Android app's jar cookie may already be expired when a parked
-   * sign-out is retried (the credential is parked in the protected store file and the jar cookie
-   * expired in the same step), so `/logout` ALONE also reads the carried header from the app's
-   * WebView origin. The header is the same credential the cookie carries: nothing is granted that
-   * the cookie did not already grant, and a session id alone still revokes nothing.
+   * What a logout does, decided from the credential it carries. `sessionId` is the session to revoke
+   * (`null`: revoke nothing); `clearCookie` is whether the response may expire the refresh cookie.
+   *
+   * A CARRIED header from the app (Android WebView origin or a body-transport origin) is the ONLY
+   * credential read: a parked sign-out is retried with the credential of the session that signed
+   * out, and the cookie beside it, if any, belongs to whoever is signed in NOW. So a header that
+   * does not verify (expired, secret rotated) revokes NOTHING and never falls back to the cookie,
+   * and the cookie is expired only when it is that same session's (or names none). Everyone else,
+   * and an app request with no header, keep the cookie path.
    */
-  private logoutSessionId(req: Request): string | null {
+  private logoutDecision(req: Request): { sessionId: string | null; clearCookie: boolean } {
     const origin = req.get('origin') ?? '';
     const carried = req.get(REFRESH_HEADER);
-    if (carried && ANDROID_APP_ORIGINS.includes(origin)) {
-      this.logger.debug(`[AUTH] logout: credential carried in the header from ${origin}`);
+    const fromApp =
+      ANDROID_APP_ORIGINS.includes(origin) || this.carriesOwnRefreshCredential(origin);
+    if (!carried || !fromApp) {
+      return { sessionId: this.currentSessionId(req), clearCookie: true };
+    }
+    this.logger.debug(`[AUTH] logout: credential carried in the header from ${origin}`);
+    let sid: string | null = null;
+    try {
+      const payload = jwt.verify(carried, this.jwtSecret, {
+        algorithms: ['HS256'],
+      }) as RefreshClaims;
+      if (payload.type === 'refresh' && payload.sid) sid = payload.sid;
+    } catch {
+      sid = null;
+    }
+    if (!sid) {
+      this.logger.warn(
+        '[AUTH] logout: the carried credential did not verify - nothing revoked, the cookie is left alone'
+      );
+      return { sessionId: null, clearCookie: false };
+    }
+    let cookieSid: string | null = null;
+    const cookie = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (cookie) {
       try {
-        const payload = jwt.verify(carried, this.jwtSecret, {
-          algorithms: ['HS256'],
-        }) as RefreshClaims;
-        if (payload.type === 'refresh' && payload.sid) return payload.sid;
+        cookieSid =
+          (jwt.verify(cookie, this.jwtSecret, { algorithms: ['HS256'] }) as RefreshClaims).sid ??
+          null;
       } catch {
-        this.logger.warn('[AUTH] logout: the carried credential did not verify, trying the cookie');
+        cookieSid = null;
       }
     }
-    return this.currentSessionId(req);
+    const clearCookie = cookieSid === null || cookieSid === sid;
+    if (!clearCookie) {
+      this.logger.debug(
+        '[AUTH] logout: the cookie belongs to another session - revoking the carried one only'
+      );
+    }
+    return { sessionId: sid, clearCookie };
   }
 
   /** Reads the `sid` of the presented refresh credential, if one is present and parsable. Never throws. */
@@ -1226,9 +1257,9 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<{ ok: true }> {
-    const sessionId = this.logoutSessionId(req);
+    const { sessionId, clearCookie } = this.logoutDecision(req);
     if (sessionId) await this.authSessions.revoke(sessionId);
-    this.clearRefreshCookie(res);
+    if (clearCookie) this.clearRefreshCookie(res);
     return { ok: true };
   }
 
