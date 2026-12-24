@@ -368,7 +368,7 @@
         <div
           class="flex-1 overscroll-contain {phoneFullScreen
             ? 'flex min-h-0 flex-col'
-            : `px-6 py-4 ${isForm ? 'min-h-0' : ''} ${bodyClass || 'overflow-y-auto'}`}"
+            : `px-6 py-4 ${isForm ? 'min-h-0' : ''} ${bodyClass || 'overflow-y-auto'} ${isForm && bodyClass ? 'max-sm:overflow-y-auto' : ''}`}"
         >
           {@render children?.()}
         </div>

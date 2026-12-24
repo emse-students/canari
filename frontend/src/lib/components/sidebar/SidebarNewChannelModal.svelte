@@ -95,7 +95,8 @@
           : m.chat_channel_visibility_private_note()}
       </p>
     </div>
-
+  </div>
+  {#snippet footer()}
     <Button
       variant="bare"
       onclick={onSubmitChannel}
@@ -104,5 +105,5 @@
     >
       {m.chat_modal_create_channel_button()}
     </Button>
-  </div>
+  {/snippet}
 </Modal>

@@ -84,3 +84,12 @@ it('a form that is not dismissible draws no back arrow', () => {
   mountModal({ variant: 'form', dismissible: false });
   expect(document.querySelector('[data-modal-back]')).toBeNull();
 });
+
+it('a bodyClass that takes the scroll away (overflow-hidden) still scrolls on a phone', () => {
+  const { body } = mountModal({
+    variant: 'form',
+    bodyClass: 'flex min-h-0 flex-col overflow-hidden',
+  });
+  expect(body.classList.contains('overflow-hidden')).toBe(true);
+  expect(body.classList.contains('max-sm:overflow-y-auto')).toBe(true);
+});

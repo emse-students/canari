@@ -149,7 +149,16 @@
 >
   <div bind:this={bodyEl} data-testid="add-question-wizard" data-step={kind ? 'details' : 'type'}>
     <div class="mb-3 flex items-center gap-2">
-      {#if kind}
+      {#if !kind}
+        <!-- Step 1 on a phone: the page's way out (the X below is the wide dialog's). -->
+        <BackArrow
+          onclick={onCancel}
+          label={m.common_close_label()}
+          title={m.common_close_label()}
+          class="-ml-2 sm:hidden"
+          data-testid="wizard-cancel-arrow"
+        />
+      {:else}
         <BackArrow
           onclick={back}
           label={m.form_add_wizard_back()}
@@ -165,7 +174,7 @@
         icon
         onclick={onCancel}
         aria-label={m.common_close_label()}
-        class="-mr-2"
+        class="-mr-2 max-sm:hidden"
       >
         <X size={18} />
       </Button>

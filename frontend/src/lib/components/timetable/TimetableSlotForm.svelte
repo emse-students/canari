@@ -75,6 +75,7 @@
 
 <Modal variant="form" {open} title={m.timetable_add_slot()} {onClose}>
   <form
+    id="timetable-slot-form"
     class="space-y-3 p-1"
     onsubmit={(e) => {
       e.preventDefault();
@@ -107,8 +108,15 @@
       />
     {/if}
     {#if error}<p class="text-red-err text-sm" role="alert" data-slot-error>{error}</p>{/if}
-    <div class="flex gap-2">
-      <Button type="submit" disabled={saving || !title.trim()}>{m.timetable_slot_save()}</Button>
-    </div>
   </form>
+  {#snippet footer()}
+    <Button
+      type="submit"
+      form="timetable-slot-form"
+      disabled={saving || !title.trim()}
+      data-slot-save
+    >
+      {m.timetable_slot_save()}
+    </Button>
+  {/snippet}
 </Modal>

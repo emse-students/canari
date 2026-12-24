@@ -49,6 +49,8 @@
     <p class="text-text-muted px-4 text-center text-xs">
       {m.chat_modal_community_description()}
     </p>
+  </div>
+  {#snippet footer()}
     <Button
       variant="bare"
       onclick={onSubmit}
@@ -57,5 +59,5 @@
     >
       {m.chat_modal_create_community_button()}
     </Button>
-  </div>
+  {/snippet}
 </Modal>
