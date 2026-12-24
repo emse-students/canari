@@ -26,7 +26,7 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 /** Owed kind of the account's category set; there is one per account, its target is {@link PREFERENCES_TARGET}. */
 export const OWED_NOTIFICATION_PREFERENCES = 'notification-preferences';
 /** The one target of the kind: the account's whole set. */
-export const PREFERENCES_TARGET = 'set';
+const PREFERENCES_TARGET = 'set';
 
 /** The set wanted: what the PUT carries. */
 export interface PreferencesPayload {
