@@ -1129,7 +1129,7 @@ the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEM
   awaits `beforeRemoval` after the preconditions and BEFORE it sends `removecashier`
   (`LydiaCashierOps.assertClaimHeld` asks social's read-only `lydia-cashier-claim-check`). A token no
   longer held is the typed 409 `LYDIA_CASHIER_CLAIM_LOST`, social-service unreachable is a 503: nothing
-  sent either way. A body with no token (an older caller) is not fenced and is said at WARN. What stays
+  sent either way. The token is REQUIRED: a body with none, or a malformed one, is the typed 400 `LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED` (a fenceless path would be a fallback; both callers are social-service, shipped with core). **Timing, fails closed:** the fence step may add up to 10 s (`SOCIAL_STEP_TIMEOUT_MS`) after Lydia calls of up to ~24 s, about 34 s against social's 30 s wait, so a slow but successful removal can be refused and recorded "not confirmed"; the row stays live and flagged, never the other way round. What stays
   open is a Lydia that takes the request and acts after social gave up - the three calls are bounded to
   fit in the wait, so it needs Lydia itself to stall past the socket timeouts.
 - **A platform admin may delete past owed numbers Lydia can never confirm.** `DELETE
@@ -1138,7 +1138,7 @@ the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEM
   (`assertNoCashierOwed(..., overrideUnconfirmed)`: the durable proof the verified removal was tried);
   one number never tried keeps the refusal, and a claim in flight is never overridden. One `[AUDIT]` ERROR per
   number left at Lydia names the admin and the Business, never a phone. The delete screen offers it once,
-  after a confirmation, to a global admin who met the refusal. The unlink is not overridable: it is
+  after a confirmation dialog (`showConfirm`, not a typed text), to a global admin who met the refusal. The unlink is not overridable: it is
   core's internal call and the Business stays reachable by an admin.
 - **The debt is reported, not only shown on a card.** The hourly `PaidNotGrantedScheduler` (the platform
   admins' report) prints `[LYDIA_CASHIER_DEBT]`: `count=0` at log, an ERROR naming the number of flagged

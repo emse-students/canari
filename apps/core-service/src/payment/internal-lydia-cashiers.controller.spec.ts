@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import axios from 'axios';
 import { InternalLydiaCashiersController } from './internal-lydia-cashiers.controller';
-import { LYDIA_CASHIER_REMOVAL_CLAIM_LOST } from './lydia-cashier-ops';
+import {
+  LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED,
+  LYDIA_CASHIER_REMOVAL_CLAIM_LOST,
+} from './lydia-cashier-ops';
 
 jest.mock('axios');
 jest.mock('../internal/internal-secret.util', () => ({ assertInternalSecret: jest.fn() }));
@@ -82,13 +85,19 @@ describe('InternalLydiaCashiersController - the claim fence before a removal (ba
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('a malformed token is a 400; no token means no fence (an older caller), said at WARN', async () => {
+  it('a malformed or missing token is a typed 400, and nothing reaches Lydia or social', async () => {
     const { controller, removeLydiaCashier } = make();
-    await expect(
-      controller.revokeForErasure('s', body({ claimToken: 'nope' }))
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await controller.revokeForErasure('s', body());
+    for (const claimToken of ['nope', undefined, '']) {
+      await expect(
+        controller.revokeForErasure('s', body(claimToken === undefined ? {} : { claimToken }))
+      ).rejects.toMatchObject({
+        response: { code: LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED },
+      });
+    }
+    await expect(controller.revokeForErasure('s', body())).rejects.toBeInstanceOf(
+      BadRequestException
+    );
     expect(postCalls()).toBe(0);
-    expect(removeLydiaCashier.mock.calls[0][4]).toBeUndefined();
+    expect(removeLydiaCashier).not.toHaveBeenCalled();
   });
 });

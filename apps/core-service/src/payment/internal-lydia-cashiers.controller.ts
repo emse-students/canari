@@ -10,7 +10,7 @@ import {
 import { PaymentService } from './payment.service';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import type { LydiaCashierRemoval } from './lydia-payment-provider';
-import { LydiaCashierOps } from './lydia-cashier-ops';
+import { LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED, LydiaCashierOps } from './lydia-cashier-ops';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,19 +68,21 @@ export class InternalLydiaCashiersController {
         reason === 'erasure' ? 'an account erasure' : "a cashier's departure"
       }`
     );
-    // The fence: a body carrying the claim token has the removal sent only while social-service
-    // still holds that claim (a body without one is an older caller, never fenced).
+    // The fence: the removal is sent only while social-service still holds the claim the caller
+    // names. The token is REQUIRED: a body without one would reach Lydia unfenced, and both callers
+    // (social-service, shipped together with core) always send it.
     const claimToken = text(body?.claimToken);
-    if (claimToken && !UUID_RE.test(claimToken)) {
-      this.logger.warn('Lydia cashier removal refused: malformed claim token');
-      throw new BadRequestException('claimToken must be a UUID');
+    if (!UUID_RE.test(claimToken)) {
+      this.logger.warn(
+        `Lydia cashiers of ${associationId}: removal refused, the claim token is ${claimToken ? 'malformed' : 'missing'}`
+      );
+      throw new BadRequestException({
+        code: LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED,
+        message: 'claimToken must be a UUID',
+      });
     }
-    const beforeRemoval = claimToken
-      ? () => new LydiaCashierOps(this.paymentService).assertClaimHeld(associationId, claimToken)
-      : undefined;
-    if (!claimToken) {
-      this.logger.warn(`Lydia cashiers of ${associationId}: removal asked WITHOUT a claim token`);
-    }
+    const beforeRemoval = () =>
+      new LydiaCashierOps(this.paymentService).assertClaimHeld(associationId, claimToken);
     return this.paymentService.removeLydiaCashier(
       associationId,
       vendorToken,

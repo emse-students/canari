@@ -95,8 +95,8 @@
   }
 
   /**
-   * A platform admin met `LYDIA_CASHIERS_LIVE`: offers "delete anyway" once, after a typed
-   * confirmation. The server lifts the refusal only when every owed number is already flagged not
+   * A platform admin met `LYDIA_CASHIERS_LIVE`: offers "delete anyway" once, after a
+   * confirmation dialog. The server lifts the refusal only when every owed number is already flagged not
    * confirmed at Lydia, and writes one [AUDIT] ERROR per number left; otherwise the 409 comes back.
    */
   async function handleDeleteOverride() {

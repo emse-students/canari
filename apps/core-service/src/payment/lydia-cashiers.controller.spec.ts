@@ -320,6 +320,7 @@ describe('InternalLydiaCashiersController - the erasure removal is internal only
       vendorToken: 'vendor-1',
       contextPhone: CONTEXT_PHONE,
       cashierPhone: PHONE,
+      claimToken: TOKEN,
     };
     await expect(
       controller.revokeForErasure('it-secret', { ...body, reason: 'departure' })
@@ -329,7 +330,7 @@ describe('InternalLydiaCashiersController - the erasure removal is internal only
       'vendor-1',
       CONTEXT_PHONE,
       PHONE,
-      undefined
+      expect.any(Function)
     );
     removeLydiaCashier.mockClear();
     await expect(
