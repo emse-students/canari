@@ -76,7 +76,7 @@ const RAW_TABLES = [
   'gallery_notice_invitations',
   // Migration 245: the VSS pairing mailbox, short-lived; its `userId` is classified (deleted by the erasure).
   'vss_pairing_owners',
-  // Migration 248: participation in an event and the default reminder delay; each `userId` is classified (deleted by the erasure).
+  // Migration 250: participation in an event and the default reminder delay; each `userId` is classified (deleted by the erasure).
   'event_participants',
   'user_event_reminder_default',
   'vss_pairing_messages',

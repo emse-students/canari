@@ -8,7 +8,7 @@ import { localDate, localTime } from '../bookings/zoned-time';
  * person's own choice among four delays (charter principle 3: attention is opt-in).
  */
 
-/** The organiser's one setting "Inscription" (migration 248). */
+/** The organiser's one setting "Inscription" (migration 250). */
 export const PARTICIPATION_MODES = ['none', 'simple', 'form'] as const;
 export type ParticipationMode = (typeof PARTICIPATION_MODES)[number];
 
@@ -17,7 +17,7 @@ export const DEFAULT_PARTICIPATION_MODE: ParticipationMode = 'none';
 
 /**
  * The delays a person may choose, in minutes before the start: 1 h, 1 day, 1 day and 1 h. "None" is
- * `null`, never a number (migration 248's CHECK pins the same three).
+ * `null`, never a number (migration 250's CHECK pins the same three).
  */
 export const REMINDER_DELAYS = [60, 1440, 1500] as const;
 export type ReminderDelay = (typeof REMINDER_DELAYS)[number];
@@ -30,7 +30,7 @@ export function isReminderDelay(minutes: unknown): minutes is ReminderDelay {
 /**
  * The key of a session of a series: the ORIGINAL instant, `t<ms>`, which does not move when the
  * session does (docs/wiki/decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md). '' is a
- * single event. The same grammar as migration 248's CHECK.
+ * single event. The same grammar as migration 250's CHECK.
  */
 export const OCCURRENCE_KEY_RE = /^(|t[0-9]{1,16})$/;
 

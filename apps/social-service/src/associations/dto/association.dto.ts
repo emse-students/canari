@@ -392,7 +392,7 @@ export class CreateAssociationCalendarEventDto {
   @IsUUID('all', { each: true })
   coOwnerIds?: string[];
 
-  /** The organiser's setting "Inscription" (migration 248): `none`, `simple` or `form`. */
+  /** The organiser's setting "Inscription" (migration 250): `none`, `simple` or `form`. */
   @IsOptional()
   @IsIn(PARTICIPATION_MODES)
   participationMode?: ParticipationMode;
@@ -463,7 +463,7 @@ export class UpdateAssociationCalendarEventDto {
   @IsEnum(AssociationCalendarEventPresentation)
   presentation?: AssociationCalendarEventPresentation;
 
-  /** The organiser's "Inscription" (migration 248); absent leaves it unchanged (an older client). */
+  /** The organiser's "Inscription" (migration 250); absent leaves it unchanged (an older client). */
   @IsOptional()
   @IsIn(PARTICIPATION_MODES)
   participationMode?: ParticipationMode;

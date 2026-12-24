@@ -258,7 +258,7 @@ A pending pull whose response head never came is asked again at the same size be
 
 ### Changed - web mail: a relay cut is matched to its relay line exactly
 
-Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Fixed - the in-app news and store notes follow 1.12.2 (main was red since the version bump)
 
@@ -386,7 +386,7 @@ On Android the notification of a new school mail now draws the sender's Canari p
 
 ### Changed - web mail: a relay socket that fails says whether the page was awake
 
-The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Changed - Mail: the search field is the header
 

@@ -1,6 +1,6 @@
 /**
  * PARTICIPATION IN AN EVENT AGAINST A REAL POSTGRESQL (owner, 2026-12-24): the seat limit under
- * concurrency (held by migration 248's trigger, never by a check in the service), the reminder's
+ * concurrency (held by migration 250's trigger, never by a check in the service), the reminder's
  * idempotence (the claim is the row), and the "form" mode's one predicate for who is registered.
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files:
@@ -69,7 +69,7 @@ maybe('event participation (PostgreSQL)', () => {
     );
     // The REAL migration, over the minimal tables above.
     const migration = readFileSync(
-      join(__dirname, '..', 'migrations', '248_event_participation.sql'),
+      join(__dirname, '..', 'migrations', '250_event_participation.sql'),
       'utf8'
     );
     await admin.query(migration);
@@ -157,14 +157,62 @@ maybe('event participation (PostgreSQL)', () => {
       });
     });
 
-    it('counts per session: a full session does not close its sibling', async () => {
+    it('counts per session in the TABLE: a full session does not close its sibling (the service takes no session key yet)', async () => {
       const id = await event({ limit: 1 });
-      await service.join(id, 't1000', 'a');
-      await expect(service.join(id, 't1000', 'b')).rejects.toMatchObject({ status: 409 });
-      await expect(service.join(id, 't2000', 'b')).resolves.toMatchObject({
-        joined: true,
+      const insert = (key: string, user: string) =>
+        ds.query(
+          `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId") VALUES ($1, $2, $3)`,
+          [id, key, user]
+        );
+      await insert('t1000', 'a');
+      await expect(insert('t1000', 'b')).rejects.toMatchObject({ code: '23514' });
+      await expect(insert('t2000', 'b')).resolves.toBeDefined();
+    });
+
+    it('a double tap on a FULL session answers "already registered", never FULL', async () => {
+      const id = await event({ limit: 1 });
+      await service.join(id, '', 'a');
+      const both = await Promise.all([service.join(id, '', 'a'), service.join(id, '', 'a')]);
+      for (const r of both) expect(r).toMatchObject({ joined: true, full: true, count: 1 });
+    });
+
+    it('a reminder change on a FULL session is an update, not a refusal (the trigger spares an existing row)', async () => {
+      const id = await event({ limit: 1 });
+      await service.join(id, '', 'a');
+      await expect(service.setReminder(id, '', 'a', 60)).resolves.toMatchObject({
+        reminderMinutes: 60,
         count: 1,
       });
+      // The table itself: the upsert the old code issued is no longer refused on a full session.
+      await expect(
+        ds.query(
+          `INSERT INTO event_participants ("eventId", "userId", "reminderMinutes") VALUES ($1, 'a', 1440)
+           ON CONFLICT ("eventId", "occurrenceKey", "userId") DO UPDATE SET "reminderMinutes" = 1440`,
+          [id]
+        )
+      ).resolves.toBeDefined();
+    });
+
+    it('a leave racing a reminder change never resurrects the participation', async () => {
+      for (let i = 0; i < 10; i++) {
+        const id = await event({ limit: 5 });
+        await service.join(id, '', 'a');
+        await Promise.allSettled([
+          service.leave(id, '', 'a'),
+          service.setReminder(id, '', 'a', 60),
+        ]);
+        const [{ n }] = await ds.query(
+          `SELECT count(*)::int AS n FROM event_participants WHERE "eventId" = $1`,
+          [id]
+        );
+        // Either order ends the same: the person is out (a reminder after the leave is a typed 409).
+        expect(n).toBe(0);
+      }
+    });
+
+    it('a session key is refused until the series wiring lands', async () => {
+      const id = await event({ limit: 5 });
+      await expect(service.join(id, 't1000', 'a')).rejects.toMatchObject({ status: 400 });
     });
 
     it('is idempotent: a second join of the same person on a full session is not a refusal', async () => {
@@ -359,6 +407,24 @@ maybe('event participation (PostgreSQL)', () => {
       await ds.query(`UPDATE submissions SET "paymentStatus" = 'paid' WHERE "userId" = 'payer'`);
       await scheduler.remindOnce(new Date(startsAt.getTime() - 30 * 60_000));
       expect(sent.filter((n) => n.recipientId === 'payer')).toHaveLength(1);
+    });
+
+    it('leaving opts out: a NULL-delay row stays, so the default claim never reminds the person', async () => {
+      await ds.query(`DELETE FROM submissions`);
+      const startsAt = new Date(Date.now() + 9 * 86_400_000);
+      const id = await event({ mode: 'form', linkedFormId: FORM, startsAt });
+      await submission('leaver', 'free');
+      await service.writeDefault('leaver', 1440);
+      await service.leave(id, '', 'leaver');
+      const rows = await ds.query(
+        `SELECT "reminderMinutes" FROM event_participants WHERE "eventId" = $1 AND "userId" = 'leaver'`,
+        [id]
+      );
+      expect(rows).toEqual([{ reminderMinutes: null }]);
+      const when = new Date(startsAt.getTime() - 1440 * 60_000);
+      await scheduler.remindOnce(when);
+      await scheduler.remindOnce(new Date(when.getTime() + 60_000));
+      expect(sent.filter((n) => n.recipientId === 'leaver')).toHaveLength(0);
     });
 
     it('a registrant with a DEFAULT delay and no row of their own is reminded once', async () => {

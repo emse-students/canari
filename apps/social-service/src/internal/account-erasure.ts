@@ -274,9 +274,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // entry. Both are read until that entry exists, then the signed chain says them.
   'vss_dispositifs.rootUserId': { action: 'anonymise' },
   'vss_dispositifs.createdBy': { action: 'anonymise' },
-  // Migration 245: the pairing mailbox of a referent's PC. SHORT-LIVED rows (expiry in minutes); the account
-  // column goes with its row on the PC's acknowledgement or at expiry, and here with the account.
-  // Migration 248: a person's participation in an agenda event (docs/wiki/event-participation.md): the
+  // Migration 250: a person's participation in an agenda event (docs/wiki/event-participation.md): the
   // row IS personal data (who takes part in what) and goes with the account, as does their default delay.
   'event_participants.userId': { action: 'delete' },
   'event_participants.id': NO_ACCOUNT('the row key, deleted with its row'),
@@ -295,6 +293,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
     'the delay itself, deleted with its row'
   ),
   'user_event_reminder_default.updatedAt': NO_ACCOUNT('a date, deleted with its row'),
+  // Migration 245: the pairing mailbox of a referent's PC. SHORT-LIVED rows (expiry in minutes); the account
+  // column goes with its row on the PC's acknowledgement or at expiry, and here with the account.
   'vss_pairing_owners.userId': { action: 'delete' },
   'vss_pairing_owners.address': NO_ACCOUNT(
     'an address derived from a secret only the two devices hold: it names no account, deleted with its row'

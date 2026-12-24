@@ -15,7 +15,15 @@ const answer = vi.hoisted(() => ({ status: 200, body: {} as unknown }));
 const gate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
 const totalsAnswer = vi.hoisted(() => ({
   status: 200,
-  body: { total: 1234, monthly: [{ month: '2026-11', created: 9 }] } as unknown,
+  body: {
+    total: 1234,
+    monthly: [{ month: '2026-11', created: 9 }],
+    byCampus: [
+      { campus: 'saint-etienne', accounts: 1100 },
+      { campus: 'gardanne', accounts: 130 },
+      { campus: null, accounts: 4 },
+    ],
+  } as unknown,
 }));
 
 vi.mock('$app/navigation', () => ({ goto }));
@@ -54,7 +62,15 @@ afterEach(() => {
   answer.status = 200;
   totalsAnswer.status = 200;
   gate.wait = null;
-  totalsAnswer.body = { total: 1234, monthly: [{ month: '2026-11', created: 9 }] };
+  totalsAnswer.body = {
+    total: 1234,
+    monthly: [{ month: '2026-11', created: 9 }],
+    byCampus: [
+      { campus: 'saint-etienne', accounts: 1100 },
+      { campus: 'gardanne', accounts: 130 },
+      { campus: null, accounts: 4 },
+    ],
+  };
 });
 
 const activity = (messages: number) => ({
@@ -338,11 +354,37 @@ it('says "not measured" for accounts when core-service fails, and still draws th
   );
 });
 
+it('draws the accounts per campus in words, with a "no campus" row, never a slug', async () => {
+  seed();
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-campus"]')).not.toBeNull()
+  );
+  const text = target.querySelector('[data-testid="usage-accounts-campus"]')!.textContent!;
+  expect(text).toMatch(/Saint-Étienne/);
+  expect(text).toMatch(/Gardanne/);
+  expect(text).toMatch(/Sans campus|No campus/);
+  expect(text).toContain('1100');
+  expect(text).not.toContain('saint-etienne');
+});
+
+it('says "not measured" for the campus figures when the totals are unavailable', async () => {
+  seed();
+  totalsAnswer.status = 503;
+  totalsAnswer.body = { error: 'down' };
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-campus-unmeasured"]')).not.toBeNull()
+  );
+  expect(target.querySelector('[data-testid="usage-accounts-campus"]')).toBeNull();
+});
+
 it('never draws an identity the totals answer was fed', async () => {
   seed();
   totalsAnswer.body = {
     total: 3,
     monthly: [{ month: '2026-11', created: 1, displayName: 'Ana Leak', id: 'u-total-leak' }],
+    byCampus: [],
   };
   const target = await render();
   await vi.waitFor(() =>

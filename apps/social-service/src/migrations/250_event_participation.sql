@@ -1,4 +1,4 @@
--- Migration 248: PARTICIPATION IN AN AGENDA EVENT (docs/wiki/event-participation.md; owner decisions of 2026-12-24,
+-- Migration 250: PARTICIPATION IN AN AGENDA EVENT (docs/wiki/event-participation.md; owner decisions of 2026-12-24,
 -- docs/wiki/decisions/2026-12-24/event-participation-and-reminders.md; charter principle 3, a reminder is opt-in).
 --
 -- `association_calendar_events."participationMode"`: the ORGANISER's choice, one setting "Inscription":
@@ -73,6 +73,13 @@ BEGIN
   SELECT "participantLimit" INTO seats FROM association_calendar_events
     WHERE "id" = NEW."eventId" AND "participationMode" = 'simple' FOR NO KEY UPDATE;
   IF seats IS NULL THEN
+    RETURN NEW;
+  END IF;
+  -- A person already in the session takes no seat: an INSERT ... ON CONFLICT (a double tap, a reminder
+  -- upsert) fires this BEFORE INSERT trigger ahead of the conflict check, and must not be refused as full.
+  -- Read AFTER the lock, so a racing twin's committed row is seen.
+  IF EXISTS (SELECT 1 FROM event_participants
+              WHERE "eventId" = NEW."eventId" AND "occurrenceKey" = NEW."occurrenceKey" AND "userId" = NEW."userId") THEN
     RETURN NEW;
   END IF;
   SELECT count(*) INTO taken FROM event_participants

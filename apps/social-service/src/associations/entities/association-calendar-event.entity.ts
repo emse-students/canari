@@ -133,14 +133,14 @@ export class AssociationCalendarEvent {
   linkedFormId: string | null;
 
   /**
-   * THE ORGANISER'S SETTING "INSCRIPTION" (owner, 2026-12-24; migration 248): `none` (no button),
+   * THE ORGANISER'S SETTING "INSCRIPTION" (owner, 2026-12-24; migration 250): `none` (no button),
    * `simple` ("Je participe") or `form` (the linked form decides who is registered). Absent from an
    * older client's write, so it is never reset by one (docs/wiki/event-participation.md).
    */
   @Column({ type: 'varchar', length: 8, default: DEFAULT_PARTICIPATION_MODE })
   participationMode: ParticipationMode;
 
-  /** The seat limit of `simple` mode, per session; NULL = none. Held by the database (migration 248's trigger). */
+  /** The seat limit of `simple` mode, per session; NULL = none. Held by the database (migration 250's trigger). */
   @Column({ type: 'integer', nullable: true })
   participantLimit: number | null;
 

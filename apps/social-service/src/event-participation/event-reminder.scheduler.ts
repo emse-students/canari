@@ -99,7 +99,7 @@ const CLAIM_FORM_DEFAULTS = `
        AND NOT EXISTS (SELECT 1 FROM event_participants p
                         WHERE p."eventId" = e.id AND p."occurrenceKey" = '' AND p."userId" = s."userId")
        AND ${DUE_WHERE('d."reminderMinutes"', 's."createdAt"::timestamptz')}
-     ORDER BY e.id, s."userId"
+     ORDER BY e.id, s."userId", s."createdAt"
      LIMIT $3
   ), claimed AS (
     INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt", "reminderSentAt")

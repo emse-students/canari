@@ -125,7 +125,10 @@ export class EventParticipationService {
 
   private occurrence(raw: string | undefined): string {
     const key = raw ?? '';
-    if (!isOccurrenceKey(key)) {
+    // Until the series wiring lands (backlog: event-participation-series-wiring) only the single-event key
+    // exists; a session key would write a row nothing plans a reminder for.
+    if (key !== '' || !isOccurrenceKey(key)) {
+      this.logger.debug(`${TAG} occurrence key "${key}" refused`);
       throw new BadRequestException(refusalBody(400, CODES.BAD_OCCURRENCE));
     }
     return key;
@@ -243,7 +246,7 @@ export class EventParticipationService {
   }
 
   /**
-   * "Je participe". Idempotent. THE SEAT LIMIT IS THE DATABASE'S (migration 248's trigger): this
+   * "Je participe". Idempotent. THE SEAT LIMIT IS THE DATABASE'S (migration 250's trigger): this
    * method only translates its refusal into the typed 409; it never counts before inserting.
    */
   async join(
@@ -305,10 +308,24 @@ export class EventParticipationService {
         `${TAG} leave in form mode: only the reminder row of ${userId.slice(0, 8)} goes`
       );
     }
-    await this.db.query(
-      `DELETE FROM event_participants WHERE "eventId" = $1 AND "occurrenceKey" = $2 AND "userId" = $3`,
-      [ev.id, key, userId]
-    );
+    if (ev.mode === 'form') {
+      // The answer stays; a NULL-delay row is the opt-out. Deleting the row would let the default-claim
+      // path (a row-less registrant is reminded at the default) remind the person a second time.
+      if (await this.isRegistered(this.db.manager, ev, key, userId)) {
+        await this.db.query(
+          `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt")
+           VALUES ($1, $2, $3, NULL, now())
+           ON CONFLICT ("eventId", "occurrenceKey", "userId")
+           DO UPDATE SET "reminderMinutes" = NULL, "reminderSetAt" = now()`,
+          [ev.id, key, userId]
+        );
+      }
+    } else {
+      await this.db.query(
+        `DELETE FROM event_participants WHERE "eventId" = $1 AND "occurrenceKey" = $2 AND "userId" = $3`,
+        [ev.id, key, userId]
+      );
+    }
     return this.state(eventId, key, userId, isGlobalAdmin);
   }
 
@@ -332,13 +349,29 @@ export class EventParticipationService {
       this.logger.debug(`${TAG} reminder refused: ${userId.slice(0, 8)} is not registered`);
       throw new ConflictException(refusalBody(409, CODES.NOT_REGISTERED));
     }
-    await this.db.query(
-      `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt", "reminderSentAt")
-       VALUES ($1, $2, $3, $4, now(), NULL)
-       ON CONFLICT ("eventId", "occurrenceKey", "userId")
-       DO UPDATE SET "reminderMinutes" = EXCLUDED."reminderMinutes", "reminderSetAt" = now(), "reminderSentAt" = NULL`,
-      [ev.id, key, userId, minutes]
-    );
+    if (ev.mode === 'simple') {
+      // Simple mode: the row IS the participation, so a reminder change is an UPDATE of it and never creates
+      // one (a leave racing this call must not resurrect the participation, and an INSERT would fire the seat
+      // trigger on a full session).
+      const updated: unknown[] = await this.db.query(
+        `UPDATE event_participants SET "reminderMinutes" = $4, "reminderSetAt" = now(), "reminderSentAt" = NULL
+          WHERE "eventId" = $1 AND "occurrenceKey" = $2 AND "userId" = $3 RETURNING 1`,
+        [ev.id, key, userId, minutes]
+      );
+      if (updated.length === 0) {
+        this.logger.debug(`${TAG} reminder refused: ${userId.slice(0, 8)} left meanwhile`);
+        throw new ConflictException(refusalBody(409, CODES.NOT_REGISTERED));
+      }
+    } else {
+      // Form mode: registration is the form's, the row only carries the reminder choice (no seat limit here).
+      await this.db.query(
+        `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt", "reminderSentAt")
+         VALUES ($1, $2, $3, $4, now(), NULL)
+         ON CONFLICT ("eventId", "occurrenceKey", "userId")
+         DO UPDATE SET "reminderMinutes" = EXCLUDED."reminderMinutes", "reminderSetAt" = now(), "reminderSentAt" = NULL`,
+        [ev.id, key, userId, minutes]
+      );
+    }
     return this.state(eventId, key, userId, isGlobalAdmin);
   }
 

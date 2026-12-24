@@ -1,7 +1,7 @@
 # Taking part in an agenda event, and its reminder (2026-12-24)
 
 Decision and charter: [decision](decisions/2026-12-24/event-participation-and-reminders.md). Code:
-`apps/social-service/src/event-participation/`, migration `248_event_participation.sql` (renumber at merge), UI
+`apps/social-service/src/event-participation/`, migration `250_event_participation.sql` , UI
 `frontend/src/lib/components/calendar/EventParticipationPanel.svelte`.
 
 ## The model
@@ -16,7 +16,7 @@ Decision and charter: [decision](decisions/2026-12-24/event-participation-and-re
 
 ## The seat limit is the database's
 
-A BEFORE INSERT trigger on `event_participants` locks the event row (`FOR NO KEY UPDATE`), counts the session's rows and
+A BEFORE INSERT trigger on `event_participants` locks the event row (`FOR NO KEY UPDATE`), lets a row through when the person is already in the session (an upsert or a double tap takes no seat), counts the session's rows and
 raises SQLSTATE 23514 `event_participant_limit_reached`; the service maps it to the typed 409 `EVENT_PARTICIPATION_FULL`.
 Two concurrent joins on the last seat serialise on that lock: exactly one wins (integration test, real PostgreSQL).
 The client only draws what the server answered.
@@ -29,7 +29,7 @@ replicas and restarts. Due means: event `validated`, in the future, `startsAt - 
 that instant (`reminderSetAt < startsAt - delay`, so choosing "1 h" 20 minutes before the start never fires a stale reminder),
 the account not erased. A second claim covers form registrants with a default and no row (stamped sent on insert, so it is
 once too). A move of the start (`rearmReminders`, same transaction as the date change) clears `reminderSentAt` and resets
-`reminderSetAt`, so the reminder is re-planned; leaving the event deletes the row; deleting the event cascades.
+`reminderSetAt`, so the reminder is re-planned; leaving a "simple" event deletes the row; leaving in "form" mode writes a NULL-delay row instead (the answer stays the form's, and the NULL row is the opt-out the default claim respects); deleting the event cascades. **A move AFTER the reminder was sent re-sends it at the new time** (the claim is cleared with the move). A reminder change in "simple" mode is an UPDATE of the existing row, never an insert, so it cannot create a participation or be refused as full.
 The sent bell row is type `event_reminder` (meta: title, start, delay), push key `social_event_reminder`, category `events`.
 
 ## Who sees what
@@ -37,6 +37,10 @@ The sent bell row is type `event_reminder` (meta: title, start, delay), push key
 Everyone who can see the event sees the count (and the limit). The list (`GET .../participants`) is the organisers' alone:
 `mayActOnAny(PROPOSE_EVENT)` on the event's association or an accepted co-owner ([permissions](association-permissions.md)).
 A refusal is a typed 403 `EVENT_PARTICIPATION_ORGANISER_ONLY`.
+
+## Series wiring
+
+Until the series wiring lands the service refuses every session key (typed 400 `EVENT_PARTICIPATION_BAD_OCCURRENCE`); only `''` is served. The table already accepts `t<ms>`.
 
 ## Changing the setting
 
