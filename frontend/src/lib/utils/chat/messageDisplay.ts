@@ -269,7 +269,7 @@ export type TextLinkSegment =
   | { type: 'link'; value: string; noEmbed?: boolean };
 
 /** A segment that also remembers the characters the sender typed for a link. */
-export type RawTextLinkSegment =
+type RawTextLinkSegment =
   | { type: 'text'; value: string }
   /** `raw` is the typed text: `canari-emse.fr` for a bare domain whose `value` is `https://...`. */
   | { type: 'link'; value: string; noEmbed?: boolean; raw: string };
@@ -324,7 +324,7 @@ export function splitTextWithLinks(text: string): TextLinkSegment[] {
  * message as written (the marker-stripped preview: a bare `canari-emse.fr` stays that, it does not
  * become `https://canari-emse.fr`).
  */
-export function splitTextWithLinksRaw(text: string): RawTextLinkSegment[] {
+function splitTextWithLinksRaw(text: string): RawTextLinkSegment[] {
   const regex = new RegExp(HTTP_URL_RE.source, HTTP_URL_RE.flags);
   const segments: RawTextLinkSegment[] = [];
   let lastIndex = 0;
