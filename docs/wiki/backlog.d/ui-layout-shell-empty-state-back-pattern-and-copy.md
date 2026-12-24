@@ -1,6 +1,6 @@
 ## P2 - UI homogeneity: desktop shell, back pattern, dark mode and the tu voice (what is left)
 
-target: 1.12.4
+target: 1.12.5
 
 _Consolidated by chantier (owner decision, 14 December 2026). 2026-12-17: a batch built the settings master-detail, the
 muted-text and contrast guards, the tu guard and the first back migrations; 2026-12-22: the one back arrow (`BackArrow`, link or step button) and the one empty state are

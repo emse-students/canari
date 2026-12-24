@@ -1,6 +1,6 @@
 ## P2 - A new device stranded in many groups: the background admits only a few at a time (stale base and burst pace left)
 
-target: 1.12.4
+target: 1.12.6
 
 Found by step 2 of the WP-W4 reading (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
 
@@ -13,9 +13,8 @@ Processing also stalled while the app was killed, until the app was opened. Noth
 
 **Done (2026-12-24)** - slice C, the stale base, where no queued frame is stranded: the cold prepare applies the group's commits in memory before the Add, bounded by the epochs of the frames still queued for the device (the server names them), so it builds on the current epoch ([built](../services/chat-delivery-mls-background-admission-catch-up.md#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24)).
 
-**Left (C2, D):**
+**Left (D):** (C2, a phone whose queue forbids the catch-up, is decided and recorded in [the service page](../services/chat-delivery-mls-background-admission-catch-up.md).)
 
-- **C2 - a phone whose queue forbids the catch-up** (the "N+4" of the sitting, or one frame at `E-1` queued). Writing the jump would strand a frame still queued for the app, so the background refuses (`catch-up-too-far`) and the app's open admits. Decided on review (2026-12-24): (a) leave it, nothing is lost, the delay is the cost; (b) draining the queue from the background is REFUSED (a second reader of the queue); (c) the follow-up is [a current member's device answers sooner](mls-epoch-mismatch-renotifies-a-current-member.md).
 - **D - the pace of a burst of 42.** Each wake loads and decrypts `mls.bin` on its own (the catch-up adds one epoch read per request: a MEMOISED group now costs one state-lock epoch read and one `push/commits` call per re-ask, where it used to cost a file read - the stale memo is only moot once the fetched commits reach the epoch it recorded). The principled form is one serialised drain pass per wake from the server's pending list, one load, a fixed order, stopped by the wake lock's budget and the rest handed to the held replay. Needs an Opus design.
 - **Reading owed (the lead's, Mi 9T)** on the build carrying this: with the API blocked during a burst of `welcome_request_pending` wakes, `kept for a replay` lines and no loss; at the network's return the held requests replay (`replay HANDLED`) and the device is admitted in the groups a cold process can reach; on a warm phone the lines read `WARM_PROCESS ... kept` and no pass refetches them (`COLD_ONLY`). New: for a group one or two commits behind, `caught up by N commit(s) before the Add` and an `accepted` answer, no `epoch_mismatch`.
 

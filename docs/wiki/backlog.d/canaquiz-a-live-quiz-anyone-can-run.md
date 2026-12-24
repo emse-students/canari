@@ -1,8 +1,8 @@
 ## CanaQuiz - a live quiz anyone can run, with points and a ranking (owner, 2026-11-19)
 
-target: 1.12.4
+target: 1.12.6
 
-Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 and the account-bound characters ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** slice 4 (other question types), slice 5 (load), the readings that close it, and the production switch (below). Still owed from the characters and the game screens: a look at the art on a phone.
+Designed with the owner on 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)). **Built:** slices 1 to 4 and the account-bound characters ([module page](../frontend/modules/canaquiz.md), which holds the mechanism, moderation, results and the dev readings). **Left:** slice 4 (other question types), slice 5 (load), the readings that close it. Still owed from the characters and the game screens: a look at the art on a phone.
 It is a live quiz built the Canari way: a host runs it, the players answer from their phones, they
 score on correctness and speed, and a ranking shows between the questions. **It is our own
 design**: no other product's name, branding, layout or look is reused.
@@ -82,8 +82,6 @@ re-engagement push, and a player is notified only of a game they joined.
 
 4. **The other question types** (ordering, slider, pin, word cloud, open answer, brainstorm, scale) and images, one family at a time.
 5. **Load measurement.** The measured steps of the player ceiling, naming the first limit hit.
-
-**Open in production since 2026-12-17** (`1.11.1`): `CANAQUIZ_ENABLED` is `true` on both estates, by its row of `infrastructure/deploy/env-manifest.tsv`; the off path is that row ([decision](../decisions/2026-12-16/owner-answers-of-the-afternoon.md)).
 
 **Closed when** a game with each question type has been played end to end on dev:
 - by a member and by a guest;

@@ -1,6 +1,6 @@
 ## P2 - the same answer read again and again: what one production day measured and what is left
 
-target: 1.12.3
+target: 1.12.4
 
 One day of production logs (GET, per client, 2026-12-16) showed reads that repeat. Built in the pull
 request that opened this entry: the `key-package` loop (an `expired` device is asked once per sweep,
@@ -72,24 +72,6 @@ stored answer, which is still a time after every name the unchanged body returns
 
 **`exclusions` and `groups/:id`, which gesture (2026-12-24).** Neither fired on a plain boot or on opening eight conversations twice. `exclusions` is read only from `utils/chat/historyEntitlement.ts` (the history exchange: a device answering or asking for history), so its second fetch needs a history exchange in the same group twice, for instance a new device joining a group while a member is online; it fired once on W1's first reload after the HEAL-REVOKE-5 run, 200 with `If-None-Match` sent. `groups/:id` is `getGroupMeta` / `getGroupServerStatus`, fired by the recovery seam (`[READD] ... getGroupMeta -> ok`, every 5 minutes per group that is not ready); no screen of a healthy session reads it, and the group a new device never joins (see the HEAL-REVOKE-5 entry) is the reproducible way to get one. Neither is observed as 304 yet; `groups/:id` stays unchanged by construction (no decorator).
 
-**Same header on four social-service reads (2026-12-24):** the key group's `distribution-group` and `members`, community and salon (see the boot entry in [boot-render-and-load-performance](boot-render-and-load-performance.md)); same reasoning, same safety.
-
-**The three `users/:id/groups` reads of one boot are NOT merged (decided 2026-12-24).** The callers, read from code
-(not observed, no HAR kept): the catch-up classification (`loadExistingConversations`, `conversations.ts`), the
-connection sweep (`initializeConnection` through `readGroupSweepSnapshot`) and group discovery
-(`discoverMissingGroups`, the same seam), plus the DM-merge reader (`serverKindsOf`) when a crossed pair is held.
-They run one after another, never at once, so `joinInFlight` cannot merge them, and sharing one answer between them
-would hand a snapshot older than the pass to the sweeps whose branches PURGE on absence ("no answer may be served
-stale", above). A boot-wide snapshot is exactly the cache this entry refuses; the revalidation above makes the two
-repeats a 304 each while every sweep still reads a current list. Revisit only if the 304s do not show on dev.
-
-**The stream-back `unread-counts` cannot join the community load (decided 2026-12-24).** Both already go through
-one `countsRequest` and join while one is in flight; the two are 1 to 2.5 s apart, not overlapping. The second is
-not redundant: the first was SENT with the stream down, so its answer may not prove last-message ids
-(`streamUpAtSend`); only a request sent with the stream up establishes that proof. Skipping either would trade the
-proof or the count for 2 KB, and a timer to "wait for the other" is refused by the rule that termination comes from a
-proof. Closed as not worth doing.
-
 **The `unread-counts` item is BUILT (2026-12-22):** [chat-unread-counts](../frontend/modules/chat-unread-counts.md#a-salons-badge-the-server-counts-this-device-merges). A live event that names a
 salon re-reads that salon alone (`GET /api/channels/:channelId/unread-count`); the batch stays for a cold
 start, a stream-back, a refused clear and a clear naming several salons. Cross-device staleness is unchanged
@@ -99,8 +81,7 @@ then the stream coming back once the socket is up, 1 to 2.5 s apart, 2 018 bytes
 from the peer into an unopened salon made NO `unread-count` and no batch in the 20 s after, because a frame
 that opens is counted locally (+1) and the per-salon read exists only for an arrival that cannot be opened
 and for a one-salon clear from another device. That second case (open the salon on a second device of the same account, W1 idle)
-was not read: the second owner device did not list the community. Owed: that one gesture, and a look at
-whether the stream-back batch right after the community load can join it.
+was not read: the second owner device did not list the community. Owed: that one gesture.
 
 **Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
 browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and

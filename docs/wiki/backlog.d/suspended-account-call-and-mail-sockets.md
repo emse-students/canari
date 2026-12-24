@@ -1,6 +1,6 @@
 ## P3 - The call-signalling socket and the mail relay socket of a suspended account stay open
 
-target: 1.12.4
+target: 1.12.3
 
 The server now closes the CHAT socket of an account the moment it is suspended (event on `chat:account_suspended`, plus a catch-up from core-service when a gateway re-subscribes: [account-suspension](../services/account-suspension.md#what-the-person-sees)). Two other sockets are authenticated at their upgrade only and stay open until they drop: the call service's signalling socket (`/api/call`, `apps/call-service`) and the blind mail relay socket (`/api/mail/relay`, `apps/chat-gateway/src/mail_relay.rs`). A hostile client that kept one keeps that one connection (a call relay seat, a TLS tunnel to the one upstream); the compliant client closes both itself.
 

@@ -1,6 +1,6 @@
 ## P2 - Ecosystem sign-in handoff to Sky, Le Cercle and MiGallery
 
-target: 1.12.4
+target: 1.12.6
 
 ### P2 - One tap from Canari signs the user into Sky and Le Cercle: the production reading, after the first stable (2026-12-03)
 
