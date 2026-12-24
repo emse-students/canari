@@ -83,6 +83,8 @@ import {
   readCommitFrame,
   sealedBeforeAdmission,
   queuedFrameEpochs,
+  framesStrandedByCommit,
+  QUEUED_FRAME_WOULD_STRAND_REASON,
   QUEUED_FRAME_EPOCHS_ROW_CAP,
   type QueuedFrameEpochs,
   withholdSealedBeforeAdmissionRows,
@@ -3337,6 +3339,20 @@ export class MessagingService {
         };
       }
 
+      // A MEMBER COMMIT MAY NOT STRAND THE COMMITTER'S OWN QUEUE (principle 2). Read under this lock,
+      // which every send of the group serialises on, so no frame can be sealed between the read and the
+      // advance. An external commit is exempt: it joins as a fresh state that never held those frames.
+      if (!frame.external) {
+        const strand = await this.refuseCommitThatStrandsQueue(
+          groupId,
+          committer,
+          deviceId,
+          baseEpoch,
+          traceId
+        );
+        if (strand) return { accepted: false, currentEpoch: group.activeEpoch, reason: strand };
+      }
+
       // THE ORDERING POINT'S READING OF THE ADMISSION RULE (slices 4 and 5 of the admission
       // fix-forward, docs/wiki/protocols/admission-fix-forward.md): taken INSIDE the advance's
       // transaction below, under the base row's lock, so nothing can replace the base between the
@@ -4255,15 +4271,6 @@ export class MessagingService {
   }
 
   /**
-   * Returns the ordered, CONTIGUOUS, replayable commits for `groupId` starting at `sinceEpoch`
-   * (rung-1). Membership-gated by the caller.
-   *
-   * Two ways a replay cannot finish, and each is reported rather than left to be discovered:
-   * `belowFloor` when `sinceEpoch` sits under the retained floor (older commits pruned), and
-   * `gapAt` when an epoch inside the range was never recorded. In both cases the caller owes
-   * rung-2 (re-Welcome); with `gapAt`, `commits` still carries the applicable prefix.
-   */
-  /**
    * The epochs of the application frames still queued (undelivered, unacknowledged) for one device of
    * one group - the fact a background Add's bound is derived from. Commits and Welcomes are not
    * counted: a commit is replayed from the log, a Welcome is not a frame of a state it joined.
@@ -4316,6 +4323,45 @@ export class MessagingService {
     return read;
   }
 
+  /**
+   * The commit gate's refusal of a member commit that would strand the committer's own queue: the
+   * token to answer, or `null` when the commit may go on. A device that commits at `baseEpoch` moves
+   * to `baseEpoch + 1` and keeps only the last {@link MLS_MAX_PAST_EPOCHS} epochs' secrets, so a frame
+   * still queued for it from further back would be lost by its own gesture
+   * ({@link framesStrandedByCommit}). A queue that cannot be read in full is refused the same way:
+   * the drain that lifts a known bound lifts an unknown one, and a guess either way is the loss.
+   */
+  private async refuseCommitThatStrandsQueue(
+    groupId: string,
+    committer: string,
+    deviceId: string,
+    baseEpoch: number,
+    traceId: string
+  ): Promise<typeof QUEUED_FRAME_WOULD_STRAND_REASON | null> {
+    this.logger.debug(
+      `[COMMIT][${traceId}] reading the committer's queue group=${groupId} device=${deviceId} baseEpoch=${baseEpoch}`
+    );
+    const queued = await this.queuedFrameEpochsOf(groupId, committer, deviceId);
+    const { stranded, unknown } = framesStrandedByCommit(queued, baseEpoch);
+    if (stranded.length === 0 && !unknown) return null;
+    this.logger.warn(
+      `[COMMIT][${traceId}] REJECT ${QUEUED_FRAME_WOULD_STRAND_REASON} group=${groupId} ` +
+        `device=${deviceId} baseEpoch=${baseEpoch} strandedEpochs=[${stranded.join(',')}] ` +
+        `queued=${queued.count} unreadable=${queued.unreadable} - the commit would make ` +
+        `the committer's own undelivered frames unreadable; nothing advanced, drain the queue and submit again`
+    );
+    return QUEUED_FRAME_WOULD_STRAND_REASON;
+  }
+
+  /**
+   * Returns the ordered, CONTIGUOUS, replayable commits for `groupId` starting at `sinceEpoch`
+   * (rung-1). Membership-gated by the caller.
+   *
+   * Two ways a replay cannot finish, and each is reported rather than left to be discovered:
+   * `belowFloor` when `sinceEpoch` sits under the retained floor (older commits pruned), and
+   * `gapAt` when an epoch inside the range was never recorded. In both cases the caller owes
+   * rung-2 (re-Welcome); with `gapAt`, `commits` still carries the applicable prefix.
+   */
   async getCommitsSince(
     groupId: string,
     sinceEpoch: number,

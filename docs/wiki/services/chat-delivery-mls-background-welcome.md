@@ -145,8 +145,8 @@ memo recorded (`serverEpoch`): the same bytes plus newer commits are a newer bas
 takes the reached epoch from the plan (the service fetches it only when the memo is what would refuse).
 
 **Residual exposure.** A frame that reaches the queue AFTER the read, sealed by a member two epochs
-behind, can still be stranded by the Add's merge; any member's commit has the same effect on every
-device and the foreground has no stronger guarantee. Events of the applied commits stay in the state
+behind, could still be stranded by the Add's merge: the commit gate now closes it
+([below](#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-queue-2026-12-24)). Events of the applied commits stay in the state
 (`pending_device_events`) for the app; the background announces only the Add's own. The pre-lock
 `newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
@@ -172,6 +172,42 @@ empty names, debug), `over-budget` (would have fit with empty names: the fixed f
 `empty`. The Android reader fetches the whole bundle (ciphertext and ratchet tree) through
 `/api/mls/push/fetch-proto` by `queuedMessageId` whatever the push inlined, and the iOS notification
 extension processes no Welcome.
+
+### The commit gate refuses a member commit that strands the committer's own queue (2026-12-24)
+
+**Why.** A device that commits at `G` moves its own state to `G + 1`, which opens frames sealed at
+`G + 1`, `G` and `G - 1` only (`MLS_MAX_PAST_EPOCHS = 2`). A frame still queued for THAT device from
+further back is lost by its own gesture, and no peer can repair it (principle 2). The background Add reads
+the queue before it builds ([above](#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24)),
+but a peer two epochs behind can send inside the commit's round trip, and a foreground commit never read it.
+
+**Mechanism.** `validateCommit` (every route: `POST mls/commit`, the background `send-welcome-and-commit`),
+for a MEMBER commit only, after the strict epoch gate and still inside the `mls:commitlock:<group>` hold,
+calls `refuseCommitThatStrandsQueue`: `queuedFrameEpochsOf(group, committer, device)` (one indexed read,
+header only, capped at 128 rows) then `framesStrandedByCommit(queue, baseEpoch)`, which is
+`isBeyondPastEpochWindow(e, baseEpoch + 1)` for each queued epoch - the window the send path already applies,
+evaluated at the epoch the commit CREATES. A hit answers `{accepted: false, reason:
+'queued_frame_would_strand', currentEpoch}` (409 `rejected` on the background route): nothing advanced, no
+log row, no fan-out. An external commit is exempt (it joins as a fresh state that never held those frames).
+A queue that cannot be read in full (an unreadable header, more than 128 rows) is refused the same way: the
+drain that lifts a known bound lifts an unknown one. The server logs the stranded epochs and the unread count at
+WARN with the group and device.
+
+**Clients answer it deterministically.**
+- Web and foreground native: `BaseMlsService.runCommitTransaction` reads the typed refusal
+  (`isQueueStrandRefusal`, by `reason`, never the message), releases its hold, drains the queue
+  (`fetchPendingMessages([group])`, then `waitForGroupQueueIdle`, then the ack chain `announceAck([])`: each an
+  ordering, no clock) and builds the commit again ONCE, rebuilt on the tree the drain left. A second refusal
+  is handed up as the typed `CommitRefusedError` (the drain left a frame it could not open): never a loop.
+  A drain that fails hands the first refusal up. Every gesture (Add, Remove, key update, batched Adds) goes
+  through this one door.
+- Background Android: `BackgroundWelcomeAnswer.Refusal.QUEUED_FRAME_WOULD_STRAND` clears the stage with no
+  record of a target or a stale base (neither is the cause); the app's open drains and admits.
+
+**Tests.** `messaging.commit-log.spec.ts` (refuse at `e + 2 < G + 1`, accept at the edge and with an empty
+queue, unknown queue refused, external exempt, asked after the epoch gate), `mls-frame-epoch.spec.ts`,
+`push.controller.welcome-commit.spec.ts` (typed 409), `BaseMlsService.refusedCommit.test.ts` (drain order, one
+retry, second refusal typed, failed drain, no drain for other refusals), `BackgroundWelcomeAnswerTest.kt`.
 
 ## Rules in force
 

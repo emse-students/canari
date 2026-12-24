@@ -23,6 +23,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { QUEUED_FRAME_WOULD_STRAND_REASON, type QueuedFrameEpochs } from '../utils/mls-frame-epoch';
 import { externalCommitFrame, memberCommitFrame } from '../testing/mlsFrameFixture';
 import {
   OPENMLS_BASE,
@@ -32,6 +33,8 @@ import {
 
 describe('MessagingService - commit-log (rung-1 backbone)', () => {
   let service: MessagingService;
+  let queuedEpochs: QueuedFrameEpochs;
+  let queuedRead: jest.SpyInstance;
 
   /**
    * The epoch advance is written through a TRANSACTION now, not `save`, because the external-join
@@ -316,6 +319,89 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     }).compile();
 
     service = module.get(MessagingService);
+    // The committer's own queue (`queuedFrameEpochsOf`, a database read judged in
+    // `messaging.queued-frame-epochs.spec.ts`): empty unless a test says otherwise. The fixtures'
+    // group ids are not uuids, which that read would report as an unknown bound.
+    queuedEpochs = { count: 0, epochs: [], unreadable: 0 };
+    queuedRead = jest
+      .spyOn(service, 'queuedFrameEpochsOf')
+      .mockImplementation(async () => queuedEpochs);
+  });
+
+  describe('a member commit that would strand the committer own queue is refused', () => {
+    const commit = (baseEpoch: number, extra: Record<string, unknown> = {}) =>
+      service.validateCommit(
+        {
+          groupId: 'group-1',
+          deviceId: 'device-1',
+          baseEpoch,
+          proto: memberCommitFrame('group-1', BigInt(baseEpoch)),
+          senderId: 'user-1',
+          ...extra,
+        },
+        'user-1'
+      );
+    beforeEach(() => {
+      jest
+        .spyOn(service, 'sendMessage')
+        .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
+      groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
+    });
+
+    it('refuses with the typed reason when a frame sits two epochs behind the epoch it creates', async () => {
+      // Committing at 5 creates 6, which opens 6, 5 and 4: a frame sealed at 3 would be lost.
+      queuedEpochs = { count: 1, epochs: [3], unreadable: 0 };
+      const res = await commit(5);
+      expect(res).toEqual({
+        accepted: false,
+        currentEpoch: 5,
+        reason: QUEUED_FRAME_WOULD_STRAND_REASON,
+      });
+      expect(queuedRead).toHaveBeenCalledWith('group-1', 'user-1', 'device-1');
+      // Nothing advanced, nothing recorded.
+      expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it('accepts when the oldest queued frame is still inside the window (epoch 4 at base 5)', async () => {
+      queuedEpochs = { count: 1, epochs: [4], unreadable: 0 };
+      expect((await commit(5)).accepted).toBe(true);
+    });
+
+    it('accepts with an empty queue, unchanged', async () => {
+      expect((await commit(5)).accepted).toBe(true);
+    });
+
+    it('refuses a queue it could not read in full: an unknown bound is not a short one', async () => {
+      queuedEpochs = { count: 129, epochs: [], unreadable: 129 };
+      expect(await commit(5)).toMatchObject({
+        accepted: false,
+        reason: QUEUED_FRAME_WOULD_STRAND_REASON,
+      });
+    });
+
+    it('does not read the queue of an external commit, which joins as a fresh state', async () => {
+      queuedEpochs = { count: 1, epochs: [0], unreadable: 0 };
+      await service
+        .validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-1',
+            baseEpoch: 5,
+            proto: externalCommitFrame('group-1', 5n, 'user-1:device-1'),
+            senderId: 'user-1',
+          },
+          'user-1'
+        )
+        .catch(() => undefined);
+      expect(queuedRead).not.toHaveBeenCalled();
+    });
+
+    it('is asked after the epoch gate: a stale base is still epoch_mismatch', async () => {
+      queuedEpochs = { count: 1, epochs: [0], unreadable: 0 };
+      groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 7 });
+      expect(await commit(5)).toMatchObject({ accepted: false, reason: 'epoch_mismatch' });
+      expect(queuedRead).not.toHaveBeenCalled();
+    });
   });
 
   describe('validateCommit stores the commit and fans it out', () => {

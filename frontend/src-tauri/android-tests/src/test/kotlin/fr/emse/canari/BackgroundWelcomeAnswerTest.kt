@@ -149,6 +149,25 @@ class BackgroundWelcomeAnswerTest {
         assertTrue(line, line.startsWith("REFUSED admit_redundant"))
     }
 
+    /**
+     * THE GATE'S OWN READ OF THIS PHONE'S QUEUE (`queued_frame_would_strand`): a peer sent between the
+     * phone's read and the commit. Nothing advanced; the stage is cleared with no record of a target or
+     * a stale base (neither is the cause), and the line says what the app will do.
+     */
+    @Test
+    fun aCommitThatWouldStrandTheQueueClearsTheStageAndIsNamed() {
+        val outcome = BackgroundWelcomeAnswer.classify(409, "rejected", "queued_frame_would_strand", 6)
+        assertEquals(Outcome.Refused(Refusal.QUEUED_FRAME_WOULD_STRAND, "queued_frame_would_strand", 6), outcome)
+        assertEquals(Settlement.Clear(null, null), BackgroundWelcomeAnswer.settle(outcome, 6))
+
+        val staged = FakeStaged(report = SettleReport(ok = true, reason = null))
+        assertEquals(Applied.Cleared, BackgroundWelcomeAnswer.apply(BackgroundWelcomeAnswer.settle(outcome, 6), staged))
+        assertEquals(listOf("clear(null,null)"), staged.calls)
+        val line = BackgroundWelcomeAnswer.describe(outcome, 6)
+        assertTrue(line, line.startsWith("REFUSED queued_frame_would_strand"))
+        assertTrue(line, !line.contains("sent"))
+    }
+
     /** The ordinary refusals of the native prepare are said quietly; anything else accuses. */
     @Test
     fun onlyAnUnexpectedPrepareRefusalIsAWarning() {

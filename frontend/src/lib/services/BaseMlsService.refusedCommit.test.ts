@@ -15,6 +15,7 @@ import { isInEpochGap, resetEpochGapRegistry } from '$lib/utils/chat/epochGapReg
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import {
   CommitRefusedError,
+  QUEUED_FRAME_WOULD_STRAND_REASON,
   SEAT_CLAIM_OVERTAKEN_MAX_ATTEMPTS,
 } from '$lib/mls-client/CommitRefusedError';
 import { commitRateLimitRemainingMs, resetCommitRateLimit } from '$lib/mls-client/commitRateLimit';
@@ -680,5 +681,90 @@ describe('BaseMlsService - a key group commit refused before the mailbox was lis
     expect(ctx.state.epoch).toBe(198);
     expect(ctx.verifyDistributionEpoch).not.toHaveBeenCalled();
     log.mockRestore();
+  });
+});
+
+describe('BaseMlsService - a commit refused because it would strand the committer own queue', () => {
+  beforeEach(() => {
+    resetEpochGapRegistry();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  const stranding = {
+    accepted: false,
+    reason: QUEUED_FRAME_WOULD_STRAND_REASON,
+    currentEpoch: 195,
+  };
+  /** The drain seam the retry calls, recording its order against the submissions. */
+  const withDrain = (events: string[], extra: Record<string, unknown> = {}) => {
+    const ctx = makeCtx({
+      fetchPendingMessages: vi.fn(async () => void events.push('pull')),
+      waitForGroupQueueIdle: vi.fn(async () => void events.push('idle')),
+      announceAck: vi.fn(async () => void events.push('ack')),
+      ...extra,
+    });
+    ctx.delivery.submitCommit.mockImplementation(async () => {
+      events.push('submit');
+      return events.filter((e) => e === 'submit').length === 1
+        ? stranding
+        : { accepted: true, newEpoch: 196 };
+    });
+    return ctx;
+  };
+
+  it('drains the queue (pull, idle, acks) and then builds the commit again, once, and it lands', async () => {
+    const events: string[] = [];
+    const ctx = withDrain(events);
+
+    await expect(runCommit(ctx, 'g')).resolves.toBeDefined();
+
+    expect(events).toEqual(['submit', 'pull', 'idle', 'ack', 'submit']);
+    expect(ctx.fetchPendingMessages).toHaveBeenCalledWith(['g']);
+    // The refused stage was rolled back, the retried one merged.
+    expect(ctx.clearPendingCommit).toHaveBeenCalledTimes(1);
+    expect(ctx.mergePendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands a second refusal up as the typed one, never looping on a drain that left frames behind', async () => {
+    const events: string[] = [];
+    const ctx = withDrain(events);
+    ctx.delivery.submitCommit.mockResolvedValue(stranding);
+
+    const refused = await runCommit(ctx, 'g').catch((e: unknown) => e);
+
+    expect(refused).toBeInstanceOf(CommitRefusedError);
+    expect((refused as CommitRefusedError).reason).toBe(QUEUED_FRAME_WOULD_STRAND_REASON);
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(2);
+    expect(ctx.fetchPendingMessages).toHaveBeenCalledTimes(1);
+    expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
+  });
+
+  it('hands the refusal up, without a second build, when the drain itself fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const events: string[] = [];
+    const ctx = withDrain(events, {
+      fetchPendingMessages: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+
+    const refused = await runCommit(ctx, 'g').catch((e: unknown) => e);
+
+    expect((refused as CommitRefusedError).reason).toBe(QUEUED_FRAME_WOULD_STRAND_REASON);
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not drain for any other refusal', async () => {
+    const events: string[] = [];
+    const ctx = withDrain(events);
+    ctx.delivery.submitCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'epoch_mismatch',
+      currentEpoch: 195,
+    });
+
+    await runCommit(ctx, 'g').catch(() => undefined);
+
+    expect(ctx.fetchPendingMessages).not.toHaveBeenCalled();
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1);
   });
 });

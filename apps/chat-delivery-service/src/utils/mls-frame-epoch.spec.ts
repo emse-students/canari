@@ -1,5 +1,6 @@
 import {
   MLS_MAX_PAST_EPOCHS,
+  framesStrandedByCommit,
   isBeyondPastEpochWindow,
   mlsFrameEpoch,
   publisherAdmissionBase,
@@ -282,5 +283,32 @@ describe('queuedFrameEpochs', () => {
       epochs: [3],
       unreadable: 2,
     });
+  });
+});
+
+describe('framesStrandedByCommit', () => {
+  const q = (epochs: number[], unreadable = 0) => ({ count: epochs.length, epochs, unreadable });
+
+  it('names the frames older than the window of the epoch the commit creates', () => {
+    // A commit at 5 creates 6, which opens 6, 5 and 4.
+    expect(framesStrandedByCommit(q([2, 3, 4, 5]), 5)).toEqual({
+      stranded: [2, 3],
+      unknown: false,
+    });
+  });
+
+  it('strands nothing on an empty queue or one inside the window', () => {
+    expect(framesStrandedByCommit(q([]), 5)).toEqual({ stranded: [], unknown: false });
+    expect(framesStrandedByCommit(q([4, 5]), 5)).toEqual({ stranded: [], unknown: false });
+  });
+
+  it('never strands at the first epochs, where there is no past', () => {
+    expect(framesStrandedByCommit(q([0]), 0)).toEqual({ stranded: [], unknown: false });
+    expect(framesStrandedByCommit(q([0]), 1)).toEqual({ stranded: [], unknown: false });
+    expect(framesStrandedByCommit(q([0]), 2)).toEqual({ stranded: [0], unknown: false });
+  });
+
+  it('reports an unreadable queue as unknown', () => {
+    expect(framesStrandedByCommit(q([], 3), 5)).toEqual({ stranded: [], unknown: true });
   });
 });
