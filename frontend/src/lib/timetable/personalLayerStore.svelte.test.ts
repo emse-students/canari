@@ -20,6 +20,7 @@ import type { LinkRead, TimetableRead } from './api';
 import { entryKey, sessionIdOf, valueOf } from './personalLayer';
 import { hashKey } from './personalFloors';
 import {
+  flushPersonalLayer,
   loadPersisted,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
@@ -106,6 +107,36 @@ beforeEach(async () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('a screen opened before the device key exists', () => {
+  it('loads the kept layer when the carrier arrives with its key, not only on the next opening', async () => {
+    await hideSession(lesson('t1'));
+    // The flush the edit started ends first, or its late answer would land in the cold start below.
+    await flushPersonalLayer();
+    // A cold start: the sealed copy is on disk, the session carries no device key yet, a screen asks.
+    resetPersonalLayerSyncForTests();
+    resetPersonalLayerStoreForTests();
+    setCurrentUserId('u1');
+    setPersonalCarrier({
+      deviceId: 'devA',
+      deviceKey: () => null,
+      findSelf: async () => 'self-1',
+      ensureSelf: async () => 'self-1',
+      send: async (_k, json) => (sent.push(json), true),
+    });
+    await attachPersonalLayer();
+    expect(hiddenSessions()).toHaveLength(0);
+    // The session unlocks: the carrier is registered again with its key.
+    setPersonalCarrier({
+      deviceId: 'devA',
+      deviceKey: () => KEY,
+      findSelf: async () => 'self-1',
+      ensureSelf: async () => 'self-1',
+      send: async (_k, json) => (sent.push(json), true),
+    });
+    await vi.waitFor(() => expect(hiddenSessions()).toHaveLength(1));
+  });
+});
 
 describe('the gestures', () => {
   it('hides ONE session and shows it again', async () => {
