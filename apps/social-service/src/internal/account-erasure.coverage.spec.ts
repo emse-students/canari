@@ -1,7 +1,11 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { getMetadataArgsStorage } from 'typeorm';
-import { ACCOUNT_ERASURE_COVERAGE, ERASURE_STATEMENTS } from './account-erasure';
+import {
+  ACCOUNT_ERASURE_COVERAGE,
+  ERASURE_STATEMENTS,
+  type ErasureStatement,
+} from './account-erasure';
 
 /**
  * EVERY COLUMN THAT CAN HOLD AN ACCOUNT ID HAS A DISPOSITION, AND EVERY DISPOSITION HAS A STATEMENT.
@@ -77,7 +81,6 @@ const RAW_TABLES = [
   'read_grant_journal',
   // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
   'read_grant_readers',
-  'post_audiences',
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',
@@ -185,6 +188,65 @@ const migrationSql = (): string[] =>
     .sort()
     .map((f) => readFileSync(join(MIGRATIONS, f), 'utf8'));
 
+/** A migration's SQL with its `--` comment lines removed: a commented DOWN block creates nothing. */
+const withoutComments = (sql: string): string => sql.replace(/--[^\n]*/g, '');
+
+/**
+ * The tables a list of migrations leaves behind, in file order: a table a later migration drops is
+ * gone from the schema, and one re-created after a drop is back. Understands `DROP TABLE [IF EXISTS]
+ * a, b [CASCADE|RESTRICT]` with optional schema and quotes; it THROWS on any `DROP TABLE` it cannot
+ * parse, so a drop can never silently leave a table "live".
+ */
+export function tablesAfterMigrations(sqlFiles: string[] = migrationSql()): Set<string> {
+  const created = new Set<string>();
+  for (const raw of sqlFiles) {
+    const sql = withoutComments(raw);
+    const name = '(?:"?[a-z_]+"?\\.)?"?([a-z_]+)"?';
+    const dropRe = new RegExp(
+      `\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(${name}(?:\\s*,\\s*${name})*)\\s*(?:CASCADE|RESTRICT)?\\s*;`,
+      'gi'
+    );
+    const events: { at: number; add?: string; drop?: string[] }[] = [];
+    for (const m of sql.matchAll(
+      /CREATE TABLE IF NOT EXISTS "?([a-z_]+)"?|^\s*CREATE TABLE "?([a-z_]+)"?\s*\(/gm
+    )) {
+      events.push({ at: m.index!, add: (m[1] ?? m[2])! });
+    }
+    let parsed = 0;
+    for (const m of sql.matchAll(dropRe)) {
+      parsed += 1;
+      const tables = m[1].split(',').map((t) => t.trim().replace(/^.*\./, '').replace(/"/g, ''));
+      events.push({ at: m.index!, drop: tables });
+    }
+    const seen = (sql.match(/\bDROP\s+TABLE\b/gi) ?? []).length;
+    if (seen !== parsed)
+      throw new Error(`a DROP TABLE this scan cannot parse (${seen} seen, ${parsed} parsed)`);
+    for (const e of events.sort((x, y) => x.at - y.at)) {
+      if (e.add) created.add(e.add);
+      else for (const t of e.drop!) created.delete(t);
+    }
+  }
+  return created;
+}
+
+/**
+ * The statements that name a table gone from the schema (dropped by a migration, no entity) without
+ * an existence guard: production would refuse them and abort the whole erasure transaction.
+ */
+export function staleStatements(
+  statements: readonly ErasureStatement[],
+  live: Set<string>,
+  entityTables: Set<string>
+): string[] {
+  return statements
+    .filter((s) => {
+      if (s.ifTable) return false;
+      const table = /(?:FROM|UPDATE)\s+"?([a-z_]+)"?/.exec(s.sql)?.[1];
+      return table !== undefined && !live.has(table) && !entityTables.has(table);
+    })
+    .map((s) => s.label);
+}
+
 /** The columns of the migration-only tables, from their `CREATE TABLE`. */
 function rawColumns(): FoundColumn[] {
   const out: FoundColumn[] = [];
@@ -240,13 +302,54 @@ describe('account erasure coverage (social)', () => {
 
   it('knows every table the migrations create without an entity', () => {
     const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
-    const created = new Set<string>();
-    for (const sql of migrationSql()) {
-      for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS "?([a-z_]+)"?/g)) created.add(m[1]);
-    }
+    const created = tablesAfterMigrations();
     const unknown = [...created].filter((t) => !entityTables.has(t) && !RAW_TABLES.includes(t));
     expect(unknown).toEqual([]);
     expect(RAW_TABLES.filter((t) => !created.has(t))).toEqual([]);
+  });
+
+  it('has no erasure statement naming a table the migrations dropped, unless it is existence-guarded', () => {
+    const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
+    expect(staleStatements(ERASURE_STATEMENTS, tablesAfterMigrations(), entityTables)).toEqual([]);
+  });
+
+  it('the guard is not vacuous: an unguarded statement on a dropped table is reported', () => {
+    const live = tablesAfterMigrations();
+    // 073 dropped `post_audiences`; the scan must know it is gone.
+    expect(live.has('post_audiences')).toBe(false);
+    const unguarded = { label: 'synthetic', sql: 'DELETE FROM post_audiences WHERE "userId" = $1' };
+    expect(staleStatements([unguarded], live, new Set())).toEqual(['synthetic']);
+    expect(staleStatements([{ ...unguarded, ifTable: 'post_audiences' }], live, new Set())).toEqual(
+      []
+    );
+  });
+
+  it('reads every spelling of a drop, ignores comments, and refuses a drop it cannot parse', () => {
+    const make =
+      'CREATE TABLE IF NOT EXISTS a (x int);\nCREATE TABLE IF NOT EXISTS b (x int);\nCREATE TABLE IF NOT EXISTS c (x int);\n';
+    expect([...tablesAfterMigrations([make, 'DROP TABLE a;'])].sort()).toEqual(['b', 'c']);
+    expect([
+      ...tablesAfterMigrations([make, 'DROP TABLE IF EXISTS public.a, "b" CASCADE;']),
+    ]).toEqual(['c']);
+    // A commented DOWN block creates and drops nothing.
+    expect(
+      [...tablesAfterMigrations([make, '-- DROP TABLE a;\n--   CREATE TABLE z (x int);'])].sort()
+    ).toEqual(['a', 'b', 'c']);
+    // Dropped then re-created in one file: back.
+    expect([
+      ...tablesAfterMigrations([
+        'CREATE TABLE IF NOT EXISTS a (x int);\nDROP TABLE a;\nCREATE TABLE a (x int);',
+      ]),
+    ]).toEqual(['a']);
+    expect(() => tablesAfterMigrations(['DROP TABLE a\n  , b ;', 'DROP TABLE $$x$$;'])).toThrow(
+      /cannot parse/
+    );
+  });
+
+  it('a guarded statement names the table it is guarded on', () => {
+    for (const s of ERASURE_STATEMENTS.filter((x) => x.ifTable)) {
+      expect(s.sql).toContain(s.ifTable);
+    }
   });
 
   it('gives every column that can hold an account id a disposition', () => {

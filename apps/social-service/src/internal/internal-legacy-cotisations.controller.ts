@@ -1,14 +1,7 @@
 import { Body, Controller, Headers, HttpCode, Logger, Post } from '@nestjs/common';
 import { ClaimOutcome, LegacyCotisationService } from '../users/legacy-cotisation.service';
+import { LegacyClaimBodyDto } from './internal-lydia-bodies.dto';
 import { assertInternalSecret } from './internal-secret.util';
-
-/** Identity core-service resolved from the identity provider, for one sign-in. */
-interface ClaimRequestBody {
-  userId: string;
-  firstName: string | null;
-  lastName: string | null;
-  promo: number | null;
-}
 
 /**
  * Claims the cotisations a legacy estate recorded for a user who is signing in.
@@ -30,7 +23,7 @@ export class InternalLegacyCotisationsController {
   @HttpCode(200)
   async claim(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: ClaimRequestBody
+    @Body() body: LegacyClaimBodyDto
   ): Promise<ClaimOutcome> {
     assertInternalSecret(secret);
     const outcome = await this.legacyCotisations.claimFor({
