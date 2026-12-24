@@ -89,6 +89,20 @@ export class PlatformConfig {
   callAnswerUnlockMode!: CallAnswerUnlockMode;
 
   /**
+   * DEAD COLUMN (migration 021): the live replays switch was removed on 2026-12-24 and NOTHING reads or
+   * writes it any more - replays are always on. It stays mapped, and in the database, only so that an
+   * image older than this change keeps working (it reads the column at every live start); the drop is
+   * the held migration of docs/wiki/backlog.d/drop-live-replays-mode-column.md. Never use it.
+   */
+  @Column({
+    name: 'live_replays_mode',
+    type: 'varchar',
+    length: 16,
+    default: 'off',
+  })
+  liveReplaysMode?: string;
+
+  /**
    * Whether the Mail tab (the school mailbox inside Canari) is shown to eligible accounts (migration
    * 033). Published by `GET /api/version` as `mail.mode`; it does NOT gate the web relay, which is
    * chat-gateway's own `MAIL_RELAY_ENABLED`.

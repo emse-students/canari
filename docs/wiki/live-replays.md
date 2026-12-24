@@ -298,7 +298,7 @@ are its own constant whatever the reels' retention becomes.
 
 | Service | File | What | Held? |
 | --- | --- | --- | --- |
-| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern; dropped by core `053` ([removal](#the-platform-switch-is-removed-2026-12-24)) | plain (additive) |
+| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern; now a dead column, its drop is [planned](backlog.d/drop-live-replays-mode-column.md) ([removal](#the-platform-switch-is-removed-2026-12-24)) | plain (additive) |
 | social | `156_live_replays.sql` | `lives."keepsReplay"`; `posts."liveId"` (FK to `lives`, no cascade) + its UNIQUE partial index; `posts_kind_shape` re-created with `replay`; the expiry index re-created on every row with an `expiresAt` (`idx_posts_expiry`, read by the worker for reels and replays alike); `live_replay_cap_evictions` | plain - every statement on the allowlist of `migration-hold.sh` |
 
 (`154` and `155` are taken by open drafts #3233 and #3237.) **No held migration**: nothing is
@@ -942,8 +942,7 @@ rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-c
 
 `platform_config.live_replays_mode` was a rollout switch: `on` in production since 2026-11-19, several stables
 since, so under the owner's rule of 2026-12-23 ([decision](decisions/2026-12-23/admin-platform-redesign.md)) it goes.
-Gone: the column (core migration `053`, HELD like every `DROP COLUMN`), the entity field, the
-`/admin/platform` control and its confirmation, social-service's `live-replays-mode.ts`, and the client's wait on
+Gone: the `/admin/platform` control and its confirmation, social-service's `live-replays-mode.ts`, and the client's wait on
 `/api/version` before a posts read (`liveReplaysWanted`, `awaitVersionFirstAttempt`, which also fixed the cold-load
 ordering of 2026-12-13 by construction: nothing is awaited). `keepsReplay` is now the organiser's switch alone. The
 kill switch for a live is still `lives_mode`.
@@ -951,4 +950,7 @@ kill switch for a live is still `lives_mode`.
 **The one thing kept, a legacy shim:** `GET /api/version` still publishes `liveReplays: { mode: 'on' }`, because every
 client from `1.7.0` up reads an absent field as `off` and would hide every replay surface
 ([legacy-compatibility](legacy-compatibility.md#the-live-replays-field-of-apiversion-published-as-a-constant-2026-12-24)).
-Test: `version.service.spec.ts`.
+**The column stays, dead** (core `platform_config.live_replays_mode` and its CHECK, mapped in the entity with a
+warning): an image older than this change reads it at every live start and would answer 500 without it, and
+its drop is a HELD migration that would block a stable. The drop is the
+[backlog entry](backlog.d/drop-live-replays-mode-column.md). Test: `version.service.spec.ts`.
