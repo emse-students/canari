@@ -51,6 +51,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # `ready_for_review` IS A TRIGGER SINCE 2026-12-24: a DRAFT runs nothing heavy (see `changes`), so
+    # taking it out of draft is what starts the one full run on the head.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # Kept for a hand re-run of the suite on `main` after an infrastructure fault. It used to exist
@@ -71,9 +74,10 @@ on:
 # never cancelled: a `push` on `main` and a `workflow_dispatch` are what `release-preflight.sh`
 # reads as the verdict on a commit, so they are neither cancelled nor serialised. The cancelled
 # run's `CI passed` is on the OLD head (a check belongs to a commit): the new head has its own, and
-# `arm-auto-merge.yml` reads the newest `CI passed` ON THE HEAD IT ARMS. This file does not run on
-# `ready_for_review` and reads no draft flag, so taking a draft out of draft starts nothing and
-# cancels nothing.
+# `arm-auto-merge.yml` reads the newest `CI passed` ON THE HEAD IT ARMS. `ready_for_review` is a
+# trigger and shares the pull request's group, so it cancels a draft run still in flight and the
+# full run it starts is the only one left on the head. A DRAFT RUN IS CHEAP AND ITS `CI passed` IS
+# RED ON PURPOSE (see `changes` and `ci-passed`), so a cancelled draft run costs nothing.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -88,6 +92,11 @@ jobs:
   # =================================================================================================
   changes:
     name: Detect changes
+    # THE ONE PLACE A DRAFT IS DECIDED (owner, 2026-12-24: "Fais des PR plus grosses, histoire d'avoir
+    # moins de CI"). A draft pull request skips this job, and every heavy job `needs` it, so a draft
+    # takes no runner at all; `ci-passed` alone runs and reports it red. `ready_for_review` starts the
+    # full run. `push` and `workflow_dispatch` carry no pull request, so the predicate is true there.
+    if: ${{ github.event.pull_request.draft != true }}
     # THE ONE JOB THAT CANNOT READ THE DECISION, because it makes it: it waited 8-24 min for a hosted
     # runner and every other job waits behind it. So its `runs-on` restates the EVENT half of
     # ci-runner.sh (a push, a workflow_dispatch, or a pull request whose head repository is this one,
@@ -1606,7 +1615,7 @@ jobs:
   dependency-ceiling:
     name: Dependency ceiling
     if: >
-      github.event_name == 'pull_request' &&
+      github.event_name == 'pull_request' && github.event.pull_request.draft != true &&
       (github.event.pull_request.user.login == 'dependabot[bot]' ||
       startsWith(github.event.pull_request.head.ref, 'deps/lock-refresh/'))
     runs-on: ubuntu-24.04
@@ -2031,9 +2040,23 @@ jobs:
       - name: Every job either passed or had nothing to do
         env:
           RESULTS: ${{ toJSON(needs) }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           set -euo pipefail
           echo "$RESULTS"
+          # A DRAFT RUNS NO SUITE, so every need below is `skipped`, which this check counts as a pass.
+          # A skipped REQUIRED check also reads as satisfied, so the draft's answer must be a failure,
+          # never a skip: no draft can be armed on an empty suite. `gh pr ready` starts the full run.
+          if [ "${DRAFT:-}" = 'true' ]; then
+            echo "::error::This pull request is a draft: the suite did not run. Mark it ready (gh pr ready) to start the one full run."
+            exit 1
+          fi
+          # `changes` runs on every non-draft event; skipped there would make every other need skip
+          # and the aggregation pass on nothing.
+          if [ "$(echo "$RESULTS" | jq -r '.changes.result')" != 'success' ]; then
+            echo "::error::Detect changes did not succeed, so no job was decided."
+            exit 1
+          fi
           failed="$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"')"
           if [ -n "$failed" ]; then
             echo "::error::CI did not pass:"
