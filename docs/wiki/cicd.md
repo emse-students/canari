@@ -2384,9 +2384,15 @@ runner, or is not one of the two, is a real failure and is never touched. Only t
 **The cap is durable state**: the run's `run_attempt`. A run is rerun only while it is below 3, so
 three attempts in all. **Every rerun is a `::warning::`** naming run, job and attempt, and the sweep
 ends with a counted summary line; a refused API call is an `::error::` and a red run. By hand:
-dispatch `scheduled.yml` with `job: macos-rerun` (`dry_run` lists without rerunning). A rerun of a
-release run re-reads the SAME tag, so `release-preflight.sh` still refuses it once a newer
-pre-release shipped.
+dispatch `scheduled.yml` with `job: macos-rerun` (`dry_run` lists without rerunning). **A job rerun
+skips the preflight**: it re-runs only the job and its dependents, and `preflight` and `bump` are
+not dependents of `ios`, so the currency gate never runs again. Left alone, a superseded alpha
+would rebuild its old sha for TestFlight and a superseded stable would redeploy production at the
+old version (`serve-prod` needs `ios`). So the sweep asks the question itself, through the
+preflight's own `classify_prerelease_currency` (store-band order, valid for a stable too), and
+reruns a release run only when its tag answers `current`. A `ci.yml` run is rerun only if its pull
+request is open and its head is still the PR's (or branch's) head, and no OTHER job really failed
+(`CI passed` would fail anyway). No run older than 48 h is touched, on top of the 30-run window.
 
 **Does the PR iOS compile run only for iOS code?** Yes: `compile-ios-app` is gated on
 `run-ios-app`, set by `ci-scopes.sh` only for `gen/apple`, Swift/ObjC sources, plugin/patch `ios`
