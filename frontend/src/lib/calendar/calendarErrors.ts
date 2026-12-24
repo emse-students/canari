@@ -39,6 +39,16 @@ const BY_CODE: Record<string, () => string> = {
   CALENDAR_NEUTRAL_NO_PARTNERS: m.calendar_error_neutral_no_partners,
   CALENDAR_NEUTRAL_NO_FORM: m.calendar_error_neutral_no_form,
   CALENDAR_NEUTRAL_LINKED_POST: m.calendar_error_neutral_linked_post,
+  // A recurring event (owner, 2026-12-24): the server's typed refusals of a rule.
+  RECURRENCE_UNTIL_REQUIRED: m.calendar_recurrence_error_until_required,
+  RECURRENCE_UNTIL_INVALID: m.calendar_recurrence_error_until_invalid,
+  RECURRENCE_UNTIL_BEFORE_START: m.calendar_recurrence_error_until_before_start,
+  RECURRENCE_UNTIL_TOO_FAR: m.calendar_recurrence_error_until_too_far,
+  RECURRENCE_WEEKDAYS_INVALID: m.calendar_recurrence_error_weekdays,
+  RECURRENCE_INTERVAL_INVALID: m.calendar_recurrence_error_interval,
+  RECURRENCE_START_NOT_ON_WEEKDAY: m.calendar_recurrence_error_start_weekday,
+  RECURRENCE_TOO_MANY_SESSIONS: m.calendar_recurrence_error_too_many,
+  RECURRENCE_NOT_FOR_BREAK: m.calendar_recurrence_error_break,
   // An institution's reach (owner, 2026-11-13): the posts' four codes, an event's sentences.
   [INSTITUTION_REACH_REQUIRED]: m.event_reach_required,
   [INSTITUTION_REACH_NOT_OFFERED]: m.event_reach_not_offered,

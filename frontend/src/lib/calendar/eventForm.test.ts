@@ -13,6 +13,7 @@ import {
   type EventFormValues,
 } from './eventForm';
 import { emptyReachDraft } from '$lib/posts/institutionReach';
+import { blankRecurrenceDraft } from './recurrence';
 import { toDatetimeLocalValue } from '$lib/utils/dates';
 
 /**
@@ -40,6 +41,7 @@ const BASE: EventFormValues = {
   reach: emptyReachDraft(),
   reachRequired: true,
   reachTouched: false,
+  recurrence: blankRecurrenceDraft(),
 };
 
 const SIDE_ORGANISER = () => Promise.resolve({ side: 'organiser' as const });

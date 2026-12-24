@@ -59,6 +59,7 @@
   import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import { eventKey, onePerEvent } from '$lib/calendar/eventKey';
 
   interface Props {
     associationId: string;
@@ -116,6 +117,7 @@
         to,
         includePending: true,
         includeRejected: canEdit,
+        occurrences: true,
       }),
   });
 
@@ -225,8 +227,11 @@
   const validatedEvents = $derived(
     agenda.events.filter((e) => (e.status ?? 'validated') === 'validated')
   );
-  const pendingEvents = $derived(agenda.events.filter((e) => e.status === 'pending'));
-  const rejectedEvents = $derived(agenda.events.filter((e) => e.status === 'rejected'));
+  // One entry per EVENT: a series is validated once, whatever its number of sessions.
+  const pendingEvents = $derived(onePerEvent(agenda.events.filter((e) => e.status === 'pending')));
+  const rejectedEvents = $derived(
+    onePerEvent(agenda.events.filter((e) => e.status === 'rejected'))
+  );
 
   // The calendar shows validated + pending events (pending rendered greyed-out via MonthCalendarGridRich),
   // never rejected ones (those only appear in the management section below).
@@ -260,7 +265,7 @@
   }
 
   function handleDetailEdit(ev: AssociationCalendarFeedEvent) {
-    const raw = agenda.events.find((e) => e.id === ev.id);
+    const raw = agenda.events.find((e) => eventKey(e) === eventKey(ev));
     if (raw) void openEdit(raw);
   }
 

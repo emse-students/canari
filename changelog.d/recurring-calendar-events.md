@@ -1,0 +1,3 @@
+### Added - an association can file a recurring event
+
+The BDA's theatre every Monday, drawing one Wednesday in two: an event form now has "Répéter cet événement" (chosen weekdays, every N weeks, a mandatory end date proposed at the end of the school year), the agenda and the association page show one entry per session, and the calendar export carries a real recurrence rule that keeps 18:00 at 18:00 across the clock changes. The BDE validates the series once; moving or cancelling one session is served by the API, its screens come next ([calendar-recurrence](docs/wiki/frontend/modules/calendar-recurrence.md)).

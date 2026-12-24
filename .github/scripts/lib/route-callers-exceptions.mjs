@@ -213,6 +213,22 @@ export const EXCEPTIONS = [
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
   })),
+  // --- built ahead of the screen that will call it (recurring events, the exception screens) ---
+  ...[
+    'PUT /api/associations/:id/events/:eventId/occurrences/:key',
+    'DELETE /api/associations/:id/events/:eventId/occurrences/:key',
+  ].map((route) => ({
+    route,
+    category: 'built-ahead',
+    callerSlice:
+      'the exception screens of docs/wiki/backlog.d/calendar-recurrence-exception-screens.md (move, cancel or reword one session)',
+    evidence: {
+      file: 'docs/wiki/backlog.d/calendar-recurrence-exception-screens.md',
+      includes: `\`${route}\``,
+    },
+    reason:
+      'changes or restores one session of a recurring event, built with the series and ahead of the menu on the event detail that will call it',
+  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'PUT /api/media/upload/session/:id/parts/:index',

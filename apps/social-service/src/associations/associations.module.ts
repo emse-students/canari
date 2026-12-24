@@ -6,6 +6,7 @@ import { Association } from './entities/association.entity';
 import { AssociationMember } from './entities/association-member.entity';
 import { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
 import { AssociationCalendarEventCoOwner } from './entities/association-calendar-event-co-owner.entity';
+import { AssociationCalendarEventException } from './entities/association-calendar-event-exception.entity';
 import { AssociationDocument } from './entities/association-document.entity';
 import { DocumentReviewerGrant } from './entities/document-reviewer-grant.entity';
 import { AgendaSubscription } from './entities/agenda-subscription.entity';
@@ -69,6 +70,7 @@ import { RefundsController } from './refunds/refunds.controller';
       AssociationMember,
       AssociationCalendarEvent,
       AssociationCalendarEventCoOwner,
+      AssociationCalendarEventException,
       AssociationDocument,
       DocumentReviewerGrant,
       PosterZone,

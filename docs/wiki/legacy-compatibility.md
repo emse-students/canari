@@ -2121,3 +2121,7 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 (#5222) made the client read a community by its id; builds before it still ask by slug.
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
+
+### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
+
+**What:** a series is one event row with a rule ([calendar-recurrence](frontend/modules/calendar-recurrence.md)). `GET calendar/feed` and `GET associations/:id/events` expand it into one row per session only when the request says `?occurrences=1`; without it they serve the FIRST live session of the window as an ordinary event of that id (`next` mode, `calendar-series-read.ts`). **What an old app does:** it never asks, so it sees a recurring event as a single event on its next date, with no duplicate id (a keyed list refuses duplicates) and no field it must understand; it cannot see the other sessions and has no "Repeat" block. The `.ics` export is a standard RRULE and needs nothing from the app. **Removal:** when `minClientVersion` is at or above the first stable carrying the "Repeat" block (`1.12.4`, floor rule above), `?occurrences=1` becomes the default, the `next` mode and the `seriesModeOf` opt-in are deleted from the two routes and `calendar-series-read.ts`, and the spec of that mode with them.

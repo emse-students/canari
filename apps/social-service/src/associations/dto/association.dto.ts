@@ -7,6 +7,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -377,6 +378,15 @@ export class CreateAssociationCalendarEventDto {
   reach?: InstitutionReachDto;
 
   /**
+   * Makes the event a SERIES (owner, 2026-12-24): `{ weekdays: [1..7], intervalWeeks, until }`. Loosely
+   * typed on purpose: the typed codes (`RECURRENCE_*`) come from `normaliseRecurrence`, which a
+   * generic validation error would pre-empt. `startsAt` is the first session.
+   */
+  @IsOptional()
+  @IsObject()
+  recurrence?: Record<string, unknown>;
+
+  /**
    * Associations ASKED to co-organise this event (D39): each gets a `coorganise` proposal and
    * co-organises only once its publishers accept it. The array bound (10) is only a transport
    * sanity limit: THE CAP IS `MAX_CO_ORGANISERS`, enforced by the service so the refusal is a typed
@@ -423,6 +433,16 @@ export class UpdateAssociationCalendarEventDto {
   linkedFormId?: string | null;
 
   /**
+   * The series rule, replaced (an object) or removed (`null`, the event becomes a single one). A change
+   * drops the exceptions (their keys name instants of the old rule) and sends a validated event back to
+   * the queue, as any date move does.
+   */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsObject()
+  recurrence?: Record<string, unknown> | null;
+
+  /**
    * The co-organisers the form now names (D39; cap in the service, see the create DTO): a new one is proposed, a pending one left
    * out is withdrawn, an accepted one left out is ended. Omit to leave them unchanged.
    */
@@ -446,6 +466,41 @@ export class UpdateAssociationCalendarEventDto {
   @IsOptional()
   @IsEnum(AssociationCalendarEventPresentation)
   presentation?: AssociationCalendarEventPresentation;
+}
+
+/**
+ * What the association changes in ONE session of a series, or from it on (owner, 2026-12-24). The
+ * session is named in the URL by its `t<ms>` key. Cancelling the following sessions ends the series
+ * the day before; every other combination is stored as an exception keyed by the original instant.
+ */
+export class SetCalendarOccurrenceDto {
+  /** `one`: this session only. `following`: this session and every later one. */
+  @IsIn(['one', 'following'])
+  scope: 'one' | 'following';
+
+  @IsOptional()
+  @IsBoolean()
+  cancelled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  description?: string;
+
+  /** Wall-clock minutes the session moves by (negative = earlier), at most one week either way. */
+  @IsOptional()
+  @IsInt()
+  shiftMinutes?: number;
+
+  /** Wall-clock minutes the session lasts. */
+  @IsOptional()
+  @IsInt()
+  durationMinutes?: number;
 }
 
 /** Optional reason provided by the BDE when rejecting a pending calendar event. */

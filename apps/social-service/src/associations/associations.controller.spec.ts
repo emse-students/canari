@@ -932,6 +932,8 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
         selection: { campus: 'gardanne', formation: 'ICM' },
         // Not a one-event link: an anonymous read withholds a public-only event (2026-11-13).
         signedEvent: false,
+        // The calendar app expands a series itself, from its RRULE: the export reads it raw.
+        occurrences: 'raw',
       }
     );
     await expect(ics(controller, { campus: 'paris' })).rejects.toThrow('Unknown campus: paris');
@@ -1250,6 +1252,7 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
       undefined,
       undefined,
       {
+        occurrences: 'raw',
         viewer: { userId: 'holder' },
         selection: { campus: 'saint-etienne', formation: 'ICM' },
       }
@@ -1267,6 +1270,7 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
     expect(service.listAggregatedCalendarFeed).toHaveBeenCalledWith(undefined, undefined, ASSO, {
       viewer: { userId: 'holder' },
       selection: { campus: null, formation: null },
+      occurrences: 'raw',
     });
   });
 

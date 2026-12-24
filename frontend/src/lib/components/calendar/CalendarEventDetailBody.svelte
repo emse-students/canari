@@ -23,6 +23,8 @@
   import { CalendarDays, ClipboardList, Newspaper, Pencil, Trash2 } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { describeRecurrence } from '$lib/calendar/recurrence';
+  import { eventKey } from '$lib/calendar/eventKey';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { Log } from '$lib/utils/Log';
 
@@ -131,7 +133,9 @@
   function toAgendaExport(ev: AssociationCalendarFeedEvent): AgendaExportEvent {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return {
-      id: ev.id,
+      // One session exported alone keeps its own UID: two sessions sharing the series id would
+      // overwrite each other in the calendar app.
+      id: eventKey(ev),
       title: eventSummary(ev),
       description: ev.description,
       startsAt: ev.startsAt,
@@ -212,6 +216,12 @@
     <CalendarDays size={16} class="shrink-0" />
     {formatEventRange(event)}
   </p>
+  {#if event.recurrence}
+    <!-- A session of a series says so: the rule in words, so "every Monday" is read, not guessed. -->
+    <p class="text-text-muted -mt-2 ml-6 text-xs" data-event-recurrence-summary>
+      {describeRecurrence(event.recurrence, intlLocale())}
+    </p>
+  {/if}
 
   {#if associationLogoSrc(event.imageUrl)}
     <!-- THE POSTER IS THE INFORMATION, so it is shown whole. `object-cover` in a 13rem box cut

@@ -172,6 +172,7 @@
         campus: campus || undefined,
         formation: formation || undefined,
         includePending: true,
+        occurrences: true,
       });
     },
   });

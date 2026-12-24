@@ -1,5 +1,6 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
 import type { InstitutionReachPublic, InstitutionReachSpace } from '../../spaces/institution-reach';
+import type { RecurrenceRule } from '../calendar-recurrence';
 
 export enum AssociationCalendarEventStatus {
   Pending = 'pending',
@@ -135,6 +136,19 @@ export class AssociationCalendarEvent {
   /** Internal media-service ID for the poster image (used for cleanup on update). */
   @Column({ type: 'varchar', length: 255, nullable: true })
   imageMediaId: string | null;
+
+  /**
+   * THE RULE OF A RECURRING EVENT (migration 246, owner 2026-12-24): `{weekdays, intervalWeeks, until}`,
+   * NULL on a single event. The row's `startsAt`/`endsAt` are the FIRST session; the others are
+   * computed on read (`calendar-recurrence.ts`), never stored. Set with {@link recurrenceUntil},
+   * never alone (a CHECK says so).
+   */
+  @Column({ type: 'jsonb', nullable: true, default: null })
+  recurrence: RecurrenceRule | null;
+
+  /** `recurrence.until` as a date, so a window query keeps a series that began long ago. */
+  @Column({ type: 'date', nullable: true, default: null })
+  recurrenceUntil: string | null;
 
   @CreateDateColumn()
   createdAt: Date;
