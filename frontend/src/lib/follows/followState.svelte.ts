@@ -513,7 +513,11 @@ export async function tapPerson(userId: string): Promise<FollowStatus | null> {
   persons.set(userId, optimisticStatusAfter(action));
   Log.d('followState.tapPerson', `${action} from ${was ?? 'none'}`);
   try {
-    const { result, status } = await owePersonFollow(userId, action === 'ask' ? 'ask' : 'withdraw');
+    const { result, status } = await owePersonFollow(
+      userId,
+      action === 'ask' ? 'ask' : 'withdraw',
+      was
+    );
     if (at !== epoch) return null;
     if (result === 'dropped') {
       // The server refused and the owed write told the reader: the state goes back.
@@ -545,9 +549,10 @@ export async function tapPerson(userId: string): Promise<FollowStatus | null> {
  */
 export async function owePersonFollow(
   userId: string,
-  want: PersonFollowWant
+  want: PersonFollowWant,
+  was: FollowStatus | null
 ): Promise<{ result: SetWriteResult; status: FollowStatus | null }> {
-  const result = await tapPersonFollow(currentUserId() ?? '', userId, want);
+  const result = await tapPersonFollow(currentUserId() ?? '', userId, want, was);
   Log.d('followState.owePersonFollow', `${want} ${result}`);
   return { result, status: result === 'sent' ? (persons.get(userId) ?? null) : null };
 }

@@ -286,7 +286,8 @@
       // OWED: kept on the device first and sent at once; offline it goes at the reconnect.
       const { result, status } = await owePersonFollow(
         profile.id,
-        action === 'unfollow' ? 'leave' : action
+        action === 'unfollow' ? 'leave' : action,
+        was
       );
       if (result === 'dropped') {
         // The server refused and the owed write told the reader: the state is unchanged.

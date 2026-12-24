@@ -160,6 +160,19 @@ describe('what the server answers at the replay wins', () => {
   });
 });
 
+describe('a refused withdraw or leave', () => {
+  it('puts the ledger back to what stood before the tap, since the server still holds it', async () => {
+    h.withdrawFollowRequest.mockRejectedValueOnce(new ApiRefusalError(403, null, 'no'));
+    expect(await tapPersonFollow(ME, 'p2', 'withdraw', 'pending')).toBe('dropped');
+    h.leaveFollow.mockRejectedValueOnce(new ApiRefusalError(403, null, 'no'));
+    expect(await tapPersonFollow(ME, 'p3', 'leave', 'accepted')).toBe('dropped');
+    expect(seen).toEqual([
+      ['p2', 'pending'],
+      ['p3', 'accepted'],
+    ]);
+  });
+});
+
 describe('a reader who changed meanwhile', () => {
   it('gets nothing written into their ledger and no toast from the earlier reader answer', async () => {
     let answer!: (s: FollowStatus) => void;

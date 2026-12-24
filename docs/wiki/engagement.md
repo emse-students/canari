@@ -1790,7 +1790,7 @@ A post header does not know whether its association is archived (the feed payloa
   `listSuggestedPosts`) do not carry the field; their chips ask as before.
 
 **The ledger** (`follows/followState.svelte.ts`) is the ONE source of truth in the session, and every
-writer goes through it: the chips, the profile page (`askPerson`, `withdrawPerson`, `leavePerson`,
+writer goes through it: the chips, the profile page (`owePersonFollow`, `withdrawPerson`,
 and what its status read found), the association page (`followAssociationLedgered`,
 `unfollowAssociationLedgered`, and what its status read found) and the sent-requests list
 (`withdrawPerson`). The `ProfileFollowersSection` followers list removes a FOLLOWER, which is not a
@@ -1811,8 +1811,8 @@ follow of the reader's, so it writes nothing.
   (`registerPerReaderCache(resetFollowState)`, run on sign-out and account switch); a read, an
   association read or a blocks read that left for account A compares the epoch when it lands and is
   dropped after the switch to B. A chip still on screen reads the reactive epoch and asks again.
-- **Writes are epoch-guarded and win over older reads.** Every writer (the chip taps, `askPerson`,
-  `withdrawPerson`, `leavePerson`, the association pair, and the pages' own status reads) captures
+- **Writes are epoch-guarded and win over older reads.** Every writer (the chip taps, `owePersonFollow`,
+  `withdrawPerson`, the association pair, and the pages' own status reads) captures
   the epoch before its await and writes - or rolls back - nothing if it moved, so a tap on account
   A answered after the switch to B leaves B's ledger alone. A read that left before an association
   write never overwrites it (a per-id write marker in the epoch, as for persons). A page's status

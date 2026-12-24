@@ -42,6 +42,8 @@ export type PersonFollowWant = 'ask' | 'withdraw' | 'leave';
 interface PersonFollowPayload {
   userId: string;
   want: PersonFollowWant;
+  /** Where the pair stood at the tap: what the ledger goes back to when the server refuses the write. */
+  was: FollowStatus | null;
 }
 
 /** Where a delivered write leaves the pair: the ledger learns it through the sink below. */
@@ -96,7 +98,8 @@ export async function deliverPersonFollow(entry: OwedWrite, userId: string): Pro
     }
     if (isTerminalRefusal(error)) {
       console.warn(`[FOLLOW-OWED] ${entry.key} refused: ${String(error)}`);
-      if (p.want === 'ask') tell(userId, p.userId, null);
+      // The server still holds what stood before the tap: the ledger goes back to it.
+      tell(userId, p.userId, p.was);
       // Told only on the screen of the account that tapped: a session that moved on says nothing.
       if (isSessionOf(userId) && isOwedEntryCurrent(userId, entry))
         showToast(describeFollowRefusal(code), 'error');
@@ -105,15 +108,16 @@ export async function deliverPersonFollow(entry: OwedWrite, userId: string): Pro
   }
 }
 
-/** A tap on a person's follow control: `want` is the state wanted. */
+/** A tap on a person's follow control: `want` is the state wanted, `was` where the pair stood. */
 export function tapPersonFollow(
   readerId: string,
   personId: string,
-  want: PersonFollowWant
+  want: PersonFollowWant,
+  was: FollowStatus | null = null
 ): Promise<SetWriteResult> {
   return oweAndSend(readerId, {
     kind: OWED_PERSON_FOLLOW,
     target: personId,
-    payload: { userId: personId, want } satisfies PersonFollowPayload,
+    payload: { userId: personId, want, was } satisfies PersonFollowPayload,
   });
 }
