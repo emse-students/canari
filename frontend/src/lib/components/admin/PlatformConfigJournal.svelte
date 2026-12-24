@@ -10,6 +10,7 @@
     journalValueText,
     type PlatformConfigJournalRow,
   } from '$lib/admin/platformConfigJournal';
+  import { journalFieldLabel, journalValueLabel } from '$lib/admin/platformJournalLabels';
 
   /**
    * "Historique des reglages": who moved which platform setting, from what to what, and when, newest
@@ -108,9 +109,9 @@
         <li class="text-text-main text-sm" data-testid="platform-config-journal-row">
           {m.admin_platform_journal_change({
             actor: journalPersonName(row.actorId, users, namesFailed),
-            field: row.field,
-            from: journalValueText(row.oldValue),
-            to: journalValueText(row.newValue),
+            field: journalFieldLabel(row.field),
+            from: journalValueText(journalValueLabel(row.field, row.oldValue)),
+            to: journalValueText(journalValueLabel(row.field, row.newValue)),
           })}
           <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
         </li>
