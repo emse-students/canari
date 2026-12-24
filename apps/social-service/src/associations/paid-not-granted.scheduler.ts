@@ -12,7 +12,7 @@ const CASHIER_DEBT_TAG = '[LYDIA_CASHIER_DEBT]';
 
 /**
  * THE TIERS PAID FOR AND NOT GRANTED, AND THE TAGS OF DELETED TIERS, REPORTED
- * (docs/wiki/cotisations.md "Rising to a higher tier", "A tier deleted while people still hold it").
+ * (docs/wiki/cotisations-paid-not-granted.md, docs/wiki/cotisations-tiers.md "A tier deleted while people still hold it").
  *
  * A payment taken for something not delivered is recorded `paid_not_granted` (`PurchaseStatus`): a
  * boutique tier the settlement did not grant, a product deleted or a buyer erased before the payment

@@ -31,7 +31,7 @@ vi.mock('$lib/associations/api', async (orig) => ({
 vi.mock('$lib/follows/followState.svelte', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   readAssociationFollowed: vi.fn(async () => false),
-  followAssociationLedgered: follow.answer,
+  oweAssociationFollow: follow.answer,
 }));
 vi.mock('$lib/components/suggestions/FollowAlsoSuggestions.svelte', () => ({ default: () => {} }));
 vi.mock('$app/state', () => ({
@@ -89,21 +89,21 @@ afterEach(() => {
 
 describe('AssociationDetailView, the bell after a follow', () => {
   it('shows the default level once the follow answer says the bell was reset', async () => {
-    follow.answer.mockResolvedValue({ ok: true, bellReset: true });
+    follow.answer.mockResolvedValue({ result: 'sent', bellReset: true });
     await openWithBellOn('none');
     followButton().click();
     await settle();
-    expect(follow.answer).toHaveBeenCalledWith('a1');
+    expect(follow.answer).toHaveBeenCalledWith('a1', 'follow');
     expect(bell().dataset.level).toBe('all');
     expect(getBellLevel).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the level the member chose when the follow reset nothing', async () => {
-    follow.answer.mockResolvedValue({ ok: true, bellReset: false });
+    follow.answer.mockResolvedValue({ result: 'sent', bellReset: false });
     await openWithBellOn('lives');
     followButton().click();
     await settle();
-    expect(follow.answer).toHaveBeenCalledWith('a1');
+    expect(follow.answer).toHaveBeenCalledWith('a1', 'follow');
     expect(bell().dataset.level).toBe('lives');
   });
 });

@@ -456,9 +456,17 @@ export async function syncConnectionAfterWsOpen(
         );
         continue;
       }
-      // requestReAdd handles its own logging, based on the actual outcome.
-      // Another reader: `requestReAdd` classifies and logs its own failure; nothing more to add here.
-      await deps.onGroupMissing(g.groupId).catch(() => {});
+      // `requestReAdd` logs the outcomes it classifies, but not every throw out of it (a read after
+      // its own try blocks): nobody else reads this rejection, so it is logged here and the sweep
+      // goes on to the next group.
+      await deps
+        .onGroupMissing(g.groupId)
+        .catch(
+          swallowed(
+            '[SYNC]',
+            `recovery of the group ${g.groupId.slice(0, 8)} absent from the device`
+          )
+        );
       continue;
     }
 

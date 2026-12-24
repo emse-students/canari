@@ -51,6 +51,40 @@ describe('summaryLines', () => {
     expect(text).toContain('2 typed hidden');
   });
 
+  it('prints an ordering as the right order, each rank with how many placed it right', () => {
+    const ordering = {
+      questions: [
+        {
+          index: 0,
+          question: {
+            kind: 'ordering',
+            prompt: 'Oldest first',
+            points: 1000,
+            timeLimitSec: 20,
+            items: ['C', 'A', 'B'],
+          },
+          reveal: {
+            index: 0,
+            kind: 'ordering',
+            scored: true,
+            correct: [1, 2, 0],
+            counts: [3, 2, 1],
+            answered: 4,
+            correctCount: 1,
+          },
+        },
+      ],
+      ranking: [],
+      othersCount: 0,
+      hiddenPlayers: 0,
+      playerCount: 4,
+    } as unknown as GameResults;
+    const lines = summaryLines(ordering, labels).map((l) => l.text);
+    expect(lines).toContain('1. A: 3');
+    expect(lines).toContain('2. B: 2');
+    expect(lines).toContain('3. C: 1');
+  });
+
   it('prints the ranking by rank, a hidden pseudonym under the neutral label', () => {
     expect(text).toContain('1. Ana - 900 pts');
     expect(text).toContain('2. Hidden name - 700 pts');

@@ -2400,7 +2400,7 @@ export interface CreateProductPayload {
   variantKey?: string;
   /**
    * Membership only: let the server derive a new named tier's `variantKey` from `name`. The admin
-   * screen sends this and never a key - the key is a technical id no person types (cotisations.md).
+   * screen sends this and never a key - the key is a technical id no person types (cotisations-tiers.md).
    */
   deriveVariantKey?: boolean;
   /** Ordinal rank of this tier for future "tier >= N" checks (WP-COT-8, unused today). */
