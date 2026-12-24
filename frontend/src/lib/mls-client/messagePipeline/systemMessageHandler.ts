@@ -25,6 +25,7 @@ import {
 } from '$lib/utils/chat/visibleNotices';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { clearMessageControlRefusals } from '$lib/utils/chat/controlRefusals.svelte';
+import { markQuoteParentDeleted } from '$lib/utils/chat/deletedQuoteParents.svelte';
 import { purgeConversation, retireConversation } from '$lib/utils/chat/conversations';
 import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { recordEviction } from '$lib/utils/chat/eviction';
@@ -241,6 +242,8 @@ async function applyDeletion(targetId: string, ctx: SystemEventContext): Promise
   const tombstoneBody = m.chat_system_message_deleted();
 
   if (target) {
+    // Keyed by id, so a reply quoting a parent this thread never loaded shows the placeholder too.
+    markQuoteParentDeleted(convoKey, targetId);
     if (held && c) {
       conversations.set(convoKey, {
         ...c,

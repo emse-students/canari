@@ -21,7 +21,7 @@ Paths are under `frontend/src/lib/` unless stated.
 | Mentions | `components/shared/MentionComposerInput.svelte`, `composables/useMentionAutocomplete.svelte.ts`, `utils/users/mentionRoster.ts` |
 | Emoji | `components/chat/ComposerEmojiPicker.svelte`, `components/messages/emojiPickerShared.ts`, `EmojiGrid.svelte` |
 | Preview and quote text | `envelope.ts` (`mediaKindLabel`, `previewForMedia`), `utils/chat/messaging.ts` (`quoteReference`) |
-| Quote drawing, captioned bubble | `components/messages/MessageReplyQuote.svelte`, `ReplyMediaThumb.svelte`, `MessageBubble.svelte`, `MessageMediaRenderer.svelte`, `MessageInlineText.svelte`, `utils/chat/quotedMedia.ts` |
+| Quote drawing, captioned bubble | `components/messages/MessageReplyQuote.svelte`, `ReplyMediaThumb.svelte`, `MessageBubble.svelte`, `MessageMediaRenderer.svelte`, `MessageInlineText.svelte`, `utils/chat/quotedMedia.ts`; deleted parent: [reply-quote-deleted-parent](../reply-quote-deleted-parent.md) |
 | Salon edit | `utils/chat/channelEdit.ts`, `utils/chat/channelCrypto.ts` |
 | Photo preparation | `media.ts`, `utils/imageFormat.ts`, `utils/gifClean.ts`, `utils/animatedImageClean.ts` |
 | Native banner wording | `frontend/src-tauri/src/mobile/push_text.rs` |
