@@ -1369,6 +1369,45 @@ export function useMessaging() {
   let rowStoreBlockingSaid = false;
 
   /**
+   * Takes ONE conversation's rows out of the bulk buffer and stores and renders them - the unit both
+   * a window's close ({@link storeBufferedRows}) and a leading group's drained edge
+   * ({@link storeGroupRows}) are made of. Only ever run inside {@link bufferedRowsStored}'s chain.
+   */
+  async function storeOneConversationRows(
+    ctx: MessagingContext,
+    contactName: string,
+    origin: 'hold' | 'close'
+  ): Promise<void> {
+    const messages = bulkIngestBuffer.get(contactName) ?? [];
+    if (messages.length === 0) return;
+    // Out of the buffer and counted as being stored IN THE SAME TURN, until this
+    // conversation's outcome: a re-ack does not wait for this store (review of #3887).
+    bulkIngestBuffer.delete(contactName);
+    const release = storingFrames(messages.map((m) => m.frameId));
+    let home: string | null = null;
+    try {
+      // WHERE ITS THREAD IS NOW: a Welcome's re-key during the window moved it under the
+      // joined group's key (review of #4054).
+      home = homeOfRows(ctx, contactName);
+      if (home === null) {
+        // No conversation holds it any more: held as orphans, settled below - stored if
+        // it comes back, dropped and said if it was removed. Never dropped HERE.
+        orphanHeldMessages(contactName, contactName, messages, 'left the map during the window');
+        return;
+      }
+      // ARRIVALS. The bulk buffer holds messages that came over the wire while a drain was
+      // running - they are new to the reader, and until 2026-09-05 this path told nobody
+      // (TAB-1). The restore case is the OTHER caller, in `systemMessageHandler`.
+      // A failed write is kept in `unstoredRowWrites`, answered by the retry below.
+      await batchAddMessages(messages, home, ctx, 'arrival');
+    } catch (e) {
+      keepThrownBatch(ctx, home ?? contactName, messages, origin, e);
+    } finally {
+      release();
+    }
+  }
+
+  /**
    * Stores (and renders) every message the bulk buffer holds now, in the order they arrived, behind
    * any store already running. The buffer is taken when this step's turn comes, not when it is asked.
    *
@@ -1436,38 +1475,7 @@ export function useMessaging() {
           beginBulkUiFlushBench(order.length, benchMessageCount);
           try {
             for (const contactName of order) {
-              const messages = bulkIngestBuffer.get(contactName) ?? [];
-              if (messages.length === 0) continue;
-              // Out of the buffer and counted as being stored IN THE SAME TURN, until this
-              // conversation's outcome: a re-ack does not wait for this store (review of #3887).
-              bulkIngestBuffer.delete(contactName);
-              const release = storingFrames(messages.map((m) => m.frameId));
-              let home: string | null = null;
-              try {
-                // WHERE ITS THREAD IS NOW: a Welcome's re-key during the window moved it under the
-                // joined group's key (review of #4054).
-                home = homeOfRows(ctx, contactName);
-                if (home === null) {
-                  // No conversation holds it any more: held as orphans, settled below - stored if
-                  // it comes back, dropped and said if it was removed. Never dropped HERE.
-                  orphanHeldMessages(
-                    contactName,
-                    contactName,
-                    messages,
-                    'left the map during the window'
-                  );
-                  continue;
-                }
-                // ARRIVALS. The bulk buffer holds messages that came over the wire while a drain was
-                // running - they are new to the reader, and until 2026-09-05 this path told nobody
-                // (TAB-1). The restore case is the OTHER caller, in `systemMessageHandler`.
-                // A failed write is kept in `unstoredRowWrites`, answered by the retry below.
-                await batchAddMessages(messages, home, ctx, 'arrival');
-              } catch (e) {
-                keepThrownBatch(ctx, home ?? contactName, messages, origin, e);
-              } finally {
-                release();
-              }
+              await storeOneConversationRows(ctx, contactName, origin);
               await yieldToMainThread().catch((e: unknown) => {
                 console.error('[ADD_MSG] yielding between buffered batches failed:', e);
               });
@@ -1501,6 +1509,44 @@ export function useMessaging() {
           orphans: framedOrphanCount(),
           threw: true,
         };
+      });
+    bufferedRowsStored = step;
+    return step;
+  }
+
+  /**
+   * Stores and renders the buffered rows of ONE group NOW, the window staying open - the leading
+   * conversation's drained edge ({@link BulkIngestObserver.onGroupDrained}). The scheduler proved the
+   * group's queue empty, so nothing of it is mid-application; what it applied is buffered here, and
+   * the reader who opened it sees those rows (their own sends from another device included) in the
+   * time the group's own frames took, not the whole mailbox's.
+   *
+   * ONLY THAT GROUP'S ROWS, through the same chain and the same per-conversation step as a close: the
+   * framed orphans and the kept batches of other conversations are NOT settled here, because a
+   * Welcome mid-drain may still bring their conversation into the map (settling now would drop them
+   * as removed). Every other group keeps the batched close, so the list is not re-rendered per
+   * conversation. A frame of the group arriving later is buffered again (the window is open) and
+   * stored by the next edge or the close; the frames' acks still wait for the window's close.
+   */
+  function storeGroupRows(ctx: MessagingContext, groupId: string): Promise<void> {
+    const step = bufferedRowsStored
+      .then(async () => {
+        const keys = [...bulkIngestBuffer.keys()].filter(
+          (key) =>
+            key === groupId || ctx.conversations.get(homeOfRows(ctx, key) ?? '')?.id === groupId
+        );
+        if (keys.length === 0) return;
+        const rows = keys.reduce((sum, key) => sum + (bulkIngestBuffer.get(key)?.length ?? 0), 0);
+        console.log(
+          `[CATCHUP] the group ${groupId.slice(0, 8)} led the drain and is drained: ${rows} buffered row(s) shown now, the window stays open`
+        );
+        for (const key of keys) await storeOneConversationRows(ctx, key, 'close');
+      })
+      .catch((e: unknown) => {
+        console.error(
+          `[CATCHUP] storing the drained group ${groupId.slice(0, 8)}'s rows threw:`,
+          e
+        );
       });
     bufferedRowsStored = step;
     return step;
@@ -1598,6 +1644,7 @@ export function useMessaging() {
       onBulkIngestEnd: (phase) => endBulkMessageIngest(getCtx(), phase),
       holdRowsForCheckpoint: () => holdRowsForCheckpoint(getCtx()),
       framesLeftUnstored: () => framesLeftUnstored(),
+      onGroupDrained: (groupId) => storeGroupRows(getCtx(), groupId),
     };
   }
 

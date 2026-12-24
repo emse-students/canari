@@ -25,6 +25,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.ShortcutInfoCompat
 import app.tauri.gallery.AvatarAbsence
 import app.tauri.gallery.ConversationShortcuts
+import app.tauri.gallery.GroupPictures
 import app.tauri.gallery.ShortcutIcons
 import androidx.core.graphics.drawable.IconCompat
 import androidx.work.BackoffPolicy
@@ -77,6 +78,7 @@ import fr.emse.canari.push.GenericBannerLedger
 import fr.emse.canari.push.HandedQuickReplies
 import fr.emse.canari.push.throwableSite
 import fr.emse.canari.push.GroupLocality
+import fr.emse.canari.push.GroupPictureAnswer
 import fr.emse.canari.push.KeyGroupPushJoin
 import fr.emse.canari.push.NotificationLevelGate
 import fr.emse.canari.push.OutboxNudge
@@ -4469,6 +4471,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             known: NotificationManager? = null,
             shortcutId: String? = null,
             detail: String? = null,
+            icon: ConversationShortcutIcon.Source? = null,
         ) {
             val os = if (!PushShowOutcome.readsOs(outcome)) null else try {
                 val manager = known ?: getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -4490,7 +4493,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.w(TAG, "recordShowOutcome: OS notification state unreadable: ${e.javaClass.simpleName}")
                 PushShowOutcome.OsState.UNREAD
             }
-            val line = PushShowOutcome.line(outcome, groupId, channel, os, detail)
+            val line = PushShowOutcome.line(outcome, groupId, channel, os, detail, icon)
             val level = PushShowOutcome.level(outcome, os)
             when {
                 !outcome.recorded -> Log.d(TAG, line) // log-safe: PushShowOutcome.line - an outcome token, an 8-character id prefix, a channel id and OS constants by name
@@ -4768,6 +4771,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             var ended: PushShowOutcome.Outcome? = null
             var endedDetail: String? = null
             var endedShortcut: String? = null
+            var endedIcon: ConversationShortcutIcon.Source? = null
             // The channel the post went out on: a banner held after an inline answer keeps ITS channel.
             var endedChannel: String? = channel
             var noticedIdsOfPost: List<String> = emptyList()
@@ -5007,6 +5011,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // direct-share targets, and a busy salon posting one per message would evict them; the
                 // share sheet offers conversations, not salons (`sharing.md`). A salon keeps its large
                 // icon instead - the speaker's face or initials.
+                var iconSource: ConversationShortcutIcon.Source = ConversationShortcutIcon.Source.LARGE_ICON
                 val conversationShortcutId = if (!isReactionNotif && !groupId.startsWith("channel_") && (isGroup || namesEachSender)) {
                     val plan = ConversationShortcutIcon.plan(
                         isGroup = isGroup,
@@ -5020,7 +5025,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     )
                     publishConversationShortcut(
                         this, groupId, if (isGroup) groupTitle else senderName, plan.icon, plan.person, tapIntent
-                    )
+                    )?.also { iconSource = plan.source }
                 } else null
 
                 // ONE NAME ON A DIRECT MESSAGE. On API 30+ SystemUI titles a shortcut-backed post with the
@@ -5154,6 +5159,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.d(TAG, "showNotification: notifId=$notifId messages=${style.messages.size} group=$isGroup namesEachSender=$namesEachSender")
                 ended = PushShowOutcome.posted(alreadyPosted, replaces != 0L, callHolds)
                 endedShortcut = conversationShortcutId
+                endedIcon = iconSource
                 endedChannel = postChannel
                 // [holdsDirectReply]'s answer for this post: the platform holds the banner after an inline answer.
                 if (heldByReply) endedDetail = "heldByReply=true"
@@ -5163,7 +5169,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             } } finally {
                 // Every return sets `ended`, so null means an exception escaped the section: it is
                 // recorded too, as an ERROR (the caller logs the exception itself).
-                recordShowOutcome(ended ?: PushShowOutcome.Outcome.THREW, groupId, endedChannel, manager, endedShortcut, endedDetail)
+                recordShowOutcome(ended ?: PushShowOutcome.Outcome.THREW, groupId, endedChannel, manager, endedShortcut, endedDetail, endedIcon)
             }
 
             // WRITTEN AFTER THE POST, so a builder that threw on the way here leaves no record of an
@@ -6682,8 +6688,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * and the recipient resolution (status='active') excludes it from message routing.
      * Best-effort, never blocking.
      */
-    private fun markMembershipActive(ctx: PushContext, secret: String, groupId: String) {
-        try {
+    private fun markMembershipActive(ctx: PushContext, secret: String, groupId: String): String? {
+        return try {
             val url = URL("${ctx.baseUrl}/api/mls/push/membership-active")
             val body = JSONObject().apply {
                 put("userId", ctx.userId)
@@ -6700,12 +6706,52 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             try {
                 conn.outputStream.use { it.write(body.toByteArray()) }
-                Log.d(TAG, "markMembershipActive: HTTP ${conn.responseCode} group=$groupId")
+                val code = conn.responseCode
+                Log.d(TAG, "markMembershipActive: HTTP $code group=${ConversationRef.of(groupId)}")
+                if (code == 200 || code == 201) {
+                    // THE GROUP'S PICTURE RIDES THE ANSWER ([GroupPictureAnswer]); a body that cannot be
+                    // read costs the picture only, said once here.
+                    try {
+                        val answer = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        if (answer.isNull("imageMediaId")) null else answer.optString("imageMediaId", "")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "markMembershipActive: the answer's picture id was unreadable: ${e.javaClass.simpleName}")
+                        null
+                    }
+                } else {
+                    null
+                }
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "markMembershipActive: exception: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Keeps the picture the server stated for a group this service has just joined, and fetches its
+     * bytes, so the group's FIRST banner after this carries its picture instead of the title's
+     * initials ([GroupPictureAnswer]). Adds to the set the page states (it replaces the whole set
+     * whenever it runs); never throws - a picture is cosmetic, and the join already succeeded.
+     */
+    private fun keepJoinedGroupPicture(groupId: String, raw: String) {
+        when (val verdict = GroupPictureAnswer.read(raw)) {
+            is GroupPictureAnswer.Verdict.None ->
+                Log.d(TAG, "keepJoinedGroupPicture: the group states no picture (group=${ConversationRef.of(groupId)})")
+            is GroupPictureAnswer.Verdict.Refused ->
+                Log.w(TAG, "keepJoinedGroupPicture: an id of the wrong shape was refused (${verdict.shape}, group=${ConversationRef.of(groupId)})")
+            is GroupPictureAnswer.Verdict.Picture -> try {
+                if (GroupPictures.put(this, groupId, verdict.mediaId)) {
+                    Log.i(TAG, "keepJoinedGroupPicture: picture stated for the group joined in the background (group=${ConversationRef.of(groupId)}) - fetching")
+                    GroupPictures.prefetch(this, mapOf(groupId to verdict.mediaId))
+                } else {
+                    Log.w(TAG, "keepJoinedGroupPicture: the picture was not written (group=${ConversationRef.of(groupId)})")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "keepJoinedGroupPicture: failed: ${e.javaClass.simpleName} (group=${ConversationRef.of(groupId)})")
+            }
         }
     }
 
@@ -8514,7 +8560,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // the foreground path (updateInvitationStatus), so without this call the device stays
             // 'pending' and is never routed as a recipient of subsequent messages (neither real-time
             // nor push). PushSecret because the app may be killed (no JWT). Best-effort.
-            retrievePushSecret(this)?.let { markMembershipActive(ctx, it, groupId) }
+            retrievePushSecret(this)?.let { markMembershipActive(ctx, it, groupId) }?.let { keepJoinedGroupPicture(groupId, it) }
             // The group now exists: drain the queue to process the pending messages.
             val workRequest = OneTimeWorkRequestBuilder<MlsBackgroundWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)

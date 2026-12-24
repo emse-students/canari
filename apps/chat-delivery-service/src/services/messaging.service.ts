@@ -7133,6 +7133,34 @@ export class MessagingService {
   }
 
   /**
+   * The public media id of a group's picture, or null when it has none (or the row is unreadable).
+   *
+   * For the ONE caller that has just proven a seat: `mls/push/membership-active` answers it to a
+   * device that joined natively in the background, which otherwise could only title the group's
+   * notifications with initials until the page was opened and stated the picture itself (owner's
+   * log, 2026-12-24). It is an id of a PUBLIC media object, exactly what `GET mls/users/:id/groups`
+   * already gives every member, and it deliberately does NOT travel in the FCM payload, which Google
+   * carries. A read that fails answers null and says so: the picture is cosmetic, and the activation
+   * it rides on must not fail for it.
+   */
+  async groupImageMediaId(groupId: string): Promise<string | null> {
+    this.logger.debug(`[GROUP_PICTURE] reading the picture id of group=${groupId}`);
+    try {
+      const row = await this.groupRepo.findOne({
+        where: { id: groupId },
+        select: { id: true, imageMediaId: true },
+      });
+      const id = row?.imageMediaId;
+      return typeof id === 'string' && id.length > 0 ? id : null;
+    } catch (e) {
+      this.logger.warn(
+        `[GROUP_PICTURE] the picture id of group=${groupId} could not be read: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return null;
+    }
+  }
+
+  /**
    * THE ONE WRITER OF `active`, AND THE ONE WRITER OF THE REDIS ROUTING SET.
    *
    * That sentence is in this table's entity docblock and it was NOT true until 2026-09-13. Three

@@ -205,10 +205,20 @@ object PushShowOutcome {
      * @param channel        the notification channel id it posts on, null before one was chosen
      * @param os             the OS state, null when not read ([readsOs])
      * @param detail         a short system-worded reason (a withholding level, a push type), or null
+     * @param icon           which picture the post carried ([ConversationShortcutIcon.Source]), or
+     *                       null when the decision never reached the point that chooses one
      */
-    fun line(outcome: Outcome, conversationId: String?, channel: String?, os: OsState?, detail: String? = null): String {
+    fun line(
+        outcome: Outcome,
+        conversationId: String?,
+        channel: String?,
+        os: OsState?,
+        detail: String? = null,
+        icon: ConversationShortcutIcon.Source? = null,
+    ): String {
         val why = detail?.let { " why: ${it.replace('\n', ' ').take(120)}" } ?: ""
-        val head = "[PUSH_SHOW] outcome=${outcome.token} conv=${conversationRef(conversationId)} channel=${channel ?: "?"}"
+        val picture = icon?.let { " icon=${it.token}" } ?: ""
+        val head = "[PUSH_SHOW] outcome=${outcome.token} conv=${conversationRef(conversationId)} channel=${channel ?: "?"}$picture"
         if (os == null) return "$head os: not read$why"
         val drop = if (outcome.posts && osDrops(os)) " -> the OS drops it" else ""
         return head +
