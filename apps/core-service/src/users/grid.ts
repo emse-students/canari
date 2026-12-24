@@ -31,11 +31,8 @@ export function hasFormation(grid: Grid, slug: unknown): slug is string {
 
 /** Whether the formation is attached to the campus: the pair is a couple of the grid. */
 export function hasCouple(grid: Grid, formation: unknown, campus: unknown): boolean {
-  return (
-    typeof formation === 'string' &&
-    typeof campus === 'string' &&
-    grid.formations.some((f) => f.slug === formation && f.campuses.includes(campus))
-  );
+  if (typeof formation !== 'string' || typeof campus !== 'string') return false;
+  return grid.formations.find((f) => f.slug === formation)?.campuses.includes(campus) ?? false;
 }
 
 /** Reads the grid, per call: it is edited at run time, so a cached copy would be a second truth. */
