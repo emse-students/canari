@@ -21,7 +21,6 @@ describe('VersionService', () => {
       livesMode: 'on',
       checkpointSkipMode: 'on',
       callAnswerUnlockMode: 'on',
-      liveReplaysMode: 'on',
       mailMode: 'on',
       pushMode: 'wake',
       groupCallsMode: 'mesh',
@@ -64,7 +63,7 @@ describe('VersionService', () => {
     expect(out.callAnswerUnlock).toEqual({ mode: 'on' });
   });
 
-  it('publishes the live replays switch, which social-service enforces at the start of a live', async () => {
+  it('keeps publishing live replays as always on, the legacy shim of clients that still read the removed switch', async () => {
     const out = await service.getVersion();
 
     expect(out.liveReplays).toEqual({ mode: 'on' });

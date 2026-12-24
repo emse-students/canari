@@ -6,7 +6,7 @@ import type { EntityManager } from 'typeorm';
  *
  * `platform_config.retention_*` is owned by core-service (migration
  * `025_platform_config_retention.sql`, moved at `/admin/platform`) and READ here, straight out of the
- * shared database, as `live-replays-mode.ts` reads its column. Read at the CREATION of an item - a
+ * shared database, as `lives-mode.ts` reads `lives_mode`. Read at the CREATION of an item - a
  * reel's publication, a replay's end - and stamped into its `expiresAt`, so a lowered duration applies
  * to new content only. Never cached: a change holds from the next creation.
  *

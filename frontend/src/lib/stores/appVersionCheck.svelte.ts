@@ -12,7 +12,6 @@ import {
   type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
-  type LiveReplaysMode,
   type MailMode,
 } from '$lib/utils/appVersion';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -163,16 +162,6 @@ export function serverGroupCallsMode(): GroupCallsMode {
  */
 export function serverLivesMode(): LivesMode {
   return lastCheck?.livesMode ?? 'off';
-}
-
-/**
- * The server's live-replays switch as the last `/api/version` answer gave it, `off` before any
- * answer. Reactive like {@link serverLivesMode}. A CLIENT THAT READS `off` NEVER ASKS FOR A REPLAY
- * (`withReplays` is not sent) and draws none: the switch is the server's, the question is the
- * client's (`live/replayAvailability.ts`).
- */
-export function serverLiveReplaysMode(): LiveReplaysMode {
-  return lastCheck?.liveReplaysMode ?? 'off';
 }
 
 /**
@@ -418,12 +407,9 @@ export async function refreshAppVersionCheck(
     return lastCheck ?? cached;
   }
 
-  firstAttempt = new Promise<void>((resolve) => {
-    settleFirstAttempt = resolve;
-  });
   inflight = (async () => {
     try {
-      const live = await fetchServerAppVersionReliable(fetch, () => settleFirstAttempt?.());
+      const live = await fetchServerAppVersionReliable(fetch);
       const serverInfo = live ?? loadCachedServerInfo();
 
       if (live) {
@@ -456,28 +442,10 @@ export async function refreshAppVersionCheck(
     } finally {
       inflight = null;
       verdictSettled = true;
-      settleFirstAttempt?.();
     }
   })();
 
   return inflight;
-}
-
-/** Settles when the in-flight check's FIRST attempt did (see {@link awaitVersionFirstAttempt}). */
-let firstAttempt: Promise<void> | null = null;
-let settleFirstAttempt: (() => void) | null = null;
-
-/**
- * Waits for the version check's FIRST attempt, never its whole retry ladder (3 x 8 s plus backoff,
- * ~26 s with the server unanswered, a captive portal for one). Resolves at once when the verdict is
- * already settled; otherwise starts the check if none is in flight and resolves when its first
- * attempt settled, answer or not. A reader that finds {@link serverLiveReplaysMode} still `off`
- * after this reads WITHOUT replays: decided from the state of the attempt, never from a timer.
- */
-export async function awaitVersionFirstAttempt(): Promise<void> {
-  if (verdictSettled) return;
-  if (!inflight) void refreshAppVersionCheck();
-  await (firstAttempt ?? Promise.resolve());
 }
 
 /**

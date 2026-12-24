@@ -538,12 +538,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     // A cut, a withdrawal, a removal and a replay's moderation read journal themselves (migration 195).
     await createModerationJournal(ds);
     await createModerationJournal(ds);
-    // Core's switch (its migration 021), in the column the start reads, and the `posts` table
+    // Core's `platform_config` (its retention columns are added below), and the `posts` table
     // migration 156 extends with the replay shape - applied TWICE, as every file here.
-    await q(
-      `CREATE TABLE platform_config (id int PRIMARY KEY,
-         live_replays_mode varchar(16) NOT NULL DEFAULT 'off')`
-    );
+    await q(`CREATE TABLE platform_config (id int PRIMARY KEY)`);
     await q(CORE_RETENTION);
     await q(CORE_RETENTION);
     await q(`INSERT INTO platform_config (id) VALUES (1)`);
@@ -577,7 +574,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     // A replay post names its live with no cascade (migration 156): it goes first.
     await q(`DELETE FROM posts`);
     await q(`DELETE FROM live_replay_cap_evictions`);
-    await q(`UPDATE platform_config SET live_replays_mode = 'off'`);
     await q(`DELETE FROM lives`);
     await q(`DELETE FROM live_starts`);
     await q(`DELETE FROM user_blocks`);
@@ -659,6 +655,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     return notices;
   };
   const start = (who = ALICE) => lives.start(who, { key: KEY });
+  /** A live that keeps NO replay: the organiser asked for none, so the trim keeps the window alone and the end deletes it. */
+  const startPlain = (who = ALICE) => lives.start(who, { key: KEY, replay: false });
   const segment = (n: number) => Buffer.from(`sealed segment ${n}`);
 
   it('builds the schema the entities declare: synchronize would change nothing on a live table', async () => {
@@ -839,66 +837,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     });
   });
 
-  describe('the live replays switch, fixed at the start (WP-R1, migrations 156 and core 021)', () => {
-    const keeps = async (id: string) =>
-      (await q(`SELECT "keepsReplay" FROM lives WHERE id = $1`, [id]))[0].keepsReplay;
-
-    it('a live started while the switch is off keeps no replay; on, it does - and a flip mid-live changes neither', async () => {
-      const before = await start();
-      expect(before.keepsReplay).toBe(false);
-      await q(`UPDATE platform_config SET live_replays_mode = 'on'`);
-      expect(await keeps(before.id)).toBe(false);
-      await lives.end(ALICE, before.id);
-
-      const after = await start(BOB);
-      expect(after.keepsReplay).toBe(true);
-      await q(`UPDATE platform_config SET live_replays_mode = 'off'`);
-      expect(await keeps(after.id)).toBe(true);
-      // A viewer is NOT told whether the live is replayed (owner, 2026-11-20); the organiser is.
-      expect(await lives.get(CAROL, after.id)).not.toHaveProperty('keepsReplay');
-      await expect(lives.get(BOB, after.id)).resolves.toMatchObject({ keepsReplay: true });
-    });
-
-    it('a value outside the two refuses the start rather than keep media under it', async () => {
-      // The CHECK of core 021 forbids it; the reader throws if it is ever there.
-      await q(`UPDATE platform_config SET live_replays_mode = 'always'`);
-      await expect(start()).rejects.toThrow(/unknown value/);
-      await expect(q(`SELECT id FROM lives WHERE "broadcasterId" = $1`, [ALICE])).resolves.toEqual(
-        []
-      );
-    });
-
-    it('posts_kind_shape refuses a replay stated in pieces, and the unique index allows ONE replay per live', async () => {
-      const live = await start();
-      const insert = (kind: string, liveId: string | null, durationMs: number | null) =>
-        q(
-          `INSERT INTO posts ("authorId", kind, "durationMs", "expiresAt", "liveId")
-           VALUES ($1, $2, $3, now() + interval '3 days', $4)`,
-          [ALICE, kind, durationMs, liveId]
-        );
-      const code = async (p: Promise<unknown>) =>
-        p.then(
-          () => 'inserted',
-          (e: { code?: string }) => e.code
-        );
-      // 23514: the CHECK; 23503: the foreign key; 23505: the unique index.
-      expect(await code(insert('replay', null, 60_000))).toBe('23514');
-      expect(await code(insert('replay', live.id, null))).toBe('23514');
-      expect(await code(insert('reel', live.id, 60_000))).toBe('23514');
-      expect(await code(insert('replay', '00000000-0000-4000-8000-000000000000', 60_000))).toBe(
-        '23503'
-      );
-      expect(await code(insert('replay', live.id, 60_000))).toBe('inserted');
-      expect(await code(insert('replay', live.id, 60_000))).toBe('23505');
-      // NO CASCADE: a live cannot be deleted under its replay - the purge must wait for the post.
-      expect(await code(q(`DELETE FROM lives WHERE id = $1`, [live.id]))).toBe('23503');
-    });
-  });
-
   describe('live replays: a finished live kept three days as a post (WP-R2, docs/wiki/live-replays.md)', () => {
     const MOD = '9'.repeat(64);
-    const replayOn = () =>
-      q(`UPDATE platform_config SET live_replays_mode = 'on', retention_live_replay_days = 3`);
+    const replayOn = () => q(`UPDATE platform_config SET retention_live_replay_days = 3`);
     const replays = async (liveId: string) =>
       (await q(
         `SELECT p.id, p."authorId", p."durationMs", p."allowReposts", p."studentsOnly",
@@ -1145,13 +1086,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await expect(
         announcer.announce(live.id, { broadcasterId: BOB, associationId: null })
       ).resolves.toBeNull();
-    });
-
-    it('a live started with replays off answers no replay at its end', async () => {
-      await q(`UPDATE platform_config SET live_replays_mode = 'off'`);
-      const live = await finishedLive();
-      await expect(lives.end(ALICE, live.id)).resolves.toMatchObject({ keepsReplay: false });
-      expect(await replays(live.id)).toEqual([]);
     });
 
     it('a live that drained through the sweep publishes there, counted as a replay', async () => {
@@ -1433,8 +1367,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
 
     it('THE TRIM KEEPS THREE HOURS on a live that keeps a replay, and the window alone on one that does not (D1)', async () => {
       const kept = await start(ALICE);
-      await q(`UPDATE platform_config SET live_replays_mode = 'off'`);
-      const plain = await start(BOB);
+      const plain = await lives.start(BOB, { key: KEY, replay: false });
       const total = LIVE_RETAINED_SEGMENTS + 4;
       for (const [who, id] of [
         [ALICE, kept.id],
@@ -1529,8 +1462,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       return live;
     };
 
-    beforeEach(() => q(`UPDATE platform_config SET live_replays_mode = 'on'`));
-
     it('is ON by default, and a start that says off keeps nothing; a non-boolean is refused before anything is written', async () => {
       await expect(lives.start(ALICE, { key: KEY })).resolves.toMatchObject({ keepsReplay: true });
       await lives.end(ALICE, (await q(`SELECT id FROM lives`))[0].id);
@@ -1544,12 +1475,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await expect(q(`SELECT id FROM lives WHERE "broadcasterId" = $1`, [CAROL])).resolves.toEqual(
         []
       );
-    });
-
-    it('the platform switch stays the first lock: replay true with the mode off keeps nothing', async () => {
-      await q(`UPDATE platform_config SET live_replays_mode = 'off'`);
-      const live = await lives.start(ALICE, { key: KEY, replay: true });
-      expect(live.keepsReplay).toBe(false);
     });
 
     it('switched off ON AIR: the answer does not wait for the trim, which then removes the whole backlog in the background; nothing ever turns it back on', async () => {
@@ -1829,7 +1754,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
 
     beforeEach(async () => {
       seq = 0;
-      await q(`UPDATE platform_config SET live_replays_mode = 'on'`);
       await q(`DELETE FROM live_removed_viewers`);
       delete process.env.LIVE_REPLAY_CHAT_ENABLED;
     });
@@ -3623,7 +3547,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       Number((await q(`SELECT count(*) AS n FROM live_segments WHERE "liveId" = $1`, [id]))[0].n);
 
     it('deletes the segments behind the window while the live is ON, in the store, the rows and storedBytes', async () => {
-      const live = await start();
+      const live = await startPlain();
       const total = LIVE_RETAINED_SEGMENTS + 7;
       await ingestMany(live.id, total);
       expect(store.countFor(live.id)).toBe(LIVE_RETAINED_SEGMENTS);
@@ -3642,7 +3566,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     });
 
     it('a viewer at the window edge still gets every segment its manifest names, and one fetched just before a trim', async () => {
-      const live = await start();
+      const live = await startPlain();
       await ingestMany(live.id, LIVE_RETAINED_SEGMENTS + 3);
       const manifest = await lives.manifest(CAROL, live.id);
       expect(manifest.segments).toHaveLength(LIVE_MANIFEST_WINDOW);
@@ -3661,7 +3585,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     });
 
     it('converges after a failed or crashed pass: the rows stay until the store proved the delete', async () => {
-      const live = await start();
+      const live = await startPlain();
       store.failTrim = true;
       await ingestMany(live.id, LIVE_RETAINED_SEGMENTS + 5);
       // The ingests succeeded, nothing was trimmed, every row is still there.
@@ -3701,7 +3625,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     });
 
     it('the end still purges everything, trimmed or not, and the row goes', async () => {
-      const live = await start();
+      const live = await startPlain();
       await ingestMany(live.id, LIVE_RETAINED_SEGMENTS + 4);
       await lives.end(ALICE, live.id);
       await sweeper.sweepOnce();
@@ -3804,8 +3728,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
 
   describe('the sweep (Q5, Q10)', () => {
     it('ends a live whose broadcaster went silent past the window, and deletes it', async () => {
-      const silent = await start(ALICE);
-      const talking = await start(BOB);
+      const silent = await startPlain(ALICE);
+      const talking = await startPlain(BOB);
       await lives.ingest(ALICE, silent.id, 0, segment(0));
       await lives.ingest(BOB, talking.id, 0, segment(0));
       await q(

@@ -157,7 +157,7 @@ at its end) and pruned after the hour. At the edge, nginx limits `PUT` to 2 r/s 
 ### Deletion
 
 At the broadcaster's end the segments and the row are deleted at once unless a viewer still holds a seat; every other end, and any purge that failed
-or waited, is finished by `LiveRetentionScheduler` every 30 s. A live started while `live_replays_mode` is `on` keeps its last 3 hours and publishes a
+or waited, is finished by `LiveRetentionScheduler` every 30 s. A live whose organiser left "Rediffusion" on keeps its last 3 hours and publishes a
 `replay` post instead ([live replays](../live-replays.md)); the rest of this section is the no-replay path (`keepsReplay = false`). Every `[LIVE]` end
 line carries `duration=`, `segments=`, `stored=`, `replay=`.
 

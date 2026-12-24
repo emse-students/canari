@@ -44,12 +44,6 @@ vi.mock('$lib/utils/appVersion', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/appVersion')>()),
   isAndroidTauriRuntime: () => runtime.android,
 }));
-// The platform's replay switch, as `/api/version` last said it: a test turns it on.
-const replays = vi.hoisted(() => ({ mode: 'off' as 'off' | 'on' }));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
-  ...(await orig<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverLiveReplaysMode: () => replays.mode,
-}));
 // The phone apps' settings route: a build that has it is `runtime.android` here, and the spy records the click.
 const settingsPage = vi.hoisted(() => ({ open: vi.fn(() => Promise.resolve()) }));
 vi.mock('$lib/reels/gallery', async (orig) => ({
@@ -125,7 +119,6 @@ afterEach(() => {
   // The visibility test overrides it on the document itself.
   delete (document as unknown as Record<string, unknown>).visibilityState;
   vi.restoreAllMocks();
-  replays.mode = 'off';
   vi.mocked(showConfirm).mockReset().mockResolvedValue(true);
 });
 
@@ -153,20 +146,8 @@ function screen(battery: number | null = null, associationId: string | null = nu
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 
 describe('LiveBroadcaster', () => {
-  it('the Rediffusion switch is shown only while the platform serves replays, ON by default, and Start sends exactly what it says', async () => {
-    // Platform off: no switch, and the start asks for NO replay.
-    const hidden = screen();
-    await settle();
-    expect(q('[data-live-replay-switch]')).toBeNull();
-    expect(hidden.broadcast.replayOffered).toBe(false);
-    q<HTMLButtonElement>('[data-live-start]')!.click();
-    await settle();
-    expect(hidden.deps.startLive).toHaveBeenCalledWith(KEY, undefined, undefined, null, false);
-    while (mounted.length) unmount(mounted.pop()!);
-    document.body.innerHTML = '';
-
-    // Platform on: the switch is there, the effect marks it offered, and the default start keeps it.
-    replays.mode = 'on';
+  it('the Rediffusion switch is ON by default, and Start sends exactly what it says', async () => {
+    // The switch is there, the effect marks it offered, and the default start keeps it.
     const on = screen();
     await settle();
     const box = q<HTMLInputElement>('[data-live-replay-switch] input[type="checkbox"]')!;
@@ -204,7 +185,7 @@ describe('LiveBroadcaster', () => {
     const { deps, broadcast } = screen();
     await settle();
     const text = document.body.textContent!;
-    expect(text).toContain(m.live_rule_audience_member());
+    expect(text).toContain(m.live_rule_audience_member_replay({ days: '@' }).split('@')[0]);
     expect(text).toContain(m.live_rule_moderation());
     expect(text).not.toMatch(/60 minutes|minutes au plus/);
     expect(text).toContain(m.live_rule_background({ seconds: 60 }));
@@ -267,7 +248,7 @@ describe('LiveBroadcaster', () => {
     await settle();
     const text = document.body.textContent!;
     expect(text).toContain(m.live_prelive_as_association({ name: 'BDE' }));
-    expect(text).toContain(m.live_rule_audience_association());
+    expect(text).toContain(m.live_rule_audience_association_replay({ days: '@' }).split('@')[0]);
   });
 
   it('warns under 60 % battery before the live, and not above', async () => {
@@ -330,7 +311,7 @@ describe('LiveBroadcaster', () => {
     expect(q('[data-live-rules]')).toBeNull();
     q<HTMLButtonElement>('[data-live-start]')!.click();
     await settle();
-    expect(f.deps.startLive).toHaveBeenCalledWith(expect.any(String), undefined, 1, null, false);
+    expect(f.deps.startLive).toHaveBeenCalledWith(expect.any(String), undefined, 1, null, true);
   });
 
   it('a suspended member reads it BEFORE Start, with its date; Start is disabled until a re-read clears it', async () => {

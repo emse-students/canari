@@ -48,7 +48,6 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   pushMode: 'full',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
-  liveReplaysMode: 'off',
   mailMode: 'off',
   groupCallsMode: 'off',
   callRelay: 'none',
@@ -323,8 +322,8 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ mediaMaxMb: 300 }]);
   });
 
-  it('asks no question to reopen lives, but asks to close group calls, replays and mail', async () => {
-    route({ ...config(), groupCallsMode: 'mesh', liveReplaysMode: 'on', mailMode: 'on' });
+  it('asks no question to reopen lives, but asks to close group calls and mail', async () => {
+    route({ ...config(), groupCallsMode: 'mesh', mailMode: 'on' });
     await render(FeaturesSection);
     await pick('group-calls-mode', m.admin_platform_group_calls_mode_off());
     await submit();

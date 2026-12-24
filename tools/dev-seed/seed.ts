@@ -598,10 +598,9 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // 041); it is moved to `on` by hand at `/admin/platform` for its readings on both phones, and
         // a reset puts it back.
         call_answer_unlock_mode: 'off',
-        // Dev starts with live replays OFF like every estate (core migration 021); it is moved to
-        // `on` by hand at `/admin/platform` for the readings of docs/wiki/live-replays.md, and a
-        // reset puts it back.
-        live_replays_mode: 'off',
+        // Dead column since 2026-12-24 (the switch was removed, replays are always on): seeded `on`, the
+        // value both estates hold, until its drop (docs/wiki/backlog.d/drop-live-replays-mode-column.md).
+        live_replays_mode: 'on',
         // Dev starts with the Mail tab hidden like every estate (core migration 033); it is moved to
         // `on` by hand at `/admin/platform` for the mail readings, and a reset puts it back.
         mail_mode: 'off',

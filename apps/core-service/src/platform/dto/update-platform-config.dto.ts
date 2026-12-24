@@ -19,7 +19,6 @@ import {
   GROUP_CALLS_MODES,
   MEDIA_MAX_MB,
   LIVES_MODES,
-  LIVE_REPLAYS_MODES,
   MAIL_MODES,
   PUSH_MODES,
   type CallAnswerUnlockMode,
@@ -28,7 +27,6 @@ import {
   type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
-  type LiveReplaysMode,
   type MailMode,
   type PushMode,
 } from '../entities/platform-config.entity';
@@ -86,11 +84,6 @@ export class UpdatePlatformConfigDto {
   @IsOptional()
   @IsIn(CALL_ANSWER_UNLOCK_MODES)
   callAnswerUnlockMode?: CallAnswerUnlockMode;
-
-  /** The live replays switch: `off` deletes a live at its end, `on` keeps a live started now three days. */
-  @IsOptional()
-  @IsIn(LIVE_REPLAYS_MODES)
-  liveReplaysMode?: LiveReplaysMode;
 
   /** The mail switch: `off` hides the Mail tab, `on` shows it to eligible accounts (the web relay has its own switch). */
   @IsOptional()

@@ -5,8 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { MAIL_MODES } from './appVersion';
 
 /**
- * THE MAIL SWITCH IS SPELLED IN FIVE PLACES, AND THEY MUST SPELL IT THE SAME - the reasoning of
- * `liveReplaysModesAgree.test.ts`: the SQL CHECK decides what the column may hold, core's entity
+ * THE MAIL SWITCH IS SPELLED IN FIVE PLACES, AND THEY MUST SPELL IT THE SAME: the SQL CHECK decides what the column may hold, core's entity
  * what the admin route accepts, chat-delivery's what its mail-check round reads (an
  * unknown value there fails every round), this client's list what the platform options offer, and the page labels
  * every one. Read as TEXT, since three copies live in other packages.

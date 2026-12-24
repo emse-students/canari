@@ -40,6 +40,13 @@ reads `1.12.0` (both do).
 | The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
 | The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
 
+### The live replays field of `/api/version`, published as a constant (2026-12-24)
+
+The platform switch `live_replays_mode` is gone ([live-replays](live-replays.md#the-platform-switch-is-removed-2026-12-24)),
+but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionService`), because every build from
+`1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
+**Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor

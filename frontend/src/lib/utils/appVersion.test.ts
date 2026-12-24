@@ -85,7 +85,6 @@ describe('parseServerVersionInfo', () => {
       groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
-      liveReplaysMode: 'off',
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
@@ -247,7 +246,6 @@ describe('buildAppVersionCheckResult', () => {
       groupCallsMode: 'mesh',
       callRelay: 'none',
       livesMode: 'on',
-      liveReplaysMode: 'off',
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
@@ -274,7 +272,6 @@ describe('buildAppVersionCheckResult', () => {
       groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
-      liveReplaysMode: 'off',
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
@@ -356,7 +353,6 @@ describe('fetchServerAppVersionReliable', () => {
       groupCallsMode: 'off',
       callRelay: 'none',
       livesMode: 'off',
-      liveReplaysMode: 'off',
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
@@ -518,28 +514,6 @@ describe('buildUpdateTarget', () => {
     expect(buildUpdateTarget(null, android, 'sideload').url).toBe(
       'https://github.com/emse-students/canari/releases/latest/download/app-universal-release.apk'
     );
-  });
-});
-
-describe('the live replays switch of /api/version', () => {
-  it.each(['off', 'on'] as const)('reads %s', (mode) => {
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', liveReplays: { mode } })?.liveReplaysMode
-    ).toBe(mode);
-  });
-  it.each([undefined, 'on', { mode: 'ON' }, { mode: true }])(
-    'reads %j as CLOSED - a switch that cannot be read fails closed',
-    (raw) => {
-      expect(parseServerVersionInfo({ version: '1.2.3', liveReplays: raw })?.liveReplaysMode).toBe(
-        'off'
-      );
-    }
-  );
-  it('survives the cache round trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', liveReplays: { mode: 'on' } });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.liveReplaysMode).toBe('on');
   });
 });
 

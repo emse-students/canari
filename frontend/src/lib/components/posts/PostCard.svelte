@@ -75,7 +75,6 @@
   import { Clock } from '@lucide/svelte';
   import { isReplay } from '$lib/live/replayTimeline';
   import { replaysAvailable } from '$lib/live/replayAvailability';
-  import { serverLiveReplaysMode } from '$lib/stores/appVersionCheck.svelte';
   import { untrack } from 'svelte';
   import { REACTIONS, reactionCountsOf } from '$lib/posts/reactions';
   import { m } from '$lib/paraglide/messages';
@@ -306,11 +305,11 @@
   /**
    * A LIVE REPLAY (owner, 2026-11-09) is edited by its caption alone, as a reel, but is neither reposted nor republished: it is the
    * live's own three days, not a post another feed carries (the server refuses it with a typed
-   * `POST_REPLAY_NOT_REPOSTABLE`; the menu never offers what it refuses). And with the switch off a
-   * replay left in a cache is not drawn at all.
+   * `POST_REPLAY_NOT_REPOSTABLE`; the menu never offers what it refuses). And with lives compiled
+   * out a replay left in a cache is not drawn at all.
    */
   const replay = $derived(isReplay(localPost));
-  const replayHidden = $derived(replay && !replaysAvailable(serverLiveReplaysMode()));
+  const replayHidden = $derived(replay && !replaysAvailable());
   const canEdit = $derived(localPost.canEdit === true);
   const canPin = $derived(localPost.canPin === true);
   const canReport = $derived(localPost.canReport === true);

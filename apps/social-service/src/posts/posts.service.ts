@@ -2520,7 +2520,7 @@ export class PostsService {
    * cover (`poster`, `posterKey`) and the database's clock (`serverNow`) beside its `expiresAt`, so
    * the feed card draws the time left without the phone's clock (`readReplayRowFacts`). Added at
    * serve time on the cached and the computed page alike, never stored with the page. A page with no
-   * replay - every page while `live_replays_mode` is off - reads nothing and is returned as it is.
+   * replay - a page of a feed with none - reads nothing and is returned as it is.
    * A read that fails is logged at ERROR and the rows go out without the facts - never a 500.
    */
   private async withReplayRowFacts<T>(page: T): Promise<T> {

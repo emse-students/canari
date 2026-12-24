@@ -106,8 +106,8 @@ export class Live {
 
   /**
    * Whether this live is kept as a replay (migration 156, docs/wiki/live-replays.md). On an OPEN
-   * live: written at the start from `platform_config.live_replays_mode`, so a flip of the switch
-   * mid-live never makes half a replay. On an ENDED live: the FINAL verdict, written by every end -
+   * live: written at the start from the organiser's "Rediffusion" switch, so it never changes
+   * mid-live except to off. On an ENDED live: the FINAL verdict, written by every end -
    * the broadcaster's and the sweep's by the 30 s rule, a cut and an erasure `false`.
    */
   @Column({ type: 'boolean', default: false })

@@ -99,7 +99,6 @@ One row, `platform_config` (`id = 1`, defaults written on first read), read and 
 | `call_relay` | `none`, `call-service`, `cloudflare` (`none`) | chat-delivery at a group call's `initiate`; `calls.relay` |
 | `call_answer_unlock_mode` | `off`, `on` | `callAnswerUnlock.mode` |
 | `lives_mode` | `off`, `on` | social-service on every live route ([lives](lives.md)); `lives.mode` |
-| `live_replays_mode` | `off`, `on` | social-service at a live's start ([live-replays](../live-replays.md)); `liveReplays.mode` |
 | `checkpoint_skip_mode` | `off`, `on` | the client's MLS state persister; `checkpointSkip.mode` |
 | `mail_mode` | `off`, `on` | display switch of the Mail tab; `mail.mode` (not the web relay) |
 | `push_mode` | `full`, `wake` (`full`) | what an MLS push tells Google and Apple; `push.mode` |

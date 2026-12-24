@@ -89,8 +89,10 @@ export class PlatformConfig {
   callAnswerUnlockMode!: CallAnswerUnlockMode;
 
   /**
-   * Whether a live started now keeps a three-day replay (migration 021, WP-R1 of the live replays).
-   * Read by social-service at a live's start and fixed on the live row; published by `GET /api/version`.
+   * DEAD COLUMN (migration 021): the live replays switch was removed on 2026-12-24 and NOTHING reads or
+   * writes it any more - replays are always on. It stays mapped, and in the database, only so that an
+   * image older than this change keeps working (it reads the column at every live start); the drop is
+   * the held migration of docs/wiki/backlog.d/drop-live-replays-mode-column.md. Never use it.
    */
   @Column({
     name: 'live_replays_mode',
@@ -98,7 +100,7 @@ export class PlatformConfig {
     length: 16,
     default: 'off',
   })
-  liveReplaysMode!: LiveReplaysMode;
+  liveReplaysMode?: string;
 
   /**
    * Whether the Mail tab (the school mailbox inside Canari) is shown to eligible accounts (migration
@@ -259,18 +261,6 @@ export type CallAnswerUnlockMode = 'off' | 'on';
 
 /** Every {@link CallAnswerUnlockMode}, for the DTO's validation. */
 export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
-
-/**
- * Whether a finished live is kept three days as a replay (docs/wiki/live-replays.md). `off` is today's
- * behaviour (a live is deleted at its end); `on` makes every live STARTED while it holds keep its last
- * three hours and publish a replay at its end. Read by social-service at the start
- * (`lives/live-replays-mode.ts`, the same two values, held together by the column's CHECK and
- * `liveReplaysModesAgree.test.ts`).
- */
-export type LiveReplaysMode = 'off' | 'on';
-
-/** Every {@link LiveReplaysMode}, for the DTO's validation. */
-export const LIVE_REPLAYS_MODES: readonly LiveReplaysMode[] = ['off', 'on'];
 
 /**
  * Whether the Mail tab is shown (decision D12 of the mail client). `off` hides it; `on` shows it to

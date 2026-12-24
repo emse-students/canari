@@ -1,18 +1,12 @@
 import { LIVE_ENABLED } from '$lib/features';
-import type { LiveReplaysMode } from '$lib/utils/appVersion';
 
 /**
- * WHETHER A LIVE REPLAY IS ASKED FOR AND DRAWN (owner, 2026-11-09: nothing when the switch is off):
- * the build's lives switch AND the server's `live_replays_mode`, as `livesAvailability.ts` joins the
- * two locks of lives. The server enforces its own side - it serves no replay to a client that did not
- * ask (`withReplays`) - so this is the CLIENT's half: with the mode off, `listPosts` and `getPost`
- * never ask, and a replay row left in a cache is not drawn.
- *
- * Pure, and given the mode rather than reading it, so a component passes `serverLiveReplaysMode()`
- * inside its own reactive expression and the surface hides on the refresh that closes replays.
+ * WHETHER A LIVE REPLAY IS ASKED FOR AND DRAWN: the build's lives switch alone. The server's platform
+ * switch for replays was removed (replays are always on); the server still enforces its own side - it
+ * serves no replay to a client that did not ask (`withReplays`) - so this is the CLIENT's half.
  */
-export function replaysAvailable(mode: LiveReplaysMode): boolean {
-  return LIVE_ENABLED && mode === 'on';
+export function replaysAvailable(): boolean {
+  return LIVE_ENABLED;
 }
 
 /** What the broadcaster's end screen says of the replay: one value, the server's. */
