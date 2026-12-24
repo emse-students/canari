@@ -14,9 +14,9 @@
    * review. The sheet decides nothing about the send: `onsend` hands the ticks to `ReelCapture`,
    * which writes ONE take and N sends (`sendChatReelTakeTo`) and/or opens the publish step.
    *
-   * THE LIST IS A COURTESY, THE SERVER THE AUTHORITY (`reelSendTargets.ts`): salons are not listed
-   * (RC-8), and the cap on chat targets is the server's `chatReelMaxTargets` carried in as `cap` -
-   * a tick past it is REFUSED WITH A SENTENCE, never silently.
+   * THE LIST IS A COURTESY, THE SERVER THE AUTHORITY (`reelSendTargets.ts`): a salon is listed only
+   * where the member may post (RC-8, `sendableSalonIds`), and the cap on chat targets is the
+   * server's `chatReelMaxTargets` carried in as `cap` - a tick past it is REFUSED WITH A SENTENCE, never silently.
    */
   import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -49,7 +49,7 @@
      * for its subtitle (`reelSendBridge`).
      */
     host: Pick<ReelSendHost, 'conversations' | 'userId'> &
-      Partial<Pick<ReelSendHost, 'groupMembers'>>;
+      Partial<Pick<ReelSendHost, 'groupMembers' | 'workspaces'>>;
     /** The most conversations one take may be sent to (`chatReelTargetCap`): the server's, never a guess. */
     cap: number;
     /** The longest take a conversation accepts (`chatMaxDurationMs`): a longer one can only be posted. */
@@ -192,6 +192,7 @@
       peerNames,
       query: '',
       blockedPeerIds,
+      workspaces: host.workspaces?.() ?? [],
     })
   );
   /** The rows the search keeps (all of them with no search). */
@@ -203,6 +204,7 @@
           peerNames,
           query,
           blockedPeerIds,
+          workspaces: host.workspaces?.() ?? [],
         })
       : listed
   );

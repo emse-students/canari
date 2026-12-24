@@ -178,6 +178,12 @@ interface SalonSend {
    */
   attachment?: true;
   /**
+   * The CanaReel this attachment carries (reels-in-chat 15.4): its media id, declared in clear beside
+   * the ciphertext on EVERY post of this send (the first and each retry), so a salon moderator's
+   * delete can purge the file.
+   */
+  reelMediaId?: string;
+  /**
    * A COMMUNITY POLL (`queueSalonPoll`): the label-free descriptor the server needs to tally it, sent
    * beside the sealed definition. Never given back to the composer, like an attachment: a poll is a
    * form, not a line of text.
@@ -605,7 +611,11 @@ async function takeSalonTurn(
       send.poll,
       send.mentionedUserIds,
       // This queue sends it again after a reload, under the same id: an adopting leader must not.
-      { resentByQueue: true, ...(send.mentionsEveryone ? { mentionsEveryone: true } : {}) }
+      {
+        resentByQueue: true,
+        ...(send.mentionsEveryone ? { mentionsEveryone: true } : {}),
+        ...(send.reelMediaId ? { reelMediaId: send.reelMediaId } : {}),
+      }
     );
     salonSends.delete(messageId);
     endServerHold(messageId);
@@ -760,14 +770,22 @@ async function takeSalonTurn(
  * the server answers or the member discards it: a kill before the answer resumes it from the kept
  * file, which uploads again under the same client id.
  *
+ * @param reelMediaId The CanaReel the attachment carries (reels-in-chat 15.4), declared beside the
+ *   ciphertext on every post of this send so a salon moderator's delete can purge the file.
  * @returns the refusal sentence, or `null` when sent or held for the reconnect.
  */
 export function deliverSalonAttachment(
   messageId: string,
   conversationKey: string,
   payload: Uint8Array,
-  deps: SendMessageDeps
+  deps: SendMessageDeps,
+  reelMediaId?: string
 ): Promise<string | null> {
+  if (reelMediaId) {
+    deps.log(
+      `[SEND] salon attachment ${messageId.slice(0, 8)}... declares reel ${reelMediaId.slice(0, 8)}...`
+    );
+  }
   const send: SalonSend = {
     text: '',
     conversationKey,
@@ -777,6 +795,7 @@ export function deliverSalonAttachment(
     mentionsEveryone: false,
     deps,
     attachment: true,
+    ...(reelMediaId ? { reelMediaId } : {}),
   };
   salonSends.set(messageId, send);
   return deliverSalonSend(messageId, send);

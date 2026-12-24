@@ -2217,6 +2217,7 @@
     const stopReelSendHost = registerReelSendHost({
       conversations: () => globalConvs.conversations.entries(),
       userId: () => globalSession.userId,
+      workspaces: () => globalChannels.channelWorkspaces,
       send: (file, keys, opts) =>
         globalSession.isLoggedIn
           ? globalMessaging.sendChatReelTakeTo(file, keys, msgCtx(), opts)
