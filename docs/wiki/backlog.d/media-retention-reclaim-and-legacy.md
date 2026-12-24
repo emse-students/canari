@@ -14,11 +14,10 @@ target: 1.12.4
 
 ### P2 - Media deletes: the pre-flip checklist, what is left before `MEDIA_DELETE_OUTBOX_APPLY`
 
-Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. Three items still gate ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
+Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. Two items still gate ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
 
 - **(c) `groups.controller.ts` ~588-616**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write.
 - **(e) Per-table scan cost**: the generic reference scan casts every non-`bytea` column to text and runs one query per table (sequential scan, unmeasured, can run minutes). Measure on production's first dry run (the pass logs per-table timings) or scan once per batch.
-- **(f) A pure check that keeps the delete reservation**: `internal/owned` and `internal/owned-public` clear a delete reservation on every owned id, so an asking-only caller would cancel a drain's delete. Close it by listing the consumers in a spec (today only writers that store the id call them) or add a separate read route with its first consumer.
 
 Documented residual of (g): the reconciler registers an object no entry names as ownerless, unclassified and private; an account erasure cannot reach it, only the idle sweep once a class is decided.
 
