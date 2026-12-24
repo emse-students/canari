@@ -112,30 +112,27 @@ Redis would be a second truth to reconcile, so the close is an EVENT, never a po
   `state::close_sockets_of_suspended`: each socket of that account on the process receives an in-band order
   (`CLOSE_ACCOUNT_SUSPENDED`, a string no JSON frame can equal) that its send task answers with a Close frame, code
   `4403`, reason `ACCOUNT_SUSPENDED`, then ends the socket (its `ConnectionGuard` leaves routing and presence as for any
-  end). The order is `send().await`, not `try_send`, so a slow reader's full channel still gets it. A client that
+  end). A client that
   receives the 4403 takes it as the answer (below), so the seat of the 2026-12-22 reading learns of the suspension without a
   request of its own (to read on dev).
 - **The failure rule (a suspension never answers an error after it committed).** `POST /api/users/:id/suspension` answers
   200 with `socketsClosed`: `false` only when core-service could not tell chat-delivery (ERROR in its log). The person
   page then shows an error toast and the suspended person's block offers "Fermer ses connexions ouvertes", which calls
   `POST /api/users/:id/sockets/close`: global admin only, 409 for an account that is not suspended, idempotent, and it
-  writes NOTHING (no second journal row, no second end of sessions, the suspension untouched); the 409 carries the typed
-  code `ACCOUNT_NOT_SUSPENDED` (Paraglide `refusal_account_not_suspended`); a failure of that explicit retry is the 503. `receivers: 0` (no gateway subscribed) is a WARN, not a refusal.
+  writes NOTHING (no second journal row, no second end of sessions, the suspension untouched); the 409 carries `ACCOUNT_NOT_SUSPENDED`; a failure of that explicit retry is the 503. `receivers: 0` (no gateway subscribed) is a WARN, not a refusal.
 - **What covers what.** (1) Every gateway that is subscribed when the event is published closes the account's sockets at once.
   (2) A gateway that was alive but cut off from Redis misses the event while PUBLISH still counts the other gateways and the
   admin sees success: so each time a gateway (re)subscribes to `chat:account_suspended` it asks core-service
   (`POST /api/internal/users/suspended-among`, internal secret, `users."suspendedAt"` is the durable fact) which of the
   accounts it holds sockets for are suspended and closes those with 4403 (`suspended.rs`, `close_suspended_held`).
-  Subscribe comes first and the question after, so a suspension falls on one side or the other, never between. Event-driven,
-  no clock. (3) A gateway restarted after a missed event holds no socket of the account (they died with it and each upgrade
+  Subscribe comes first and the question after, so a suspension falls on one side or the other, never between. (3) A gateway restarted after a missed event holds no socket of the account (they died with it and each upgrade
   is refused). (4) A catch-up question that FAILED (core-service
   down) sets a `pending` flag (ERROR in the gateway log); the next socket admission or the next pub/sub message claims the
   flag and asks once more, and a retry that fails arms the next one (`suspended.rs`, `CatchUp`; no timer). What is NOT
   covered: a gateway that sees no admission and no message at all after a failed question (the admin's "close their open
   connections" is the manual answer), and the two sockets below. The gateway needs `CORE_SERVICE_URL` and
   `INTERNAL_SECRET` (both compose files and both estates carry them); like `DELIVERY_SERVICE_URL` and `INTERNAL_SECRET` for
-  presence, a missing one is accused at ERROR at BOOT and the gateway keeps serving messages (the relay's config, by contrast,
-  stops the gateway because an open relay is a door; a missing catch-up is a hole of one rare case).
+  presence, a missing one is accused at ERROR at BOOT and the gateway keeps serving messages.
 - **A lift followed at once by a re-login can race a late event**: an event delayed past the lift (Redis delivers in
   milliseconds, so the window is that long) would close the person's fresh socket with 4403, and the client would note a
   suspension that no longer holds; the note is cleared by the next sign-in or sign-out (`auth.ts`, `clearAccountSuspension`),
@@ -146,12 +143,10 @@ Redis would be a second truth to reconcile, so the close is an EVENT, never a po
 - **The client** takes close code 4403 as the answer (`WebMlsService` `onclose` -> `noteSuspensionFromCloseCode`): the
   suspension path runs at once and no reconnect is dialled to be refused with a 403 (web service only; the native service
   reaches the same state through the refused reconnect and the probe).
-- Tests: `chat-gateway` `handlers.rs` (`a_suspended_account_socket_is_closed_with_its_code_and_a_neighbour_is_not` and
-  `a_resubscribing_gateway_closes_the_socket_of_an_account_suspended_while_it_was_cut_off`, real sockets and a stub core; the
-  mutations that drop the send-task arm or the catch-up close fail them), `suspended.rs`, `PersonModerationTab.suspension`,
-  `WebMlsService.suspensionClose`, `subscribers.rs` (`suspended_user_of`),
-  chat-delivery `internal.controller.suspension.spec.ts`, core `suspended-sockets.service.spec.ts` and the order and
-  retry cases of `account-suspension.controller.spec.ts`.
+- Tests: `chat-gateway` `handlers.rs` (real sockets and a stub core; dropping the send-task arm or the catch-up
+  close fails them), `suspended.rs`, `subscribers.rs`, `PersonModerationTab.suspension`, `WebMlsService.suspensionClose`,
+  chat-delivery `internal.controller.suspension.spec.ts`, core `suspended-sockets.service.spec.ts` and
+  `account-suspension.controller.spec.ts`.
 
 ## Who may, and what is refused
 
