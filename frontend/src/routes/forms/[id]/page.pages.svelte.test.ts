@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import { SocialApiError } from '$lib/associations/api';
 
-const form = vi.hoisted(() => ({ items: [] as unknown[] }));
+const form = vi.hoisted(() => ({ items: [] as unknown[], answered: false }));
 const submitForm = vi.hoisted(() => vi.fn());
 
 vi.mock('$app/state', () => ({
@@ -44,10 +44,27 @@ vi.mock('$lib/forms/api', async (orig) => ({
       basePrice: 0,
       allowCashPayment: false,
       isPublic: false,
+      allowAnswerEdit: true,
     }),
+  getMyEditableAnswers: () =>
+    Promise.resolve(
+      form.answered
+        ? [
+            {
+              id: 's1',
+              formId: 'f1',
+              answers: {},
+              totalPaid: 0,
+              paymentStatus: 'none',
+              createdAt: '2026-11-01T10:00:00Z',
+              lockedItemIds: [],
+            },
+          ]
+        : []
+    ),
   checkSubmission: () =>
     Promise.resolve({
-      hasSubmitted: false,
+      hasSubmitted: form.answered,
       formFull: false,
       pricing: null,
       productGridPrices: PRICES,
@@ -93,6 +110,7 @@ beforeEach(() => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   Element.prototype.scrollIntoView = vi.fn();
   form.items = ITEMS;
+  form.answered = false;
 });
 afterEach(() => {
   submitForm.mockReset();
@@ -218,6 +236,29 @@ describe('a priced shop form cut into pages (member page)', () => {
     sendButton()!.click();
     await settle();
     await vi.waitFor(() => expect(submitForm).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(progress()).toBe(at(1));
+  });
+});
+
+describe('leaving an edit - the next view opens on the first page', () => {
+  it('cancelling a change made from the last page shows the first page again', async () => {
+    form.answered = true;
+    form.items = [
+      { id: 'a', label: 'Nom', required: false, type: 'short_text' },
+      { id: 's1', type: 'section_block', label: 'Etape 2' },
+      { id: 'b', label: 'Mail', required: false, type: 'short_text' },
+      { id: 's2', type: 'section_block', label: 'Etape 3' },
+      { id: 'c', label: 'Motif', required: false, type: 'short_text' },
+    ];
+    await render();
+    document.querySelector<HTMLElement>('[data-testid="form-edit-open"]')!.click();
+    await settle();
+    expect(progress()).toBe(at(1));
+    await click('form-pager-next');
+    await click('form-pager-next');
+    expect(progress()).toBe(at(3));
+    document.querySelector<HTMLButtonElement>('[data-testid="form-edit-banner"] button')!.click();
     await settle();
     expect(progress()).toBe(at(1));
   });

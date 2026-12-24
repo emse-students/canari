@@ -958,6 +958,8 @@
       if (shownAnswer?.id === id) shownAnswer = { ...shownAnswer, answers: saved };
     }
     editing = null;
+    // The next answer (or the one read back) opens on the first page, not wherever the edit ended.
+    tracker.reset();
     missingAnswer = null;
     error = '';
     selections = submitted

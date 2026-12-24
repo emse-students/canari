@@ -19,11 +19,15 @@ export function createPageTracker<T extends { id: string; type?: string }>(
   let lastIndex = $state(0);
   const now = $derived(resolvePage(pages(), key, lastIndex));
 
-  // The log of a page that vanished lives here, not in the derived above.
+  // A page that vanished (a condition) is logged ONCE and the key is rebased onto the page the reader
+  // was kept on, so the next change of the pages does not log or resolve it again.
   $effect(() => {
     const list = pages();
     if (key !== null && !list.some((page) => page.key === key)) {
+      const kept = list[now];
       Log.d(tag, `page ${key} is gone: the reader is kept on page ${now + 1} of ${list.length}`);
+      key = kept?.key ?? null;
+      lastIndex = now;
     }
   });
 
@@ -31,7 +35,7 @@ export function createPageTracker<T extends { id: string; type?: string }>(
   async function goTo(index: number, scroll = true): Promise<void> {
     const list = pages();
     const next = clampPage(index, list.length);
-    Log.d(tag, `page ${now} -> ${next} of ${list.length}`);
+    Log.d(tag, `page ${now + 1} -> ${next + 1} of ${list.length}`);
     lastIndex = next;
     key = list[next]?.key ?? null;
     if (!scroll) return;
