@@ -911,14 +911,14 @@ mod tests {
             PushLanguage::French,
         )
         .expect("an invitation is a visible message");
-        assert_eq!(text, "vous a invité à rejoindre « Gala »");
+        assert_eq!(text, "t'a invité à rejoindre « Gala »");
         let bare = format_system_event_text(
             "channel_invitation",
             r#"{"channelId":"c1"}"#,
             PushLanguage::French,
         )
         .expect("an invitation naming nothing still says what it is");
-        assert_eq!(bare, "vous a invité à rejoindre une communauté");
+        assert_eq!(bare, "t'a invité à rejoindre une communauté");
     }
 
     #[test]

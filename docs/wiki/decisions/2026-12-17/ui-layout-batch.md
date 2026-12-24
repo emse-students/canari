@@ -50,8 +50,7 @@ string of a value (a plural variant hides in an array) and fails on a pronoun or
 explicit non-verb list (chez, assez, nez...) and a participle after ont / sont / sauvegardes. **No count-based exemption**: a family
 left for later breaks when another pull request merges into the same file. Reciprocal sentences were reworded rather than left
 plural. The conversion was done by a re-runnable script (rule table plus per-key overrides, read key by key), so a fresh merge of
-main is converted by running it again. **Left:** the Android `strings.xml`, the iOS strings and `push_text.rs` (native, verified by
-compiling) still say vous.
+main is converted by running it again. The native strings (Android `strings.xml`, the iOS and extension `fr.lproj` files, `push_text.rs`) were converted 2026-12-24 and are held by the same test (their own mention "Toi" replaces "Vous" as the self sender).
 
 ## Back arrow: what moved, what waits
 

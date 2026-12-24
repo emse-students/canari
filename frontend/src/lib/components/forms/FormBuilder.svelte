@@ -405,7 +405,7 @@
            never drags from): a real 44 x 44 px area, marked as the handle. -->
       <span
         data-drag-handle
-        class="text-text-muted/50 hidden min-h-11 w-11 shrink-0 cursor-grab items-center justify-center active:cursor-grabbing sm:flex"
+        class="text-text-muted hidden min-h-11 w-11 shrink-0 cursor-grab items-center justify-center active:cursor-grabbing sm:flex"
         role="img"
         aria-label={m.form_builder_drag_handle_aria()}
       >
@@ -434,7 +434,7 @@
         <span
           class="min-w-0 flex-1 truncate text-sm font-semibold {item.label || rowTitle
             ? 'text-text-main'
-            : 'text-text-muted/60 italic'}"
+            : 'text-text-muted italic'}"
         >
           {isBlock
             ? rowTitle || currentType?.label()
@@ -469,7 +469,7 @@
     <div class="mb-3 flex items-center gap-2">
       <span
         data-drag-handle
-        class="text-text-muted/50 hidden shrink-0 cursor-grab active:cursor-grabbing sm:block"
+        class="text-text-muted hidden shrink-0 cursor-grab active:cursor-grabbing sm:block"
         aria-hidden="true"
       >
         <GripVertical size={16} />

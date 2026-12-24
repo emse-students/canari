@@ -1,19 +1,9 @@
-## P2 - UI homogeneity: desktop shell, back pattern, dark mode and the tu voice (what is left)
+## P2 - UI homogeneity: desktop shell and the dark-mode placeholder strength (what is left)
 
 target: 1.12.4
 
-_Consolidated by chantier (owner decision, 14 December 2026). 2026-12-17: a batch built the settings master-detail, the
-muted-text and contrast guards, the tu guard and the first back migrations; 2026-12-22: the one back arrow (`BackArrow`, link or step button) and the one empty state are
-migrated everywhere and their guards are absolute, no ratchet (`backPatternGuard.test.ts`, `emptyStateGuard.test.ts`). What follows is only what is left; the decisions are in
+_Consolidated by chantier (owner decision, 14 December 2026). The settings master-detail, the muted-text, contrast and tu guards, the one back arrow, the one empty state, the native "tu" strings and the forms files' muted text are shipped (2026-12-24: the allowlist of faded elements is down to two decorative ones). What follows is only what is left; the decisions are in
 [the batch page](../decisions/2026-12-17/ui-layout-batch.md)._
-
-### P2 - A dedicated dark-mode pass: contrast, shadows, glass
-
-The tokens are held in both themes (`darkContrast.test.ts`) and a faded muted text element is refused
-(`mutedTextOpacity.test.ts`). Left: the 14 allowlisted faded elements in the forms, admin and mail files of the pull requests in
-flight (delete each line of the allowlist as its file is migrated); every placeholder in LIGHT is 2.4:1 (all fade to 50-60%:
-the owner picks a strength, then `darkContrast.test.ts` stops skipping light); the owner's before and after screenshots of the
-dashboard hubs and the Mail compose and search fields (the Mail fields are in the mail pull request).
 
 ### P2 - One desktop grid: navigation on the left, a centred column of limited width
 
@@ -21,8 +11,7 @@ dashboard hubs and the Mail compose and search fields (the Mail fields are in th
 on a route-driven detail, the directory opening a contact card today), read at 1280 and 1920 px before and after. The guard
 refusing a hand-drawn page column is `layout/pageColumn.test.ts` (absolute).
 
-### P3 - the app says "tu" everywhere
+### P2 - Dark mode: the placeholder strength
 
-The French file is converted and guarded (`frenchVoice.test.ts`, no count exemption). Left: the native strings (Android
-`strings.xml`, the iOS strings, `push_text.rs`) still say "vous" and are verified by compiling. The legal texts, the privacy
-policy and the store texts keep their own voice for good (owner, 2026-12-17).
+Every placeholder in LIGHT is 2.4:1 (all fade to 50-60%): the owner picks a strength, then `darkContrast.test.ts` stops skipping
+light. The owner's before and after screenshots of the dashboard hubs and the Mail compose and search fields are also owed.
