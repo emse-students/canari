@@ -1391,13 +1391,12 @@ describe('ChannelService - the community distribution group', () => {
     });
 
     it('keeps the group when the salon went private again before the retirement ran', async () => {
-      // THE RETIREMENT RUNS AFTER THE COMMIT: another admin may have made the salon private again
-      // and the idempotent mint returned this very group. The conditional UPDATE changes no row,
-      // so no delete is sent and the private salon keeps its group.
+      // THE RETIREMENT RUNS AFTER THE COMMIT: another admin may have made the salon private again.
+      // It locks the row, reads it private, and sends no delete: the private salon keeps its group.
       const repos = makeService();
       const channel = arrangePrivateSalon(repos);
       arrangeActorRole(repos, [CHANNEL_PERMISSIONS.MANAGE_CHANNEL]);
-      repos.departures.retirement.rows = [];
+      repos.departures.retirement.row.isPrivate = true;
       global.fetch = answerWith({ deleted: true }) as unknown as typeof fetch;
 
       await repos.service.updateChannelAccess(CHANNEL, USER, false, []);
@@ -1406,12 +1405,91 @@ describe('ChannelService - the community distribution group', () => {
         ([, init]: [unknown, RequestInit]) => init?.method === 'DELETE'
       );
       expect(deletes).toHaveLength(0);
-      expect(repos.departures.retirement.claims).toEqual([[CHANNEL, 'g-chan']]);
+      expect(repos.departures.retirement.row.distributionGroupId).toBe('g-chan');
       expect(channel.distributionGroupId).toBe('g-chan');
       expect(repos.departures.query).not.toHaveBeenCalledWith(
         expect.stringContaining('DELETE FROM distribution_departures'),
         expect.anything()
       );
+    });
+
+    /**
+     * THE RETIREMENT AND THE FLIP TO PRIVATE SERIALISE ON THE SALON ROW, whichever comes first. The
+     * fake runs every transaction one at a time (`exclusive`), as the one row lock does, and the
+     * group service's answers are gated so each side is held mid-flight while the other is started.
+     */
+    describe('a retirement and a flip to private never interleave', () => {
+      const deferred = () => {
+        let release!: () => void;
+        const promise = new Promise<void>((resolve) => (release = resolve));
+        return { promise, release };
+      };
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+      function arrange(gate: 'DELETE' | 'POST') {
+        const repos = makeService();
+        const channel = arrangePrivateSalon(repos, {
+          isPrivate: false,
+          allowedUsers: [],
+          distributionGroupId: null,
+        });
+        arrangeActorRole(repos, [CHANNEL_PERMISSIONS.MANAGE_CHANNEL]);
+        repos.departures.retirement.exclusive = true;
+        const held = deferred();
+        const calls: string[] = [];
+        global.fetch = jest.fn(async (_url: unknown, init?: RequestInit) => {
+          const method = init?.method ?? 'GET';
+          calls.push(method);
+          if (method === gate) await held.promise;
+          return {
+            ok: true,
+            status: 200,
+            text: () => Promise.resolve(JSON.stringify({ groupId: 'g-new', created: true })),
+          } as unknown as Response;
+        }) as unknown as typeof fetch;
+        const retire = () =>
+          (
+            repos.service as unknown as {
+              retireChannelDistributionGroup: (c: unknown, reason: string) => Promise<void>;
+            }
+          ).retireChannelDistributionGroup(
+            { id: CHANNEL, distributionGroupId: 'g-chan' },
+            'made_public'
+          );
+        return { repos, channel, held, calls, retire };
+      }
+
+      it('a retirement that locks first deletes the group BEFORE the flip mints its own', async () => {
+        const { repos, channel, held, calls, retire } = arrange('DELETE');
+        const retiring = retire();
+        await tick();
+        const flipping = repos.service.updateChannelAccess(CHANNEL, USER, true, []);
+        await tick();
+        // The flip waits for the row: it has minted nothing while the delete is in flight. Minted
+        // before the lock, its group could be the one this delete removes.
+        expect(calls).toEqual(['DELETE']);
+        held.release();
+        await Promise.all([retiring, flipping]);
+        expect(calls).toEqual(['DELETE', 'POST']);
+        expect(channel.isPrivate).toBe(true);
+        expect(channel.distributionGroupId).toBe('g-new');
+      });
+
+      it('a flip that locks first commits private, and the retirement then keeps the group', async () => {
+        const { repos, channel, held, calls, retire } = arrange('POST');
+        const flipping = repos.service.updateChannelAccess(CHANNEL, USER, true, []);
+        await tick();
+        const retiring = retire();
+        await tick();
+        // The retirement waits for the row: nothing is deleted while the flip is mid-mint.
+        expect(calls).toEqual(['POST']);
+        // The flip's commit: what the retirement reads once the row is free.
+        repos.departures.retirement.row = { isPrivate: true, distributionGroupId: 'g-chan' };
+        held.release();
+        await Promise.all([flipping, retiring]);
+        expect(calls).toEqual(['POST']);
+        expect(channel.distributionGroupId).toBe('g-new');
+      });
     });
 
     it('mints a group when a PUBLIC salon becomes private, which the row cannot yet say', async () => {

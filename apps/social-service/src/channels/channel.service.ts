@@ -1279,17 +1279,28 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL_GRAINE] retiring group channel=${channel.id} group=${groupId} reason=${reason}`
     );
     try {
-      // THE ROW DECIDES, IN ONE STATEMENT, AND THE DELETE FOLLOWS ONLY WHEN IT CHANGED. This runs
-      // after the save's commit and outside any lock: another admin may have made the salon private
-      // again meanwhile, and the idempotent mint then returned this very group. Deleting it
-      // unconditionally left a private salon with no group. The column is cleared only while the
-      // salon is still public and still names this group; otherwise the group is live.
-      const claimed: unknown[] = await this.memberRepo.manager.query(
-        `UPDATE channels SET "distributionGroupId" = NULL
-          WHERE id = $1 AND "distributionGroupId" = $2 AND NOT "isPrivate" RETURNING id`,
-        [channel.id, groupId]
-      );
-      if (claimed.length === 0) {
+      // ONE ROW LOCK SERIALISES THIS WITH EVERY FLIP TO PRIVATE. This runs after the save's commit,
+      // and another admin may make the salon private again meanwhile. That flip mints its group
+      // UNDER THE SAME ROW LOCK (`updateChannelAccess`), so the two can never interleave: a flip
+      // that locks first commits a private salon and this retirement sees it and keeps the group;
+      // a retirement that locks first deletes the group and clears the column before the flip's
+      // mint, which then mints a fresh one. The delete is idempotent, and a failure rolls the
+      // transaction back with the column still naming the group, so the leftover stays findable.
+      const retired = await this.memberRepo.manager.transaction(async (m) => {
+        const rows: { isPrivate: boolean; distributionGroupId: string | null }[] = await m.query(
+          `SELECT "isPrivate", "distributionGroupId" FROM channels WHERE id = $1 FOR UPDATE`,
+          [channel.id]
+        );
+        const row = rows[0];
+        if (!row || row.isPrivate || row.distributionGroupId !== groupId) return false;
+        await deleteDistributionGroup(this.internalSecret, channelScope(channel.id));
+        await m.query(`UPDATE channels SET "distributionGroupId" = NULL WHERE id = $1`, [
+          channel.id,
+        ]);
+        await m.query(DELETE_GROUP_DEPARTURES_SQL, [[groupId]]);
+        return true;
+      });
+      if (!retired) {
         this.logger.warn(
           `[CHANNEL_GRAINE] group NOT retired channel=${channel.id} group=${groupId} reason=${reason}: ` +
             `the salon is private again or names another group, the group is live`
@@ -1297,8 +1308,6 @@ export class ChannelService implements OnApplicationBootstrap {
         return;
       }
       channel.distributionGroupId = null;
-      await deleteDistributionGroup(this.internalSecret, channelScope(channel.id));
-      await this.memberRepo.manager.query(DELETE_GROUP_DEPARTURES_SQL, [[groupId]]);
       this.logger.log(
         `[CHANNEL_GRAINE] group retired channel=${channel.id} group=${groupId} reason=${reason}`
       );
@@ -4432,12 +4441,15 @@ export class ChannelService implements OnApplicationBootstrap {
     );
     this.assertGranteesAreMembers(channel, actorUserId, addedTo(channel), earlyMembers, false);
 
-    // BEFORE THE SAVE, and allowed to abort it - the same asymmetry as a community departure. Going
-    // private without a group would leave the salon's seeds nowhere to go; the people this save
-    // drops leave the salon's group as one departure, the save being its roster write.
-    // `dropped` is non-empty only while the salon stays private, so its group is the one cut.
+    // MINTED UNDER THE SALON'S ROW LOCK (inside the transaction below), and allowed to abort the
+    // save - the same asymmetry as a community departure. Going private without a group would leave
+    // the salon's seeds nowhere to go; a failed mint rolls the save back and the salon stays public.
+    // Under the lock because a retirement (`retireChannelDistributionGroup`) takes the same lock: a
+    // mint outside it could be deleted by a retirement that ran between the mint and the commit,
+    // leaving a PRIVATE salon with no group. The people this save drops leave the salon's group as
+    // one departure, the save being its roster write; `dropped` is non-empty only while the salon
+    // stays private, so its group is the one cut.
     const mintedGroup = isPrivate && !wasPrivate;
-    if (mintedGroup) await this.ensureChannelDistributionGroup(channel, isPrivate);
     try {
       await this.departDistributionGroups(
         this.channelCuts(channel, dropped),
@@ -4456,6 +4468,15 @@ export class ChannelService implements OnApplicationBootstrap {
             throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
           if (locked.accessRevision !== channel.accessRevision) {
             this.refuseStaleAccessRewrite(locked, actorUserId, channel.accessRevision);
+          }
+          if (mintedGroup) {
+            const groupId = await createDistributionGroup(
+              this.internalSecret,
+              channelScope(channelId)
+            );
+            locked.distributionGroupId = groupId;
+            channel.distributionGroupId = groupId;
+            this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channelId} group=${groupId}`);
           }
           // WHO GAINS SIGHT OF THE SALON'S PAST, read from the locked row: a private salon's new
           // names, or, when it goes public, every member it did not name. Their unread count starts
@@ -4526,7 +4547,7 @@ export class ChannelService implements OnApplicationBootstrap {
         }
       );
     } catch (e) {
-      // THE GROUP MINTED ABOVE IS LEFT, NOT RETIRED. While the salon stays public it is inert, and
+      // THE GROUP MINTED IN THE TRANSACTION IS LEFT, NOT RETIRED. While the salon stays public it is inert, and
       // the next flip gets it back (the mint is idempotent). Retiring it from here would be a call
       // outside the lock, and a concurrent flip that did commit may be using the very same group.
       if (mintedGroup) {

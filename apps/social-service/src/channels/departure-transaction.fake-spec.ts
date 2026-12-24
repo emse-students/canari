@@ -37,15 +37,25 @@ export function fakeDepartureManager(
   nicknameClosures: { workspaceId: string; userId: string | null }[];
   /** Every deletion of a leaver's unread-mention entries, in order (`channel_unread_mentions`). */
   mentionDrops: { params: unknown[] }[];
-  /** What the salon-group retirement's conditional UPDATE answers: `[]` = the salon is private again. */
-  retirement: { rows: unknown[]; claims: unknown[][] };
+  /**
+   * The salon row the group retirement locks and reads (`SELECT ... FOR UPDATE`) and clears. With
+   * `exclusive`, every transaction runs one at a time, as the one salon row lock makes them.
+   */
+  retirement: {
+    row: { isPrivate: boolean; distributionGroupId: string | null };
+    exclusive: boolean;
+  };
 } {
   const decided: DecidedDepartures = new Map();
   const locks: string[] = [];
   const floors: { channelId: string; memberIds: string[] }[] = [];
   const nicknameClosures: { workspaceId: string; userId: string | null }[] = [];
   const mentionDrops: { params: unknown[] }[] = [];
-  const retirement = { rows: [{ id: 'claimed' }] as unknown[], claims: [] as unknown[][] };
+  const retirement = {
+    row: { isPrivate: false, distributionGroupId: 'g-chan' as string | null },
+    exclusive: false,
+  };
+  let tail: Promise<unknown> = Promise.resolve();
   const keyOf = (params: unknown[]) => params.slice(0, 3).map(String).join(':');
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const key = keyOf(params);
@@ -82,10 +92,12 @@ export function fakeDepartureManager(
       });
       return [];
     }
+    if (sql.includes('FROM channels WHERE id = $1 FOR UPDATE')) {
+      return [{ ...retirement.row }];
+    }
     if (sql.includes('UPDATE channels SET "distributionGroupId" = NULL')) {
-      // The retirement claims the column only while the salon is public and names the group.
-      retirement.claims.push(params);
-      return retirement.rows;
+      retirement.row.distributionGroupId = null;
+      return [];
     }
     if (sql.includes('DELETE FROM channel_unread_mentions')) {
       // The leaver's mention entries (migration 203) go in the departure's transaction; the effect
@@ -105,7 +117,7 @@ export function fakeDepartureManager(
     throw new Error(`fakeDepartureManager: no repository for ${String(entity)}`);
   };
   // A callback that throws rolls back what it recorded, as the real transaction does.
-  const transaction = jest.fn(async (cb: (m: unknown) => Promise<unknown>) => {
+  const run = async (cb: (m: unknown) => Promise<unknown>) => {
     const before = new Map(decided);
     const floorsBefore = floors.length;
     try {
@@ -116,6 +128,12 @@ export function fakeDepartureManager(
       floors.length = floorsBefore;
       throw e;
     }
+  };
+  const transaction = jest.fn((cb: (m: unknown) => Promise<unknown>) => {
+    if (!retirement.exclusive) return run(cb);
+    const turn = tail.then(() => run(cb));
+    tail = turn.catch(() => undefined);
+    return turn;
   });
   return { query, transaction, decided, locks, floors, nicknameClosures, mentionDrops, retirement };
 }
