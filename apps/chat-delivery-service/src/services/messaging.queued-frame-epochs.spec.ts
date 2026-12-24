@@ -73,6 +73,18 @@ describe('MessagingService.queuedFrameEpochsOf', () => {
     expect(limit).toHaveBeenCalledWith(QUEUED_FRAME_EPOCHS_ROW_CAP + 1);
   });
 
+  it('reads through the given transaction manager, never the repository, when one is passed', async () => {
+    const { service } = build([]);
+    const fromManager = jest.fn(() => {
+      throw new Error('stop here');
+    });
+    const manager = { getRepository: () => ({ createQueryBuilder: fromManager }) };
+    await expect(service.queuedFrameEpochsOf(GROUP, 'u1', 'd1', manager as never)).rejects.toThrow(
+      'stop here'
+    );
+    expect(fromManager).toHaveBeenCalled();
+  });
+
   it('answers none for an empty queue', async () => {
     const { service } = build([]);
     await expect(service.queuedFrameEpochsOf(GROUP, 'u1', 'd1')).resolves.toEqual({

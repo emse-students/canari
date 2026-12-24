@@ -127,6 +127,65 @@ empty names, debug), `over-budget` (would have fit with empty names: the fixed f
 `/api/mls/push/fetch-proto` by `queuedMessageId` whatever the push inlined, and the iOS notification
 extension processes no Welcome.
 
+### The commit gate refuses a member commit that strands the committer's own queue (2026-12-24)
+
+**Why.** The committer is at `G` and opens frames sealed at `G`, `G - 1`, `G - 2` (`MLS_MAX_PAST_EPOCHS = 2`);
+after its commit it is at `G + 1` and opens `G + 1`, `G`, `G - 1`. A frame still queued for it at exactly
+`G - 2` is readable now and lost by its own gesture, which no peer can repair (principle 2). A frame older
+than that is already lost and no commit changes it, so it is not counted (the same condition as the
+background Add's `strands_a_queued_frame`). The background Add reads the queue before it builds
+([above](chat-delivery-mls-background-admission-catch-up.md)), but a peer can send inside the commit's round
+trip, and a foreground commit never read it.
+
+**Mechanism.** `validateCommit`, for a MEMBER commit only, calls `judgeQueueAgainstCommit` INSIDE the advance's
+transaction, right after the statement that writes `activeEpoch`. That statement's row lock on `dm_groups`
+conflicts with the `FOR SHARE` every send takes there (`enqueueForLiveGroup`): a send already past it has
+committed and is visible to the read (a new statement, READ COMMITTED); one not yet there waits for this
+transaction and then meets the new epoch. The Redis `mls:commitlock:<group>` is NOT what orders sends -
+only `validateCommit` takes it. The read is `queuedFrameEpochsOf(group, committer, device, manager)` (header
+only, capped at 128 rows, on the `(recipientId, deviceId)` index) and the pure `framesStrandedByCommit`.
+A hit throws the typed `QueueWouldStrand`, which rolls the advance back and answers `{accepted: false,
+reason: 'queued_frame_would_strand', currentEpoch}` (409 `rejected` on the background route): no epoch
+moved, no log row, no fan-out. WARN names the stranded epochs and the unread count. An external commit is
+exempt (fresh state). A queue that cannot be read in full (an unreadable header, more than 128 rows) is an
+unknown bound and is refused like a known one.
+
+**What it covers, exactly.** The frames queued when the advance takes the row lock. A frame of `G - 2` that
+arrives AFTER the commit was accepted is the send side's `STALE_EPOCH_FRAME` case: reported to its sender,
+never refused here.
+A `G - 2` frame queued between the drain and the flagged retry is accepted away too, logged at WARN
+(`ACCEPT after drain`).
+
+**Refused once, accepted after a drain (liveness, principle 1 before 2).** A client that drained its queue
+and builds the commit again sends `afterDrain: true`; the gate then ACCEPTS and logs the epochs it lets
+go at WARN (`ACCEPT after drain`). What a drain cannot clear - a frame the client keeps unacknowledged on
+purpose (an absent conversation, a failed dispatch, a full kept-frames store), a row that is never
+served - must never hold a Remove, a device revocation or a key update hostage. The flag is safe to
+trust: the gate only protects the committer's OWN frames, so it can only cost the device that sets it.
+The unknown queue follows the same path.
+
+**Clients.**
+- Web and foreground native: `BaseMlsService.runCommitTransaction` (the one door of every Add, Remove,
+  revocation, key update and batched commit) reads the typed refusal (`isQueueStrandRefusal`, by
+  `reason`), releases its hold, drains (`fetchPendingMessages([group])`, `waitForGroupQueueIdle`, then the
+  ack chain `announceAck([])`: orderings, no clock) and builds the commit again ONCE with
+  `CommitTransactionOptions.afterDrain`, carried as `CommitSubmission.afterDrain` and the 9th argument of
+  `submitCommit`, never written into a stage's record. A drain that fails hands the first refusal up; a
+  second refusal (reachable only against an older or misbehaving server) is handed up typed, never looped on. A
+  resubmission rebuilt from the stage's record (`settleUnresolvedLocked`, `settleUnresolvedCommitFromLog`) carries no
+  `afterDrain`: it can be refused again, its stage is cleared and the gesture is lost, never a fork. A batched commit retries itself, per entry, once.
+- Background Android: `BackgroundWelcomeAnswer.Refusal.QUEUED_FRAME_WOULD_STRAND` clears the stage with no
+  record of a target or a stale base; the app's open drains and admits (no `afterDrain` from a push).
+
+**Tests.** `messaging.commit-log.spec.ts` (refuse at `G - 2`, not at `G - 3` or `G - 1`, read after the
+epoch write through the transaction manager, `afterDrain` accepts and warns, unknown queue refused then
+accepted, external exempt, asked after the epoch gate), `mls-frame-epoch.spec.ts`,
+`messaging.controller.commit-fields.spec.ts` (the flag passes only when exactly `true`),
+`push.controller.welcome-commit.spec.ts`, `BaseMlsService.refusedCommit.test.ts` (drain order, flagged
+rebuild, Remove through with an unackable frame, the real ack chain behind an in-flight drain ack, batched
+retry, second refusal typed, failed drain, no drain for other refusals), `BackgroundWelcomeAnswerTest.kt`.
+Follow-up: [a covering index](../backlog.d/queued-message-covering-index-for-the-queue-epoch-read.md).
+
 ## Rules in force
 
 - A Welcome is stored in the transaction that advances the epoch, because a commit without its Welcome

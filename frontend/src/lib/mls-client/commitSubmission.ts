@@ -61,6 +61,12 @@ export interface CommitSubmission {
    */
   invitationSeatGeneration?: number;
   /**
+   * Set only on the commit built again after a `queued_frame_would_strand` refusal and a drain of the
+   * queue: the gate then accepts what it refused (`BaseMlsService.runCommitTransaction`). Never part
+   * of a stage's record - a client decision about THIS request.
+   */
+  afterDrain?: boolean;
+  /**
    * An Add's Welcome, base64. Kept because the Welcome is a SEPARATE request made after the
    * accept: a commit accepted only through a later resubmission has nobody left to send it.
    */
