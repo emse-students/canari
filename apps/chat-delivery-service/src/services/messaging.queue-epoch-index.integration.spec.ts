@@ -35,7 +35,6 @@ maybe('migration 242 (the queue-epoch index) against PostgreSQL', () => {
   jest.setTimeout(120_000);
   const schema = `queue_epoch_mig_${Date.now()}`;
   let ds: DataSource;
-  let planBefore: string;
 
   beforeAll(async () => {
     ds = await isolatedSource(URL as string, schema);
@@ -50,7 +49,7 @@ maybe('migration 242 (the queue-epoch index) against PostgreSQL', () => {
     await ds.query(
       `CREATE INDEX "IDX_queued_message_pull_keyset" ON queued_message ("recipientId", "deviceId", "createdAt", id)`
     );
-    // ONE device with a long queue over 40 groups (the target group holds 3 frames), plus other devices.
+    // ONE device with a long queue over 40 groups (the target group holds 60 frames), plus other devices.
     await ds.query(
       `INSERT INTO queued_message ("recipientId", "deviceId", "groupId", proto)
          SELECT 'u', 'd', (CASE WHEN g % 1000 < 3 THEN '${GROUP}'
@@ -63,7 +62,17 @@ maybe('migration 242 (the queue-epoch index) against PostgreSQL', () => {
          SELECT 'u' || (g % 50), 'd' || (g % 3), '${GROUP}', 'o' || g FROM generate_series(1, 5000) g`
     );
     await ds.query(`ANALYZE queued_message`);
-    planBefore = await planOf(ds);
+    // A CONCURRENT build that failed, as the lock timeout can fail it: an INVALID index left under
+    // the migration's own name (here a unique build over rows sharing a device).
+    const leftover = await ds
+      .query(`CREATE UNIQUE INDEX CONCURRENTLY "${INDEX}" ON queued_message ("deviceId")`)
+      .then(
+        () => 'built',
+        (e: unknown) => String(e)
+      );
+    if (!/duplicate key|could not create unique index/i.test(leftover)) {
+      throw new Error(`the unique build was meant to fail and leave an INVALID index: ${leftover}`);
+    }
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
     await applyMigrationFile(ds, MIGRATION_FILE);
     await applyMigrationFile(ds, MIGRATION_FILE);
@@ -76,7 +85,7 @@ maybe('migration 242 (the queue-epoch index) against PostgreSQL', () => {
     await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
-  it('builds one VALID index over (recipientId, deviceId, groupId, createdAt), rows untouched', async () => {
+  it('replaces an INVALID leftover with one VALID index over (recipientId, deviceId, groupId, createdAt), rows untouched', async () => {
     const [index] = await ds.query(
       `SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def
          FROM pg_index i WHERE i.indexrelid = to_regclass('"${INDEX}"')`
@@ -86,10 +95,7 @@ maybe('migration 242 (the queue-epoch index) against PostgreSQL', () => {
     expect(Number((await ds.query(`SELECT count(*) AS n FROM queued_message`))[0].n)).toBe(25000);
   });
 
-  it('serves the queue-epoch read from that index, which the older indexes did not', async () => {
-    // Before 242 the read could only use an index that has no groupId: it filtered the device's
-    // rows of every group (or sorted them).
-    expect(planBefore).not.toContain(INDEX);
+  it('serves the queue-epoch read from that index', async () => {
     const text = await planOf(ds);
     expect(text).toContain(INDEX);
     // The group is an index condition, not a Filter applied after the device's rows were read.

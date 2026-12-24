@@ -6,6 +6,7 @@ import type { DataSource } from 'typeorm';
  * A migration's statements one by one, as psql sends them (no `--single-transaction`: `CREATE INDEX
  * CONCURRENTLY` refuses a transaction block). Splits on a `;` ending a line, outside a `$` body.
  */
+// Only handles files of this shape: whole-line `--` comments and untagged `$$` bodies.
 export function migrationStatements(sql: string): string[] {
   const out: string[] = [];
   let current = '';
