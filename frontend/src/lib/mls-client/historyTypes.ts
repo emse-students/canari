@@ -12,9 +12,9 @@ export type HistoryStreamRow = {
    * both decryptable and wanted. Recorded by the server at `XADD`, from the request body, which is
    * the last point where it is known.
    *
-   * The server writes it on every row (the stream holds none older than the retention window, and
-   * the oldest row without it dates from before 2026-08-15). Typed optional only so a test fixture
-   * need not name a device; an absent value is never ours by `isFrameFromThisDevice`.
+   * Absent on rows written before 2026-08-15. Those still reach MLS and are still classified at
+   * the throw, which is the shim and its own removal condition - see
+   * `docs/wiki/legacy-compatibility.md`.
    */
   sender_device_id?: string;
   content: string;

@@ -38,7 +38,7 @@ reads `1.12.0` (both do).
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
 | A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
 | The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
-| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the four dated replays 2026-12-24 ([diary](#removed-2026-12-24---the-four-history-archive-shims-dated-2026-11-13-and-2026-11-15)); the `DEVICE_REVOKED` wording waits for 2026-12-31 |
+| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the live half of the four dated shims 2026-12-24, their replays on 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); the `DEVICE_REVOKED` wording waits for 2026-12-31 |
 
 ### The live replays field of `/api/version`, published as a constant (2026-12-24)
 
@@ -411,7 +411,7 @@ REST: those rows need a count, then a migration.
 | Post `images` field (in and out, `posts.service.ts`; had no entry here) | clients sending `media` | not established | `posts.images` is the column itself | DTO + normaliser | NOT removed: the client switch is undated; find it before judging |
 | Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | `else` arm + migration | owed: log read + count + migration |
 | Graine v1 reader | 0 unsigned rows | NO | 373 rows (2026-10-14; re-read 2026-11-14: unchanged, newest 2026-10-09, 0 unsigned rows written since) | - | revisit 2027-10-13 |
-| `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | YES both (the age trim is exact since 2026-08-17; floor `1.12.0`) | Redis history streams | per entry | REMOVED 2026-12-24 ([diary](#removed-2026-12-24---the-four-history-archive-shims-dated-2026-11-13-and-2026-11-15)); `message_id` stays, premise refuted |
+| `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | live YES (floor `1.12.0`); archive NO until 2027-02-14 (the trim runs per write, a quiet key lives up to 90 days past its last write) | Redis history streams | per entry | live branches REMOVED 2026-12-24, replay branches re-dated 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); `message_id` stays, premise refuted |
 | Refresh cookie on `tauri://localhost` | floor AND a desktop measurement | floor YES, measurement NO | none | - | unchanged |
 | MiConnect `formation`/`promo` claims | WP9 | NO (not a version) | Authentik attributes | - | unchanged |
 | `GET /history` bare array | replacement shipped, then floored | NO (never shipped) | none | - | unchanged |
@@ -1943,28 +1943,28 @@ conversation nobody opened in three months), then delete both functions. Three m
 change, so that a device opened even rarely has moved what it holds.
 **Cost of keeping it:** one `getItem` on the first read of a conversation that has no register yet.
 
-### REMOVED 2026-12-24 - the four history-archive shims dated 2026-11-13 and 2026-11-15
+### 2026-12-24 - the LIVE branches of four shims removed; the replay branches stand until 2027-02-14
 
-Their date had passed and the one condition left held. The shared history stream is trimmed by age
-(`XTRIM MINID` at `RETENTION_WINDOW_MS`, exact, since 2026-08-17), so no row written before the
-replacements shipped can exist: `sender_device_id` (carried since 2026-08-15), a `ReactionMsg` that
-takes a reaction back, a dated `pin`/`unpin`, and `read_watermark`. Every client at or above the
-floor (`1.12.0` on both estates) sends the replacements. Gone, with their tests:
+The dated live paths are gone: a live `remove_reaction`, a live `read_receipt` naming message ids and a
+live `pin`/`unpin` with no `at` have no sender any more (floor `1.12.0` on both estates, every client
+at or above it sends the replacements). A live pin frame with no positive `at` is now REFUSED with a
+`[PINS] REFUSED` error line instead of being dated on receipt. Removed with their tests:
+the live `remove_reaction` branch, the `read_receipt` arm of the live read-state branch, the live pin
+fallback.
 
-- **No `sender_device_id`**: `HistoryStreamRow.sender_device_id` stays typed optional (a required field would touch every fixture; an absent value is never ours) and the `own-message`
-  catch arm no longer counts a skipped own frame (the classification stays for a row the envelope
-  check missed).
-- **`remove_reaction`**: the live and replay branches, its entry in `SYSTEM_EVENTS_OWING_THEIR_ROW`.
-- **`pin`/`unpin` with no `at`**: a frame without a positive `at` is REFUSED with a
-  `[PINS] REFUSED ...` error line, live and replay; it is no longer dated on receipt or by its log
-  position.
-- **`read_receipt` naming message ids**: both branches and its entry in `REPLAY_EVENTS_UNDER_THE_MARK`.
+**The REPLAY branches stay, re-dated to 2027-02-14.** The history stream's age trim (`XTRIM MINID` at
+`RETENTION_WINDOW_MS`, 90 days) runs on the WRITE path only, and the key's 90-day expiry is reset on
+each write. A quiet group therefore keeps its rows up to about 180 days after its last write: rows from
+before 2026-08-17 can survive in groups last written between about 2026-09-25 and 2026-11-13, until
+about 2027-02-13. Until then the replay still reads `remove_reaction` (`historySystemEvents.ts`), a
+`read_receipt` naming ids (and its entry in `REPLAY_EVENTS_UNDER_THE_MARK`), a `pin`/`unpin` dated by its
+log position when it has no `at`, and a row with no `sender_device_id` (the `own-message` catch arm and
+its `ownFramesSkipped` count). On 2027-02-14 delete those, make `sender_device_id` non-optional and
+re-run the count of undated rows.
 
-**Kept, each for its own reason.** The `Array.isArray(parsed)` arm of `parseStored` and the bare-id
-arm of `mergePinEntries` read a `localStorage` register no date bounds (an install rewrites its entry
-on its first pin change in a conversation). `proto_fields.rs` still lists `read_receipt` and
-`remove_reaction` as silent push events: that is native code verified only by compiling, and a
-below-floor live peer's frame would otherwise raise a notification. Both are their own questions.
+**Kept, each for its own reason.** The `Array.isArray(parsed)` arm of `parseStored` and the bare-id arm
+of `mergePinEntries` read a `localStorage` register no date bounds. `proto_fields.rs` still lists
+`read_receipt` and `remove_reaction` as silent push events: native code verified only by compiling.
 
 ---
 

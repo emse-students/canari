@@ -1,3 +1,3 @@
-### Removed - four history-archive shims whose date had passed
+### Removed - the live branches of four old frame shapes
 
-The replay and live paths no longer translate a `remove_reaction`, a `read_receipt` naming message ids, a `pin`/`unpin` with no `at`, or a history row with no `sender_device_id`: the archive holds nothing older than its retention window and every client at the floor sends the replacements. A pin frame with no `at` is now refused with an error line ([legacy-compatibility](docs/wiki/legacy-compatibility.md#removed-2026-12-24---the-four-history-archive-shims-dated-2026-11-13-and-2026-11-15)).
+A live `remove_reaction`, a `read_receipt` naming message ids and a `pin`/`unpin` with no `at` are no longer translated: no client at the floor sends them. A live pin frame with no `at` is refused with an error line. The replay of the shared archive still reads them until 2027-02-14 ([legacy-compatibility](docs/wiki/legacy-compatibility.md#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)).

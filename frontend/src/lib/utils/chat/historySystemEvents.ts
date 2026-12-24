@@ -27,6 +27,7 @@ import {
   reportRenameRefusal,
 } from '$lib/utils/chat/groupName';
 import { boundedByVerifiedSentAt, withVettedBundleServerTimes } from '$lib/utils/chat/messageTime';
+import { applyReaction } from '$lib/utils/chat/messageReactions';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { mergeHistoryFloor } from '$lib/utils/chat/historyWindow';
 import {
@@ -34,6 +35,7 @@ import {
   parseReadWatermarks,
   boundedServerMarks,
   receivedReadWatermarkMark,
+  watermarkAfterReading,
   type ReadClock,
 } from '$lib/utils/chat/readState';
 import {
@@ -441,6 +443,22 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
         );
       }
       if (received.mark) noteReadUpTo(senderNorm, received.mark.at, received.mark.clock);
+    } else if (parsed.system.event === 'read_receipt') {
+      // The pre-watermark shape, which names message ids instead of an instant. Translated using
+      // the messages we hold: an id we do not have says nothing this could act on.
+      const msgIds: string[] = data.messageIds ?? [];
+      const convo = getConversation(contactName);
+      if (convo && msgIds.length > 0) {
+        const idSet = new Set(msgIds);
+        noteReadUpTo(
+          senderNorm,
+          watermarkAfterReading(
+            convo.messages.filter((mm) => idSet.has(mm.id)),
+            0
+          ),
+          'server'
+        );
+      }
     } else if (parsed.system.event === 'delete_message' && data.messageId) {
       const convo = getConversation(contactName);
       const known = convo?.messages.find((m) => m.id === data.messageId);
@@ -558,16 +576,15 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
     ) {
       // Dated by the sender, exactly as the live path is, so a replay cannot undo something newer
       // that this device already applied - `applyPin` keeps the larger `at` and answers `false`
-      // here, which is the ordinary outcome of re-reading a log already followed. A frame with no
-      // `at` is refused: the log holds none older than the retention window.
-      const pinAt = Number(data.at);
-      if (!(pinAt > 0)) {
-        console.error(
-          `[PINS] REFUSED a replayed ${parsed.system.event} frame from ${senderNorm.slice(0, 8)} in ${conversationId.slice(0, 8)}...: it carries no \`at\``
-        );
-      } else {
-        applyPin(conversationId, String(data.messageId), parsed.system.event === 'pin', pinAt);
-      }
+      // here, which is the ordinary outcome of re-reading a log already followed. A frame from a
+      // client too old to send `at` falls back to its position in the shared log, which is the best
+      // clock a replay has. See `docs/wiki/legacy-compatibility.md`.
+      applyPin(
+        conversationId,
+        String(data.messageId),
+        parsed.system.event === 'pin',
+        Number(data.at) || parseServerTimestampMs(msg.timestamp) || 0
+      );
     } else if (parsed.system.event === 'nickname') {
       // The live reader, dated by the log entry when the frame carries no `at`: `applyNickname`
       // keeps the newer statement, so re-reading a log already followed changes nothing.
@@ -585,6 +602,21 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
           members: await nicknameMembersOf(ctx.nicknameRoster, conversationId, 'replay'),
           log: (line) => console.debug(line),
         });
+      }
+    } else if (parsed.system.event === 'remove_reaction' && data.messageId && data.emoji) {
+      // LEGACY FRAME, replay side. Taking a reaction back now travels as a `ReactionMsg` with
+      // `removed` set; this only ever sees log entries written before that change. Dated with the
+      // entry's own time, so it orders after the placements that precede it in the log.
+      const updated = applyReaction(
+        messageReactions.get(conversationId, data.messageId) || [],
+        msg.sender_id,
+        String(data.emoji),
+        parseServerTimestampMs(msg.timestamp) ?? 0,
+        true
+      );
+      if (updated) {
+        messageReactions.set(conversationId, data.messageId, updated);
+        reactionUpdates.set(data.messageId, updated);
       }
     } else if (parsed.system.event === 'history_bundle') {
       // A bundle in the shared archive: every history answer is sent as transport today and never
