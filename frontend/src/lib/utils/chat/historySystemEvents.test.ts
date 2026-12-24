@@ -378,16 +378,6 @@ describe('replaying read state', () => {
     expect(earlier.readWatermarkUpdates).toEqual({ [OTHER]: 1_000 });
   });
 
-  it('translates a legacy read_receipt into the instant of the messages it names', async () => {
-    const result = await replay(systemEvent('read_receipt', { messageIds: ['m1'] }), OTHER, [
-      message('m1', OWNER),
-    ]);
-
-    // The ids translate through the rows held, whose key is the server's clock (`readOrderKey`).
-    expect(result.serverReadWatermarkUpdates).toEqual({ [OTHER]: 1_700_000_000_000 });
-    expect(result.readWatermarkUpdates).toEqual({});
-  });
-
   it('puts a frame that says `serverAt` on the server clock, a bare `at` on the stamped one', async () => {
     const fresh = await replay(
       systemEvent('read_watermark', { at: 3_000, serverAt: 3_000 }),
@@ -410,14 +400,6 @@ describe('replaying read state', () => {
     );
     expect(result.readWatermarkUpdates).toEqual({ [OTHER]: 4_000 });
     expect(result.serverReadWatermarkUpdates).toEqual({ [OTHER]: 4_500 });
-  });
-
-  it('takes nothing from a legacy receipt naming messages this device does not hold', async () => {
-    const result = await replay(systemEvent('read_receipt', { messageIds: ['gone'] }), OTHER, [
-      message('m1', OWNER),
-    ]);
-
-    expect(result.readWatermarkUpdates).toEqual({});
   });
 
   it('takes the read state a bundle carries, even one with no messages', async () => {
@@ -504,23 +486,6 @@ describe('replaying a frame that claims a server time after its own', () => {
   });
 });
 
-describe('replaying a legacy remove_reaction', () => {
-  it('records the withdrawal as an entry, so it can still reach a peer holding the placement', async () => {
-    // The old frame shape, kept only to decode log entries written before removals became a
-    // `ReactionMsg`. It must land in the same convergent set as everything else.
-    const result = await replay(
-      systemEvent('remove_reaction', { messageId: 'm1', emoji: '👍' }),
-      OTHER,
-      [message('m1', OWNER)]
-    );
-
-    const updated = result.reactionUpdates.get('m1');
-    expect(updated).toHaveLength(1);
-    expect(updated![0]).toMatchObject({ emoji: '👍', userId: OTHER, removed: true });
-    expect(updated![0].at).toBeGreaterThan(0);
-  });
-});
-
 describe('events a replay must not act on', () => {
   it('ignores a history digest and a history pull', async () => {
     // Both describe an instant that has passed: a digest diffed against a store that has moved on,
@@ -602,6 +567,15 @@ describe('replaying a pin', () => {
       g
     );
     expect(pinnedMessageIds(g)).toEqual([]);
+  });
+
+  it('refuses a pin frame that carries no `at`, and logs it', async () => {
+    const g = 'group-pin-no-at';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await replay(systemEvent('pin', { messageId: 'm1' }), OTHER, [message('m1', OTHER)], g);
+
+    expect(pinnedMessageIds(g)).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[PINS] REFUSED a replayed pin'));
   });
 
   it('keys the pin by the GROUP, not by the conversation map key', async () => {

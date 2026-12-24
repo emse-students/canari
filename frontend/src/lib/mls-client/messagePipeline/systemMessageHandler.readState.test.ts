@@ -6,11 +6,11 @@ vi.mock('$lib/utils/nativeNotification', async (importOriginal) => ({
 
 import { handleSystemEvent } from './systemMessageHandler';
 import { createCatchupWrites } from './catchupWrites';
+import { pinnedMessageIds } from '$lib/stores/pinStore.svelte';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 /**
- * Read state on the LIVE path: the `read_watermark` frame, the legacy `read_receipt` shape it
- * replaces, and the read state a `history_bundle` carries.
+ * Read state on the LIVE path: the `read_watermark` frame and the read state a `history_bundle` carries.
  *
  * Every message here has a real timestamp, and that is load-bearing rather than decorative: a
  * watermark is compared against the message's own instant, so a fixture without one would make
@@ -219,17 +219,6 @@ describe('handleSystemEvent - read_watermark', () => {
     expect(ctx.onReadStateAdvanced).not.toHaveBeenCalled();
   });
 
-  it('translates the legacy read_receipt shape using the messages we hold', async () => {
-    // Ids instead of an instant. The instant is recovered from the message itself, which is the
-    // only reading of that frame that can be compared against anything.
-    const ctx = makeCtx({ senderNorm: 'peer', userId: 'me' });
-
-    await handleSystemEvent('read_receipt', { messageIds: ['m1'] }, ctx as any);
-
-    // On the server clock: the instant is the row's sort key (`readOrderKey`).
-    expect((ctx.conversations.get('g1') as any).serverReadWatermarks).toEqual({ peer: 1000 });
-  });
-
   it('a frame that says `serverAt` moves the server-clock map and leaves the stamped one', async () => {
     const ctx = makeCtx({
       senderNorm: 'peer',
@@ -257,14 +246,6 @@ describe('handleSystemEvent - read_watermark', () => {
       expect(watermarks(ctx)).toEqual({});
       expect(ctx.onReadStateAdvanced).not.toHaveBeenCalled();
     }
-  });
-
-  it('takes nothing from a legacy receipt naming messages we do not hold', async () => {
-    const ctx = makeCtx({ senderNorm: 'peer', userId: 'me' });
-
-    await handleSystemEvent('read_receipt', { messageIds: ['unknown'] }, ctx as any);
-
-    expect(watermarks(ctx)).toEqual({});
   });
 });
 
@@ -391,5 +372,19 @@ describe('handleSystemEvent - history_bundle read state', () => {
     );
 
     expect((ctx.conversations.get('g1') as any).unreadCount).toBe(0);
+  });
+});
+
+describe('handleSystemEvent - pin and unpin frames', () => {
+  it('applies a dated pin, and refuses one that carries no `at`, loudly', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = makeCtx({ senderNorm: 'peer', userId: 'me', convoKey: 'g-live-pin' });
+
+    await handleSystemEvent('pin', { messageId: 'm1' }, ctx as any);
+    expect(pinnedMessageIds('g-live-pin')).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[PINS] REFUSED a pin frame'));
+
+    await handleSystemEvent('pin', { messageId: 'm1', at: 100 }, ctx as any);
+    expect(pinnedMessageIds('g-live-pin')).toEqual(['m1']);
   });
 });

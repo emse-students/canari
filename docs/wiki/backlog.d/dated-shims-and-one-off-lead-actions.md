@@ -13,3 +13,5 @@ Decided by the owner on 2026-12-07 ("Remise à zéro après la 1.9.0"): dev hold
 ### P3 - revisit the `DEVICE_REVOKED` refusal that carries no reason, on 2026-12-31
 
 Once no server without migration 040 can answer, the accusing wording about an older server in `classifyRevokedDeviceRefusal` goes; the safe reading (an unexplained `DEVICE_REVOKED` is the owner's) stays. Measure first that every estate runs 040, then remove. Details: [legacy-compatibility](../legacy-compatibility.md#revisit-2026-12-31---a-device_revoked-refusal-that-does-not-say-who-revoked-the-device).
+
+Removed 2026-12-24: the four history-archive shims dated 2026-11-13 and 2026-11-15 ([legacy-compatibility](../legacy-compatibility.md#removed-2026-12-24---the-four-history-archive-shims-dated-2026-11-13-and-2026-11-15)). What is left is the two entries above: the dev reset (a production-side action by the lead) and the `DEVICE_REVOKED` revisit, whose date (2026-12-31) has not come.

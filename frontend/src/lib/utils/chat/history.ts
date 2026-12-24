@@ -557,7 +557,6 @@ export function shouldFlagStaleEpochGap(
 export const REPLAY_EVENTS_UNDER_THE_MARK: ReadonlySet<string> = new Set([
   ...SYSTEM_EVENTS_OWING_THEIR_ROW,
   'read_watermark',
-  'read_receipt',
   'pin',
   'unpin',
   'history_digest',
@@ -1696,13 +1695,8 @@ export async function replayConversationHistory(params: {
           const kind = classifyIncomingDecryptError(err);
           if (kind === 'own-message') {
             // MLS gives no echo of our own message; there is nothing to read and nothing is lost.
-            //
-            // THIS IS NOW THE SHIM, NOT THE MECHANISM. Rows written from 2026-08-15 carry
-            // `sender_device_id` and are skipped above without ever reaching MLS; only rows older
-            // than that deploy still arrive here to be classified by their refusal. It is kept for
-            // exactly as long as such rows can exist - one `RETENTION_WINDOW_MS` past the deploy,
-            // after which the stream cannot hold one. See `docs/wiki/legacy-compatibility.md`.
-            ownFramesSkipped++;
+            // Every row carries `sender_device_id` and is skipped above without reaching MLS, so
+            // this is the classification alone, kept for a row the envelope check missed.
             markSeen(rowKey);
             continue;
           }

@@ -332,25 +332,6 @@ describe('a message and its mutations delivered in one drain', () => {
     );
   });
 
-  it('keeps a legacy remove_reaction whose message is not here yet, through the one reaction path', async () => {
-    const d = await device();
-    await reactionFrame(d, OTHER, 'm1', '👍', 1_000);
-
-    await handleSystemEvent(
-      'remove_reaction',
-      { messageId: 'm1', emoji: '👍' },
-      systemContext(d, OTHER)
-    );
-    await bodyFrame(d, PEER, 'm1', 'a message');
-
-    expect(d.messaging.messageReactions.get(CONVO, 'm1')).toEqual([
-      expect.objectContaining({ emoji: '👍', userId: OTHER, removed: true }),
-    ]);
-    expect((await d.storage.getMessage(CONVO, 'm1', KEY))?.reactions).toEqual([
-      expect.objectContaining({ emoji: '👍', userId: OTHER, removed: true }),
-    ]);
-  });
-
   it('item 9 - a reaction kept for a message another writer stored meanwhile reaches the stored row when the body comes as held', async () => {
     const d = await device();
     await reactionFrame(d, OTHER, 'm1', '🎉', 1_000);
