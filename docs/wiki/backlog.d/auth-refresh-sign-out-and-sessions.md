@@ -50,18 +50,6 @@ a session id is not a secret, so a route taking it would let anyone who learns o
 and nothing proves the caller is the device that signed out. The answer rule is the one of the
 [decision](../decisions/2026-12-22/durable-sign-out-server-answer.md).
 
-### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
-
-A retry's `settleOpenRequest` cancels the old Lydia request BEFORE its transaction; until the transaction re-reads
-the row, the row still names that request. Lydia's cancel callback landing then was the known trigger of a
-self-caused cancel (the take-back in `submit` re-checks capacity). Since #2210 a `confirm-payment` poll from a
-success page still open in another tab is a second one: it reads the old request `cancelled-or-expired` and
-releases the row (`releaseSettledRefusedRow`, `apps/social-service/src/forms/forms.service.ts`), so a single-seat
-form filled in between answers "Form is full" to the payer who was retrying. **Owed:** a decision whether the retry
-marks the row as being settled (durable state the release honours) rather than relying on the take-back, and a
-seat-hold test interleaving the poll with `duringCancel`. Payments mechanism:
-[payments](../frontend/modules/payments.md), [core-service](../services/core-service.md#payments-lydia).
-
 ### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
 `/api/ws` and the call socket (`/api/call`) carry their short-lived credential in the query string

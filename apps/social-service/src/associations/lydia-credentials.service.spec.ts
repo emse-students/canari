@@ -22,10 +22,36 @@ type Fake = {
   bridgeStandby: string | null;
   events: Array<Record<string, unknown>>;
   enrolling: string | null;
+  /** Global admins the bell row is addressed to. */
+  admins: string[];
+  /** Bell rows the service asked to write. */
+  bell: Array<Record<string, unknown>>;
 };
 
 function make(fake: Fake) {
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('pg_advisory_xact_lock')) return [];
+    if (sql.startsWith('DELETE FROM post_notifications')) return [];
+    if (sql.startsWith('SELECT id FROM users WHERE admin = true')) {
+      return fake.admins.map((id) => ({ id }));
+    }
+    if (sql.includes('"lastCheckResult" AS previous FROM lydia_platform_credentials')) {
+      const row = fake.creds.get(params[0] as string);
+      return row ? [{ previous: row.lastCheckResult }] : [];
+    }
+    if (sql.includes('"lastCheckResult" AS previous FROM lydia_business_key_status')) {
+      const row = fake.status.get(params[0] as string);
+      return row ? [{ previous: row.lastCheckResult }] : [];
+    }
+    if (sql.startsWith('SELECT h."associationId" AS id FROM')) {
+      return fake.holders.filter((h) => h.vendorToken === params[0]).map((h) => ({ id: h.id }));
+    }
+    if (sql.startsWith('SELECT id FROM associations WHERE id = $1 FOR SHARE')) return [];
+    if (sql.startsWith('WITH written AS')) {
+      const [vendorToken, result] = params as [string, string];
+      fake.status.set(vendorToken, { lastCheckResult: result });
+      return [{ vendorToken }];
+    }
     if (
       sql.includes('FROM lydia_platform_credentials') ||
       sql.includes('SELECT kind, ciphertext')
@@ -117,7 +143,19 @@ function make(fake: Fake) {
       transaction: async (cb: (m: { query: typeof query }) => unknown) => cb({ query }),
     },
   };
-  return { service: new LydiaCredentialsService(repo as never), query };
+  const notifications = {
+    createNotificationRows: jest.fn(
+      async (input: { rows: unknown[] } & Record<string, unknown>) => {
+        fake.bell.push(input);
+        return input.rows.length;
+      }
+    ),
+  };
+  return {
+    service: new LydiaCredentialsService(repo as never, notifications as never),
+    query,
+    notifications,
+  };
 }
 
 const fresh = (): Fake => ({
@@ -132,6 +170,8 @@ const fresh = (): Fake => ({
   bridgeStandby: null,
   events: [],
   enrolling: null,
+  admins: ['admin-a', 'admin-b'],
+  bell: [],
 });
 
 beforeEach(() => {
@@ -283,5 +323,79 @@ describe('LydiaCredentialsService - the journal of an account', () => {
     );
     await expect(service.recordWebhook('a-forger', 'BUSINESS_VALIDATED')).resolves.toBe(false);
     expect(fake.events.map((e) => e.vendorToken)).toEqual([ACTIVE, 'vendor-enrolling']);
+  });
+});
+
+describe('LydiaCredentialsService - the global admins are told when a check turns refused', () => {
+  const told = (fake: Fake) => fake.bell.length;
+
+  it('a Provider token: told once on ok -> refused, not again on refused -> refused, again after a recovery', async () => {
+    const fake = fresh();
+    const { service } = make(fake);
+    await service.setProvider('provider_public', 'pub-value-1234', 'admin-1', 'ok');
+
+    await service.recordProviderCheck('provider_public', 'ok');
+    expect(told(fake)).toBe(0);
+
+    await service.recordProviderCheck('provider_public', 'refused');
+    expect(told(fake)).toBe(1);
+    expect(fake.bell[0]).toMatchObject({
+      type: 'admin_lydia_credential_refused',
+      postId: 'provider_public',
+      rows: [
+        { recipientId: 'admin-a', meta: { subject: 'provider_public' } },
+        { recipientId: 'admin-b', meta: { subject: 'provider_public' } },
+      ],
+    });
+
+    // The daily check finds it refused again: nobody is told a second time.
+    await service.recordProviderCheck('provider_public', 'refused');
+    expect(told(fake)).toBe(1);
+
+    // A recovery, then a new refusal: a new failure, a new notice.
+    await service.recordProviderCheck('provider_public', 'ok');
+    await service.recordProviderCheck('provider_public', 'refused');
+    expect(told(fake)).toBe(2);
+  });
+
+  it('a Provider token never checked before and found refused is told once', async () => {
+    const fake = fresh();
+    const { service } = make(fake);
+    fake.creds.set('provider_public', {
+      ciphertext: 'x',
+      changedBy: 'seed',
+      lastCheckResult: null,
+    });
+    await service.recordProviderCheck('provider_public', 'refused');
+    await service.recordProviderCheck('provider_public', 'refused');
+    expect(told(fake)).toBe(1);
+  });
+
+  it('a Business key: told once per transition, keyed on the vendor token, postId the association', async () => {
+    const fake = fresh();
+    const { service } = make(fake);
+    const hash = 'hash-1';
+    await service.recordBusinessCheck(ACTIVE, 'ok', hash);
+    await service.recordBusinessCheck(ACTIVE, 'refused', hash);
+    expect(told(fake)).toBe(1);
+    expect(fake.bell[0]).toMatchObject({
+      type: 'admin_lydia_credential_refused',
+      postId: ASSO,
+      rows: [{ meta: { subject: ACTIVE } }, { meta: { subject: ACTIVE } }],
+    });
+    await service.recordBusinessCheck(ACTIVE, 'refused', hash);
+    expect(told(fake)).toBe(1);
+    await service.recordBusinessCheck(ACTIVE, 'ok', hash);
+    await service.recordBusinessCheck(ACTIVE, 'refused', hash);
+    expect(told(fake)).toBe(2);
+  });
+
+  it('with no global admin it tells nobody and says so', async () => {
+    const fake = fresh();
+    fake.admins = [];
+    const { service, notifications } = make(fake);
+    await service.recordBusinessCheck(ACTIVE, 'ok', 'h');
+    await service.recordBusinessCheck(ACTIVE, 'refused', 'h');
+    expect(notifications.createNotificationRows).not.toHaveBeenCalled();
   });
 });

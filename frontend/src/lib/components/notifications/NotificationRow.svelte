@@ -15,6 +15,7 @@
     UserX,
     UserPen,
     UsersRound,
+    KeyRound,
     ShieldAlert,
     CalendarCog,
     Newspaper,
@@ -151,6 +152,7 @@
     admin_profile_correction: m.notif_admin_profile_correction_text,
     admin_report: m.notif_admin_report_text,
     admin_alumni_duplicate: m.notif_admin_alumni_duplicate_text,
+    admin_lydia_credential_refused: m.notif_admin_lydia_credential_refused_text,
     community_nickname_report: () =>
       m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() }),
   };
@@ -624,6 +626,8 @@
         <ShieldAlert size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'admin_alumni_duplicate'}
         <UsersRound size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'admin_lydia_credential_refused'}
+        <KeyRound size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'follow_request'}
         <UserPlus size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'follow_accepted'}
