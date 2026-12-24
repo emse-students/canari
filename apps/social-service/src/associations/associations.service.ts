@@ -4143,7 +4143,7 @@ export class AssociationsService {
    * 2026-11-02) - a BDE governing the receiver does not commit its Lydia account for it.
    *
    * THE PLATFORM ADMINISTRATOR DOES NOT ACT INSIDE AN ASSOCIATION WITHOUT MEMBERSHIP (owner,
-   * 2026-12-24, `decisions/owner-decisions-of-2026-12-24-admin-powers.md`): `isGlobalAdmin` is
+   * 2026-12-24, `decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md`): `isGlobalAdmin` is
    * honoured ONLY with `platformAct: true`, which a caller passes for the few platform-level acts
    * the admin keeps (Lydia, archiving, seating a member). Everything else is judged on the admin's
    * own membership row: the admin seats themselves with the flag first, a visible and journaled

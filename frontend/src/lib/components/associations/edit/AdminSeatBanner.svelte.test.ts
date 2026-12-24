@@ -9,7 +9,9 @@ import { flushSync, mount, unmount } from 'svelte';
 
 const addMember = vi.fn();
 const updateMemberRole = vi.fn();
-vi.mock('$lib/associations/api', () => ({
+vi.mock('$lib/associations/api', async (importOriginal) => ({
+  // The real module keeps `SocialApiError`: the refusal text reads the typed error class.
+  ...(await importOriginal<typeof import('$lib/associations/api')>()),
   addMember: (...a: unknown[]) => addMember(...a),
   updateMemberRole: (...a: unknown[]) => updateMemberRole(...a),
 }));

@@ -170,6 +170,8 @@ maybe('an association member write against PostgreSQL', () => {
 
   it('a role change with no removal writes only what it names', async () => {
     const asso = crypto.randomUUID();
+    // A platform admin acts inside an association as one of its members (owner, 2026-12-24).
+    await seat(asso, ADMIN.userId, ALL_PERMISSION_FLAGS);
     await seat(asso, 'target', 4);
     const answer = await service.updateMemberRole(asso, 'target', 'Tresorier', undefined, {
       granter: ADMIN,

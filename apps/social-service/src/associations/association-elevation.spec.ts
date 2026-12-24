@@ -13,7 +13,7 @@ import {
 } from './guards/global-admin-or-association-role.guard';
 
 /**
- * THE ELEVATION PRINCIPLE (owner, 2026-12-24, docs/wiki/decisions/owner-decisions-of-2026-12-24-admin-powers.md):
+ * THE ELEVATION PRINCIPLE (owner, 2026-12-24, docs/wiki/decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md):
  * a platform admin who is NOT a member of an association does not act inside it. To act they seat
  * themselves with the right flag. The few platform-level acts they keep (seating a member, deciding a
  * payment delegation as the receiver) are the routes marked `@PlatformAct()`; the entity's own

@@ -2,7 +2,7 @@ import { m } from '$lib/paraglide/messages';
 import { SocialApiError } from '$lib/associations/api';
 
 /** The typed codes of a platform admin's refusal inside an association it is no member of. */
-export const ADMIN_ELEVATION_REFUSAL = {
+const ADMIN_ELEVATION_REFUSAL = {
   /** Seat yourself with the right first (owner, 2026-12-24). */
   ELEVATION_REQUIRED: 'PLATFORM_ADMIN_ELEVATION_REQUIRED',
   /** The entity's kind excludes the flag: no seat can carry it, so no "add yourself" hint. */
