@@ -456,6 +456,18 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
+
+**What:** a form may carry `section_block` and `confirmation_block` items and a short question the `date` or `time` format
+([forms](frontend/modules/forms.md#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)).
+**What an old app does:** it draws a section or a confirmation block as a text-like block in the body (never
+required, so nothing blocks; the form is one long page, the confirmation read before the send). A `date` or `time` question is a
+plain text field with no format check on the page; the SERVER judges it, and a wrong value comes back as the
+coded 400 `FORM_ANSWER_FORMAT_INVALID`, which the old app words from the CODE alone (the generic "une de tes
+reponses n'a pas le format demande", never the `not_a_date` / `not_a_time` problem the new page words per question).
+**Removal:** none to write - there is no branch to delete; the note stays until `minClientVersion` is at or above
+the first build carrying the pages (floor rule above), when the sentence about old apps goes.
+
 ### The referents' push left the opt-in set (2026-12-23, removal at floor `1.12.3`)
 
 **What:** `referent_activity` was an opt-in category in `1.12.0` to `1.12.2` and is an ordinary opt-out one now
@@ -2053,7 +2065,7 @@ sealed under one key PER DIRECTION, `exportSecret(groupId, 'mls-webrtc-media-v2'
 role>', 32)` (`frontend/src/lib/utils/callKeys.ts`), and every frame's AES-GCM additional data starts
 with `canari-call-v2|<audio|video>` (`frontend/src/lib/utils/callFrameAad.ts`). Before it, both
 directions shared one `mls-webrtc-media` key and audio carried no additional data
-([calls](frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+([calls](frontend/modules/calls-p2p-flow.md#the-flow)).
 
 - **Who is affected:** a call between a build carrying this change and one older than it - only dev
   builds and tester pre-releases, since `CALLS_COMPILED` is still `false` on production. Neither end

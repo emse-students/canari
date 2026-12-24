@@ -95,6 +95,8 @@ describe('step 1: the types, grouped', () => {
       'file',
       'text_block',
       'image_block',
+      'section_block',
+      'confirmation_block',
     ]);
     const item = menuItem('matrix');
     expect(item.className).toContain('text-left');

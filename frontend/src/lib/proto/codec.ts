@@ -224,6 +224,7 @@ export function forwardedMediaMsg(media: MediaRef, caption?: string): canari.Med
     ...mediaPlaceholderProtoField(media.placeholder),
     ...mediaEncodingProtoField(media.encoding),
     ...mediaLoudnessProtoField(media.loudness),
+    forwarded: true,
   };
 }
 
@@ -266,8 +267,9 @@ export function decodeAppMessage(bytes: Uint8Array): canari.AppMessage | null {
 
 // ─── Convenience builders (avoid spreading canari.IXxx everywhere) ────────────
 
-export function mkText(content: string): canari.AppMessage.$Properties {
-  return { text: { content } };
+export function mkText(content: string, forwarded = false): canari.AppMessage.$Properties {
+  // `forwarded` is written ONLY when true, so an ordinary text encodes byte for byte as before.
+  return { text: { content, ...(forwarded ? { forwarded: true } : {}) } };
 }
 
 export function mkReply(

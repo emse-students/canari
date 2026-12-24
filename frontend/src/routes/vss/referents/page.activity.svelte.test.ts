@@ -20,6 +20,13 @@ vi.mock('$lib/vss/referent/native', () => ({ writeGenesis: vi.fn() }));
 
 import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
 import { m } from '$lib/paraglide/messages';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { registerOwedHandler, resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import {
+  deliverPreferences,
+  OWED_NOTIFICATION_PREFERENCES,
+} from '$lib/notifications/preferencesWritesOwed';
 import Page from './+page.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -37,6 +44,13 @@ const checkbox = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  // The switch writes through the owed-write ledger: its handler and the signed-in account must exist.
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedHandler(OWED_NOTIFICATION_PREFERENCES, async (entry, userId) =>
+    deliverPreferences(entry, userId)
+  );
+  setCurrentUserId('signed-in-account');
   notificationPreferences.reset();
   notificationPreferences.bind('signed-in-account', { offline: false });
   prefs.fetchNotificationPreferences.mockResolvedValue({
@@ -86,7 +100,10 @@ describe('the referents home - the activity push switch', () => {
   });
 
   it('says so and puts the switch back when the write fails', async () => {
-    prefs.saveDisabledCategories.mockRejectedValueOnce(new Error('500'));
+    prefs.saveDisabledCategories.mockRejectedValueOnce(
+      // A refusal is a verdict (the server said no); any other error stays owed and the switch stays on.
+      new ApiRefusalError(400, null, 'notification-preferences (400)')
+    );
     component = mount(Page, { target: document.body });
     await settle();
     checkbox().click();

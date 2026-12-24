@@ -209,3 +209,28 @@ describe('the one tile keeps what the copies did not have', () => {
     expect(root.innerHTML).toContain('--tile-accent: #123456');
   });
 });
+
+describe('a homonym is told apart by a small line under the name (owner, 2026-12-24)', () => {
+  /** Mounts a tile given the label its page computed from the shared util. */
+  async function renderWithSublabel(a: Association, sublabel?: string): Promise<HTMLElement> {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(AssociationTile, { target, props: { association: a, href: '/x', sublabel } });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    await tick();
+    return target;
+  }
+
+  it('draws the label under the name, quietly', async () => {
+    const root = await renderWithSublabel(association({ name: 'BDA' }), 'Gardanne');
+    const line = root.querySelector('[data-testid="tile-sublabel"]');
+    expect(line?.textContent).toBe('Gardanne');
+    expect(line?.className).toContain('text-text-muted');
+  });
+
+  it('draws nothing for a name that is alone', async () => {
+    const root = await renderWithSublabel(association({ name: 'Unique' }));
+    expect(root.querySelector('[data-testid="tile-sublabel"]')).toBeNull();
+  });
+});

@@ -22,7 +22,7 @@
  *   4. once a peer connection is `connected`, samples `getStats()` every second for `--seconds`
  *      (default 60) or until the call ends, and prints a line every 5 s: packets, loss, CONCEALED %,
  *      jitter, level, codec - and, once the phone sends video, the RECEIVED picture: size, decoded
- *      frames per second, key frames, freezes and the codec (it must be VP8, calls.md "Video");
+ *      frames per second, key frames, freezes and the codec (it must be VP8, calls-video.md "Video");
  *   5. writes every sample and every `[Call]` console line (the E2E worker report included) to
  *      `--out` (default: the OS temp dir) and prints the totals; `--hangup` ends the call after.
  *
