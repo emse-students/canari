@@ -123,6 +123,7 @@ function group(id: string, name: string, at: number): [string, Conversation] {
 const host = {
   conversations: () => [group('g-1', 'Alpha', 9), group('g-2', 'Beta', 5)],
   userId: () => '11111111-1111-4111-8111-111111111111',
+  workspaces: () => [],
   send: vi.fn(async (_f: File, keys: readonly string[], _opts?: object) => ({
     takeId: 't-1',
     queued: keys.length,

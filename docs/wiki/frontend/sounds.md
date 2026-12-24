@@ -38,7 +38,7 @@ on Android. `onAppScreenChange` subscribes to both, and every release below uses
 | "Call end" - two descents | A call that had connected ends (`CallService`) | same, a `call`-class cue played AFTER the call gate is released | same |
 | "Error" - the question | A toast of type `error` raised while the user's own gesture is still active (`navigator.userActivation.isActive`, in `showToast`), so a background failure is never a surprise noise | same | same |
 | "Delivered" - pip-pip | An owed write kept after a failure is finally delivered (`owedWrites`), ONCE per flush sweep however many writes it delivered, only if the screen is visible | same | same |
-| Incoming-call ring (Canari's ring "C1", two canaries, 5 s loop - [below](#the-incoming-ring---c1-owners-choice-2026-11-01)) | An incoming call rings in the open app ([calls](modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01)) | ANDROID: a native `MediaPlayer` on the RINGTONE stream (`CallRingPlayer.kt`, through `canariCall.ringStart`); elsewhere the shared tone output, the file `static/sounds/canari_ring.wav` looped by its own `AudioBufferSourceNode` ([callRing.ts](../../../frontend/src/lib/utils/callRing.ts)), as a `call` tone (exempt from the call gate) | at the answer, decline or end; on leaving the screen (Android hands the call to the native CallStyle ring; web, desktop and the iPhone's open app post ONE OS notification), restarted on return while the call still rings |
+| Incoming-call ring (Canari's ring "C1", two canaries, 5 s loop - [below](#the-incoming-ring---c1-owners-choice-2026-11-01)) | An incoming call rings in the open app ([calls](modules/calls-screen-and-sounds.md#the-incoming-ring-canaris-own-owner-2026-11-01)) | ANDROID: a native `MediaPlayer` on the RINGTONE stream (`CallRingPlayer.kt`, through `canariCall.ringStart`); elsewhere the shared tone output, the file `static/sounds/canari_ring.wav` looped by its own `AudioBufferSourceNode` ([callRing.ts](../../../frontend/src/lib/utils/callRing.ts)), as a `call` tone (exempt from the call gate) | at the answer, decline or end; on leaving the screen (Android hands the call to the native CallStyle ring; web, desktop and the iPhone's open app post ONE OS notification), restarted on return while the call still rings |
 | The caller's ringback (a canary roll and two falling whistles, 4 s loop) | The caller's invite has left and nobody answered yet (`CallService.ringingOut`) | a looping `<audio>` beside the call's voice in `CallOverlay` ([callRingback.ts](../../../frontend/src/lib/utils/callRingback.ts)), the file `static/sounds/canari_ringback.wav` | paused at the transition that ends the ring, and with the overlay |
 | Voice notes, audio attachments                        | The reader presses play                                                                                                       | an `<audio>` element, under [playbackArbiter](../../../frontend/src/lib/actions/playbackArbiter.ts) | paused by another media starting, and on leaving the screen on a native phone              |
 | Post, reel, live and conversation videos; the reel review | Scrolled into view (muted, ambient) or opened (audible)                                                                       | `<video>` elements, same arbiter                                                                    | ambient ones paused on leaving the screen everywhere                                       |
@@ -52,7 +52,7 @@ the app's output.
 
 **During a call every sound above but the call's own is silenced** (2026-10-31): one gate,
 [callSoundGate.ts](../../../frontend/src/lib/utils/callSoundGate.ts), held from the ring (out or in)
-to the end - see [calls](modules/calls.md#the-apps-other-sounds-during-a-call-2026-10-31), which also
+to the end - see [calls](modules/calls-screen-and-sounds.md#the-apps-other-sounds-during-a-call), which also
 covers the native notifications.
 
 ## The palette - "A - Gazouillis" (user's choice, 2026-10-09)
@@ -203,7 +203,7 @@ chord. 96 BPM, 8 beats: ONE seamless loop of exactly 5.000 s.
   in `push-payload.ts`; it named `default` until the backlog triage of 2026-11-11). The extension
   keeps the server's sound for a `call_ring`. `iosNotificationSounds.test.ts` holds the name, the
   service's use of it and the bundle together.
-- **In the open app**: [calls](modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01).
+- **In the open app**: [calls](modules/calls-screen-and-sounds.md#the-incoming-ring-canaris-own-owner-2026-11-01).
 
 ## The tone output, in detail
 

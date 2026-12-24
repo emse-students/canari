@@ -6,7 +6,7 @@ import type { IMlsService } from '$lib/mls-client';
  * The page tells the native side which call it rings - the one its `CallService` is `incoming` on -
  * because the iPhone's handover ends an UNANSWERED CallKit ring only when the page rings THAT call.
  * "The page holds a socket" did not say it: a call rung at the PIN gate had its invite skipped, and
- * the socket the unlock opened rang nothing (review of #2785; calls.md, "The handover ends an
+ * the socket the unlock opened rang nothing (review of #2785; calls-answer-from-ring.md, "The handover ends an
  * unanswered ring only when the page rings that call").
  */
 

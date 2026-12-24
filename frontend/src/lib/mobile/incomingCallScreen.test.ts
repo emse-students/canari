@@ -302,7 +302,7 @@ describe('the ring and its photo', () => {
 });
 
 describe('the native answer is a private intent carrying every fact the join needs', () => {
-  // The webview joins on these facts alone (calls.md, "An answer from the ring joins on the ring's
+  // The webview joins on these facts alone (calls-answer-from-ring.md, "An answer from the ring joins on the ring's
   // facts"), and they reach it through a private file, never a parameter of a public link.
   const answer = read('android/app/src/main/java/fr/emse/canari/CallRingAnswer.kt');
   const main = read('android/app/src/main/java/fr/emse/canari/MainActivity.kt');

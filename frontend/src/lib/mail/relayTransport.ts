@@ -90,7 +90,7 @@ export type PageEdgeKind = 'visible' | 'hidden' | 'freeze' | 'resume' | 'online'
  * never sees), so a healthy quiet watch has a `quietMs` growing toward `aliveMs`: it is NOT a
  * liveness clock. `edgeKind`/`edgeAgoMs` name the last visibility, lifecycle or `online` edge the
  * socket saw (null when none); `visible` is the state at the close. The table of readings is in
- * docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md.
+ * docs/wiki/mail-client-transport.md (the web relay cut).
  */
 export function relayEndContext(
   now: number,

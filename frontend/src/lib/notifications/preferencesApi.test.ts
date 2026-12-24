@@ -14,6 +14,7 @@ import {
   saveGroupCallsAllowed,
   saveGroupNotificationLevel,
 } from './preferencesApi';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { CLIENT_VERSION_HEADER, getClientAppVersion } from '$lib/utils/appVersion';
 
 const G = '11111111-2222-3333-4444-555555555555';
@@ -86,6 +87,18 @@ describe('the categories this build does not know', () => {
       enabled: [],
     });
     expect(init.headers[CLIENT_VERSION_HEADER]).toBe(getClientAppVersion());
+  });
+});
+
+describe('a refused save is typed at the throw, so the owed write can tell a verdict from a retry', () => {
+  beforeEach(() => apiFetch.mockReset());
+
+  it('a 4xx is an ApiRefusalError carrying its status', async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ code: 'BAD' }, { status: 400 }));
+    const failure = await saveDisabledCategories(['forms']).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ApiRefusalError);
+    expect((failure as ApiRefusalError).status).toBe(400);
+    expect((failure as ApiRefusalError).code).toBe('BAD');
   });
 });
 

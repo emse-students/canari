@@ -98,6 +98,43 @@ describe('handleSystemEvent - read_watermark', () => {
     expect((saved[0] as any).readWatermarks.peer).toBe(900);
   });
 
+  it('our own marks inside a catch-up window reach the native side and the UI once, with the greatest', async () => {
+    recordNativeReadElsewhere.mockClear();
+    const ctx = makeCtx({ senderNorm: 'me', userId: 'me' });
+    const writes = createCatchupWrites({
+      storage: null,
+      deviceKey: () => 'k',
+      conversations: ctx.conversations,
+      saveConversation: ctx.saveConversation,
+      log: vi.fn(),
+    });
+    const window = { bufferUi: true, showOverlay: false } as const;
+    writes.onBulkIngestStart(window);
+    const held = { ...ctx, catchupWrites: writes };
+
+    for (const at of [400, 900, 700, 900, 100]) {
+      await handleSystemEvent('read_watermark', { at }, held as any);
+    }
+
+    // The row follows every frame (a later frame may read it), the effects derived from it wait.
+    expect(watermarks(ctx)).toEqual({ me: 900 });
+    expect(recordNativeReadElsewhere).not.toHaveBeenCalled();
+    expect(ctx.onReadStateAdvanced).not.toHaveBeenCalled();
+    await writes.onBulkIngestEnd(window);
+
+    expect(recordNativeReadElsewhere).toHaveBeenCalledExactlyOnceWith(
+      'g1',
+      'read_watermark',
+      900,
+      'stamped'
+    );
+    expect(ctx.onReadStateAdvanced).toHaveBeenCalledExactlyOnceWith({
+      conversationKey: 'g1',
+      senderId: 'me',
+      at: 900,
+    });
+  });
+
   it('a read on another device keeps counted a message newer than what it read', async () => {
     const ctx = makeCtx({ senderNorm: 'me', userId: 'me' });
     const c = ctx.conversations.get('g1') as any;

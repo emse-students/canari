@@ -1247,7 +1247,11 @@ export class PushController {
       { tag: 'MEMBERSHIP_ACTIVE_PUSH', authority: 'report' }
     );
     if (!outcome.ok) throw activationRefusalException(outcome.reason);
-    return { status: 'active' };
+    // THE GROUP'S PICTURE, to the device that has just proven its seat: a group first seen by the
+    // background engine draws its notifications with the picture, not the initials, from its first
+    // banner on (the page's own statement comes only when the app opens). Null when it has none.
+    const imageMediaId = await this.messagingService.groupImageMediaId(groupId);
+    return { status: 'active', imageMediaId };
   }
 
   /**

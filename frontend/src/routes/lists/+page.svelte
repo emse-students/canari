@@ -15,7 +15,10 @@
   import { buildCampaignShelves } from '$lib/associations/listShelves';
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
-  import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
+  import {
+    associationDescriptions,
+    groupAssociationsForSelect,
+  } from '$lib/associations/selectGroups';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
   import { ChevronDown, ClipboardList } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
@@ -44,6 +47,8 @@
     }
   });
 
+  /** The small line telling homonyms apart, over everything this page lists (disambiguate.ts). */
+  const labels = $derived(associationDescriptions(lists));
   const myIds = $derived(new Set(myAssociations.map((a) => a.id)));
   const myLists = $derived(groupAssociationsForSelect(myAssociations).lists);
   const activeLists = $derived(lists.filter((a) => !a.archived));
@@ -114,6 +119,7 @@
               {#each shelf.items as list (list.id)}
                 <AssociationTile
                   association={list}
+                  sublabel={labels.get(list.id)}
                   href="/lists/{list.slug}"
                   isMember={myIds.has(list.id)}
                 />
@@ -141,7 +147,11 @@
           {#if showArchived}
             <div class="mt-3 {CARD_GRID}">
               {#each archivedLists as list (list.id)}
-                <AssociationTile association={list} href="/lists/{list.slug}" />
+                <AssociationTile
+                  association={list}
+                  sublabel={labels.get(list.id)}
+                  href="/lists/{list.slug}"
+                />
               {/each}
             </div>
           {/if}
