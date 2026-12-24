@@ -75,12 +75,6 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
     ALTER TABLE booking_resources ADD COLUMN IF NOT EXISTS "spaceId" uuid;
     CREATE TABLE IF NOT EXISTS bookings (id uuid PRIMARY KEY);
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS "resourceId" uuid;
-    -- What the refused Lydia credential notice's gate reads (admin_lydia_credential_refused,
-    -- bell-row-gates.ts); migration 244 has the full tables.
-    CREATE TABLE IF NOT EXISTS lydia_platform_credentials (kind varchar(24) PRIMARY KEY,
-      "lastCheckResult" varchar(16));
-    CREATE TABLE IF NOT EXISTS lydia_business_key_status ("vendorToken" varchar PRIMARY KEY,
-      "lastCheckResult" varchar(16));
     CREATE TABLE IF NOT EXISTS forms (id uuid PRIMARY KEY);
     ALTER TABLE forms
       ADD COLUMN IF NOT EXISTS "ownerId" varchar(255),
@@ -169,6 +163,11 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now(),
       ADD COLUMN IF NOT EXISTS "updatedAt" timestamp NOT NULL DEFAULT now();
   `);
+  // The tables the refused Lydia credential notice's gate reads (`admin_lydia_credential_refused`) AND
+  // the account erasure anonymises: the real migration, never a hand copy that could drift from it.
+  await q(
+    readFileSync(join(__dirname, '..', 'migrations', '244_lydia_credentials_vault.sql'), 'utf8')
+  );
   // core-service's queue, from the file every estate ran (its `profile_changes` line needs the table).
   await q(
     `CREATE TABLE IF NOT EXISTS profile_changes (id uuid PRIMARY KEY DEFAULT gen_random_uuid())`

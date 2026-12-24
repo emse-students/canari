@@ -829,7 +829,8 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     const T = 'admin_lydia_credential_refused';
     const setResult = (kind: string, result: string | null) =>
       q(
-        `INSERT INTO lydia_platform_credentials (kind, "lastCheckResult") VALUES ($1, $2)
+        `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy", "lastCheckResult")
+         VALUES ($1, 'sealed', 'seed', $2)
          ON CONFLICT (kind) DO UPDATE SET "lastCheckResult" = EXCLUDED."lastCheckResult"`,
         [kind, result]
       );
