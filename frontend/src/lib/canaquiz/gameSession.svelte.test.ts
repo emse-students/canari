@@ -32,15 +32,18 @@ function base(partial: Partial<GameState> = {}): GameState {
   };
 }
 
-const sockets: { onclose: (() => void) | null; onopen: (() => void) | null; closed: boolean }[] =
-  [];
+const sockets: {
+  onclose: ((event?: { code?: number }) => void) | null;
+  onopen: (() => void) | null;
+  closed: boolean;
+}[] = [];
 
 /** A WebSocket stand-in that records every socket the session opens. */
 class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage = null;
   onerror = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code?: number }) => void) | null = null;
   constructor() {
     sockets.push(this);
   }
@@ -182,6 +185,30 @@ describe('GameSession', () => {
       expect(sockets[0].closed).toBe(false);
       await session.refresh('frame');
       expect(sockets[0].closed).toBe(true);
+      session.close();
+    });
+
+    it('a normal close (1000) from the gateway reads the state once and never reconnects a finished game', async () => {
+      const state = vi
+        .fn()
+        .mockResolvedValueOnce(base({ status: 'question' }))
+        .mockResolvedValue(base({ status: 'finished' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      sockets[0].onclose?.({ code: 1000 });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(state).toHaveBeenCalledTimes(2);
+      expect(sockets).toHaveLength(1);
+      session.close();
+    });
+
+    it('a 1000 close on a game that is NOT over still reconnects', async () => {
+      const state = vi.fn().mockResolvedValue(base({ status: 'question' }));
+      const session = new GameSession('g1', { state, answer: vi.fn() }, 'tok');
+      await session.open();
+      sockets[0].onclose?.({ code: 1000 });
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(sockets).toHaveLength(2);
       session.close();
     });
 

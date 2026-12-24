@@ -191,21 +191,36 @@ export class GameSession {
         Log.w('CANAQUIZ', 'unreadable frame on the guest socket', err);
       }
     };
-    socket.onclose = () => {
+    socket.onclose = (event?: { code?: number }) => {
       if (this.closed) return;
       if (this.isTerminal()) {
         // The game is over for this screen: a reconnect would only be refused or heard by nobody.
         Log.i('CANAQUIZ', 'guest socket closed on a terminal state, not reconnecting');
         return;
       }
-      const wait = guestReconnectDelay(this.reconnects++);
-      Log.w('CANAQUIZ', `guest socket closed, reconnecting in ${wait} ms`);
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
-      }, wait);
+      if (event?.code === 1000) {
+        // The gateway ended the socket on purpose (the game ended). The close can beat the end
+        // frame's refetch, so read the state once: it turns terminal, and only a state that is
+        // NOT terminal falls back to the reconnect below.
+        Log.i('CANAQUIZ', 'guest socket ended by the gateway (1000), reading the state once');
+        void this.refresh('guest socket ended').then(() => {
+          if (!this.closed && !this.isTerminal()) this.scheduleGuestReconnect();
+        });
+        return;
+      }
+      this.scheduleGuestReconnect();
     };
     socket.onerror = () => Log.w('CANAQUIZ', 'guest socket error');
+  }
+
+  /** Reopens the guest socket after a backoff; the loss is logged at the level that accuses. */
+  private scheduleGuestReconnect(): void {
+    const wait = guestReconnectDelay(this.reconnects++);
+    Log.w('CANAQUIZ', `guest socket closed, reconnecting in ${wait} ms`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.closed && this.guestToken) this.openGuestSocket(this.guestToken);
+    }, wait);
   }
 
   /**

@@ -510,7 +510,18 @@ async fn handle_guest_socket(
                             break;
                         }
                     }
-                    None => break,
+                    None => {
+                        // The gateway released this guest (its game ended): a NORMAL closure
+                        // after the queued frames, so the client reads 1000 and not a bare 1006.
+                        tracing::debug!("[quiz-ws] guest sender released - closing with 1000");
+                        let _ = sender
+                            .send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                                code: 1000,
+                                reason: "game ended".into(),
+                            })))
+                            .await;
+                        break;
+                    }
                 },
                 _ = ping.tick() => {
                     if missed_send.fetch_add(1, Ordering::Relaxed) + 1 > MAX_MISSED_PONGS {
@@ -1515,6 +1526,38 @@ mod tests {
         match next {
             Some(Ok(Wire::Text(text))) => assert_eq!(text.as_str(), r#"{"type":"canaquiz.game"}"#),
             other => panic!("the frame must arrive, got {other:?}"),
+        }
+    }
+
+    /// A released guest (its game ended) reads the queued frame, then a NORMAL closure (1000).
+    #[tokio::test]
+    async fn a_released_guest_socket_ends_with_a_normal_close() {
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message as Wire;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+        let state = Arc::new(state());
+        let base = serve(state.clone()).await("x", "x");
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async(url_with(&base, "qg:player-3", "quiz_guest", "d1"))
+                .await
+                .expect("a guest pass opens the game socket");
+        let payload = serde_json::json!({
+            "userIds": ["qg:player-3"],
+            "type": "canaquiz.game",
+            "data": { "gameId": "g", "event": "game.finished" }
+        });
+        crate::subscribers::distribute_channel_event(&state.connected_users, &payload).unwrap();
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+            .await
+            .expect("the end frame must arrive within 5 s");
+        assert!(matches!(first, Some(Ok(Wire::Text(_)))), "got {first:?}");
+        let second = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+            .await
+            .expect("the close must arrive within 5 s");
+        match second {
+            Some(Ok(Wire::Close(Some(frame)))) => assert_eq!(frame.code, CloseCode::Normal),
+            other => panic!("expected a 1000 close, got {other:?}"),
         }
     }
 
