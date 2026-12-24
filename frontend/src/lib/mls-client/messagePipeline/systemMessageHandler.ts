@@ -2559,6 +2559,16 @@ export async function handleSystemEvent(
     return true;
   }
 
+  // Retired live shapes (floor 1.12.0, docs/wiki/legacy-compatibility.md): only a client below the
+  // floor still sends them, so the drop ACCUSES rather than passing silently. The replay of the
+  // archive still reads them until 2027-02-14.
+  if (event === 'remove_reaction' || event === 'read_receipt') {
+    console.error(
+      `[LEGACY] DROPPED a live ${event} frame from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: a client below the floor sent a retired frame shape`
+    );
+    return true;
+  }
+
   if ((event === 'pin' || event === 'unpin') && data.messageId) {
     // `at` is the sender's clock, and the merge needs it: every client above the floor sends it. A
     // frame without one is refused, never dated on receipt (this device's clock is no sender's).

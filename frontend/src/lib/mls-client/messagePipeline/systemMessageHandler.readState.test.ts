@@ -388,3 +388,25 @@ describe('handleSystemEvent - pin and unpin frames', () => {
     expect(pinnedMessageIds('g-live-pin')).toEqual(['m1']);
   });
 });
+
+describe('handleSystemEvent - retired live frame shapes', () => {
+  it.each(['remove_reaction', 'read_receipt'])(
+    'drops a live %s from a below-floor client and says so',
+    async (event) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const ctx = makeCtx({ senderNorm: 'peer', userId: 'me' });
+
+      const handled = await handleSystemEvent(
+        event,
+        { messageId: 'm1', emoji: 'x', messageIds: ['m1'] },
+        ctx as any
+      );
+
+      expect(handled).toBe(true);
+      expect(watermarks(ctx)).toEqual({});
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(`[LEGACY] DROPPED a live ${event}`)
+      );
+    }
+  );
+});
