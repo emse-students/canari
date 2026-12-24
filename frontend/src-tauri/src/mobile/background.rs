@@ -955,12 +955,14 @@ fn catch_up_bounded(
     })?;
     let final_epoch = state_epoch + commits.len() as u64 + 1;
     log::debug!(
+        // log-safe: epoch numbers and counts of one group, never content.
         "[BG_WELCOME] group={short} at epoch {state_epoch}, {} commit(s) to apply, the Add leaves it at {final_epoch}, queued epochs {queued_epochs:?}",
         commits.len()
     );
     match queued_epochs {
         Some(queued) if strands_a_queued_frame(state_epoch, final_epoch, queued) => {
             log::debug!(
+                // log-safe: an epoch number of one group, never content.
                 "[BG_WELCOME] group={short} a frame still queued for the app would be unreadable at epoch {final_epoch} - left to the foreground"
             );
             return Err(if commits.is_empty() {
@@ -980,6 +982,7 @@ fn catch_up_bounded(
     for (i, commit) in commits.iter().enumerate() {
         if let Err(e) = manager.process_incoming_message(group_id, commit) {
             log::warn!(
+                // log-safe: a position in a list and its length, then the typed openmls error.
                 "[BG_WELCOME] group={short} catch-up commit {} of {} did not apply: {e}",
                 i + 1,
                 commits.len()
@@ -990,6 +993,7 @@ fn catch_up_bounded(
         // a group it left would be refused as a failure of the Add, which it is not.
         if matches!(manager.is_group_active(group_id), Ok(false)) {
             log::info!(
+                // log-safe: a position in a list and its length, never content.
                 "[BG_WELCOME] group={short} this device was removed by catch-up commit {} of {} - nothing to add to",
                 i + 1,
                 commits.len()

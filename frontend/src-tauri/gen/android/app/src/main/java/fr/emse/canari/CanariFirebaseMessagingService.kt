@@ -5420,7 +5420,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         stateBytes: ByteArray,
         groupId: String,
         target: String,
-        reachedEpoch: Long,
     ): String
 
     /**
@@ -5436,6 +5435,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         deviceId: String,
         groupId: String,
         target: String,
+        reachedEpoch: Long,
     ): String
 
     /**
