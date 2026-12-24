@@ -1748,7 +1748,9 @@
         <dt>Chiffrement de bout en bout</dt>
         <dd>
           Les messages, les fichiers et les réactions des conversations sont chiffrés sur votre
-          appareil. Le serveur ne détient aucune clé permettant de les lire. Il en va de même du son
+          appareil. Le serveur ne détient aucune clé permettant de les lire. La notification d'une
+          réaction reçue dans une conversation privée fait exception : elle porte l'émoji et le nom
+          de la personne en clair, par le serveur, jusqu'à Google ou Apple. Il en va de même du son
           des appels audio, chiffré entre les deux appareils. Les directs, eux, ne sont pas chiffrés
           de bout en bout (section 2), pas plus que les publications, les réponses aux formulaires,
           les documents des associations ou, pour l'instant, les noms des communautés. La page <a

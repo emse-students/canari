@@ -77,4 +77,9 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
     expect(text).toContain("ce n'est pas un chiffrement de bout en bout");
     expect(text).not.toContain("Les fichiers joints sont chiffrés avant l'envoi");
   });
+
+  it('says the notification of a reaction is the exception to the encrypted reactions', () => {
+    const text = (render().querySelector('#stockage')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain("La notification d'une réaction");
+  });
 });

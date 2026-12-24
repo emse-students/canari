@@ -26,6 +26,8 @@ chiffrement.
 
 - **Les publications** : posts, commentaires, réactions, sondages, CanaReels et directs. Ils sont
   faits pour être vus par un public choisi, et le serveur les sert à ce public.
+- **Les directs, y compris leur chat** : la clé du direct est gardée par le serveur, qui peut donc
+  les lire. Il ne s'en sert que pour vérifier un message du chat qui a été signalé.
 - **Les réponses aux formulaires** : les personnes qui gèrent le formulaire les lisent, et le serveur
   aussi.
 - **Les documents des associations et leur bloc-notes partagé.** Ils sont brouillés avant l'envoi,
@@ -48,10 +50,17 @@ chiffrement.
 - **Quand** un message est envoyé, **par quel appareil**, et sa **taille**.
 - Pour un appel : qui appelle qui, à quelle heure et pour combien de temps, mais jamais ce qui s'y
   dit.
+- Ton **adresse IP**, comme tout site : le serveur et le service d'appel la voient, et elle sert à
+  mettre en relation les deux appareils d'un appel.
+- **La notification d'une réaction** reçue dans une conversation privée : la réaction elle-même est
+  chiffrée, mais la notification qui part vers Google ou Apple porte l'émoji et le nom de la
+  personne, en clair, en passant par le serveur.
+- Quand tu **ouvres un lien**, l'adresse peut être envoyée à Google Safe Browsing pour vérifier
+  qu'elle n'est pas dangereuse.
 - Une adresse web partagée dans une conversation, **si** un aperçu de lien est demandé : le serveur
   va la chercher pour l'afficher.
 
 ## Pour aller plus loin
 
-La [politique de confidentialité](https://canari.emse.fr/legal/privacy) est le texte de référence, avec les durées de
+La [politique de confidentialité](/legal/privacy) est le texte de référence, avec les durées de
 conservation, et dit aussi par quels prestataires (Google, Apple) passent les notifications. Le code de Canari est public : les personnes qui veulent vérifier peuvent le lire.

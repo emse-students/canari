@@ -62,6 +62,13 @@ describe('ServerSeesDocument', () => {
     expect(listAfter('Ce que le serveur peut lire')).not.toMatch(/chiffr/i);
   });
 
+  it('lists what a chat still shows the server: reaction notifications, IP, link checks, live chat', async () => {
+    await render();
+    const always = listAfter('Ce que le serveur voit toujours');
+    for (const word of ['réaction', 'adresse IP', 'Safe Browsing']) expect(always).toContain(word);
+    expect(listAfter('Ce que le serveur peut lire')).toContain('chat');
+  });
+
   it('is calm: no link carries an alarm, and nothing asks for an action', async () => {
     await render();
     const text = document.querySelector('[data-server-sees-document]')?.textContent ?? '';
