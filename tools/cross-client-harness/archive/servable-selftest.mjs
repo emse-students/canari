@@ -19,7 +19,7 @@
  * collision would put a group the responder is not in INTO the subset and demand a heal nothing
  * online could serve. That is a false FAIL, the one direction a rig must never round towards.
  */
-import { splitBySubset, subsetArrivedAndSettled, subsetSettled } from "./servable.mjs";
+import { missingFromTheTarget, splitBySubset, subsetArrivedAndSettled, subsetSettled } from "./servable.mjs";
 
 /** A sidebar read as `syncrows.mjs` returns one: the counts, plus per-tile identity. */
 function sidebar(tiles, { panel = true, unhooked = 0 } = {}) {
@@ -161,6 +161,21 @@ check(
     sidebar([tile(MINE, true), tile(OTHER, true, true)]),
   ),
   false,
+);
+check(
+  "the id the predicate waits on is NAMED: every row ready, one owed id with no tile",
+  JSON.stringify(missingFromTheTarget(new Set([MINE, OTHER]), sidebar([tile(MINE, true), tile(THEIRS, true)]))),
+  JSON.stringify([OTHER.slice(0, 8)]),
+);
+check(
+  "a removed or amber tile is still missing, a ready one is not",
+  JSON.stringify(missingFromTheTarget(new Set([MINE, OTHER]), sidebar([tile(MINE, true), tile(OTHER, true, true)]))),
+  JSON.stringify([OTHER.slice(0, 8)]),
+);
+check(
+  "nothing is missing once every owed id is ready",
+  JSON.stringify(missingFromTheTarget(new Set([MINE, OTHER]), sidebar([tile(MINE, true), tile(OTHER, true)]))),
+  "[]",
 );
 check(
   "an empty owed set is refused, so a subject nothing could narrow cannot be the fastest PASS",
