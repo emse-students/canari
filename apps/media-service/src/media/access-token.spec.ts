@@ -145,7 +145,7 @@ describe('ES256 access tokens (core-service signs, this service holds the public
     const keys = verifierKeys();
     expect(() => subjectOfAccessToken(sign(claims), keys, NOW)).toThrow(UnauthorizedException);
     const none = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.`;
-    expect(() => subjectOfAccessToken(none, keys, NOW)).toThrow('Unsupported JWT algorithm');
+    expect(() => subjectOfAccessToken(none, keys, NOW)).toThrow('Invalid JWT signature');
   });
 
   it('does not take the public key as an HMAC secret (no algorithm confusion)', () => {

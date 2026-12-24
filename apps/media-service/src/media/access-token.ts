@@ -88,8 +88,10 @@ function credentialOf({ sub, iat }: VerifiedClaims): AccessCredential {
 }
 
 /**
- * The signature check, by the algorithm the header names: ES256 under the public key, HS256 only
- * inside the rolling window (`nowSeconds` is the caller's clock), anything else refused.
+ * The signature check: the issuer's ES256 signature under the public key, or - only inside the rolling
+ * window (`nowSeconds` is the caller's clock) - the legacy HS256 MAC under the old secret. Both are
+ * tried and neither is chosen by the token's own header, so a caller cannot steer the check; each key
+ * only ever verifies its own kind of signature (no algorithm confusion).
  */
 function checkSignature(
   headerB64: string,
@@ -98,32 +100,27 @@ function checkSignature(
   keys: AccessKeys,
   nowSeconds: number
 ): void {
-  let alg: unknown;
-  try {
-    alg = (JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as { alg?: unknown })
-      .alg;
-  } catch {
-    throw new UnauthorizedException('Malformed JWT');
-  }
   const signed = `${headerB64}.${payloadB64}`;
-  if (alg === 'ES256') {
-    if (!keys.publicKey) {
-      logger.warn('[auth] an ES256 token met a verifier with no public key');
-      throw new UnauthorizedException('Invalid JWT signature');
+  if (keys.publicKey) {
+    let ok = false;
+    try {
+      ok = crypto.verify(
+        'sha256',
+        Buffer.from(signed),
+        { key: keys.publicKey, dsaEncoding: 'ieee-p1363' },
+        Buffer.from(sigB64, 'base64url')
+      );
+    } catch (err) {
+      logger.debug(
+        `[auth] the ES256 check could not run: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    const ok = crypto.verify(
-      'sha256',
-      Buffer.from(signed),
-      { key: keys.publicKey, dsaEncoding: 'ieee-p1363' },
-      Buffer.from(sigB64, 'base64url')
-    );
-    if (!ok) throw new UnauthorizedException('Invalid JWT signature');
-    return;
+    if (ok) return;
   }
-  if (alg === 'HS256') {
-    if (!keys.legacy || nowSeconds >= keys.legacy.untilSec) {
-      logger.warn('[auth] an HS256 access token after the rolling window: refused');
-      throw new UnauthorizedException('HS256 access tokens are no longer accepted');
+  if (keys.legacy) {
+    if (nowSeconds >= keys.legacy.untilSec) {
+      logger.warn("[auth] a token that is not the issuer's met a closed HS256 window: refused");
+      throw new UnauthorizedException('Invalid JWT signature');
     }
     const expected = crypto
       .createHmac('sha256', keys.legacy.secret)
@@ -135,15 +132,11 @@ function checkSignature(
     // built from the same encoding.
     const expectedBuf = Buffer.from(expected, 'utf8');
     const actualBuf = Buffer.from(sigB64, 'utf8');
-    if (
-      expectedBuf.length !== actualBuf.length ||
-      !crypto.timingSafeEqual(expectedBuf, actualBuf)
-    ) {
-      throw new UnauthorizedException('Invalid JWT signature');
+    if (expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      return;
     }
-    return;
   }
-  throw new UnauthorizedException('Unsupported JWT algorithm');
+  throw new UnauthorizedException('Invalid JWT signature');
 }
 
 /** The signature, the payload's shape, the type and the subject - not the expiry. */
