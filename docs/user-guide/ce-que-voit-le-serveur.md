@@ -18,7 +18,7 @@ chiffrement.
   les ferme à clé avant l'envoi, et la clé voyage dans le message, qui lui-même est chiffré.
 - **Tes appels audio et vidéo** : le son et l'image sont chiffrés de bout en bout entre les appareils.
 - **« Mes notes »**, ta conversation avec toi-même, et ce qui s'y range pour te suivre d'un appareil à
-  l'autre (par exemple tes notes d'emploi du temps). L'ancien bloc-notes du profil y a été déplacé.
+  l'autre (par exemple tes notes d'emploi du temps).
 - **Un témoignage déposé par le dispositif de signalement des violences sexistes et sexuelles** :
   seuls les référents le lisent.
 
@@ -33,9 +33,6 @@ chiffrement.
 - **Les documents des associations et leur bloc-notes partagé.** Ils sont brouillés avant l'envoi,
   mais la clé est gardée par le serveur : il n'est pas aveugle. C'est voulu, pour que les
   responsables d'une asso gardent l'accès quand leur équipe change.
-- **Ton ancien bloc-notes de profil, s'il n'a pas encore été déplacé dans « Mes notes ».** Il était
-  protégé par une clé que garde le serveur. Il est déplacé tout seul quand ton appareil se connecte
-  avec une version récente.
 - **Le lien de ton emploi du temps**, sous une clé que garde le serveur : il ne le lit que quand tu
   ouvres l'emploi du temps. La clé privée de paiement qu'une association confie à Canari pour
   Lydia est dans le même cas.
