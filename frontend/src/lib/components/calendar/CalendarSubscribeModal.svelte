@@ -207,7 +207,13 @@
   </div>
 {/snippet}
 
-<Modal {open} title={m.asso_calendar_subscribe_modal_title()} maxWidth="max-w-lg" {onClose}>
+<Modal
+  variant="form"
+  {open}
+  title={m.asso_calendar_subscribe_modal_title()}
+  maxWidth="max-w-lg"
+  {onClose}
+>
   <div class="text-text-main space-y-6 text-sm">
     <p class="text-text-muted">
       {intro}

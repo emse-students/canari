@@ -8,6 +8,7 @@ import {
   claimAndroidMailWatch,
   forgetAndroidMailWatch,
   handAndroidMailWatchToNative,
+  openAndroidMailWatchChannelSettings,
   releaseAndroidMailWatch,
   showAndroidMailTab,
 } from './androidMailWatch';
@@ -110,6 +111,13 @@ describe('the native watcher bridge (lot 4b)', () => {
       { op: 'forget', userId: '', alsoCursor: false },
       { op: 'release' },
     ]);
+  });
+
+  it('opening the watch channel settings is one op, and false with no bridge', () => {
+    expect(openAndroidMailWatchChannelSettings()).toBe(false);
+    bridge();
+    expect(openAndroidMailWatchChannelSettings()).toBe(true);
+    expect(sent).toEqual([{ op: 'watch-settings' }]);
   });
 
   it('the hand-over to native is one op, and with no bridge it says so at error level', async () => {

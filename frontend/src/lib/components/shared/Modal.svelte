@@ -2,7 +2,7 @@
   import { m } from '$lib/paraglide/messages';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import type { Snippet } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { X, ArrowLeft } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { fly } from 'svelte/transition';
   import { portal } from '$lib/actions/portal';
@@ -73,6 +73,23 @@
      */
     phoneFullScreen?: boolean;
     /**
+     * WHAT THE MODAL IS FOR, AND THE ONE LEVER THAT DECIDES ITS PHONE SHAPE (owner, 2026-12-24,
+     * about the event deposit sheet: a floating card with ugly edges where a full screen would do).
+     *
+     * - `confirm` (default): a short question or choice, a few lines and one or two buttons. A
+     *   dialog on every screen size, as before.
+     * - `form`: a form or long content (several fields, a list, a tool). Below `sm` it is a PAGE:
+     *   edge to edge under the status bar, a header with a back arrow and the title, the body
+     *   scrolled by the page itself, the footer (the primary action) pinned above the home
+     *   indicator and the keyboard, no floating card and no rounded corners. From `sm` up it stays
+     *   the centred dialog. The back gesture, the system Back and Escape close it exactly like the
+     *   dialog (one history entry, `dismiss`).
+     *
+     * It wins over `topAnchored` and the phone side of `fullViewport`; it is NOT meant for
+     * `phoneFullScreen`, whose body is the child's own layout (the composers).
+     */
+    variant?: 'confirm' | 'form';
+    /**
      * Draw the title bar. False keeps `title` as the dialog's accessible name only, for a modal
      * that draws its own heading (the PIN gate is a lock screen, not a form under a bar).
      */
@@ -102,6 +119,7 @@
     fullViewport = false,
     topAnchored = false,
     phoneFullScreen = false,
+    variant = 'confirm',
     showTitleBar = true,
     footerEdge = false,
     gate,
@@ -117,8 +135,12 @@
     () => gate
   );
 
+  const isForm = $derived(variant === 'form');
+  /** The overlay class `app.css` keys the edge-to-edge phone rules on (a composer or a form page). */
+  const phonePage = $derived(phoneFullScreen || isForm);
+
   const backdropAlignClass = $derived(
-    fullViewport || topAnchored || phoneFullScreen
+    fullViewport || topAnchored || phonePage
       ? 'items-stretch sm:items-center'
       : 'items-end sm:items-center'
   );
@@ -145,13 +167,19 @@
    *    arrondis etc"*).
    */
   const panelSizeClass = $derived(
-    fullViewport
-      ? 'h-[100dvh] max-h-[100dvh] rounded-none sm:h-[min(96dvh,100%)] sm:max-h-[96dvh] sm:rounded-2xl sm:w-[min(96vw,90rem)]'
-      : phoneFullScreen
-        ? 'rounded-none max-sm:border-0 sm:h-[min(88dvh,48rem)] sm:rounded-2xl'
-        : topAnchored
-          ? 'rounded-2xl'
-          : 'max-h-[92dvh] rounded-t-3xl sm:rounded-2xl'
+    isForm
+      ? `max-sm:rounded-none max-sm:border-0 max-sm:shadow-none sm:rounded-2xl ${
+          fullViewport
+            ? 'sm:h-[min(96dvh,100%)] sm:max-h-[96dvh] sm:w-[min(96vw,90rem)]'
+            : 'sm:max-h-[92dvh]'
+        }`
+      : fullViewport
+        ? 'h-[100dvh] max-h-[100dvh] rounded-none sm:h-[min(96dvh,100%)] sm:max-h-[96dvh] sm:rounded-2xl sm:w-[min(96vw,90rem)]'
+        : phoneFullScreen
+          ? 'rounded-none max-sm:border-0 sm:h-[min(88dvh,48rem)] sm:rounded-2xl'
+          : topAnchored
+            ? 'rounded-2xl'
+            : 'max-h-[92dvh] rounded-t-3xl sm:rounded-2xl'
   );
 
   let historyClose: (() => void) | null = null;
@@ -266,7 +294,7 @@
       use:coversScreen
       data-keyboard-aware-overlay
       style:z-index={layer.z}
-      class="fixed flex justify-center bg-black/40 {backdropAlignClass} {phoneFullScreen
+      class="fixed flex justify-center bg-black/40 {backdropAlignClass} {phonePage
         ? 'modal-phone-full'
         : ''}"
       onclick={handleBackdropClick}
@@ -289,18 +317,48 @@
         aria-label={title}
         tabindex="-1"
         use:focusTrap
-        class="keyboard-aware-modal-panel border-cn-border w-full overflow-hidden border bg-(--cn-surface) shadow-2xl {maxWidth} text-text-main flex flex-col sm:mx-4 {panelSizeClass} {panelClass}"
+        class="keyboard-aware-modal-panel border-cn-border w-full overflow-hidden border bg-(--cn-surface) shadow-2xl {isForm
+          ? 'max-sm:max-w-none'
+          : ''} {maxWidth} text-text-main flex flex-col sm:mx-4 {panelSizeClass} {panelClass}"
         in:fly={{ duration: 220, y: 24 }}
         onclick={(e) => e.stopPropagation()}
         onkeydown={handlePanelKeydown}
       >
         {#if title && showTitleBar}
           <div
-            class="border-cn-border flex shrink-0 items-center justify-between border-b px-6 py-4"
+            class="border-cn-border flex shrink-0 items-center border-b py-4 {isForm
+              ? 'gap-2 px-2 sm:justify-between sm:px-6'
+              : 'justify-between px-6'}"
+            data-modal-header
           >
-            <h2 class="text-cn-dark text-base font-semibold">{title}</h2>
+            {#if isForm && dismissible}
+              <!-- The page's back control: the phone side of the close button below. -->
+              <Button
+                variant="ghost"
+                icon
+                class="sm:hidden"
+                onclick={dismiss}
+                aria-label={m.common_close_label()}
+                data-modal-back
+              >
+                <ArrowLeft size={20} />
+              </Button>
+            {/if}
+            <h2
+              class="text-cn-dark min-w-0 text-base font-semibold {isForm
+                ? 'flex-1 truncate sm:flex-none'
+                : ''}"
+            >
+              {title}
+            </h2>
             {#if dismissible}
-              <Button variant="ghost" icon onclick={dismiss} aria-label={m.common_close_label()}>
+              <Button
+                variant="ghost"
+                icon
+                class={isForm ? 'max-sm:hidden' : ''}
+                onclick={dismiss}
+                aria-label={m.common_close_label()}
+              >
                 <X size={16} />
               </Button>
             {/if}
@@ -310,7 +368,7 @@
         <div
           class="flex-1 overscroll-contain {phoneFullScreen
             ? 'flex min-h-0 flex-col'
-            : `px-6 py-4 ${bodyClass || 'overflow-y-auto'}`}"
+            : `px-6 py-4 ${isForm ? 'min-h-0' : ''} ${bodyClass || 'overflow-y-auto'} ${isForm && bodyClass ? 'max-sm:overflow-y-auto' : ''}`}"
         >
           {@render children?.()}
         </div>

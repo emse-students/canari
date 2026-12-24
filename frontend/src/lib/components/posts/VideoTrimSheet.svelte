@@ -186,7 +186,7 @@
   }
 </script>
 
-<Modal open title={m.video_trim_title()} {onClose}>
+<Modal variant="form" open title={m.video_trim_title()} {onClose}>
   <div class="space-y-4" data-testid="video-trim-sheet">
     <video
       bind:this={video}
