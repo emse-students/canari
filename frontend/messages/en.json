@@ -1773,6 +1773,7 @@
   "admin_platform_calls_mode_audio_video": "Audio and video",
   "admin_platform_calls_mode_hint": "When closed, no call can start or be answered and the call buttons disappear. A call already running goes on to its end. Takes effect at once.",
   "admin_platform_lives_mode_label": "Lives",
+  "admin_platform_retired_live_replays_mode_label": "Live replays (retired setting)",
   "admin_platform_lives_mode_off": "Closed",
   "admin_platform_lives_mode_on": "Open",
   "admin_platform_lives_mode_hint": "When closed, no live can start or be watched and the Live button disappears. Takes effect at once.",

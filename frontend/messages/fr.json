@@ -1801,6 +1801,7 @@
   "admin_platform_calls_mode_audio_video": "Audio et vidéo",
   "admin_platform_calls_mode_hint": "Fermés, aucun appel ne peut commencer ni être décroché, et les boutons d'appel disparaissent. Un appel déjà en cours va jusqu'au bout. Effet immédiat.",
   "admin_platform_lives_mode_label": "Lives",
+  "admin_platform_retired_live_replays_mode_label": "Replays des lives (réglage retiré)",
   "admin_platform_lives_mode_off": "Fermés",
   "admin_platform_lives_mode_on": "Ouverts",
   "admin_platform_lives_mode_hint": "Fermés, aucun live ne peut commencer ni être regardé, et le bouton Live disparaît. Effet immédiat.",

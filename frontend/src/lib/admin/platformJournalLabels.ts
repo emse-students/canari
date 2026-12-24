@@ -13,7 +13,6 @@ import {
   callsModeOptions,
   checkpointSkipModeOptions,
   groupCallsModeOptions,
-  liveReplaysModeOptions,
   livesModeOptions,
   mailModeOptions,
   paymentProviderOptions,
@@ -32,7 +31,6 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
   pushMode: m.admin_platform_push_mode_label,
   checkpointSkipMode: m.admin_platform_checkpoint_skip_mode_label,
   callAnswerUnlockMode: m.admin_platform_call_answer_unlock_mode_label,
-  liveReplaysMode: m.admin_platform_live_replays_mode_label,
   mailMode: m.admin_platform_mail_mode_label,
   groupCallsMode: m.admin_platform_group_calls_mode_label,
   callRelay: m.admin_platform_call_relay_label,
@@ -50,11 +48,18 @@ const VALUE_OPTIONS: Partial<Record<PlatformFieldKey, () => PickerOption[]>> = {
   pushMode: pushModeOptions,
   checkpointSkipMode: checkpointSkipModeOptions,
   callAnswerUnlockMode: callAnswerUnlockModeOptions,
-  liveReplaysMode: liveReplaysModeOptions,
   mailMode: mailModeOptions,
   groupCallsMode: groupCallsModeOptions,
   callRelay: callRelayOptions,
   paymentProvider: paymentProviderOptions,
+};
+
+/**
+ * Settings removed from the platform whose past changes still sit in the journal: their rows keep a
+ * plain-words name, marked retired, rather than falling to the raw field name of an unknown setting.
+ */
+const RETIRED_FIELD_LABELS: Record<string, () => string> = {
+  liveReplaysMode: m.admin_platform_retired_live_replays_mode_label,
 };
 
 function isKnownField(field: string): field is PlatformFieldKey {
@@ -64,6 +69,7 @@ function isKnownField(field: string): field is PlatformFieldKey {
 /** The plain-words name of a journal field, or the raw name when this client does not know it. */
 export function journalFieldLabel(field: string): string {
   if (isKnownField(field)) return FIELD_LABELS[field]();
+  if (Object.hasOwn(RETIRED_FIELD_LABELS, field)) return RETIRED_FIELD_LABELS[field]();
   Log.d(`admin.platform.journal unknown field ${field}`);
   return field;
 }
