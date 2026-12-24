@@ -633,7 +633,7 @@ install on the shared host, so the host owner's written agreement comes first (b
 
 **What this change built:**
 
-- **A new estate is born in `wake`**: migration 053 sets the column default to `wake`, core's `DEFAULT_ROW` and the entity agree, and chat-delivery reads an absent row as `wake` (the value the row is created with, still accused once at ERROR). The existing rows are untouched: production and dev keep what the admin picker holds, and `/admin/platform` still reverts to `full` at once.
+- **A new estate is born in `wake`**: migration 054 sets the column default to `wake`, core's `DEFAULT_ROW` and the entity agree, and chat-delivery reads an absent row as `wake` (the value the row is created with, still accused once at ERROR). The existing rows are untouched: production and dev keep what the admin picker holds, and `/admin/platform` still reverts to `full` at once.
 - **The retirement readings are one file**: `tools/read-only-sql/push-wake-floor.sql` holds the section 8.1 token count, the day-by-day share of sends that still left in full (read from `push_delivery_daily`, `accepted - woken`, so it survives a deploy where the log grep did not) and the G6 query with the `foreground` term.
 
 **What stays, and why (the full path is NOT removed).** A device below version 2 is sent the full push, and that population is not few: on 2026-12-22 the production rows were android 86 at version 1 (below the `1.12.0` floor, still registering because the floor is enforced in the client only) against 77 at version 2, and ios 165 at version 0 against 65 at version 2. Removing the builders now would silence those devices, so WP-W7 waits for the two readings of section 8.1 on seven consecutive days, run with the file above. The rings stay ids-only (N2).

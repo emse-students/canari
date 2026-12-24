@@ -1,4 +1,4 @@
--- Migration 053: a new estate is born in `wake` mode (owner, 2026-12-24: every push in wake mode,
+-- Migration 054: a new estate is born in `wake` mode (owner, 2026-12-24: every push in wake mode,
 -- salons and social included, so Google and Apple carry no content;
 -- docs/wiki/decisions/2026-12-24/hardening-decisions-of-2026-12-24.md, item f).
 --

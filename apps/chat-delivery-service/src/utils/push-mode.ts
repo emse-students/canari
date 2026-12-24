@@ -77,7 +77,7 @@ let missingRowAccused = false;
  * destination, never cached: turning the switch off must hold from the next push.
  *
  * Absent row: `wake`, and that is not a guess - it is the value the row is CREATED with (the
- * column's `DEFAULT 'wake'` since migration 053, and core's `DEFAULT_ROW`), and core creates the row at boot, so an
+ * column's `DEFAULT 'wake'` since migration 054, and core's `DEFAULT_ROW`), and core creates the row at boot, so an
  * absent row is a database core-service has not started against yet and the switch has never been
  * moved. Accused at ERROR ONCE PER PROCESS (`[PUSH_MODE]`), never once per push: the defect is one
  * fact about the database, and a line per push would bury it. A value outside the two, and a failed

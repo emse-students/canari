@@ -53,7 +53,7 @@ export class PlatformConfig {
 
   /**
    * What a push tells Google and Apple (migration 018): today's payloads, or a content-free
-   * wake-up the device completes from this estate. A new row starts on `wake` (migration 053).
+   * wake-up the device completes from this estate. A new row starts on `wake` (migration 054).
    */
   @Column({
     name: 'push_mode',

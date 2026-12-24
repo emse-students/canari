@@ -164,9 +164,9 @@ describe('PlatformService', () => {
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ pushMode: 'wake' }));
   });
 
-  it('migration 053 sets the column default to wake, and the entity agrees', () => {
+  it('migration 054 sets the column default to wake, and the entity agrees', () => {
     const sql = readFileSync(
-      join(__dirname, '..', 'migrations', '053_platform_config_push_mode_default_wake.sql'),
+      join(__dirname, '..', 'migrations', '054_platform_config_push_mode_default_wake.sql'),
       'utf8'
     );
     expect(sql).toMatch(/ALTER COLUMN push_mode SET DEFAULT 'wake'/);
