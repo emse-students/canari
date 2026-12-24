@@ -53,8 +53,12 @@ import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountErasureService } from '../account-erasure/account-erasure.service';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import { isInReviewCohort } from '../review-cohort';
-import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
-import { avatarAccessOf, type AvatarAccess } from './avatar-access';
+import {
+  avatarAccessOf,
+  recordAvatarAccess,
+  unsignedProvenanceOf,
+  type AvatarAccess,
+} from './avatar-access';
 import { RouteParams } from '../common/route-params';
 import { Throttle } from '@nestjs/throttler';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -111,18 +115,12 @@ export function etagMatches(header: string | undefined, etag: string): boolean {
 }
 
 /**
- * Where an unsigned avatar request came from, as the ` via=... origin=...` tail of its `[AVATAR]`
- * line (see `UsersController.logAvatar`).
+ * The ` via=... origin=...` tail of an unsigned request's `[AVATAR]` line (see
+ * `UsersController.logAvatar`); the classification itself is `unsignedProvenanceOf`.
  */
 function unsignedProvenance(req: Request): string {
-  const via = req.headers['x-real-ip'] ? 'nginx' : 'direct';
-  const origin = req.headers.origin;
-  const originClass = !origin
-    ? 'none'
-    : (TAURI_WEBVIEW_ORIGINS as readonly string[]).includes(origin)
-      ? 'native'
-      : 'web';
-  return ` via=${via} origin=${originClass}`;
+  const { via, origin } = unsignedProvenanceOf(req);
+  return ` via=${via} origin=${origin}`;
 }
 
 /** The outcome word of an `[AVATAR]` line - the vocabulary `grep AVATAR` reads. */
@@ -150,7 +148,8 @@ export class UsersController {
   /**
    * The single `[AVATAR]` line of an avatar request: outcome, status, duration, the target id
    * TRUNCATED to 8 characters (never the full id, the image or the token), and who asked
-   * (`access=internal|signed|unsigned|refused`, with the refusal's `reason`). `served`/`absent` log
+   * (`access=internal|signed|unsigned|refused`, with the refusal's `reason`), and counts it in the
+   * per-day tally of `avatar_access_daily` (`recordAvatarAccess`). `served`/`absent` log
    * at info, every failure at warn, so `grep AVATAR | grep -v outcome=served` finds a failed fetch.
    *
    * PHASE 1 OF THE SIGNED AVATAR URL: a request carrying no token is ANSWERED, and its line says
@@ -178,6 +177,8 @@ export class UsersController {
       ` access=${access.kind}` +
       (access.kind === 'refused' ? ` reason=${access.reason}` : '') +
       (access.kind === 'unsigned' ? unsignedProvenance(req) : '');
+    // The durable half of the same fact: the per-day count the phase-2 gate reads.
+    recordAvatarAccess(access, req);
     if (
       outcome === 'served' ||
       outcome === 'not-modified' ||
