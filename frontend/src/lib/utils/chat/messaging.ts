@@ -977,7 +977,11 @@ async function queueSalonSend(
   }
   salonSends.set(messageId, send);
   // Before the POST leaves: a kill from here on sends it again at the next start.
-  recordUnsentSalonText(deps.userId, entry);
+  if (!recordUnsentSalonText(deps.userId, entry)) {
+    console.warn(
+      `[SEND] salon message ${messageId.slice(0, 8)}... is NOT in the ledger (the device refused the write): a kill before the server answers loses it`
+    );
+  }
   // From here the message is in the ledger: a throw is about a message that EXISTS, typed so no
   // caller sends it again.
   try {
@@ -1120,7 +1124,11 @@ async function resumeOrphans(
   // Owned by this page life from now on, so a sibling tab does not take them while they wait, and
   // LIVE in it, so a second resume (the salon opened meanwhile) does not take them twice.
   for (const o of resumable) {
-    recordUnsentSalonText(userId, o);
+    if (!recordUnsentSalonText(userId, o)) {
+      console.warn(
+        `[SEND] resumed salon message ${o.messageId.slice(0, 8)}... could not be re-recorded as owned by this page life (the device refused the write)`
+      );
+    }
     resumingSalonSends.add(o.messageId);
   }
   // THEIR PLACES IN EACH SALON'S ORDER ARE RESERVED NOW, in the ledger's order (the order they were

@@ -96,6 +96,16 @@ const start = (id: string, d: SalonAttachmentDeps, extra: object = {}) =>
     ...extra,
   });
 
+const realSetItem = localStorage.setItem.bind(localStorage);
+let ledgerSpy: ReturnType<typeof vi.spyOn> | undefined;
+/** Makes the device refuse every ledger write while `when()` holds (a full localStorage). */
+function refuseLedger(when: () => boolean): void {
+  ledgerSpy = vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+    if (k.includes('salon-unsent') && when()) throw new Error('quota');
+    realSetItem(k, v);
+  });
+}
+
 beforeEach(() => {
   localStorage.clear();
   h.generation.now = 1;
@@ -106,6 +116,8 @@ beforeEach(() => {
     vi.spyOn(console, m).mockImplementation(() => {});
 });
 afterEach(() => {
+  ledgerSpy?.mockRestore();
+  ledgerSpy = undefined;
   forgetSalonAttachments();
   vi.restoreAllMocks();
 });
@@ -168,7 +180,6 @@ describe('a CanaReel sent to a salon', () => {
 
   it('keeps the old entry resolving when the prepared blob is written but the ledger write throws', async () => {
     const d = deps();
-    const real = localStorage.setItem.bind(localStorage);
     let armed = false;
     h.keep
       .mockReset()
@@ -177,10 +188,7 @@ describe('a CanaReel sent to a salon', () => {
         armed = true;
         return 'prepared-key';
       });
-    vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
-      if (armed) throw new Error('quota');
-      return real(k, v);
-    });
+    refuseLedger(() => armed);
     start('reel-3b', d);
     await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
     const entry = ledger()[0].attachment as {
@@ -194,6 +202,42 @@ describe('a CanaReel sent to a salon', () => {
     expect(entry.media.prepare).toBe('chat-reel');
     expect(h.drop).toHaveBeenCalledWith(USER, 'reel-3b:p');
     expect(h.drop).not.toHaveBeenCalledWith(USER, 'reel-3b');
+  });
+
+  it('does not record an upload session against an entry that still names the raw take', async () => {
+    let armed = false;
+    h.keep
+      .mockReset()
+      .mockResolvedValueOnce('raw-key')
+      .mockImplementationOnce(async () => {
+        armed = true;
+        return 'prepared-key';
+      });
+    // Only the replacement entry is refused: the later session write would succeed, were it tried.
+    let refused = false;
+    refuseLedger(() => {
+      if (!armed || refused) return false;
+      refused = true;
+      return true;
+    });
+    const d = deps({
+      upload: vi.fn(
+        async (_f: File, _o: unknown, resumable?: { persist: (s: unknown) => Promise<void> }) => {
+          await resumable?.persist({
+            uploadId: 'session-1',
+            mediaId: 'm',
+            chunkSize: 1,
+            uploaded: 0,
+          });
+          return ref;
+        }
+      ) as never,
+    });
+    start('reel-3d', d);
+    await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
+    const entry = ledger()[0].attachment as { media: Record<string, unknown> };
+    // The entry names the raw bytes: a session of the PREPARED ones must not sit beside it.
+    expect(entry.media.upload).toBeUndefined();
   });
 
   it('drops the prepared blob when the member cancels while it is being kept', async () => {
@@ -285,6 +329,19 @@ describe('a CanaReel sent to a salon', () => {
     await vi.waitFor(() => expect(d.refused).toHaveBeenCalled());
     expect(d.upload).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('no preparer'));
+  });
+});
+
+describe('an attachment the ledger refuses to record', () => {
+  it('is NOT kept for a restart: the blob is dropped, the member is told, and it is still sent from memory', async () => {
+    refuseLedger(() => true);
+    const d = deps();
+    start('plain-1', d, { media: { ...reelMedia, prepare: undefined, intent: undefined } });
+    await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
+    expect(d.notKept).toHaveBeenCalledWith(true);
+    expect(h.drop).toHaveBeenCalledWith(USER, 'plain-1');
+    expect(ledger()).toHaveLength(0);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('ledger refused the entry'));
   });
 });
 

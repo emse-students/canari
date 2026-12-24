@@ -173,6 +173,12 @@ interface Attachment {
    * true once {@link keepForRestart} recorded it, or from the start for one a past page life left.
    */
   persisted: boolean;
+  /**
+   * True once a prepared file replaced the raw one in memory but the ledger still names the RAW take
+   * (the replacement could not be recorded): an upload session of the prepared bytes must not be
+   * recorded against that entry, or a resume would offer it to different bytes.
+   */
+  ledgerStale: boolean;
   /** The id the kept file has in the blob store: the message id, or a fresh one for a prepared reel. */
   blobId: string;
   attempts: number;
@@ -220,6 +226,7 @@ export function startSalonAttachment(input: {
     ...rest,
     kept: null,
     persisted: alreadyKept === true,
+    ledgerStale: false,
     blobId: blobId ?? rest.messageId,
     attempts: 0,
     furthest: 0,
@@ -266,7 +273,16 @@ async function keepForRestart(item: Attachment): Promise<void> {
       );
       return;
     }
-    recordLedgerEntry(item, blobKeyB64);
+    if (!recordLedgerEntry(item, blobKeyB64)) {
+      // The device refused the entry: a kill would lose the attachment, so it is NOT kept - the blob
+      // is dropped (nothing names it) and the member is told, as for a file that could not be written.
+      console.warn(
+        `[MEDIA] ${messageId.slice(0, 8)}… NOT kept for a restart: the ledger refused the entry - memory only`
+      );
+      await dropSalonAttachment(userId, item.blobId);
+      deps.notKept(true);
+      return;
+    }
     item.persisted = true;
     deps.log(`[MEDIA] ${messageId.slice(0, 8)}… file and ledger entry kept: a restart resumes it`);
   } catch (error) {
@@ -631,6 +647,7 @@ async function replaceKeptFile(item: Attachment): Promise<void> {
     );
     if (rawId !== preparedId) await dropSalonAttachment(userId, rawId);
   } catch (error) {
+    item.ledgerStale = true;
     console.warn(
       `[MEDIA] ${messageId.slice(0, 8)}… the prepared file was NOT recorded - the raw take and its entry are untouched and it is prepared again after a restart: ${String(error)}`
     );
@@ -651,6 +668,12 @@ async function persistSession(item: Attachment, state: OutboxResumableUpload): P
   }
   item.upload = state;
   if (item.kept) await item.kept;
+  if (item.ledgerStale) {
+    console.warn(
+      `[MEDIA] ${item.messageId.slice(0, 8)}… upload session kept in memory only: the ledger still names the raw take`
+    );
+    return;
+  }
   recordSalonAttachmentUpload(item.userId, item.messageId, state);
 }
 
