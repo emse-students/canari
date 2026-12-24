@@ -11,6 +11,7 @@ import { FormsService } from '../forms/forms.service';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
 import { assertInternalSecret } from './internal-secret.util';
+import { CancelPendingBodyDto, ProviderConfirmBodyDto } from './internal-bodies.dto';
 
 /**
  * Internal form-submission endpoints for core-service (payment callbacks).
@@ -45,7 +46,7 @@ export class InternalFormsController {
   providerConfirm(
     @Param('submissionId') submissionId: string,
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { vendorToken?: unknown; requestId?: unknown }
+    @Body() body: ProviderConfirmBodyDto
   ) {
     assertInternalSecret(headerSecret);
     const vendorToken = this.vendorTokenOf(body, 'provider-confirm');
@@ -67,7 +68,7 @@ export class InternalFormsController {
   cancelPending(
     @Param('submissionId') submissionId: string,
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { requestId?: string; sessionId?: string; vendorToken?: unknown }
+    @Body() body: CancelPendingBodyDto
   ) {
     assertInternalSecret(headerSecret);
     const vendorToken = this.vendorTokenOf(body, 'cancel-pending');

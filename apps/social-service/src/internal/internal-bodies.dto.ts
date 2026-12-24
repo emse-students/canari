@@ -1,0 +1,141 @@
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsOptional, ValidateNested } from 'class-validator';
+
+/**
+ * The JSON bodies of the internal routes that were typed inline (`{ userId?: unknown }`), declared
+ * so the WAF leaf guard (`request-body-leaves.spec.ts`) can MEASURE them and the global
+ * `ValidationPipe` whitelist keeps exactly the fields a handler reads
+ * (docs/wiki/infrastructure/request-body-ceiling.md).
+ *
+ * Every field is `@IsOptional()` on purpose: each controller already checks the value and answers a
+ * typed 400 with its own refusal code, so the decorators only bound the arrays the guard counts and
+ * declare the properties, without changing what a handler accepts.
+ */
+
+/** Most duplicate uuids one alumni-duplicates notice may carry (the controller's own `MAX_FOUND`). */
+export const ALUMNI_DUPLICATES_MAX = 200;
+
+/** Most media ids one queue-delete call may carry (the controller's own bound). */
+export const QUEUE_DELETE_MEDIA_IDS_MAX = 50;
+
+/** `{ duplicateUuids }`: the alumni queue's "found" notice. */
+export class AlumniDuplicatesFoundBodyDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(ALUMNI_DUPLICATES_MAX)
+  duplicateUuids?: unknown;
+}
+
+/** `{ userId, at }`: chat-delivery's cross-device read push. */
+export class ChannelReadBodyDto {
+  /** Whose read mark moves. chat-delivery has proven the caller holds this account's push secret. */
+  @IsOptional()
+  userId?: string;
+
+  /** The newest message the reader acknowledged: its server `createdAt`, epoch ms. */
+  @IsOptional()
+  at?: number;
+}
+
+/** `{ userId }`: the single-account questions (is this person a reader, ...). */
+export class UserIdBodyDto {
+  @IsOptional()
+  userId?: unknown;
+}
+
+/** `{ kind, scopeId, userId }`: is the committer entitled to a key-distribution group. */
+export class DistributionEntitlementBodyDto {
+  /** Which kind of scope owns the group: a community, or a private salon. */
+  @IsOptional()
+  kind?: 'workspace' | 'channel';
+
+  /** The workspace or channel id. */
+  @IsOptional()
+  scopeId?: string;
+
+  /** The authenticated committer chat-delivery is about to accept. */
+  @IsOptional()
+  userId?: string;
+}
+
+/** `{ groupId, userId, departure }`: the outcome of a recorded departure. */
+export class DepartureOutcomeBodyDto {
+  @IsOptional()
+  groupId?: unknown;
+
+  @IsOptional()
+  userId?: unknown;
+
+  @IsOptional()
+  departure?: unknown;
+}
+
+/** `{ moderatorId }`: may this moderator act on the person in the path. */
+export class MayModerateBodyDto {
+  @IsOptional()
+  moderatorId?: unknown;
+}
+
+/** The place a moderation act happened in: two leaves. */
+export class ActingPlaceBodyDto {
+  @IsOptional()
+  kind?: unknown;
+
+  @IsOptional()
+  name?: unknown;
+}
+
+/** `{ erasureId, place, reason }`: the notice that a moderator erased a bio. */
+export class BioErasedBodyDto {
+  @IsOptional()
+  erasureId?: unknown;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ActingPlaceBodyDto)
+  place?: ActingPlaceBodyDto | null;
+
+  @IsOptional()
+  reason?: unknown;
+}
+
+/** `{ apply, scope }`: the unclassified-media pass. */
+export class ClassifyUnclassifiedBodyDto {
+  @IsOptional()
+  apply?: unknown;
+
+  @IsOptional()
+  scope?: unknown;
+}
+
+/** `{ mediaIds, reason }`: a peer service says images are no longer used. */
+export class QueueMediaDeleteBodyDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(QUEUE_DELETE_MEDIA_IDS_MAX)
+  mediaIds?: unknown[];
+
+  @IsOptional()
+  reason?: unknown;
+}
+
+/** `{ vendorToken }`: the Lydia lookups keyed by an association's vendor token. */
+export class VendorTokenBodyDto {
+  @IsOptional()
+  vendorToken?: unknown;
+}
+
+/** `{ vendorToken, requestId }`: Lydia's provider-confirm trigger. */
+export class ProviderConfirmBodyDto extends VendorTokenBodyDto {
+  @IsOptional()
+  requestId?: unknown;
+}
+
+/** `{ requestId, sessionId, vendorToken }`: cancels a pending submission whose request closed. */
+export class CancelPendingBodyDto extends VendorTokenBodyDto {
+  @IsOptional()
+  requestId?: string;
+
+  @IsOptional()
+  sessionId?: string;
+}

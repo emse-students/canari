@@ -2,6 +2,7 @@ import { Body, Controller, Header, Headers, HttpCode, Logger, Post } from '@nest
 import { AssociationsService } from '../associations/associations.service';
 import type { HeldBusinessRole } from '../associations/lydia-account-bridge';
 import { assertInternalSecret } from './internal-secret.util';
+import { VendorTokenBodyDto } from './internal-bodies.dto';
 
 /**
  * The ONE place a Lydia Business private token leaves this service decrypted: to core-service, to
@@ -30,7 +31,7 @@ export class InternalLydiaKeyController {
   @Header('Cache-Control', 'no-store')
   async lydiaCallbackKey(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { vendorToken?: unknown }
+    @Body() body: VendorTokenBodyDto
   ): Promise<{ businessPrivateToken: string | null }> {
     assertInternalSecret(headerSecret);
     const vendorToken = typeof body?.vendorToken === 'string' ? body.vendorToken : '';
@@ -52,7 +53,7 @@ export class InternalLydiaKeyController {
   @Header('Cache-Control', 'no-store')
   async lydiaBusinessOfVendorToken(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { vendorToken?: unknown }
+    @Body() body: VendorTokenBodyDto
   ): Promise<{
     associationId: string | null;
     onboardingComplete: boolean | null;

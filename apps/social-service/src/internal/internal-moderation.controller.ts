@@ -18,6 +18,7 @@ import {
 import { RouteParams } from '../common/route-params';
 import { assertInternalSecret } from './internal-secret.util';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { BioErasedBodyDto, MayModerateBodyDto } from './internal-bodies.dto';
 
 /** A `bio_erasures` row id: a UUID. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,7 +53,7 @@ export class InternalModerationController {
   async mayModerateUser(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('userId') userId: string,
-    @Body() body: { moderatorId?: unknown }
+    @Body() body: MayModerateBodyDto
   ): Promise<{ allowed: true; place: ActingPlace }> {
     assertInternalSecret(secret);
     const moderatorId = typeof body?.moderatorId === 'string' ? body.moderatorId.trim() : '';
@@ -83,7 +84,7 @@ export class InternalModerationController {
   async bioErased(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('userId') userId: string,
-    @Body() body: { erasureId?: unknown; place?: unknown; reason?: unknown }
+    @Body() body: BioErasedBodyDto
   ): Promise<{ told: 'told' | 'already' | 'skipped' }> {
     assertInternalSecret(secret);
     const erasureId = typeof body?.erasureId === 'string' ? body.erasureId.trim() : '';

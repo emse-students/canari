@@ -5,6 +5,7 @@ import { assertInternalSecret } from './internal-secret.util';
 import { queueMediaDeletes } from './media-delete-outbox';
 import { UnclassifiedMediaPass, type PassSummary } from './unclassified-media-pass.service';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { ClassifyUnclassifiedBodyDto, QueueMediaDeleteBodyDto } from './internal-bodies.dto';
 
 /** `MEDIA_CLASSIFY_APPLY=1`: the classification pass may write classes. Anything else: dry run only. */
 export const classifyApplyOn = (): boolean => process.env.MEDIA_CLASSIFY_APPLY === '1';
@@ -27,7 +28,7 @@ export class UnclassifiedMediaPassController {
 
   @Post('classify-unclassified')
   async classify(
-    @Body() body: { apply?: unknown; scope?: unknown } | undefined,
+    @Body() body: ClassifyUnclassifiedBodyDto | undefined,
     @Headers('x-internal-secret') secret: string | undefined
   ): Promise<PassSummary> {
     assertInternalSecret(secret);
@@ -52,7 +53,7 @@ export class UnclassifiedMediaPassController {
    */
   @Post('queue-delete')
   async queueDelete(
-    @Body() body: { mediaIds?: unknown; reason?: unknown } | undefined,
+    @Body() body: QueueMediaDeleteBodyDto | undefined,
     @Headers('x-internal-secret') secret: string | undefined
   ): Promise<{ queued: number }> {
     assertInternalSecret(secret);
