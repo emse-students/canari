@@ -381,6 +381,76 @@ describe('a state seed re-reads the opened names of its community (sealed-names 
     expect(heard).toEqual([]);
   });
 
+  it('a seed whose endorsement signature is bad, or one already held, re-reads nothing', async () => {
+    const { storage, rows } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    const channelId = stateText({ kind: 'community', workspaceId: WS });
+
+    const forged = await v2SeedFor(channelId, 's-forged');
+    const bad = new Uint8Array(forged.endorsement);
+    bad[0] ^= 0xff;
+    await handle(seedFrame({ ...forged, endorsement: bad }));
+    expect(rows.has('s-forged')).toBe(false);
+    expect(heard).toEqual([]);
+
+    // The same session again, at the same floor: held already, so nothing new to open.
+    const good = await v2SeedFor(channelId, 's-good');
+    await handle(seedFrame(good));
+    expect(heard).toEqual([[WS]]);
+    await handle(seedFrame(good));
+    expect(heard).toEqual([[WS]]);
+  });
+
+  it('a listener that throws at the close of a drain neither loses the conversations nor the next announcement', () => {
+    const conversations: string[][] = [];
+    let calls = 0;
+    setGraineRepairListener((ids) => conversations.push(ids));
+    setGraineStateSeedListener(() => {
+      calls += 1;
+      throw new Error('boom');
+    });
+
+    holdGraineRepairs();
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS }), PUBLIC_SALON]);
+    expect(() => releaseGraineRepairs()).not.toThrow();
+    expect(calls).toBe(1);
+    expect(conversations).toEqual([[PUBLIC_SALON]]);
+
+    announceGraineRepair([stateText({ kind: 'roles', workspaceId: WS })]);
+    expect(calls).toBe(2);
+    setGraineRepairListener(null);
+  });
+
+  it('a sign-out inside a drain forgets the held communities: the next account flushes none of them', () => {
+    const heard: string[][] = [];
+    holdGraineRepairs();
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    setGraineRuntime(null);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    releaseGraineRepairs();
+    expect(heard).toEqual([]);
+  });
+
+  it('a seed that lands before the shell mounted is re-read when the listener is wired, once', () => {
+    const heard: string[][] = [];
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    expect(heard).toEqual([]);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([[WS]]);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([[WS]]);
+  });
+
+  it('a sign-out forgets the communities kept for a listener not yet wired', () => {
+    const heard: string[][] = [];
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    setGraineRuntime(null);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([]);
+  });
+
   it('inside a drain the communities are held and re-read once at its close', () => {
     const heard: string[][] = [];
     setGraineStateSeedListener((ids) => heard.push(ids));
