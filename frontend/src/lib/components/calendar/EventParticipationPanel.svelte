@@ -12,6 +12,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { swallowed } from '$lib/utils/swallowed';
   import { Log } from '$lib/utils/Log';
   import {
     eventReminderFromValue,
@@ -60,7 +61,9 @@
       // A refusal (full, over) means the page was stale: read it again.
       void getParticipationState(eventId, occurrence)
         .then((s) => (view = s))
-        .catch(() => undefined);
+        .catch(
+          swallowed('EventParticipationPanel', 're-reading the participation state after a refusal')
+        );
     } finally {
       busy = false;
     }
