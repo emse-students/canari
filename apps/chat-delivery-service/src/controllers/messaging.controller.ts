@@ -889,5 +889,6 @@ export function foregroundCommitBody(body: ForegroundCommitBody): ForegroundComm
     out.invitationSeatGeneration = body.invitationSeatGeneration;
   }
   if (body.removes !== undefined) out.removes = body.removes;
+  if (body.afterDrain === true) out.afterDrain = true;
   return out;
 }
