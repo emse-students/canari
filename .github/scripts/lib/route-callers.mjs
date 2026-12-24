@@ -486,6 +486,26 @@ export function checkRouteCallers({
           `${entry.route}: an orphan to decide needs what was found and a recommendation`,
         );
       }
+      if (kind === "exception" && entry.category === "built-ahead") {
+        // A route built ahead of its caller stands only while a PLANNED backlog entry says so: the evidence is a
+        // docs/wiki/backlog.d entry (never its README) whose FIRST line under its title is `target: <version>`,
+        // and whose text carries this very route in backticks, exactly. Deleting the entry when the caller ships
+        // (or never planning it) fails the declaration.
+        const file = entry.evidence?.file ?? "";
+        const isEntry =
+          /^docs\/wiki\/backlog\.d\/[^/]+\.md$/.test(file) && !file.endsWith("/README.md");
+        const plan = isEntry ? readFile(file) : null;
+        if (plan === null || !/^\s*## [^\n]*\n(?:[ \t]*\n)*target: \d+\.\d+\.\d+[ \t]*(?:\n|$)/.test(plan)) {
+          failures.push(
+            `${entry.route}: built-ahead evidence must be a docs/wiki/backlog.d entry (not the README) whose first line under its title is 'target: <version>'`,
+          );
+        }
+        if (entry.evidence?.includes !== `\`${entry.route}\``) {
+          failures.push(
+            `${entry.route}: built-ahead evidence must name the route itself, in backticks, exactly`,
+          );
+        }
+      }
       if (entry.evidence) {
         const text = readFile(entry.evidence.file);
         if (text === null || !text.includes(entry.evidence.includes)) {

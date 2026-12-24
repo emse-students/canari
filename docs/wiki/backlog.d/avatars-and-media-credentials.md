@@ -10,7 +10,11 @@ Phase 1 shipped (`v1.6.3`, [sessions](../sessions.md#the-avatar-token)): every c
 
 #### The measurement that lifts the gate (owner, 2026-11-03)
 
-Ship only when, for 7 CONSECUTIVE UTC days, fewer than 1 % of avatar requests arrive unsigned (`access=unsigned via=nginx` lines over all `[AVATAR]` lines on production's core-service log); a day at or above 1 % restarts the count. Last reading, 2026-11-13: about 0.19 % over 24 h (one day of seven). Read it against store adoption of the floor (`bun tools/play-vitals/vitals.mjs`, App Store Connect) to say who the residue is.
+Ship only when, for 7 CONSECUTIVE UTC days, fewer than 1 % of avatar requests arrive unsigned (`access=unsigned via=nginx` over all `[AVATAR]` requests); a day at or above 1 % restarts the count.
+
+**How it is read (2026-12-23).** The container log resets at every deploy, so seven days could not be read from it. Each core-service process now adds its per-UTC-day count by class (access, and via/origin for the unsigned ones) to `avatar_access_daily` (migration 052) every minute and at shutdown, and `tools/read-only-sql/avatar-unsigned-streak.sql` prints the last 14 days, the ratio, the streak of completed days under 1 % (gate open at 7) and flags a `via=direct` day. A day with no row is NO DATA and breaks the streak; a crash loses at most one minute of one replica ([sessions](../sessions.md#the-avatar-token)). The table is empty before the deploy of 052: the streak starts there.
+
+- Readings: 2026-11-13, about 0.19 % over 24 h (log). 2026-12-23, partial, from the log after the latest restart: 0 unsigned of 716 `[AVATAR]` lines over 4 h. Read it against store adoption of the floor (`bun tools/play-vitals/vitals.mjs`, App Store Connect) to say who the residue is.
 
 - `origin=web` after the deploy is a page building the URL by hand (a defect, `avatarUrl.test.ts` should catch it), not an old build.
 - **`access=unsigned via=direct` must be ZERO**: a service calling core without `x-internal-secret`, which no client upgrade fixes (the roster relay sends it; `public.controller.spec.ts`).
