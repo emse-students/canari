@@ -28,6 +28,9 @@ export const SUPPORTED_QUESTION_TYPES = [
   // Content, not questions: a heading and paragraph, an image (`form-blocks.ts`). Never answered.
   'text_block',
   'image_block',
+  // Content too: a page break of the fill page, and the message shown once the answer is sent.
+  'section_block',
+  'confirmation_block',
 ] as const;
 
 /** One of the question types a write may carry. */

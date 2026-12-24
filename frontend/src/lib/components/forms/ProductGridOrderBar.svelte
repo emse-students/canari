@@ -23,8 +23,8 @@
     currency?: string;
     /** The form's questions, so a one-row grid's line leaves its row label out. */
     items: FormItem[];
-    /** The pay or send button. */
-    action: Snippet;
+    /** The pay or send button; absent on a page of a paged form that is not the last (the total stays). */
+    action?: Snippet;
   }
 
   let { lines, totalCents, currency = 'eur', items, action }: Props = $props();
@@ -86,6 +86,8 @@
       />
     </Button>
     <!-- Full width under the total on a phone, as in the mockup; beside it from 640px. -->
-    <div class="flex *:flex-1 sm:*:flex-none">{@render action()}</div>
+    {#if action}
+      <div class="flex *:flex-1 sm:*:flex-none">{@render action()}</div>
+    {/if}
   </div>
 </div>

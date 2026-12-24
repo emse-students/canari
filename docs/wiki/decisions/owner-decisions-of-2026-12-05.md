@@ -58,7 +58,7 @@ durability, is what the media decision answers to.
     prefix). Not a volume both replicas mount.
 12. **A call answered on Canari's native ring connects without the fingerprint or the PIN; the
     messages stay locked until they are entered, and the phone's own unlock is still required**
-    (option B of [calls](../frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+    (option B of [calls](../frontend/modules/calls-answer-without-app-lock.md#why-the-lock-is-not-cryptographic-on-a-phone)).
     Asked whether the answer may skip the app lock, the owner chose *"Oui, toujours"* (not a setting);
     asked whether it may also skip the phone's lock (B'), *"Téléphone déverrouillé"*. Principle 1 is
     kept as the app lock keeps it today: the lock is a screen in front of a key the phone already

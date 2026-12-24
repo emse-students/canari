@@ -258,7 +258,7 @@ A pending pull whose response head never came is asked again at the same size be
 
 ### Changed - web mail: a relay cut is matched to its relay line exactly
 
-Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Fixed - the in-app news and store notes follow 1.12.2 (main was red since the version bump)
 
@@ -386,7 +386,7 @@ On Android the notification of a new school mail now draws the sender's Canari p
 
 ### Changed - web mail: a relay socket that fails says whether the page was awake
 
-The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Changed - Mail: the search field is the header
 
@@ -689,7 +689,7 @@ month published for the wrong space looked published for everyone
 On a caller whose photo the phone already had, the call notification was posted twice in 20 ms and
 Android stopped the ring after under a second: the call screen came, the phone stayed silent. The
 ring is now posted once, with the photo if it is already cached
-([calls](docs/wiki/frontend/modules/calls.md#the-native-ring-ships-in-152-owner-2026-10-30)).
+([calls](docs/wiki/frontend/modules/calls-native-ring.md#the-decision-and-its-switches)).
 
 ### Added - Android takes the envelope wake (`wakeVersion` 2), so salon, social and welcome-request pushes can go content-free
 
@@ -813,14 +813,14 @@ like a full form; an expired or cancelled answer paid again, or switched to cash
 A member who missed or declined the ring, or joined the group after it, can now join the call from a
 bar in the conversation; and a group call answered while a release moves its caller no longer ends as
 an empty room
-([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)).
 
 ### Fixed - a group call's ring stops when the last two participants hang up together
 
 Each read the other as still seated, so neither said the room was empty and every member still
 ringing (CallKit, the full-screen ring, the in-app ring) ran to the end of its window. The call
 relay now states the empty room itself
-([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)).
 
 ### Changed - one kind-aware read of a caller's standing on a group
 
@@ -1302,7 +1302,7 @@ Migration 213 drops the column nothing reads or writes any more; approved 2026-1
 
 ### Fixed - answering a call after switching accounts in the same session
 
-A sign-out then a sign-in as another account without restarting the app left the session holding the previous account's call service, so answering a group call failed; the session now brings the call service of the account that signs in ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+A sign-out then a sign-in as another account without restarting the app left the session holding the previous account's call service, so answering a group call failed; the session now brings the call service of the account that signs in ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - the Rust dependency audit is green again (ecdsa 0.17.1, serde 1.0.230, pin-project-lite 0.2.19)
 
@@ -1540,7 +1540,7 @@ The rhythm page of a Minesweeper game ("Rythme de la partie") now uses the share
 
 ### Fixed - a group call's media key follows the group's epoch
 
-A member admitted during a group call now hears it, and a member removed from it no longer holds the key new frames are sealed under: every participant derives the key again at each MLS epoch move, frames name their key in the IV, and the old key is dropped by the first frame under the new one ([calls](docs/wiki/frontend/modules/calls.md#the-call-key-follows-the-groups-epoch-2026-12-10)). Group-call builds before this one are refused tokens and rings (wire version 2), and a roll that fails withdraws the send key instead of keeping the old one.
+A member admitted during a group call now hears it, and a member removed from it no longer holds the key new frames are sealed under: every participant derives the key again at each MLS epoch move, frames name their key in the IV, and the old key is dropped by the first frame under the new one ([calls](docs/wiki/frontend/modules/calls-group-key-rollover.md#the-call-key-follows-the-groups-epoch-2026-12-10)). Group-call builds before this one are refused tokens and rings (wire version 2), and a roll that fails withdraws the send key instead of keeping the old one.
 
 ### Changed - the pending-send ticks and the silent kinds are closed by tests, the iPhone parts keep a named lever
 
@@ -1701,7 +1701,7 @@ The local replay skips data files, so `spaces` stayed empty and nothing reached 
 
 ### Fixed - Calls: the polite side rolls back its own unanswered offer when the pair resumes
 
-A camera turned on just before a signalling drop left the polite side in `have-local-offer`, healed only by colliding with the initiator's next offer. It is rolled back on the resume, see [calls](docs/wiki/frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix).
+A camera turned on just before a signalling drop left the polite side in `have-local-offer`, healed only by colliding with the initiator's next offer. It is rolled back on the resume, see [calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call).
 
 ### Fixed - the association that took a delegate's payment can refund it from its delegation section
 
@@ -1726,7 +1726,7 @@ The old WebView's client kept reporting its history to the activity it belonged 
 
 ### Fixed - a group call dialled by the client that is adding a member no longer seals its invite behind that add
 
-A call set up while this client was still building its invitation sealed its invite at the epoch before the add, where the new member is not a member. It now waits for the invitation's end. This is NOT the reproduced peer case (a peer dialling across someone else's add, 8 of 16 on dev), which is its own entry ([calls](docs/wiki/frontend/modules/calls.md#a-call-is-not-sealed-behind-its-own-membership-commit-2026-12-10)).
+A call set up while this client was still building its invitation sealed its invite at the epoch before the add, where the new member is not a member. It now waits for the invitation's end. This is NOT the reproduced peer case (a peer dialling across someone else's add, 8 of 16 on dev), which is its own entry ([calls](docs/wiki/frontend/modules/calls-group-key-rollover.md#a-call-is-not-sealed-behind-its-own-membership-commit-2026-12-10)).
 
 ### Fixed - a late history answer and the notepad check on a new device no longer log errors
 
@@ -1734,7 +1734,7 @@ A third answer to an already-closed history ask is classified `ask-already-close
 
 ### Fixed - a member admitted while a group call rings now rings, from the server's own call state
 
-The delivery service tells a member admitted to a group while a group call rings that the call is there (ids only, no MLS content), so the ring no longer depends on an invite sealed before they joined; the call's media key across an add is a separate entry ([calls](docs/wiki/frontend/modules/calls.md#a-member-admitted-while-a-group-call-rings-is-rung-by-the-server-2026-12-10)).
+The delivery service tells a member admitted to a group while a group call rings that the call is there (ids only, no MLS content), so the ring no longer depends on an invite sealed before they joined; the call's media key across an add is a separate entry ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#a-member-admitted-while-a-group-call-rings-is-rung-by-the-server)).
 
 ### Documented - how a reaction notifies its author, read on the phone
 
@@ -2381,7 +2381,7 @@ The sibling-device check cleared nothing and swallowed its failures, so a stale 
 
 ### Added - the call service joins a Cloudflare relay room (dark, `groupCallVersion` unchanged)
 
-A room token signing `mode: "cloudflare"` is now joined through the relay's proxy with no call socket, tiles, seat count and E2E evidence included; no server signs it for this build yet, so nothing changes for a user. [calls](docs/wiki/frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)
+A room token signing `mode: "cloudflare"` is now joined through the relay's proxy with no call socket, tiles, seat count and E2E evidence included; no server signs it for this build yet, so nothing changes for a user. [calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-leg-of-the-app-and-its-wiring-in-callservice)
 
 ### Changed - the chat list has its own search field again
 
@@ -2483,7 +2483,7 @@ A lone product on `/shop` and on an association page no longer stretches across 
 
 ### Added - the app's Cloudflare leg of a group call, as a module (not yet wired)
 
-`CallCloudflareLeg` and its HTTP client speak the Cloudflare relay's proxy (seat, push, pull by roster, leave) with every frame still encrypted by the per-sender transforms; no switch changes and `groupCallVersion` stays 1 ([calls](docs/wiki/frontend/modules/calls.md#the-cloudflare-leg-of-the-app-wp-gc4-client-cloudflare-flavour-2026-12-08)).
+`CallCloudflareLeg` and its HTTP client speak the Cloudflare relay's proxy (seat, push, pull by roster, leave) with every frame still encrypted by the per-sender transforms; no switch changes and `groupCallVersion` stays 1 ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-leg-of-the-app-and-its-wiring-in-callservice)).
 
 ### Fixed - the Gravatar relay no longer reads as "not proven to be the API" on every face
 
@@ -2619,7 +2619,7 @@ On MIUI the swipe killed the process and the restarted service ignored the dead 
 
 ### Documented - the Android `AppOps: attributionTag not declared` line and a call's TURN `CreatePermission` errors are named
 
-The first is the system's audio service starting its audio-control ops with an empty tag for every app that plays sound, so there is no tag for Canari to declare ([mobile](docs/wiki/frontend/mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)); the second is the October CALL-TURN cause at its October rate, with nothing to change on the server ([calls](docs/wiki/frontend/modules/calls.md#the-native-lines-of-a-call-on-the-mi-9t-re-read-2026-12-05)).
+The first is the system's audio service starting its audio-control ops with an empty tag for every app that plays sound, so there is no tag for Canari to declare ([mobile](docs/wiki/frontend/mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)); the second is the October CALL-TURN cause at its October rate, with nothing to change on the server ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#native-lines-of-a-call-on-android-explained)).
 
 ### Fixed - an animated WebP or APNG leaves without its EXIF, XMP and text chunks
 
@@ -2671,7 +2671,7 @@ The global validation pipe stripped a `bio` field before the route's own pipe co
 
 ### Added - a call answered on the phone's native ring connects before the app lock, the messages staying behind the keypad
 
-Behind `call_answer_unlock_mode` (off until read on both phones); the answer also reaches the server at the tap, so a slow unlock no longer loses it ([calls](docs/wiki/frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+Behind `call_answer_unlock_mode` (off until read on both phones); the answer also reaches the server at the tap, so a slow unlock no longer loses it ([calls](docs/wiki/frontend/modules/calls-answer-without-app-lock.md#why-the-lock-is-not-cryptographic-on-a-phone)).
 
 ### Fixed - a catch-up no longer rings or notifies message by message
 
@@ -3139,7 +3139,7 @@ Le Cercle's nightly offsite copy, on the same crontab, failed silently for 36 ni
 
 ### Fixed - the pull an answered call asks for ends at its listing, not at every conversation's drain
 
-Answering on the call ring already showed the screen at once and joined on the call's own group; the one pull that wait may still ask (`pullForGroup`) resolved only when the WHOLE mailbox had drained, so a group behind the server still waited for every other conversation's catch-up. It now resolves when the listing lands, and the group's own drain wakes the wait ([calls](docs/wiki/frontend/modules/calls.md#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
+Answering on the call ring already showed the screen at once and joined on the call's own group; the one pull that wait may still ask (`pullForGroup`) resolved only when the WHOLE mailbox had drained, so a group behind the server still waited for every other conversation's catch-up. It now resolves when the listing lands, and the group's own drain wakes the wait ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - CI installs no longer die after a 5-minute stall with "Fail extracting tarball" (bun 1.4.0 -> 1.4.5)
 
@@ -3204,7 +3204,7 @@ Le Cercle stayed down 16 h on 2026-11-30 with nobody alerted. The 15-minute `ups
 
 ### Fixed - a call answered on the ring proves its group current by the server's epoch again
 
-The group status read dropped the server's `activeEpoch`, so every answer fell back to "the server sends no epoch"; both group readers now share one mapping, and the two states that would have been misjudged once it went live (an external join of ours in flight, a server epoch read before the frames moved) are read as such ([calls](docs/wiki/frontend/modules/calls.md#the-status-read-carries-the-servers-epoch-187-2026-12-04)).
+The group status read dropped the server's `activeEpoch`, so every answer fell back to "the server sends no epoch"; both group readers now share one mapping, and the two states that would have been misjudged once it went live (an external join of ours in flight, a server epoch read before the frames moved) are read as such ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - the dependency audit, red on every pull request on 2026-12-04
 
@@ -3267,11 +3267,11 @@ The page's departure and the screen's pause both sent the frame on one socket, a
 
 ### Fixed - a group call answered after everyone left ends, and the last hangup stops the rings still sounding
 
-A member who answers a group call that every other participant already left is told so and the call ends; the last participant's hangup tells members still rung IN THE APP that the room is empty, and their ring stops (a killed app's native ring still runs to its 60 s window unless the caller was last). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls.md#an-empty-room-is-a-fact-wp-gc6-2026-11-16)).
+A member who answers a group call that every other participant already left is told so and the call ends; the last participant's hangup tells members still rung IN THE APP that the room is empty, and their ring stops (a killed app's native ring still runs to its 60 s window unless the caller was last). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#an-empty-room-is-a-fact-wp-gc6)).
 
 ### Fixed - a group call's last participant says the room is empty to the server, and a participant's second device is proven to replace the first
 
-The last participant to leave an answered group call now sends the `room-empty` ring-end the server already reads (it stops that participant's own devices; the caller's reaches every member), and the client's replacement of a participant's leg is pinned on the relay's real wire (one user id, no `resumed`). Behaviour change: the `connectedLegCount()` heuristic is gone, so a group call that ends on the ICE failure of its last leg no longer sends the `ended` ring-end while the relay still shows that participant seated (the room, not the legs, decides). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls.md#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)).
+The last participant to leave an answered group call now sends the `room-empty` ring-end the server already reads (it stops that participant's own devices; the caller's reaches every member), and the client's replacement of a participant's leg is pinned on the relay's real wire (one user id, no `resumed`). Behaviour change: the `connectedLegCount()` heuristic is gone, so a group call that ends on the ICE failure of its last leg no longer sends the `ended` ring-end while the relay still shows that participant seated (the room, not the legs, decides). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-device-per-user-the-wire)).
 
 ### Changed - the group panel mutes a member who has no device in the conversation, and labels one still being added
 
@@ -3493,7 +3493,7 @@ The native Welcome join answers a closed, typed cause (shared Rust/Kotlin contra
 
 ### Changed - an answer on the call ring shows the call at once and joins without waiting for every conversation
 
-Answering on the ring now shows the call screen straight away, connecting, and the call's keys wait only for its own conversation to reach the server's epoch - that conversation caught up first - instead of every conversation's messages (10.7 s on a resumed Android phone) ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+Answering on the ring now shows the call screen straight away, connecting, and the call's keys wait only for its own conversation to reach the server's epoch - that conversation caught up first - instead of every conversation's messages (10.7 s on a resumed Android phone) ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
 
@@ -4450,7 +4450,7 @@ the app and, under battery saver, cut its network mid-upload ([reels](docs/wiki/
 
 The call audio is handed over to the new call, keeping its mode, output and focus, so its focus
 events carry the new call's id and a cellular call ending during it gives the microphone back
-([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Fixed - a second tab was refused "Nouvelle discussion" while the main tab sat locked or signed out
 
@@ -4523,7 +4523,7 @@ A 1:1 call answered but never connected showed "Connexion..." while the other pa
 recorded as answered: the screen now says "<name> a perdu la connexion...", the record reads
 "Appel non abouti" with a call-back button, and `[CALL_REPORT]` counts the ICE candidates each way
 while the relay's `PeerAway` says how the other socket ended
-([calls](docs/wiki/frontend/modules/calls.md#a-call-that-never-connected-is-said-and-written-so-2026-11-22)).
+([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-call-that-never-connected-is-said-and-written-so)).
 
 ### Fixed - the call path line names the path the call ended on
 
@@ -5354,19 +5354,19 @@ The binary links no HTTP code, and no fixed image exists upstream yet ([cicd](do
 
 ### Group calls - the relay's one-device-per-user wire is written and proven in a mesh
 
-A user's second device replaces the first with one `PeerReady` per participant under the same user id, and a relayed frame is now handed on under the room's lock so the replaced device's frames never land after it ([calls](docs/wiki/frontend/modules/calls.md#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16)).
+A user's second device replaces the first with one `PeerReady` per participant under the same user id, and a relayed frame is now handed on under the room's lock so the replaced device's frames never land after it ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-device-per-user-the-wire)).
 
 ### Added - a group call's caller can end every ring with `room-empty` (server half)
 
-`ring-end` takes the reason `room-empty`: from the caller it ends every member's ring; from a participant it stops only their own devices, since their view of a mesh is not evidence the room is empty ([calls](docs/wiki/frontend/modules/calls.md#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16)).
+`ring-end` takes the reason `room-empty`: from the caller it ends every member's ring; from a participant it stops only their own devices, since their view of a mesh is not evidence the room is empty ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#an-emptied-room-ends-every-ring-wp-gc7)).
 
 ### Added - group calls: the app's SFU leg, one connection to the relay (WP-GC4 client)
 
-`CallSfuLeg` carries a group call through call-service's relay with the per-sender E2E keys, the room's mode is read from its token, and the relay's `Joined` now states `others`; not yet wired into the call screen ([calls](docs/wiki/frontend/modules/calls.md#the-apps-sfu-leg-wp-gc4-client-2026-11-16)).
+`CallSfuLeg` carries a group call through call-service's relay with the per-sender E2E keys, the room's mode is read from its token, and the relay's `Joined` now states `others`; not yet wired into the call screen ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-call-service-sfu-leg-client)).
 
 ### Added - group calls can go through Cloudflare Realtime (server half, off in production)
 
-`call_relay` gains `cloudflare`: chat-delivery proxies Cloudflare Realtime's sessions/tracks API behind the call gates, and a misconfigured relay refuses the call rather than falling back to the mesh ([calls](docs/wiki/frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)).
+`call_relay` gains `cloudflare`: chat-delivery proxies Cloudflare Realtime's sessions/tracks API behind the call gates, and a misconfigured relay refuses the call rather than falling back to the mesh ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-relay-the-server-proxy-wp-gc3)).
 
 ### Changed - the iOS builds move to Xcode 27 and the iOS 27 SDK
 
@@ -5969,7 +5969,7 @@ A leader frozen inside a salon seal could, on resuming, write back an outbound c
 A group conversation can call (audio up to 4, video up to 3) when `group_calls_mode` reads `mesh`:
 one peer connection per other participant in the one call service, per-sender keys, a tile grid,
 and an invite kind a build before group calls drops instead of ringing
-([calls](docs/wiki/frontend/modules/calls.md#group-calls---the-mesh-client-half-wp-gc2-2026-11-13)).
+([calls](docs/wiki/frontend/modules/calls-group-mesh.md#the-client-half)).
 
 ### Added - a probe that asks whether E2E-encrypted call frames cross Cloudflare Realtime's SFU intact
 
@@ -5977,15 +5977,15 @@ and an invite kind a build before group calls drops instead of ringing
 
 ### Added - the server half of group calls: a mesh room up to 4 in audio and 3 in video, behind a switch that is off in production
 
-call-service seats a group call's participants in pairs with addressed signalling, chat-delivery signs the seat cap into the room token, rings only builds that speak the mesh and drops a member a block separates instead of refusing the call; `group_calls_mode` stays `off` in production ([calls](docs/wiki/frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13)).
+call-service seats a group call's participants in pairs with addressed signalling, chat-delivery signs the seat cap into the room token, rings only builds that speak the mesh and drops a member a block separates instead of refusing the call; `group_calls_mode` stays `off` in production ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode)).
 
 ### Added - group calls: one media key per sender (WP-GC1)
 
 A group call exports one key per participant from the conversation's MLS group, and the E2E worker
 holds one send key and a receive key per other participant; the 1:1 keys are unchanged, so old and
-new clients still call each other ([calls](docs/wiki/frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+new clients still call each other ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 
-The worker applies its key commands in the order they were posted, so a key added or dropped right after a re-key is never lost or brought back ([calls](docs/wiki/frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+The worker applies its key commands in the order they were posted, so a key added or dropped right after a re-key is never lost or brought back ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 
 ### Added - call-service's SFU carries a group call, chosen by one server setting
 
@@ -7007,7 +7007,7 @@ stay), and eight cards mounting in turn sent eight `follow-statuses` calls and n
 
 When another app takes the audio focus (a cellular call ringing in), the Canari call holds its
 microphone and both ends are told; when the focus comes back the member's own mute state returns.
-The call is never hung up ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+The call is never hung up ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Changed - a call signalling socket must come from an allowed origin
 
@@ -8030,7 +8030,7 @@ A GitHub release-download outage failed every pull request on 2026-11-08; the di
 
 ### Added - a form is a draft until "Publier": invisible to every respondent read, a paid form built and saved before its association's Lydia is ready, published once its respondents can pay (online ready, or cash accepted), online payment now the editor's choice, and "Voir le formulaire" opening the live page or a preview that sends nothing ([forms](docs/wiki/frontend/modules/forms.md#a-form-is-a-draft-until-it-is-published-owner-2026-11-08)).
 
-### Fixed - the iPhone keeps its screen on during a video call and while broadcasting a live: WKWebView refuses the Screen Wake Lock, so the iOS app disables the idle timer natively, one hold per owner so a call and a live can overlap ([calls](docs/wiki/frontend/modules/calls.md#the-screen-stays-on-during-an-iphone-video-call-2026-11-08)).
+### Fixed - the iPhone keeps its screen on during a video call and while broadcasting a live: WKWebView refuses the Screen Wake Lock, so the iOS app disables the idle timer natively, one hold per owner so a call and a live can overlap ([calls](docs/wiki/frontend/modules/calls-video.md#the-screen-stays-on-during-an-iphone-video-call)).
 
 ### Fixed - a live card's preview no longer 404s when the broadcaster replaces the picture just after the list was read: the previous poster now survives one round (migration 141), and a poster that is really gone is logged at debug. See [lives](docs/wiki/services/lives-preview.md#titles-and-the-preview-image).
 
@@ -8058,7 +8058,7 @@ The server's push deregistration raced the revocation and came back `HTTP 401` (
 
 ### Fixed - the live picker only offers associations the server accepts, three iPhone clippings and a leftover screen-reader line
 
-The composer's live chip is offered only for an association where the member holds `POST_AS_ASSO` themselves (a global admin no longer gets a `403 LIVE_ASSOCIATION_FORBIDDEN`); the live viewer's name truncates before the report flag, the Formulaires actions wrap, the Settings device id breaks, and a dismissed guidance card no longer leaves "Étape 1 sur 1" in the accessibility tree ([readings](docs/wiki/frontend/modules/calls.md#the-quality-ladder-2026-10-21---720p-and-an-automatic-drop)).
+The composer's live chip is offered only for an association where the member holds `POST_AS_ASSO` themselves (a global admin no longer gets a `403 LIVE_ASSOCIATION_FORBIDDEN`); the live viewer's name truncates before the report flag, the Formulaires actions wrap, the Settings device id breaks, and a dismissed guidance card no longer leaves "Étape 1 sur 1" in the accessibility tree ([readings](docs/wiki/frontend/modules/calls-video.md#the-quality-ladder-720p-and-an-automatic-drop)).
 
 ## [1.6.7] - 2026-11-08
 
@@ -8092,11 +8092,11 @@ During the five-hour gallery outage of 2026-11-05 every avatar request asked it 
 
 ### Fixed - a video call between an iPhone and an Android phone carries a picture
 
-WebKit's encoded frames name no codec, so the E2E worker framed the iPhone's video whole while Chromium split off the clear VP8 header: every video frame failed to decrypt, both ways, and the call bar showed a black square. The worker now frames on the codec the page held the transceiver to, told to the transform when it is made, and a picture shows only once a frame is painted (the avatar until then). Accepted by the owner: an updated iPhone and an iPhone on an older version exchange no picture until both update (audio unaffected). See [calls](docs/wiki/frontend/modules/calls.md#the-iphone-and-android-framed-video-differently-production-2026-11-07).
+WebKit's encoded frames name no codec, so the E2E worker framed the iPhone's video whole while Chromium split off the clear VP8 header: every video frame failed to decrypt, both ways, and the call bar showed a black square. The worker now frames on the codec the page held the transceiver to, told to the transform when it is made, and a picture shows only once a frame is painted (the avatar until then). Accepted by the owner: an updated iPhone and an iPhone on an older version exchange no picture until both update (audio unaffected). See [calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots).
 
 ### Added - a call reports a video codec negotiated against its transform's
 
-WebKit's frames name no codec, so an engine ignoring `setCodecPreferences` would have carried H.264 framed as VP8 unseen; once negotiation settles, each video side's negotiated codec is now compared with its transform's and a mismatch is logged once, at ERROR (a report only). The iOS app also leaves the Media Session `hangup` alone when clearing, as CallKit owns it. See [calls](docs/wiki/frontend/modules/calls.md#the-iphone-and-android-framed-video-differently-production-2026-11-07).
+WebKit's frames name no codec, so an engine ignoring `setCodecPreferences` would have carried H.264 framed as VP8 unseen; once negotiation settles, each video side's negotiated codec is now compared with its transform's and a mismatch is logged once, at ERROR (a report only). The iOS app also leaves the Media Session `hangup` alone when clearing, as CallKit owns it. See [calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots).
 
 ### Added - a server switch lets a drain that only received messages defer its MLS checkpoint, off everywhere
 
@@ -8998,7 +8998,7 @@ The School border still drops the host's outbound UDP; 1:1 calls work because th
 
 ### Changed - Canari rings with its own tone
 
-An incoming call rings with "C1", two canaries in harmony chosen by the owner: on Android's new `canari_calls_v2` channel, through CallKit on the iPhone, and in the open app. On Android the open app now rings on the ringtone stream and honours silent and vibrate mode. It used to play a media-volume beep. Leaving the screen hands the call to the native ring (the power button silences it), a call answered or ended never rings again, and the new channel keeps the old one's settings; a Do Not Disturb exception is asked for again until the user answers ([calls](docs/wiki/frontend/modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01)).
+An incoming call rings with "C1", two canaries in harmony chosen by the owner: on Android's new `canari_calls_v2` channel, through CallKit on the iPhone, and in the open app. On Android the open app now rings on the ringtone stream and honours silent and vibrate mode. It used to play a media-volume beep. Leaving the screen hands the call to the native ring (the power button silences it), a call answered or ended never rings again, and the new channel keeps the old one's settings; a Do Not Disturb exception is asked for again until the user answers ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#the-incoming-ring-canaris-own-owner-2026-11-01)).
 
 ### Fixed - no payment is opened that a disabled cotisation or a tagless product could never grant
 
@@ -9104,15 +9104,15 @@ The earpiece is the default output of a call and is no longer looked up as a dev
 
 ### Added - noise suppression (RNNoise) on the call microphone, behind an in-call switch that starts OFF
 
-The captured microphone goes through RNNoise in an AudioWorklet after the browser's echo canceller, and the call screen switches it on for the call - OFF by default (owner, 2026-11-01) until a real call on the bench phones sounds good with it; a pipeline that cannot load is logged at WARN and counted in `[CALL_REPORT] ns_fallbacks=`, and the call goes on with the raw track. The audio rig, broken since the per-direction keys, measures it again - and its clean-speech row FAILS the thresholds ([calls](docs/wiki/frontend/modules/calls.md#noise-suppression-rnnoise---decided-2026-10-31-built-its-clean-speech-row-fails)).
+The captured microphone goes through RNNoise in an AudioWorklet after the browser's echo canceller, and the call screen switches it on for the call - OFF by default (owner, 2026-11-01) until a real call on the bench phones sounds good with it; a pipeline that cannot load is logged at WARN and counted in `[CALL_REPORT] ns_fallbacks=`, and the call goes on with the raw track. The audio rig, broken since the per-direction keys, measures it again - and its clean-speech row FAILS the thresholds ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#noise-suppression-rnnoise)).
 
 ### Fixed - a ringing call no longer reads as "checking encryption", and an answer connects sooner
 
-The ring shows its status alone; the callee's setup runs its independent steps side by side without awaiting the "answered" notice; the caller gathers ICE candidates during the ring; `[CALL_REPORT]` splits `setup_ms` into `ring_ms` and `connect_ms`; and the Media Session and reachability probe noise is gone ([calls](docs/wiki/frontend/modules/calls.md#it-stays-a-long-time-on-encryption-before-the-call-owner-android-153-2026-10-31)).
+The ring shows its status alone; the callee's setup runs its independent steps side by side without awaiting the "answered" notice; the caller gathers ICE candidates during the ring; `[CALL_REPORT]` splits `setup_ms` into `ring_ms` and `connect_ms`; and the Media Session and reachability probe noise is gone ([calls](docs/wiki/frontend/modules/calls-phone-like.md#it-stays-a-long-time-on-encryption-before-the-call-owner-android-153-2026-10-31)).
 
 ### Added - the caller hears a canary ringback, and the app's other sounds go quiet during a call
 
-The caller now hears a soft canary phrase, looping, from the invite until the other side answers or the ring ends; from the ring (out or in) to the end of a call, message trills, audible media and notification sounds are silenced, while messages still arrive and show. The reel review now follows "one media at a time" and pauses when the app leaves the screen, like every other media ([calls](docs/wiki/frontend/modules/calls.md#the-callers-ringback-2026-10-31)).
+The caller now hears a soft canary phrase, looping, from the invite until the other side answers or the ring ends; from the ring (out or in) to the end of a call, message trills, audible media and notification sounds are silenced, while messages still arrive and show. The reel review now follows "one media at a time" and pauses when the app leaves the screen, like every other media ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#the-callers-ringback)).
 
 ### Fixed - the shop, the partnerships and the booking spaces follow the campus; the Cercle top-up may be reserved to cotisants
 
@@ -9168,7 +9168,7 @@ The feed bar's `.glass-chrome` is now the material of the post, community and ec
 
 ### Changed - the incoming-call screen, in Canari's look
 
-The ring now shows the caller's photo large in a yellow ring with a soft breathing halo, the name, "Appel audio" or "Appel vidéo" with its glyph, and round Decline and Answer buttons (a camera for a video call) over Canari's night gradient - in the app and on Android's locked-phone call screen, which used to be two flat red and green rectangles ([calls](docs/wiki/frontend/modules/calls.md#the-incoming-call-screen-in-canaris-look-owner-2026-11-01)).
+The ring now shows the caller's photo large in a yellow ring with a soft breathing halo, the name, "Appel audio" or "Appel vidéo" with its glyph, and round Decline and Answer buttons (a camera for a video call) over Canari's night gradient - in the app and on Android's locked-phone call screen, which used to be two flat red and green rectangles ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#one-screen-on-every-platform-in-canaris-look)).
 
 ### Fixed - an invitation says what it did, once, and names whoever it left out
 
@@ -9331,11 +9331,11 @@ The text block of the brand lockup sat about 2 px low; its cap top and baseline 
 
 ### Fixed - a call to an app open at the PIN gate rings
 
-The native ring stood back whenever the app was in front, but a page at the PIN gate holds no gateway socket and never gets the caller's invite, so nothing rang. The native ring now stands back only while the page holds that socket, on Android and on the iPhone ([calls](docs/wiki/frontend/modules/calls.md#an-open-app-at-the-pin-gate-rang-nothing-153-2026-10-31)).
+The native ring stood back whenever the app was in front, but a page at the PIN gate holds no gateway socket and never gets the caller's invite, so nothing rang. The native ring now stands back only while the page holds that socket, on Android and on the iPhone ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#an-open-app-at-the-pin-gate-rings-on-callkit)).
 
 ### Fixed - the iPhone keeps a CallKit ring the page does not ring, and ends one the page does
 
-The handover ends an unanswered CallKit ring only when the page rings that very call, a page that starts ringing a call while active ends its CallKit twin, a statement from a previous page is ignored, an answered call ended before the handover leaves no record, and the ring's deadline no longer ends an answered call as `Unanswered` (reasoned, not observed, that it filed it as missed) ([calls](docs/wiki/frontend/modules/calls.md#the-handover-ends-an-unanswered-ring-only-when-the-page-rings-that-call-2026-10-31)).
+The handover ends an unanswered CallKit ring only when the page rings that very call, a page that starts ringing a call while active ends its CallKit twin, a statement from a previous page is ignored, an answered call ended before the handover leaves no record, and the ring's deadline no longer ends an answered call as `Unanswered` (reasoned, not observed, that it filed it as missed) ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md)).
 
 ### Changed - the calls page and the queue say what production runs: in-app audio calls are live, video and the native ring ride 1.5.2
 
@@ -9457,19 +9457,19 @@ The space page gets a picture banner, labelled "Partager" / "QR code" / "Gérer"
 
 ### Fixed - an answer from the native ring joins the call, and a decline from it reaches the caller
 
-A closed phone never received the caller's invite, so Answer waited for it and the call rang out; it now joins on the ring's own facts, carried by a private intent and acted on once the session has caught up, and Decline sends the in-app hangup. The room token is refused once the server recorded the ring as ended ([calls](docs/wiki/frontend/modules/calls.md#an-answer-from-the-ring-joins-on-the-rings-facts-2026-10-30)).
+A closed phone never received the caller's invite, so Answer waited for it and the call rang out; it now joins on the ring's own facts, carried by a private intent and acted on once the session has caught up, and Decline sends the in-app hangup. The room token is refused once the server recorded the ring as ended ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#the-answer-is-the-whole-answer)).
 
 ### Fixed - an audio call starts on the earpiece, darkens the screen at the cheek, pauses music and shows the caller's photo
 
-Video calls still start on the loudspeaker unless a headset is connected; the ongoing notification gains a mute action, and four misleading call log lines say what they measured ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+Video calls still start on the loudspeaker unless a headset is connected; the ongoing notification gains a mute action, and four misleading call log lines say what they measured ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Added - a call rings a closed or locked phone, full screen
 
-Android shows a call screen over the lock screen with the caller's photo, and the iPhone rings on CallKit; the caller is named from the phone's own copy, never from the push ([calls](docs/wiki/frontend/modules/calls.md#the-native-ring-ships-in-152-owner-2026-10-30)).
+Android shows a call screen over the lock screen with the caller's photo, and the iPhone rings on CallKit; the caller is named from the phone's own copy, never from the push ([calls](docs/wiki/frontend/modules/calls-native-ring.md#the-decision-and-its-switches)).
 
 ### Fixed - the call's speaker toggle shows where the voice really goes
 
-On Android a loudspeaker default that yielded to a headset no longer reads "speaker on", so the first tap is audible; the iPhone stops logging route changes that changed nothing ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+On Android a loudspeaker default that yielded to a headset no longer reads "speaker on", so the first tap is audible; the iPhone stops logging route changes that changed nothing ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Changed - 1:1 video calls are compiled into production builds
 
@@ -9477,7 +9477,7 @@ On Android a loudspeaker default that yielded to a headset no longer reads "spea
 strings name video calls. On Android a call's camera now turns off in the background and back on
 at the return (it read only a visibility event the Android WebView never fires). Production stays closed until the server's `calls_mode` is
 `audio_video`, opened after the video readings pass on both bench phones
-([calls](docs/wiki/frontend/modules/calls.md#turning-video-on-in-production---11-video-in-152-owner-2026-10-30)).
+([calls](docs/wiki/frontend/modules/calls-production-rollout.md#turning-video-on-in-production)).
 
 ### Fixed - a catch-up that gets no answer stops, instead of asking every conversation again
 
@@ -9538,7 +9538,7 @@ The `glob` override moves to `^14.0.2` and `minimatch` gains one at `^11.0.1`, c
 
 ### Fixed - an iPhone call answered from CallKit joins, and a CallKit decline reaches the caller
 
-A page PushKit launched in the background stays `visible`, so nothing drained the answer and its heartbeat refused the decline's save; the handover now tells the page, and the heartbeat guards only a loaded session ([calls](docs/wiki/frontend/modules/calls.md#the-iphones-answer-never-joined-and-its-decline-never-left-152-alpha2-2026-10-31)).
+A page PushKit launched in the background stays `visible`, so nothing drained the answer and its heartbeat refused the decline's save; the handover now tells the page, and the heartbeat guards only a loaded session ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#the-iphone-pushkit-launches-in-the-background-wkwebview-stays-visible)).
 
 ### Changed - a join request is a discreet line in its conversation, no app-wide banner
 
@@ -9702,7 +9702,7 @@ Two fields moved to "who" ([bookings-chantier](docs/wiki/bookings-chantier.md#wp
 
 ### Fixed - an unanswered call reads as unanswered, and a busy callee tells its caller (calls, dev builds only)
 
-One writer for a call's record, fed a typed end reason (cancelled, declined, not answered, busy), and a typed busy answer that ends the second caller's ring at once. See [calls](docs/wiki/frontend/modules/calls.md#the-call-record-one-writer-a-typed-reason-2026-10-27).
+One writer for a call's record, fed a typed end reason (cancelled, declined, not answered, busy), and a typed busy answer that ends the second caller's ring at once. See [calls](docs/wiki/frontend/modules/calls-call-record.md).
 
 ### Fixed - a cash sale records the preferential price when its beneficiary qualifies
 
@@ -10125,17 +10125,17 @@ When a block is refused over coming bookings, the organiser sees them listed, ea
 
 ### Calls - one call screen look: the other person's blurred photo behind a big name, "Calling..." when you dial, and the dialler's green and red buttons
 
-The in-app incoming, outgoing and in-call screens now share one Messenger-style layout on web, Android and iPhone. See [calls](docs/wiki/frontend/modules/calls.md#one-call-screen-on-every-platform-2026-10-23).
+The in-app incoming, outgoing and in-call screens now share one Messenger-style layout on web, Android and iPhone. See [calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#one-screen-on-every-platform-in-canaris-look).
 
 ### Changed - call video goes up to 720p/30 and drops on its own when the link or the CPU cannot follow
 
 The camera sender moves on a five-rung ladder (720p30 at 2.5 Mb/s down to 180p15 at 200 kb/s), decided by
 counts of `getStats()` evidence. Dev builds only, like calls
-([calls](docs/wiki/frontend/modules/calls.md#the-quality-ladder-2026-10-21---720p-and-an-automatic-drop)).
+([calls](docs/wiki/frontend/modules/calls-video.md#the-quality-ladder-720p-and-an-automatic-drop)).
 
 ### Changed - in-app 1:1 audio calls are compiled into every build, held shut in production by the server switch
 
-`CALLS_COMPILED` is on with the iOS `audio` mode, the Android microphone service and the microphone purpose string naming calls; the native ring, video and `calls_mode` (`off` at deploy) do not move. An iPhone without a VoIP token now gets a generic "Appel entrant" alert with no caller or conversation name. See [calls](docs/wiki/frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21).
+`CALLS_COMPILED` is on with the iOS `audio` mode, the Android microphone service and the microphone purpose string naming calls; the native ring, video and `calls_mode` (`off` at deploy) do not move. An iPhone without a VoIP token now gets a generic "Appel entrant" alert with no caller or conversation name. See [calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open).
 
 ### Added - the camera zooms by sliding the held shutter and flips its lens on a double tap, during a take too
 
@@ -10471,7 +10471,7 @@ Native caches are sealed at rest and excluded from backups. Native log lines car
 
 ### Added - the iPhone's native ring (PushKit and CallKit) designed and built behind its switch, still off
 
-A VoIP ring now carries ids and the server's answer deadline but no name, is sent only while the ring is live, and goes only to a device whose build has the native ring; the phone names the caller from its own copy. `CALLS_NATIVE_RING_COMPILED` and `voip` do not move. See [calls](docs/wiki/frontend/modules/calls.md#the-native-ring-on-the-iphone---pushkit-and-callkit-wp-c6-owner-2026-10-22).
+A VoIP ring now carries ids and the server's answer deadline but no name, is sent only while the ring is live, and goes only to a device whose build has the native ring; the phone names the caller from its own copy. `CALLS_NATIVE_RING_COMPILED` and `voip` do not move. See [calls](docs/wiki/frontend/modules/calls-native-ring.md#the-iphone-pushkit-and-callkit).
 
 ### Fixed - a login that failed no longer leaves a gateway socket alive after the sign-out
 
@@ -10963,7 +10963,7 @@ A new device asks for a Welcome only when its own external join fails, so a plai
 
 ### Changed - calls: video stays dev-only when calls reach production, and the call log no longer prints key bytes
 
-The first production calls are audio 1:1 only (owner, 2026-10-21), so the video switch no longer follows `CALLS_COMPILED` and the call service itself never opens a camera or shows a peer's video on a build without it; the `fp=` log line is now a SHA-256 fingerprint of the call key. The blockers and the order for turning calls on are on [calls](docs/wiki/frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21).
+The first production calls are audio 1:1 only (owner, 2026-10-21), so the video switch no longer follows `CALLS_COMPILED` and the call service itself never opens a camera or shows a peer's video on a build without it; the `fp=` log line is now a SHA-256 fingerprint of the call key. The blockers and the order for turning calls on are on [calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open).
 
 ### Added - calls: one `[CALL_REPORT]` line every 10 s and at the end of a call
 
@@ -10972,27 +10972,27 @@ Port of #2011 onto `main`, dev builds only ([calls-revival-plan](docs/wiki/front
 ### Security - calls: one media key per direction, every frame bound to its kind, a visible key mismatch
 
 Port of #2013 onto `main` (dev builds only; its register rows are owed the owner's review, and its
-`/legal/privacy` paragraphs are held in a separate draft) ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+`/legal/privacy` paragraphs are held in a separate draft) ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Changed - calls: the native ring is its own build switch, apart from in-app calls
 
-`CALLS_NATIVE_RING_COMPILED` now carries `voip`, `USE_FULL_SCREEN_INTENT` and the two native ring constants, so `CALLS_COMPILED` can ship audio calls without the ring (owner, 2026-10-21); nothing flipped ([calls](docs/wiki/frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)).
+`CALLS_NATIVE_RING_COMPILED` now carries `voip`, `USE_FULL_SCREEN_INTENT` and the two native ring constants, so `CALLS_COMPILED` can ship audio calls without the ring (owner, 2026-10-21); nothing flipped ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)).
 
 ### Documentation - the read-only production preflight and the store drafts for turning calls on
 
-B13 is now a checklist of ten read-only lines, each with its command, and B14 drafts the App Review notes, the microphone string and the privacy-form candidates; the review build needs `calls_mode` open on production ([calls](docs/wiki/frontend/modules/calls.md#the-production-server-preflight-b13---what-must-be-checked-read-only)).
+B13 is now a checklist of ten read-only lines, each with its command, and B14 drafts the App Review notes, the microphone string and the privacy-form candidates; the review build needs `calls_mode` open on production ([calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-production-server-preflight)).
 
 ### Added - calls: a server kill switch, `off` by default in production
 
-`platform_config.calls_mode` (`off` / `audio` / `audio_video`, migration 014) is set at `/admin/platform`, refused by chat-delivery-service on every call request and published by `/api/version` so the app hides what it would refuse ([calls](docs/wiki/frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+`platform_config.calls_mode` (`off` / `audio` / `audio_video`, migration 014) is set at `/admin/platform`, refused by chat-delivery-service on every call request and published by `/api/version` so the app hides what it would refuse ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 
 ### Fixed - calls: the TURN budget counts what Cloudflare relayed, not every call at 3000 kbps
 
-`ice-servers` now compares the month's egress metered by Cloudflare (GraphQL analytics, two new secrets) to the budget, and a spent budget or an unreadable meter withholds TURN (STUN only, typed) instead of refusing the call; the duration estimate is deleted ([calls](docs/wiki/frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+`ice-servers` now compares the month's egress metered by Cloudflare (GraphQL analytics, two new secrets) to the budget, and a spent budget or an unreadable meter withholds TURN (STUN only, typed) instead of refusing the call; the duration estimate is deleted ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 
 ### Changed - calls: a TURN budget of 0 means STUN only
 
-`CLOUDFLARE_TURN_MONTHLY_BUDGET_GB=0` now keeps calls open without ever relaying them (`TURN_DISABLED`; it used to read as 950); unset stays 950, and an unreadable value is refused by the deploy, or read as 0 and logged at error ([calls](docs/wiki/frontend/modules/calls.md#the-turn-budget-reads-cloudflares-meter-b7)).
+`CLOUDFLARE_TURN_MONTHLY_BUDGET_GB=0` now keeps calls open without ever relaying them (`TURN_DISABLED`; it used to read as 950); unset stays 950, and an unreadable value is refused by the deploy, or read as 0 and logged at error ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-turn-budget-reads-cloudflares-meter)).
 
 ### Fixed - the dependency audit is green again (rustls-webpki 0.103.16, webpki-roots 1.0.10)
 
@@ -11310,27 +11310,27 @@ The server refuses a block that overlaps a block of the same resource (`block-ov
 
 ### Added - an Android call keeps going when the app leaves the screen (dev builds)
 
-A `microphone` foreground service with an ongoing `CallStyle` notification (name, timer, hang-up) holds the network, the microphone and the audio route while a call is up; it is merged only into builds that place calls, and `CALLS_COMPILED` stays false ([calls](docs/wiki/frontend/modules/calls.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)).
+A `microphone` foreground service with an ongoing `CallStyle` notification (name, timer, hang-up) holds the network, the microphone and the audio route while a call is up; it is merged only into builds that place calls, and `CALLS_COMPILED` stays false ([calls](docs/wiki/frontend/modules/calls-background.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)).
 
 ### Added - a call-audio fidelity rig, and a call log that names the side handing the decoder non-Opus bytes
 
-`tools/call-audio-fidelity` measures what a call does to a known sound between two Chromes; it puts the phones' "formless noise" on bytes that are not Opus reaching the decoder, never on the app's Chromium path. The E2E worker now logs which side first holds such a payload, and proves a double encryption ([calls](docs/wiki/frontend/modules/calls.md#audio-quality-measured-2026-10-19)).
+`tools/call-audio-fidelity` measures what a call does to a known sound between two Chromes; it puts the phones' "formless noise" on bytes that are not Opus reaching the decoder, never on the app's Chromium path. The E2E worker now logs which side first holds such a payload, and proves a double encryption ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it)).
 
 ### Fixed
 
-- A minimised call's bar stays above the new-post composer, its camera and every other covering layer, and an in-app ring no longer also posts an OS notification while the app is on screen ([calls](docs/wiki/frontend/modules/calls.md#the-bar-is-never-under-a-layer-call-bar-covered-2026-10-19)).
+- A minimised call's bar stays above the new-post composer, its camera and every other covering layer, and an in-app ring no longer also posts an OS notification while the app is on screen ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)).
 
 ### Fixed - a call's E2E path check could pass trivially on a camera still negotiating, or end a healthy call on a peer camera's first frame (dev builds only)
 
-A bypass is now judged against the previous check's packets, never a frame still in flight; media the check cannot judge is re-checked, then the claim is withdrawn until media starts; a pending check keeps its earliest deadline; a worker that stops answering withdraws the "encrypted end to end" claim until an answered check returns it ([calls](docs/wiki/frontend/modules/calls.md#call-e2e-bypass-mi9t-2026-10-20---chromium-short-circuits-a-transform-assigned-one-task-late)).
+A bypass is now judged against the previous check's packets, never a frame still in flight; media the check cannot judge is re-checked, then the claim is withdrawn until media starts; a pending check keeps its earliest deadline; a worker that stops answering withdraws the "encrypted end to end" claim until an answered check returns it ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-chromium-bypass)).
 
 ### Fixed - calls on Chromium were not end-to-end encrypted, and the screen said they were (dev builds only)
 
-The E2E transforms were assigned one task after `addTrack`, which Chromium short-circuits: clear audio left every Chromium client and the iPhone's ciphertext reached its decoder (the "noise"). They are now assigned in the same task, the screen claims encryption only from frames the worker encrypted and decrypted, and a call whose media flows around the worker ends ([calls](docs/wiki/frontend/modules/calls.md#call-e2e-bypass-mi9t-2026-10-20---chromium-short-circuits-a-transform-assigned-one-task-late)).
+The E2E transforms were assigned one task after `addTrack`, which Chromium short-circuits: clear audio left every Chromium client and the iPhone's ciphertext reached its decoder (the "noise"). They are now assigned in the same task, the screen claims encryption only from frames the worker encrypted and decrypted, and a call whose media flows around the worker ends ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-chromium-bypass)).
 
 ### Added - a call asks its E2E worker how many frames each side saw, and logs it twice
 
-A Mi 9T logged no worker line in five calls; the worker is now asked 5 s after `connected` and at the end, through the path its key handshake already proves, and the answer names a transform that is off, unfed or unheard. A desktop Chrome counterpart for phone calls is one command (`callpeer.mjs`). [calls](docs/wiki/frontend/modules/calls.md#the-mi-9t-logged-no-worker-line-at-all-131-alpha2---the-worker-is-now-asked)
+A Mi 9T logged no worker line in five calls; the worker is now asked 5 s after `connected` and at the end, through the path its key handshake already proves, and the answer names a transform that is off, unfed or unheard. A desktop Chrome counterpart for phone calls is one command (`callpeer.mjs`). [calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-worker-report)
 
 ### Changed - the call noise is isolated to the iPhone's sender
 
@@ -11342,30 +11342,30 @@ A desktop Chrome called each bench phone: the Mi 9T is clean both ways, the iPho
 
 ### Fixed - a resumed call gets its audio back, and the partner of a phone that never returns is told
 
-On the `1.3.1-alpha.2` bench a 14 s Wi-Fi outage resumed but left both phones silent on "Reconnexion...", and after 90 s the partner never ended. The relay now holds a socket dead when it stops answering keepalive pings, the restart is an explicit, numbered offer made on the same queue as the negotiation frames (`Joined` and `Refused` are handled outside it), rolling back one lost in a dead socket,, and the resume ladder is capped at 4 s. A phone app the OS suspends mid-call now leaves the call within about 90 s ([calls](docs/wiki/frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix)).
+On the `1.3.1-alpha.2` bench a 14 s Wi-Fi outage resumed but left both phones silent on "Reconnexion...", and after 90 s the partner never ended. The relay now holds a socket dead when it stops answering keepalive pings, the restart is an explicit, numbered offer made on the same queue as the negotiation frames (`Joined` and `Refused` are handled outside it), rolling back one lost in a dead socket,, and the resume ladder is capped at 4 s. A phone app the OS suspends mid-call now leaves the call within about 90 s ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call)).
 
 ### Changed - a call is the whole screen or a bar at the top, and its hang-up is always reachable
 
 The docked call card (under the iPhone's native tab bar, its hang-up unreachable) is replaced by
 Messenger's two shapes: a full-screen call, and a bar in the layout's banner column that pushes the
 page down; Back minimises, the timer is derived from timestamps, and the native background work is
-in the backlog ([calls](docs/wiki/frontend/modules/calls.md#the-call-ui-the-whole-screen-or-a-bar-at-the-top-2026-10-19)).
+in the backlog ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)).
 
 ### Added - call diagnostics for the iPhone's noisy sender (cause unknown)
 
-The iPhone's call audio reaches every receiver as noise and the cause is not known; the call log now names each E2E transformer, the shape of what the sender transform is handed (not-Opus, repeated timestamps, its own output handed back) and the audio codec each direction uses, so the next phone call separates the hypotheses ([calls](docs/wiki/frontend/modules/calls.md#the-iphones-sender-read-from-the-code-2026-10-19)).
+The iPhone's call audio reaches every receiver as noise and the cause is not known; the call log now names each E2E transformer, the shape of what the sender transform is handed (not-Opus, repeated timestamps, its own output handed back) and the audio codec each direction uses, so the next phone call separates the hypotheses ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it)).
 
 ### Fixed - a network blip no longer ends a 1:1 call (CALL-WIFI)
 
-A dropped signalling socket now resumes its seat and the initiator restarts ICE; only a hangup, a refused resume or a spent attempt budget ends the call ([calls](docs/wiki/frontend/modules/calls.md#a-network-blip-does-not-end-the-call-call-wifi-2026-10-19)).
+A dropped signalling socket now resumes its seat and the initiator restarts ICE; only a hangup, a refused resume or a spent attempt budget ends the call ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call)).
 
 ### Changed - a pre-release iPhone should keep its microphone in a call when locked or backgrounded (unproven until its hardware reading), and the other side is told when a phone takes its microphone
 
-Pre-release iPhone builds declare the `audio` background mode WKWebView needs to keep a hidden page's microphone, and a new `MicSuspended` relay frame shows the partner why the voice stopped ([calls](docs/wiki/frontend/modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)).
+Pre-release iPhone builds declare the `audio` background mode WKWebView needs to keep a hidden page's microphone, and a new `MicSuspended` relay frame shows the partner why the voice stopped ([calls](docs/wiki/frontend/modules/calls-background.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)).
 
 ### Added - video in 1:1 calls, dev builds only
 
-A call can carry both cameras: VP8 only, its payload header left in clear and bound to the encrypted rest, camera on/off and front/back switch, end-to-end proven per kind in the desktop rig; phone readings are owed ([calls](docs/wiki/frontend/modules/calls.md#video-lot-2-2026-10-20---vp8-behind-a-clear-header-held-by-every-transceiver)).
+A call can carry both cameras: VP8 only, its payload header left in clear and bound to the encrypted rest, camera on/off and front/back switch, end-to-end proven per kind in the desktop rig; phone readings are owed ([calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots)).
 
 ### Fixed - opening the camera no longer turns the iOS app dark
 
@@ -11613,11 +11613,11 @@ Each test's service now binds port 0 itself and reports the port it got, instead
 
 ### Added - 1:1 audio calls on dev builds, peer to peer with Cloudflare TURN as the last resort
 
-`call-service` relays the handshake of a two-person room and carries no media; production builds keep calls off, a call refuses rather than ever sending clear media, and a room is bound to its conversation and rings for the server's 60 s window ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+`call-service` relays the handshake of a two-person room and carries no media; production builds keep calls off, a call refuses rather than ever sending clear media, and a room is bound to its conversation and rings for the server's 60 s window ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Added - a call permission per conversation, beside the notification level
 
-A conversation can allow or refuse calls for each member (migration 032, default: rings unless the conversation is at `none`); the server withholds the ring push and the app shows a missed call instead of ringing ([calls](docs/wiki/frontend/modules/calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18)).
+A conversation can allow or refuse calls for each member (migration 032, default: rings unless the conversation is at `none`); the server withholds the ring push and the app shows a missed call instead of ringing ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#the-call-permission---its-own-setting-per-conversation)).
 
 ### Added - a call is refused across a block
 
@@ -11625,11 +11625,11 @@ A conversation can allow or refuse calls for each member (migration 032, default
 
 ### Fixed - a dev call's answer window opens when the callee starts ringing
 
-The server's 60 s window now opens at the caller's ring, before the invite leaves, rather than at room creation; a late answer reads "this call is over", a refused ring "the call could not start", and the call relay never waits on a queue ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+The server's 60 s window now opens at the caller's ring, before the invite leaves, rather than at room creation; a late answer reads "this call is over", a refused ring "the call could not start", and the call relay never waits on a queue ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Changed - the five calls switches are asserted against `CALLS_COMPILED`, and calls no longer reopen the Android silent-push decrypt
 
-One test now checks that the Kotlin, ObjC, `voip`, `USE_FULL_SCREEN_INTENT` and microphone-string switches agree with `CALLS_COMPILED`. The Android silent-frame guard no longer reads the calls switch, so turning calls on would not bring back a decrypt behind every read receipt ([calls](docs/wiki/frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)).
+One test now checks that the Kotlin, ObjC, `voip`, `USE_FULL_SCREEN_INTENT` and microphone-string switches agree with `CALLS_COMPILED`. The Android silent-frame guard no longer reads the calls switch, so turning calls on would not bring back a decrypt behind every read receipt ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)).
 
 ### Removed - a carte publish body without its fingerprint
 

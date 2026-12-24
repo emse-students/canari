@@ -11,6 +11,11 @@ export interface AccountTotals {
   total: number;
   /** Oldest first, `YYYY-MM`. A month with no creation is a measured zero. */
   monthly: { month: string; created: number }[];
+  /**
+   * Accounts per campus slug, `campus: null` being "no campus". A person counts once per campus they
+   * belong to, so the rows may add up to more than `total`.
+   */
+  byCampus: { campus: string | null; accounts: number }[];
 }
 
 /** Whether an answer has the documented shape; anything else is "not measured", never a guess. */
@@ -19,7 +24,12 @@ export function isAccountTotals(value: unknown): value is AccountTotals {
   return (
     typeof v?.total === 'number' &&
     Array.isArray(v.monthly) &&
-    v.monthly.every((r) => typeof r?.month === 'string' && typeof r?.created === 'number')
+    v.monthly.every((r) => typeof r?.month === 'string' && typeof r?.created === 'number') &&
+    Array.isArray(v.byCampus) &&
+    v.byCampus.every(
+      (r) =>
+        (r?.campus === null || typeof r?.campus === 'string') && typeof r?.accounts === 'number'
+    )
   );
 }
 

@@ -21,6 +21,7 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { listAssociations, listMyAssociations, type Association } from '$lib/associations/api';
+  import { associationDescriptions } from '$lib/associations/selectGroups';
   import {
     proposeRepublication,
     republishPost,
@@ -60,6 +61,9 @@
   let query = $state('');
   let submitting = $state(false);
   let errorMessage = $state('');
+
+  /** The small line telling homonyms apart among the associations offered (disambiguate.ts). */
+  const descriptions = $derived(associationDescriptions(candidates));
 
   const visible = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -198,7 +202,12 @@
               size="sm"
               shape="circle"
             />
-            <span class="truncate">{a.name}</span>
+            <span class="min-w-0 flex-1 truncate">
+              {a.name}
+              {#if descriptions.get(a.id)}
+                <span class="text-text-muted block text-xs">{descriptions.get(a.id)}</span>
+              {/if}
+            </span>
           </Button>
         {/each}
       </div>

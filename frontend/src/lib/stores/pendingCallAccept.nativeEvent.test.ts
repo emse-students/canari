@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * THE NATIVE SIDE SAYS AN ANSWER WAITS, AND THE PAGE DRAINS IT - ONCE (calls.md, "The iPhone's
+ * THE NATIVE SIDE SAYS AN ANSWER WAITS, AND THE PAGE DRAINS IT - ONCE (calls-answer-from-ring.md, "The iPhone's
  * answer never joined"). Driven through a real window event against a mocked native command: the
  * file is drained by `read_and_clear_pending_call_accept` and the answer handed over once, even when
  * the event fires twice.

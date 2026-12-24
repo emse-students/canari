@@ -8,6 +8,12 @@ import {
 import type { DataSource, Repository } from 'typeorm';
 import type { Association } from '../associations/entities/association.entity';
 import { AssociationAudience } from './association-audience.entity';
+import {
+  HOMONYMS_IN_SPACE_SQL,
+  NAME_TAKEN_IN_SPACE,
+  SUBJECT_SQL,
+  type HomonymRow,
+} from '../associations/association-name-space';
 import { Space, SPACE_CAMPUSES, SPACE_FORMATIONS } from './space.entity';
 import {
   AUDIENCE_WRITE_LOCK_SQL,
@@ -85,6 +91,11 @@ describe('SpacesService', () => {
     children?: number;
     /** A failure of the write transaction (a trigger refusal). */
     writeFails?: unknown;
+    /**
+     * The active homonyms sharing a space with the entity, read before the write then after it
+     * (`association-name-space.ts`); absent, the entity has none.
+     */
+    homonyms?: { before: HomonymRow[]; after: HomonymRow[] };
   }) {
     const update = jest.fn().mockResolvedValue(undefined);
     const save = jest.fn().mockImplementation(async (s: Partial<Space>) => s);
@@ -143,12 +154,21 @@ describe('SpacesService', () => {
       ENTITY_GOVERNOR_SPACE_STANDINGS_SQL,
       HOLDS_BDE_FLAG_OVER_SQL,
     ];
+    let homonymReads = 0;
     const manager = {
       delete: jest.fn(),
       insert: jest.fn(),
       update: jest.fn(),
       query: jest.fn().mockImplementation(async (sql: string) => {
         if (sql === AUDIENCE_WRITE_LOCK_SQL) return opts.association ? [opts.association] : [];
+        if (sql === SUBJECT_SQL) {
+          return opts.homonyms
+            ? [{ type: 'association', promo: null, archived: false, folded: 'bda' }]
+            : [];
+        }
+        if (sql === HOMONYMS_IN_SPACE_SQL) {
+          return (homonymReads++ === 0 ? opts.homonyms?.before : opts.homonyms?.after) ?? [];
+        }
         return IN_THE_AUDIENCE_WRITE.includes(sql) ? standing(sql) : undefined;
       }),
       find: jest
@@ -532,6 +552,45 @@ describe('SpacesService', () => {
     await expect(service.setAudiences('a', [], ADMIN)).resolves.toEqual([]);
     expect(manager.delete).toHaveBeenCalled();
     expect(manager.insert).not.toHaveBeenCalled();
+  });
+
+  describe('an audience change never creates a homonym collision (owner, 2026-12-24)', () => {
+    const row = (otherId: string): HomonymRow => ({
+      otherId,
+      type: 'association',
+      promo: null,
+    });
+
+    it('refuses a reach that now meets an active homonym, and the write is rolled back', async () => {
+      const { service, redis } = make({
+        association: { id: 'a' },
+        homonyms: { before: [], after: [row('other')] },
+      });
+      await expect(
+        service.setAudiences('a', [{ campus: 'gardanne' }], ADMIN)
+      ).rejects.toMatchObject({ response: { code: NAME_TAKEN_IN_SPACE } });
+      expect(redis.deleteByPattern).not.toHaveBeenCalled();
+    });
+
+    it('lets a change through that adds no collision, even from an entity that already collided', async () => {
+      const { service } = make({
+        association: { id: 'a' },
+        homonyms: { before: [row('other')], after: [row('other')] },
+      });
+      await expect(service.setAudiences('a', [{ campus: 'gardanne' }], ADMIN)).resolves.toEqual([
+        { formation: null, campus: 'gardanne', editable: true },
+      ]);
+    });
+
+    it('refuses a NEW collision beside one that already existed', async () => {
+      const { service } = make({
+        association: { id: 'a' },
+        homonyms: { before: [row('old')], after: [row('old'), row('new')] },
+      });
+      await expect(
+        service.setAudiences('a', [{ campus: 'gardanne' }], ADMIN)
+      ).rejects.toMatchObject({ response: { code: NAME_TAKEN_IN_SPACE } });
+    });
   });
 
   it('stores what is submitted, never adding back the spaces it governs (2.5, WP-D1)', async () => {

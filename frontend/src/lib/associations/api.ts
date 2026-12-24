@@ -317,6 +317,11 @@ export interface Association {
   documentQuotaBytes: number;
   createdBy: string;
   memberCount?: number;
+  /**
+   * Its audience rules, served by the directory and "my associations" reads: what the shared label
+   * (`disambiguate.ts`) separates two homonyms by. Absent on a read that does not carry it.
+   */
+  reach?: AudienceRule[];
   role?: string;
   /** Bitmask of AssociationPermissionFlag (from `/api/associations/me/list`). */
   permissions?: number;
