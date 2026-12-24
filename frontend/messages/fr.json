@@ -9704,5 +9704,19 @@
   "gallery_invite_body": "Veux-tu être prévenu·e quand MiGallery a de nouvelles photos de toi ? La notification ne dit rien des photos. Tu peux la couper à tout moment dans Réglages, Notifications. Nous ne te le proposons qu'une seule fois.",
   "gallery_invite_accept": "Activer",
   "gallery_invite_decline": "Non merci",
-  "gallery_invite_error": "Ton choix n'a pas pu être enregistré. Réessaie."
+  "gallery_invite_error": "Ton choix n'a pas pu être enregistré. Réessaie.",
+  "moderation_pins_tab": "Épinglés",
+  "moderation_pins_space_label": "Espace",
+  "moderation_pins_space_placeholder": "Choisis un espace",
+  "moderation_pins_pick": "Choisis un espace pour voir ses posts épinglés.",
+  "moderation_pins_empty": "Aucun post épinglé dans cet espace.",
+  "moderation_pins_state_shown": "Affiché en tête",
+  "moderation_pins_state_pending": "En attente",
+  "moderation_pins_post_unavailable": "Post indisponible",
+  "moderation_pins_unpin": "Désépingler",
+  "moderation_pins_load_spaces_error": "Impossible de charger les espaces.",
+  "moderation_pins_load_error": "Impossible de charger les posts épinglés.",
+  "moderation_pins_unpin_error": "Impossible de désépingler ce post.",
+  "moderation_pins_no_space": "Tu ne gères aucun espace où épingler un post.",
+  "moderation_pins_retry": "Réessayer"
 }

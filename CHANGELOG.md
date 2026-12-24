@@ -11932,7 +11932,7 @@ Typing and read frames (about 90 lines in two hours of one web console) and the 
 
 ### Changed - the read-access admin page is two tabs drawn by one template
 
-Named readers become cards with their campuses as chips, edited in a sheet; every change saves at once with an undo toast, a reviewer's removal asks first, and both journals fold under their list ([admin](docs/wiki/frontend/modules/admin.md#read-access-adminread-access)).
+Named readers become cards with their campuses as chips, edited in a sheet; every change saves at once with an undo toast, a reviewer's removal asks first, and both journals fold under their list ([admin](docs/wiki/frontend/modules/admin-read-access.md)).
 
 ### Fixed - on Android, a reply swipe on your own message no longer closes the conversation
 

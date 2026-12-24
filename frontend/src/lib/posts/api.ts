@@ -1132,6 +1132,40 @@ export async function unpinPost(postId: string, spaceId: string): Promise<PinRes
   });
 }
 
+/** One pin of a space as its governor reads it: the post, when it was pinned, and its state there. */
+export interface SpacePinEntry {
+  postId: string;
+  pinnedAt: string;
+  state: Exclude<PinState, null>;
+}
+
+/** A space the reader may pin in, as the pinned-posts list's picker names it. */
+export interface PinnableSpace {
+  id: string;
+  formation: Formation;
+  campus: Campus;
+}
+
+/**
+ * The spaces the reader may pin in: every space for the platform admin, the spaces whose BDE they
+ * hold `MODERATE` in otherwise. The same predicate the pin routes apply, so the picker offers
+ * exactly what the list accepts. Empty (never a refusal) for a reader with no pin right.
+ */
+export async function listPinnableSpaces(): Promise<PinnableSpace[]> {
+  Log.d('POSTS', 'reading the spaces the reader may pin in');
+  return request('/api/posts/space-pins/spaces');
+}
+
+/**
+ * The pins of ONE space, `shown` (the 3 its readers see first) then `pending` ("en attente"), for
+ * the space's governor: the platform admin, or `MODERATE` in that space's BDE. Any other caller is
+ * refused with a typed 403 (`space_pin_forbidden`), read with `refusalCode`.
+ */
+export async function listSpacePins(spaceId: string): Promise<SpacePinEntry[]> {
+  Log.d('POSTS', `reading the pins of space ${spaceId}`);
+  return request(`/api/posts/space-pins/${encodeURIComponent(spaceId)}`);
+}
+
 /** Clears the anonymous flag on a post, revealing its author again. Content moderators. */
 export async function unmaskPost(postId: string): Promise<{ ok: boolean }> {
   return request(`/api/posts/${postId}/unmask`, { method: 'PATCH' });

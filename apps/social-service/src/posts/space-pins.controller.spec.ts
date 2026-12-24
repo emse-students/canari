@@ -18,3 +18,11 @@ describe('SpacePinsController body metatype', () => {
     expect(types[3]).toBe(PinPostDto);
   });
 });
+
+describe('SpacePinsController pinnable spaces route', () => {
+  it('declares the literal spaces route before the :spaceId one, so it is never read as an id', () => {
+    const names = Object.getOwnPropertyNames(SpacePinsController.prototype);
+    expect(names.indexOf('listPinnableSpaces')).toBeGreaterThan(-1);
+    expect(names.indexOf('listPinnableSpaces')).toBeLessThan(names.indexOf('listSpacePins'));
+  });
+});

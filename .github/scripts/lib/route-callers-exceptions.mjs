@@ -9,7 +9,7 @@
  *   line reason say who calls it instead (or until when it stays).
  * - `ORPHANS_TO_DECIDE` - the route is NOT decided: nobody calls it and nobody has said it may
  *   stay. It is listed so the gate lands green, dated, with what was found and a recommendation,
- *   and `docs/wiki/backlog.d/route-callers-orphans.md` is the entry that empties it. NEVER add a
+ *   and a backlog entry empties it (the list is empty today). NEVER add a
  *   new orphan here to get past the gate: a new route needs its caller (or an exception) in the
  *   pull request that adds it.
  *
@@ -308,13 +308,6 @@ export const ORPHANS_DECIDED_ON = '2026-12-23';
  * `GET posts/me/suggested-posts`, `GET posts/my-reels`, `GET users/canaquiz-characters`,
  * `GET posts/health`, `POST mls/kick-stale-user`, `POST channels/roles`,
  * `POST media/internal/promote-public`, `GET forms/:id/submission` and
- * `GET associations/categories`. What stays is the one the lead keeps for a screen.
+ * `GET associations/categories`. `GET posts/space-pins/:spaceId` got its screen (the moderation "Epingles" tab) and left the list on 2026-12-23. Nothing is left to decide.
  */
-export const ORPHANS_TO_DECIDE = [
-  {
-    route: 'GET /api/posts/space-pins/:spaceId',
-    found:
-      "the governor's list of a space's pins; the pin and unpin routes have a screen (#2984, #3115), the list never had a caller in the app",
-    recommendation: 'add the list to the space moderation screen (a missing interface) or remove',
-  },
-];
+export const ORPHANS_TO_DECIDE = [];
