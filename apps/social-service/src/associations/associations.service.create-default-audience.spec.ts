@@ -72,7 +72,7 @@ const institutionDto = { name: 'Ecole', slug: 'ecole', type: 'institution' } as 
 describe('AssociationsService.create - one active entity per name and audience', () => {
   it('refuses a create indistinguishable from an active entity, typed, and the transaction throws', async () => {
     const { service, manager } = makeService('saint-etienne');
-    const base = manager.query.getMockImplementation() as (sql: string) => Promise<unknown>;
+    const base = manager.query.getMockImplementation() as (sql: string) => Promise<unknown[]>;
     manager.query.mockImplementation(async (sql: string) => {
       if (sql === SUBJECT_SQL) {
         return [{ type: 'association', promo: null, archived: false, folded: 'club' }];
