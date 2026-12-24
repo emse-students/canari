@@ -1,10 +1,10 @@
 # Owner decisions of 2026-12-24 - campuses and formations become data
 
-The owner revived WP-D1b ([spaces-and-audiences-reform](../spaces-and-audiences-reform.md), section 8) on
+The owner revived WP-D1b ([spaces-and-audiences-reform](../../spaces-and-audiences-reform.md), section 8) on
 2026-12-24 and settled it in one conversation. **This REVERSES the closure of 2026-12-13** ("Campus and
 formation admin. Abandoned (owner): campus and formations stay code-managed",
-[closures](2026-12-13/backlog-closures-of-2026-12-13.md)). The design is in
-[the reform page, WP-D1b](../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24). Charter: principle 7
+[closures](../2026-12-13/backlog-closures-of-2026-12-13.md)). The design is in
+[the reform page, WP-D1b](../../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24). Charter: principle 7
 (simplicity) and principle 2 (nobody loses the essential: an account outside the grid keeps working).
 
 ## The decisions, verbatim where the owner spoke
@@ -15,7 +15,7 @@ formation admin. Abandoned (owner): campus and formations stay code-managed",
    more campuses; *"s'il y a doublon (ICM sur Gardanne et Saint-Etienne par exemple), on fera ICM sur les deux
    campus"*: ONE formation attached to two campuses, never two formations. A space stays one formation x campus
    pair with one optional governor, as today (this also confirms the 2026-12-06 answer in
-   [open-questions](../open-questions.md): one space per campus, a BDE each).
+   [open-questions](../../open-questions.md): one space per campus, a BDE each).
 2. **Which couples exist.** *"Certains couples n'existent pas [...] et ne meritent pas d'exister."* Kept, because
    they have users in production: **saint-etienne: ICM, FISA, PDIS, Autre; gardanne: ISMIN, Autre.** Removed:
    ISMIN at saint-etienne, ICM, FISA and PDIS at gardanne (0 users each, measured 2026-12-24; three audience rules
@@ -31,7 +31,7 @@ formation admin. Abandoned (owner): campus and formations stay code-managed",
    test asserts the parity.
 5. **A person may hold several couples.** *"si un admin veut, il peut mettre quelqu'un sur ISMIN Gardanne ET sur ICM
    Saint-Etienne (changement de campus/formation en cours de scolarite par exemple)"*. Each cursus entry carries its
-   campus; reader spaces are the set of the person's couples. **This AMENDS D6** ([profiles-and-access](../profiles-and-access.md)):
+   campus; reader spaces are the set of the person's couples. **This AMENDS D6** ([profiles-and-access](../../profiles-and-access.md)):
    `users.campus` stays as the person's HOME campus, no longer the only one.
 
 ## Choices taken by the builder, reversible, written here

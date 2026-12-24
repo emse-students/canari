@@ -826,7 +826,7 @@ owner decides first, and nothing is deleted automatically.
 
 ### WP-D1b as designed (2026-12-24)
 
-The owner revived WP-D1b and settled it ([decisions](decisions/owner-decisions-of-2026-12-24-campus-formations.md);
+The owner revived WP-D1b and settled it ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md);
 the closure of 2026-12-13 is REVERSED, see [closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
 Campuses and formations are DATA in the platform settings (platform admin only, journaled); a formation attaches
 to one or more campuses; a space is still one formation x campus pair.

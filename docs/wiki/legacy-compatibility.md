@@ -2125,7 +2125,7 @@ stores serve it; then delete the route and its method, with its specs, and this 
 ## 2026-12-24 - a cursus entry with no `campus` key (WP-D1b)
 
 **What it is.** A person may hold several formation x campus couples, so a cursus entry is `{formation, promo,
-campus}` ([decisions](decisions/owner-decisions-of-2026-12-24-campus-formations.md)). Until then every entry took
+campus}` ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md)). Until then every entry took
 `users.campus`. `isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`) therefore still read an entry
 WITHOUT a `campus` key as "this formation on the account's campus", so a reader is not locked out between the deploy
 and migration `core-053` (held, it writes the key on every stored entry) or before their next sign-in (the parser
