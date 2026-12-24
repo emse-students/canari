@@ -3,6 +3,7 @@ import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import { isRawId } from './rawId';
+import { serialFlush } from './serialFlush';
 import type { Conversation } from '$lib/types';
 
 /**
@@ -97,8 +98,6 @@ let owed: {
 } | null = null;
 /** The signature last written, by account. */
 let written: { owner: string; signature: string } | null = null;
-/** The write in flight, if any - there is never more than one. */
-let inFlight: Promise<void> | null = null;
 /**
  * The accounts whose copy the sign-out removed: nothing more is written for them until a session of
  * theirs opens again ({@link openGroupNameMirror}). The sign-out runs while the session still reads
@@ -210,14 +209,7 @@ async function writeOwed(): Promise<void> {
  * Writes the owed set, if any. Resolves once it is written (or kept after a failure), including a
  * write already in flight when it was called.
  */
-export async function flushGroupNameMirror(): Promise<void> {
-  while (inFlight) await inFlight;
-  if (!owed) return;
-  inFlight = writeOwed().finally(() => {
-    inFlight = null;
-  });
-  await inFlight;
-}
+export const flushGroupNameMirror = serialFlush(() => owed !== null, writeOwed);
 
 /**
  * Removes `userId`'s native copy and drops what was owed for it - a mirror outliving its account is
@@ -231,7 +223,7 @@ export async function forgetGroupNameMirror(userId: string): Promise<void> {
   if (owed?.owner === who) owed = null;
   if (written?.owner === who) written = null;
   // A WRITE ALREADY IN FLIGHT LANDS BEFORE THE REMOVAL, never after it.
-  while (inFlight) await inFlight;
+  await flushGroupNameMirror.settled();
   try {
     const removed = await invoke<boolean>('forget_group_names', { userId: who });
     Log.d('GroupNameMirror', `sign-out: native copy ${removed ? 'removed' : 'absent'}`);
