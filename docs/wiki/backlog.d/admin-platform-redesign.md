@@ -22,5 +22,4 @@ risky changes. **Built in the pull request that records the decision**; what is 
    - **not yet final in production**: `group_calls_mode` and `call_relay` (off in production at last notes),
      `push_mode` (never `wake`), `checkpoint_skip_mode` and `call_answer_unlock_mode` (off, waiting on readings):
      each starts its clock the day it is flipped for good.
-2. **Plain-words journal**: a label per setting instead of the field name (`pushMode`).
-3. **A look** on a phone and a desktop, light and dark, at a doubled root font.
+2. **A look** on a phone and a desktop, light and dark, at a doubled root font.
