@@ -24,6 +24,9 @@ import {
   registerChannelWorkspace,
   registerCommunityHistoryVisibility,
   setGraineRepairListener,
+  setGraineStateSeedListener,
+  holdGraineRepairs,
+  releaseGraineRepairs,
   setGraineRuntime,
   scopeForChannel,
 } from './runtime';
@@ -338,6 +341,60 @@ describe('a state record is no conversation', () => {
 
     expect(heard).toEqual([[PUBLIC_SALON]]);
     setGraineRepairListener(null);
+  });
+});
+
+describe('a state seed re-reads the opened names of its community (sealed-names E2)', () => {
+  afterEach(() => setGraineStateSeedListener(null));
+
+  it('a stored state seed of each kind names its community, once, with no conversation re-read', async () => {
+    const { storage } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    const conversations: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    setGraineRepairListener((ids) => conversations.push(ids));
+
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'community', workspaceId: WS }), 's-c'))
+    );
+    await handle(seedFrame(await v2SeedFor(stateText({ kind: 'roles', workspaceId: WS }), 's-r')));
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'salon', channelId: PUBLIC_SALON }), 's-s'))
+    );
+
+    expect(heard).toEqual([[WS], [WS], [WS]]);
+    expect(conversations).toEqual([]);
+    setGraineRepairListener(null);
+  });
+
+  it('a seed that is refused re-reads nothing', async () => {
+    const { storage } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'salon', channelId: UNLISTED_SALON }), 's-no'))
+    );
+
+    expect(heard).toEqual([]);
+  });
+
+  it('inside a drain the communities are held and re-read once at its close', () => {
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+
+    holdGraineRepairs();
+    announceGraineRepair([
+      stateText({ kind: 'community', workspaceId: WS }),
+      stateText({ kind: 'salon', channelId: PUBLIC_SALON }),
+      stateText({ kind: 'roles', workspaceId: WS }),
+    ]);
+    expect(heard).toEqual([]);
+    releaseGraineRepairs();
+
+    expect(heard).toEqual([[WS]]);
   });
 });
 
