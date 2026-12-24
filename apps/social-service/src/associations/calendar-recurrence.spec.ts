@@ -3,6 +3,8 @@ import {
   MAX_SERIES_OCCURRENCES,
   normaliseRecurrence,
   occurrencesInWindow,
+  parisInstant,
+  parisTimeExists,
   parisWall,
   parseOccurrenceKey,
   RecurrenceError,
@@ -145,5 +147,95 @@ describe('parseOccurrenceKey', () => {
     expect(parseOccurrenceKey('t1790000000000')?.getTime()).toBe(1790000000000);
     expect(parseOccurrenceKey('d2026-10-19')).toBeNull();
     expect(parseOccurrenceKey('t')).toBeNull();
+  });
+});
+
+describe('parisInstant around the clock changes', () => {
+  it('a normal time reads straight', () => {
+    expect(parisInstant(Math.floor(Date.UTC(2026, 5, 1) / 86_400_000), 18 * 60).toISOString()).toBe(
+      '2026-06-01T16:00:00.000Z'
+    );
+    expect(
+      parisInstant(Math.floor(Date.UTC(2026, 11, 1) / 86_400_000), 18 * 60).toISOString()
+    ).toBe('2026-12-01T17:00:00.000Z');
+  });
+
+  it('a repeated October time takes its FIRST reading (the earlier instant)', () => {
+    const day = Math.floor(Date.UTC(2026, 9, 25) / 86_400_000);
+    expect(parisInstant(day, 2 * 60 + 30).toISOString()).toBe('2026-10-25T00:30:00.000Z');
+  });
+
+  it('a March time that does not exist lands an hour later', () => {
+    const day = Math.floor(Date.UTC(2026, 2, 29) / 86_400_000);
+    expect(parisInstant(day, 2 * 60 + 30).toISOString()).toBe('2026-03-29T01:30:00.000Z');
+    expect(parisTimeExists(day, 2 * 60 + 30)).toBe(false);
+    expect(parisTimeExists(day, 3 * 60 + 30)).toBe(true);
+  });
+});
+
+describe('a series whose session falls in the spring gap', () => {
+  it('is refused with a typed code, so DTSTART, EXDATE and RECURRENCE-ID always agree', () => {
+    // Sunday 2026-03-22 02:30 Paris exists (01:30Z); Sunday 2026-03-29 02:30 does not.
+    const start = new Date('2026-03-22T01:30:00Z');
+    expect(
+      refusal(() =>
+        normaliseRecurrence({ weekdays: [7], intervalWeeks: 1, until: '2026-04-05' }, start)
+      )
+    ).toBe('RECURRENCE_TIME_IN_DST_GAP');
+    expect(
+      refusal(() =>
+        normaliseRecurrence({ weekdays: [7], intervalWeeks: 1, until: '2026-03-28' }, start)
+      )
+    ).toBeNull();
+  });
+});
+
+describe('moves that wait for the BDE', () => {
+  const rule = { weekdays: [1], intervalWeeks: 1, until: '2026-11-02' };
+  const second = new Date('2026-10-26T17:00:00Z');
+  const moved = (moveStatus: 'pending' | 'validated' | 'rejected') =>
+    exception({
+      originalStart: second,
+      shiftMinutes: 120,
+      moveStatus,
+      moveRejectionReason: moveStatus === 'rejected' ? 'room taken' : null,
+    });
+
+  it('a pending move is not applied to a public read, and is flagged', () => {
+    const o = expandSeries({ startsAt: START, endsAt: END }, rule, [moved('pending')])[1];
+    expect(o.startsAt.toISOString()).toBe('2026-10-26T17:00:00.000Z');
+    expect(o.movePending).toBe(true);
+    expect(o.state).toBe('regular');
+  });
+
+  it('a reader of pending work sees it applied, still flagged', () => {
+    const o = expandSeries({ startsAt: START, endsAt: END }, rule, [moved('pending')], {
+      showPendingMoves: true,
+    })[1];
+    expect(o.startsAt.toISOString()).toBe('2026-10-26T19:00:00.000Z');
+    expect(o.movePending).toBe(true);
+  });
+
+  it('a validated move is applied; a rejected one never is and says why', () => {
+    const ok = expandSeries({ startsAt: START, endsAt: END }, rule, [moved('validated')])[1];
+    expect(ok.startsAt.toISOString()).toBe('2026-10-26T19:00:00.000Z');
+    const no = expandSeries({ startsAt: START, endsAt: END }, rule, [moved('rejected')], {
+      showPendingMoves: true,
+    })[1];
+    expect(no.startsAt.toISOString()).toBe('2026-10-26T17:00:00.000Z');
+    expect(no.moveRejected).toBe(true);
+    expect(no.moveRejectionReason).toBe('room taken');
+  });
+
+  it('a pending move does not hold back a cancel or a reword of the same row', () => {
+    const row = exception({
+      originalStart: second,
+      shiftMinutes: 120,
+      moveStatus: 'pending',
+      title: 'Special',
+    });
+    const o = expandSeries({ startsAt: START, endsAt: END }, rule, [row])[1];
+    expect(o.title).toBe('Special');
+    expect(o.startsAt.toISOString()).toBe('2026-10-26T17:00:00.000Z');
   });
 });

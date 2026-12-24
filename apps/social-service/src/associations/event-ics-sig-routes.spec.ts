@@ -63,10 +63,14 @@ describe('the routes that serve an event serve its .ics signature', () => {
     });
     const row = (await controller.calendarEventById(POST, 'reader')) as { icsSig?: string };
     expect(row.icsSig).toBe(signEventIcs('ev-validated'));
-    expect(find).toHaveBeenCalledWith(POST, {
-      includePending: false,
-      viewer: { userId: 'reader', isGlobalAdmin: false },
-    });
+    expect(find).toHaveBeenCalledWith(
+      POST,
+      { includePending: false, viewer: { userId: 'reader', isGlobalAdmin: false } },
+      undefined
+    );
+    // A notification names its session of a series: the key is passed through untouched.
+    await controller.calendarEventById(POST, 'reader', undefined, ' t1793030400000 ');
+    expect(find).toHaveBeenLastCalledWith(POST, expect.anything(), 't1793030400000');
     find.mockResolvedValueOnce(null as never);
     await expect(controller.calendarEventById(POST, 'reader')).rejects.toThrow('Event not found');
   });

@@ -138,7 +138,7 @@ export class AssociationCalendarEvent {
   imageMediaId: string | null;
 
   /**
-   * THE RULE OF A RECURRING EVENT (migration 246, owner 2026-12-24): `{weekdays, intervalWeeks, until}`,
+   * THE RULE OF A RECURRING EVENT (migration 249, owner 2026-12-24): `{weekdays, intervalWeeks, until}`,
    * NULL on a single event. The row's `startsAt`/`endsAt` are the FIRST session; the others are
    * computed on read (`calendar-recurrence.ts`), never stored. Set with {@link recurrenceUntil},
    * never alone (a CHECK says so).

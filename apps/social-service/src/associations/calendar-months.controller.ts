@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { seriesModeOf } from './calendar-series-read';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
 import {
@@ -91,10 +92,11 @@ export class CalendarMonthsController {
     @Query('from') from: string | undefined,
     @Query('to') to: string | undefined,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrences') occurrences?: string
   ) {
     const spaces = await this.service.managedSpaces(spaceIds, caller(userId, ga));
-    return this.service.spaceEvents(spaces, parseMonthWindow(from, to));
+    return this.service.spaceEvents(spaces, parseMonthWindow(from, to), seriesModeOf(occurrences));
   }
 
   /**

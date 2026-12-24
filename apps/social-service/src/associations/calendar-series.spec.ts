@@ -105,6 +105,7 @@ describe('applySeries', () => {
       none,
       OPEN,
       'expand',
+      false,
       (id) => seen.push(id)
     );
     expect(out).toHaveLength(1);

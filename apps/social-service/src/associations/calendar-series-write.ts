@@ -13,6 +13,7 @@ import {
   MAX_SHIFT_MINUTES,
   parisWall,
   parseOccurrenceKey,
+  type MoveStatus,
   type RecurrenceRule,
   type SeriesException,
 } from './calendar-recurrence';
@@ -52,7 +53,9 @@ export function planOccurrenceChange(
   rule: RecurrenceRule,
   exceptions: readonly SeriesException[],
   key: string,
-  input: OccurrenceChangeInput
+  input: OccurrenceChangeInput,
+  /** True when the BDE already validated the series: a MOVE then asks again, alone (owner, 2026-12-24). */
+  seriesValidated = false
 ): OccurrencePlan {
   const original = parseOccurrenceKey(key);
   if (!original) throw new SeriesWriteError('OCCURRENCE_KEY_INVALID');
@@ -70,8 +73,10 @@ export function planOccurrenceChange(
   }
 
   if (input.scope === 'following' && input.cancelled === true) {
-    if (index === 0) throw new SeriesWriteError('OCCURRENCE_CANCEL_ALL');
-    // The series now ends on the last kept session's own (Paris) date.
+    // The series now ends on the last KEPT session's own (Paris) date; a series with no live session
+    // before this one would be deleted by another name.
+    const lastLive = all.slice(0, index).filter((o) => o.state !== 'cancelled');
+    if (lastLive.length === 0) throw new SeriesWriteError('OCCURRENCE_CANCEL_ALL');
     const lastKept = all[index - 1].originalStart;
     return {
       kind: 'truncate',
@@ -86,16 +91,43 @@ export function planOccurrenceChange(
   const nothing =
     !cancelled && title === null && description === null && shift === null && duration === null;
   if (nothing) return { kind: 'clear', originalStart: original, scope: input.scope };
-  return {
-    kind: 'upsert',
-    row: {
-      originalStart: original,
-      scope: input.scope,
-      cancelled,
-      title,
-      description,
-      shiftMinutes: shift,
-      durationMinutes: duration,
-    },
+  const moves = shift !== null || duration !== null;
+  // An identical move the BDE already accepted stays accepted; anything else asks again when the
+  // series is validated, and rides on the series' own validation while it is not.
+  const same = exceptions.find(
+    (e) => e.scope === input.scope && e.originalStart.getTime() === original.getTime()
+  );
+  const unchanged =
+    same?.moveStatus === 'validated' &&
+    same.shiftMinutes === shift &&
+    same.durationMinutes === duration;
+  const moveStatus: MoveStatus | null = !moves
+    ? null
+    : unchanged || !seriesValidated
+      ? 'validated'
+      : 'pending';
+  const row: SeriesException = {
+    originalStart: original,
+    scope: input.scope,
+    cancelled,
+    title,
+    description,
+    shiftMinutes: shift,
+    durationMinutes: duration,
+    moveStatus,
+    moveRejectionReason: null,
   };
+  // Cancelling the last live session one by one is deleting the event: refused the same way.
+  if (cancelled) {
+    const next = [
+      ...exceptions.filter(
+        (e) => !(e.scope === row.scope && e.originalStart.getTime() === original.getTime())
+      ),
+      row,
+    ];
+    if (expandSeries(base, rule, next).every((o) => o.state === 'cancelled')) {
+      throw new SeriesWriteError('OCCURRENCE_CANCEL_ALL');
+    }
+  }
+  return { kind: 'upsert', row };
 }

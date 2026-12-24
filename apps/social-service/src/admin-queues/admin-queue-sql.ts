@@ -67,9 +67,13 @@ export function reportPendingSql(r: string): string {
   return `${r}.status = 'pending'`;
 }
 
-/** Calendar event row `e` still waits for a validator. */
+/**
+ * Calendar event row `e` still waits for a validator: it is pending itself, or it is a validated
+ * series with a MOVED session waiting (owner, 2026-12-24: only that session asks again).
+ */
 export function calendarEventPendingSql(e: string): string {
-  return `${e}.status = 'pending'`;
+  return `(${e}.status = 'pending' OR EXISTS (SELECT 1 FROM association_calendar_event_exceptions aq_x
+      WHERE aq_x.event_id = ${e}.id AND aq_x.move_status = 'pending'))`;
 }
 
 /** Report row `r` names the same SUBJECT as report row `s`: one content type, one content id. */

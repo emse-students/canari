@@ -432,19 +432,25 @@ export class AssociationsController {
    * ONE EVENT BY ID, as the reader's own agenda shows it (a notification or a push names an event by
    * id and the calendar opens it in the month it falls in): the feed's rules decide, never the link,
    * so an event the reader may not see and an event that is gone answer the same 404. Pending events
-   * are returned to whoever the feed would return them to.
+   * are returned to whoever the feed would return them to. A recurring event is returned as its next
+   * session, or as the one `?occurrence=t<ms>` names (the key a notification or a link carries).
    */
   @UseGuards(NginxAuthGuard)
   @Get('calendar/events/:eventId')
   async calendarEventById(
     @Param('eventId') eventId: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrence') occurrence?: string
   ) {
-    const event = await this.service.findCalendarEventForViewer(eventId, {
-      includePending: await this.mayIncludePending(userId, ga),
-      viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
-    });
+    const event = await this.service.findCalendarEventForViewer(
+      eventId,
+      {
+        includePending: await this.mayIncludePending(userId, ga),
+        viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
+      },
+      occurrence?.trim() || undefined
+    );
     if (!event) throw new NotFoundException(eventNotFoundBody());
     return withOneEventIcsSig(event);
   }
@@ -1429,6 +1435,56 @@ export class AssociationsController {
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
     return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason);
+  }
+
+  /**
+   * Validates a MOVED session of a validated series (owner, 2026-12-24): only that session waited, the
+   * rest of the series stayed visible. `scope` (default `one`) names the exception row. Same right as
+   * validating the event.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/validate')
+  async validateCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      scope === 'following' ? 'following' : 'one',
+      'validate',
+      userId
+    );
+  }
+
+  /** Refuses a moved session: it stays at its original time and the organiser reads the reason. */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/reject')
+  async rejectCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Body() dto: RejectCalendarEventDto,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      scope === 'following' ? 'following' : 'one',
+      'reject',
+      userId,
+      dto.reason
+    );
   }
 
   // ── Calendar event image ─────────────────────────────────────────────────

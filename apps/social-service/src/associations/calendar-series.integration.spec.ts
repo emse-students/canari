@@ -1,5 +1,5 @@
 /**
- * RECURRING CALENDAR EVENTS AGAINST A REAL POSTGRESQL - migrations 071, 078, 132 and 246 applied
+ * RECURRING CALENDAR EVENTS AGAINST A REAL POSTGRESQL - migrations 071, 078, 132 and 249 applied
  * (owner, 2026-12-24; docs/wiki/frontend/modules/calendar-recurrence.md).
  *
  * The real service and the real SQL: a series is created through `createCalendarEvent`, read back
@@ -94,6 +94,9 @@ maybe('recurring calendar events against PostgreSQL', () => {
       ALTER TABLE associations ADD COLUMN "isBDE" boolean NOT NULL DEFAULT false;
     `);
     await createPostNotificationsTable(q);
+    // The queue's "seen" marker (migration 192): a move asking again forgets it.
+    await q(`CREATE TABLE admin_queue_seen ("userId" varchar(255) NOT NULL, queue varchar(32) NOT NULL,
+      "itemId" uuid NOT NULL, PRIMARY KEY ("userId", queue, "itemId"))`);
     await q(
       `INSERT INTO associations (id, name, slug, type, "createdBy") VALUES ($1, 'BDA', 'bda', 'association', 'it')`,
       [N]
@@ -107,8 +110,8 @@ maybe('recurring calendar events against PostgreSQL', () => {
     await q(
       `ALTER TABLE association_calendar_events DROP COLUMN recurrence, DROP COLUMN "recurrenceUntil"`
     );
-    await q(migration('246_calendar_event_recurrence.sql'));
-    await q(migration('246_calendar_event_recurrence.sql'));
+    await q(migration('249_calendar_event_recurrence.sql'));
+    await q(migration('249_calendar_event_recurrence.sql'));
 
     // A student of N's space (ICM x Saint-Etienne, promo 2024): the agenda is read as a reader reads it.
     await q(
@@ -140,6 +143,10 @@ maybe('recurring calendar events against PostgreSQL', () => {
     // warning that says nobody was told): their own specs own them.
     jest
       .spyOn(service as never, 'notifyEventValidatorsOfProposal' as never)
+      .mockResolvedValue(undefined as never);
+    jest.spyOn(service as never, 'tellAdminQueues' as never).mockResolvedValue(undefined as never);
+    jest
+      .spyOn(service as never, 'notifyAssocAdminsOfEventAction' as never)
       .mockResolvedValue(undefined as never);
     jest.spyOn(service, 'announceEventReopened').mockResolvedValue(undefined as never);
   });
@@ -246,13 +253,29 @@ maybe('recurring calendar events against PostgreSQL', () => {
       { scope: 'one', shiftMinutes: 24 * 60 + 30, title: 'Theatre (salle B)' },
       { isGlobalAdmin: true }
     );
-    const moved = (await mine()).find((e) => e.occurrenceKey === key('2026-11-02T17:00:00Z'));
+    // The move of a validated series asks the BDE again, ALONE: until answered the session stays at
+    // its original time for everyone (the reword applies), and the other sessions are untouched.
+    const k2 = key('2026-11-02T17:00:00Z');
+    const waiting = (await mine()).find((e) => e.occurrenceKey === k2);
+    expect(waiting).toMatchObject({
+      startsAt: '2026-11-02T17:00:00.000Z',
+      title: 'Theatre (salle B)',
+      movePending: true,
+    });
+    expect((await mine()).map((e) => e.startsAt)).toEqual([
+      '2026-10-19T16:00:00.000Z',
+      '2026-11-02T17:00:00.000Z',
+      '2026-11-09T17:00:00.000Z',
+    ]);
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'validator');
+    const moved = (await mine()).find((e) => e.occurrenceKey === k2);
     expect(moved).toMatchObject({
       startsAt: '2026-11-03T17:30:00.000Z',
       title: 'Theatre (salle B)',
       originalStartsAt: '2026-11-02T17:00:00.000Z',
       occurrenceChanged: true,
     });
+    expect(moved?.movePending).toBeUndefined();
     // The series stays validated: the BDE judged the series, not each session.
     expect(
       (await q(`SELECT status FROM association_calendar_events WHERE id = $1`, [ev.id]))[0].status
@@ -364,5 +387,160 @@ maybe('recurring calendar events against PostgreSQL', () => {
     await expect(create({ kind: 'break' })).rejects.toMatchObject({
       response: { code: 'RECURRENCE_NOT_FOR_BREAK' },
     });
+  });
+
+  it('a moved session of a validated series waits in the queue alone; a refusal falls back to the original time', async () => {
+    const ev = await create({ title: 'Theatre queue' });
+    await validate(ev.id);
+    const key = (iso: string) => `t${new Date(iso).getTime()}`;
+    const k2 = key('2026-10-26T17:00:00Z');
+    await q(`INSERT INTO admin_queue_seen ("userId", queue, "itemId") VALUES ('v', 'agenda', $1)`, [
+      ev.id,
+    ]);
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 90 },
+      {
+        isGlobalAdmin: true,
+      }
+    );
+    expect(
+      (await q(`SELECT count(*)::int AS n FROM admin_queue_seen WHERE "itemId" = $1`, [ev.id]))[0].n
+    ).toBe(0);
+    const queue = await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true });
+    const entry = queue.find((e: { id: string }) => e.id === ev.id) as Record<string, any>;
+    expect(entry.status).toBe('validated');
+    expect(entry.pendingMoves).toEqual([
+      {
+        key: k2,
+        scope: 'one',
+        originalStartsAt: '2026-10-26T17:00:00.000Z',
+        startsAt: '2026-10-26T18:30:00.000Z',
+        endsAt: '2026-10-26T20:30:00.000Z',
+      },
+    ]);
+    // A decision on a move that is not waiting is a typed 400; an unknown row a 404.
+    await expect(
+      service.decideCalendarOccurrenceMove(
+        N,
+        ev.id,
+        key('2026-11-02T17:00:00Z'),
+        'one',
+        'validate',
+        'v'
+      )
+    ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_NOT_FOUND' } });
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'reject', 'v', 'room taken');
+    await expect(
+      service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v')
+    ).rejects.toMatchObject({ response: { code: 'OCCURRENCE_MOVE_NOT_PENDING' } });
+    const after = (await sessions('expand')).filter((e) => e.id === ev.id);
+    expect(after.find((e) => e.occurrenceKey === k2)).toMatchObject({
+      startsAt: '2026-10-26T17:00:00.000Z',
+      moveRejected: true,
+      moveRejectionReason: 'room taken',
+    });
+    expect(
+      (await service.listPendingCalendarEvents('admin', { isGlobalAdmin: true })).some(
+        (e: { id: string }) => e.id === ev.id
+      )
+    ).toBe(false);
+  });
+
+  it('validating a pending series validates its moves with it; a series still pending needs no second ask', async () => {
+    const ev = await create({ title: 'Theatre pending series' });
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 60 },
+      {
+        isGlobalAdmin: true,
+      }
+    );
+    expect(
+      (
+        await q(
+          `SELECT move_status FROM association_calendar_event_exceptions WHERE event_id = $1`,
+          [ev.id]
+        )
+      )[0].move_status
+    ).toBe('validated');
+  });
+
+  it('an old client PATCH on a series (a next session, no recurrence) edits the text and leaves the series alone', async () => {
+    const ev = await create({ title: 'Theatre old client' });
+    await validate(ev.id);
+    const k2 = `t${new Date('2026-10-26T17:00:00Z').getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', title: 'Special' },
+      {
+        isGlobalAdmin: true,
+      }
+    );
+    // What an old build resubmits: every field, with the NEXT session as the start.
+    await service.updateCalendarEvent(
+      N,
+      ev.id,
+      {
+        title: 'Theatre old client (typo fixed)',
+        startsAt: '2026-10-26T17:00:00.000Z',
+        endsAt: '2026-10-26T19:00:00.000Z',
+      } as never,
+      { isGlobalAdmin: true, callerUserId: 'it-user' }
+    );
+    const row = (
+      await q(
+        `SELECT status, title, "startsAt", recurrence, "recurrenceUntil"::text AS until FROM association_calendar_events WHERE id = $1`,
+        [ev.id]
+      )
+    )[0];
+    expect(row.status).toBe('validated');
+    expect(row.title).toBe('Theatre old client (typo fixed)');
+    expect(new Date(row.startsAt).toISOString()).toBe(START);
+    expect(row.recurrence).toEqual(RULE);
+    expect(row.until).toBe('2026-11-09');
+    expect(
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM association_calendar_event_exceptions WHERE event_id = $1`,
+          [ev.id]
+        )
+      )[0].n
+    ).toBe(1);
+  });
+
+  it('an event opened by id from a notification finds its series even when the first session is cancelled, and a named session', async () => {
+    const ev = await create({ title: 'Theatre by id' });
+    await validate(ev.id);
+    const key = (iso: string) => `t${new Date(iso).getTime()}`;
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      key('2026-10-19T16:00:00Z'),
+      { scope: 'one', cancelled: true },
+      { isGlobalAdmin: true }
+    );
+    const opts = { includePending: false, viewer: { userId: 'reader', isGlobalAdmin: false } };
+    const next = (await service.findCalendarEventForViewer(ev.id, opts)) as Record<string, any>;
+    expect(next.startsAt).toBe('2026-10-26T17:00:00.000Z');
+    const named = (await service.findCalendarEventForViewer(
+      ev.id,
+      opts,
+      key('2026-11-02T17:00:00Z')
+    )) as Record<string, any>;
+    expect(named).toMatchObject({
+      occurrenceKey: key('2026-11-02T17:00:00Z'),
+      startsAt: '2026-11-02T17:00:00.000Z',
+    });
+    expect(
+      await service.findCalendarEventForViewer(ev.id, opts, key('2026-11-03T17:00:00Z'))
+    ).toBeNull();
   });
 });

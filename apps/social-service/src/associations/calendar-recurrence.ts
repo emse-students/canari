@@ -43,7 +43,8 @@ export type RecurrenceErrorCode =
   | 'RECURRENCE_WEEKDAYS_INVALID'
   | 'RECURRENCE_INTERVAL_INVALID'
   | 'RECURRENCE_START_NOT_ON_WEEKDAY'
-  | 'RECURRENCE_TOO_MANY_SESSIONS';
+  | 'RECURRENCE_TOO_MANY_SESSIONS'
+  | 'RECURRENCE_TIME_IN_DST_GAP';
 
 /** A refused rule, as a type: callers branch on `code`, never on the message. */
 export class RecurrenceError extends Error {
@@ -67,7 +68,17 @@ export interface SeriesException {
   shiftMinutes: number | null;
   /** Wall-clock minutes the session lasts; null = as the series. */
   durationMinutes: number | null;
+  /**
+   * The BDE's word on the MOVE half (shift/duration) of this row, null when the row moves nothing
+   * (owner, 2026-12-24: a moved session of a validated series asks again, alone). `pending` and
+   * `rejected` moves are not applied by a public read.
+   */
+  moveStatus?: MoveStatus | null;
+  moveRejectionReason?: string | null;
 }
+
+/** Where a move stands with the BDE. */
+export type MoveStatus = 'pending' | 'validated' | 'rejected';
 
 /** One session of a series, with what an exception made of it. */
 export interface SeriesOccurrence {
@@ -81,6 +92,11 @@ export interface SeriesOccurrence {
   description: string | null;
   /** `regular`: as the rule says. `changed`: an exception moved or reworded it. `cancelled`: dropped. */
   state: 'regular' | 'changed' | 'cancelled';
+  /** A move of this session waits for the BDE (shown only to readers allowed to see pending work). */
+  movePending: boolean;
+  /** A move of this session was refused: the session stays at its original time. */
+  moveRejected: boolean;
+  moveRejectionReason: string | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -133,14 +149,31 @@ function parisOffsetMinutes(instant: Date): number {
 
 /**
  * The instant at which Paris reads `epochDay` at `minutesOfDay` (may exceed 1440 or be negative: a
- * shifted session crosses midnight). A time that does not exist (the hour skipped in March) lands an
- * hour later, a repeated one (October) takes its first reading: both deterministic.
+ * shifted session crosses midnight). A repeated time (October) takes its FIRST reading, the earlier
+ * instant; a time that does not exist (the hour skipped in March) lands an hour later, on the
+ * pre-transition offset. Both deterministic.
  */
 export function parisInstant(epochDay: number, minutesOfDay: number): Date {
   const naive = epochDay * DAY_MS + minutesOfDay * 60_000;
-  const first = new Date(naive - parisOffsetMinutes(new Date(naive)) * 60_000);
-  const second = new Date(naive - parisOffsetMinutes(first) * 60_000);
-  return second;
+  // Candidate offsets: the ones in force a day before and a day after the wall time. Around a change
+  // they differ; a candidate is valid when Paris really reads that wall time at the instant it gives.
+  const offsets = new Set([
+    parisOffsetMinutes(new Date(naive - DAY_MS)),
+    parisOffsetMinutes(new Date(naive + DAY_MS)),
+  ]);
+  const valid = [...offsets]
+    .map((o) => new Date(naive - o * 60_000))
+    .filter((d) => parisOffsetMinutes(d) === (naive - d.getTime()) / 60_000)
+    .sort((a, b) => a.getTime() - b.getTime());
+  if (valid.length > 0) return valid[0];
+  // In the gap: neither offset reads back. The pre-transition (smaller, winter) offset lands an hour later.
+  return new Date(naive - Math.min(...offsets) * 60_000);
+}
+
+/** True when Paris reads `minutesOfDay` of `epochDay` back at the instant {@link parisInstant} gives (false in a DST gap). */
+export function parisTimeExists(epochDay: number, minutesOfDay: number): boolean {
+  const w = parisWall(parisInstant(epochDay, minutesOfDay));
+  return w.epochDay * 1440 + w.hour * 60 + w.minute === epochDay * 1440 + minutesOfDay;
 }
 
 /** `YYYY-MM-DD` of an epoch day. */
@@ -225,6 +258,20 @@ export function normaliseRecurrence(raw: unknown, startsAt: Date): RecurrenceRul
       `A series holds at most ${MAX_SERIES_OCCURRENCES} sessions`
     );
   }
+  // A session whose wall time does not exist (the March gap) would be written to the iCal export at a
+  // time it never takes: refused up front, so DTSTART, RRULE, EXDATE and RECURRENCE-ID always agree.
+  const minutes = first.hour * 60 + first.minute;
+  const days = new Set<number>();
+  for (const o of generateOriginals(startsAt, rule, MAX_SERIES_OCCURRENCES))
+    days.add(parisWall(o).epochDay);
+  for (const day of days) {
+    if (!parisTimeExists(day, minutes)) {
+      throw new RecurrenceError(
+        'RECURRENCE_TIME_IN_DST_GAP',
+        'A session would fall in the hour skipped at the spring clock change'
+      );
+    }
+  }
   return rule;
 }
 
@@ -268,7 +315,8 @@ function exceptionsFor(original: Date, all: readonly SeriesException[]) {
 export function expandSeries(
   base: { startsAt: Date; endsAt: Date | null },
   rule: RecurrenceRule,
-  exceptions: readonly SeriesException[] = []
+  exceptions: readonly SeriesException[] = [],
+  opts: { showPendingMoves?: boolean } = {}
 ): SeriesOccurrence[] {
   const baseMinutes = base.endsAt
     ? Math.round((base.endsAt.getTime() - base.startsAt.getTime()) / 60_000)
@@ -281,12 +329,29 @@ export function expandSeries(
     let shift: number | null = null;
     let duration: number | null = null;
     let cancelled = false;
+    let movePending = false;
+    let moveRejected = false;
+    let moveRejectionReason: string | null = null;
     for (const layer of layers) {
       if (layer.title !== null) title = layer.title;
       if (layer.description !== null) description = layer.description;
+      if (layer.cancelled) cancelled = true;
+      const moves = layer.shiftMinutes !== null || layer.durationMinutes !== null;
+      if (!moves) continue;
+      // A move the BDE has not accepted is not applied (a refused one never is); a reader allowed to
+      // see pending work gets the pending one applied, flagged.
+      const status = layer.moveStatus ?? 'validated';
+      if (status === 'rejected') {
+        moveRejected = true;
+        moveRejectionReason = layer.moveRejectionReason ?? null;
+        continue;
+      }
+      if (status === 'pending') {
+        movePending = true;
+        if (!opts.showPendingMoves) continue;
+      }
       if (layer.shiftMinutes !== null) shift = layer.shiftMinutes;
       if (layer.durationMinutes !== null) duration = layer.durationMinutes;
-      if (layer.cancelled) cancelled = true;
     }
     const wall = parisWall(original);
     const startsAt =
@@ -305,6 +370,9 @@ export function expandSeries(
       title,
       description,
       state: cancelled ? 'cancelled' : changed ? 'changed' : 'regular',
+      movePending,
+      moveRejected,
+      moveRejectionReason,
     } satisfies SeriesOccurrence;
   });
 }

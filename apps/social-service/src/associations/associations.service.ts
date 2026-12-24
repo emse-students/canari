@@ -155,7 +155,12 @@ import {
   type RecurrenceRule,
   type SeriesException,
 } from './calendar-recurrence';
-import { applySeries, type SeriesReadMode, type SeriesWindow } from './calendar-series-read';
+import {
+  applySeries,
+  pendingMovesOf,
+  type SeriesReadMode,
+  type SeriesWindow,
+} from './calendar-series-read';
 import {
   planOccurrenceChange,
   SeriesWriteError,
@@ -461,7 +466,7 @@ export const CALENDAR_ERROR_CODES = {
 
 /**
  * The Paris calendar date of an instant parameter, as SQL: a series is kept while its LAST day (a Paris
- * date, migration 246) has not passed the window, whatever the hour of the cut.
+ * date, migration 249) has not passed the window, whatever the hour of the cut.
  */
 const PARIS_DATE_OF = (param: string) =>
   `(CAST(${param} AS timestamptz) AT TIME ZONE 'Europe/Paris')::date`;
@@ -2767,7 +2772,7 @@ export class AssociationsService {
       kind: e.kind ?? AssociationCalendarEventKind.Event,
       presentation: e.presentation ?? AssociationCalendarEventPresentation.Association,
       linkedFormId: e.linkedFormId ?? null,
-      // The series rule, NULL on a single event (migration 246): `calendar-series-read.ts` turns it
+      // The series rule, NULL on a single event (migration 249): `calendar-series-read.ts` turns it
       // into sessions on the routes that serve them.
       recurrence: readStoredRule(e.recurrence),
       status: e.status ?? AssociationCalendarEventStatus.Pending,
@@ -2814,6 +2819,8 @@ export class AssociationsService {
         description: r.description,
         shiftMinutes: r.shiftMinutes,
         durationMinutes: r.durationMinutes,
+        moveStatus: r.moveStatus,
+        moveRejectionReason: r.moveRejectionReason,
       });
       byEvent.set(r.eventId, list);
     }
@@ -2828,7 +2835,9 @@ export class AssociationsService {
   private async serveSeries<T extends { id: string; recurrence?: RecurrenceRule | null }>(
     rows: T[],
     window: SeriesWindow,
-    mode: SeriesReadMode
+    mode: SeriesReadMode,
+    /** The reader may see pending work (the proposer's and validator's views): pending moves are applied, flagged. */
+    showPendingMoves = false
   ): Promise<T[]> {
     const seriesIds = rows.filter((r) => r.recurrence).map((r) => r.id);
     if (seriesIds.length === 0) return rows;
@@ -2841,6 +2850,7 @@ export class AssociationsService {
       (id) => byEvent.get(id) ?? [],
       window,
       mode,
+      showPendingMoves,
       (id) =>
         this.logger.error(
           `[AGENDA] the rule of series ${sanitizeLog(id.slice(0, 8))} is unreadable: served as its first session`
@@ -3162,7 +3172,8 @@ export class AssociationsService {
         to: toIso?.trim() ? new Date(toIso) : null,
         notBefore: promoCutoff ? new Date(promoCutoff) : null,
       },
-      opts?.occurrences ?? 'next'
+      opts?.occurrences ?? 'next',
+      opts?.includePending === true
     );
     // THIS association's own agenda: a neutral event of it is not listed to a non-steward at all.
     return this.presentEventsToViewer(sessions, opts?.viewer, associationId);
@@ -4232,7 +4243,12 @@ export class AssociationsService {
     const qb = this.calendarRepo
       .createQueryBuilder('e')
       .innerJoin(Association, 'a', 'a.id = e.associationId')
-      .where('e.status = :pending', { pending: AssociationCalendarEventStatus.Pending })
+      .where(
+        `(e.status = :pending OR (e.recurrence IS NOT NULL AND EXISTS (
+          SELECT 1 FROM association_calendar_event_exceptions x
+          WHERE x.event_id = e.id AND x.move_status = 'pending')))`,
+        { pending: AssociationCalendarEventStatus.Pending }
+      )
       .orderBy('e.startsAt', 'ASC');
 
     const governs = holdsBdeAgendaRightOverSql(':pendingViewer', 'e."associationId"');
@@ -4282,6 +4298,9 @@ export class AssociationsService {
       .addSelect(opts?.isGlobalAdmin ? 'true' : governs, 'canValidate')
       .getRawMany();
 
+    const movesByEvent = await this.loadSeriesExceptions(
+      rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
+    );
     const serialized = rows.map((r: Record<string, unknown>) => {
       const base = this.serializeCalendarEvent({
         id: r.id as string,
@@ -4321,6 +4340,12 @@ export class AssociationsService {
         ),
         // `=== true` and nothing looser: a driver answering 't' must not widen the button.
         canValidate: r.canValidate === true,
+        // The moved sessions of a series that wait for an answer (the series itself may be validated).
+        pendingMoves: pendingMovesOf(
+          { startsAt: r.startsAt as Date, endsAt: (r.endsAt as Date | null) ?? null },
+          readStoredRule(r.recurrence),
+          movesByEvent.get(r.id as string) ?? []
+        ),
       };
     });
     // Any member with a flag sees their association's queue; only its stewards see who files a
@@ -4658,7 +4683,8 @@ export class AssociationsService {
     const sessions = await this.serveSeries(
       serialized,
       { from, to, notBefore: promoCutoff ? new Date(promoCutoff) : null },
-      opts?.occurrences ?? 'next'
+      opts?.occurrences ?? 'next',
+      opts?.includePending === true
     );
     // The anonymous `.ics` passes no viewer and so reads every neutral event masked; a filter on one
     // association is that association's own agenda.
@@ -4674,12 +4700,14 @@ export class AssociationsService {
    */
   async findCalendarEventForViewer(
     eventId: string,
-    opts: { includePending: boolean; viewer: CalendarViewer }
+    opts: { includePending: boolean; viewer: CalendarViewer },
+    /** A session of a series (`t<ms>`, from a notification or a link): that session is returned, not the next one. */
+    occurrenceKey?: string
   ) {
     this.logger.debug(`[AGENDA] one event ${sanitizeLog(eventId.slice(0, 8))} asked by id`);
     const row = await this.calendarRepo.findOne({
       where: { id: eventId },
-      select: { id: true, startsAt: true },
+      select: { id: true, startsAt: true, recurrenceUntil: true },
     });
     if (!row) {
       this.logger.debug(`[AGENDA] event ${sanitizeLog(eventId.slice(0, 8))} is gone`);
@@ -4689,6 +4717,34 @@ export class AssociationsService {
     // would miss a row whose fraction is cut. 1 ms either side is wider than the cut and narrower
     // than anything else, and `eventId` keeps the one row.
     const ms = row.startsAt.getTime();
+    if (row.recurrenceUntil) {
+      // A SERIES: its first session may be cancelled or moved, so the window is the series' own span
+      // (or the week around the named session), never the first instant alone.
+      const original = occurrenceKey ? parseOccurrenceKey(occurrenceKey) : null;
+      const week = 8 * 24 * 60 * 60 * 1000;
+      const from = original ? original.getTime() - week : ms - 1;
+      const to = original
+        ? original.getTime() + week
+        : new Date(`${String(row.recurrenceUntil)}T23:59:59Z`).getTime() + 24 * 60 * 60 * 1000;
+      const sessions = await this.listAggregatedCalendarFeed(
+        new Date(from).toISOString(),
+        new Date(to).toISOString(),
+        undefined,
+        { ...opts, eventId, occurrences: original ? 'expand' : 'next' }
+      );
+      const hit =
+        sessions.find(
+          (e) =>
+            e.id === eventId &&
+            (!original || (e as { occurrenceKey?: string }).occurrenceKey === occurrenceKey)
+        ) ?? null;
+      if (!hit) {
+        this.logger.debug(
+          `[AGENDA] series ${sanitizeLog(eventId.slice(0, 8))} has no such session to show its asker`
+        );
+      }
+      return hit;
+    }
     const shown = await this.listAggregatedCalendarFeed(
       new Date(ms - 1).toISOString(),
       new Date(ms + 1).toISOString(),
@@ -5320,6 +5376,7 @@ ${rejectionReason}`
     );
     await this.findById(associationId);
     const canCrossAsso = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
+    let pendingMove = false;
     const saved = await this.withEventLock(eventId, async (repo, manager) => {
       const ev = await this.findCalendarEventForAssociation(
         eventId,
@@ -5353,7 +5410,14 @@ ${rejectionReason}`
             ? ev.endsAt
             : new Date(ev.endsAt)
           : null;
-        plan = planOccurrenceChange({ startsAt, endsAt }, rule, existing, key, dto);
+        plan = planOccurrenceChange(
+          { startsAt, endsAt },
+          rule,
+          existing,
+          key,
+          dto,
+          ev.status === AssociationCalendarEventStatus.Validated
+        );
       } catch (err) {
         this.logger.debug(`[AGENDA] session change refused: ${sanitizeLog(String(err))}`);
         return seriesRefusal(err);
@@ -5390,12 +5454,33 @@ ${rejectionReason}`
             description: plan.row.description,
             shiftMinutes: plan.row.shiftMinutes,
             durationMinutes: plan.row.durationMinutes,
+            moveStatus: plan.row.moveStatus ?? null,
+            moveRejectionReason: null,
           },
           ['eventId', 'originalStart', 'scope']
         );
+        if (plan.row.moveStatus === 'pending') {
+          // The queue's "seen" marker is per event: a new ask on an already-seen series is unseen again.
+          await manager.query(
+            `DELETE FROM admin_queue_seen WHERE queue = 'agenda' AND "itemId" = $1`,
+            [ev.id]
+          );
+          this.logger.debug(
+            `[AGENDA] a move in series ${sanitizeLog(ev.id.slice(0, 8))} waits for the BDE`
+          );
+          pendingMove = true;
+        }
       }
       return ev;
     });
+    if (pendingMove) {
+      void this.tellAdminQueues({ queue: 'agenda', associationId: saved.associationId });
+      void this.notifyEventValidatorsOfProposal(
+        saved.associationId,
+        callerOpts?.callerUserId ?? '',
+        saved.title
+      );
+    }
     const coOwners = await this.batchLoadCoOwners([saved.id]).then((m) => m.get(saved.id) ?? []);
     return this.serializeCalendarEvent(saved, coOwners);
   }
@@ -5477,14 +5562,25 @@ ${rejectionReason}`
     if (dto.description !== undefined) {
       ev.description = dto.description?.trim() ? dto.description.trim() : null;
     }
-    if (dto.startsAt !== undefined) {
+    // AN OLD CLIENT EDITING A SERIES (2026-12-24): it read the NEXT session as an ordinary event
+    // and resubmits every field, so its `startsAt` is a session, not the series start. A PATCH that
+    // does not carry `recurrence` on a stored series therefore touches the text only: the dates and
+    // the rule are the series', and a new client always sends `recurrence` on a stored series.
+    const seriesDatesLocked =
+      readStoredRule(ev.recurrence) !== null && dto.recurrence === undefined;
+    if (seriesDatesLocked && (dto.startsAt !== undefined || dto.endsAt !== undefined)) {
+      this.logger.debug(
+        `[AGENDA] series ${sanitizeLog(ev.id.slice(0, 8))}: update without recurrence, dates and rule left alone`
+      );
+    }
+    if (!seriesDatesLocked && dto.startsAt !== undefined) {
       const d = new Date(dto.startsAt);
       if (Number.isNaN(d.getTime())) {
         throw calendarDateRefusal(CALENDAR_ERROR_CODES.INVALID_START, 'Invalid startsAt');
       }
       ev.startsAt = d;
     }
-    if (dto.endsAt !== undefined) {
+    if (!seriesDatesLocked && dto.endsAt !== undefined) {
       if (!dto.endsAt?.trim()) {
         ev.endsAt = null;
       } else {
@@ -5781,6 +5877,10 @@ ${rejectionReason}`
       ev.validatedAt = new Date();
       ev.validatedBy = userId;
       const saved = await repo.save(ev);
+      // Validating the series validates it as it stands, moves included: no second ask for them.
+      await manager
+        .getRepository(AssociationCalendarEventException)
+        .update({ eventId: saved.id, moveStatus: 'pending' }, { moveStatus: 'validated' });
       await announceEventOpening(manager, saved);
       return { ev: saved, changed: true };
     });
@@ -5832,6 +5932,61 @@ ${rejectionReason}`
       reason
     );
     return this.serializeCalendarEvent(saved);
+  }
+
+  /**
+   * THE BDE'S ANSWER ON ONE MOVED SESSION OF A VALIDATED SERIES (owner, 2026-12-24: "la seance deplacee
+   * repasse en validation"). Only the moved session(s) wait: the rest of the series stays validated and
+   * visible. `validate` applies the move for everyone; `reject` keeps the session at its original time
+   * and tells the organiser why. Idempotent for the verdict already given; a move that is not pending
+   * (never asked, or answered the other way) is a typed 400.
+   */
+  async decideCalendarOccurrenceMove(
+    associationId: string,
+    eventId: string,
+    key: string,
+    scope: 'one' | 'following',
+    verdict: 'validate' | 'reject',
+    userId: string,
+    reason?: string
+  ) {
+    this.logger.debug(
+      `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} ${verdict}d (scope=${sanitizeLog(scope)})`
+    );
+    await this.findById(associationId);
+    const original = parseOccurrenceKey(key);
+    if (!original) throw new BadRequestException(associationRefusal('OCCURRENCE_KEY_INVALID'));
+    const outcome = await this.withEventLock(eventId, async (repo, manager) => {
+      const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
+      const exceptionRepo = manager.getRepository(AssociationCalendarEventException);
+      const row = await exceptionRepo.findOne({
+        where: { eventId: ev.id, originalStart: original, scope },
+      });
+      const wanted = verdict === 'validate' ? 'validated' : 'rejected';
+      if (!row || row.moveStatus === null) {
+        throw new NotFoundException(associationRefusal('OCCURRENCE_NOT_FOUND'));
+      }
+      if (row.moveStatus === wanted) return { ev, changed: false };
+      if (row.moveStatus !== 'pending') {
+        throw new BadRequestException(associationRefusal('OCCURRENCE_MOVE_NOT_PENDING'));
+      }
+      row.moveStatus = wanted;
+      row.moveRejectionReason = verdict === 'reject' ? reason?.trim() || null : null;
+      await exceptionRepo.save(row);
+      return { ev, changed: true };
+    });
+    if (!outcome.changed) return { ok: true, changed: false };
+    void this.tellAdminQueues({ queue: 'agenda', associationId: outcome.ev.associationId });
+    void this.notifyAssocAdminsOfEventAction(
+      outcome.ev.associationId,
+      userId,
+      outcome.ev.title,
+      verdict === 'validate' ? 'validated' : 'rejected',
+      verdict === 'reject' ? reason : undefined,
+      outcome.ev.id
+    );
+    return { ok: true, changed: true };
   }
 
   /**

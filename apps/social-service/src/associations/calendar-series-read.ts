@@ -66,14 +66,16 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 export function liveSessions(
   row: SeriesReadable,
   exceptions: readonly SeriesException[],
-  window: SeriesWindow
+  window: SeriesWindow,
+  showPendingMoves = false
 ): SeriesOccurrence[] {
   const rule = readStoredRule(row.recurrence);
   if (!rule) return [];
   const all = expandSeries(
     { startsAt: new Date(row.startsAt), endsAt: row.endsAt ? new Date(row.endsAt) : null },
     rule,
-    exceptions
+    exceptions,
+    { showPendingMoves }
   );
   const inWindow = occurrencesInWindow(all, window.from, window.to);
   return window.notBefore
@@ -91,6 +93,7 @@ export function applySeries<T extends SeriesReadable>(
   exceptionsOf: (eventId: string) => readonly SeriesException[],
   window: SeriesWindow,
   mode: SeriesReadMode,
+  showPendingMoves = false,
   onUnreadableRule: (eventId: string) => void = () => undefined
 ): T[] {
   const out: T[] = [];
@@ -121,7 +124,7 @@ export function applySeries<T extends SeriesReadable>(
       out.push({ ...row, recurrence: rule, seriesChanges: changes } as T);
       continue;
     }
-    const sessions = liveSessions(row, exceptions, window);
+    const sessions = liveSessions(row, exceptions, window, showPendingMoves);
     for (const s of mode === 'next' ? sessions.slice(0, 1) : sessions) {
       out.push({
         ...row,
@@ -141,8 +144,49 @@ export function applySeries<T extends SeriesReadable>(
         occurrenceKey: s.key,
         originalStartsAt: s.originalStart.toISOString(),
         occurrenceChanged: s.state === 'changed',
+        // A move waiting for the BDE (shown greyed to readers of pending work) or refused (the session
+        // stayed where the series puts it, and says why).
+        ...(s.movePending ? { movePending: true } : {}),
+        ...(s.moveRejected
+          ? { moveRejected: true, moveRejectionReason: s.moveRejectionReason }
+          : {}),
       } as T);
     }
   }
   return out.sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
+}
+
+/** One moved session waiting for the BDE, as the validators' queue shows it. */
+export interface PendingMove {
+  key: string;
+  scope: 'one' | 'following';
+  originalStartsAt: string;
+  startsAt: string;
+  endsAt: string | null;
+}
+
+/** The moved sessions of a series that wait for an answer, with the time each would take. */
+export function pendingMovesOf(
+  base: { startsAt: Date; endsAt: Date | null },
+  rule: RecurrenceRule | null,
+  exceptions: readonly SeriesException[]
+): PendingMove[] {
+  if (!rule) return [];
+  const pending = exceptions.filter((e) => e.moveStatus === 'pending');
+  if (pending.length === 0) return [];
+  const shown = expandSeries(base, rule, exceptions, { showPendingMoves: true });
+  return pending.flatMap((e) => {
+    const o = shown.find((x) => x.originalStart.getTime() === e.originalStart.getTime());
+    return o
+      ? [
+          {
+            key: o.key,
+            scope: e.scope,
+            originalStartsAt: o.originalStart.toISOString(),
+            startsAt: o.startsAt.toISOString(),
+            endsAt: iso(o.endsAt),
+          },
+        ]
+      : [];
+  });
 }

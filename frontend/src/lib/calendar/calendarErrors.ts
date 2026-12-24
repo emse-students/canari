@@ -49,6 +49,13 @@ const BY_CODE: Record<string, () => string> = {
   RECURRENCE_START_NOT_ON_WEEKDAY: m.calendar_recurrence_error_start_weekday,
   RECURRENCE_TOO_MANY_SESSIONS: m.calendar_recurrence_error_too_many,
   RECURRENCE_NOT_FOR_BREAK: m.calendar_recurrence_error_break,
+  RECURRENCE_TIME_IN_DST_GAP: m.calendar_recurrence_error_dst_gap,
+  // One session of a series (owner, 2026-12-24).
+  OCCURRENCE_NOT_FOUND: m.calendar_occurrence_error_not_found,
+  OCCURRENCE_SHIFT_TOO_FAR: m.calendar_occurrence_error_shift_too_far,
+  OCCURRENCE_DURATION_INVALID: m.calendar_occurrence_error_duration,
+  OCCURRENCE_CANCEL_ALL: m.calendar_occurrence_error_cancel_all,
+  OCCURRENCE_MOVE_NOT_PENDING: m.calendar_occurrence_error_move_not_pending,
   // An institution's reach (owner, 2026-11-13): the posts' four codes, an event's sentences.
   [INSTITUTION_REACH_REQUIRED]: m.event_reach_required,
   [INSTITUTION_REACH_NOT_OFFERED]: m.event_reach_not_offered,

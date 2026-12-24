@@ -19,6 +19,8 @@
     onClose: () => void;
     onEdit?: (ev: AssociationCalendarFeedEvent) => void;
     onDelete?: (id: string) => void;
+    /** A session of a series was changed from the detail: reload the host's agenda. */
+    onOccurrenceChanged?: () => void | Promise<void>;
   }
 
   /**
@@ -34,6 +36,7 @@
     onClose,
     onEdit,
     onDelete,
+    onOccurrenceChanged,
   }: Props = $props();
 </script>
 
@@ -52,6 +55,7 @@
       {onClose}
       {onEdit}
       {onDelete}
+      {onOccurrenceChanged}
     />
   {/if}
 </Modal>

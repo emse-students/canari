@@ -522,6 +522,11 @@
     }}
     onEdit={handleDetailEdit}
     onDelete={agenda.detailEvent?.associationId === associationId ? handleDetailDelete : undefined}
+    onOccurrenceChanged={async () => {
+      agenda.detailModalOpen = false;
+      agenda.detailEvent = null;
+      await agenda.reload();
+    }}
   />
 
   {#if canEdit && !agenda.loading && sortedPendingEvents.length > 0}
