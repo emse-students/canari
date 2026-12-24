@@ -411,7 +411,7 @@
   {/if}
   <div role="group" aria-label={m.bookings_grid_caption({ space: space.name })}>
     <div
-      class="bg-cn-surface sticky top-0 z-20 grid gap-x-1 pe-1"
+      class="bg-cn-surface sticky top-(--phone-top-bar-inset) z-20 grid gap-x-1 pe-1"
       style:grid-template-columns={columns}
     >
       <span class="bg-cn-surface sticky left-0 z-10"></span>

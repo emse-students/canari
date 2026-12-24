@@ -16,6 +16,7 @@
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { phoneHeaderControls } from './phoneHeaderControls';
   import { topBarSurface } from '$lib/mobile/topBarSurface';
+  import { Log } from '$lib/utils/Log';
 
   /** Glass or solid, decided once per platform (`topBarSurface.ts`); the status strip follows it in CSS. */
   const surface = topBarSurface();
@@ -25,8 +26,15 @@
   // shell above this component is the node that must change, and the effect flushes in the same task as
   // the mount, before the next paint, so no frame draws the old layout.
   $effect(() => {
-    document.documentElement.setAttribute('data-phone-header', '');
-    return () => document.documentElement.removeAttribute('data-phone-header');
+    const root = document.documentElement;
+    root.setAttribute('data-phone-header', '');
+    // Only glass has anything to blur: content scrolls under the bar then (`--phone-top-bar-inset`, app.css).
+    if (surface === 'glass') root.setAttribute('data-top-bar-overlay', '');
+    Log.d('TOPBAR', { overlay: surface === 'glass' });
+    return () => {
+      root.removeAttribute('data-phone-header');
+      root.removeAttribute('data-top-bar-overlay');
+    };
   });
 
   /**

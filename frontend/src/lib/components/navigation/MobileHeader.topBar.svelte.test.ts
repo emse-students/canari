@@ -34,9 +34,9 @@ import MobileHeader from './MobileHeader.svelte';
 
 /** The phone-bar rules of app.css, from `.phone-header {` to the end of the reduced-transparency block. */
 function barRules(): string {
-  const css = readFileSync('src/app.css', 'utf8');
+  const css = readFileSync('src/app.css', 'utf8').replaceAll('\r\n', '\n');
   const from = css.indexOf('.phone-header {');
-  const end = css.indexOf('@media (prefers-reduced-transparency: reduce)', from);
+  const end = css.indexOf('@media (prefers-contrast: more) {\n  .phone-header', from);
   return css.slice(from, css.indexOf('\n}\n', end) + 3);
 }
 
@@ -46,6 +46,7 @@ afterEach(() => {
   cleanup = [];
   document.documentElement.removeAttribute('data-banner-up');
   document.documentElement.removeAttribute('data-phone-header');
+  document.documentElement.removeAttribute('data-top-bar-overlay');
   document.documentElement.style.removeProperty('--safe-area-inset-top');
 });
 
@@ -61,7 +62,7 @@ function render(pathname: string, surface: 'glass' | 'solid') {
   const style = document.createElement('style');
   style.textContent = barRules();
   document.head.appendChild(style);
-  document.body.innerHTML = '<div class="app-shell"></div>';
+  document.body.innerHTML = '<div class="app-shell"></div><div class="page-scroll-wrap"></div>';
   const shell = document.querySelector('.app-shell') as HTMLElement;
   const target = document.createElement('div');
   shell.appendChild(target);
@@ -73,6 +74,7 @@ function render(pathname: string, surface: 'glass' | 'solid') {
   flushSync();
   return {
     shell,
+    wrap: document.querySelector('.page-scroll-wrap') as HTMLElement,
     header: target.querySelector('header') as HTMLElement,
     css: (el: HTMLElement) => getComputedStyle(el),
   };
@@ -115,5 +117,57 @@ describe('the phone top bar, rendered', () => {
     cleanup = [];
     flushSync();
     expect(document.documentElement.hasAttribute('data-phone-header')).toBe(false);
+  });
+
+  it('lets a glass bar float over the page: the wrapper pads by exactly the bar, the bar leaves the flow', () => {
+    const { header, wrap, css } = render('/posts', 'glass');
+    expect(document.documentElement.hasAttribute('data-top-bar-overlay')).toBe(true);
+    expect(css(header).position).toBe('absolute');
+    const inset = css(document.documentElement).getPropertyValue('--phone-top-bar-inset');
+    expect(inset.replace(/\s/g, '')).toBe('calc(3.5rem+47px)');
+    expect(css(wrap).paddingTop.replace(/\s/g, '')).toBe('calc(56px+47px)');
+  });
+
+  it('keeps a solid bar in the flow and the page unpadded (nothing to blur)', () => {
+    const { header, wrap, css } = render('/posts', 'solid');
+    expect(document.documentElement.hasAttribute('data-top-bar-overlay')).toBe(false);
+    expect(css(header).position).not.toBe('absolute');
+    expect(css(wrap).paddingTop).not.toContain('calc');
+  });
+
+  it('puts the bar back in the flow, and unpads the page, while a banner is up', () => {
+    document.documentElement.setAttribute('data-banner-up', '');
+    const { header, wrap, css } = render('/posts', 'glass');
+    expect(css(header).position).not.toBe('absolute');
+    expect(css(wrap).paddingTop).not.toContain('calc');
+  });
+
+  it('gives the overlay attribute back when it unmounts', () => {
+    render('/posts', 'glass');
+    cleanup.forEach((f) => f());
+    cleanup = [];
+    flushSync();
+    expect(document.documentElement.hasAttribute('data-top-bar-overlay')).toBe(false);
+  });
+});
+
+describe('the rules that read the inset', () => {
+  const css = readFileSync('src/app.css', 'utf8').replaceAll('\r\n', '\n');
+
+  it('goes opaque for `prefers-contrast: more` (WebKit has no reduced-transparency query)', () => {
+    const block = css.slice(css.indexOf('@media (prefers-contrast: more) {\n  .phone-header'));
+    expect(block).toContain('.phone-header.glass-surface');
+    expect(block).toContain('background: var(--surface-elevated)');
+  });
+
+  it.each([
+    'src/lib/components/calendar/AgendaPhone.svelte',
+    'src/lib/components/calendar/CalendarScheduleList.svelte',
+    'src/lib/components/bookings/booker/SpaceGrid.svelte',
+    'src/routes/posts/+page.svelte',
+  ])('%s sticks below the bar, never at the raw top of the wrapper', (file) => {
+    const src = readFileSync(file, 'utf8');
+    expect(src).toContain('sticky top-(--phone-top-bar-inset)');
+    expect(src).not.toMatch(/\bsticky top-0\b/);
   });
 });

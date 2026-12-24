@@ -2827,6 +2827,43 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     padding-top: var(--safe-area-inset-top, 0px);
   }
 }
+
+/* PAGES SCROLL UNDER THE GLASS BAR (backlog top-bar-scroll-under; docs/wiki/frontend/section-backdrops.md).
+   `MobileHeader` sets `data-top-bar-overlay` only while it is glass: a solid bar has nothing to blur, so
+   it stays in the flow. The bar is then taken out of the column (absolute, the column is `relative`)
+   and the one token `--phone-top-bar-inset` is the room it covers: the page wrapper pads by it (so the
+   first row starts below the bar and the chat shell, whose `.app-layout` is `height: 100%`, shrinks by
+   it instead of running under), `scroll-padding-top` keeps a focused field or an anchor clear of it, and
+   every `sticky top-0` inside a page reads the same token. Everything is 0 outside this rule: a banner
+   up (the bar is a plain 3.5rem in the flow again), the website, the desktop, a conversation open (no bar).
+   The token is the bar's own height expression, so the safe-area inset is counted once, here. */
+:root {
+  --phone-top-bar-inset: 0px;
+}
+@media (width < 48rem) {
+  :root[data-top-bar-overlay]:not([data-banner-up]) {
+    --phone-top-bar-inset: calc(3.5rem + var(--safe-area-inset-top, 0px));
+  }
+  :root[data-top-bar-overlay]:not([data-banner-up]) .phone-header {
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+  }
+  :root[data-top-bar-overlay]:not([data-banner-up]) .page-scroll-wrap {
+    padding-top: var(--phone-top-bar-inset);
+    scroll-padding-top: var(--phone-top-bar-inset);
+  }
+}
+/* `prefers-reduced-transparency` is handled by the shared fallback block (the bar's tokens go opaque).
+   WebKit does not expose it, so `prefers-contrast: more` is the query that reaches an iPhone reader who
+   asked for legibility: the bar goes solid, and what scrolls under it is hidden, not shown unblurred. */
+@media (prefers-contrast: more) {
+  .phone-header.glass-surface {
+    background: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 @media (width >= 48rem) {
   /* No bottom bar here, so no reserve - but the scroller sits in a `--radius-panel` card, and its last
      row (8px corner) needs the card's 8px of padding to stay concentric with it. */
