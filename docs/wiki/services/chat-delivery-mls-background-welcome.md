@@ -103,6 +103,22 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
 Not built, still the entry's: the stale base (`epoch_mismatch` from a state the group left) and the pace of
 a burst of 42 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
+**Reading on the Mi 9T, 1.12.3-alpha.2 on dev, `push_mode = wake` (2026-12-23, PARTIAL, the entry stays).** The rig held the
+API with `tools/cross-client-harness/devfault.mjs` (strict Private DNS, applied on the first `run start group=` line, so the
+envelope fetch had already succeeded). A new device of the owner was minted on the web with every other seat of the
+groups offline (a group with a seat online FORWARDS the ask and never wakes the phone).
+- **(1) COLD, PASSED for the kept half:** `acquireAddLock: exception: UnknownHostException -> Unreachable`, then
+  `add-lock not acquired for group=g:<id> (Unreachable(cause=UnknownHostException)) -> kept for a replay by the next event`,
+  `hold: a kept admission -> held`, `UNREACHABLE for group=g:<id> -> kept for a replay by the next event`; never
+  `left to the foreground`. Restoring the resolver gave `[PUSH_WAKE] replay pass source=network` (it stopped at
+  `STILL_UNREACHABLE` on the resolver's negative cache, 1 s after), then `source=job ... kept=48`, 48 `replay ON_LANE`, and the
+  runs. **NOT shown: the device admitted.** Every replayed run ended `sendWelcomeAndCommit: HTTP 409` /
+  `REFUSED epoch_mismatch: built on base 70, the group is at 77` - the stale-base slice, and it happens with NO fault
+  (the first, healthy-network mint of the session refused the same way), so it is not what this reading measures
+  ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
+- **(2) WARM, PASSED:** app opened then sent to the background: 446 `processWelcomeRequestBackground: WARM_PROCESS for group=g:<id> -> kept for a replay by the next event`, then `replay COLD_ONLY ... a warm process refused it - kept for a process that is not warm` at DEBUG (43 lines, no envelope fetch per copy). The line "the app's own open admits the device" is NOT shown (same stale base).
+- **(3) HERD, NOT PASSED (inconclusive):** no `excessive cpu` kill; claims held (`replay IN_FLIGHT` 10, `already on the lane in this process -> not queued again` 451 over the session); but in the two-minute burst of ~42 held copies 20 groups ran once and 3 ran twice. The lane is one thread so runs never overlap; whether the second run of those 3 came after the first ended (a later wake, legitimate) or was a duplicate claim is not separable from this log. To close it: a burst of exactly 3 pushes with the resident's re-ask paused.
+
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,
 key-group eviction, account erasure, a deleted, revoked or collected device, `DELETE
