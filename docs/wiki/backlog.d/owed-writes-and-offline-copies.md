@@ -110,3 +110,5 @@ are still true on `main`. The fourth, WP-HOLD-NOTHING, shipped (#2027); its benc
   on the reconnect (`online`, or any answered request) or on the return to the foreground. If the one
   spell refresh failed while the server was down, and the server comes back with no `online` event
   and no foreground, every later refresh is refused until one of the two happens.
+
+Reading owed (prose, on the first alpha holding it): follow an association in airplane mode, kill the app, reconnect, and see it followed on the server.
