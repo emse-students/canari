@@ -337,14 +337,16 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | --- | --- | --- | --- | --- | --- | --- |
 | Edit an association form's questions or text | **no** (F1) | **no**, unless it makes itself a member with `MANAGE_FORMS` - a visible act (decision 12) (F1) | yes | - | no | no |
 | Close or delete an association form | yes (recourse) | yes | yes | - | no | no |
+| Read or export its answers | **no**, unless seated with `MANAGE_FORMS` (F3) | **no**, unless seated (F3) | yes | - | no | no |
 | Edit a personal form | **no** (F1) | - | - | yes | no | no |
 | Delete a personal form | yes (recourse) | - | - | yes | no | no |
 | Report a form | does not exist | - | - | - | - | - |
 | A post's poll | follows its post | - | - | - | follows its post | - |
 | Close a salon poll | no | no | - | its author | no | CM: yes (F2) |
 
-- (F1) `managesForm` (`SS/forms/form-ownership.ts`): a global admin; `MANAGE_FORMS` through `mayAct`, which a parent super-admin passes (`MANAGE_FORMS` is not in `SUPER_ADMIN_EXCLUDED_FLAGS`); a personal form's owner.
+- (F1) `managesForm` (`SS/forms/form-ownership.ts`, the regulation tier): a global admin; `MANAGE_FORMS` through `mayAct`, which a parent super-admin passes (`MANAGE_FORMS` is not in `SUPER_ADMIN_EXCLUDED_FLAGS`); a personal form's owner.
 - (F2) `SS/channels/channel.service.ts`, the salon poll close.
+- (F3) `readsFormAnswers` (`SS/forms/form-ownership.ts`), owner 2026-12-24 (*"Seuls ses gestionnaires"*): the member tier alone, `withoutGoverningBde`. The admin and the parent BDE seat themselves first, a journaled act. Close and delete stay the admin's recourse through `managesForm`; what is done INSIDE a form (cash, waitlist, cancel, duplicate) is `managesFormInside`, no admin. [Decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md).
 
 ### People: profile, mute, community nicknames
 

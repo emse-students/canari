@@ -6,7 +6,7 @@
  * here, whatever the wording of the registry.
  */
 import { describe, it, expect } from 'vitest';
-import { AssociationPermissionFlag as F } from '$lib/associations/api';
+import { ALL_PERMISSION_FLAGS, AssociationPermissionFlag as F } from '$lib/associations/api';
 import {
   EDIT_BOTTOM_SECTIONS,
   EDIT_GROUPS,
@@ -188,7 +188,12 @@ describe('the registry', () => {
 });
 
 describe('the hub layout and view', () => {
-  const admin = { isGlobalAdmin: true, isSuperAdmin: false, memberPermissions: 0 };
+  // A platform admin holds the member rights only once seated (owner, 2026-12-24): the full seat.
+  const admin = {
+    isGlobalAdmin: true,
+    isSuperAdmin: false,
+    memberPermissions: ALL_PERMISSION_FLAGS,
+  };
   const plain = { isGlobalAdmin: false, isSuperAdmin: false, memberPermissions: 0 };
 
   it('draws five groups and the bottom zone for a global admin on an association', () => {

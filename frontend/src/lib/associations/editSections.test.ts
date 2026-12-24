@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  ALL_PERMISSION_FLAGS,
   ASSOCIATION_ADMIN_PRESET,
   AssociationPermissionFlag,
   PUBLISHER_PRESET,
@@ -35,6 +36,8 @@ import {
 import { previousCrumb } from '$lib/components/navigation/breadcrumb';
 
 const none = { isGlobalAdmin: false, isSuperAdmin: false, memberPermissions: 0 };
+// A platform admin who seated themselves with every flag (elevation, 2026-12-24).
+const seatedAdmin = { ...none, isGlobalAdmin: true, memberPermissions: ALL_PERMISSION_FLAGS };
 const withFlags = (...flags: AssociationPermissionFlag[]) => ({
   ...none,
   memberPermissions: flags.reduce((a, f) => a | f, 0),
@@ -82,7 +85,9 @@ describe('which sections a reader may open', () => {
 
   it('lets a BDE super-admin edit the profile, as the server grants it', () => {
     expect(editRights({ ...none, isSuperAdmin: true }).profile).toBe(true);
-    expect(editRights({ ...none, isGlobalAdmin: true }).profile).toBe(true);
+    // The platform admin is no exception to the seat (owner, 2026-12-24: elevation).
+    expect(editRights({ ...none, isGlobalAdmin: true }).profile).toBe(false);
+    expect(editRights({ ...seatedAdmin }).profile).toBe(true);
   });
 
   it('opens the archive on MANAGE_MEMBERS, never on EDIT_PROFILE', () => {
@@ -145,9 +150,10 @@ describe('which sections a reader may open', () => {
     const manager = withFlags(AssociationPermissionFlag.MANAGE_MEMBERS);
     expect(mayOpenEditSection('members', editRights(manager, 'institution'))).toBe(true);
     expect(mayOpenEditSection('members', editRights(manager))).toBe(true);
+    expect(mayOpenEditSection('members', editRights({ ...seatedAdmin }, 'institution'))).toBe(true);
     expect(
       mayOpenEditSection('members', editRights({ ...none, isGlobalAdmin: true }, 'institution'))
-    ).toBe(true);
+    ).toBe(false);
     // A member without the right, and a BDE star (no BDE governs an institution), do not.
     expect(
       mayOpenEditSection(
@@ -219,7 +225,7 @@ describe('which sections a reader may open', () => {
   // Owner, 2026-11-02 (G3): a list keeps the shop, its membership, its sales, and collects through
   // a delegation - its money sections stay, with no Lydia account of its own (2026-12-09 regroup).
   it('gives a list its sections in hub order, its money ones included', () => {
-    const admin = editRights({ ...none, isGlobalAdmin: true }, 'list');
+    const admin = editRights({ ...seatedAdmin }, 'list');
     expect(visibleEditSections(admin, LIST_EDIT_SECTIONS)).toEqual([
       'profile',
       'members',
@@ -332,9 +338,7 @@ describe('which sections a reader may open', () => {
   });
 
   it('gives a global admin every section', () => {
-    expect(visibleEditSections(editRights({ ...none, isGlobalAdmin: true }))).toEqual([
-      ...EDIT_SECTIONS,
-    ]);
+    expect(visibleEditSections(editRights({ ...seatedAdmin }))).toEqual([...EDIT_SECTIONS]);
   });
 });
 

@@ -21,6 +21,7 @@
   import { resolveUserDisplayName, rosterDisplayName } from '$lib/utils/users/displayName';
   import { FolderLock } from '@lucide/svelte';
   import EditSectionHub from '$lib/components/associations/edit/EditSectionHub.svelte';
+  import AdminSeatBanner from '$lib/components/associations/edit/AdminSeatBanner.svelte';
   import { buildEditHub, editSectionLabel } from '$lib/associations/editSectionView';
   import {
     editRights,
@@ -299,6 +300,11 @@
         <div class="bg-red-err/10 border-red-err/30 text-red-err rounded-xl border p-4 text-sm">
           {error}
         </div>
+      {/if}
+
+      {#if isGlobalAdminUser && !myMembership}
+        <!-- Elevation (owner, 2026-12-24): the admin acts here once seated, so they are offered the seat. -->
+        <AdminSeatBanner {asso} onSeated={loadData} />
       {/if}
 
       {#if editSection === null}

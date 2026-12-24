@@ -33,6 +33,7 @@
   import EditCotisationsTab from '$lib/components/associations/edit/EditCotisationsTab.svelte';
   import EditCollectionTab from '$lib/components/associations/edit/EditCollectionTab.svelte';
   import EditSectionHub from '$lib/components/associations/edit/EditSectionHub.svelte';
+  import AdminSeatBanner from '$lib/components/associations/edit/AdminSeatBanner.svelte';
   import { buildEditHub, editSectionLabel } from '$lib/associations/editSectionView';
   import {
     activePaymentProvider,
@@ -226,6 +227,11 @@
         <div class="bg-red-err/10 border-red-err/30 text-red-err rounded-xl border p-4 text-sm">
           {error}
         </div>
+      {/if}
+
+      {#if isGlobalAdminUser && !myMembership}
+        <!-- Elevation (owner, 2026-12-24): the admin acts here once seated, so they are offered the seat. -->
+        <AdminSeatBanner asso={list} onSeated={loadData} />
       {/if}
 
       {#if editSection === null}

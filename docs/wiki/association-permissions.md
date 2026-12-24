@@ -19,14 +19,26 @@ Three tiers, widest first:
 
 | Tier | Who | How it is known |
 | --- | --- | --- |
-| Platform administrator | Holds **every** association right, member or not | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
+| Platform administrator | Holds an association right **only for a platform act** (a call marked `platformAct`); everywhere else they seat themselves with the flag first (owner, 2026-12-24, [elevation](decisions/owner-decisions-of-2026-12-24-admin-powers.md)) | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
 | Cross-association super-admin | `MANAGE_ASSO` in THIS association's parent BDE (`parentAssociationId`, WP-D2, 2026-11-07; read from reach before it, WP6c step 2), or in itself when it is a BDE; never an institution (owner, 2026-11-02), never an entity with no parent | `isAssociationSuperAdminOf(user, association)` -> `holdsBdeFlagOver` -> `spaces/bde.ts` `holdsBdeFlagOverSql` |
 | The association's own member | Judged on their `permissions` bitmask alone | `callerHasFlag` |
 
 The middle tier does not inherit everything. `SUPER_ADMIN_EXCLUDED_FLAGS` -
 `MANAGE_PAYOUT_ACCOUNT | POST_AS_ASSO` - is written **once**, on the entity, with the reasoning:
 pointing an association's payouts at a bank account and speaking in its name are not
-administration. The platform administrator keeps both.
+administration. The platform administrator keeps the payout account (all of Lydia is a platform act)
+but NOT speaking in the association's name: that needs `POST_AS_ASSO` in a seat, like everyone.
+
+**Elevation (owner, 2026-12-24).** `mayAct` and `mayActOnAny` honour `isGlobalAdmin` only with
+`platformAct: true`; a caller forwarding just `{ isGlobalAdmin }` gets the member answer. Routes
+carry `@PlatformAct()` (the unseated admin passes: add a member, alter their own row, decide a
+payment delegation as the receiver; the `archived` field of `PATCH :id`) or `@MembersOnly()` (the
+entity's own members only, the parent BDE dropped too: documents, vault, notes, cotisants and
+purchases and their exports, and the form answers through `readsFormAnswers`). A refused admin gets
+the typed `PLATFORM_ADMIN_ELEVATION_REQUIRED`. A seat is journaled
+(`[MEMBER-AUDIT] platform admin ...`, `logPlatformAdminMemberWrite`). The full list of kept platform
+acts and the reasons are in the
+[decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md).
 
 **Above all three tiers sits the KIND** (owner, 2026-11-02). `TYPE_EXCLUDED_FLAGS`, beside
 `SUPER_ADMIN_EXCLUDED_FLAGS` on the entity, names the flags an entity of a kind can never grant:
@@ -46,7 +58,7 @@ receiver does not act for it
 ([payments](frontend/modules/payments.md#payment-delegation-parent-association-routing)).
 
 The client mirrors it with `mayActOnAssociation(flag, { isGlobalAdmin, isSuperAdmin,
-memberPermissions })` in `frontend/src/lib/associations/api.ts`, reading the same exclusion set, so
+memberPermissions, platformAct, membersOnly })` in `frontend/src/lib/associations/api.ts`, reading the same exclusion set, so
 a hidden control and a refused request cannot disagree. `isSuperAdmin` there is THIS association's
 tier: the page reads it from `GET /api/associations/me/bde-reach` (`getMyBdeReach`), the server's
 own list of the associations each scoped BDE power reaches - never from "is a BDE somewhere".
@@ -75,14 +87,15 @@ spaces page holds that), so it governs its own association. It is read for:
 | `VALIDATE_EVENTS`: the last-admin bypass on member edits | `mayValidateEventsOf(caller, :id)` | `updateMemberRole`, `removeMember` |
 | `MANAGE_ASSO`: the super-admin tier of `mayAct` / `mayActOnAny`, the membership-only guard path, `DELETE :id` | `isAssociationSuperAdminOf(user, association)` | `mayAct`, `GlobalAdminOrAssociationRoleGuard`, `remove` |
 
-**STILL UNSCOPED, ON PURPOSE - a route that names no association has nothing to scope to**:
-`isAssociationSuperAdmin(user)` ("MANAGE_ASSO in the BDE of at least one space") still opens
-`POST /associations` (creating one), the categories, the carte, the document-reviewer grants and the
-reviewer document listing (`GlobalAdminOrBdeSuperAdminGuard`, `ReviewerAccessGuard`), and the
-client's admin navigation. `isUserBdeAdmin` ("a validator somewhere") opens the pending queue and
-the greyed pending events on the agenda. `MODERATE` stays global (D23). Whether a BDE should keep
-those cross-space routes is WP7's question (a BDE grants within its space; cross-space capabilities
-stay with global admins) - it is not decided here.
+**THE UNSCOPED BDE ROUTES, CLOSED (owner, 2026-12-24 - WP7's open question).** A route that names no
+association had nothing to scope to, so `isAssociationSuperAdmin(user)` ("MANAGE_ASSO in the BDE of at
+least one space") opened it. The owner's answer is *"Limiter à ses espaces"*: creation
+(`POST /associations`) and the carte were already scoped in the service; the reviewer listing is now
+scoped to the associations the BDE governs, the reviewer grants are the platform admin's, and the
+categories have no server list to scope. Detail and options:
+[decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md#6-the-unscoped-bde-routes-become-scoped-closes-wp7s-open-question).
+`isUserBdeAdmin` ("a validator somewhere") still opens the pending queue and the greyed pending events
+on the agenda. `MODERATE` stays global (D23).
 
 Proof: `spaces/bde.integration.spec.ts` runs the predicate against PostgreSQL with migrations 071 and
 072 (two BDEs, one governing two spaces; clubs reaching one space, a whole campus, two spaces, every

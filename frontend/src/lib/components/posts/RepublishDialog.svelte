@@ -35,7 +35,6 @@
     republishCandidates,
   } from '$lib/posts/republication';
   import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
-  import { isGlobalAdmin } from '$lib/stores/user';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -80,9 +79,7 @@
     let cancelled = false;
     const load =
       opened === 'republish'
-        ? (isGlobalAdmin() ? listAssociations() : listMyAssociations()).then((mine) =>
-            republishCandidates(mine, post, isGlobalAdmin())
-          )
+        ? listMyAssociations().then((mine) => republishCandidates(mine, post))
         : opened === 'request'
           ? // The memberships, for an administrator too: asking an author needs a HELD flag.
             listMyAssociations().then((mine) => personalRequestCandidates(mine, post))
