@@ -72,6 +72,8 @@ stored answer, which is still a time after every name the unchanged body returns
 
 **`exclusions` and `groups/:id`, which gesture (2026-12-24).** Neither fired on a plain boot or on opening eight conversations twice. `exclusions` is read only from `utils/chat/historyEntitlement.ts` (the history exchange: a device answering or asking for history), so its second fetch needs a history exchange in the same group twice, for instance a new device joining a group while a member is online; it fired once on W1's first reload after the HEAL-REVOKE-5 run, 200 with `If-None-Match` sent. `groups/:id` is `getGroupMeta` / `getGroupServerStatus`, fired by the recovery seam (`[READD] ... getGroupMeta -> ok`, every 5 minutes per group that is not ready); no screen of a healthy session reads it, and the group a new device never joins (see the HEAL-REVOKE-5 entry) is the reproducible way to get one. Neither is observed as 304 yet; `groups/:id` stays unchanged by construction (no decorator).
 
+**Same header on four social-service reads (2026-12-24):** the key group's `distribution-group` and `members`, community and salon (see the boot entry in [boot-render-and-load-performance](boot-render-and-load-performance.md)); same reasoning, same safety.
+
 **The three `users/:id/groups` reads of one boot are NOT merged (decided 2026-12-24).** The callers, read from code
 (not observed, no HAR kept): the catch-up classification (`loadExistingConversations`, `conversations.ts`), the
 connection sweep (`initializeConnection` through `readGroupSweepSnapshot`) and group discovery
