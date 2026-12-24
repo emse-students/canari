@@ -92,6 +92,7 @@ async function render(
     warmUp: vi.fn(),
   };
   const onCompose = vi.fn();
+  const onComposeMessage = vi.fn();
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailThread, {
@@ -106,7 +107,7 @@ async function render(
       onAction: vi.fn(),
       onMore: vi.fn(),
       onCompose,
-      onComposeMessage: vi.fn(),
+      onComposeMessage,
       onReact,
     },
   });
@@ -124,6 +125,7 @@ async function render(
   return {
     target,
     onCompose,
+    onComposeMessage,
     onReact,
     client,
     unsubscribeOutbox,
@@ -466,5 +468,25 @@ describe('MailThread after a send is accepted', () => {
     sendAnswered(null);
     flushSync();
     expect(client.api.conversation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MailThread unsubscribe (List-Unsubscribe, client side only)', () => {
+  it('opens the composer prefilled when the header names a mailto', async () => {
+    const mail = { ...message('1', 1), listUnsubscribe: '<mailto:leave@x.example>' };
+    const { target, onComposeMessage } = await render([mail]);
+    const button = target.querySelector<HTMLButtonElement>('[data-mail-unsubscribe]')!;
+    expect(button.textContent).toContain('Se désabonner');
+    button.click();
+    expect(onComposeMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: 'unsubscribe' })
+    );
+  });
+
+  it('is absent without a usable header', async () => {
+    const plain = await render([message('1', 1)]);
+    expect(plain.target.querySelector('[data-mail-unsubscribe]')).toBeNull();
+    const http = await render([{ ...message('2', 1), listUnsubscribe: '<http://x.example/u>' }]);
+    expect(http.target.querySelector('[data-mail-unsubscribe]')).toBeNull();
   });
 });

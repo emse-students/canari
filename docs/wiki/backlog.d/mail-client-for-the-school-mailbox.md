@@ -64,7 +64,7 @@ _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
 Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 ([mail-client](../mail-client.md#the-design-pass-2026-12-08)). **Built:** the profile and launcher in the common phone header (2026-12-09), configurable swipes (2026-12-10), the reader's quote behind "..." and a tap-to-expand recipient list, and (2026-12-17, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) sticky day headings, a per-device preview length and thumbnails on the composer's picture chips. Search in the header (Gmail) is built (2026-12-20, [mail-client](../mail-client.md#the-design-pass-2026-12-08)); its phone reading is owed (magnifier, keyboard, close, the "+"). What is left:
 
-1. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work on the school mailbox.
+1. **Snooze** for list mail (Spark, Gmail): needs server side work on the school mailbox, so it is not buildable here ("On ne modifie pas Partage, jamais"); delete this line once the owner confirms it is refused for good. The "Unsubscribe" link is built (2026-12-24, [mail-client](../mail-client.md#the-design-pass-2026-12-08)); its phone reading (a newsletter with a `mailto:` entry, then one with only `https:`) is owed.
 
 Not built on purpose: collapsing a signature in the reader (no trustworthy marker, charter 2), see the decision page.
 
