@@ -63,7 +63,7 @@ phone proves. `build.chunkSizeWarningLimit` in `vite.config.js` is therefore set
 measured size, rounded up): the warning returns the day the shared chunk grows past it, which is
 the signal to split again. Re-measure and move the number with a reason here, never to a round
 figure. The split that removes the raise:
-[backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-1-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
+[backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-12-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
 
 ## Why every line printed twice
 
