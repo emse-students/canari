@@ -57,7 +57,8 @@ const OLD_GATES: Record<string, (r: EditRights) => boolean> = {
   members: (r) => r.members,
   payments: (r) => r.payoutAccount || r.products,
   documents: (r) => r.documents,
-  achats: (r) => r.products,
+  // The purchases list is an own-members read (owner, 2026-12-24): the sales section follows it.
+  achats: (r) => r.purchases,
   cotisations: (r) => r.members || r.products,
   delegation: (r) => r.products,
   formulaires: (r) => r.forms,
@@ -112,7 +113,8 @@ describe('no right is lost in the regroup', () => {
       ]);
       if (mayOpenEditBlock('lydia', rights)) expect(drawn.has('collection')).toBe(true);
       if (mayOpenEditBlock('delegation', rights)) expect(drawn.has('collection')).toBe(true);
-      if (rights.products) expect(drawn.has('shop') && drawn.has('sales')).toBe(true);
+      if (rights.products) expect(drawn.has('shop')).toBe(true);
+      if (rights.purchases) expect(drawn.has('sales')).toBe(true);
       if (mayOpenEditBlock('audience', rights)) expect(drawn.has('profile')).toBe(true);
     }
   });

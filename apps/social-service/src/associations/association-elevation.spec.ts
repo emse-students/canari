@@ -9,6 +9,7 @@ import {
   MEMBERS_ONLY_KEY,
   PERM_FLAG_KEY,
   PLATFORM_ACT_KEY,
+  PLATFORM_ACT_QUERY_KEY,
 } from './guards/global-admin-or-association-role.guard';
 
 /**
@@ -31,7 +32,7 @@ interface Row {
   governs?: string[];
 }
 
-function guardOver(rows: Row[]) {
+function guardOver(rows: Row[], kind = 'association') {
   const memberRepo = {
     findOne: jest.fn(({ where }: { where: { associationId: string; userId: string } }) =>
       Promise.resolve(
@@ -56,7 +57,7 @@ function guardOver(rows: Row[]) {
   };
   const assoRepo = {
     findOne: jest.fn(({ where: { id } }: { where: { id: string } }) =>
-      Promise.resolve({ id, type: 'association' })
+      Promise.resolve({ id, type: kind })
     ),
   };
   const service = new AssociationsService(
@@ -77,13 +78,19 @@ function guardOver(rows: Row[]) {
   );
   const guard = new GlobalAdminOrAssociationRoleGuard(new Reflector(), service);
   const proto = AssociationsController.prototype as unknown as Record<string, () => unknown>;
-  const run = (handler: string, userId: string, admin: boolean) =>
+  const run = (
+    handler: string,
+    userId: string,
+    admin: boolean,
+    query: Record<string, string> = {}
+  ) =>
     guard.canActivate({
       getHandler: () => proto[handler],
       switchToHttp: () => ({
         getRequest: () => ({
           headers: { 'x-user-id': userId, 'x-global-admin': admin ? 'true' : 'false' },
           params: { id: ASSO },
+          query,
         }),
       }),
     } as unknown as ExecutionContext);
@@ -152,6 +159,18 @@ describe('the platform admin and an association they are no member of (2026-12-2
     }
   );
 
+  it('a flag the entity KIND excludes answers its own typed code, never "elevate yourself"', async () => {
+    // An institution sells nothing: no seat can carry MANAGE_PRODUCTS there.
+    const { run } = guardOver([], 'institution');
+    expect(await codeOf(run('createProduct', 'admin', true))).toBe(
+      'PLATFORM_ADMIN_FLAG_NOT_APPLICABLE'
+    );
+    // The same route on a kind that holds the flag still asks the admin to seat themselves.
+    expect(await codeOf(guardOver([]).run('createProduct', 'admin', true))).toBe(
+      'PLATFORM_ADMIN_ELEVATION_REQUIRED'
+    );
+  });
+
   it.each(['addMember', 'updateMemberRole', 'approvePaymentDelegation', 'rejectPaymentDelegation'])(
     'KEPT PLATFORM ACT %s: the admin passes without any seat',
     async (route) => {
@@ -166,13 +185,59 @@ describe('the platform admin and an association they are no member of (2026-12-2
     }
   );
 
-  it('names exactly four platform-act routes, so a new one is a decision, not a drift', () => {
-    expect(marked(PLATFORM_ACT_KEY)).toEqual([
-      'addMember',
-      'approvePaymentDelegation',
-      'rejectPaymentDelegation',
-      'updateMemberRole',
-    ]);
+  it('names exactly the platform-act routes, so a new one is a decision, not a drift', () => {
+    expect(marked(PLATFORM_ACT_KEY)).toEqual(
+      [
+        'addMember',
+        'approvePaymentDelegation',
+        'rejectPaymentDelegation',
+        'updateMemberRole',
+        // The rescues of money the platform owns the recourse of (owner, 2026-12-24, with Lydia).
+        'closePaidNotGranted',
+        'deleteWebhookDelivery',
+        'listWebhookFailures',
+        'retryWebhookDelivery',
+      ].sort()
+    );
+  });
+
+  it.each([
+    'closePaidNotGranted',
+    'listWebhookFailures',
+    'retryWebhookDelivery',
+    'deleteWebhookDelivery',
+  ])('RESCUE %s: the admin passes without a seat, a stranger does not', async (route) => {
+    expect(await codeOf(guardOver([]).run(route, 'admin', true))).toBe('allowed');
+    expect(await codeOf(guardOver([]).run(route, 'stranger', false))).toBe(
+      'NOT_AN_ASSOCIATION_MEMBER'
+    );
+  });
+
+  it('removing the Lydia Responsable is a rescue ONLY with the typed confirmation in the query', async () => {
+    expect(
+      Reflect.getMetadata(
+        PLATFORM_ACT_QUERY_KEY,
+        AssociationsController.prototype['removeMember' as never]
+      )
+    ).toBe('lydiaResponsableAcknowledged');
+    const unconfirmed = guardOver([]);
+    expect(await codeOf(unconfirmed.run('removeMember', 'admin', true))).toBe(
+      'PLATFORM_ADMIN_ELEVATION_REQUIRED'
+    );
+    const confirmed = guardOver([]);
+    expect(
+      await codeOf(
+        confirmed.run('removeMember', 'admin', true, { lydiaResponsableAcknowledged: 'true' })
+      )
+    ).toBe('allowed');
+    // A non-admin cannot use the flag to open the door.
+    expect(
+      await codeOf(
+        guardOver([]).run('removeMember', 'stranger', false, {
+          lydiaResponsableAcknowledged: 'true',
+        })
+      )
+    ).toBe('NOT_AN_ASSOCIATION_MEMBER');
   });
 });
 
@@ -183,10 +248,12 @@ describe('the entity own members only (vault, notes, cotisants, purchases and th
     ['getNotes', F.MANAGE_DOCUMENTS],
     ['setNotes', F.MANAGE_DOCUMENTS],
     ['listCotisants', F.MANAGE_MEMBERS],
+    ['listTags', F.MANAGE_MEMBERS],
     ['exportCotisants', F.MANAGE_MEMBERS],
     ['listAssociationPurchases', F.MANAGE_PRODUCTS],
     ['exportAssociationPurchases', F.MANAGE_PRODUCTS],
     ['exportChildPurchases', F.MANAGE_PRODUCTS],
+    ['listPartnershipClaims', F.MANAGE_PARTNERSHIPS],
   ];
 
   it.each(ROUTES)(
@@ -238,9 +305,59 @@ describe('the entity own members only (vault, notes, cotisants, purchases and th
         'listCotisants',
         'listDocuments',
         'listProductPurchases',
+        'listPartnershipClaims',
+        'listTags',
         'setNotes',
         'updateDocument',
       ].sort()
     );
+  });
+});
+
+describe('every roster, answer or export READ is members-only, so a new open one fails (2026-12-24)', () => {
+  /**
+   * The GET routes of the controller gated on a flag whose data is a roster, a purchase list, a
+   * document or an export. Each must be `@MembersOnly()` unless named below with the reason it holds
+   * no roster. A NEW read behind one of these flags fails here until it is decided.
+   */
+  const ROSTER_FLAGS = [
+    F.MANAGE_MEMBERS,
+    F.MANAGE_PRODUCTS,
+    F.MANAGE_DOCUMENTS,
+    F.MANAGE_PARTNERSHIPS,
+  ];
+  const NOT_A_ROSTER: Record<string, string> = {
+    listCotisationTiers: 'the tier definitions (price, duration), no person',
+    listAssociationPartnershipsForManage: 'the cards and their code counts, no claimant',
+    listAssociationProductsForManage: 'the catalogue, no buyer; the BDE manages it',
+    quoteCashSale: 'a price quote for one cash sale',
+    listWebhookFailures: 'platform rescue, the screen of the retry and delete rescues',
+    listParkedDeliveries: 'platform rescue (owner decision pending)',
+    getPaymentDelegation: 'the delegation settings, no person',
+    listDelegatedChildren: 'the children names of a delegation, no person',
+  };
+
+  function getRoutes(): string[] {
+    const proto = AssociationsController.prototype as unknown as Record<string, unknown>;
+    return Object.getOwnPropertyNames(proto).filter((n) => {
+      const fn = proto[n];
+      // RequestMethod.GET is 0, stored under the `method` metadata key of a route handler.
+      return typeof fn === 'function' && Reflect.getMetadata('method', fn as object) === 0;
+    });
+  }
+
+  it('finds the GET routes it polices', () => {
+    expect(getRoutes()).toEqual(expect.arrayContaining(['listCotisants', 'listTags']));
+  });
+
+  it('every GET behind a roster flag is MembersOnly or a named non-roster read', () => {
+    const proto = AssociationsController.prototype as unknown as Record<string, object>;
+    const open = getRoutes().filter((n) => {
+      const flag = Reflect.getMetadata(PERM_FLAG_KEY, proto[n]) as number | undefined;
+      if (!flag || !ROSTER_FLAGS.includes(flag)) return false;
+      if (Reflect.getMetadata(MEMBERS_ONLY_KEY, proto[n]) === true) return false;
+      return !(n in NOT_A_ROSTER);
+    });
+    expect(open).toEqual([]);
   });
 });

@@ -284,12 +284,16 @@
         />
       {/if}
 
-      {#if editSection === 'sales' && canManageProducts}
+      {#if editSection === 'sales' && rights.purchases}
         <EditAchatsTab asso={list} />
       {/if}
 
       {#if editSection === 'membership' && (canManageMembers || canManageProducts)}
-        <EditCotisationsTab bind:asso={list} {canManageMembers} {canManageProducts} />
+        <EditCotisationsTab
+          bind:asso={list}
+          canManageMembers={rights.cotisants}
+          {canManageProducts}
+        />
       {/if}
 
       {#if editSection === 'collection' && mayOpenEditSection('collection', rights)}
@@ -298,6 +302,7 @@
           asso={list}
           showLydia={false}
           showDelegation={mayOpenEditBlock('delegation', rights)}
+          canReadPurchases={rights.purchases}
           onLydiaChanged={() => {}}
         />
       {/if}
@@ -307,6 +312,7 @@
         <EditFormsTab
           asso={list}
           {onlinePaymentsReady}
+          canReadAnswers={rights.formAnswers}
           canManagePayoutAccount={false}
           onGoToPayments={() => goto(delegationHref)}
           {delegationHref}

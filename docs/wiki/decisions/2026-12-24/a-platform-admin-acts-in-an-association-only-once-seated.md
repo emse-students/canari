@@ -111,6 +111,35 @@ by platform admins only; read grants (journaled, the students not told); admin r
 "end sessions" (not journaled, the person not told, decision of 2026-12-06); "Voir en tant que" (no
 trace); operator-tier access to the servers: accepted, hosting governance.
 
+## 8. The follow-up rulings (owner, 2026-12-24, after the deep review)
+
+The questions the review left open were answered, each by the recommended option:
+
+- **More platform rescues, with Lydia.** Closing a paid-but-undelivered purchase (`POST
+  :id/purchases/:purchaseId/close`) and the Cercle webhook-failure screen with its retry and delete
+  are `@PlatformAct()`: the admin does them without a seat, like everything Lydia. The failure LIST
+  is marked too, because the rescue is blind without it.
+- **Removing the Lydia Responsable is direct for the platform admin.** The route is
+  `@PlatformActWhenConfirmed('lydiaResponsableAcknowledged')`: the typed confirmation opens the
+  door, and the service lets it through ONLY when the target really holds the confirmed Responsable
+  row (`isLydiaResponsable`, the hand-over's own predicate). Any other target still asks the seat.
+- **For the parent BDE, three more reads are exports.** The claimants of a partnership card
+  (`@MembersOnly()`), the bookings export and a booking's file (`mayManageSpace` with `membersOnly`,
+  which reads the flag without the governing BDE). The BDE keeps managing rooms and partnerships.
+- **Two admin reads are closed unseated.** The CanaQuiz read with its correct answers and the read
+  of a form no respondent reaches (a draft), with its creator's id, now ask `managesFormInside`, so
+  the platform admin without a seat gets 404. Moderation, closing and deleting stay (`managesForm`).
+- **The deposit reach of an event is the BDE tier alone.** An admin seated in A with `PROPOSE_EVENT`
+  no longer files on B through `targetAssocId`; a dual-role admin (also the parent BDE's
+  super-admin) is judged on the BDE tier independently of the admin flag, for the roster writes too.
+- **The admin leaving their own seat is journaled** like any platform-admin member write.
+- **The recovery count is read under the member lock**, so two concurrent writes cannot both see
+  "no member manager".
+- **A flag the kind excludes answers `PLATFORM_ADMIN_FLAG_NOT_APPLICABLE`**, never "seat yourself".
+- **The own-members reads are enumerated by tests**: every GET behind a roster flag must be
+  `@MembersOnly` or be named with its reason (`association-elevation.spec.ts`), and every
+  answer-bearing form route must ask the answers-reader gate (`forms.answers-gate.spec.ts`).
+
 ## Questions left to the owner (each has a reversible default, written above)
 
 1. Payment-delegation approve and reject by the platform acceptor are kept as a platform act (they

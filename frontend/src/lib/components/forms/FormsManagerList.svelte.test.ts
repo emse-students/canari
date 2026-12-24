@@ -116,6 +116,14 @@ describe('FormsManagerList - the pencil is the organiser own (decision 8)', () =
   });
 });
 
+describe('FormsManagerList - the answers are the entity own members (owner, 2026-12-24)', () => {
+  it('draws no responses control for a BDE or an admin unseated, and keeps the rest of the row', async () => {
+    const target = await render([form()], { canReadAnswers: false });
+    expect(target.querySelector('[data-testid="form-responses-toggle"]')).toBeNull();
+    expect(target.querySelector('[data-testid="form-row-menu"]')).not.toBeNull();
+  });
+});
+
 describe('FormsManagerList - the row', () => {
   it('keeps the two main actions on the row WITH their words, and the rest in one menu', async () => {
     const target = await render([form({})]);

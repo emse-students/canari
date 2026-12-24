@@ -1472,7 +1472,7 @@ export class FormsService {
     // Who created the form is its managers' to read: a respondent is shown the form, never its
     // creator (an anonymous post's form would otherwise name a candidate author). Asked ONCE: the
     // read verdict already holds the answer where it had to ask it (a draft, an archived association).
-    const manages = read.manages ?? (await this.managesForm(form, viewer));
+    const manages = read.manages ?? (await this.managesFormHere(form, viewer));
     const { ownerId, ...served } = form;
     return {
       ...served,
@@ -1556,7 +1556,9 @@ export class FormsService {
         where: respondentFormWhere(form.id),
       }));
     if (reachable) return { readable: true };
-    const manages = await this.managesForm(form, viewer);
+    // A draft or an archived association's form is read INSIDE the form (owner, 2026-12-24): the
+    // platform admin, unseated, regulates it (close, delete) and does not read it or its creator.
+    const manages = await this.managesFormHere(form, viewer);
     return { readable: manages, manages };
   }
 
@@ -1807,6 +1809,18 @@ export class FormsService {
     return managesForm(form, viewer, (userId, associationId, flag, opts) =>
       this.associationsService.mayAct(userId, associationId, flag, opts)
     );
+  }
+
+  /**
+   * Whether `viewer` is INSIDE the form (`managesFormInside`): the read of a form no respondent
+   * reaches and of its creator (`ownerId`). Seated members and the parent BDE's super-admin, never
+   * the platform admin without a seat.
+   */
+  private async managesFormHere(
+    form: Form,
+    viewer: { userId: string; isGlobalAdmin: boolean } | undefined
+  ): Promise<boolean> {
+    return managesFormInside(form, viewer, this.mayActFor);
   }
 
   /**
@@ -7919,9 +7933,16 @@ export class FormsService {
     return { ok: true, status: promoted.status };
   }
 
-  /** Lists submissions waiting for cash validation on a given form. Requires form manager rights. */
+  /**
+   * Lists submissions waiting for cash validation on a given form. The rows carry the answers and
+   * the respondent's identity, so it is the ANSWERS gate (owner, 2026-12-24): the form's own
+   * managers, not the platform admin nor the parent BDE's super-admin unless seated.
+   */
   async listPendingCash(formId: string, callerId: string, isGlobalAdmin: boolean) {
-    await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    this.logger.debug(
+      `[FORMS] pending cash of ${formId.slice(0, 8)} asked, admin=${isGlobalAdmin}`
+    );
+    await this.assertFormAnswersReader(formId, callerId, isGlobalAdmin);
     const rows = await this.submissionRepo.find({
       where: { formId, paymentStatus: 'pending_cash' },
       order: { createdAt: 'ASC' },

@@ -6573,6 +6573,10 @@
   "asso_admin_seat_body": "As a platform admin, you act inside an association only by adding yourself to it with the right permissions. Your seat shows on the member list and is logged.",
   "asso_admin_seat_action": "Add yourself to the association",
   "asso_admin_seat_error": "Could not add you right now. Try again in a moment.",
+  "asso_admin_elevation_required": "Add yourself to this association with the right it needs first.",
+  "asso_admin_flag_not_applicable": "This right does not exist on this kind of association: adding yourself would change nothing.",
+  "asso_admin_raise_action": "Give yourself the needed right",
+  "asso_admin_raise_title": "You lack a right here. Add it to your own row in the member list.",
   "asso_edit_hub_members_summary": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

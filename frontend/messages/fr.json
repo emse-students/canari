@@ -6564,6 +6564,10 @@
   "asso_admin_seat_body": "En tant qu'admin de la plateforme, tu n'agis dans une association qu'en t'y ajoutant avec les bons droits. Ton ajout est visible dans la liste des membres et il est consigné.",
   "asso_admin_seat_action": "Ajoute-toi à l'association",
   "asso_admin_seat_error": "Impossible de t'ajouter pour l'instant. Réessaie dans un moment.",
+  "asso_admin_elevation_required": "Tu dois d'abord t'ajouter à cette association avec le droit nécessaire.",
+  "asso_admin_flag_not_applicable": "Ce droit n'existe pas pour ce type d'association : t'ajouter n'y changerait rien.",
+  "asso_admin_raise_action": "Ajoute-toi le droit nécessaire",
+  "asso_admin_raise_title": "Il te manque un droit ici. Ajoute-le à ta propre ligne dans la liste des membres.",
   "asso_edit_hub_members_summary": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

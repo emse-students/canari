@@ -466,3 +466,30 @@ describe('the permissions a kind offers are derived from its sections', () => {
     expect(entityBase('institution')).toBe('/associations');
   });
 });
+
+describe('the own-members reads (owner, 2026-12-24): a BDE super-admin manages but does not read', () => {
+  const bde = { ...none, isSuperAdmin: true, memberPermissions: undefined };
+  const admin = { ...none, isGlobalAdmin: true, memberPermissions: undefined };
+
+  it('keeps the BDE its management rights and takes the cotisants, purchases and answers', () => {
+    const r = editRights(bde);
+    expect(r).toMatchObject({ members: true, products: true, forms: true });
+    expect(r).toMatchObject({ cotisants: false, purchases: false, formAnswers: false });
+    // The sales section IS the purchases list: closed with it.
+    expect(mayOpenEditSection('sales', r)).toBe(false);
+    expect(mayOpenEditSection('shop', r)).toBe(true);
+  });
+
+  it('closes them to an unseated platform admin and opens them once seated', () => {
+    expect(editRights(admin)).toMatchObject({
+      cotisants: false,
+      purchases: false,
+      formAnswers: false,
+    });
+    expect(editRights(seatedAdmin)).toMatchObject({
+      cotisants: true,
+      purchases: true,
+      formAnswers: true,
+    });
+  });
+});

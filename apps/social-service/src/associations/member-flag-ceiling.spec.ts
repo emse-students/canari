@@ -1066,6 +1066,36 @@ describe('AssociationsService - a platform admin and the roster (2026-12-24)', (
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it('an admin who is ALSO the parent BDE super-admin (viaBde) manages the child like a plain BDE super-admin', async () => {
+    const { service, update, remove } = makeService(managed);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, POST_AS_ASSO, {
+          granter: PLATFORM,
+          viaBde: true,
+        })
+      )
+    ).toBe('written');
+    expect(
+      await settle(service.removeMember(ASSO, 'target', { granter: PLATFORM, viaBde: true }))
+    ).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('journals the admin LEAVING its own seat like any platform-admin member write', async () => {
+    const { service } = makeService([
+      ...managed,
+      { userId: 'platform-admin', associationId: ASSO, permissions: MANAGE_FORMS },
+    ]);
+    expect(await settle(service.leaveAssociation(ASSO, 'platform-admin', true))).toBe('written');
+    const lines = memberAudit();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('platform admin leaveAssociation');
+    expect(lines[0]).toContain('self=true');
+    expect(lines[0]).toContain('removed=MANAGE_FORMS');
+  });
+
   it('allows the admin once seated as a member manager (elevation), and journals it', async () => {
     const { service, update } = makeService([
       ...managed,

@@ -236,8 +236,8 @@ interface PostViewerContext {
   managedAssociationIds: Set<string>;
   /**
    * Every association, of a kind that republishes, in whose name the reader may publish - the
-   * associations they could republish a post AS (D38). Empty for a global admin, who may republish
-   * as any (`isGlobalAdmin` decides that).
+   * associations they could republish a post AS (D38). A global admin's are their OWN seats, like
+   * anyone's: the platform admin republishes nowhere unseated (owner, 2026-12-24).
    */
   republishAsIds: Set<string>;
   /**
@@ -610,11 +610,10 @@ export class PostsService {
       .filter((row) => row.id && !row.associationId)
       .map((row) => row.id as string);
     if (isGlobalAdmin) {
-      // Read only when the page holds a personal post: nothing else of an administrator's needs it.
-      const memberships =
-        personalIds.length > 0
-          ? await this.republishAsOf(viewerId)
-          : { all: new Set<string>(), personal: new Set<string>() };
+      // The admin's OWN seats (owner, 2026-12-24): a republication, its proposal and its withdrawal
+      // are judged by the writes on membership with the flag, so the controls are read from the
+      // same seats as anyone's - never from the admin tier.
+      const memberships = await this.republishAsOf(viewerId);
       const adminAssociationIds = rows
         .map((row) => row.associationId)
         .filter((id): id is string => !!id);
@@ -642,7 +641,7 @@ export class PostsService {
                 AssociationPermissionFlag.POST_AS_ASSO
               )
             : new Set<string>(),
-        republishAsIds: new Set(),
+        republishAsIds: memberships.all,
         grantFreeIds: grantFree.grantFreeIds,
         firstHandIds: grantFree.firstHandIds,
         ...(await this.personalRequestContext(personalIds, viewerId, memberships.personal)),
@@ -982,8 +981,9 @@ export class PostsService {
       canParticipate: participates,
       canUnmaskAnonymous: !!post.anonymous && isModeratorTier,
       canRepublish: this.viewerMayRepublish(post, viewer),
-      canProposeRepublication:
-        !!viewer.viewerId && !!post.associationId && (viewer.isGlobalAdmin || isPublisher),
+      // What `ProposalsService.propose` accepts: the sender flag as a member, the admin tier is no
+      // shortcut (owner, 2026-12-24).
+      canProposeRepublication: !!viewer.viewerId && !!post.associationId && isPublisher,
       canUnrepublishAs: this.viewerMayUnrepublishAs(post, viewer),
       // An admin votes where an ordinary reader would (`assertMayVote`, 2026-11-14).
       canVote: !!viewer.viewerId && !viewer.muted && this.viewerSeesWithoutGrant(post, viewer),
@@ -1023,7 +1023,7 @@ export class PostsService {
 
   /**
    * `canUnrepublishAs`: an association withdraws its OWN republication (D38) - the ones the reader
-   * publishes as, or all for a global admin - and the AUTHOR of a personal post withdraws any (D38b).
+   * publishes as, an admin's own seats included, never the admin tier (owner, 2026-12-24) - and the AUTHOR of a personal post withdraws any (D38b).
    */
   private viewerMayUnrepublishAs(
     post: {
@@ -1036,7 +1036,7 @@ export class PostsService {
     if (!viewer.viewerId) return [];
     const ids = (post.republishedBy ?? []).map((r) => r.id);
     if (!post.associationId && post.authorId === viewer.viewerId) return ids;
-    return ids.filter((id) => viewer.isGlobalAdmin || viewer.republishAsIds.has(id));
+    return ids.filter((id) => viewer.republishAsIds.has(id));
   }
 
   /** `canRequestRepublication`: see `PostCapabilities` (D38b). */
@@ -1073,7 +1073,6 @@ export class PostsService {
     // without a grant or a member repost, or the post's link door (2026-12-23). An admin too: a
     // republication is participation, asked of their own sight (2026-11-14).
     if (!post.id || !viewer.firstHandIds.has(post.id)) return false;
-    if (viewer.isGlobalAdmin) return true;
     const already = new Set((post.republishedBy ?? []).map((r) => r.id));
     return [...viewer.republishAsIds].some((id) => id !== post.associationId && !already.has(id));
   }

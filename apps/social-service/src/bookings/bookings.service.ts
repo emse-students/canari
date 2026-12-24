@@ -157,11 +157,16 @@ export type SlotForViewer = Omit<SlotView, 'bookingId' | 'blockId'> & {
  * space, or one about to be created (`ownerId` = the creator)? `MANAGE_BOOKINGS` on the owning association (`AssociationsService.mayAct`), else - for a PERSONAL
  * space (`associationId` null) - its owner. `ownerId` grants nothing on an association space: it
  * only names the creator.
+ *
+ * `membersOnly` is the question of a READ of the organiser's data (the export, a booking's files;
+ * owner, 2026-12-24): the parent BDE's super-admin keeps managing the rooms and does NOT read what
+ * the organiser's own members hold, unless it is one of them.
  */
 export async function mayManageSpace(
   associations: Pick<AssociationsService, 'mayAct'>,
   space: { associationId: string | null; ownerId: string },
-  actor: Actor
+  actor: Actor,
+  opts: { membersOnly?: boolean } = {}
 ): Promise<boolean> {
   // A platform admin manages no space without membership (owner, 2026-12-24): they seat
   // themselves in the association with `MANAGE_BOOKINGS`, or they do not act.
@@ -169,7 +174,8 @@ export async function mayManageSpace(
   return associations.mayAct(
     actor.userId,
     space.associationId,
-    AssociationPermissionFlag.MANAGE_BOOKINGS
+    AssociationPermissionFlag.MANAGE_BOOKINGS,
+    opts.membersOnly ? { withoutGoverningBde: true } : undefined
   );
 }
 
@@ -234,8 +240,8 @@ export class BookingsService {
   // -- Rights ------------------------------------------------------------------------------------
 
   /** Whether the actor manages the space: {@link mayManageSpace}. */
-  mayManage(space: BookingSpace, actor: Actor): Promise<boolean> {
-    return mayManageSpace(this.associations, space, actor);
+  mayManage(space: BookingSpace, actor: Actor, opts?: { membersOnly?: boolean }): Promise<boolean> {
+    return mayManageSpace(this.associations, space, actor, opts);
   }
 
   private async loadSpace(spaceId: string): Promise<BookingSpace> {
@@ -1740,7 +1746,10 @@ export class BookingsService {
     // Who before what: a stranger learns `not-manager`, never whether the booking exists.
     const resource = booking ? await this.resources.findOneBy({ id: booking.resourceId }) : null;
     const space = resource ? await this.spaces.findOneBy({ id: resource.spaceId }) : null;
-    if (!space || !(await this.mayManage(space, { ...actor, isGlobalAdmin: false }))) {
+    if (
+      !space ||
+      !(await this.mayManage(space, { ...actor, isGlobalAdmin: false }, { membersOnly: true }))
+    ) {
       if (actor.isGlobalAdmin) {
         this.logger.log(`[BOOKINGS] downloadFile refused to a global admin outside the organisers`);
       }
@@ -1757,7 +1766,8 @@ export class BookingsService {
   async exportBookings(spaceId: string, labels: BookingExportLabels, actor: Actor) {
     this.logger.debug(`[BOOKINGS] exportBookings space=${spaceId}`);
     const space = await this.loadSpace(spaceId);
-    if (!(await this.mayManage(space, actor))) {
+    // The organiser's own members only: the parent BDE manages the rooms, it does not read them.
+    if (!(await this.mayManage(space, actor, { membersOnly: true }))) {
       throw new ForbiddenException({ code: 'not-manager' });
     }
     const resources = await this.resources.findBy({ spaceId });

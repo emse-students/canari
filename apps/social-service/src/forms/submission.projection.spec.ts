@@ -70,6 +70,7 @@ describe('submission responses - nothing a client could pay or cancel with', () 
       {} as any
     );
     jest.spyOn(service, 'assertFormManager').mockResolvedValue({} as any);
+    jest.spyOn(service, 'assertFormAnswersReader').mockResolvedValue({} as any);
     return service;
   }
 
@@ -136,5 +137,17 @@ describe('submission responses - nothing a client could pay or cancel with', () 
     const [response] = await makeService().listPendingCash('f1', 'manager', false);
     assertNothingPrivate(response);
     expect(response).toMatchObject({ id: row.id, userId: 'user-SECRET-owner', totalPaid: 1500 });
+  });
+
+  it('GET :id/submissions/pending-cash is the ANSWERS gate: an unseated admin or BDE reads no row (2026-12-24)', async () => {
+    const service = makeService();
+    const gate = jest
+      .spyOn(service, 'assertFormAnswersReader')
+      .mockRejectedValue(new Error('FORM_MANAGE_FORBIDDEN'));
+    await expect(service.listPendingCash('f1', 'bde', false)).rejects.toThrow(
+      'FORM_MANAGE_FORBIDDEN'
+    );
+    expect(gate).toHaveBeenCalledWith('f1', 'bde', false);
+    expect((service as any).submissionRepo.find).not.toHaveBeenCalled();
   });
 });

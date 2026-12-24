@@ -36,6 +36,7 @@ import {
   GlobalAdminOrAssociationRoleGuard,
   MembersOnly,
   PlatformAct,
+  PlatformActWhenConfirmed,
 } from './guards/global-admin-or-association-role.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { ReviewerAccessGuard } from './guards/reviewer-access.guard';
@@ -1147,16 +1148,17 @@ export class AssociationsController {
     const isGlobalAdmin = ga === 'true';
     // A MANAGEMENT question (the last-admin guard), so the management predicate: no BDE over an
     // institution - never the agenda rule, which reaches an institution's events.
-    const isBde = isGlobalAdmin
-      ? false
-      : await this.service.holdsBdeFlagOver(
-          callerId,
-          id,
-          AssociationPermissionFlag.VALIDATE_EVENTS
-        );
+    // Judged APART from the admin flag: an admin who is also the parent BDE's super-admin governs
+    // this roster through that tier, like a plain BDE super-admin.
+    const isBde = await this.service.holdsBdeFlagOver(
+      callerId,
+      id,
+      AssociationPermissionFlag.VALIDATE_EVENTS
+    );
     return this.service.updateMemberRole(id, targetUserId, dto.role, dto.permissions, {
       granter: { userId: callerId.trim(), isGlobalAdmin },
       bypassLastAdmin: isGlobalAdmin || isBde,
+      viaBde: isBde,
     });
   }
 
@@ -1168,8 +1170,12 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/members/me')
-  leaveAssociation(@Param('id') id: string, @Headers('x-user-id') callerId: string) {
-    return this.service.leaveAssociation(id, callerId.trim());
+  leaveAssociation(
+    @Param('id') id: string,
+    @Headers('x-user-id') callerId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    return this.service.leaveAssociation(id, callerId.trim(), ga === 'true');
   }
 
   /**
@@ -1178,6 +1184,7 @@ export class AssociationsController {
    * Lydia (owner, 2026-11-20); the service ignores it for anyone else.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformActWhenConfirmed('lydiaResponsableAcknowledged')
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/members/:userId')
   async removeMember(
@@ -1190,16 +1197,17 @@ export class AssociationsController {
     const isGlobalAdmin = ga === 'true';
     // A MANAGEMENT question (the last-admin guard), so the management predicate: no BDE over an
     // institution - never the agenda rule, which reaches an institution's events.
-    const isBde = isGlobalAdmin
-      ? false
-      : await this.service.holdsBdeFlagOver(
-          callerId,
-          id,
-          AssociationPermissionFlag.VALIDATE_EVENTS
-        );
+    // Judged APART from the admin flag: an admin who is also the parent BDE's super-admin governs
+    // this roster through that tier, like a plain BDE super-admin.
+    const isBde = await this.service.holdsBdeFlagOver(
+      callerId,
+      id,
+      AssociationPermissionFlag.VALIDATE_EVENTS
+    );
     return this.service.removeMember(id, targetUserId, {
       granter: { userId: callerId.trim(), isGlobalAdmin },
       bypassLastAdmin: isGlobalAdmin || isBde,
+      viaBde: isBde,
       // A platform admin's typed confirmation that a Lydia Responsable removed keeps their rights.
       lydiaResponsableAcknowledged: lydiaAck === 'true',
     });
@@ -1226,8 +1234,10 @@ export class AssociationsController {
     // THE BDE OF THE TARGET'S SPACE, not any BDE (WP6c step 2): the validator grant is read on the
     // association the event will BELONG to, which is `targetAssocId` when one is named.
     const target = dto.targetAssocId?.trim() || id;
-    const isBde = isGlobalAdmin ? false : await this.service.mayValidateEventsOf(userId, target);
-    if (target !== id && !isGlobalAdmin && !isBde) {
+    // The deposit reach is the BDE tier ONLY (owner, 2026-12-24): an admin seated in A with
+    // PROPOSE_EVENT does not deposit on B unseated there, so no `isGlobalAdmin` shortcut.
+    const isBde = await this.service.mayValidateEventsOf(userId, target);
+    if (target !== id && !isBde) {
       // Refused rather than silently filed on `:id`: a deposit aimed at another association and
       // landing on the caller's own would put the event on the wrong calendar with nobody told.
       this.logger.debug(
@@ -1533,6 +1543,7 @@ export class AssociationsController {
 
   /** Lists active tags issued by this association (admins with MANAGE_MEMBERS only). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/tags')
   listTags(@Param('id') id: string) {
@@ -1750,6 +1761,7 @@ export class AssociationsController {
    * and the hourly report stops counting it. Requires MANAGE_PRODUCTS, like the rest of this list.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/purchases/:purchaseId/close')
   closePaidNotGranted(
@@ -1935,6 +1947,7 @@ export class AssociationsController {
 
   /** Lists failed Cercle webhook deliveries for admin retry. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/webhook-failures')
   listWebhookFailures(@Param('id') id: string) {
@@ -2051,6 +2064,7 @@ export class AssociationsController {
 
   /** Lists claimed codes for a partnership card with claimant names. Requires MANAGE_PARTNERSHIPS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PARTNERSHIPS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/partnerships/:cardId/claims')
   listPartnershipClaims(@Param('id') id: string, @Param('cardId') cardId: string) {
@@ -2070,6 +2084,7 @@ export class AssociationsController {
 
   /** Retries a failed Cercle webhook delivery. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/webhook-failures/:deliveryId/retry')
   retryWebhookDelivery(@Param('id') id: string, @Param('deliveryId') deliveryId: string) {
@@ -2081,6 +2096,7 @@ export class AssociationsController {
    * hand on the Cercle side, where a retry would credit it twice. Requires MANAGE_PRODUCTS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/webhook-failures/:deliveryId')
   deleteWebhookDelivery(@Param('id') id: string, @Param('deliveryId') deliveryId: string) {

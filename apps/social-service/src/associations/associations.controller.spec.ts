@@ -835,6 +835,28 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
     expect(service.createCalendarEvent).not.toHaveBeenCalled();
   });
 
+  it('an admin seated in A does NOT deposit on B: the platform admin tier is no deposit reach (2026-12-24)', async () => {
+    const { controller, service } = makeController(false, false);
+    await expect(
+      controller.createCalendarEvent('admin', 'true', 'assoA', { targetAssocId: 'assoB' } as never)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.mayValidateEventsOf).toHaveBeenCalledWith('admin', 'assoB');
+    expect(service.createCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('an admin who is ALSO the BDE governing B deposits on B through that tier', async () => {
+    const { controller, service } = makeController(false, true);
+    await controller.createCalendarEvent('admin', 'true', 'assoA', {
+      targetAssocId: 'assoB',
+    } as never);
+    expect(service.createCalendarEvent).toHaveBeenCalledWith(
+      'assoA',
+      { targetAssocId: 'assoB' },
+      'admin',
+      { isGlobalAdmin: true, isBde: true }
+    );
+  });
+
   it('files a plain proposal on :id with the grant read on :id', async () => {
     const { controller, service } = makeController(false, false);
     await controller.createCalendarEvent('member', undefined, 'club', {} as never);
@@ -1599,5 +1621,61 @@ describe('AssociationsController.listMembers and the review cohort', () => {
     }[];
     expect(rows.find((r) => r.userId === 'reviewer')?.reviewAccount).toBe(true);
     expect(rows.find((r) => r.userId === 'member')?.reviewAccount).toBeUndefined();
+  });
+});
+
+describe('AssociationsController member writes read the BDE tier apart from the admin flag (2026-12-24)', () => {
+  function makeController(bde: boolean) {
+    const service = {
+      holdsBdeFlagOver: jest.fn(() => Promise.resolve(bde)),
+      updateMemberRole: jest.fn(() => Promise.resolve({})),
+      removeMember: jest.fn(() => Promise.resolve({ ok: true })),
+      leaveAssociation: jest.fn(() => Promise.resolve({ ok: true })),
+    };
+    const controller = new AssociationsController(
+      service as unknown as AssociationsService,
+      {} as ProductsService,
+      {} as PartnershipsService,
+      {} as FollowsService,
+      {} as UserTagService,
+      {} as UserProfileService,
+      {} as never
+    );
+    return { controller, service };
+  }
+
+  it('an admin who is also the parent BDE super-admin writes through the BDE tier (viaBde)', async () => {
+    const { controller, service } = makeController(true);
+    await controller.updateMemberRole('child', 'x', 'dual', 'true', { role: 'r' } as never);
+    await controller.removeMember('child', 'x', 'dual', 'true');
+    expect(service.holdsBdeFlagOver).toHaveBeenCalledTimes(2);
+    expect(service.updateMemberRole).toHaveBeenCalledWith(
+      'child',
+      'x',
+      'r',
+      undefined,
+      expect.objectContaining({ viaBde: true, bypassLastAdmin: true })
+    );
+    expect(service.removeMember).toHaveBeenCalledWith(
+      'child',
+      'x',
+      expect.objectContaining({ viaBde: true })
+    );
+  });
+
+  it('a plain admin is not the BDE tier', async () => {
+    const { controller, service } = makeController(false);
+    await controller.removeMember('child', 'x', 'admin', 'true');
+    expect(service.removeMember).toHaveBeenCalledWith(
+      'child',
+      'x',
+      expect.objectContaining({ viaBde: false, bypassLastAdmin: true })
+    );
+  });
+
+  it('leaving carries the admin flag so the seat removal is journaled', async () => {
+    const { controller, service } = makeController(false);
+    await controller.leaveAssociation('child', ' admin ', 'true');
+    expect(service.leaveAssociation).toHaveBeenCalledWith('child', 'admin', true);
   });
 });

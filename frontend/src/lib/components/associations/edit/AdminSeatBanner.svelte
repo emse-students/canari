@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { addMember, type Association } from '$lib/associations/api';
+  import { addMember, updateMemberRole, type Association } from '$lib/associations/api';
+  import { adminElevationMessage } from '$lib/associations/adminElevationRefusal';
   import { adminPresetFor } from '$lib/associations/editSections';
   import { currentUserId } from '$lib/stores/user';
   import { Log } from '$lib/utils/Log';
@@ -17,26 +18,42 @@
    */
   interface Props {
     asso: Pick<Association, 'id' | 'type'>;
+    /**
+     * The admin's own row when they ARE a member but lack the right the page needs: the banner
+     * then raises that row (`updateMemberRole`, a self-seat the server always allows) instead of
+     * adding one.
+     */
+    ownPermissions?: number | null;
     /** Called once the seat exists, so the page reads its rights again. */
     onSeated: () => void | Promise<void>;
   }
 
-  let { asso, onSeated }: Props = $props();
+  let { asso, ownPermissions = null, onSeated }: Props = $props();
+  const isMember = $derived(ownPermissions !== null);
 
   let busy = $state(false);
   let failed = $state(false);
+  let failedText = $state('');
 
   async function seatMyself() {
     const userId = currentUserId();
     if (!userId || busy) return;
     busy = true;
     failed = false;
-    Log.d(`asso.edit.seatSelf ${asso.id}`);
+    failedText = '';
+    Log.d(`asso.edit.seatSelf ${asso.id} member=${isMember}`);
     try {
-      await addMember(asso.id, userId, 'Membre', adminPresetFor(asso.type));
+      const preset = adminPresetFor(asso.type);
+      if (ownPermissions !== null) {
+        // Raising one's own row keeps its role label and adds the preset to what it holds.
+        await updateMemberRole(asso.id, userId, undefined, ownPermissions | preset);
+      } else {
+        await addMember(asso.id, userId, m.asso_members_role_member(), preset);
+      }
       await onSeated();
     } catch (err) {
       failed = true;
+      failedText = adminElevationMessage(err) ?? '';
       Log.d('asso.edit.seatSelf failed', err);
     } finally {
       busy = false;
@@ -51,14 +68,16 @@
   <div class="flex items-start gap-3">
     <ShieldPlus class="text-cn-dark mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
     <div class="space-y-1">
-      <h2 class="text-cn-dark text-sm font-semibold">{m.asso_admin_seat_title()}</h2>
+      <h2 class="text-cn-dark text-sm font-semibold">
+        {isMember ? m.asso_admin_raise_title() : m.asso_admin_seat_title()}
+      </h2>
       <p class="text-text-muted text-xs">{m.asso_admin_seat_body()}</p>
     </div>
   </div>
   <Button variant="primary" onclick={seatMyself} disabled={busy}>
-    {m.asso_admin_seat_action()}
+    {isMember ? m.asso_admin_raise_action() : m.asso_admin_seat_action()}
   </Button>
   {#if failed}
-    <p class="text-red-err text-xs" role="alert">{m.asso_admin_seat_error()}</p>
+    <p class="text-red-err text-xs" role="alert">{failedText || m.asso_admin_seat_error()}</p>
   {/if}
 </section>

@@ -8,18 +8,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 
 const addMember = vi.fn();
-vi.mock('$lib/associations/api', () => ({ addMember: (...a: unknown[]) => addMember(...a) }));
+const updateMemberRole = vi.fn();
+vi.mock('$lib/associations/api', () => ({
+  addMember: (...a: unknown[]) => addMember(...a),
+  updateMemberRole: (...a: unknown[]) => updateMemberRole(...a),
+}));
 vi.mock('$lib/associations/editSections', () => ({ adminPresetFor: () => 42 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'admin-1' }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn(), w: vi.fn(), e: vi.fn() } }));
 
+import { m } from '$lib/paraglide/messages';
 import AdminSeatBanner from './AdminSeatBanner.svelte';
 
 let host: HTMLElement;
 let app: ReturnType<typeof mount> | undefined;
 
-function draw(type: 'association' | 'list', onSeated: () => void) {
-  app = mount(AdminSeatBanner, { target: host, props: { asso: { id: 'a1', type }, onSeated } });
+function draw(
+  type: 'association' | 'list',
+  onSeated: () => void,
+  ownPermissions: number | null = null
+) {
+  app = mount(AdminSeatBanner, {
+    target: host,
+    props: { asso: { id: 'a1', type }, onSeated, ownPermissions },
+  });
   flushSync();
 }
 
@@ -28,6 +40,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 describe('AdminSeatBanner', () => {
   beforeEach(() => {
     addMember.mockReset();
+    updateMemberRole.mockReset();
     host = document.createElement('div');
     document.body.appendChild(host);
   });
@@ -43,7 +56,18 @@ describe('AdminSeatBanner', () => {
     draw('association', onSeated);
     host.querySelector('button')!.click();
     await settle();
-    expect(addMember).toHaveBeenCalledWith('a1', 'admin-1', 'Membre', 42);
+    expect(addMember).toHaveBeenCalledWith('a1', 'admin-1', m.asso_members_role_member(), 42);
+    expect(onSeated).toHaveBeenCalledTimes(1);
+  });
+
+  it('RAISES the own row of an admin who is a member without the right, never adds a second one', async () => {
+    updateMemberRole.mockResolvedValue(undefined);
+    const onSeated = vi.fn();
+    draw('association', onSeated, 1);
+    host.querySelector('button')!.click();
+    await settle();
+    expect(addMember).not.toHaveBeenCalled();
+    expect(updateMemberRole).toHaveBeenCalledWith('a1', 'admin-1', undefined, 1 | 42);
     expect(onSeated).toHaveBeenCalledTimes(1);
   });
 

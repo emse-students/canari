@@ -151,6 +151,10 @@ export const ASSOCIATION_REFUSALS = {
     403,
     'A platform admin acts inside an association as one of its members: add yourself with the right first',
   ],
+  PLATFORM_ADMIN_FLAG_NOT_APPLICABLE: [
+    403,
+    'This right does not exist on this kind of association: seating yourself would not help',
+  ],
   BALANCE_TOPUP_CREATE_ADMIN_ONLY: [
     403,
     'Only platform global admins may create Cercle balance_topup products',

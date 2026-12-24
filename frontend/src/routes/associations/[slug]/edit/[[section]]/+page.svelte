@@ -302,9 +302,14 @@
         </div>
       {/if}
 
-      {#if isGlobalAdminUser && !myMembership}
-        <!-- Elevation (owner, 2026-12-24): the admin acts here once seated, so they are offered the seat. -->
-        <AdminSeatBanner {asso} onSeated={loadData} />
+      {#if isGlobalAdminUser && (!myMembership || !rights.members)}
+        <!-- Elevation (owner, 2026-12-24): the admin acts here once seated, so they are offered the
+             seat, or the raising of their own row when they are a member without the right. -->
+        <AdminSeatBanner
+          {asso}
+          ownPermissions={myMembership ? myMembership.permissions : null}
+          onSeated={loadData}
+        />
       {/if}
 
       {#if editSection === null}
@@ -347,12 +352,12 @@
         </div>
       {/if}
 
-      {#if editSection === 'sales' && canManageProducts && asso}
+      {#if editSection === 'sales' && rights.purchases && asso}
         <EditAchatsTab {asso} />
       {/if}
 
       {#if editSection === 'membership' && (canManageMembers || canManageProducts) && asso}
-        <EditCotisationsTab bind:asso {canManageMembers} {canManageProducts} />
+        <EditCotisationsTab bind:asso canManageMembers={rights.cotisants} {canManageProducts} />
       {/if}
 
       {#if editSection === 'shop' && canManageProducts && asso}
@@ -371,6 +376,7 @@
           showLydia={kindHasBlock(asso.type, 'lydia') && mayOpenEditBlock('lydia', rights)}
           showDelegation={kindHasBlock(asso.type, 'delegation') &&
             mayOpenEditBlock('delegation', rights)}
+          canReadPurchases={rights.purchases}
           onLydiaChanged={(complete) => {
             if (asso) asso = { ...asso, lydiaOnboardingComplete: complete };
             void rereadPaymentsReady();
@@ -382,6 +388,7 @@
         <EditFormsTab
           {asso}
           {onlinePaymentsReady}
+          canReadAnswers={rights.formAnswers}
           canManagePayoutAccount={canManagePayoutAccount && kindHasBlock(asso.type, 'lydia')}
           onGoToPayments={() => goto(resolve(internalPath(editSectionHref(slug, 'collection'))))}
         />
