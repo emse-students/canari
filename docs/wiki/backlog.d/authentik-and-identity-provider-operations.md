@@ -14,9 +14,13 @@ theme, not in delivery. **Left:**
 1. The stages behind a sign-in (consent, MFA, source selection after a first sign-in, recovery), read at the three
    widths on a dev test account.
 2. A screenshot check over those stages that guards the layout.
-3. The language selector floats beside the card at 768 px but sits at the page corner at 1280 px.
-4. The 404 page is in English ("Not Found") and its grey cross icon is decorative only.
-5. The description under the title is left-aligned while the title is centred.
+3. (needs a dev measurement) The language selector floats beside the card at 768 px but sits at the page corner at 1280 px.
+4. (needs a dev measurement and a template) The 404 page is in English ("Not Found") and its grey cross icon is decorative only.
+
+The description under the title is now centred by its own bare rule (written 2026-12-24, guarded by
+`brand-css-alignment.test.mjs`); it still has to be READ on the next pre-release's dev flow page at 360 and 1280 px.
+Items 3 and 4 need the live markup: the locale selector's class and the 404 template are not in the repo (no
+`custom-templates` file is tracked), so measure them on dev first.
 
 No host or account detail belongs here.
 
