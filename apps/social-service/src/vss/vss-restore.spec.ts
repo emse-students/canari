@@ -44,13 +44,20 @@ function store() {
 }
 
 /** A chain whose next entry does what `pushed` says, and that counts what `share` says. */
-function chain(pushed: object, share: Volume = none, phones = 1, joined: string | null = null) {
+function chain(
+  pushed: object,
+  share: Volume = none,
+  phones = 1,
+  joined: string | null = null,
+  pcs = 0
+) {
   return {
     length: 1,
     joined,
     push: jest.fn(() => pushed),
     writtenBy: () => share,
     phonesOf: () => phones,
+    pcsOf: () => pcs,
     devicesOf: () => ['cd'.repeat(32)],
   } as unknown as VssChain;
 }
@@ -127,6 +134,18 @@ describe('restoreChain', () => {
     };
     jest.spyOn(VssChain, 'stored').mockReturnValue(chain(pushed, none, 21, 'ana'));
     expect(await refusal(vss.restoreChain('root', ID, [entry]))).toBe('phones');
+  });
+
+  it("refuses a sixth PC, the root's included", async () => {
+    const { vss } = store();
+    const pushed = {
+      action: { kind: 'add-own-web-device' },
+      account: 'root',
+      byRoot: true,
+      need: 'ordinary',
+    };
+    jest.spyOn(VssChain, 'stored').mockReturnValue(chain(pushed, none, 1, 'root', 6));
+    expect(await refusal(vss.restoreChain('root', ID, [entry]))).toBe('pcs');
   });
 });
 

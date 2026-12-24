@@ -1,7 +1,6 @@
 # VSS referents on a PC - the tests and the slices
 
-**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design only,
-nothing here is built except where a dated paragraph below says so.
+**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slices 0 to 3 are built (2026-12-23)**, nothing else is.
 
 ## The tests that would prove it
 
@@ -28,30 +27,33 @@ nothing here is built except where a dated paragraph below says so.
    so it does not wait for the space to be opened.
 8. **Mailbox**: only the PC's own account may post; the read is idempotent until ack or expiry; the account column is deleted with the row, on ack or expiry;
    no access line.
-9. **Old cores**: the frozen vector of a released core, fed a chain holding a type 12, returns
-   `UpdateRequired` and keeps nothing (closed, scheme-local).
+9. **Old cores**: what a released core does with a type it does not know is `UpdateRequired` before any state
+   changes. Tested today by a PROXY (`web_tests.rs`, `a_core_that_does_not_know_a_type_stops_at_it_and_keeps_nothing`):
+   the current core fed unknown types (0, 13, 14, 255) keeps nothing. **What remains**: run the same chain holding a
+   type 12 against the real core of v1.12.2 (a frozen vector of the released tag), before the web opens.
+   Closed, scheme-local.
 10. **Real hardware (the lead takes it on the bench)**: Windows Hello with Chrome offers PRF; Touch ID with
     Safari; the bench phone scans.
 
 ## Slices, each a PR with its gate
 
-0. **Type 12 and the void rules** (phones only): the entry type, the void list, the label "Ordinateur", the
-   notice and its push. Gates: tests 5, 7 and 9. **Nothing can exist in a chain yet**; the web opens only once
+0. **BUILT 2026-12-23, `1.12.3`.** **Type 12 and the void rules** (phones only): the entry type, the void list, the label "Ordinateur", the
+   notice and its push. Gates: tests 5 and 7, and the proxy of 9 (`vss::web_tests`, `vss-web-device.spec.ts`, `wording.test.ts`). **Nothing can exist in a chain yet**; the web opens only once
    this slice's stable has served dev and both stores.
-1. **Core on the web**: the WASM core exposes the referent functions to the browser build, plus the shared
+1. **Core on the web** (`1.12.3`): the WASM core exposes the referent functions to the browser build, plus the shared
    vector. Gate: test 1.
 2. **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
    flags. Gates: tests 3 and 4, and **the bench check that Windows Hello with Chrome offers PRF** before the
    slice merges.
 3. **Pairing mailbox**: one migration (an expiring table, classified with
    `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8 (the e2e round trip moves to slice 4).
-4. **The gesture and the web opening**: the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
+4. **The gesture and the web opening** (`1.12.4`): the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
    confirmation, the notice, the anchor from the mailbox; `/vss/referents` opens on the web. **In the same
    slice**, the text that changes: the phone-only sentences of [vss-dossiers](vss-dossiers.md) (Keys),
    [vss-referents-space](../vss-referents-space.md) (intro and "the door"), the "WEB version" bullet and the
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
    text. Gates: tests 2 and 6, the e2e round trip browser to phone through the mailbox, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
-5. **The nudge**: the single-phone (i) line on the team page. Gate: a component test.
+5. **The nudge** (`1.12.4`): the single-phone (i) line on the team page. Gate: a component test.
 
 ## Slice 1 built (2026-12-23)
 
@@ -108,3 +110,14 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
 - **The second gate of the plan, the e2e round trip, MOVES TO SLICE 4**: slice 3 holds a service-level round trip (the PC
   claims, the phone posts, the PC reads twice, acknowledges, finds nothing) against a real Postgres; the round trip
   between a browser and a phone needs the screens, so it is slice 4's gate.
+
+## Slice 0: lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
+
+The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
+phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, the root
+included (a PC is only ever self-added by type 12, so an exemption would protect nothing; each one come and gone
+still costs every dossier entries). Refused with its own code, `pcs`. The Rust core enforces neither cap (room is
+server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
+of the shared vectors. Raising or dropping the PC cap is a one-line change.
+
+The shared vectors file also carries `const platform_web` (tying the byte across Rust, the server and the frontend), a genesis with a web card, and an `active root` line.

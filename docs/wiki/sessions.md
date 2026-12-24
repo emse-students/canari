@@ -77,7 +77,7 @@ classification as before, so a reuse of a rotated-out token is still a replay (a
 revokes the session, inside the window too). **What it widens:** a stolen CURRENT cookie, used inside
 the window, gets an access token without invalidating the owner's copy (before, its rotation made the
 owner's copy the previous token). Bounded by the window, and the first use of the access token it mints
-records the receipt as ever. Log line: `Refresh answered without rotating`.
+records the receipt as ever. Log line: `Refresh answered without rotating`. **Read on dev 2026-12-23** (`1.12.3-alpha.2`): [KILL-2](cross-client-campaign-1-4-1.md#kill-2-read-on-dev-after-the-rotation-floor-2026-12-23).
 
 **Every refusal of a refresh LOGS WHICH ONE IT WAS, at `warn`, because every one ends in a
 sign-out** - the token does not verify (with the error's class), the wrong token type, no session in
@@ -324,7 +324,7 @@ one jar and one lock manager, and its control shows both presenting one cookie w
 
 **The cookie and the `X-Canari-Refresh` header** are two transports of one `jti`; the rule reads the
 `jti`, so both behave alike. **The desktop browser that loses its cookie COMMIT after using the new
-token** ([KILL-2](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out-kill-2-2026-10-25-design-after-the-stable))
+token** ([KILL-2](cross-client-campaign-1-4-1.md#kill-2-read-on-dev-after-the-rotation-floor-2026-12-23))
 is NOT covered past 60 s: it proved receipt, then reverted on disk - a replay, exactly as under the
 clock. Inside 60 s it is answered, as the clock answered it: the receipt rule is never shorter.
 

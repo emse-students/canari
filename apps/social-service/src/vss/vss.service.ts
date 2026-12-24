@@ -15,12 +15,12 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { isUniqueViolation } from '../common/pg-errors';
 import { RedisService } from '../common/redis';
 import { VssActivityService, activityRecipients } from './vss-activity';
-import { VssChain } from './vss-chain';
+import { VssChain, webDeviceNotice } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
 import { FORGET_PAGE, type ForgottenRef } from './vss-forget';
 import { destroyWeek, eraseDueWeek, SchemeNumbersError, schemeNumbers } from './vss-life';
-import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
+import { chainTakes, dossierTakes, notesTakes, takesPc, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
 import type {
@@ -169,7 +169,9 @@ export class VssService {
 
   /** Appends to the referent chain. */
   async appendChain(account: string, id: string, dto: ChainEntryDto) {
-    return this.guarded('appendChain', () =>
+    /** Whom the news of a PC's admission goes to, read after the commit (`webDeviceNotice`). */
+    let told: string[] = [];
+    const result = await this.guarded('appendChain', () =>
       this.db.transaction(async (m) => {
         const dispositif = await this.dispositif(m, id, 'FOR UPDATE');
         const entries = await this.chainEntries(m, id);
@@ -208,9 +210,13 @@ export class VssService {
         );
         await this.releaseDeparted(m, id, chain);
         this.logger.log(`[VSS] chain of ${id}: ${action.kind} by ${account.slice(0, 8)}`);
+        told = webDeviceNotice(action, chain);
         return { length: chain.length };
       })
     );
+    // After the commit and without waiting, as a dossier's news is: nobody learns of a PC the log lacks.
+    this.tellReferents(told);
+    return result;
   }
 
   /**
@@ -238,6 +244,9 @@ export class VssService {
     const { joined } = chain;
     if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
       throw this.refused('phones');
+    }
+    if (joined !== null && !takesPc(chain.pcsOf(joined))) {
+      throw this.refused('pcs');
     }
     return { action, writer };
   }

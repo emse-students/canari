@@ -21,6 +21,8 @@ vi.mock('$lib/vss/referent/wording', () => ({
   deletedAccounts: async () => [],
   journalLine: () => '',
   platformName: () => '',
+  PLATFORM_WEB: 3,
+  webDeviceNotices: () => [],
   serverName: async () => null,
   spaceFailure: () => 'failure',
 }));
