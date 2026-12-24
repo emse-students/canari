@@ -923,6 +923,7 @@
   "settings_notifications_subtitle": "Choisis ce qui peut te notifier, sur tous les appareils connectés à ton compte.",
   "settings_notifications_load_error": "Impossible de charger tes choix de notifications.",
   "settings_notifications_save_error": "Impossible d'enregistrer ce choix. Réessaie.",
+  "settings_notifications_owed": "Tes choix seront enregistrés dès que la connexion revient.",
   "settings_notif_messages_label": "Messages",
   "settings_notif_messages_desc": "Conversations privées et groupes.",
   "settings_notif_channels_label": "Salons des communautés",

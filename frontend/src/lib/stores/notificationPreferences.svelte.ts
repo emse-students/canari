@@ -24,7 +24,6 @@
 import {
   fetchChannelNotificationLevel,
   fetchNotificationPreferences,
-  saveDisabledCategories,
   saveGroupCallsAllowed,
   saveGroupNotificationLevel,
 } from '$lib/notifications/preferencesApi';
@@ -39,6 +38,15 @@ import {
   toNotificationPreferencesWire,
   type NotificationPreferencesSnapshot,
 } from '$lib/notifications/preferencesSnapshot';
+import {
+  OWED_NOTIFICATION_PREFERENCES,
+  setPreferencesSink,
+  tapPreferences,
+  type PreferencesPayload,
+} from '$lib/notifications/preferencesWritesOwed';
+import { listOwedWrites } from '$lib/utils/chat/owedWrites';
+import { showToast } from '$lib/stores/toast.svelte';
+import { m } from '$lib/paraglide/messages';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -53,8 +61,14 @@ let disabled = $state<NotificationCategory[]>([]);
 let pushEnabled = $state<NotificationCategory[]>([]);
 /** Switched-off ids this build does not know, as read: sent back on every save, never drawn. */
 let unknownDisabled: string[] = [];
-/** Serialises writes: each PUT carries the whole set, so two in flight could land out of order. */
-let writeChain: Promise<unknown> = Promise.resolve();
+/**
+ * Whether the set in memory is OWED to the server (a toggle made while the link was down, or one not
+ * answered yet): the device copy stays the last answer until the server holds the set, and a read
+ * keeps the owed categories rather than undoing them. State, so the settings screen can say so.
+ */
+let setOwed = $state(false);
+/** Toggles of THIS page life still waiting for their outcome: their screen tells a refusal itself. */
+let tapsInFlight = 0;
 /** Private conversations quieter than `all`, by group id; an absent one is `all`. */
 let groupLevels = $state<Record<string, ConversationNotificationLevel>>({});
 /** Private conversations where the account CHOSE whether calls ring; an absent one follows its level. */
@@ -146,16 +160,18 @@ function apply(snapshot: NotificationPreferencesSnapshot): void {
 }
 
 /** Keeps the set in memory as the account's device copy - called only once the server holds it. */
-function persist(): void {
+function persist(snapshot?: NotificationPreferencesSnapshot): void {
   if (!account) return;
   try {
-    const wire = toNotificationPreferencesWire({
-      disabled,
-      pushEnabled,
-      unknownDisabled,
-      groupLevels,
-      groupCalls,
-    });
+    const wire = toNotificationPreferencesWire(
+      snapshot ?? {
+        disabled,
+        pushEnabled,
+        unknownDisabled,
+        groupLevels,
+        groupCalls,
+      }
+    );
     localStorage.setItem(ACCOUNT_KEY.notificationPreferences(account), JSON.stringify(wire));
   } catch (e) {
     console.warn('[NOTIF_PREF] the device copy of the settings could not be written', e);
@@ -218,49 +234,111 @@ function stillSession(started: number, what: string): boolean {
 const sameSet = <T>(a: readonly T[], b: readonly T[]) =>
   a.length === b.length && a.every((x) => b.includes(x));
 
+/** The set this account owes the server, from the durable ledger; null when nothing is owed. */
+function readOwedSet(userId: string): PreferencesPayload | null {
+  const entry = listOwedWrites(userId).find((e) => e.kind === OWED_NOTIFICATION_PREFERENCES);
+  return entry ? (entry.payload as PreferencesPayload) : null;
+}
+
+/** Puts the owed categories over a snapshot's: the latest wanted set wins over an older answer. */
+function withOwed(snapshot: NotificationPreferencesSnapshot): NotificationPreferencesSnapshot {
+  const owed = account ? readOwedSet(account) : null;
+  setOwed = owed !== null;
+  if (!owed) return snapshot;
+  console.log('[NOTIF_PREF] a set is owed to the server - kept over the one read');
+  return {
+    ...snapshot,
+    disabled: owed.disabled,
+    pushEnabled: owed.pushEnabled,
+    unknownDisabled: owed.unknownDisabled,
+  };
+}
+
 /**
- * Applies the two sets at once and writes them, serialised behind the previous write: each PUT
- * carries both whole sets. On a refusal only `category` goes back - a later toggle of another
- * category may already have landed.
+ * Applies the two sets at once and OWES them (`preferencesWritesOwed.ts`): one entry per account
+ * carrying the latest whole set, so a toggle made offline is kept and sent at the reconnect, also
+ * after a kill. On a refusal only `category` goes back - a later toggle of another category may
+ * already be wanted. Resolves true when the set is held by the server or still owed (the screen
+ * shows it as waiting), false when the server refused it.
  */
-function commit(
+async function commit(
   what: string,
   nextDisabled: NotificationCategory[],
   nextPush: NotificationCategory[],
   category: NotificationCategory
 ): Promise<boolean> {
   if (sameSet(nextDisabled, disabled) && sameSet(nextPush, pushEnabled)) {
-    return Promise.resolve(true);
+    return true;
+  }
+  if (account === null) {
+    console.warn(`[NOTIF_PREF] ${what}: no account bound - not written`);
+    return false;
   }
   const wasOff = disabled.includes(category);
   const wasPushed = pushEnabled.includes(category);
   disabled = nextDisabled;
   pushEnabled = nextPush;
   const started = generation;
-  const write = writeChain.then(async () => {
-    try {
-      await saveDisabledCategories(disabled, unknownDisabled, pushEnabled);
-      if (stillSession(started, what)) persist();
+  const owner = account;
+  tapsInFlight++;
+  try {
+    const result = await tapPreferences(owner, {
+      disabled: [...disabled],
+      pushEnabled: [...pushEnabled],
+      unknownDisabled: [...unknownDisabled],
+    });
+    if (!stillSession(started, what)) return false;
+    if (result === 'sent') {
+      setOwed = readOwedSet(owner) !== null;
+      if (!setOwed) persist();
       return true;
-    } catch (e) {
-      if (!stillSession(started, what)) return false;
-      Log.d(`notificationPreferences.${what} failed - reverting`, e);
-      disabled = wasOff
-        ? disabled.includes(category)
-          ? disabled
-          : [...disabled, category]
-        : disabled.filter((c) => c !== category);
-      pushEnabled = wasPushed
-        ? pushEnabled.includes(category)
-          ? pushEnabled
-          : [...pushEnabled, category]
-        : pushEnabled.filter((c) => c !== category);
-      return false;
     }
-  });
-  writeChain = write;
-  return write;
+    if (result === 'pending') {
+      console.log(`[NOTIF_PREF] ${what} kept - owed to the server`);
+      setOwed = true;
+      return true;
+    }
+    if (result === 'superseded') return true;
+    Log.d(`notificationPreferences.${what} refused - reverting`);
+    disabled = wasOff
+      ? disabled.includes(category)
+        ? disabled
+        : [...disabled, category]
+      : disabled.filter((c) => c !== category);
+    pushEnabled = wasPushed
+      ? pushEnabled.includes(category)
+        ? pushEnabled
+        : [...pushEnabled, category]
+      : pushEnabled.filter((c) => c !== category);
+    setOwed = readOwedSet(owner) !== null;
+    return false;
+  } finally {
+    tapsInFlight--;
+  }
 }
+
+setPreferencesSink({
+  settled(userId, set) {
+    if (account === null || account.toLowerCase() !== userId.toLowerCase()) return;
+    if (!sameSet(set.disabled, disabled) || !sameSet(set.pushEnabled, pushEnabled)) {
+      console.log('[NOTIF_PREF] a set was delivered but a later one is wanted - still owed');
+      return;
+    }
+    setOwed = false;
+    persist();
+    console.log('[NOTIF_PREF] the owed set is held by the server');
+  },
+  refused(userId, current) {
+    if (account === null || account.toLowerCase() !== userId.toLowerCase()) return;
+    if (!current) return;
+    console.warn('[NOTIF_PREF] the server refused the set - reading the one it holds');
+    setOwed = false;
+    // A toggle of this page life has its own screen to tell (setEnabled resolves false); after a kill
+    // nothing is waiting, so the member is told here (charter 2).
+    if (tapsInFlight === 0) showToast(m.settings_notifications_save_error(), 'error');
+    void notificationPreferences.load();
+  },
+});
 
 export const notificationPreferences = {
   /** The categories currently switched off. */
@@ -306,7 +384,7 @@ export const notificationPreferences = {
     channelReads.clear();
     channelReadFailed.clear();
     const copy = readPersisted(userId);
-    apply(copy ?? EMPTY_SET);
+    apply(withOwed(copy ?? EMPTY_SET));
     source = copy ? 'persisted' : 'default';
     console.log(`[NOTIF_PREF] bound to the account - its ${source} set until the server answers`);
   },
@@ -339,11 +417,12 @@ export const notificationPreferences = {
           console.log('[NOTIF_PREF] a read answered after its account signed out - dropped');
           return false;
         }
-        apply(snapshot);
+        apply(withOwed(snapshot));
         loaded = true;
         readFailed = false;
         source = 'answered';
-        persist();
+        // The copy is what the SERVER answered, never an owed set it does not hold yet.
+        persist(snapshot);
         return true;
       } catch (e) {
         if (started !== generation) return false;
@@ -360,6 +439,11 @@ export const notificationPreferences = {
     });
     loadInFlight = read;
     return read;
+  },
+
+  /** Whether the set on screen is owed to the server: a toggle made offline, sent at the reconnect. */
+  get owed(): boolean {
+    return setOwed;
   },
 
   /** True when the last read of the set failed and no read has answered since (the settings banner). */
@@ -603,6 +687,7 @@ export const notificationPreferences = {
     }
     account = null;
     offline = false;
+    setOwed = false;
     clearLatch();
     source = 'default';
     disabled = [];
