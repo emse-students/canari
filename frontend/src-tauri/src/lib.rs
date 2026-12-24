@@ -47,7 +47,9 @@ use crate::commands::bench::bench_native_store;
 use crate::commands::conversation_nicknames::{
     forget_conversation_nicknames, store_conversation_nicknames,
 };
-use crate::commands::cookies::flush_webview_cookies;
+use crate::commands::cookies::{
+    expire_webview_cookie, flush_webview_cookies, read_webview_cookies,
+};
 use crate::commands::display_names::store_display_names;
 use crate::commands::group_names::{forget_group_names, store_group_names};
 use crate::commands::handoff::{advance_share_epoch, read_and_clear_pending_share};
@@ -2231,6 +2233,8 @@ pub fn run() {
             forget_account_graine_seeds,
             actualiser_cle_keystore_avec_devicekey,
             flush_webview_cookies,
+            read_webview_cookies,
+            expire_webview_cookie,
             inspect_picked_file,
             read_picked_file_range,
             release_picked_file,

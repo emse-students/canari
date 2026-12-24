@@ -801,6 +801,9 @@ describe('AuthController sessions', () => {
   });
 
   describe('logout', () => {
+    const carried = () =>
+      signRefresh({ sub: 'user-1', type: 'refresh', sid: 'sid-1', jti: 'jti-1' });
+
     it('destroys the session named by the cookie, not just the cookie', async () => {
       const req = makeReq({
         cookies: {
@@ -818,6 +821,26 @@ describe('AuthController sessions', () => {
 
       expect(sessions.revoke).toHaveBeenCalledWith('sid-1');
       expect(out.cleared).toContain('canari_refresh');
+    });
+
+    it('revokes the session named by a CARRIED credential from the Android app origin (cookie expired)', async () => {
+      // A parked Android sign-out is retried with the credential read from the jar at sign-out; the
+      // jar cookie is gone by then, so only the header can name the session.
+      const req = makeReq({ origin: 'http://tauri.localhost', carriedRefresh: carried() });
+      const out = makeRes();
+
+      await controller.logout(req, out.res);
+
+      expect(sessions.revoke).toHaveBeenCalledWith('sid-1');
+    });
+
+    it('does NOT read the carried header from an origin that is not the app', async () => {
+      const req = makeReq({ origin: 'https://evil.example', carriedRefresh: carried() });
+      const out = makeRes();
+
+      await controller.logout(req, out.res);
+
+      expect(sessions.revoke).not.toHaveBeenCalled();
     });
 
     it('still clears the cookie when no session can be read from it', async () => {

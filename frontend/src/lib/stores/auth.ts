@@ -78,7 +78,12 @@ import {
 } from '$lib/utils/transportFailure';
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
 import { trackedFetch } from '$lib/utils/trackedFetch';
-import { flushAndroidCookies } from '$lib/utils/androidCookies';
+import {
+  expireAndroidRefreshCookie,
+  flushAndroidCookies,
+  readAndroidRefreshCookie,
+} from '$lib/utils/androidCookies';
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { isAppOnScreen, onAppForegroundChange } from '$lib/utils/appForeground';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { readApiJson, refusalOrigin, responseOrigin } from '$lib/utils/apiJson';
@@ -96,6 +101,7 @@ import {
   REFRESH_HEADER,
   NativeCredentialUnreadableError,
   onlyCarriedCredentialCanExist,
+  parkCarriedTokenForRevocation,
   parkNativeRefreshTokenForRevocation,
   readNativeRefreshToken,
   readPendingRevocations,
@@ -2242,6 +2248,31 @@ async function clearAuthUnderway(
         );
       }
     }
+  } else if (isAndroidTauriRuntime()) {
+    // ANDROID: the credential is an HttpOnly cookie the page cannot read, so a sign-out the server
+    // never hears of would leave nothing to retry with. Read it from the jar, park it in the
+    // protected file (excluded from every backup channel) and expire the jar cookie in the same
+    // step; the request and every retry then present that exact value in the header, which
+    // `/logout` reads from the app's own origin. Failure of any step keeps the jar cookie, so the
+    // sign-out still reaches the server the way it always did.
+    const logoutUrl = `${coreUrl()}/api/auth/logout`;
+    const fromJar = await readAndroidRefreshCookie(logoutUrl);
+    if (fromJar) {
+      try {
+        await parkCarriedTokenForRevocation(fromJar);
+        parked = fromJar;
+        presented = fromJar;
+        if (!(await expireAndroidRefreshCookie(logoutUrl))) {
+          console.error(
+            '[A] logout: the jar cookie was not expired after parking - the jar still carries it'
+          );
+        }
+      } catch (e) {
+        console.error(
+          `[A] logout: the jar credential could not be parked (${String(e)}) - the cookie goes as before`
+        );
+      }
+    }
   }
   const t0 = Date.now();
   const outcome = await sendLogout(presented);
@@ -2347,7 +2378,7 @@ export function retryPendingRevocations(reason: string): Promise<void> {
   if (_revocationRetry) return _revocationRetry;
   _revocationRetry = (async () => {
     try {
-      if (!usesBodyRefreshTransport()) return;
+      if (!usesBodyRefreshTransport() && !isAndroidTauriRuntime()) return;
       const pending = await readPendingRevocations();
       if (pending.length === 0) return;
       alog(`revocation retry (${reason}): ${pending.length} owed`);

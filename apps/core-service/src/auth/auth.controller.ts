@@ -596,6 +596,30 @@ export class AuthController {
     }
   }
 
+  /**
+   * The session a logout names. The Android app's jar cookie may already be expired when a parked
+   * sign-out is retried (the credential is parked in the protected store file and the jar cookie
+   * expired in the same step), so `/logout` ALONE also reads the carried header from the app's
+   * WebView origin. The header is the same credential the cookie carries: nothing is granted that
+   * the cookie did not already grant, and a session id alone still revokes nothing.
+   */
+  private logoutSessionId(req: Request): string | null {
+    const origin = req.get('origin') ?? '';
+    const carried = req.get(REFRESH_HEADER);
+    if (carried && ANDROID_APP_ORIGINS.includes(origin)) {
+      this.logger.debug(`[AUTH] logout: credential carried in the header from ${origin}`);
+      try {
+        const payload = jwt.verify(carried, this.jwtSecret, {
+          algorithms: ['HS256'],
+        }) as RefreshClaims;
+        if (payload.type === 'refresh' && payload.sid) return payload.sid;
+      } catch {
+        this.logger.warn('[AUTH] logout: the carried credential did not verify, trying the cookie');
+      }
+    }
+    return this.currentSessionId(req);
+  }
+
   /** Reads the `sid` of the presented refresh credential, if one is present and parsable. Never throws. */
   private currentSessionId(req: Request): string | null {
     const cookie = this.presentedRefreshToken(req);
@@ -1202,7 +1226,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<{ ok: true }> {
-    const sessionId = this.currentSessionId(req);
+    const sessionId = this.logoutSessionId(req);
     if (sessionId) await this.authSessions.revoke(sessionId);
     this.clearRefreshCookie(res);
     return { ok: true };
