@@ -148,7 +148,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read |
 | POST | `/api/mls/group-rows` | The `GET /api/mls/groups/:id` rows of up to 100 groups in one read (`{ groups: { id: row or { found: false } } }`) |
 | GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked, held }`: the group's own device keys and the revoked devices among them (and among those recorded as held when revoked); the client intersects it with its tree, no tree sent |
-| POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) - asked for the leaves the `GET` does not cover, for a group the `GET` refuses (`413`), and by clients of `1.8.3` or before with the whole tree ([legacy-compatibility](../legacy-compatibility.md)) |
+| POST | `/api/mls/groups/:groupId/revoked-leaves` (clients send `?by=body`, ignored here: a POST on the GET's own URL would drop its cached copy) | Which sent leaf identities belong to a revoked device (key groups included) - asked for the leaves the `GET` does not cover, for a group the `GET` refuses (`413`), and by clients of `1.8.3` or before with the whole tree ([legacy-compatibility](../legacy-compatibility.md)) |
 | GET | `/api/mls/groups/:groupId/members` | Get active device members |
 | DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove user from group |
 
