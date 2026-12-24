@@ -333,23 +333,24 @@ export const QUEUED_FRAME_EPOCHS_ROW_CAP = 128;
  * What a member commit at `baseEpoch` would do to the committing device's own queued frames, read
  * from {@link QueuedFrameEpochs}.
  *
- * WHY THE GATE ASKS (2026-12-24, review of #5254): a device that commits at `G` moves its own state
- * to `G + 1`, which opens frames sealed at `G + 1`, `G` and `G - 1` and nothing older
- * ({@link MLS_MAX_PAST_EPOCHS}). A frame still queued for it, sealed older than that, becomes
- * unreadable for good the moment the commit merges - lost by the committer's OWN gesture, which no
- * peer can repair (principle 2: the essential is never lost). The window is the same one
- * {@link isBeyondPastEpochWindow} applies to a send, evaluated at the epoch the commit creates.
+ * WHY THE GATE ASKS (2026-12-24, review of #5254): the committer is at `G = baseEpoch` and opens
+ * frames sealed at `G`, `G - 1` and `G - 2` ({@link MLS_MAX_PAST_EPOCHS}). Committing moves it to
+ * `G + 1`, which opens `G + 1`, `G` and `G - 1`: so a frame sealed at exactly `G - 2` is readable now
+ * and unreadable once the commit merges - lost by the committer's OWN gesture, which no peer can
+ * repair. A frame older than that is ALREADY lost and no commit changes it, so it is not counted
+ * (this is the same condition as the background Add's `strands_a_queued_frame`).
  *
  * `stranded` is ascending; `unknown` is true when the queue could not be read in full (an
- * unreadable header, a queue over {@link QUEUED_FRAME_EPOCHS_ROW_CAP}): the bound is then NOT known,
- * and the caller treats it as the refusal it is - a drain of the queue lifts both.
+ * unreadable header, a queue over {@link QUEUED_FRAME_EPOCHS_ROW_CAP}): the bound is then NOT known.
  */
 export function framesStrandedByCommit(
   queued: QueuedFrameEpochs,
   baseEpoch: number
 ): { stranded: number[]; unknown: boolean } {
   return {
-    stranded: queued.epochs.filter((e) => isBeyondPastEpochWindow(e, baseEpoch + 1)),
+    stranded: queued.epochs.filter(
+      (e) => !isBeyondPastEpochWindow(e, baseEpoch) && isBeyondPastEpochWindow(e, baseEpoch + 1)
+    ),
     unknown: queued.unreadable > 0,
   };
 }

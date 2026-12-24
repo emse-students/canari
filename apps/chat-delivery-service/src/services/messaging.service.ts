@@ -322,6 +322,15 @@ export interface ValidateCommitBody {
   deviceId: string;
   baseEpoch: number;
   /**
+   * Set by a client that has DRAINED its own queue after a `queued_frame_would_strand` refusal and
+   * builds the commit again. The gate then accepts what it refused, and logs the epochs it lets go
+   * at WARN: a frame the client leaves unacknowledged on purpose (an absent conversation, a frame
+   * kept) survives any drain, and refusing forever would hold a Remove, a revocation or a key update
+   * hostage to it. Safe to trust: the gate only protects the COMMITTER'S OWN frames, so the flag can
+   * only cost the device that sets it.
+   */
+  afterDrain?: boolean;
+  /**
    * Base64 serialised MLS Commit. REQUIRED: an accepted commit is recorded in the epoch-indexed
    * commit-log (rung-1 replay) and fanned out to members in the SAME call - a single atomic
    * validate -> store -> broadcast round-trip.
@@ -624,6 +633,18 @@ interface WelcomeSeat {
 }
 
 const COMMIT_LOG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
+/**
+ * Thrown inside the advance's transaction when the commit would strand frames still queued for its
+ * own committer ({@link MessagingService.judgeQueueAgainstCommit}): the transaction rolls back and the
+ * commit is answered `queued_frame_would_strand`. A type, so the catch below never reads a message.
+ */
+class QueueWouldStrand extends Error {
+  constructor() {
+    super('queued_frame_would_strand');
+    this.name = 'QueueWouldStrand';
+  }
+}
+
 /** Per-group safety cap: never keep more than this many commits for one group (bounds runaway growth). */
 const COMMIT_LOG_MAX_PER_GROUP = 20_000;
 
@@ -3339,20 +3360,6 @@ export class MessagingService {
         };
       }
 
-      // A MEMBER COMMIT MAY NOT STRAND THE COMMITTER'S OWN QUEUE (principle 2). Read under this lock,
-      // which every send of the group serialises on, so no frame can be sealed between the read and the
-      // advance. An external commit is exempt: it joins as a fresh state that never held those frames.
-      if (!frame.external) {
-        const strand = await this.refuseCommitThatStrandsQueue(
-          groupId,
-          committer,
-          deviceId,
-          baseEpoch,
-          traceId
-        );
-        if (strand) return { accepted: false, currentEpoch: group.activeEpoch, reason: strand };
-      }
-
       // THE ORDERING POINT'S READING OF THE ADMISSION RULE (slices 4 and 5 of the admission
       // fix-forward, docs/wiki/protocols/admission-fix-forward.md): taken INSIDE the advance's
       // transaction below, under the base row's lock, so nothing can replace the base between the
@@ -3673,6 +3680,25 @@ export class MessagingService {
             }
             throw new EpochAdvanceLost('epoch_moved');
           }
+          // A MEMBER COMMIT MAY NOT STRAND THE COMMITTER'S OWN QUEUE (principle 2), judged HERE: after
+          // the statement that wrote `activeEpoch`, whose row lock conflicts with the `FOR SHARE` every
+          // send takes on `dm_groups` (`enqueueForLiveGroup`). A send already past that lock has
+          // committed and is read below (a new statement, READ COMMITTED); one not yet there waits for
+          // this transaction and then meets the new epoch (the send side's `STALE_EPOCH_FRAME` report).
+          // NOT the Redis commit lock: only `validateCommit` takes that one, sends never do. An
+          // external commit is exempt - it joins as a fresh state that never held those frames.
+          if (!frame.external) {
+            const strand = await this.judgeQueueAgainstCommit(
+              m,
+              groupId,
+              committer,
+              deviceId,
+              baseEpoch,
+              body.afterDrain === true,
+              traceId
+            );
+            if (strand) throw strand;
+          }
           // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B).
           // LOCK ORDER, and it is load-bearing: `dm_groups` FIRST (the conditional advance just
           // above holds that row), THEN `mls_group_info` (locked by this read, replaced by
@@ -3964,6 +3990,14 @@ export class MessagingService {
               { error: 'external_entry_not_admitted' }
             )
           );
+        }
+        // The committer's own queue holds frames this commit would strand: nothing was written.
+        if (e instanceof QueueWouldStrand) {
+          return {
+            accepted: false,
+            currentEpoch: group.activeEpoch,
+            reason: QUEUED_FRAME_WOULD_STRAND_REASON,
+          };
         }
         // A seat this commit writes stood on a claim an eviction overtook: nothing was written, and
         // the client rebuilds the commit and submits it again (`RefusalCode.SEAT_CLAIM_OVERTAKEN`).
@@ -4280,13 +4314,14 @@ export class MessagingService {
   async queuedFrameEpochsOf(
     groupId: string,
     userId: string,
-    deviceId: string
+    deviceId: string,
+    manager?: EntityManager
   ): Promise<QueuedFrameEpochs> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
       this.logger.warn(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
       return { count: 0, epochs: [], unreadable: 1 };
     }
-    const rows = await this.queuedMessageRepo
+    const rows = await (manager ? manager.getRepository(QueuedMessage) : this.queuedMessageRepo)
       .createQueryBuilder('q')
       .leftJoin('q.payload', 'payload')
       .select('q.id', 'id')
@@ -4324,33 +4359,54 @@ export class MessagingService {
   }
 
   /**
-   * The commit gate's refusal of a member commit that would strand the committer's own queue: the
-   * token to answer, or `null` when the commit may go on. A device that commits at `baseEpoch` moves
-   * to `baseEpoch + 1` and keeps only the last {@link MLS_MAX_PAST_EPOCHS} epochs' secrets, so a frame
-   * still queued for it from further back would be lost by its own gesture
-   * ({@link framesStrandedByCommit}). A queue that cannot be read in full is refused the same way:
-   * the drain that lifts a known bound lifts an unknown one, and a guess either way is the loss.
+   * The commit gate's judgement of a member commit against the committer's own queue, run INSIDE the
+   * advance's transaction (`m`), after the statement that wrote the new epoch: the error to throw, or
+   * `null` when the commit may go on. A device that commits at `baseEpoch` moves to `baseEpoch + 1`
+   * and keeps only the last {@link MLS_MAX_PAST_EPOCHS} epochs' secrets, so a frame still queued for
+   * it at exactly `baseEpoch - 2` (still readable now, not after the commit) would be lost by its own
+   * gesture ({@link framesStrandedByCommit}). A queue that cannot be read in full is an unknown bound,
+   * refused the same way.
+   *
+   * **Refused ONCE, accepted after a drain**: with `afterDrain` the commit goes through and the epochs
+   * it lets go are logged at WARN. What a drain cannot clear (a frame the client keeps unacknowledged
+   * on purpose, a row that is never served) must not hold the committer's Remove, revocation or key
+   * update hostage - principle 1 (the member's own messages and devices are theirs) before the
+   * protection of one frame.
+   *
+   * COVERS the frames queued when the advance's row lock is taken. A frame of `baseEpoch - 2` that
+   * arrives AFTER this commit is accepted is the send side's `STALE_EPOCH_FRAME` case - reported to
+   * its sender, not refused here.
    */
-  private async refuseCommitThatStrandsQueue(
+  private async judgeQueueAgainstCommit(
+    m: EntityManager,
     groupId: string,
     committer: string,
     deviceId: string,
     baseEpoch: number,
+    afterDrain: boolean,
     traceId: string
-  ): Promise<typeof QUEUED_FRAME_WOULD_STRAND_REASON | null> {
+  ): Promise<QueueWouldStrand | null> {
     this.logger.debug(
-      `[COMMIT][${traceId}] reading the committer's queue group=${groupId} device=${deviceId} baseEpoch=${baseEpoch}`
+      `[COMMIT][${traceId}] reading the committer's queue group=${groupId} device=${deviceId} baseEpoch=${baseEpoch} afterDrain=${afterDrain}`
     );
-    const queued = await this.queuedFrameEpochsOf(groupId, committer, deviceId);
+    const queued = await this.queuedFrameEpochsOf(groupId, committer, deviceId, m);
     const { stranded, unknown } = framesStrandedByCommit(queued, baseEpoch);
     if (stranded.length === 0 && !unknown) return null;
+    const detail =
+      `group=${groupId} device=${deviceId} baseEpoch=${baseEpoch} strandedEpochs=[${stranded.join(',')}] ` +
+      `queued=${queued.count} unreadable=${queued.unreadable}`;
+    if (afterDrain) {
+      this.logger.warn(
+        `[COMMIT][${traceId}] ACCEPT after drain despite ${QUEUED_FRAME_WOULD_STRAND_REASON} ${detail} - ` +
+          `the committer drained its queue and these frames survived it; they become unreadable to it`
+      );
+      return null;
+    }
     this.logger.warn(
-      `[COMMIT][${traceId}] REJECT ${QUEUED_FRAME_WOULD_STRAND_REASON} group=${groupId} ` +
-        `device=${deviceId} baseEpoch=${baseEpoch} strandedEpochs=[${stranded.join(',')}] ` +
-        `queued=${queued.count} unreadable=${queued.unreadable} - the commit would make ` +
-        `the committer's own undelivered frames unreadable; nothing advanced, drain the queue and submit again`
+      `[COMMIT][${traceId}] REJECT ${QUEUED_FRAME_WOULD_STRAND_REASON} ${detail} - the commit would ` +
+        `make the committer's own undelivered frames unreadable; nothing advanced, drain the queue and submit again`
     );
-    return QUEUED_FRAME_WOULD_STRAND_REASON;
+    return new QueueWouldStrand();
   }
 
   /**

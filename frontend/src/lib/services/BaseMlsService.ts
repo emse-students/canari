@@ -404,6 +404,12 @@ interface CommitTransactionOptions {
    * The commit itself is the same; only the checkpoint and its first request are shared.
    */
   batchable?: boolean;
+  /**
+   * Set by {@link BaseMlsService.runCommitTransaction} on the ONE rebuild that follows a
+   * `queued_frame_would_strand` refusal and a drain of the queue: the request carries `afterDrain`, so
+   * the gate accepts it. Callers never set it.
+   */
+  afterDrain?: boolean;
 }
 
 /** What an accepted commit hands its caller. */
@@ -7975,6 +7981,10 @@ export abstract class BaseMlsService implements IMlsService {
       console.log(
         `[COMMIT] ${groupId.slice(0, 8)}... queue drained after ${refused.reason} - building the commit again at epoch ${this.getEpoch(groupId)}`
       );
+      // Built again with the flag: the gate accepts it and says what it lets go at WARN - what a drain
+      // cannot clear (a frame this client keeps unacknowledged on purpose, a row never served) must not
+      // hold a Remove, a revocation or a key update hostage (principle 1). EVERY gesture, batched or not.
+      opts = { ...opts, afterDrain: true };
       out = await run();
     }
     // NO FOLLOW-UP REFRESH HERE, AND ITS ABSENCE IS THE FIX (COMM-22). It used to be a
@@ -8121,7 +8131,9 @@ export abstract class BaseMlsService implements IMlsService {
     // THE REQUEST IS COMPOSED FROM THE RECORD, never from the values in hand, so the first
     // submission and any resubmission are one spelling of the same bytes.
     const read = await this.pendingSubmission(groupId);
-    const submission = read.status === 'recorded' ? composeSubmission(read.record) : null;
+    const composed = read.status === 'recorded' ? composeSubmission(read.record) : null;
+    // THE RE-BUILD AFTER A DRAIN SAYS SO ON THE REQUEST ONLY (`CommitTransactionOptions.afterDrain`).
+    const submission = composed && opts.afterDrain ? { ...composed, afterDrain: true } : composed;
     if (!submission) {
       // The platform staged without the record its contract promises: nothing has been sent,
       // so clearing is safe - and this is a defect of the stage, said as one.
@@ -8661,7 +8673,9 @@ export abstract class BaseMlsService implements IMlsService {
       submission.groupInfo,
       submission.admits,
       submission.removes,
-      submission.invitationSeatGeneration
+      submission.invitationSeatGeneration,
+      // Only the rebuild after a drain says so: every other request keeps its eight arguments.
+      ...(submission.afterDrain ? ([true] as const) : [])
     );
   }
 

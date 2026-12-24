@@ -103,53 +103,7 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
 
 ### A stale base is caught up in memory, where no queued frame is stranded (2026-12-24)
 
-**Cause.** A cold phone's `mls.bin` stays at the epoch of its last foreground write while the group moves
-(other members commit, nobody opens the app). The prepare built the Add on that epoch, the gate answered
-`409 epoch_mismatch` ("built on base N, the group is at N+4"), the stage was cleared and memoised, and the
-request was left to an app that may not be opened for days (Mi 9T, 42 groups: 6 admitted).
-
-**Fix.** Before the prepare the service reads the phone's epoch for the group (`nativeGroupEpochWithKey`)
-and asks the server for the group's commits since it, with the queue of THIS device
-(`POST mls/push/commits`: `commits`, `belowFloor`, `gapAt`, `queuedFrames = {count, epochs, unreadable}`,
-read by `AdmissionCatchUp`). `catch_up_bounded` applies the commits to the loaded manager in memory,
-BEFORE the leaf verdict and the epoch the Add is built on, so the Add is built on the group's current epoch
-and the stage written by the same compare-and-swap carries the caught-up state.
-
-**The bound is derived from the queue, not from a constant.** The state written is at `E + k` (the phone's
-epoch plus the `k` commits applied); the Add merges on `accepted` (`settle_background_welcome`), so the
-state the app loads next is at `F = E + k + 1`. A state keeps the message secrets of its last two epochs
-(`max_past_epochs(2)`, pinned against openmls by `past_epochs_is_what_openmls_keeps`), so a frame sealed
-at `e` is unreadable from then on when `e + 2 < F`. Frames still queued for the app are exactly what a
-write must not strand, and only the server knows them: it reads the clear header of each undelivered
-application frame of this device in this group (`mlsFrameEpoch`, commits and Welcomes excluded) and names
-the distinct epochs. **The catch-up runs only if no epoch `e` the CURRENT state still reads
-(`e + 2 >= E`) has `e + 2 < F`**; a frame already out of the current window is lost and blocks nothing.
-With nothing queued the whole list applies, however long. The same check runs with `k = 0`: the Add's own
-merge is an advance. A frame at `E - 1` queued behind the commit that moved `mls.bin` to `E` is still readable at `F = E + 1` (the Add alone) but not at `E + 2`, so it allows NO commit to be applied - which is why a count of commits
-could not be the bound. A refusal is `catch-up-too-far` (debug, expected) when commits were to be applied and `queued-frame-would-strand` when the Add alone would strand a frame, nothing written; the
-foreground's commit replay drains its queue in order and owns that gap.
-
-**Unknown is never "none".** A queue the server did not report (an older server), could not read
-(`unreadable > 0`, named by row on the server) or found longer than 128 frames is unknown: the phone
-prepares nothing on it, with commits or without, because the Add's own merge is an advance
-(`catch-up-unchecked`; the service keeps the request for a replay before the prepare). A commit log that cannot
-supply the commits (`belowFloor`, `gapAt`) ends the request typed, left to the foreground. A refusal of
-this device by the log (403, not a member) ends it; no network, a 5xx or a body that cannot be read keeps
-it for a replay. A list that does not apply is `catch-up-failed` (warn). A Remove of this device in the
-list is `evicted-in-catch-up` (debug): the phone left the group, there is nothing to add to. Nothing is
-written on any refusal.
-
-**The stale memo is no longer a proof on its own.** `welcome_request_known_stale_at` answers
-`stale-epoch-known` only while the commits the phone knows (`E + k`) do not reach the server epoch the
-memo recorded (`serverEpoch`): the same bytes plus newer commits are a newer base. The pre-lock read
-takes the reached epoch from the plan (the service fetches it only when the memo is what would refuse).
-
-**Residual exposure.** A frame that reaches the queue AFTER the read, sealed by a member two epochs
-behind, could still be stranded by the Add's merge: the commit gate now closes it
-([below](#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-own-queue-2026-12-24)). Events of the applied commits stay in the state
-(`pending_device_events`) for the app; the background announces only the Add's own. The pre-lock
-`newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
-([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
+A cold phone behind its group applies the missed commits in memory before the Add, only where no frame still queued for the app would be stranded, the bound read from the server's queue: [the catch-up page](chat-delivery-mls-background-admission-catch-up.md#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,
@@ -175,39 +129,58 @@ extension processes no Welcome.
 
 ### The commit gate refuses a member commit that strands the committer's own queue (2026-12-24)
 
-**Why.** A device that commits at `G` moves its own state to `G + 1`, which opens frames sealed at
-`G + 1`, `G` and `G - 1` only (`MLS_MAX_PAST_EPOCHS = 2`). A frame still queued for THAT device from
-further back is lost by its own gesture, and no peer can repair it (principle 2). The background Add reads
-the queue before it builds ([above](#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24)),
-but a peer two epochs behind can send inside the commit's round trip, and a foreground commit never read it.
+**Why.** The committer is at `G` and opens frames sealed at `G`, `G - 1`, `G - 2` (`MLS_MAX_PAST_EPOCHS = 2`);
+after its commit it is at `G + 1` and opens `G + 1`, `G`, `G - 1`. A frame still queued for it at exactly
+`G - 2` is readable now and lost by its own gesture, which no peer can repair (principle 2). A frame older
+than that is already lost and no commit changes it, so it is not counted (the same condition as the
+background Add's `strands_a_queued_frame`). The background Add reads the queue before it builds
+([above](chat-delivery-mls-background-admission-catch-up.md)), but a peer can send inside the commit's round
+trip, and a foreground commit never read it.
 
-**Mechanism.** `validateCommit` (every route: `POST mls/commit`, the background `send-welcome-and-commit`),
-for a MEMBER commit only, after the strict epoch gate and still inside the `mls:commitlock:<group>` hold,
-calls `refuseCommitThatStrandsQueue`: `queuedFrameEpochsOf(group, committer, device)` (one indexed read,
-header only, capped at 128 rows) then `framesStrandedByCommit(queue, baseEpoch)`, which is
-`isBeyondPastEpochWindow(e, baseEpoch + 1)` for each queued epoch - the window the send path already applies,
-evaluated at the epoch the commit CREATES. A hit answers `{accepted: false, reason:
-'queued_frame_would_strand', currentEpoch}` (409 `rejected` on the background route): nothing advanced, no
-log row, no fan-out. An external commit is exempt (it joins as a fresh state that never held those frames).
-A queue that cannot be read in full (an unreadable header, more than 128 rows) is refused the same way: the
-drain that lifts a known bound lifts an unknown one. The server logs the stranded epochs and the unread count at
-WARN with the group and device.
+**Mechanism.** `validateCommit`, for a MEMBER commit only, calls `judgeQueueAgainstCommit` INSIDE the advance's
+transaction, right after the statement that writes `activeEpoch`. That statement's row lock on `dm_groups`
+conflicts with the `FOR SHARE` every send takes there (`enqueueForLiveGroup`): a send already past it has
+committed and is visible to the read (a new statement, READ COMMITTED); one not yet there waits for this
+transaction and then meets the new epoch. The Redis `mls:commitlock:<group>` is NOT what orders sends -
+only `validateCommit` takes it. The read is `queuedFrameEpochsOf(group, committer, device, manager)` (header
+only, capped at 128 rows, on the `(recipientId, deviceId)` index) and the pure `framesStrandedByCommit`.
+A hit throws the typed `QueueWouldStrand`, which rolls the advance back and answers `{accepted: false,
+reason: 'queued_frame_would_strand', currentEpoch}` (409 `rejected` on the background route): no epoch
+moved, no log row, no fan-out. WARN names the stranded epochs and the unread count. An external commit is
+exempt (fresh state). A queue that cannot be read in full (an unreadable header, more than 128 rows) is an
+unknown bound and is refused like a known one.
 
-**Clients answer it deterministically.**
-- Web and foreground native: `BaseMlsService.runCommitTransaction` reads the typed refusal
-  (`isQueueStrandRefusal`, by `reason`, never the message), releases its hold, drains the queue
-  (`fetchPendingMessages([group])`, then `waitForGroupQueueIdle`, then the ack chain `announceAck([])`: each an
-  ordering, no clock) and builds the commit again ONCE, rebuilt on the tree the drain left. A second refusal
-  is handed up as the typed `CommitRefusedError` (the drain left a frame it could not open): never a loop.
-  A drain that fails hands the first refusal up. Every gesture (Add, Remove, key update, batched Adds) goes
-  through this one door.
+**What it covers, exactly.** The frames queued when the advance takes the row lock. A frame of `G - 2` that
+arrives AFTER the commit was accepted is the send side's `STALE_EPOCH_FRAME` case: reported to its sender,
+never refused here.
+
+**Refused once, accepted after a drain (liveness, principle 1 before 2).** A client that drained its queue
+and builds the commit again sends `afterDrain: true`; the gate then ACCEPTS and logs the epochs it lets
+go at WARN (`ACCEPT after drain`). What a drain cannot clear - a frame the client keeps unacknowledged on
+purpose (an absent conversation, a failed dispatch, a full kept-frames store), a row that is never
+served - must never hold a Remove, a device revocation or a key update hostage. The flag is safe to
+trust: the gate only protects the committer's OWN frames, so it can only cost the device that sets it.
+The unknown queue follows the same path.
+
+**Clients.**
+- Web and foreground native: `BaseMlsService.runCommitTransaction` (the one door of every Add, Remove,
+  revocation, key update and batched commit) reads the typed refusal (`isQueueStrandRefusal`, by
+  `reason`), releases its hold, drains (`fetchPendingMessages([group])`, `waitForGroupQueueIdle`, then the
+  ack chain `announceAck([])`: orderings, no clock) and builds the commit again ONCE with
+  `CommitTransactionOptions.afterDrain`, carried as `CommitSubmission.afterDrain` and the 9th argument of
+  `submitCommit`, never written into a stage's record. A drain that fails hands the first refusal up; a
+  second refusal is handed up typed, never looped on. A batched commit retries itself, per entry, once.
 - Background Android: `BackgroundWelcomeAnswer.Refusal.QUEUED_FRAME_WOULD_STRAND` clears the stage with no
-  record of a target or a stale base (neither is the cause); the app's open drains and admits.
+  record of a target or a stale base; the app's open drains and admits (no `afterDrain` from a push).
 
-**Tests.** `messaging.commit-log.spec.ts` (refuse at `e + 2 < G + 1`, accept at the edge and with an empty
-queue, unknown queue refused, external exempt, asked after the epoch gate), `mls-frame-epoch.spec.ts`,
-`push.controller.welcome-commit.spec.ts` (typed 409), `BaseMlsService.refusedCommit.test.ts` (drain order, one
+**Tests.** `messaging.commit-log.spec.ts` (refuse at `G - 2`, not at `G - 3` or `G - 1`, read after the
+epoch write through the transaction manager, `afterDrain` accepts and warns, unknown queue refused then
+accepted, external exempt, asked after the epoch gate), `mls-frame-epoch.spec.ts`,
+`messaging.controller.commit-fields.spec.ts` (the flag passes only when exactly `true`),
+`push.controller.welcome-commit.spec.ts`, `BaseMlsService.refusedCommit.test.ts` (drain order, flagged
+rebuild, Remove through with an unackable frame, the real ack chain behind an in-flight drain ack, batched
 retry, second refusal typed, failed drain, no drain for other refusals), `BackgroundWelcomeAnswerTest.kt`.
+Follow-up: [a covering index](../backlog.d/queued-message-covering-index-for-the-queue-epoch-read.md).
 
 ## Rules in force
 

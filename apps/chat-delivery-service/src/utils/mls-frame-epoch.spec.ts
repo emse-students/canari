@@ -289,12 +289,13 @@ describe('queuedFrameEpochs', () => {
 describe('framesStrandedByCommit', () => {
   const q = (epochs: number[], unreadable = 0) => ({ count: epochs.length, epochs, unreadable });
 
-  it('names the frames older than the window of the epoch the commit creates', () => {
-    // A commit at 5 creates 6, which opens 6, 5 and 4.
-    expect(framesStrandedByCommit(q([2, 3, 4, 5]), 5)).toEqual({
-      stranded: [2, 3],
-      unknown: false,
-    });
+  it('names only the frame the commit itself would make unreadable: epoch G - 2', () => {
+    // At base 5 the committer opens 3, 4, 5 and after the commit 4, 5, 6: only 3 is lost by it.
+    expect(framesStrandedByCommit(q([2, 3, 4, 5]), 5)).toEqual({ stranded: [3], unknown: false });
+  });
+
+  it('does not count a frame that is already lost: [2] at base 5 is not stranded', () => {
+    expect(framesStrandedByCommit(q([2]), 5)).toEqual({ stranded: [], unknown: false });
   });
 
   it('strands nothing on an empty queue or one inside the window', () => {
@@ -303,9 +304,9 @@ describe('framesStrandedByCommit', () => {
   });
 
   it('never strands at the first epochs, where there is no past', () => {
-    expect(framesStrandedByCommit(q([0]), 0)).toEqual({ stranded: [], unknown: false });
     expect(framesStrandedByCommit(q([0]), 1)).toEqual({ stranded: [], unknown: false });
     expect(framesStrandedByCommit(q([0]), 2)).toEqual({ stranded: [0], unknown: false });
+    expect(framesStrandedByCommit(q([0]), 3)).toEqual({ stranded: [], unknown: false });
   });
 
   it('reports an unreadable queue as unknown', () => {

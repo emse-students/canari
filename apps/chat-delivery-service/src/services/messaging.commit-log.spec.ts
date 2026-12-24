@@ -341,8 +341,9 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         },
         'user-1'
       );
+    let fanOut: jest.SpyInstance;
     beforeEach(() => {
-      jest
+      fanOut = jest
         .spyOn(service, 'sendMessage')
         .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
       groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
@@ -357,9 +358,33 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         currentEpoch: 5,
         reason: QUEUED_FRAME_WOULD_STRAND_REASON,
       });
-      expect(queuedRead).toHaveBeenCalledWith('group-1', 'user-1', 'device-1');
-      // Nothing advanced, nothing recorded.
-      expect(transaction).not.toHaveBeenCalled();
+      // Read through the advance's own manager, after the statement that wrote the epoch.
+      expect(queuedRead).toHaveBeenCalledWith('group-1', 'user-1', 'device-1', expect.anything());
+      expect(groupUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+        queuedRead.mock.invocationCallOrder[0]
+      );
+      // The transaction rolled back: nothing recorded, nothing fanned out.
+      expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+      expect(fanOut).not.toHaveBeenCalled();
+    });
+
+    it('does not count a frame that is already lost: epoch 2 at base 5 changes nothing', async () => {
+      queuedEpochs = { count: 1, epochs: [2], unreadable: 0 };
+      expect((await commit(5)).accepted).toBe(true);
+    });
+
+    it('ACCEPTS the commit a client builds again after its drain, and says what it lets go at WARN', async () => {
+      queuedEpochs = { count: 1, epochs: [3], unreadable: 0 };
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      expect((await commit(5, { afterDrain: true })).accepted).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ACCEPT after drain'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('strandedEpochs=[3]'));
+    });
+
+    it('accepts an unknown queue after the drain too, and still refuses it before', async () => {
+      queuedEpochs = { count: 129, epochs: [], unreadable: 129 };
+      expect((await commit(5)).accepted).toBe(false);
+      expect((await commit(5, { afterDrain: true })).accepted).toBe(true);
     });
 
     it('accepts when the oldest queued frame is still inside the window (epoch 4 at base 5)', async () => {
@@ -371,7 +396,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       expect((await commit(5)).accepted).toBe(true);
     });
 
-    it('refuses a queue it could not read in full: an unknown bound is not a short one', async () => {
+    it('refuses a queue it could not read in full the first time: an unknown bound is not a short one', async () => {
       queuedEpochs = { count: 129, epochs: [], unreadable: 129 };
       expect(await commit(5)).toMatchObject({
         accepted: false,

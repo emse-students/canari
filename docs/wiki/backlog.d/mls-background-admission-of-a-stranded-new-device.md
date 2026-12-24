@@ -11,7 +11,7 @@ Processing also stalled while the app was killed, until the app was opened. Noth
 
 **Done (2026-12-19, owner's decision)** - slice A and the kept warm hold: an unreachable add lock or key-package fetch, and a warm-process refusal, no longer end the wake; the request is held and replayed by an event, so the admission completes at the next open at the latest ([built](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19), [decision](../decisions/2026-12-19/a-warm-phone-keeps-an-admission-for-the-next-open.md)). Staging on a warm process's live manager is REFUSED by the owner and is not to be reopened.
 
-**Done (2026-12-24)** - slice C, the stale base, where no queued frame is stranded: the cold prepare applies the group's commits in memory before the Add, bounded by the epochs of the frames still queued for the device (the server names them), so it builds on the current epoch ([built](../services/chat-delivery-mls-background-welcome.md#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24)).
+**Done (2026-12-24)** - slice C, the stale base, where no queued frame is stranded: the cold prepare applies the group's commits in memory before the Add, bounded by the epochs of the frames still queued for the device (the server names them), so it builds on the current epoch ([built](../services/chat-delivery-mls-background-admission-catch-up.md#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24)).
 
 **Left (C2, D):**
 

@@ -124,7 +124,7 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const runCommit = (ctx: Ctx, groupId: string) =>
+const runCommit = (ctx: Ctx, groupId: string, opts?: Record<string, unknown>) =>
   (
     BaseMlsService.prototype as unknown as {
       runCommitTransaction: (
@@ -139,7 +139,8 @@ const runCommit = (ctx: Ctx, groupId: string) =>
     ctx.recorder.wrap(async () => ({
       commit: new Uint8Array([1, 2, 3]),
       groupInfo: new Uint8Array([7, 8, 9]),
-    }))
+    })),
+    opts
   );
 
 describe('BaseMlsService - a commit refused for a stale epoch', () => {
@@ -703,7 +704,7 @@ describe('BaseMlsService - a commit refused because it would strand the committe
       waitForGroupQueueIdle: vi.fn(async () => void events.push('idle')),
       announceAck: vi.fn(async () => void events.push('ack')),
       ...extra,
-    });
+    }) as Ctx & { fetchPendingMessages: ReturnType<typeof vi.fn> };
     ctx.delivery.submitCommit.mockImplementation(async () => {
       events.push('submit');
       return events.filter((e) => e === 'submit').length === 1
@@ -721,9 +722,89 @@ describe('BaseMlsService - a commit refused because it would strand the committe
 
     expect(events).toEqual(['submit', 'pull', 'idle', 'ack', 'submit']);
     expect(ctx.fetchPendingMessages).toHaveBeenCalledWith(['g']);
+    // ONLY the rebuild says it follows a drain (the 9th argument of `submitCommit`): the gate accepts
+    // it, so a frame this client never acknowledges cannot hold the commit hostage.
+    const flags = ctx.delivery.submitCommit.mock.calls.map((c: unknown[]) => c[8]);
+    expect(flags).toEqual([undefined, true]);
     // The refused stage was rolled back, the retried one merged.
     expect(ctx.clearPendingCommit).toHaveBeenCalledTimes(1);
     expect(ctx.mergePendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a Remove through when a frame is never acknowledged: refused once, drained, accepted flagged', async () => {
+    const events: string[] = [];
+    // The drain leaves the frame (kept on purpose): the server only stops refusing a flagged request.
+    const ctx = withDrain(events);
+    ctx.delivery.submitCommit.mockImplementation(async (...args: unknown[]) =>
+      args[8] === true ? { accepted: true, newEpoch: 196 } : stranding
+    );
+
+    await expect(runCommit(ctx, 'g', { removes: [{ userId: 'victim' }] })).resolves.toBeDefined();
+
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(2);
+    expect(ctx.delivery.submitCommit.mock.calls[1][8]).toBe(true);
+    expect(ctx.mergePendingCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds the commit again only after the drain ack in flight has landed (the real ack chain)', async () => {
+    const events: string[] = [];
+    let landDrainAck!: () => void;
+    const drainAck = new Promise<void>((r) => (landDrainAck = r)).then(() => {
+      events.push('drain-ack-landed');
+    });
+    const real = (BaseMlsService.prototype as unknown as Record<string, unknown>).announceAck as (
+      ids: string[]
+    ) => Promise<void>;
+    const ctx = withDrain(events, {
+      ackInFlight: drainAck,
+      ackSerial: 0,
+      deliveries: new Map(),
+      unacknowledged: new Set<string>(),
+    });
+    (ctx as unknown as Record<string, unknown>).announceAck = (ids: string[]) => {
+      events.push('announce');
+      return real.call(ctx, ids);
+    };
+    (ctx.delivery as Record<string, unknown>).ackMessages = vi.fn(async () => {
+      events.push('flush');
+    });
+
+    const pending = runCommit(ctx, 'g');
+    await vi.waitFor(() => expect(events).toContain('announce'));
+    // The retry has not left: the ack of what the drain applied is still in the air.
+    expect(events.filter((e) => e === 'submit')).toHaveLength(1);
+    landDrainAck();
+    await pending;
+
+    expect(events.indexOf('drain-ack-landed')).toBeLessThan(events.lastIndexOf('submit'));
+  });
+
+  it('retries a batched commit once, after its own drain', async () => {
+    const events: string[] = [];
+    const ctx = withDrain(events, { commitBatches: undefined });
+    const startBatch = vi.fn();
+    const enqueued: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    let enqueues = 0;
+    Object.assign(ctx, {
+      messageScheduler: { stampArrival: () => 0 },
+      commitBatches: {
+        enqueue: (item: (typeof enqueued)[number]) => {
+          enqueues++;
+          enqueued.push(item);
+          // The batch answers: the first entry is refused, the rebuilt one is accepted.
+          if (enqueues === 1)
+            item.reject(new CommitRefusedError(QUEUED_FRAME_WOULD_STRAND_REASON, 195, 195));
+          else item.resolve({ addedDeviceIds: [], skipped: [], notAdmitted: [] });
+          return false;
+        },
+      },
+      startCommitBatch: startBatch,
+    });
+
+    await expect(runCommit(ctx, 'g', { batchable: true })).resolves.toBeDefined();
+
+    expect(enqueues).toBe(2);
+    expect(ctx.fetchPendingMessages).toHaveBeenCalledTimes(1);
   });
 
   it('hands a second refusal up as the typed one, never looping on a drain that left frames behind', async () => {

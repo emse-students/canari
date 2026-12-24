@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
 import { refusalIsTemporary, refusalRetiresInvitation } from './deviceKeyPackage';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
@@ -81,6 +82,20 @@ describe('asking for one device KeyPackage', () => {
     });
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('says why a 404 body is unreadable (a proxy page) instead of reading it as silence', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(new Response('<html>bad gateway</html>', { status: 404 }));
+
+    expect(await api(fetchFn).fetchDeviceKeyPackage('u1', 'd1')).toEqual({
+      kind: 'unanswered',
+      detail: 'a 404 with no reason in it',
+    });
+    expect(debug.mock.calls.flat().join(' ')).toContain('404 carries no readable JSON body');
+    debug.mockRestore();
   });
 
   /**

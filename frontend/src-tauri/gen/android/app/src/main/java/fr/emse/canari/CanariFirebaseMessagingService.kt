@@ -5436,6 +5436,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         deviceId: String,
         groupId: String,
         target: String,
+        reachedEpoch: Long,
     ): String
 
     /**

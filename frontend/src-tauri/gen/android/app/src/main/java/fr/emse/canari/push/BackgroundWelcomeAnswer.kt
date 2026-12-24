@@ -44,10 +44,11 @@ object BackgroundWelcomeAnswer {
         ADMIT_REDUNDANT("admit_redundant"),
         /**
          * The commit would strand this device's OWN undelivered frames: committing moves it to
-         * `baseEpoch + 1`, which opens only the last two past epochs, so a frame still queued for the app
-         * from further back would be lost by the phone's own gesture (principle 2). The server read the
-         * queue under the group's lock, after this phone's own read of it ([AdmissionCatchUp]) - a peer
-         * sent in between. Nothing advanced; the app's open drains the queue and admits.
+         * `baseEpoch + 1`, so a frame still queued for the app at exactly `baseEpoch - 2` (readable now,
+         * not after the merge) would be lost by the phone's own gesture (principle 2). Judged by the
+         * server INSIDE the advance's transaction, after this phone's own read of the queue
+         * ([AdmissionCatchUp]) - a peer sent in between. Nothing advanced; the app's open drains the
+         * queue and admits.
          */
         QUEUED_FRAME_WOULD_STRAND("queued_frame_would_strand"),
         /** No device is registered under the Welcome's target. */
