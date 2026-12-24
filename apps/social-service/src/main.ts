@@ -12,6 +12,11 @@ import { createUnpackJsonBody } from './packed-body';
 import { PACKED_ROUTES } from './packed-routes';
 import { ChannelService } from './channels/channel.service';
 import { GalleryNoticesService } from './gallery-notices/gallery-notices.service';
+import {
+  assertDevFaultConfigured,
+  devFaultEnabled,
+  devFaultMiddleware,
+} from './dev-fault/dev-fault-hold-departure';
 
 async function bootstrap() {
   // A bad SERVICE_ACCOUNT_USER_ID entry stops the boot HERE, before anything is served
@@ -22,6 +27,8 @@ async function bootstrap() {
   // A bad CAMPUS_TREND_THRESHOLD stops the boot HERE too (posts/trend-threshold.ts): a typo never
   // silently means the default. The effective value is logged, so what a reading ran under is known.
   new Logger('CampusTrend').log(`[TREND_THRESHOLD] ${assertTrendThresholdConfigured()}`);
+  // The dev-only hold-departure seam: refuses to boot when named on any estate but dev's.
+  assertDevFaultConfigured(process.env);
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api');
 
@@ -43,6 +50,11 @@ async function bootstrap() {
   // before any validation (packed-body.ts).
   app.use(createUnpackJsonBody(PACKED_ROUTES));
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));
+  // The dev-only hold-departure seam, registered only on the dev estate and AFTER the parsers, so it
+  // sees the same request the controllers do (dev-fault/dev-fault-hold-departure.ts).
+  if (devFaultEnabled(process.env)) {
+    app.use(devFaultMiddleware);
+  }
 
   await app.listen(Number(process.env.PORT || 3014));
   // A release retires this replica with SIGTERM once its successor is healthy; see the module.
