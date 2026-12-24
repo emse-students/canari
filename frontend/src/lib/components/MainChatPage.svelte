@@ -1156,7 +1156,8 @@
     // Quotes of parents this thread never loaded ask the store whether the parent is a tombstone.
     setDeletedParentLookup(async (conversationId, ids) => {
       const { storage, deviceKeyB64 } = msgCtx();
-      if (!storage) return [];
+      // Null = could not be asked: the quotes ask again once a store exists.
+      if (!storage) return null;
       const { rows } = await storage.getMessagesByIds(conversationId, ids, deviceKeyB64);
       return ids.filter((id) => rows.get(id)?.isDeleted === true);
     });

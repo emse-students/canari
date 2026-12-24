@@ -10,7 +10,10 @@ import {
 /**
  * A QUOTE FOLLOWS ITS PARENT'S CURRENT STATE: held row, a deletion keyed by id, or the store.
  */
-beforeEach(() => resetDeletedQuoteParents());
+beforeEach(() => {
+  resetDeletedQuoteParents();
+  setDeletedParentLookup(null);
+});
 
 describe('isQuoteParentDeleted', () => {
   it('live: a held parent that turns deleted flips the quote', () => {
@@ -71,5 +74,46 @@ describe('resolveDeletedQuoteParents - reload and late learning', () => {
     await resolveDeletedQuoteParents('c', ['p']);
     expect(isQuoteParentDeleted('c', 'p', undefined)).toBe(true);
     err.mockRestore();
+  });
+});
+
+describe('registration order and an absent store', () => {
+  it('a request made BEFORE the lookup registers is queued, then drained at registration', async () => {
+    await resolveDeletedQuoteParents('c', ['early']);
+    expect(isQuoteParentDeleted('c', 'early', undefined)).toBe(false);
+    const lookup = vi.fn(async (_c: string, ids: string[]) => ids);
+
+    setDeletedParentLookup(lookup);
+    await vi.waitFor(() => expect(isQuoteParentDeleted('c', 'early', undefined)).toBe(true));
+    expect(lookup).toHaveBeenCalledWith('c', ['early']);
+  });
+
+  it('a lookup that cannot ask (no storage) does not mark the ids as asked', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lookup = vi
+      .fn<(c: string, ids: string[]) => Promise<string[] | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(['p']);
+    setDeletedParentLookup(lookup);
+
+    await resolveDeletedQuoteParents('c', ['p']);
+    expect(isQuoteParentDeleted('c', 'p', undefined)).toBe(false);
+    await resolveDeletedQuoteParents('c', ['p']);
+    expect(isQuoteParentDeleted('c', 'p', undefined)).toBe(true);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+});
+
+describe('resetDeletedQuoteParents - sign-out and account switch', () => {
+  it('forgets marks, asked ids and queued requests, keeps the page lookup', async () => {
+    markQuoteParentDeleted('c', 'p');
+    await resolveDeletedQuoteParents('c', ['queued']);
+    resetDeletedQuoteParents();
+    expect(isQuoteParentDeleted('c', 'p', undefined)).toBe(false);
+
+    const lookup = vi.fn(async () => []);
+    setDeletedParentLookup(lookup);
+    expect(lookup).not.toHaveBeenCalled();
   });
 });

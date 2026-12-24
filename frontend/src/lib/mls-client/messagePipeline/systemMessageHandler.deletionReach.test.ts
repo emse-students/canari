@@ -107,6 +107,8 @@ describe('handleSystemEvent - a delete_message whose target is stored but not sh
 });
 
 describe('handleSystemEvent - a delete_message that arrives before its target', () => {
+  beforeEach(() => resetDeletedQuoteParents());
+
   it('KEEPS it as a pending mutation - never a message row, never shown', async () => {
     const { ctx, store, storage, conversations } = makeCtx({});
 
@@ -128,6 +130,8 @@ describe('handleSystemEvent - a delete_message that arrives before its target', 
     expect(store.size).toBe(0);
     expect(storage.saveMessagesIfAbsent).not.toHaveBeenCalled();
     expect(conversations.get('g1').messages).toHaveLength(0);
+    // Not yet authorised against an author: no quote shows a placeholder for it.
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
   });
 
   it('keeps nothing from a frame with no server time, and says so at error', async () => {

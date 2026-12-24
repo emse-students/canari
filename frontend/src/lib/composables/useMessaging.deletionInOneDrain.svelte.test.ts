@@ -15,6 +15,10 @@ import { m } from '$lib/paraglide/messages';
 import { handleSystemEvent } from '$lib/mls-client/messagePipeline/systemMessageHandler';
 import { IndexedDbStorage } from '$lib/db/indexeddb';
 import {
+  isQuoteParentDeleted,
+  resetDeletedQuoteParents,
+} from '$lib/utils/chat/deletedQuoteParents.svelte';
+import {
   CONVO,
   DRAIN,
   KEY,
@@ -105,6 +109,21 @@ describe('a message and its mutations delivered in one drain', () => {
       for (const call of spy.mock.calls) expect(JSON.stringify(call)).not.toContain('the deleted');
     }
     expect((await pending(d.storage)).entries).toEqual([]);
+  });
+
+  it('a pending deletion that SETTLES marks the quotes of its message; a refused one does not', async () => {
+    resetDeletedQuoteParents();
+    const d = await device();
+
+    await deleteFrame(d, PEER, 'm1');
+    expect(isQuoteParentDeleted(CONVO, 'm1', undefined)).toBe(false);
+    await bodyFrame(d, PEER, 'm1', 'the deleted text');
+    expect(isQuoteParentDeleted(CONVO, 'm1', undefined)).toBe(true);
+
+    // Someone else's deletion of another body is discarded: nothing is marked.
+    await deleteFrame(d, OTHER, 'm2');
+    await bodyFrame(d, PEER, 'm2', 'stands');
+    expect(isQuoteParentDeleted(CONVO, 'm2', undefined)).toBe(false);
   });
 
   it('finding 1 - a deletion that came first is no message row: not shown, not in the digest, not relayed', async () => {
