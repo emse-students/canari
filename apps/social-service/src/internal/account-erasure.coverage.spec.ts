@@ -75,6 +75,8 @@ const RAW_TABLES = [
   'vss_pairing_messages',
   'read_grants',
   'read_grant_journal',
+  // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
+  'read_grant_readers',
   'channel_message_client_tombstones',
   // Migration 203's unread-mention entries: the named reader, until they have read the message.
   'channel_unread_mentions',
@@ -182,6 +184,23 @@ const migrationSql = (): string[] =>
     .sort()
     .map((f) => readFileSync(join(MIGRATIONS, f), 'utf8'));
 
+/**
+ * The tables the migrations leave behind, in file order: a table a later migration drops is gone
+ * from the schema, and one re-created after a drop is back.
+ */
+function tablesAfterMigrations(): Set<string> {
+  const created = new Set<string>();
+  for (const sql of migrationSql()) {
+    for (const m of sql.matchAll(
+      /CREATE TABLE IF NOT EXISTS "?([a-z_]+)"?|^CREATE TABLE "?([a-z_]+)"? \(|^DROP TABLE IF EXISTS "?([a-z_]+)"?;/gm
+    )) {
+      if (m[1] ?? m[2]) created.add((m[1] ?? m[2])!);
+      else created.delete(m[3]);
+    }
+  }
+  return created;
+}
+
 /** The columns of the migration-only tables, from their `CREATE TABLE`. */
 function rawColumns(): FoundColumn[] {
   const out: FoundColumn[] = [];
@@ -237,20 +256,27 @@ describe('account erasure coverage (social)', () => {
 
   it('knows every table the migrations create without an entity', () => {
     const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
-    const created = new Set<string>();
-    // In file order: a table a later migration drops is gone from the schema (246 drops 132's
-    // switch table), and one re-created after a drop is back.
-    for (const sql of migrationSql()) {
-      for (const m of sql.matchAll(
-        /CREATE TABLE IF NOT EXISTS "?([a-z_]+)"?|^CREATE TABLE "?([a-z_]+)"? \(|^DROP TABLE IF EXISTS "?([a-z_]+)"?;/gm
-      )) {
-        if (m[1] ?? m[2]) created.add((m[1] ?? m[2])!);
-        else created.delete(m[3]);
-      }
-    }
+    const created = tablesAfterMigrations();
     const unknown = [...created].filter((t) => !entityTables.has(t) && !RAW_TABLES.includes(t));
     expect(unknown).toEqual([]);
     expect(RAW_TABLES.filter((t) => !created.has(t))).toEqual([]);
+  });
+
+  it('has no erasure statement naming a table the migrations dropped, unless it is existence-guarded', () => {
+    const live = tablesAfterMigrations();
+    const entityTables = new Set(entityColumns().map((c) => c.key.split('.')[0]));
+    const stale = ERASURE_STATEMENTS.filter((s) => {
+      if (s.ifTable) return false;
+      const table = /(?:FROM|UPDATE)\s+"?([a-z_]+)"?/.exec(s.sql)?.[1];
+      return table !== undefined && !live.has(table) && !entityTables.has(table);
+    }).map((s) => s.label);
+    expect(stale).toEqual([]);
+  });
+
+  it('a guarded statement names the table it is guarded on', () => {
+    for (const s of ERASURE_STATEMENTS.filter((x) => x.ifTable)) {
+      expect(s.sql).toContain(s.ifTable);
+    }
   });
 
   it('gives every column that can hold an account id a disposition', () => {

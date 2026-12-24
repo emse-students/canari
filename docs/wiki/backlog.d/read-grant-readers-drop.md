@@ -1,3 +1,14 @@
+## P3 - Drop the retired `read_grant_readers` table (held migration)
+
+target: 1.12.4
+
+The first half is built (the account erasure checks the catalogue, `ErasureStatement.ifTable`, and skips `read_grant_readers` once it is gone); what is left is the DROP.
+
+**THE CONDITION (corrected 2026-12-24, deep review of the first draft).** The drop ships only in a stable AFTER the one that carries the guarded erasure. Before that, the rollback target (v1.12.2 and every 1.12.3 alpha) still runs `DELETE FROM read_grant_readers` and `UPDATE read_grant_readers` inside the ONE erasure transaction: a rollback after the drop would abort every account erasure (GDPR Art. 17). With the guarded erasure in the rollback target, the drop is safe even under a rollback. Servers before 1.12.2 also still read the table (live watch rule, bell, comment search, post gate), so no target older than 1.12.2 may remain either. The migration is HELD: it merges only with the approval line ready, because a held migration on `main` blocks every release at gate 6 until approved ([held](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)).
+
+**Build plan** (written for the first draft, kept as the plan): add `apps/social-service/src/migrations/246_read_grant_readers_drop.sql` (number free at the time of writing), classify it with `bun infrastructure/local/migration-class.mjs --write`, add an integration test of the drop, a second run and the rollback block, then delete the table's classification in `account-erasure.ts`, its `ifTable` guards and its coverage entries, the `132_read_grant_readers.sql` loads of fixtures that only needed the table (132 also added `post_notifications."commentId"` and the widened journal check: keep those), the register of processing's line, and this file. The journal lines `cmt_show` / `cmt_hide` stay (append-only record). In the integration specs the table lookup is `to_regclass('read_grant_readers')`, unqualified: tables live in a scratch schema. The file:
+
+```sql
 -- canari:hold-for-owner - a DROP TABLE: `read_grant_readers`, the retired per-reader switch "voit les
 -- commentaires" created by migration 132 (docs/wiki/backlog.d entry `read-grant-readers-drop`; the
 -- switch was retired by the owner on 2026-12-23, decision
@@ -39,3 +50,4 @@ BEGIN;
 DROP TABLE IF EXISTS read_grant_readers;
 
 COMMIT;
+```

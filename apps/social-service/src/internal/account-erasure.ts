@@ -16,6 +16,7 @@
  *
  * The reasoning per decision is on docs/wiki/account-erasure.md.
  */
+import { Logger } from '@nestjs/common';
 import type { StoredComment as RemovableComment } from '../posts/comment-identity';
 import { pruneEmptyTombstones } from '../posts/comment-removal';
 import { directoryLine } from '../associations/published-carte';
@@ -173,6 +174,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'document_reviewer_grants.userId': { action: 'delete' },
   'read_grants.user_id': { action: 'delete' },
+  // The named reader's switch "voit les commentaires" (migration 132): theirs, gone with them.
+  'read_grant_readers.user_id': { action: 'delete' },
   // The claim already turned the legacy row into a `user_tags` row (deleted above); what is left is
   // the name it was matched on, which is the last nominative trace.
   'legacy_cotisations.claimedByUserId': { action: 'delete' },
@@ -301,6 +304,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'content_reports.reviewedBy': { action: 'anonymise' },
   'content_reports.reportedUserId': { action: 'anonymise' },
   'read_grants.granted_by': { action: 'anonymise' },
+  'read_grant_readers.updated_by': { action: 'anonymise' },
   // WP-PIN (migration 127): a pin is the space's promotion, not the pinner's - it stays, unsigned.
   'post_space_pins.pinned_by': { action: 'anonymise' },
   'read_grant_journal.user_id': { action: 'anonymise' },
@@ -545,6 +549,14 @@ export interface ErasureStatement {
   /** Short name for the log line. */
   label: string;
   sql: string;
+  /**
+   * A table the statement names that may be ABSENT: retired and dropped by a later migration, while
+   * an older image (a rollback target) or a newer one still runs this erasure. The runner asks the
+   * catalogue before it (`to_regclass`, a fact) and skips the statement when the table is gone;
+   * it never runs the statement to learn it from the error, which would abort the whole erasure
+   * transaction (GDPR Art. 17). Any other statement names a table that must exist.
+   */
+  ifTable?: string;
 }
 
 /**
@@ -937,6 +949,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   { label: 'reviewer_grants', sql: `DELETE FROM document_reviewer_grants WHERE "userId" = $1` },
   { label: 'read_grants', sql: `DELETE FROM read_grants WHERE user_id = $1` },
   {
+    label: 'read_grant_readers',
+    sql: `DELETE FROM read_grant_readers WHERE user_id = $1`,
+    ifTable: 'read_grant_readers',
+  },
+  {
     label: 'legacy_cotisations',
     sql: `DELETE FROM legacy_cotisations WHERE "claimedByUserId" = $1`,
   },
@@ -1056,6 +1073,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE content_reports SET "reportedUserId" = $2 WHERE "reportedUserId" = $1`,
   },
   { label: 'read_grants_by', sql: `UPDATE read_grants SET granted_by = $2 WHERE granted_by = $1` },
+  {
+    label: 'read_grant_readers_by',
+    sql: `UPDATE read_grant_readers SET updated_by = $2 WHERE updated_by = $1`,
+    ifTable: 'read_grant_readers',
+  },
   {
     label: 'space_pins_by',
     sql: `UPDATE post_space_pins SET pinned_by = $2 WHERE pinned_by = $1`,
@@ -1876,6 +1898,14 @@ export async function keptPostMediaIds(db: ErasureDb, userId: string): Promise<s
     .filter((id): id is string => typeof id === 'string');
 }
 
+const ERASURE_LOG = new Logger('AccountErasure');
+
+/** Whether `table` exists on the connection's search path, read from the catalogue. */
+async function tableExists(db: ErasureDb, table: string): Promise<boolean> {
+  const rows = await db.read<{ t: string | null }>(`SELECT to_regclass($1) AS t`, [table]);
+  return rows[0]?.t != null;
+}
+
 /**
  * Runs `statements` in order on `db` (the caller's transaction) and returns the rows each one
  * changed, by label, leaving out the ones that changed nothing - the log line's `rows=`.
@@ -1887,6 +1917,12 @@ export async function runErasureStatements(
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   for (const statement of statements) {
+    if (statement.ifTable && !(await tableExists(db, statement.ifTable))) {
+      ERASURE_LOG.log(
+        `[ERASURE] ${statement.label}: table ${statement.ifTable} is absent, skipped`
+      );
+      continue;
+    }
     const affected = await db.write(statement.sql, erasureParams(statement, userId));
     if (affected > 0) counts[statement.label] = affected;
   }

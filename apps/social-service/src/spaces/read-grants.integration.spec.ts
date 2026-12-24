@@ -679,6 +679,7 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
           `SELECT action FROM read_grant_journal WHERE user_id = 'grantOn' ORDER BY at, action`
         );
         expect(rows).toEqual([{ action: 'revoke' }]);
+        expect((await client.query(`SELECT 1 FROM read_grant_readers`)).rows).toEqual([]);
       } finally {
         await client.query('ROLLBACK');
       }
@@ -696,32 +697,6 @@ maybe('nominative read grants against PostgreSQL (migration 078 included)', () =
           `INSERT INTO read_grant_journal (user_id, campus, action, actor) VALUES ('x', 'gardanne', 'cmt_show', 'a')`
         )
       ).rejects.toThrow(/read_grant_journal_campus_check/);
-    });
-
-    it('migration 246 drops the retired switch table, is idempotent, and its rollback block re-creates it empty', async () => {
-      const exists = async () =>
-        (await client.query(`SELECT to_regclass('read_grant_readers') AS t`)).rows[0].t;
-      expect(await exists()).not.toBeNull();
-      await client.query(migration('246_read_grant_readers_drop.sql'));
-      expect(await exists()).toBeNull();
-      await client.query(migration('246_read_grant_readers_drop.sql'));
-      expect(await exists()).toBeNull();
-      // 132's other effects survive the drop: the journal still takes a switch line.
-      await client.query(
-        `INSERT INTO read_grant_journal (user_id, campus, action, actor) VALUES ('x', NULL, 'cmt_show', 'a')`
-      );
-      const lines = migration('246_read_grant_readers_drop.sql').split('\n');
-      const from = lines.findIndex((l) => l.includes('-- DOWN BEGIN'));
-      const to = lines.findIndex((l) => l.includes('-- DOWN END'));
-      expect(to).toBeGreaterThan(from);
-      await client.query(
-        lines
-          .slice(from + 1, to)
-          .map((l) => l.replace(/^--\s{3}-- ?/, ''))
-          .join('\n')
-      );
-      expect(await exists()).not.toBeNull();
-      expect((await client.query(`SELECT 1 FROM read_grant_readers`)).rows).toEqual([]);
     });
   });
 });

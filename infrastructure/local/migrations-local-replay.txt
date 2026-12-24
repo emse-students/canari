@@ -357,4 +357,3 @@ replay apps/social-service/src/migrations/242_sealed_state_erased_status.sql SET
 replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET timeout, transaction wrapper, CREATE TABLE
 replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
-skip apps/social-service/src/migrations/246_read_grant_readers_drop.sql DROP TABLE IF is not schema-only

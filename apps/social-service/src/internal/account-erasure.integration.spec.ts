@@ -66,15 +66,21 @@ const TABLES = [
   ]),
 ].sort();
 
-/** The `CREATE TABLE IF NOT EXISTS <table> (...);` text of a migration, for a table the estate lacks. */
+/**
+ * The `CREATE TABLE IF NOT EXISTS <table> (...);` text of a migration, for a table the estate lacks -
+ * or null when the migrations END without the table (a later one drops it): re-creating a dropped
+ * table here would hide a statement that still names it, which production would refuse.
+ */
 function createFromMigrations(table: string): string | null {
   const dir = join(__dirname, '..', 'migrations');
+  let ddl: string | null = null;
   for (const file of readdirSync(dir).sort()) {
     const sql = readFileSync(join(dir, file), 'utf8');
     const m = new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`).exec(sql);
-    if (m) return m[0];
+    if (m && ddl === null) ddl = m[0];
+    if (new RegExp(`^DROP TABLE IF EXISTS ${table};`, 'm').test(sql)) ddl = null;
   }
-  return null;
+  return ddl;
 }
 
 /** The `ADD COLUMN IF NOT EXISTS "<column>" <type>` clause a migration adds `column` with. */
@@ -496,5 +502,15 @@ maybe('account erasure against PostgreSQL', () => {
     const again = await erase();
     expect(again.cartesWithheld).toEqual([]);
     expect(await tablesStillNaming(ERASED)).toEqual([]);
+  }, 120_000);
+
+  it('an erasure still succeeds once the retired read_grant_readers table is dropped', async () => {
+    // The table is guarded by an existence check, never by catching its absence: an older or newer
+    // image runs this erasure on either side of the drop, and a failed statement would abort the whole
+    // transaction (GDPR Art. 17).
+    await client.query(`DROP TABLE read_grant_readers`);
+    const present = await client.query(`SELECT to_regclass('read_grant_readers') AS t`);
+    expect(present.rows[0].t).toBeNull();
+    await expect(erase()).resolves.toBeDefined();
   }, 120_000);
 });
