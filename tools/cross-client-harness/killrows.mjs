@@ -427,7 +427,7 @@ export function refreshCookieAtKill({ memoryExpiresS, diskExpiresS }) {
  * The refresh cookie's lifetime the server sets (`SESSION_TTL_SECONDS`, auth-sessions.service.ts), so
  * a cookie's expiry minus this is the moment the browser received its last rotation.
  */
-export const REFRESH_COOKIE_TTL_S = 7 * 24 * 60 * 60;
+export const REFRESH_COOKIE_TTL_S = 30 * 24 * 60 * 60;
 
 /** How long after a Set-Cookie Chrome's cookie store is taken to have committed it to disk. */
 export const COOKIE_COMMIT_MS = 35_000;
