@@ -10804,7 +10804,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return null
         }
         Log.d(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} named by the names the device holds")
-        return Pair(answer.optString("workspace"), answer.optString("channel"))
+        // An empty value is an ABSENT name, never a blank one: `optString` answers "" for a missing or
+        // null key, and a banner titled " - #" would be worse than the unnamed-salon word.
+        val workspace = answer.optString("workspace").takeIf { it.isNotEmpty() }
+        val channel = answer.optString("channel").takeIf { it.isNotEmpty() }
+        if (workspace == null || channel == null) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} the names answer carries an empty name (workspace=${workspace != null} channel=${channel != null})")
+            return null
+        }
+        return Pair(workspace, channel)
     }
 
     /**

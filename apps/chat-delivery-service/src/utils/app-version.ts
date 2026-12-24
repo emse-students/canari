@@ -13,20 +13,33 @@ function core(raw: string): number[] | null {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
 
+/** Whether `raw` carries a pre-release suffix (`1.5.4-alpha.2`); build metadata (`+x`) is not one. */
+function isPreRelease(raw: string): boolean {
+  return /^[^-+]*-/.test(raw.trim());
+}
+
 /**
  * Whether a device's reported build (`key_package.deviceAppVersion`) is at least `floor`: `true`,
  * `false`, or `null` when the build is not known (never reported, or unreadable). The caller decides
- * what unknown means; a pre-release suffix is ignored (`1.5.4-alpha.2` is a `1.5.4` build).
+ * what unknown means. By default a pre-release suffix is ignored (`1.5.4-alpha.2` is a `1.5.4`
+ * build): every floor table of this service and its SQL twin in social-service read it so. With
+ * `strictPreRelease` the semver order holds instead: a pre-release is BELOW its own `x.y.z`
+ * (`1.5.4-alpha.2` is not at least `1.5.4`), for a floor an alpha of that version cannot meet
+ * because it predates the capability (the device-composed salon title).
  */
 export function appVersionAtLeast(
   version: string | null | undefined,
-  floor: string
+  floor: string,
+  options: { strictPreRelease?: boolean } = {}
 ): boolean | null {
   const have = version ? core(version) : null;
   const want = core(floor);
   if (!have || !want) return null;
   for (let i = 0; i < 3; i++) {
     if (have[i] !== want[i]) return have[i] > want[i];
+  }
+  if (options.strictPreRelease && version && isPreRelease(version) && !isPreRelease(floor)) {
+    return false;
   }
   return true;
 }
@@ -65,11 +78,19 @@ export function keysKnownBy<K extends string>(
  * The data key a SALON push carries to ask for the device-composed title (sealed community state,
  * E2c): its value is the oldest build that composes `<community> - #<salon>` itself from the sealed
  * native copy of the names. Read and REMOVED by `MessagingService.sendPushToUser`, never forwarded.
- * A device KNOWN to run that build or a later one is sent the channel id only (no
+ * A device KNOWN to run that build or a later one (a pre-release of the floor's own `x.y.z` is
+ * EARLIER, semver order) AND KNOWN to be Android ({@link DEVICE_COMPOSE_PLATFORMS}) is sent the channel id only (no
  * {@link DEVICE_COMPOSED_NAME_KEYS}, the title {@link CONTENT_FREE_CHANNEL_TITLE}); every other
  * device, an unknown build included, is sent exactly what the caller built. Absent: nobody is.
  */
 export const COMPOSE_TITLE_FROM_DATA_KEY = 'composeTitleFrom';
+
+/**
+ * The push platforms whose native reader of the sealed names exists. iOS joins when E2c PR 4 (the
+ * notification service extension) ships and adds its platform here; until then an iOS token is
+ * always sent the names, whatever its build. An unknown platform is not in the set.
+ */
+export const DEVICE_COMPOSE_PLATFORMS: readonly string[] = ['android'];
 
 /** The payload fields that spell a name the server read in clear: gone for a device that composes. */
 export const DEVICE_COMPOSED_NAME_KEYS = ['workspaceName', 'channelName'] as const;

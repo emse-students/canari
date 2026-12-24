@@ -624,6 +624,30 @@ pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesErase<'a>(
     })
 }
 
+/// A Java string of `answer`, else of the fixed `fallback`, else a NULL `jstring`: a panic inside an
+/// `extern "system"` function aborts the process, so a string that cannot be built is logged and
+/// answered null (Kotlin's try/catch around the call reads it as unreadable) and never unwrapped.
+#[cfg(target_os = "android")]
+fn jstring_or_null<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    answer: &str,
+    fallback: &str,
+) -> jni::objects::JString<'a> {
+    match env.new_string(answer) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("[JNI_ANSWER] answer string not built ({e}) - sending the fixed fallback");
+            match env.new_string(fallback) {
+                Ok(s) => s,
+                Err(e2) => {
+                    log::error!("[JNI_ANSWER] fallback string not built ({e2}) - answering null");
+                    jni::objects::JString::from(jni::objects::JObject::null())
+                }
+            }
+        }
+    }
+}
+
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
 /// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
 /// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
@@ -673,8 +697,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         )
     })()
     .unwrap_or_else(|| unreadable.to_string());
-    env.new_string(&answer)
-        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
+    jstring_or_null(&mut env, &answer, unreadable)
 }
 
 /// The names this phone holds for a salon (`channel_names.json`, sealed, written by the WebView),
@@ -710,8 +733,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         )
     })()
     .unwrap_or_else(|| unreadable.to_string());
-    env.new_string(&answer)
-        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
+    jstring_or_null(&mut env, &answer, unreadable)
 }
 
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one

@@ -69,6 +69,7 @@ import { categoryOfDataPush, pushKindOf } from './push-category';
 import {
   appVersionAtLeast,
   COMPOSE_TITLE_FROM_DATA_KEY,
+  DEVICE_COMPOSE_PLATFORMS,
   CONTENT_FREE_CHANNEL_TITLE,
   MIN_APP_VERSION_DATA_KEY,
   stripDeviceComposedNames,
@@ -10538,6 +10539,23 @@ export class MessagingService {
   }
 
   /**
+   * The build each of the tokens' devices reports (`key_package.deviceAppVersion`, same user and
+   * device id as the token), by device id. Read ONCE per push and shared by the floor and the
+   * device-composed title; an empty list reads nothing.
+   */
+  private async readDeviceVersions(
+    tokens: PushToken[],
+    userId: string
+  ): Promise<Map<string, string | null | undefined>> {
+    if (tokens.length === 0) return new Map();
+    const rows = await this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: { userId: true, deviceId: true, deviceAppVersion: true },
+    });
+    return new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
+  }
+
+  /**
    * Drops the tokens of devices KNOWN to run a build older than `minAppVersion` (the device registry's
    * `deviceAppVersion`, keyed by the same user and device id as the token): a push that names a
    * screen an older build answers with a 404 is not worth ringing it. A device whose build was never
@@ -10546,17 +10564,13 @@ export class MessagingService {
    */
   private async tokensAbleToOpen(
     tokens: PushToken[],
+    versionOf: Map<string, string | null | undefined>,
     userId: string,
     minAppVersion: string | undefined,
     traceId: string,
     untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
-    const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
     let unknown = 0;
     const kept = tokens.filter((t) => {
       const able = appVersionAtLeast(versionOf.get(t.deviceId), minAppVersion);
@@ -10757,8 +10771,13 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
+    const versionOf =
+      minAppVersion || composeFrom
+        ? await this.readDeviceVersions(allTokens, userId)
+        : new Map<string, string | null | undefined>();
     const pushTokens = await this.tokensAbleToOpen(
       allTokens,
+      versionOf,
       userId,
       minAppVersion,
       traceId,
@@ -10776,8 +10795,9 @@ export class MessagingService {
         wakeOnly,
       });
     }
-    const { onDevice, withNames } = await this.splitByNameComposition(
+    const { onDevice, withNames } = this.splitByNameComposition(
       pushTokens,
+      versionOf,
       userId,
       composeFrom,
       traceId,
@@ -10808,29 +10828,31 @@ export class MessagingService {
   }
 
   /**
-   * Splits one account's tokens by whether the device's KNOWN build composes the channel title
-   * itself (`appVersionAtLeast(build, floor) === true`). A build never reported, or unreadable, is
-   * NOT in the first group: it keeps the payload that names things, which is the only title it can
-   * draw (the legacy path stays until its floor passes, it is not a fallback of the new one). Said
-   * once per push when the instruction changed something.
+   * Splits one account's tokens by whether the device composes the channel title itself: its
+   * platform is in {@link DEVICE_COMPOSE_PLATFORMS} (Android only until the iOS reader of PR 4
+   * ships; an unknown platform is not) AND its KNOWN build is at least `floor` in semver order
+   * (`appVersionAtLeast(build, floor, { strictPreRelease: true }) === true`, so an alpha of the
+   * floor's own version, which predates the reader, is not). A build never reported, or unreadable,
+   * is NOT in the first group: it keeps the payload that names things, which is the only title it
+   * can draw (the legacy path stays until its floor passes, it is not a fallback of the new one).
+   * Said once per push. The build is the one registered: a device that downgrades keeps its higher
+   * stored version until it registers again.
    */
-  private async splitByNameComposition(
+  private splitByNameComposition(
     tokens: PushToken[],
+    versionOf: Map<string, string | null | undefined>,
     userId: string,
     floor: string,
     traceId: string,
     untraced: boolean
-  ): Promise<{ onDevice: PushToken[]; withNames: PushToken[] }> {
-    if (tokens.length === 0) return { onDevice: [], withNames: [] };
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
-    const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
+  ): { onDevice: PushToken[]; withNames: PushToken[] } {
     const onDevice: PushToken[] = [];
     const withNames: PushToken[] = [];
     for (const t of tokens) {
-      (appVersionAtLeast(versionOf.get(t.deviceId), floor) === true ? onDevice : withNames).push(t);
+      const composes =
+        DEVICE_COMPOSE_PLATFORMS.includes(t.platform) &&
+        appVersionAtLeast(versionOf.get(t.deviceId), floor, { strictPreRelease: true }) === true;
+      (composes ? onDevice : withNames).push(t);
     }
     if (!untraced) {
       this.logger.log(
