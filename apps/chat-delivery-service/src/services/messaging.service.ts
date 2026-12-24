@@ -66,7 +66,13 @@ import {
   PUSH_DELIVERY_RECORDER,
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
-import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import {
+  appVersionAtLeast,
+  COMPOSE_TITLE_FROM_DATA_KEY,
+  CONTENT_FREE_CHANNEL_TITLE,
+  MIN_APP_VERSION_DATA_KEY,
+  stripDeviceComposedNames,
+} from '../utils/app-version';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
@@ -10700,6 +10706,7 @@ export class MessagingService {
       [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
       [UNTRACED_DATA_KEY]: untracedFlag,
       [WAKE_ONLY_DATA_KEY]: wakeOnlyFlag,
+      [COMPOSE_TITLE_FROM_DATA_KEY]: composeFrom,
       ...data
     } = rawData;
     const wakeOnly = wakeOnlyFlag === 'true';
@@ -10758,6 +10765,100 @@ export class MessagingService {
       untraced
     );
 
+    // A SALON PUSH MAY NAME ITS CHANNEL BY ID ONLY, to the devices whose build composes the title
+    // itself from the sealed native copy of the names (sealed-names-slice-e2-cd.md, E2c PR 2). The
+    // instruction is read here and never forwarded. Absent: every device is sent exactly what the
+    // caller built, as before.
+    if (!composeFrom) {
+      return this.deliverSocialPush(userId, pushTokens, title, body, data, inline, {
+        traceId,
+        untraced,
+        wakeOnly,
+      });
+    }
+    const { onDevice, withNames } = await this.splitByNameComposition(
+      pushTokens,
+      userId,
+      composeFrom,
+      traceId,
+      untraced
+    );
+    const contentFree = stripDeviceComposedNames(data);
+    const [named, bare] = await Promise.all([
+      this.deliverSocialPush(userId, withNames, title, body, data, inline, {
+        traceId,
+        untraced,
+        wakeOnly,
+      }),
+      this.deliverSocialPush(
+        userId,
+        onDevice,
+        CONTENT_FREE_CHANNEL_TITLE,
+        body,
+        contentFree,
+        inline,
+        {
+          traceId,
+          untraced,
+          wakeOnly,
+        }
+      ),
+    ]);
+    return { sent: named.sent + bare.sent, failed: named.failed + bare.failed };
+  }
+
+  /**
+   * Splits one account's tokens by whether the device's KNOWN build composes the channel title
+   * itself (`appVersionAtLeast(build, floor) === true`). A build never reported, or unreadable, is
+   * NOT in the first group: it keeps the payload that names things, which is the only title it can
+   * draw (the legacy path stays until its floor passes, it is not a fallback of the new one). Said
+   * once per push when the instruction changed something.
+   */
+  private async splitByNameComposition(
+    tokens: PushToken[],
+    userId: string,
+    floor: string,
+    traceId: string,
+    untraced: boolean
+  ): Promise<{ onDevice: PushToken[]; withNames: PushToken[] }> {
+    if (tokens.length === 0) return { onDevice: [], withNames: [] };
+    const rows = await this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: { userId: true, deviceId: true, deviceAppVersion: true },
+    });
+    const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
+    const onDevice: PushToken[] = [];
+    const withNames: PushToken[] = [];
+    for (const t of tokens) {
+      (appVersionAtLeast(versionOf.get(t.deviceId), floor) === true ? onDevice : withNames).push(t);
+    }
+    if (!untraced) {
+      this.logger.log(
+        `[SOCIAL_PUSH][${traceId}] device-composed title floor=${floor} user=${userId}: ` +
+          `${onDevice.length} device(s) sent the channel id only, ${withNames.length} sent the names`
+      );
+    }
+    return { onDevice, withNames };
+  }
+
+  /**
+   * Sends one push to the given tokens of one account: the envelope wake where the device takes it,
+   * the full push otherwise. The body of {@link sendPushToUser} after the tokens were chosen, so a
+   * push whose content differs per device group (the device-composed title) runs it once per group.
+   */
+  private async deliverSocialPush(
+    userId: string,
+    pushTokens: PushToken[],
+    title: string,
+    body: string,
+    data: Record<string, string>,
+    inline: Record<string, string>,
+    ctx: { traceId: string; untraced: boolean; wakeOnly: boolean }
+  ): Promise<{ sent: number; failed: number }> {
+    const { traceId, untraced, wakeOnly } = ctx;
+    const say = (line: string): void => {
+      if (!untraced) this.logger.log(line);
+    };
     if (pushTokens.length === 0) {
       say(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
       return { sent: 0, failed: 0 };

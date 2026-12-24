@@ -1,3 +1,4 @@
+import { COMPOSE_TITLE_FROM_DATA_KEY, deviceTitleFloor } from './channel-push-title';
 import {
   Injectable,
   OnApplicationBootstrap,
@@ -6908,6 +6909,10 @@ export class ChannelService implements OnApplicationBootstrap {
       nonce: input.nonce,
       senderId: input.senderId,
     };
+    // The instruction (never a device field) that lets chat-delivery name the channel by id only to
+    // the devices known to compose the title themselves; absent while the switch is OFF.
+    const composeFrom = deviceTitleFloor();
+    if (composeFrom) data[COMPOSE_TITLE_FROM_DATA_KEY] = composeFrom;
 
     const title = this.buildChannelPushTitle(workspaceName, channel.name);
     await Promise.all(

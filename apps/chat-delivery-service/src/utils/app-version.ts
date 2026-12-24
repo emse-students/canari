@@ -60,3 +60,30 @@ export function keysKnownBy<K extends string>(
     return floor === null || appVersionAtLeast(version, floor) === true;
   });
 }
+
+/**
+ * The data key a SALON push carries to ask for the device-composed title (sealed community state,
+ * E2c): its value is the oldest build that composes `<community> - #<salon>` itself from the sealed
+ * native copy of the names. Read and REMOVED by `MessagingService.sendPushToUser`, never forwarded.
+ * A device KNOWN to run that build or a later one is sent the channel id only (no
+ * {@link DEVICE_COMPOSED_NAME_KEYS}, the title {@link CONTENT_FREE_CHANNEL_TITLE}); every other
+ * device, an unknown build included, is sent exactly what the caller built. Absent: nobody is.
+ */
+export const COMPOSE_TITLE_FROM_DATA_KEY = 'composeTitleFrom';
+
+/** The payload fields that spell a name the server read in clear: gone for a device that composes. */
+export const DEVICE_COMPOSED_NAME_KEYS = ['workspaceName', 'channelName'] as const;
+
+/**
+ * The title of a salon push whose names the device composes. It names nothing, so the APNs alert
+ * title (what an iPhone shows if its extension cannot run) and the FCM `title` carry no community
+ * or salon name.
+ */
+export const CONTENT_FREE_CHANNEL_TITLE = 'Canari';
+
+/** `data` without the fields the device composes from its own sealed copy of the names. */
+export function stripDeviceComposedNames(data: Record<string, string>): Record<string, string> {
+  const out = { ...data };
+  for (const k of DEVICE_COMPOSED_NAME_KEYS) delete out[k];
+  return out;
+}

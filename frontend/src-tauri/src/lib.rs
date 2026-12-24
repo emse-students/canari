@@ -677,6 +677,43 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
 }
 
+/// The names this phone holds for a salon (`channel_names.json`, sealed, written by the WebView),
+/// for a salon push that names its channel by id only (sealed community state, E2c): `dataDir`, the
+/// account in `push_context.json`, the salon's id as the push carries it, and `cacheKeyB64`, the
+/// install's native cache key. Answers `{"title","workspace","salon"}` or `{"title":null,"reason":
+/// "<token>"}` (`commands::channel_names::channel_names_answer`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeChannelNames<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    channel_id: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let unreadable = r#"{"title":null,"reason":"jni-arguments"}"#;
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let channel: String = env.get_string(&channel_id).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
+        Some(
+            commands::channel_names::channel_names_answer(
+                std::path::Path::new(&dir),
+                &user,
+                key.as_ref(),
+                &channel,
+            )
+            .to_string(),
+        )
+    })()
+    .unwrap_or_else(|| unreadable.to_string());
+    env.new_string(&answer)
+        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
+}
+
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one
 /// implementation both platforms share (`mobile::background::open_graine_push`). `signatureB64` is
 /// empty when the push carried none. Returns the same JSON as `nativeDecryptMessageWithKey`.
