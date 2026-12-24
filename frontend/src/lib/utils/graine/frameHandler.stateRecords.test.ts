@@ -24,6 +24,9 @@ import {
   registerChannelWorkspace,
   registerCommunityHistoryVisibility,
   setGraineRepairListener,
+  setGraineStateSeedListener,
+  holdGraineRepairs,
+  releaseGraineRepairs,
   setGraineRuntime,
   scopeForChannel,
 } from './runtime';
@@ -338,6 +341,130 @@ describe('a state record is no conversation', () => {
 
     expect(heard).toEqual([[PUBLIC_SALON]]);
     setGraineRepairListener(null);
+  });
+});
+
+describe('a state seed re-reads the opened names of its community (sealed-names E2)', () => {
+  afterEach(() => setGraineStateSeedListener(null));
+
+  it('a stored state seed of each kind names its community, once, with no conversation re-read', async () => {
+    const { storage } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    const conversations: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    setGraineRepairListener((ids) => conversations.push(ids));
+
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'community', workspaceId: WS }), 's-c'))
+    );
+    await handle(seedFrame(await v2SeedFor(stateText({ kind: 'roles', workspaceId: WS }), 's-r')));
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'salon', channelId: PUBLIC_SALON }), 's-s'))
+    );
+
+    expect(heard).toEqual([[WS], [WS], [WS]]);
+    expect(conversations).toEqual([]);
+    setGraineRepairListener(null);
+  });
+
+  it('a seed that is refused re-reads nothing', async () => {
+    const { storage } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+
+    await handle(
+      seedFrame(await v2SeedFor(stateText({ kind: 'salon', channelId: UNLISTED_SALON }), 's-no'))
+    );
+
+    expect(heard).toEqual([]);
+  });
+
+  it('a seed whose endorsement signature is bad, or one already held, re-reads nothing', async () => {
+    const { storage, rows } = memoryStorage();
+    wire(storage);
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    const channelId = stateText({ kind: 'community', workspaceId: WS });
+
+    const forged = await v2SeedFor(channelId, 's-forged');
+    const bad = new Uint8Array(forged.endorsement);
+    bad[0] ^= 0xff;
+    await handle(seedFrame({ ...forged, endorsement: bad }));
+    expect(rows.has('s-forged')).toBe(false);
+    expect(heard).toEqual([]);
+
+    // The same session again, at the same floor: held already, so nothing new to open.
+    const good = await v2SeedFor(channelId, 's-good');
+    await handle(seedFrame(good));
+    expect(heard).toEqual([[WS]]);
+    await handle(seedFrame(good));
+    expect(heard).toEqual([[WS]]);
+  });
+
+  it('a listener that throws at the close of a drain neither loses the conversations nor the next announcement', () => {
+    const conversations: string[][] = [];
+    let calls = 0;
+    setGraineRepairListener((ids) => conversations.push(ids));
+    setGraineStateSeedListener(() => {
+      calls += 1;
+      throw new Error('boom');
+    });
+
+    holdGraineRepairs();
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS }), PUBLIC_SALON]);
+    expect(() => releaseGraineRepairs()).not.toThrow();
+    expect(calls).toBe(1);
+    expect(conversations).toEqual([[PUBLIC_SALON]]);
+
+    announceGraineRepair([stateText({ kind: 'roles', workspaceId: WS })]);
+    expect(calls).toBe(2);
+    setGraineRepairListener(null);
+  });
+
+  it('a sign-out inside a drain forgets the held communities: the next account flushes none of them', () => {
+    const heard: string[][] = [];
+    holdGraineRepairs();
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    setGraineRuntime(null);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    releaseGraineRepairs();
+    expect(heard).toEqual([]);
+  });
+
+  it('a seed that lands before the shell mounted is re-read when the listener is wired, once', () => {
+    const heard: string[][] = [];
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    expect(heard).toEqual([]);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([[WS]]);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([[WS]]);
+  });
+
+  it('a sign-out forgets the communities kept for a listener not yet wired', () => {
+    const heard: string[][] = [];
+    announceGraineRepair([stateText({ kind: 'community', workspaceId: WS })]);
+    setGraineRuntime(null);
+    setGraineStateSeedListener((ids) => heard.push(ids));
+    expect(heard).toEqual([]);
+  });
+
+  it('inside a drain the communities are held and re-read once at its close', () => {
+    const heard: string[][] = [];
+    setGraineStateSeedListener((ids) => heard.push(ids));
+
+    holdGraineRepairs();
+    announceGraineRepair([
+      stateText({ kind: 'community', workspaceId: WS }),
+      stateText({ kind: 'salon', channelId: PUBLIC_SALON }),
+      stateText({ kind: 'roles', workspaceId: WS }),
+    ]);
+    expect(heard).toEqual([]);
+    releaseGraineRepairs();
+
+    expect(heard).toEqual([[WS]]);
   });
 });
 

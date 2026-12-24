@@ -229,7 +229,7 @@
     CHANNEL_CONVERSATION_PREFIX,
     isChannelConversationId,
   } from '$lib/utils/chat/channelCrypto';
-  import { setGraineRepairListener } from '$lib/utils/graine/runtime';
+  import { setGraineRepairListener, setGraineStateSeedListener } from '$lib/utils/graine/runtime';
   import {
     channelService,
     type ChannelWritePolicy,
@@ -2215,6 +2215,19 @@
       }
     });
 
+    // A sealed-state SEED that arrives after its record event (or after the listing) is what lets a
+    // name open; the record is not announced again, so the seed's arrival re-reads the community's
+    // names through the same coalesced call a record event uses (sealed-names, slice E2).
+    setGraineStateSeedListener((workspaceIds) => {
+      for (const workspaceId of workspaceIds) {
+        void globalChannels.refreshOpenedNames(
+          channelsCtx(),
+          { workspaceDbId: workspaceId },
+          'a state seed arrived'
+        );
+      }
+    });
+
     // THE RECONNECT, NOT THE BROWSER'S `online` ALONE: `connectivity.onReconnect` fires on the first
     // answer after an `online` hint or a transport failure - the one proof that a listing
     // which gave up on a dead link can now succeed. The decision (retry, or owe it to the listing in
@@ -2279,6 +2292,7 @@
       setSignOutHandler(null);
       setVisitorSignOutHandler(null);
       setGraineRepairListener(null);
+      setGraineStateSeedListener(null);
     };
   });
 
