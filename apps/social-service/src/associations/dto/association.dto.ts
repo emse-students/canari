@@ -7,7 +7,6 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
-  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -317,6 +316,26 @@ export class UpdateAssociationNotesDto {
   ciphertext?: string;
 }
 
+/**
+ * The series rule of a calendar event, shaped for the request-size guard (`request-body-leaves.spec.ts`):
+ * its leaves are declared (at most 14 weekdays, one interval, one end date). Every field stays loosely
+ * typed on purpose: the typed codes (`RECURRENCE_*`) come from `normaliseRecurrence`, which a generic
+ * validation error would pre-empt, so only the size of `weekdays` is bounded here.
+ */
+export class RecurrenceRuleDto {
+  /** ISO weekdays 1..7; the cap leaves room for duplicates, which the rule drops. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(14)
+  weekdays?: unknown[];
+
+  @IsOptional()
+  intervalWeeks?: unknown;
+
+  @IsOptional()
+  until?: unknown;
+}
+
 export class CreateAssociationCalendarEventDto {
   @IsString()
   @IsNotEmpty()
@@ -383,8 +402,9 @@ export class CreateAssociationCalendarEventDto {
    * generic validation error would pre-empt. `startsAt` is the first session.
    */
   @IsOptional()
-  @IsObject()
-  recurrence?: Record<string, unknown>;
+  @ValidateNested()
+  @Type(() => RecurrenceRuleDto)
+  recurrence?: RecurrenceRuleDto;
 
   /**
    * Associations ASKED to co-organise this event (D39): each gets a `coorganise` proposal and
@@ -439,8 +459,9 @@ export class UpdateAssociationCalendarEventDto {
    */
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
-  @IsObject()
-  recurrence?: Record<string, unknown> | null;
+  @ValidateNested()
+  @Type(() => RecurrenceRuleDto)
+  recurrence?: RecurrenceRuleDto | null;
 
   /**
    * The co-organisers the form now names (D39; cap in the service, see the create DTO): a new one is proposed, a pending one left

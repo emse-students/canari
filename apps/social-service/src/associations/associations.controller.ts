@@ -142,6 +142,8 @@ export const INSTITUTION_DELETE_ADMIN_ONLY = 'INSTITUTION_DELETE_ADMIN_ONLY';
   docId: 'uuid',
   entryId: 'uuid',
   eventId: 'uuid',
+  // An occurrence key (a stamped start the agenda serves): parsed by `parseOccurrenceKey`, no row key.
+  key: 'opaque',
   productId: 'uuid',
   purchaseId: 'uuid',
   tagId: 'uuid',

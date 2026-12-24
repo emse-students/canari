@@ -369,6 +369,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'association_calendar_events.reachSpaces': NO_ACCOUNT(
     "the formation x campus pairs an institution's calendar event targets (migration 165)"
   ),
+  'association_calendar_events.recurrence': NO_ACCOUNT(
+    'the series rule of an event: weekdays, a week interval and an end date (migration 249)'
+  ),
   'channel_messages.attachments': NO_ACCOUNT('encrypted attachment references of a salon message'),
   'channel_members.readMarks': NO_ACCOUNT('channel id -> read time of one member'),
   'channel_members.clearedMarks': NO_ACCOUNT('channel id -> clear time of one member'),

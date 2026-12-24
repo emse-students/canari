@@ -1,4 +1,14 @@
-import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
+import { AssociationCalendarEvent } from './association-calendar-event.entity';
 
 /**
  * WHAT AN ASSOCIATION CHANGED IN ONE SERIES (migration 249, docs/wiki/frontend/modules/calendar-recurrence.md).
@@ -10,15 +20,28 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 
  * user id here, nothing to erase with an account.
  */
 @Entity('association_calendar_event_exceptions')
-@Index('association_calendar_event_exceptions_unique', ['eventId', 'originalStart', 'scope'], {
-  unique: true,
-})
+@Unique('association_calendar_event_exceptions_unique', ['eventId', 'originalStart', 'scope'])
+@Check('association_calendar_event_exceptions_scope_check', `scope IN ('one', 'following')`)
+@Check(
+  'association_calendar_event_exceptions_move_check',
+  `(move_status IS NULL) = (shift_minutes IS NULL AND duration_minutes IS NULL)
+    AND (move_status IS NULL OR move_status IN ('pending', 'validated', 'rejected'))`
+)
 export class AssociationCalendarEventException {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid', {
+    primaryKeyConstraintName: 'association_calendar_event_exceptions_pkey',
+  })
   id: string;
 
   @Column({ type: 'uuid', name: 'event_id' })
   eventId: string;
+
+  @ManyToOne(() => AssociationCalendarEvent, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'event_id',
+    foreignKeyConstraintName: 'association_calendar_event_exceptions_event_id_fkey',
+  })
+  event?: AssociationCalendarEvent;
 
   @Column({ type: 'timestamptz', name: 'original_start' })
   originalStart: Date;
@@ -54,6 +77,6 @@ export class AssociationCalendarEventException {
   @Column({ type: 'text', name: 'move_rejection_reason', nullable: true })
   moveRejectionReason: string | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt: Date;
 }

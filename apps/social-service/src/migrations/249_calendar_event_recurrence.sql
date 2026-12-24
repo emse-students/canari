@@ -35,7 +35,7 @@ ALTER TABLE association_calendar_events
   CHECK ((recurrence IS NULL) = ("recurrenceUntil" IS NULL));
 
 CREATE TABLE IF NOT EXISTS association_calendar_event_exceptions (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
   event_id uuid NOT NULL REFERENCES association_calendar_events (id) ON DELETE CASCADE,
   original_start timestamptz NOT NULL,
   scope varchar(16) NOT NULL,
