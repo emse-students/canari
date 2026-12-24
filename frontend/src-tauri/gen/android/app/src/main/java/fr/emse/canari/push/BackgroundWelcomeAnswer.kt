@@ -42,6 +42,15 @@ object BackgroundWelcomeAnswer {
          * and the same bytes would be refused again for that target.
          */
         ADMIT_REDUNDANT("admit_redundant"),
+        /**
+         * The commit would strand this device's OWN undelivered frames: committing moves it to
+         * `baseEpoch + 1`, so a frame still queued for the app at exactly `baseEpoch - 2` (readable now,
+         * not after the merge) would be lost by the phone's own gesture (principle 2). Judged by the
+         * server INSIDE the advance's transaction, after this phone's own read of the queue
+         * ([AdmissionCatchUp]) - a peer sent in between. Nothing advanced; the app's open drains the
+         * queue and admits.
+         */
+        QUEUED_FRAME_WOULD_STRAND("queued_frame_would_strand"),
         /** No device is registered under the Welcome's target. */
         WELCOME_TARGET_UNKNOWN("welcome_target_unknown"),
         /** The Welcome's target is not on the roster, or not entitled to the key group. */
@@ -307,6 +316,9 @@ object BackgroundWelcomeAnswer {
             Refusal.ADMIT_REDUNDANT ->
                 "REFUSED admit_redundant - the target's seat already holds this answer (joined, or its Welcome " +
                     "is queued); a stale ask - the Add is cleared, not answered again from this mls.bin"
+            Refusal.QUEUED_FRAME_WOULD_STRAND ->
+                "REFUSED queued_frame_would_strand - a frame still queued for this device would become unreadable " +
+                    "once the Add merged; the Add is cleared, the app's open drains the queue and admits"
             Refusal.WELCOME_TARGET_UNKNOWN, Refusal.WELCOME_TARGET_NOT_MEMBER ->
                 "REFUSED ${outcome.token} - the server does not admit this target; the Add is cleared, " +
                     "not answered again from this mls.bin"

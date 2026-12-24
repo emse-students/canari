@@ -328,3 +328,37 @@ export function queuedFrameEpochs(heads: Array<string | null | undefined>): Queu
 
 /** The most queued frames one read of a device's queue inspects: past it the bound is unknown. */
 export const QUEUED_FRAME_EPOCHS_ROW_CAP = 128;
+
+/**
+ * What a member commit at `baseEpoch` would do to the committing device's own queued frames, read
+ * from {@link QueuedFrameEpochs}.
+ *
+ * WHY THE GATE ASKS (2026-12-24, review of #5254): the committer is at `G = baseEpoch` and opens
+ * frames sealed at `G`, `G - 1` and `G - 2` ({@link MLS_MAX_PAST_EPOCHS}). Committing moves it to
+ * `G + 1`, which opens `G + 1`, `G` and `G - 1`: so a frame sealed at exactly `G - 2` is readable now
+ * and unreadable once the commit merges - lost by the committer's OWN gesture, which no peer can
+ * repair. A frame older than that is ALREADY lost and no commit changes it, so it is not counted
+ * (this is the same condition as the background Add's `strands_a_queued_frame`).
+ *
+ * `stranded` is ascending; `unknown` is true when the queue could not be read in full (an
+ * unreadable header, a queue over {@link QUEUED_FRAME_EPOCHS_ROW_CAP}): the bound is then NOT known.
+ */
+export function framesStrandedByCommit(
+  queued: QueuedFrameEpochs,
+  baseEpoch: number
+): { stranded: number[]; unknown: boolean } {
+  return {
+    stranded: queued.epochs.filter(
+      (e) => !isBeyondPastEpochWindow(e, baseEpoch) && isBeyondPastEpochWindow(e, baseEpoch + 1)
+    ),
+    unknown: queued.unreadable > 0,
+  };
+}
+
+/**
+ * The reason the commit gate answers (`{accepted: false, reason, currentEpoch}`, nothing advanced)
+ * when a member commit would strand the committing device's own queued frames
+ * ({@link framesStrandedByCommit}). The epoch did not move: the committer drains its queue and
+ * submits again, and a background Add leaves the group to the app's open.
+ */
+export const QUEUED_FRAME_WOULD_STRAND_REASON = 'queued_frame_would_strand';

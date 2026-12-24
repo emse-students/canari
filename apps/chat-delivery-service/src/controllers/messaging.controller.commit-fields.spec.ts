@@ -55,6 +55,16 @@ describe('MessagingController - POST mls/commit passes a client commit only', ()
     expect(validateCommit).toHaveBeenCalledWith(clientCommit, 'alice');
   });
 
+  it('passes afterDrain only when it is exactly true', async () => {
+    await controller.validateCommit({ ...clientCommit, afterDrain: true }, 'alice');
+    expect(validateCommit).toHaveBeenLastCalledWith({ ...clientCommit, afterDrain: true }, 'alice');
+    await controller.validateCommit(
+      { ...clientCommit, afterDrain: 'yes' as unknown as boolean },
+      'alice'
+    );
+    expect(validateCommit).toHaveBeenLastCalledWith(clientCommit, 'alice');
+  });
+
   it('never hands the gate a Welcome, so a foreground commit stores none', async () => {
     const withWelcome = {
       ...clientCommit,

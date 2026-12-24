@@ -297,6 +297,7 @@ import {
   SEAT_CLAIM_OVERTAKEN_REASON,
   COMMIT_LOCK_BUDGET_SPENT_REASON,
   ADMIT_REFUSED_REASON,
+  isQueueStrandRefusal,
 } from '$lib/mls-client/CommitRefusedError';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { commitRateLimitRemainingMs, noteCommitRateLimited } from '$lib/mls-client/commitRateLimit';
@@ -403,6 +404,12 @@ interface CommitTransactionOptions {
    * The commit itself is the same; only the checkpoint and its first request are shared.
    */
   batchable?: boolean;
+  /**
+   * Set by {@link BaseMlsService.runCommitTransaction} on the ONE rebuild that follows a
+   * `queued_frame_would_strand` refusal and a drain of the queue: the request carries `afterDrain`, so
+   * the gate accepts it. Callers never set it.
+   */
+  afterDrain?: boolean;
 }
 
 /** What an accepted commit hands its caller. */
@@ -7909,31 +7916,77 @@ export abstract class BaseMlsService implements IMlsService {
       throw new FollowerTabCommitError(groupId);
     }
     if (this.commitsFenced) throw commitsFencedRefusal(groupId, 'commit');
-    // Where this commit's time goes, for the acceptance line (`commitHoldTiming.ts`).
-    const timing = startCommitHoldTiming();
-    if (opts.batchable) {
-      const arrival = this.messageScheduler.stampArrival();
-      return new Promise<CommitTransactionResult>((resolve, reject) => {
-        if (
-          this.commitBatches.enqueue({ groupId, stageFn, opts, timing, arrival, resolve, reject })
-        ) {
-          this.startCommitBatch();
-        }
-      });
+    /** ONE run of the commit, from its hold to its answer; the strand refusal below runs it twice. */
+    const run = async (): Promise<CommitTransactionResult> => {
+      // Where this commit's time goes, for the acceptance line (`commitHoldTiming.ts`).
+      const timing = startCommitHoldTiming();
+      if (opts.batchable) {
+        const arrival = this.messageScheduler.stampArrival();
+        return new Promise<CommitTransactionResult>((resolve, reject) => {
+          if (
+            this.commitBatches.enqueue({ groupId, stageFn, opts, timing, arrival, resolve, reject })
+          ) {
+            this.startCommitBatch();
+          }
+        });
+      }
+      return this.runCommitUnderMlsLock(groupId, async () =>
+        // RAISED UNDER THE MLS MUTEX, WHICH IS WHAT MAKES IT DEADLOCK-FREE: a send that sees this
+        // barrier provably does not hold the mutex, so it blocks nothing the drain inside waits for.
+        // The section covers stage through merge - the whole window in which this device's notion
+        // of the epoch and the server's can disagree. See `epochSendBarrier`.
+        runAsEpochAdvance(groupId, async () => {
+          markCommitGranted(timing);
+          // ONE BUDGET FOR THE WHOLE HOLD, settlement and rebuilds included (`COMMIT_LOCK_HOLD_BUDGET_MS`):
+          // the lock this runs under guards every exclusive MLS section (the drain borrows it only
+          // while a request is on the network - `submitRecorded`), and this group's own frames.
+          return this.commitAttemptsLocked(
+            groupId,
+            stageFn,
+            opts,
+            timing,
+            commitLockHoldEndsAt(),
+            1
+          );
+        })
+      );
+    };
+    let out: CommitTransactionResult;
+    try {
+      out = await run();
+    } catch (refused) {
+      if (!isQueueStrandRefusal(refused)) throw refused;
+      // THE GATE REFUSED THIS COMMIT BECAUSE IT WOULD LOSE FRAMES STILL QUEUED FOR THIS DEVICE
+      // (`queued_frame_would_strand`, principle 2). Nothing advanced and the stage is cleared; the
+      // hold of the refused run is released, which the drain below needs. Reading and acknowledging
+      // the queue is what lifts the refusal - the server reads the queue it still holds - so it is
+      // drained and the commit built again, ONCE, flagged `afterDrain` so the gate accepts it. A second
+      // refusal is reachable only against an older or misbehaving server (one that ignores the flag);
+      // it is handed up as the typed refusal it is, never looped on. The retry is a rebuild on the tree the drain left, not a copy of the first stage.
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... refused ${refused.reason} at epoch ${refused.baseEpoch}: frames still queued for this device would become unreadable - draining the queue, then building the commit again (once)`
+      );
+      try {
+        await this.fetchPendingMessages([groupId]);
+        await this.waitForGroupQueueIdle('commit-strand-retry', groupId);
+        // THE ACKS OF WHAT THE DRAIN APPLIED ARE ORDERED BEHIND, NOT WAITED FOR ON A CLOCK: the
+        // server judges the retry by the rows it still lists as undelivered.
+        await this.announceAck([]);
+      } catch (drainError) {
+        console.error(
+          `[COMMIT] ${groupId.slice(0, 8)}... the drain before the retry of a ${refused.reason} commit failed - the refusal is handed up: ${String(drainError).slice(0, 160)}`
+        );
+        throw refused;
+      }
+      console.log(
+        `[COMMIT] ${groupId.slice(0, 8)}... queue drained after ${refused.reason} - building the commit again at epoch ${this.getEpoch(groupId)}`
+      );
+      // Built again with the flag: the gate accepts it and says what it lets go at WARN - what a drain
+      // cannot clear (a frame this client keeps unacknowledged on purpose, a row never served) must not
+      // hold a Remove, a revocation or a key update hostage (principle 1). EVERY gesture, batched or not.
+      opts = { ...opts, afterDrain: true };
+      out = await run();
     }
-    const out = await this.runCommitUnderMlsLock(groupId, async () =>
-      // RAISED UNDER THE MLS MUTEX, WHICH IS WHAT MAKES IT DEADLOCK-FREE: a send that sees this
-      // barrier provably does not hold the mutex, so it blocks nothing the drain inside waits for.
-      // The section covers stage through merge - the whole window in which this device's notion
-      // of the epoch and the server's can disagree. See `epochSendBarrier`.
-      runAsEpochAdvance(groupId, async () => {
-        markCommitGranted(timing);
-        // ONE BUDGET FOR THE WHOLE HOLD, settlement and rebuilds included (`COMMIT_LOCK_HOLD_BUDGET_MS`):
-        // the lock this runs under guards every exclusive MLS section (the drain borrows it only
-        // while a request is on the network - `submitRecorded`), and this group's own frames.
-        return this.commitAttemptsLocked(groupId, stageFn, opts, timing, commitLockHoldEndsAt(), 1);
-      })
-    );
     // NO FOLLOW-UP REFRESH HERE, AND ITS ABSENCE IS THE FIX (COMM-22). It used to be a
     // fire-and-forget `refreshGroupInfo` that was the only thing minting the successor base for a
     // staged commit, and losing it stranded the published base one epoch behind. The base now
@@ -8078,7 +8131,9 @@ export abstract class BaseMlsService implements IMlsService {
     // THE REQUEST IS COMPOSED FROM THE RECORD, never from the values in hand, so the first
     // submission and any resubmission are one spelling of the same bytes.
     const read = await this.pendingSubmission(groupId);
-    const submission = read.status === 'recorded' ? composeSubmission(read.record) : null;
+    const composed = read.status === 'recorded' ? composeSubmission(read.record) : null;
+    // THE RE-BUILD AFTER A DRAIN SAYS SO ON THE REQUEST ONLY (`CommitTransactionOptions.afterDrain`).
+    const submission = composed && opts.afterDrain ? { ...composed, afterDrain: true } : composed;
     if (!submission) {
       // The platform staged without the record its contract promises: nothing has been sent,
       // so clearing is safe - and this is a defect of the stage, said as one.
@@ -8618,7 +8673,9 @@ export abstract class BaseMlsService implements IMlsService {
       submission.groupInfo,
       submission.admits,
       submission.removes,
-      submission.invitationSeatGeneration
+      submission.invitationSeatGeneration,
+      // Only the rebuild after a drain says so: every other request keeps its eight arguments.
+      ...(submission.afterDrain ? ([true] as const) : [])
     );
   }
 

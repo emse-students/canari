@@ -348,6 +348,22 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     expect(sendWelcome).not.toHaveBeenCalled();
   });
 
+  it("answers the gate's queued_frame_would_strand as a typed 409, sending no Welcome", async () => {
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      currentEpoch: 7,
+      reason: 'queued_frame_would_strand',
+    });
+
+    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+
+    expect(refusal).toEqual({
+      status: 409,
+      body: { status: 'rejected', reason: 'queued_frame_would_strand', currentEpoch: 7 },
+    });
+    expect(sendWelcome).not.toHaveBeenCalled();
+  });
+
   it('refuses a wrong PushSecret and reaches nothing', async () => {
     await expect(
       controller.sendWelcomeAndCommitPush('PushSecret wrong-one', body)

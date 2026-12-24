@@ -125,6 +125,25 @@ export function rebuildableRefusal(
 }
 
 /**
+ * The reason the gate answers (`{accepted: false, reason, currentEpoch}`) when a member commit would
+ * strand THIS device's own undelivered frames: committing moves the device to `baseEpoch + 1`, which
+ * opens only the last two past epochs, so a frame still queued for it from further back would be
+ * lost by its own gesture. Nothing advanced and the epoch stands: the committer DRAINS its queue
+ * (the frames are read and acknowledged, so none is left to strand) and submits again, once
+ * ({@link isQueueStrandRefusal}; `BaseMlsService.runCommitTransaction`).
+ */
+export const QUEUED_FRAME_WOULD_STRAND_REASON = 'queued_frame_would_strand';
+
+/**
+ * Whether `error` is the gate's `queued_frame_would_strand` refusal
+ * ({@link QUEUED_FRAME_WOULD_STRAND_REASON}), read off the typed {@link CommitRefusedError}, never
+ * the message.
+ */
+export function isQueueStrandRefusal(error: unknown): error is CommitRefusedError {
+  return error instanceof CommitRefusedError && error.reason === QUEUED_FRAME_WOULD_STRAND_REASON;
+}
+
+/**
  * The reason the gate answers (`{accepted: false, reason, userIds}`) when a commit would give a leaf
  * to a person it may not admit - a departure or a Decline recorded after the Add was decided, a
  * block. Nothing advanced; a commit rebuilt WITHOUT the named people may be submitted again.
