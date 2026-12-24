@@ -310,9 +310,9 @@
   </CommentsDrawer>
 {:else}
   <Modal
+    variant="form"
     open={open && !phoneViewport()}
     {onClose}
-    topAnchored
     title={m.chat_new_discussion_title()}
     bodyClass="flex min-h-0 flex-col overflow-hidden"
   >
@@ -330,6 +330,7 @@
   name anywhere and keeps naming its members as they come and go.
 -->
 <Modal
+  variant="form"
   open={open && naming}
   onClose={() => {
     naming = false;
