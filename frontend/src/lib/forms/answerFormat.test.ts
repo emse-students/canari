@@ -62,6 +62,28 @@ describe('judgeAnswerFormat', () => {
     }
   });
 
+  it('judges a date by the calendar and a time by the clock, stored sortable (G-DATE, G-TIME)', () => {
+    const date: AnswerFormatRule = { format: 'date' };
+    expect(judgeAnswerFormat(date, ' 2026-12-24 ')).toEqual({ ok: true, value: '2026-12-24' });
+    expect(judgeAnswerFormat(date, '2028-02-29').ok).toBe(true);
+    for (const bad of [
+      '2026-02-30',
+      '2027-02-29',
+      '2026-13-01',
+      '24/12/2026',
+      '2026-1-1',
+      '1800-01-01',
+    ]) {
+      expect(judgeAnswerFormat(date, bad)).toEqual({ ok: false, problem: 'not_a_date' });
+    }
+    const time: AnswerFormatRule = { format: 'time' };
+    expect(judgeAnswerFormat(time, '9:05')).toEqual({ ok: true, value: '09:05' });
+    expect(judgeAnswerFormat(time, '23:59')).toEqual({ ok: true, value: '23:59' });
+    for (const bad of ['24:00', '12:60', '1230', '12:5', 'noon']) {
+      expect(judgeAnswerFormat(time, bad)).toEqual({ ok: false, problem: 'not_a_time' });
+    }
+  });
+
   it('accepts any text on a question with no format', () => {
     expect(judgeAnswerFormat({}, ' oui ')).toEqual({ ok: true, value: 'oui' });
     expect(judgeAnswerFormat({ format: 'text' }, 'x')).toEqual({ ok: true, value: 'x' });

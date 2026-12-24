@@ -38,6 +38,8 @@ export function firstItemsFaultQuestion(
     options?: readonly { label?: string }[];
   }[]
 ): string | null {
+  const confirmations = items.filter((item) => item.type === 'confirmation_block');
+  if (confirmations.length > 1) return confirmations[1].id;
   for (const item of items) {
     if (isFormBlock(item)) {
       if (formBlockProblem(item)) return item.id;
