@@ -32,10 +32,10 @@ vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
 import { mount, unmount, flushSync } from 'svelte';
 import MobileHeader from './MobileHeader.svelte';
 
-/** The phone-bar rules of app.css, from `.phone-header {` to the end of the reduced-transparency block. */
+/** The phone-bar rules of app.css, from the bar-height token to the end of the reduced-transparency block. */
 function barRules(): string {
   const css = readFileSync('src/app.css', 'utf8').replaceAll('\r\n', '\n');
-  const from = css.indexOf('.phone-header {');
+  const from = css.indexOf('/* ONE definition of the bar');
   const end = css.indexOf('@media (prefers-contrast: more) {\n  .phone-header', from);
   return css.slice(from, css.indexOf('\n}\n', end) + 3);
 }
@@ -163,11 +163,16 @@ describe('the rules that read the inset', () => {
   it.each([
     'src/lib/components/calendar/AgendaPhone.svelte',
     'src/lib/components/calendar/CalendarScheduleList.svelte',
-    'src/lib/components/bookings/booker/SpaceGrid.svelte',
     'src/routes/posts/+page.svelte',
   ])('%s sticks below the bar, never at the raw top of the wrapper', (file) => {
     const src = readFileSync(file, 'utf8');
     expect(src).toContain('sticky top-(--phone-top-bar-inset)');
     expect(src).not.toMatch(/\bsticky top-0\b/);
+  });
+
+  it('a sticky header inside an inner scroller keeps top-0 (its scrollport is not the wrapper)', () => {
+    const src = readFileSync('src/lib/components/bookings/booker/SpaceGrid.svelte', 'utf8');
+    expect(src).toMatch(/overflow-auto[^"]*"[\s\S]*sticky top-0 z-20/);
+    expect(src).not.toContain('phone-top-bar-inset');
   });
 });

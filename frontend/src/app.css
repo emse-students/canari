@@ -2809,8 +2809,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
    the page ground again and the header is its plain 3.5rem. From 48rem the header is not drawn and the
    rule above (strip painted by the shell) still applies. `--cn-surface` is the SOLID colour here: on a
    translucent-surface page it is redefined translucent, which would stack two transparencies. */
+/* ONE definition of the bar's height: the bar, and the room it covers when it floats, read it. */
+:root {
+  --phone-top-bar-height: 3.5rem;
+}
 .phone-header {
-  height: 3.5rem;
+  height: var(--phone-top-bar-height);
   background: var(--surface-elevated);
   --cn-surface: var(--cn-surface-solid);
 }
@@ -2822,8 +2826,10 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     padding-top: 0;
     background: none;
   }
+  :root[data-phone-header]:not([data-banner-up]) {
+    --phone-top-bar-height: calc(3.5rem + var(--safe-area-inset-top, 0px));
+  }
   :root[data-phone-header]:not([data-banner-up]) .phone-header {
-    height: calc(3.5rem + var(--safe-area-inset-top, 0px));
     padding-top: var(--safe-area-inset-top, 0px);
   }
 }
@@ -2842,7 +2848,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 }
 @media (width < 48rem) {
   :root[data-top-bar-overlay]:not([data-banner-up]) {
-    --phone-top-bar-inset: calc(3.5rem + var(--safe-area-inset-top, 0px));
+    --phone-top-bar-inset: var(--phone-top-bar-height);
   }
   :root[data-top-bar-overlay]:not([data-banner-up]) .phone-header {
     position: absolute;

@@ -16,7 +16,6 @@
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { phoneHeaderControls } from './phoneHeaderControls';
   import { topBarSurface } from '$lib/mobile/topBarSurface';
-  import { Log } from '$lib/utils/Log';
 
   /** Glass or solid, decided once per platform (`topBarSurface.ts`); the status strip follows it in CSS. */
   const surface = topBarSurface();
@@ -30,7 +29,6 @@
     root.setAttribute('data-phone-header', '');
     // Only glass has anything to blur: content scrolls under the bar then (`--phone-top-bar-inset`, app.css).
     if (surface === 'glass') root.setAttribute('data-top-bar-overlay', '');
-    Log.d('TOPBAR', { overlay: surface === 'glass' });
     return () => {
       root.removeAttribute('data-phone-header');
       root.removeAttribute('data-top-bar-overlay');
