@@ -67,6 +67,12 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import {
+  carriesPushNames,
+  composesTitlesOnDevice,
+  contentFreePush,
+  deviceComposedTitlesEnabled,
+} from '../utils/device-composed-titles';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
@@ -10569,6 +10575,39 @@ export class MessagingService {
   }
 
   /**
+   * The tokens whose device composes the channel title itself (sealed names E2c): every token of the
+   * account whose registered build is at least `DEVICE_COMPOSED_TITLES_FLOOR`, joined by user and device
+   * id to the device registry's `deviceAppVersion` exactly as {@link tokensAbleToOpen} does. Empty,
+   * reading nothing, unless the switch is open AND the push names a community or a salon. A device
+   * whose build was never reported is NOT in the set (it keeps the names).
+   */
+  private async tokensComposingTitles(
+    tokens: PushToken[],
+    userId: string,
+    data: Record<string, string>,
+    traceId: string,
+    untraced = false
+  ): Promise<Set<string>> {
+    if (!deviceComposedTitlesEnabled() || !carriesPushNames(data) || tokens.length === 0) {
+      return new Set();
+    }
+    const rows = await this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: { userId: true, deviceId: true, deviceAppVersion: true },
+    });
+    const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
+    const composing = new Set(
+      tokens.filter((t) => composesTitlesOnDevice(versionOf.get(t.deviceId))).map((t) => t.id)
+    );
+    if (!untraced) {
+      this.logger.log(
+        `[SOCIAL_PUSH][${traceId}] device-composed titles user=${userId}: ${composing.size} of ${tokens.length} device(s) sent no names`
+      );
+    }
+    return composing;
+  }
+
+  /**
    * The estate's `push_mode` as an ENVELOPE wake reads it, for one SEND - read once, whatever the
    * number of accounts the send reaches, and never cached across sends. Only called when some
    * destination could take an envelope wake (`isEnvelopeCapable`).
@@ -10773,13 +10812,26 @@ export class MessagingService {
             `${capableCount} envelope-capable device(s) of user=${userId}`
           )
         : 'full';
-    const { envelopes, withheld } = await this.envelopesForWake(
-      userId,
-      pushTokens,
-      { title, body, data, inline },
-      mode,
-      traceId
-    );
+    // E2c: a device whose build composes the channel title itself is sent the content-free form (off
+    // unless the switch is open), so the envelope is stored once per form.
+    const composing = await this.tokensComposingTitles(pushTokens, userId, data, traceId, untraced);
+    const contentOf = (pt: PushToken): { title: string; data: Record<string, string> } =>
+      composing.has(pt.id) ? contentFreePush(title, data) : { title, data };
+    const envelopes = new Map<string, string>();
+    const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
+    for (const form of [true, false]) {
+      const group = pushTokens.filter((pt) => composing.has(pt.id) === form);
+      if (group.length === 0) continue;
+      const answer = await this.envelopesForWake(
+        userId,
+        group,
+        { body, inline, ...(form ? contentFreePush(title, data) : { title, data }) },
+        mode,
+        traceId
+      );
+      answer.envelopes.forEach((id, deviceId) => envelopes.set(deviceId, id));
+      answer.withheld.forEach((reason, tokenId) => withheld.set(tokenId, reason));
+    }
 
     let sent = 0;
     let failed = 0;
@@ -10809,6 +10861,7 @@ export class MessagingService {
         // Android reads the data map (onMessageReceived fires in the background) and nothing else.
         try {
           const envelopeId = envelopes.get(pt.deviceId);
+          const { title: sendTitle, data: sendData } = contentOf(pt);
           delivery.attempted(pt);
           if (envelopeId) {
             // The content-free wake: the device fetches the envelope and runs it through the path
@@ -10825,7 +10878,7 @@ export class MessagingService {
                 // (`reactionCollapseId`) - and what makes its push and the page's notification one.
                 // A post's names the post (`post_activity_<id>`), which a wake must never carry.
                 data.reaction === 'true'
-                  ? buildInternalApnsRequest(title, body, data, pt.locale).collapseId
+                  ? buildInternalApnsRequest(sendTitle, body, sendData, pt.locale).collapseId
                   : undefined
               )
             );
@@ -10840,7 +10893,7 @@ export class MessagingService {
           }
           let half: { inlined: boolean; bytes: number };
           if (pt.platform === 'ios') {
-            const ios = buildInternalApnsHalf(title, body, data, inline, pt.locale);
+            const ios = buildInternalApnsHalf(sendTitle, body, sendData, inline, pt.locale);
             half = ios;
             await getMessaging().send({
               token: pt.token,
@@ -10855,7 +10908,7 @@ export class MessagingService {
               },
             });
           } else {
-            const android = buildInternalAndroidHalf(title, body, data, inline);
+            const android = buildInternalAndroidHalf(sendTitle, body, sendData, inline);
             half = android;
             await getMessaging().send({
               token: pt.token,

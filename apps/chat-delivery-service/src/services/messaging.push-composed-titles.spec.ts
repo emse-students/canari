@@ -1,0 +1,150 @@
+/// <reference types="jest" />
+
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { MessagingService } from './messaging.service';
+import { QueuedMessage } from '../entities/queued-message.entity';
+import { GroupMember } from '../entities/group-member.entity';
+import { Group } from '../entities/group.entity';
+import { KeyPackage } from '../entities/key-package.entity';
+import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
+import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
+import { PushToken } from '../entities/push-token.entity';
+import { MlsCommitLog } from '../entities/mls-commit-log.entity';
+import { MlsGroupInfo } from '../entities/mls-group-info.entity';
+import { RevokedDevice } from '../entities/revoked-device.entity';
+import {
+  CONTENT_FREE_PUSH_TITLE,
+  DEVICE_COMPOSED_TITLES_FLOOR,
+} from '../utils/device-composed-titles';
+
+const fcmSend = jest.fn();
+jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
+jest.mock('firebase-admin/messaging', () => ({
+  getMessaging: jest.fn(() => ({ send: fcmSend })),
+}));
+
+const CHANNEL_PUSH = {
+  type: 'channel',
+  channelId: 'c1',
+  channelName: 'general',
+  workspaceName: 'BDE',
+};
+const TITLE = 'BDE - #general';
+
+/**
+ * Sealed names E2c, the server half: a device whose registered build composes the channel title
+ * itself is sent a content-free title and no names; an older or unknown build, and every push while
+ * the switch is closed, is exactly what it was. Asserted on what reaches FCM, through the real service.
+ */
+describe('MessagingService - device-composed push titles (E2c)', () => {
+  let service: MessagingService;
+  /** deviceId -> registered build; a device absent from it has no key package row. */
+  let builds: Record<string, string>;
+
+  const manager = {
+    findOne: jest.fn().mockResolvedValue(null),
+    query: jest.fn().mockResolvedValue([]),
+  };
+  const pushTokenRepo = { find: jest.fn(), delete: jest.fn(), manager };
+  const keyPackageRepo = { find: jest.fn(), findOne: jest.fn() };
+  const groupRepo = { findOne: jest.fn(), manager };
+  const unusedRepo = { find: jest.fn(), findOne: jest.fn(), delete: jest.fn(), save: jest.fn() };
+
+  const token = (id: string, deviceId: string) => ({
+    id,
+    userId: 'u1',
+    deviceId,
+    token: `tok-${id}`,
+    platform: 'android',
+    locale: null,
+    wakeVersion: 0,
+  });
+
+  /** The data map each device was sent, by token. */
+  const sentData = (): Record<string, Record<string, string>> =>
+    Object.fromEntries(
+      fcmSend.mock.calls.map(([m]: [{ token: string; data: Record<string, string> }]) => [
+        m.token,
+        m.data,
+      ])
+    );
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    delete process.env.PUSH_DEVICE_COMPOSED_TITLES;
+    builds = {};
+    pushTokenRepo.find.mockResolvedValue([
+      token('a', 'new'),
+      token('b', 'old'),
+      token('c', 'ghost'),
+    ]);
+    keyPackageRepo.find.mockImplementation(async () =>
+      Object.entries(builds).map(([deviceId, deviceAppVersion]) => ({
+        userId: 'u1',
+        deviceId,
+        deviceAppVersion,
+      }))
+    );
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        MessagingService,
+        { provide: getRepositoryToken(PushToken), useValue: pushTokenRepo },
+        { provide: getRepositoryToken(Group), useValue: groupRepo },
+        { provide: getRepositoryToken(QueuedMessage), useValue: unusedRepo },
+        { provide: getRepositoryToken(GroupMember), useValue: unusedRepo },
+        { provide: getRepositoryToken(KeyPackage), useValue: keyPackageRepo },
+        { provide: getRepositoryToken(OneTimeKeyPackage), useValue: unusedRepo },
+        { provide: getRepositoryToken(DeviceGroupMembership), useValue: unusedRepo },
+        { provide: getRepositoryToken(MlsCommitLog), useValue: unusedRepo },
+        { provide: getRepositoryToken(MlsGroupInfo), useValue: unusedRepo },
+        { provide: getRepositoryToken(RevokedDevice), useValue: unusedRepo },
+        { provide: 'REDIS_CLIENT', useValue: {} },
+      ],
+    }).compile();
+    service = module.get(MessagingService);
+    builds = { new: DEVICE_COMPOSED_TITLES_FLOOR, old: '1.0.0' };
+  });
+
+  afterAll(() => {
+    delete process.env.PUSH_DEVICE_COMPOSED_TITLES;
+  });
+
+  it('switch on: a composing build gets no names, an older and an unknown build keep them', async () => {
+    process.env.PUSH_DEVICE_COMPOSED_TITLES = '1';
+    await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH });
+    const sent = sentData();
+    expect(sent['tok-a'].title).toBe(CONTENT_FREE_PUSH_TITLE);
+    expect(sent['tok-a'].workspaceName).toBeUndefined();
+    expect(sent['tok-a'].channelName).toBeUndefined();
+    expect(sent['tok-a'].channelId).toBe('c1');
+    for (const t of ['tok-b', 'tok-c']) {
+      expect(sent[t].title).toBe(TITLE);
+      expect(sent[t].workspaceName).toBe('BDE');
+      expect(sent[t].channelName).toBe('general');
+    }
+  });
+
+  it('switch off (the default): every device is sent exactly what it was', async () => {
+    await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH });
+    for (const m of Object.values(sentData())) {
+      expect(m.title).toBe(TITLE);
+      expect(m.workspaceName).toBe('BDE');
+      expect(m.channelName).toBe('general');
+    }
+    expect(keyPackageRepo.find).not.toHaveBeenCalled();
+  });
+
+  it('switch on: a push that names no community or salon is untouched and reads no build', async () => {
+    process.env.PUSH_DEVICE_COMPOSED_TITLES = '1';
+    await service.sendPushToUser('u1', 'Alice', 'hi', { type: 'social', contentKey: 'x' });
+    for (const m of Object.values(sentData())) expect(m.title).toBe('Alice');
+    expect(keyPackageRepo.find).not.toHaveBeenCalled();
+  });
+
+  it('only the exact value 1 opens the switch', async () => {
+    process.env.PUSH_DEVICE_COMPOSED_TITLES = 'true';
+    await service.sendPushToUser('u1', TITLE, 'hello', { ...CHANNEL_PUSH });
+    expect(sentData()['tok-a'].workspaceName).toBe('BDE');
+  });
+});
