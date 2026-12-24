@@ -134,7 +134,7 @@ class MailWatchService : Service() {
                 if (manager.getNotificationChannel(old) == null) continue
                 try {
                     manager.deleteNotificationChannel(old)
-                    Log.i(TAG, "deleted the superseded watch channel $old (LOW importance, replaced by $CHANNEL_ID)")
+                    Log.i(TAG, "deleted the superseded watch channel $old (LOW importance, replaced by $CHANNEL_ID)") // log-safe: a fixed channel id from SUPERSEDED_MAIL_WATCH_CHANNEL_IDS
                 } catch (e: SecurityException) {
                     Log.e(TAG, "could not delete the superseded watch channel $old: ${e.javaClass.simpleName}") // log-safe: a class name
                 }
