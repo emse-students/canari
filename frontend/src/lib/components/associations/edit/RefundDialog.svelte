@@ -112,6 +112,7 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={m.asso_refund_title()}
   dismissible={step !== 'sending'}

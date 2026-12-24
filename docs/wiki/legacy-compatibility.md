@@ -409,7 +409,7 @@ REST: those rows need a count, then a migration.
 | Server `legacyTitle`/`legacyBody` on social/form pushes | clients reading `contentKey` (2026-08-19) | version YES (`v0.14.1`) | none | ~-50 lines server + Kotlin + Swift arms | NOT removed: dropping them leaves an iOS alert EMPTY whenever the NSE does not run, a visible behaviour change, not a removal. Needs a decision and an iPhone reading |
 | Reaction push keeps wire type `social` + a generic `body` (`notify-reaction`; had no entry here) | clients knowing `reaction: 'true'` (2026-08-15) | version YES (`v0.14.0`) | none | server + Kotlin dispatch | NOT removed, same iOS-alert question as the row above |
 | Post `images` field (in and out, `posts.service.ts`; had no entry here) | clients sending `media` | not established | `posts.images` is the column itself | DTO + normaliser | NOT removed: the client switch is undated; find it before judging |
-| Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | `else` arm + migration | owed: log read + count + migration |
+| Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | the column drop | **UNMAPPED 2026-12-24, drop owed in a later release**: measured on production (read-only), 0 rows with `content IS NOT NULL` out of 75070 and no `LEGACY_CONTENT_ROW` line in the delivery log since its container started; the read branches, the `?? queued.content` fallbacks, the entity field and the wake spec case are gone. The drop ships only once the unmapping is in `prod-released` AND dev serves the unmapped image (`git merge-base --is-ancestor <squash> prod-released`); **rollback floor once the drop ships: no image older than the unmapping may serve** ([backlog](backlog.d/drop-queued-message-content-column.md); gate: `migration-drop-column.test.mjs`) |
 | Graine v1 reader | 0 unsigned rows | NO | 373 rows (2026-10-14; re-read 2026-11-14: unchanged, newest 2026-10-09, 0 unsigned rows written since) | - | revisit 2027-10-13 |
 | `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | live YES (floor `1.12.0`); archive NO until 2027-02-14 (the trim runs per write, a quiet key lives up to 90 days past its last write) | Redis history streams | per entry | live branches REMOVED 2026-12-24, replay branches re-dated 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); `message_id` stays, premise refuted |
 | Refresh cookie on `tauri://localhost` | floor AND a desktop measurement | floor YES, measurement NO | none | - | unchanged |
@@ -1872,10 +1872,7 @@ silence: `POST /mls/send` refuses a send with no `proto` (`proto_required`, 400)
 `LEGACY_CONTENT_PATH` lines against 596 sends. The queue records only what was undelivered, so this
 is strong rather than a census. An optional confirmation, not a blocker, is the user's one-off count
 over the 30-day deploy-log archive ([backlog](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
-**Still owed, in their own migration:** the `QueuedMessage.content` column
-([`queued-message.entity.ts`](../../apps/chat-delivery-service/src/entities/queued-message.entity.ts))
-and the read side, `queued.proto ?? queued.content ?? ''` in `push.controller.ts`, which logs
-`LEGACY_CONTENT_ROW` at warn if a row ever carries it. Then this entry goes.
+**Done 2026-12-24:** the read side (`queued.proto ?? queued.content ?? ''` and the `LEGACY_CONTENT_ROW` warn) and the entity field are removed, after a production read of 0 rows with `content` set out of 75070. **Still owed, in a LATER release:** the column drop itself (the unmap-then-drop rule, [backlog](backlog.d/drop-queued-message-content-column.md)). Then this entry goes.
 
 ### No date yet - `kind=reel` on `feed=all` read as the CanaReels viewer list (2026-11-03)
 

@@ -173,6 +173,15 @@ describe('who reads the colour (review of #3539)', () => {
     expect(view).toMatchObject({ id: BDE, color: '#abcdef' });
   });
 
+  it('serves the narrow reach the universal search labels homonyms by', () => {
+    const view = toAssociationView({
+      id: BDE,
+      name: 'BDA',
+      reach: [{ formation: null, campus: 'gardanne' }],
+    });
+    expect(view).toMatchObject({ reach: [{ formation: null, campus: 'gardanne' }] });
+  });
+
   it('has its own read, asking EDIT_PROFILE at the guard', () => {
     const proto = AssociationsController.prototype as unknown as Record<string, object>;
     expect(Reflect.getMetadata(PERM_FLAG_KEY, proto.neutralEventColour)).toBe(

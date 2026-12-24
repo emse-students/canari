@@ -324,21 +324,6 @@ describe('PushController - the wake-up push', () => {
       );
     });
 
-    it('serves a legacy content row as the full push does, and accuses it', async () => {
-      queuedRepo.findOne.mockResolvedValue({
-        id: Q,
-        groupId: 'g1',
-        senderId: 'u2',
-        proto: null,
-        content: 'LEGACY',
-      });
-      describeQueuedFrame.mockResolvedValue(input());
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-      const answer = await fetch();
-      expect(answer.status === 'frame' && answer.fields.proto).toBe('LEGACY');
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('LEGACY_CONTENT_ROW'));
-    });
-
     it('refuses an id that is not a uuid with a 400, before the database sees it', async () => {
       await expect(fetch('false', 'not-a-uuid')).rejects.toBeInstanceOf(BadRequestException);
       expect(queuedRepo.findOne).not.toHaveBeenCalled();

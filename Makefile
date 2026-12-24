@@ -376,6 +376,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/local-migrations.test.mjs
 	@bun .github/scripts/tests/local-spaces-seed.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
+	@bun .github/scripts/tests/migration-drop-column.test.mjs
 	@bash .github/scripts/tests/deploy-registry-retry.test.sh
 	@bash .github/scripts/tests/deploy-replace.test.sh
 	@bash .github/scripts/tests/canari-housekeeping.test.sh

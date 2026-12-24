@@ -590,6 +590,7 @@ push_path_rules() {
   rule '^(\.github/|Makefile$)' "$all_changed" ci-definition bash .github/scripts/local-ci.sh ci-definition
   rule '^(frontend/src|apps/[^/]+/src)/.*\.ts$' "$staged" duplicates bash .github/scripts/local-ci.sh duplicates
   rule '^apps/[^/]+/src/migrations/' "$all_changed" migration-numbers bun "$t/migration-numbers.test.mjs"
+  rule '^apps/[^/]+/src/(migrations/|.*\.entity\.ts$)' "$all_changed" migration-drop-column bun "$t/migration-drop-column.test.mjs"
   rule '^infrastructure/|Dockerfile' "$staged" image-scan-allowlist bun "$t/image-scan-allowlist.test.mjs"
   return 0
 }
