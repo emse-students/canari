@@ -13,13 +13,7 @@ import { RepeatCounter } from '../common/log-repeat';
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
-
-interface ChannelReadBody {
-  /** Whose read mark moves. chat-delivery has proven the caller holds this account's push secret. */
-  userId: string;
-  /** The newest message the reader acknowledged: its server `createdAt`, epoch ms. */
-  at: number;
-}
+import { ChannelReadBodyDto, UserIdBodyDto } from './internal-bodies.dto';
 
 /**
  * The salon questions chat-delivery asks on a device's behalf. `reader` below is the second one.
@@ -52,7 +46,7 @@ export class InternalChannelReadController {
   async read(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('channelId') channelId: string,
-    @Body() body: ChannelReadBody
+    @Body() body: ChannelReadBodyDto
   ): Promise<{ at: number | null }> {
     assertInternalSecret(secret);
     const userId = String(body?.userId ?? '')
@@ -92,7 +86,7 @@ export class InternalChannelReadController {
   async reader(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('channelId') channelId: string,
-    @Body() body: { userId?: unknown }
+    @Body() body: UserIdBodyDto
   ): Promise<{ reader: boolean }> {
     assertInternalSecret(secret);
     const userId = String(body?.userId ?? '')

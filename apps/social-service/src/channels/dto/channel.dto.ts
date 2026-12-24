@@ -1,16 +1,55 @@
-export interface CreateWorkspaceDto {
+import { IsOptional } from 'class-validator';
+import { BoundedArray, NestedIfObject } from '../../common/loose-body';
+
+/*
+ * The JSON bodies of the channel routes are CLASSES, not interfaces, so the global `ValidationPipe`
+ * and the WAF leaf guard (`request-body-leaves.spec.ts`) can see them: a body typed by an interface
+ * erases to `Object` and is neither whitelisted nor measured. The shared host refuses a body of more
+ * than 1000 JSON leaves with a 403 (docs/wiki/infrastructure/request-body-ceiling.md).
+ *
+ * Every field is `@IsOptional()` on purpose: the service already checks each value and answers its
+ * own typed 400, so the decorators only (1) bound the arrays the guard counts and (2) keep each
+ * property on the `whitelist: true` allowlist, without changing what a handler accepts.
+ */
+
+/** Ids one reorder may name (a salon or community order is one leaf an id, so 1000 is the ceiling). */
+export const CHANNEL_ORDER_IDS_MAX = 1000;
+
+/** Members one private-salon access list may name: the three scalar leaves beside it fit under 1000. */
+export const CHANNEL_ACCESS_USER_IDS_MAX = 997;
+
+/**
+ * Mentions one send may carry before the bound bites. The service TRUNCATES a list at 500
+ * (`MAX_NAMED_MENTIONS`), so a message is never refused for its mentions below this number; it sits
+ * where the leaf budget ends (the poll options and about 15 scalars share the 1000 the shared host
+ * allows), and above it the host refuses the body anyway.
+ */
+export const CHANNEL_MENTION_IDS_MAX = 880;
+
+/** Options of one channel poll: the leaf budget left beside the mentions, not a product rule. */
+export const CHANNEL_POLL_OPTIONS_MAX = 100;
+
+/** Options one vote may select: the WAF ceiling, the service decides what a vote means. */
+export const CHANNEL_VOTE_OPTIONS_MAX = 1000;
+
+export class CreateWorkspaceDto {
+  @IsOptional()
   slug: string;
+  @IsOptional()
   name: string;
+  @IsOptional()
   createdBy: string;
 }
 
 /** Reorders a community's salons for everyone: the actor's visible salons, in the new order. */
-export interface ReorderChannelsDto {
+export class ReorderChannelsDto {
+  @BoundedArray(CHANNEL_ORDER_IDS_MAX)
   orderedIds: string[];
 }
 
 /** Reorders the calling user's communities: `orderedIds` in the desired top-to-bottom order. */
-export interface ReorderWorkspacesDto {
+export class ReorderWorkspacesDto {
+  @BoundedArray(CHANNEL_ORDER_IDS_MAX)
   orderedIds: string[];
 }
 
@@ -18,10 +57,12 @@ export interface ReorderWorkspacesDto {
  * A GroupInfo a member has just committed on the community's Graine distribution group, published
  * so the next device can external-join without anyone being online to Welcome it.
  */
-export interface PublishDistributionGroupInfoDto {
+export class PublishDistributionGroupInfoDto {
   /** Serialized MLS GroupInfo, base64. */
+  @IsOptional()
   groupInfo: string;
   /** The epoch it was exported at. Monotonic server-side: a lower one is ignored, never an error. */
+  @IsOptional()
   baseEpoch: number;
   /**
    * The device publishing it, which is ALSO how the device that CREATED the MLS group enters the
@@ -34,6 +75,7 @@ export interface PublishDistributionGroupInfoDto {
    * missing seed either, so nothing repaired it. A private salon with two members did not work.
    * Found on production 2026-08-20.
    */
+  @IsOptional()
   deviceId: string;
 }
 
@@ -52,20 +94,28 @@ export interface WorkspaceInviteDto {
 }
 
 /** Body of the invite-link endpoint. `rotate` is the only way to replace the live token. */
-export interface CreateWorkspaceInviteDto {
+export class CreateWorkspaceInviteDto {
+  @IsOptional()
   expiresAt?: string | null;
+  @IsOptional()
   maxUses?: number | null;
+  @IsOptional()
   rotate?: boolean;
 }
 
-export interface CreateChannelDto {
+export class CreateChannelDto {
+  @IsOptional()
   workspaceId: string;
+  @IsOptional()
   name: string;
+  @IsOptional()
   visibility?: 'public' | 'private';
+  @IsOptional()
   actorUserId: string;
 }
 
-export interface RenameChannelDto {
+export class RenameChannelDto {
+  @IsOptional()
   name: string;
 }
 
@@ -85,50 +135,64 @@ export const CHANNEL_WRITE_POLICIES: ChannelWritePolicy[] = [
 ];
 
 /** Body of the update-channel-access endpoint (the actor is taken from the auth header). */
-export interface UpdateChannelAccessDto {
+export class UpdateChannelAccessDto {
+  @IsOptional()
   isPrivate: boolean;
+  @BoundedArray(CHANNEL_ACCESS_USER_IDS_MAX)
   allowedUserIds: string[];
+  @IsOptional()
   writePolicy?: ChannelWritePolicy;
   /**
    * The `accessRevision` the caller's list was read at (the access read and every successful rewrite
    * answer it). A stale one is refused `409 CHANNEL_ACCESS_CHANGED`; absent is a client older than the
    * revision, whose list may grant but never drop (docs/wiki/legacy-compatibility.md).
    */
+  @IsOptional()
   baseAccessRevision?: number;
 }
 
 /** Body of the update-workspace-member-role endpoint (the actor is taken from the auth header). */
-export interface UpdateWorkspaceMemberRoleDto {
+export class UpdateWorkspaceMemberRoleDto {
+  @IsOptional()
   roleName: string;
 }
 
-export interface ChannelLeaveDto {
+export class ChannelLeaveDto {
+  @IsOptional()
   userId: string;
 }
 
-export interface ChannelInviteDto {
+export class ChannelInviteDto {
+  @IsOptional()
   targetUserId: string;
+  @IsOptional()
   actorUserId: string;
+  @IsOptional()
   roleName?: string;
   /**
    * The admission the inviting device signed for the target (channel-encryption section 25),
    * stored on the target's membership row. Opaque here: members verify it, the server cannot.
    */
+  @IsOptional()
   admissionVoucher?: string;
 }
 
 /** Body of the accept-invite endpoint (the caller is taken from the auth header). */
-export interface AcceptWorkspaceInviteDto {
+export class AcceptWorkspaceInviteDto {
   /**
    * The admission the joiner built from the link's fragment (channel-encryption section 25),
    * stored on the joiner's membership row. Absent for a link that carried none.
    */
+  @IsOptional()
   admissionVoucher?: string;
 }
 
-export interface ChannelUpdateRoleDto {
+export class ChannelUpdateRoleDto {
+  @IsOptional()
   targetUserId: string;
+  @IsOptional()
   actorUserId: string;
+  @IsOptional()
   roleName: string;
 }
 
@@ -138,11 +202,14 @@ export interface ChannelUpdateRoleDto {
  * and option labels live encrypted in the message `ciphertext`, so the server
  * can tally votes and enforce the deadline without ever seeing the plaintext.
  */
-export interface ChannelPollInputDto {
+export class ChannelPollInputDto {
   /** Opaque IDs (>= 2, unique) mirroring the encrypted option labels. */
+  @BoundedArray(CHANNEL_POLL_OPTIONS_MAX)
   optionIds: string[];
+  @IsOptional()
   multipleChoice?: boolean;
   /** ISO date; omitted/null = no deadline. */
+  @IsOptional()
   endsAt?: string | null;
 }
 
@@ -190,13 +257,17 @@ export type ChannelNotificationLevel = 'all' | 'mentions' | 'none';
 export const CHANNEL_NOTIFICATION_LEVELS: ChannelNotificationLevel[] = ['all', 'mentions', 'none'];
 
 /** Body of the set-notification-level endpoint (the user is taken from the auth header). */
-export interface SetChannelNotificationLevelDto {
+export class SetChannelNotificationLevelDto {
+  @IsOptional()
   level: ChannelNotificationLevel;
 }
 
-export interface SendChannelMessageDto {
+export class SendChannelMessageDto {
+  @IsOptional()
   senderId: string;
+  @IsOptional()
   ciphertext: string;
+  @IsOptional()
   nonce: string;
   /**
    * The Graine session the sender sealed this message under, and which key of it.
@@ -205,7 +276,9 @@ export interface SendChannelMessageDto {
    * missing either is one nobody can ever open - including its author. The server holds no seed
    * and cannot supply a default for either.
    */
+  @IsOptional()
   senderSessionId: string;
+  @IsOptional()
   messageIndex: number;
   /**
    * Graine v2 (channel-encryption section 21): the session key's Ed25519 signature over the
@@ -218,6 +291,7 @@ export interface SendChannelMessageDto {
    * is untrusted input, checked at runtime by `assertSigned`. The READER still refuses a row under a
    * v2 session that carries none, which is what keeps a downgrade impossible whatever the server does.
    */
+  @IsOptional()
   signature?: string;
   /**
    * The UUID the client minted for this message - the same one sealed inside the ciphertext
@@ -228,8 +302,11 @@ export interface SendChannelMessageDto {
    * row id (WP-OFF-4); a system notice carries none. Anything that is not a UUID is refused
    * (`CHANNEL_CLIENT_MESSAGE_ID_INVALID`).
    */
+  @IsOptional()
   messageId?: string;
   /** When present, this message is a poll: it is auto-pinned when its author may pin, and accepts votes. */
+  @IsOptional()
+  @NestedIfObject(ChannelPollInputDto)
   poll?: ChannelPollInputDto;
   /**
    * The reel file this message carries, DECLARED in clear beside the ciphertext (migration 122,
@@ -239,12 +316,14 @@ export interface SendChannelMessageDto {
    * a false declaration can only offer up a file of the author's own. A UUID, or absent; anything
    * else is refused (`CHANNEL_REEL_MEDIA_ID_INVALID`).
    */
+  @IsOptional()
   reelMediaId?: string;
   /**
    * Cleartext list of mentioned user ids, attached by the sender so the server can route
    * the `mentions` notification level without decrypting the message. This intentionally
    * exposes WHO is mentioned (never the content) to the server.
    */
+  @BoundedArray(CHANNEL_MENTION_IDS_MAX)
   mentionedUserIds?: string[];
   /**
    * The sender's text carries a PICKED `@[everyone]` token (drawn `@tous` / `@everyone`; a typed
@@ -255,6 +334,7 @@ export interface SendChannelMessageDto {
    * the socket frame honours it. An unvouched one is logged and stays text. See
    * docs/wiki/services/chat-delivery-notification-preferences.md, "@tous".
    */
+  @IsOptional()
   mentionsEveryone?: boolean;
   /**
    * True for a message that must never notify - a reaction (WP-40).
@@ -262,6 +342,7 @@ export interface SendChannelMessageDto {
    * Told rather than inferred: the server cannot read the body and must not have to guess whether
    * it is worth a push. Whether to ring a phone is the ONLY thing this flag says.
    */
+  @IsOptional()
   silent?: boolean;
   /**
    * The MLS frame that carries this message's Graine seed (base64), and the key group it was
@@ -272,7 +353,9 @@ export interface SendChannelMessageDto {
    * `seedGroupId` must be the salon's own key group. Absent from a silent message and from a
    * sender older than the rule.
    */
+  @IsOptional()
   seedFrame?: string;
+  @IsOptional()
   seedGroupId?: string;
 }
 
@@ -287,7 +370,8 @@ export interface GetChannelMessagesQuery {
   before?: string;
 }
 
-export interface UpdateChannelImageDto {
+export class UpdateChannelImageDto {
+  @IsOptional()
   mediaId: string;
 }
 
@@ -298,6 +382,7 @@ export interface UpdateChannelImageDto {
  */
 export type HistoryVisibility = 'shared' | 'joined';
 
-export interface UpdateWorkspaceHistoryVisibilityDto {
+export class UpdateWorkspaceHistoryVisibilityDto {
+  @IsOptional()
   historyVisibility: HistoryVisibility;
 }

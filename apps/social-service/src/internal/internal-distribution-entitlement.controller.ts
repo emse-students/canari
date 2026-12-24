@@ -10,15 +10,7 @@ import {
 import { ChannelService } from '../channels/channel.service';
 import { assertInternalSecret } from './internal-secret.util';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
-
-interface EntitlementBody {
-  /** Which kind of scope owns the key-distribution group: a community, or a private salon. */
-  kind: 'workspace' | 'channel';
-  /** The workspace or channel id - `dm_groups.distributionWorkspaceId` / `distributionChannelId`. */
-  scopeId: string;
-  /** The authenticated committer chat-delivery is about to accept. */
-  userId: string;
-}
+import { DepartureOutcomeBodyDto, DistributionEntitlementBodyDto } from './internal-bodies.dto';
 
 /**
  * "May this person join this key-distribution group" - asked by chat-delivery's commit gate before
@@ -41,7 +33,7 @@ export class InternalDistributionEntitlementController {
   @HttpCode(200)
   async entitlement(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: EntitlementBody
+    @Body() body: DistributionEntitlementBodyDto
   ): Promise<{ entitled: boolean }> {
     assertInternalSecret(secret);
     const kind = body?.kind;
@@ -86,7 +78,7 @@ export class InternalDistributionEntitlementController {
   @HttpCode(200)
   async departureOutcome(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { groupId?: unknown; userId?: unknown; departure?: unknown }
+    @Body() body: DepartureOutcomeBodyDto
   ): Promise<{ outcome: 'departed' | 'cancelled' }> {
     assertInternalSecret(secret);
     const groupId = String(body?.groupId ?? '').trim();
