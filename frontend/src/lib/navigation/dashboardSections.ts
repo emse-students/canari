@@ -311,6 +311,16 @@ const ENTRIES: readonly DashboardEntry[] = [
   },
 ];
 
+/**
+ * The top-level sections the Menu's own rows lead to (`/calendar`, `/associations`, `/vss`...),
+ * derived from {@link ENTRIES} so the Android Back rule (`menuBack.ts`) can never disagree with the
+ * table about what "reached from the Menu" means. The managed organisations' rows live under
+ * `/associations` and `/lists`, both already here.
+ */
+export const MENU_SECTIONS: ReadonlySet<string> = new Set(
+  ENTRIES.flatMap((e) => (typeof e.target === 'string' ? [e.target.split('/')[1] ?? ''] : []))
+);
+
 /** One managed organisation as a row: its logo when it has one, its kind's glyph otherwise. */
 function managedRow(a: MenuOrg): HubRow {
   return {

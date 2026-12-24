@@ -1142,6 +1142,25 @@ class MainActivity : TauriActivity() {
             web.evaluateJavascript("window.__canariBackFromNative&&window.__canariBackFromNative()", null)
             return
         }
+        // A SCREEN REACHED FROM THE MENU WITH NO HISTORY BELOW IT IS NOT A ROOT (Galaxy A32 report,
+        // 2026-12-24: Back in the Agenda left the app). The page answers whether the screen is one of the
+        // Menu's and, if so, replaces itself with the Menu (`menuBack.ts`); the callback runs on the main
+        // thread, so a page that says no (a tab root) leaves exactly as below, no clock involved.
+        if (web != null) {
+            web.evaluateJavascript("window.__canariBackAtRoot?window.__canariBackAtRoot():false") { answer ->
+                if (answer == "true") {
+                    Log.i("MainActivity", "Back with no history on a Menu screen - the page returns to the Menu")
+                } else {
+                    leaveAtRoot()
+                }
+            }
+            return
+        }
+        leaveAtRoot()
+    }
+
+    /** Back at a root with nothing left for the page to take: the call keeps its task, else the app goes to the background. */
+    private fun leaveAtRoot() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && CallForegroundService.running) {
             Log.i("MainActivity", "Back at the root during a call on API ${Build.VERSION.SDK_INT} - moving the task back")
             moveTaskToBack(true)

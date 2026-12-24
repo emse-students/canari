@@ -15,6 +15,7 @@
     onNavigatingToEntry,
   } from '$lib/navigation/navigationMemory';
   import { cancelRestore } from '$lib/navigation/scrollMemory';
+  import { initMenuBack } from '$lib/navigation/menuBack';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
   import { onMount, tick, untrack } from 'svelte';
   import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
@@ -354,6 +355,7 @@
     // The iOS app has no system Back (no back-forward swipe in its WKWebView): its overlays are
     // closed by the app's own edge swipe, and no history entry is written for them.
     const teardownHistory = initHistoryOverlayStack({ systemBack: !isIosTauriRuntime() });
+    const teardownMenuBack = initMenuBack();
     const teardownKeyboard = initKeyboardViewport();
 
     // Reclaim the avatar bucket this client no longer writes. Idempotent, and free once it is gone.
@@ -395,6 +397,7 @@
       stopDeletedAccountGuards();
       disposeDynamicType();
       teardownHistory();
+      teardownMenuBack();
       teardownKeyboard();
       teardownOrientation();
       detachDeviceVolume();
