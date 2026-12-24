@@ -3563,12 +3563,17 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
-   * Hands a leading group's drained edge to every observer holding rows ({@link BulkIngestObserver.onGroupDrained}),
+   * Hands a leading group's drained edge (inside a real catch-up window only) to every observer holding rows ({@link BulkIngestObserver.onGroupDrained}),
    * each isolated like the window's close: one refusing must not stop the next. Not awaited - the
    * drain must not wait on a store - and every rejection is logged.
    */
   protected announceGroupDrained(groupId: string): void {
-    if (this.openBulkIngests.size === 0) return;
+    // ONLY INSIDE A REAL CATCH-UP: a window whose drain started with several frames (the overlay
+    // flag, `pendingCount > 1`). A live single-frame drain closes at once on its own, and announcing
+    // an edge for every ordinary message of the open conversation would be a store and a log line
+    // each for nothing.
+    const inCatchUp = [...this.openBulkIngests.values()].some((p) => p.bufferUi && p.showOverlay);
+    if (!inCatchUp) return;
     for (const observer of this.bulkIngestObservers.slice()) {
       if (!observer.onGroupDrained) continue;
       try {

@@ -226,6 +226,18 @@ describe('BaseMlsService leading group drained edge', () => {
     expect(console.error).toHaveBeenCalledTimes(2);
   });
 
+  it('says nothing for a live single-frame drain: its window closes at once on its own', () => {
+    const ui: BulkIngestObserver = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      onGroupDrained: vi.fn(),
+    };
+    const host = makeEdgeHost([ui], {});
+    host.beginBulkIngest({ bufferUi: true, showOverlay: false });
+    host.announceGroupDrained('g1');
+    expect(ui.onGroupDrained).not.toHaveBeenCalled();
+  });
+
   it('says nothing when no window is open: there is no buffer to show', () => {
     const ui: BulkIngestObserver = {
       onBulkIngestStart: vi.fn(),

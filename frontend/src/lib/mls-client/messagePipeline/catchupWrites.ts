@@ -431,6 +431,17 @@ export function createCatchupWrites(deps: CatchupWritesDeps): CatchupWrites {
     },
     async holdRowsForCheckpoint() {
       holds += 1;
+      // THE DERIVED READ-MARK EFFECTS RUN AT A HOLD TOO: the checkpoint that follows makes the frames
+      // they stand for durable (and marks them seen), and a kill after it could never replay them -
+      // the native banner decision of a mark (`recordNativeReadElsewhere`) would be lost for good.
+      // ORDER: what is applied here is the greatest mark held so far; frames of the same
+      // (conversation, reader, clock) arriving after the hold are held again and applied at the close
+      // (or the next hold), even when older than what was applied here. That is safe because the
+      // effects are monotone in the mark: the tab sync and the receipt are owed only to a frame that
+      // moved the row (`changed` / `advanced`, false for an older mark), and the native decision of
+      // an older mark covers fewer banner lines than the newer one already applied, so it cancels
+      // nothing more and nothing less.
+      applyReadMarkEffects('hold');
       await flush('hold');
       const left = reactions.length + saves.size;
       if (left > 0) {

@@ -1,4 +1,6 @@
 import { leadSelectedConversation } from './leadSelectedConversation';
+import { setMlsReady } from './mlsReadiness';
+import { readFileSync } from 'node:fs';
 
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -33,5 +35,28 @@ describe('leadSelectedConversation', () => {
       },
     }));
     expect(() => stop()).not.toThrow();
+  });
+
+  it('by default reads the READY client: nothing before readiness, the lead once it is set, never a created one', () => {
+    const leadGroup = vi.fn(() => () => {});
+    setMlsReady(false);
+    leadSelectedConversation('group-1')();
+    expect(leadGroup).not.toHaveBeenCalled();
+
+    setMlsReady(true, { leadGroup });
+    leadSelectedConversation('group-1');
+    expect(leadGroup).toHaveBeenCalledWith('group-1');
+    setMlsReady(false);
+  });
+
+  it('the page effect leads through readiness and never calls ensureMls itself', () => {
+    const page = readFileSync('src/lib/components/MainChatPage.svelte', 'utf8');
+    const effect = page.slice(
+      page.indexOf('const leadGroupId'),
+      page.indexOf('const leadGroupId') + 1200
+    );
+    expect(effect).toContain('leadSelectedConversation(groupId)');
+    expect(effect).toContain('session.isLoggedIn');
+    expect(effect).not.toMatch(/ensureMls\(\)\)/);
   });
 });

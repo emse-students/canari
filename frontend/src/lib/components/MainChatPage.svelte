@@ -382,9 +382,10 @@
   $effect(() => {
     const groupId = leadGroupId;
     void session.userId;
-    return untrack(() =>
-      leadSelectedConversation(groupId, () => (session.storage ? session.ensureMls() : null))
-    );
+    // `leadGroupId` reads `isLoggedIn`, the flag MLS readiness is written with: a selection made
+    // before the client exists (a cold start from a notification) leads once it does. The ready
+    // client is read, never `ensureMls()`, which would build one from inside an effect.
+    return untrack(() => leadSelectedConversation(groupId));
   });
 
   /**

@@ -235,6 +235,8 @@ export class MlsPerGroupScheduler {
    * one frame in N while a resume's catch-up applies hundreds of other conversations' frames.
    */
   private readonly leadGroups = new Map<string, number>();
+  /** Leading groups with a frame applied since their last drained edge ({@link announceLeadGroupDrained}). */
+  private readonly leadEdgesOwed = new Set<string>();
 
   /** Waiters for the NEXT frame of one group to be applied, by bucket key. See {@link whenGroupFrameApplied}. */
   private readonly groupFrameWaiters = new Map<
@@ -568,16 +570,27 @@ export class MlsPerGroupScheduler {
 
   /**
    * Tells the drain's hooks that a LEADING group has nothing left ({@link MlsPerGroupDrainHooks.onLeadGroupDrained}).
-   * Only a group some caller asked to lead is announced: the others keep the drain's batched close,
-   * which is what keeps the UI from re-rendering per conversation. The orphan bucket is never a group.
+   * Called after EVERY frame, and it re-checks every leading group that had a frame applied since its
+   * last edge, not only the one just picked: the frame that empties the ORPHAN bucket (which
+   * {@link isGroupIdle} counts against every group) can be what makes the lead idle, and no frame of
+   * the lead follows it. A group is announced once per stretch of its own frames, so an idle lead is
+   * not announced after every frame of the others. The others keep the batched close, which keeps the
+   * UI from re-rendering per conversation. The orphan bucket is never a group.
    */
-  private announceLeadGroupDrained(key: string, hooks?: MlsPerGroupDrainHooks): void {
-    if (key === MLS_QUEUE_ORPHAN_KEY || !this.leadGroups.has(key) || !this.isGroupIdle(key)) return;
-    console.log(`[QUEUE] leading group ${key.slice(0, 8)} is drained - its rows may be shown now`);
-    try {
-      hooks?.onLeadGroupDrained?.(key);
-    } catch (e) {
-      console.error(`[QUEUE] onLeadGroupDrained failed for ${key.slice(0, 8)}:`, e);
+  private announceLeadGroupDrained(appliedKey: string, hooks?: MlsPerGroupDrainHooks): void {
+    if (this.leadGroups.has(appliedKey)) this.leadEdgesOwed.add(appliedKey);
+    for (const key of this.leadEdgesOwed) {
+      if (!this.leadGroups.has(key)) {
+        this.leadEdgesOwed.delete(key);
+        continue;
+      }
+      if (key === MLS_QUEUE_ORPHAN_KEY || !this.isGroupIdle(key)) continue;
+      this.leadEdgesOwed.delete(key);
+      try {
+        hooks?.onLeadGroupDrained?.(key);
+      } catch (e) {
+        console.error(`[QUEUE] onLeadGroupDrained failed for ${key.slice(0, 8)}:`, e);
+      }
     }
   }
 
@@ -1235,21 +1248,31 @@ export class MlsPerGroupScheduler {
     const tiers: Array<keyof GroupBuckets> =
       this.mode === 'tauri' ? ['control', 'welcome', 'messages'] : ['messages'];
 
-    // A LEADING GROUP FIRST ({@link leadGroup}), in its own tier order. The round-robin index is not
-    // advanced by it, and `pruneEmptyKeys` keeps it on the same bucket when the lead's bucket empties
-    // ahead of it, so the other groups resume their turns where they were.
-    for (const key of this.leadGroups.keys()) {
-      const bucket = this.buckets.get(key);
-      if (!bucket) continue;
-      for (const tier of tiers) {
-        if (bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) continue;
+    // A LEADING GROUP FIRST ({@link leadGroup}) - BUT ONLY AMONG THE APPLICATION FRAMES. Tier by tier,
+    // a leading group's frames of that tier are served before the round-robin's, so a lead reorders
+    // nothing across tiers: every group's commits and Welcomes stay ahead of the lead's messages
+    // (a standing lead, the opened conversation, must not starve another group's epoch change - its
+    // messages need it). A commit rides the messages tier (and a Welcome too in `web` mode), so the
+    // lead also waits while another group's next frame there is a Welcome or a commit. The round-robin index is not
+    // advanced by a lead, and `pruneEmptyKeys` keeps it on the same bucket when the lead's bucket
+    // empties ahead of it, so the other groups resume their turns where they were.
+    for (const tier of tiers) {
+      if (tier === 'messages') {
+        const structural = this.pickOtherGroupsStructuralHead();
+        if (structural) {
+          this.pruneEmptyKeys();
+          return structural;
+        }
+      }
+      for (const key of this.leadGroups.keys()) {
+        const bucket = this.buckets.get(key);
+        if (!bucket || bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) {
+          continue;
+        }
         const msg = bucket[tier].shift()!;
         this.pruneEmptyKeys();
         return { key, tier, msg };
       }
-    }
-
-    for (const tier of tiers) {
       const picked = this.pickFromTier(tier);
       if (picked) {
         this.pruneEmptyKeys();
@@ -1258,6 +1281,29 @@ export class MlsPerGroupScheduler {
     }
 
     this.pruneEmptyKeys();
+    return null;
+  }
+
+  /**
+   * Takes the next frame of a group that does not lead when it is a Welcome or a commit: the
+   * structural work a lead must not overtake. A commit always rides the messages tier, and so does
+   * a Welcome in `web` mode (in `tauri` mode the welcome tier was tried before this one). Round-robin
+   * order among such groups; `null` when none holds one (or the commit holds it back).
+   */
+  private pickOtherGroupsStructuralHead(): PickedFrame | null {
+    const n = this.rrKeys.length;
+    for (let offset = 0; offset < n; offset++) {
+      const idx = (this.rrIndex + offset) % n;
+      const key = this.rrKeys[idx];
+      if (this.leadGroups.has(key)) continue;
+      const bucket = this.buckets.get(key);
+      const head = bucket?.messages[0];
+      if (!bucket || !head || (head.isWelcome !== true && head.isCommit !== true)) continue;
+      if (this.isHeldBackByCommit(key, bucket, 'messages')) continue;
+      const msg = bucket.messages.shift()!;
+      this.rrIndex = (idx + 1) % this.rrKeys.length;
+      return { key, tier: 'messages', msg };
+    }
     return null;
   }
 

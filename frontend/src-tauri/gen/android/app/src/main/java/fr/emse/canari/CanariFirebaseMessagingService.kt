@@ -81,7 +81,6 @@ import fr.emse.canari.push.GroupLocality
 import fr.emse.canari.push.GroupPictureAnswer
 import fr.emse.canari.push.KeyGroupPushJoin
 import fr.emse.canari.push.NotificationLevelGate
-import fr.emse.canari.push.OwnDeviceCopy
 import fr.emse.canari.push.OutboxNudge
 import fr.emse.canari.push.PushRecoveryLadder
 import fr.emse.canari.push.PushShowOutcome
@@ -6346,13 +6345,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // happen is worse than no line - it is the one somebody reads while looking for why
             // the state is behind. Reachable only when calls are on, since the skip above
             // returns first.
-            // THIS ACCOUNT'S OWN MESSAGE, WRITTEN ON ANOTHER DEVICE, IS CACHED ALL THE SAME ([OwnDeviceCopy]):
-            // the server sends it silent, and it used to be the one message of a conversation the cache
-            // never held, so it drew only when a whole drain closed. A row, never a banner.
-            if (decrypted != null && OwnDeviceCopy.cachesRow(silent, senderId, myUserId, decrypted.type, decrypted.messageId)) {
-                writeFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, pushServerAt, cacheKey)
-                Log.d(TAG, "FCM silent -> own-device copy cached, no banner (group=${ConversationRef.of(groupId)})")
-            }
             Log.d(TAG, "FCM silent -> nothing to show for a silent frame, and no state was written")
             return 0L
         }

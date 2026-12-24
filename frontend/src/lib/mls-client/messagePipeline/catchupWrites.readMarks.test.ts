@@ -169,4 +169,31 @@ describe('read mark effects inside a window', () => {
     await writes.onBulkIngestEnd(WINDOW);
     expect(apply).toHaveBeenCalledTimes(1);
   });
+
+  it('a checkpoint hold applies the held effects first: a kill after it cannot drop them', async () => {
+    const writes = ledger();
+    writes.onBulkIngestStart(WINDOW);
+    const apply = vi.fn();
+    const entry = {
+      conversationKey: 'a',
+      senderId: 'p1',
+      clock: 'server',
+      at: 900,
+      changed: true,
+      advanced: true,
+      apply,
+    };
+    writes.deferReadMarkEffects(entry);
+
+    const release = await writes.holdRowsForCheckpoint();
+    expect(apply).toHaveBeenCalledTimes(1);
+    release();
+
+    // An OLDER mark of the same reader after the hold is held again and applied at the close, and
+    // being older it moved nothing (the handler states changed/advanced false for it).
+    writes.deferReadMarkEffects({ ...entry, at: 700, changed: false, advanced: false, apply });
+    await writes.onBulkIngestEnd(WINDOW);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenLastCalledWith({ changed: false, advanced: false });
+  });
 });

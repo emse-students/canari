@@ -97,3 +97,50 @@ describe.each(['web', 'tauri'] as const)('onLeadGroupDrained (%s)', (mode) => {
     expect(applied).toEqual(['l1', 'a1']);
   });
 });
+
+describe.each(['web', 'tauri'] as const)('a lead is served after structural work (%s)', (mode) => {
+  it('fires the edge after the frame that empties the ORPHAN bucket, though the lead has no frame left', async () => {
+    const scheduler = new MlsPerGroupScheduler(mode);
+    scheduler.enqueue(msg('lead', 'l1'));
+    scheduler.enqueue({ ...msg('x', 'orphan'), groupId: undefined });
+    scheduler.leadGroup('lead');
+
+    const events: string[] = [];
+    await scheduler.drain(
+      async (m) => {
+        events.push(labelOf(m));
+      },
+      { onLeadGroupDrained: (g) => events.push(`drained:${g}`) }
+    );
+
+    expect(events).toEqual(['l1', 'orphan', 'drained:lead']);
+  });
+
+  it("keeps another group's Welcome ahead of the lead's application messages", async () => {
+    const scheduler = new MlsPerGroupScheduler(mode);
+    scheduler.enqueue(msg('lead', 'l1'));
+    scheduler.enqueue({ ...msg('other', 'welcome'), isWelcome: true });
+    scheduler.leadGroup('lead');
+
+    const applied: string[] = [];
+    await scheduler.drain(async (m) => {
+      applied.push(labelOf(m));
+    });
+
+    expect(applied).toEqual(['welcome', 'l1']);
+  });
+
+  it("keeps another group's commit ahead of the lead's application messages", async () => {
+    const scheduler = new MlsPerGroupScheduler(mode);
+    scheduler.enqueue(msg('lead', 'l1'));
+    scheduler.enqueue({ ...msg('other', 'commit'), isCommit: true });
+    scheduler.leadGroup('lead');
+
+    const applied: string[] = [];
+    await scheduler.drain(async (m) => {
+      applied.push(labelOf(m));
+    });
+
+    expect(applied).toEqual(['commit', 'l1']);
+  });
+});
