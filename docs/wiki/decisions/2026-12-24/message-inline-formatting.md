@@ -18,4 +18,4 @@ Code: `frontend/src/lib/utils/chat/inlineFormat.ts` (parser), `messageDisplay.ts
 
 ## What was not built
 
-No toolbar, shortcut keys or live preview in the composer; no triple-backtick blocks; no `[text](url)` links. A reply quote cut at 100 characters mid-span shows the dangling marker as typed.
+No toolbar, shortcut keys or live preview in the composer; no triple-backtick blocks; no bracket-and-parenthesis link syntax. A reply quote cut at 100 characters mid-span shows the dangling marker as typed.
