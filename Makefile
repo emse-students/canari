@@ -544,6 +544,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/a1plan-selftest.mjs
 	@bun tools/cross-client-harness/archive/seedargs-selftest.mjs
 	@bun tools/cross-client-harness/archive/identity-selftest.mjs
+	@bun tools/cross-client-harness/archive/devproxy-selftest.mjs
+	@bun tools/cross-client-harness/archive/devfault-selftest.mjs
 	@bun tools/cross-client-harness/archive/exit-selftest.mjs
 	@bun tools/cross-client-harness/archive/verdict-selftest.mjs
 	@bun tools/cross-client-harness/archive/staleness-selftest.mjs

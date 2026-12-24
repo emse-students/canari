@@ -11,6 +11,7 @@ import { mount, unmount } from 'svelte';
 const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('$lib/utils/apiFetch', () => api);
 
+import { m } from '$lib/paraglide/messages';
 import PlatformConfigJournal from './PlatformConfigJournal.svelte';
 
 const json = (body: unknown, status = 200) =>
@@ -57,9 +58,11 @@ describe('PlatformConfigJournal', () => {
     );
     await vi.waitFor(() => expect(target.textContent).toContain('Ana Dupont'));
     const text = target.textContent!;
-    expect(text).toContain('pushMode');
-    expect(text).toContain('full');
-    expect(text).toContain('wake');
+    // Plain words: the setting's own label and the picker's option labels, never `pushMode`.
+    expect(text).not.toContain('pushMode');
+    expect(text).toContain(m.admin_platform_push_mode_label());
+    expect(text).toContain(m.admin_platform_push_mode_full());
+    expect(text).toContain(m.admin_platform_push_mode_wake());
     // An erased actor and an empty old value never show as an id or as the word "null".
     expect(text).not.toContain('[deleted]');
     expect(text).not.toContain('null');
