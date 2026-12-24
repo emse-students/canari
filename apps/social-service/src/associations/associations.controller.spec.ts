@@ -31,6 +31,8 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       // The controller asks ONE predicate now; the three tiers it folds in are tested against the
       // real implementation in associations.service.may-act.spec.ts.
       mayAct: jest.fn(() => Promise.resolve(false)),
+      // Read only when the body carries a field an institution reserves (`archived`).
+      kindOf: jest.fn(() => Promise.resolve('association')),
       update: jest.fn((_id: string, patch: unknown) =>
         Promise.resolve({
           id: 'asso1',
@@ -87,7 +89,7 @@ describe('AssociationsController cotisation config gating (D5)', () => {
     expect(result.cotisationEnabled).toBe(true);
   });
 
-  it('lets a global admin change cotisation config, through the same predicate', async () => {
+  it('hands a global admin to the predicate for cotisation config - a member answer, no platform act (2026-12-24)', async () => {
     const { controller, service, productsService } = makeController();
 
     service.mayAct.mockResolvedValue(true);
@@ -97,13 +99,36 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       cotisationMode: 'dated',
     });
 
-    // The admin tier is inside the predicate, so the call still happens - what matters is that the
-    // controller hands it the header instead of branching on it first.
+    // The controller hands the header to the predicate instead of branching on it first, and names
+    // no platform act: the admin edits a shop's settings as a member, or is refused.
     expect(service.mayAct).toHaveBeenCalledWith('user1', 'asso1', expect.any(Number), {
       isGlobalAdmin: true,
+      platformAct: false,
     });
     expect(service.update).toHaveBeenCalled();
     expect(productsService.provisionCotisationProduct).toHaveBeenCalled();
+  });
+
+  it('names archiving, and only archiving, a platform act (owner, 2026-12-24)', async () => {
+    const { controller, service } = makeController();
+    service.mayAct.mockResolvedValue(true);
+
+    await controller.update('asso1', 'user1', 'true', { archived: true });
+
+    expect(service.mayAct).toHaveBeenCalledWith('user1', 'asso1', expect.any(Number), {
+      isGlobalAdmin: true,
+      platformAct: true,
+    });
+  });
+
+  it('refuses an admin who is no member a cotisation setting, with the mayAct answer', async () => {
+    const { controller, service } = makeController();
+    service.mayAct.mockResolvedValue(false);
+
+    await expect(
+      controller.update('asso1', 'user1', 'true', { cotisationEnabled: true })
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.update).not.toHaveBeenCalled();
   });
 
   it('saves a list whose cotisation was stored enabled without provisioning a product, so no 403 follows the write', async () => {

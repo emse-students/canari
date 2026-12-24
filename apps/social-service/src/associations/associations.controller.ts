@@ -34,8 +34,10 @@ import { CONFIRM_PAYMENT_PER_MINUTE } from '../forms/forms.controller';
 import {
   PERM_FLAG_KEY,
   GlobalAdminOrAssociationRoleGuard,
+  MembersOnly,
+  PlatformAct,
 } from './guards/global-admin-or-association-role.guard';
-import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
+import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { ReviewerAccessGuard } from './guards/reviewer-access.guard';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
 import { toAssociationView } from './association.projection';
@@ -81,6 +83,7 @@ import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
   ASSOCIATION_FIELD_RIGHT_MISSING,
   INSTITUTION_PLATFORM_ADMIN_FIELDS,
+  PLATFORM_ACT_FIELDS,
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
@@ -191,19 +194,25 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard, ReviewerAccessGuard)
   @Get('reviewer/documents')
-  listReviewerDocuments() {
-    return this.service.listReviewerDocuments();
+  listReviewerDocuments(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') globalAdmin: string | undefined
+  ) {
+    return this.service.listReviewerDocuments({ userId, isGlobalAdmin: globalAdmin === 'true' });
   }
 
-  /** Lists all document-reviewer grants. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /**
+   * Lists all document-reviewer grants. PLATFORM ADMINS ONLY (owner, 2026-12-24, decision 6): a grant
+   * reads every association's public documents, a cross-space power, so it is not a BDE's to give.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Get('document-reviewers')
   listDocumentReviewers() {
     return this.service.listDocumentReviewers();
   }
 
-  /** Grants document-reviewer access to a user. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /** Grants document-reviewer access to a user. Platform admins only (decision 6, 2026-12-24). */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Post('document-reviewers')
   addDocumentReviewer(
     @Headers('x-user-id') grantedBy: string,
@@ -212,8 +221,8 @@ export class AssociationsController {
     return this.service.addDocumentReviewer(dto.userId, grantedBy);
   }
 
-  /** Revokes a user's document-reviewer access. Global admins and BDE super-admins only. */
-  @UseGuards(NginxAuthGuard, GlobalAdminOrBdeSuperAdminGuard)
+  /** Revokes a user's document-reviewer access. Platform admins only (decision 6, 2026-12-24). */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Delete('document-reviewers/:userId')
   removeDocumentReviewer(@Param('userId') userId: string) {
     return this.service.removeDocumentReviewer(userId);
@@ -760,7 +769,7 @@ export class AssociationsController {
       }
       // Rejected events (management view) are only visible to editors of THIS asso.
       if (wantRejected) {
-        includeRej = await this.service.canPostAs(uid, id, { isGlobalAdmin: ga === 'true' });
+        includeRej = await this.service.canPostAs(uid, id);
       }
     }
     return withEventIcsSig(
@@ -998,7 +1007,10 @@ export class AssociationsController {
       });
     }
     for (const [flag, fields] of asked.flags) {
-      if (!(await this.service.mayAct(userId, id, flag, { isGlobalAdmin }))) {
+      // ARCHIVING IS A PLATFORM ACT (owner, 2026-12-24: the admin creates and archives an entity
+      // without membership); every other field asks the admin for membership with its flag.
+      const platformAct = fields.every((f) => PLATFORM_ACT_FIELDS.includes(f));
+      if (!(await this.service.mayAct(userId, id, flag, { isGlobalAdmin, platformAct }))) {
         const name = AssociationPermissionFlag[flag];
         this.logger.warn(
           `[PERM] update ${sanitizeLog(id)} refused for ${sanitizeLog(userId)}: ${fields.join(',')} asks ${name}`
@@ -1105,6 +1117,7 @@ export class AssociationsController {
 
   /** Adds a user as a member of the association with the specified role. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/members')
   addMember(
@@ -1121,6 +1134,7 @@ export class AssociationsController {
 
   /** Updates the role or permission bitmask of an existing association member. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Patch(':id/members/:userId')
   async updateMemberRole(
@@ -1232,12 +1246,8 @@ export class AssociationsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':id/events/reach-options')
-  listEventReachOptions(
-    @Param('id') id: string,
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
-  ) {
-    return this.service.listEventReachOptions(userId, id, ga === 'true');
+  listEventReachOptions(@Param('id') id: string, @Headers('x-user-id') userId: string) {
+    return this.service.listEventReachOptions(userId, id);
   }
 
   /**
@@ -1423,6 +1433,7 @@ export class AssociationsController {
    * Client derives per-document CEK via HKDF(vaultKey, salt=docId, info="doc-vault").
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/vault-key')
   getVaultKey(@Param('id') id: string) {
@@ -1431,6 +1442,7 @@ export class AssociationsController {
 
   /** Lists documents in the vault with quota usage stats (no mediaId). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/documents')
   listDocuments(@Param('id') id: string) {
@@ -1442,6 +1454,7 @@ export class AssociationsController {
    * Returns 409 if a document with the same name exists; 413 if quota exceeded.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/documents')
   createDocument(
@@ -1454,6 +1467,7 @@ export class AssociationsController {
 
   /** Returns full document detail including mediaId (for decryption + download). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/documents/:docId')
   getDocumentDetail(@Param('id') id: string, @Param('docId') docId: string) {
@@ -1465,6 +1479,7 @@ export class AssociationsController {
    * Returns 400 when trying to make a password-protected document public.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Patch(':id/documents/:docId')
   updateDocument(
@@ -1477,6 +1492,7 @@ export class AssociationsController {
 
   /** Deletes a document record and its media blob. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Delete(':id/documents/:docId')
   deleteDocument(@Param('id') id: string, @Param('docId') docId: string) {
@@ -1485,6 +1501,7 @@ export class AssociationsController {
 
   /** Returns the association's vault-encrypted shared notepad (opaque ciphertext). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/notes')
   async getNotes(@Param('id') id: string) {
@@ -1494,6 +1511,7 @@ export class AssociationsController {
 
   /** Stores the association's vault-encrypted shared notepad. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_DOCUMENTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Put(':id/notes')
   async setNotes(@Param('id') id: string, @Body() dto: UpdateAssociationNotesDto) {
@@ -1559,6 +1577,7 @@ export class AssociationsController {
    * cotisant roster (D9). Requires MANAGE_MEMBERS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/cotisants')
   listCotisants(@Param('id') id: string, @Query() query: ListCotisantsQueryDto) {
@@ -1641,6 +1660,7 @@ export class AssociationsController {
    * Requires MANAGE_MEMBERS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_MEMBERS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/cotisants/export')
   async exportCotisants(@Param('id') id: string, @Res() res: Response) {
@@ -1707,6 +1727,7 @@ export class AssociationsController {
 
   /** Lists all paid purchases for this association. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/purchases')
   listAssociationPurchases(@Param('id') id: string) {
@@ -1715,6 +1736,7 @@ export class AssociationsController {
 
   /** Exports this association's completed purchases (boutique + paid forms) as XLSX. Requires MANAGE_PRODUCTS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/purchases/export')
   async exportAssociationPurchases(@Param('id') id: string, @Res() res: Response) {
@@ -1748,6 +1770,7 @@ export class AssociationsController {
 
   /** Lists buyers for a boutique product. Requires MANAGE_PRODUCTS flag. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/products/:productId/purchases')
   listProductPurchases(@Param('id') id: string, @Param('productId') productId: string) {
@@ -2111,6 +2134,7 @@ export class AssociationsController {
    * ended. Requires MANAGE_PRODUCTS.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/payment-delegation/children/:childId/purchases')
   async listChildPurchases(@Param('id') id: string, @Param('childId') childId: string) {
@@ -2120,6 +2144,7 @@ export class AssociationsController {
 
   /** Parent accounting access: XLSX export of a delegated child's purchases. `:id` is the parent. Requires MANAGE_PRODUCTS. */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @MembersOnly()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/payment-delegation/children/:childId/purchases/export')
   async exportChildPurchases(
@@ -2145,6 +2170,7 @@ export class AssociationsController {
    * (`approvePaymentDelegation`, owner review of #2967): a commit never leaves one withheld.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/payment-delegation/children/:childId/approve')
   async approvePaymentDelegation(
@@ -2166,6 +2192,7 @@ export class AssociationsController {
    * (`DELEGATION_REVOKE_RECEIVER_ONLY`).
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Post(':id/payment-delegation/children/:childId/reject')
   rejectPaymentDelegation(

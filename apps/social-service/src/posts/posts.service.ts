@@ -1257,8 +1257,8 @@ export class PostsService {
    * saves to DB, invalidates the Redis list cache, and returns the public-shaped entity.
    *
    * `isGlobalAdmin` IS A PARAMETER BECAUSE IT WAS A HARDCODED `false`, AND THAT WAS THE DEFECT.
-   * The controller consults it to ALLOW the write - `canPostAs(..., { isGlobalAdmin })` is how a
-   * platform admin publishes in an association's name at all - and then this method stamped the
+   * The controller consults it to ALLOW the write (`canPostAs`: a member holding `POST_AS_ASSO`; the platform
+   * admin is one only once seated, 2026-12-24) and then this method stamps the
    * response for a reader it had decided was not one. A global admin therefore received their own
    * brand-new post with `canManage: false`: no pencil, no bin, on the card they had just made,
    * until something refetched the feed through a path that DID pass the flag. One request, one
@@ -3896,12 +3896,9 @@ export class PostsService {
    */
   async listInstitutionReachOptions(
     associationId: string,
-    userId: string,
-    isGlobalAdmin: boolean
+    userId: string
   ): Promise<{ spaces: InstitutionReachSpace[] }> {
-    const canPost = await this.associationsService.canPostAs(userId, associationId, {
-      isGlobalAdmin,
-    });
+    const canPost = await this.associationsService.canPostAs(userId, associationId);
     if (!canPost) {
       this.logger.debug(
         `[INSTITUTION_REACH] options of ${associationId.slice(0, 8)}: not a publisher`

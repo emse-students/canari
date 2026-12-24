@@ -154,8 +154,7 @@ export type SlotForViewer = Omit<SlotView, 'bookingId' | 'blockId'> & {
 
 /**
  * THE ONE RIGHTS POLICY OF THE MODULE: may `actor` manage a space owned like this - an existing
- * space, or one about to be created (`ownerId` = the creator)? A global admin, else
- * `MANAGE_BOOKINGS` on the owning association (`AssociationsService.mayAct`), else - for a PERSONAL
+ * space, or one about to be created (`ownerId` = the creator)? `MANAGE_BOOKINGS` on the owning association (`AssociationsService.mayAct`), else - for a PERSONAL
  * space (`associationId` null) - its owner. `ownerId` grants nothing on an association space: it
  * only names the creator.
  */
@@ -164,7 +163,8 @@ export async function mayManageSpace(
   space: { associationId: string | null; ownerId: string },
   actor: Actor
 ): Promise<boolean> {
-  if (actor.isGlobalAdmin) return true;
+  // A platform admin manages no space without membership (owner, 2026-12-24): they seat
+  // themselves in the association with `MANAGE_BOOKINGS`, or they do not act.
   if (space.associationId === null) return space.ownerId === actor.userId;
   return associations.mayAct(
     actor.userId,

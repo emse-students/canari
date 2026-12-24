@@ -147,6 +147,10 @@ export const ASSOCIATION_REFUSALS = {
   WEBHOOK_RETRY_NOT_FAILED: [400, 'Only a failed delivery can be retried'],
   ASSOCIATION_ADMIN_REQUIRED: [403, 'Association admin or global admin required'],
   ASSOCIATION_PERMISSION_MISSING: [403, 'Insufficient permissions in this association'],
+  PLATFORM_ADMIN_ELEVATION_REQUIRED: [
+    403,
+    'A platform admin acts inside an association as one of its members: add yourself with the right first',
+  ],
   BALANCE_TOPUP_CREATE_ADMIN_ONLY: [
     403,
     'Only platform global admins may create Cercle balance_topup products',
