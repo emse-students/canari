@@ -107,7 +107,7 @@ the pair (a payment, the daily check, the admin screen) goes through `LydiaVault
 which seeds from the env when the vault ANSWERS "no public token" and an env pair exists. A 404 or a
 transport failure THROWS (it is not "empty") and ends nothing: the next read asks again, with no timer
 and no retry loop. The vault still writes under its lock only when it holds no Provider row, so two
-instances, or a read racing an admin paste, never overwrite. Chosen over moving the seed into
+instances, or a read racing an admin paste, never overwrite. Only the caller whose seed WROTE logs the accusing line (N concurrent readers log it once). A seed refused while the vault still has no public token means a private-only row exists (a private token pasted alone): that definite answer is remembered, ONE error says payments are off until an admin pastes the public token, and no further seed is posted until a read shows a public token (filling only the public half would pair the env public token with another Provider's private one). Chosen over moving the seed into
 social-service because the env pair lives in core-service's environment only.
 
 ## What the lead removes next (owner-only files untouched here)

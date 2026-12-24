@@ -92,4 +92,37 @@ describe('LydiaVault.healedProviderPair - the seed rests on a vault ANSWER, neve
     });
     expect(post).not.toHaveBeenCalled();
   });
+
+  it('N parallel readers on an empty vault: ONE accusing line, and every caller gets the held pair', async () => {
+    const vault = new LydiaVault();
+    const error = jest.spyOn(Logger.prototype, 'error');
+    const empty = { data: { providerToken: null, providerPrivateToken: null } };
+    const heldPair = { data: { providerToken: 'env-pub', providerPrivateToken: 'env-priv' } };
+    get.mockImplementation(async () => (post.mock.calls.length === 0 ? empty : heldPair));
+    post
+      .mockResolvedValueOnce({ data: { written: true } })
+      .mockResolvedValue({ data: { written: false } });
+    const results = await Promise.all(Array.from({ length: 5 }, () => vault.healedProviderPair()));
+    for (const r of results) expect(r.providerToken).toBe('env-pub');
+    const accusing = error.mock.calls.filter((c) => String(c[0]).includes('legacy environment'));
+    expect(accusing).toHaveLength(1);
+  });
+
+  it('a private-only vault refuses the seed once: no re-seed and no repeated ERROR', async () => {
+    const vault = new LydiaVault();
+    const error = jest.spyOn(Logger.prototype, 'error');
+    get.mockResolvedValue({ data: { providerToken: null, providerPrivateToken: 'admin-priv' } });
+    post.mockResolvedValue({ data: { written: false } });
+    for (let i = 0; i < 4; i++) {
+      await expect(vault.healedProviderPair()).resolves.toMatchObject({ providerToken: null });
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+
+    // The admin pastes the public token: the latch clears on the read that shows it.
+    get.mockResolvedValue({
+      data: { providerToken: 'admin-pub', providerPrivateToken: 'admin-priv' },
+    });
+    await expect(vault.healedProviderPair()).resolves.toMatchObject({ providerToken: 'admin-pub' });
+  });
 });
