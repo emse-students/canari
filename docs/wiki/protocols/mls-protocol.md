@@ -3409,8 +3409,9 @@ FAILED `initialiser_mls` of B left them in place. The guarantee now:
   session is counted per account in `localStorage` (`mls-client/identityRotationFailures.ts`); at 3 in a
   row the next `init` refuses typed (`IdentityRenewalFailingError`) BEFORE opening anything, the login maps
   it to `LoginFailure('identity_renewal_failing')` and the gate shows no keypad, only its sentence and the
-  sign-out. The count resets on the first rotation that succeeds or on the gate's sign-out (the one human
-  gesture that earns another try); nothing is revoked or erased, and no clock decides. The count lives in
+  sign-out. The count resets on the first rotation that succeeds, on a key-package round that publishes (the
+  same proof that ends the refused-rotation reload run, so it means failures IN A ROW) or on the gate's
+  sign-out (the one human gesture that earns another try); nothing is revoked or erased, and no clock decides. The count lives in
   `localStorage`, not beside `mls.bin`, because the failing store is the one a disk-full device cannot write.
 - **A LOST MLS SESSION ENDS THE LIVE SESSION ON THIS DEVICE AND REOPENS IT AT THE PIN GATE - it
   never signs out.** Two paths meet it: a resume whose reload answers `MLS_MANAGER_ABSENT`

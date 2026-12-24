@@ -238,6 +238,7 @@ import {
 } from '$lib/utils/pinSaltSealedUnder';
 import { holdResealOwed, releaseResealOwed, resealOwedElsewhere } from '$lib/utils/resealOwedLock';
 import { withKeyChangeToken } from '$lib/db/keyChangeInFlight';
+import { holdLeadWhile } from '$lib/mls-client/leadHolds';
 import { IdentityRenewalFailingError } from '$lib/mls-client/identityRotationFailures';
 import { pinSaltFingerprint } from './pinReset';
 import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
@@ -647,6 +648,15 @@ function vaultRefusedFailure(refusal: VaultRefusal): LoginFailure {
     return new LoginFailure('device_holds_other_account', m.auth_vault_other_account_device());
   }
   return new LoginFailure('vault_not_this_account', m.auth_vault_unverified());
+}
+
+/**
+ * The typed login failure for a device whose identity rotation failed every time
+ * ({@link IdentityRenewalFailingError}): the gate shows a no-keypad notice and the sign-out, never
+ * another PIN lap.
+ */
+export function identityRenewalFailure(): LoginFailure {
+  return new LoginFailure('identity_renewal_failing', m.auth_identity_renewal_failing());
 }
 
 /**
@@ -2311,7 +2321,7 @@ export async function loginImpl(
         cb.log(
           `[SECURITY] ERROR: the identity rotation failed ${reason.failures} times in a row - the gate stops asking for a PIN and offers the sign-out.`
         );
-        throw new LoginFailure('identity_renewal_failing', m.auth_identity_renewal_failing());
+        throw identityRenewalFailure();
       }
       const slotRefusal = loginFailureOfSlotRefusal(reason);
       if (slotRefusal) throw slotRefusal;
@@ -3975,6 +3985,41 @@ async function changePinSteps(
   // landing in them demoted this tab. Refused cleanly here, nothing asked of the server; past this
   // line the token above holds the reload until the change ends.
   if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
+  // THE LEAD IS HELD FROM HERE TO THE END OF THE CHANGE: a hidden leader's hand-over waits for lead
+  // holds (`answerHandover`), so a takeover landing after this line WAITS instead of demoting the tab
+  // between the server's new PIN and the MLS step, which forced a recovery prompt.
+  return holdLeadWhile('PIN change', () =>
+    changePinAfterLeadCheck(
+      ctx,
+      log,
+      userId,
+      token,
+      salt,
+      currentPin,
+      newPin,
+      oldVerifier,
+      newVerifier,
+      atRestScheme,
+      onProgress
+    )
+  );
+}
+
+/** The part of {@link changePinSteps} that runs with the tab lead held: the server rotation and the re-seal. */
+async function changePinAfterLeadCheck(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  userId: string,
+  token: string,
+  salt: string,
+  currentPin: string,
+  newPin: string,
+  oldVerifier: string,
+  newVerifier: string,
+  atRestScheme: AtRestKeyScheme,
+  onProgress?: PinProgressCallback
+): Promise<void> {
+  log('[PIN_CHANGE] Lead held for the rest of the change.');
   onProgress?.({ percent: 6, stage: 'server' });
   // Under the request deadline, as every PIN request (`pinServerRequest`, PIN audit row 11).
   const res = await pinServerRequest({

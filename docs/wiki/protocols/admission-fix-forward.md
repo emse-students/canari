@@ -507,7 +507,7 @@ document finds a device id with no saved state and rotates it (`[MLS] Rotating d
 (saved state lost ...)`, then the abandoned id retired server-side) - the rig now waits for the new
 device's KeyPackage before leaving the page. **Closed in the client (2026-12-24):** `resolveDeviceId` writes
 `mls_enrolment_pending_<userId>` beside the id it MINTS (mark first, then id), the first checkpoint that
-lands clears it (`BaseMlsService.markEnrolmentWitnessed`), and a boot that finds the id beside its mark
+lands clears it (`BaseMlsService.clearEnrolmentMark`), and a boot that finds the id beside its mark
 completes the enrolment under the same id (`stateWasExpected` false, `enrolmentResumed` true) instead of
 reading the missing state as a loss - no rotation, no abandoned id.
 

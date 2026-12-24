@@ -7,7 +7,7 @@ import {
   resetRotationFailures,
   rotationFailureCount,
 } from './identityRotationFailures';
-import { noKeypadNoticeFor } from '$lib/composables/session/loginErrors';
+import { isExpectedLoginOutcome, noKeypadNoticeFor } from '$lib/composables/session/loginErrors';
 import * as m from '$lib/paraglide/messages';
 
 describe('a rotation that fails every time stops looping through the PIN gate', () => {
@@ -42,5 +42,11 @@ describe('a rotation that fails every time stops looping through the PIN gate', 
 
   it('the gate answers with a no-keypad notice and the sign-out', () => {
     expect(noKeypadNoticeFor('identity_renewal_failing')).toBe(m.auth_identity_renewal_failing());
+  });
+
+  it('stays an ACCUSED outcome: a device that cannot renew its identity is a defect, not a user error', () => {
+    // Decided 2026-12-24: a disk refusing every checkpoint is a real fault, so the login failure keeps
+    // its error line (the bound ending the loop is not "nothing is broken").
+    expect(isExpectedLoginOutcome('identity_renewal_failing')).toBe(false);
   });
 });

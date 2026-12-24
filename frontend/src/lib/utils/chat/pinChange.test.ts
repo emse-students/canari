@@ -338,8 +338,10 @@ describe('both PIN paths go through performPinChange', () => {
   });
 
   it('the change and the re-seal reach performPinChange only through their endings', () => {
-    expect(body('async function changePinSteps(')).toContain('await runSessionKeyChange(');
-    expect(body('async function changePinSteps(')).not.toMatch(/reencrypt|swapSealedPayloads/);
+    expect(body('async function changePinAfterLeadCheck(')).toContain('await runSessionKeyChange(');
+    expect(body('async function changePinAfterLeadCheck(')).not.toMatch(
+      /reencrypt|swapSealedPayloads/
+    );
     expect(body('export async function resealAfterResetElsewhereImpl(')).toContain(
       'runResealKeyChange('
     );
@@ -351,8 +353,7 @@ describe('both PIN paths go through performPinChange', () => {
     const fn = body('async function changePinSteps(');
     const guard = fn.indexOf('thisTabMayChangeDeviceKey(');
     expect(guard).toBeGreaterThan(-1);
-    expect(guard).toBeLessThan(fn.indexOf("route: 'pin-change'"));
-    expect(guard).toBeLessThan(fn.indexOf('await runSessionKeyChange('));
+    expect(guard).toBeLessThan(fn.indexOf('holdLeadWhile('));
   });
 
   it('the change asks AGAIN right before the verifier is rotated, after the derivations', () => {
@@ -360,7 +361,9 @@ describe('both PIN paths go through performPinChange', () => {
     const fn = body('async function changePinSteps(');
     const again = fn.lastIndexOf('thisTabMayChangeDeviceKey(');
     expect(again).toBeGreaterThan(fn.indexOf('computePinVerifier('));
-    expect(again).toBeLessThan(fn.indexOf("route: 'pin-change'"));
+    // ... and the lead is held right after it, for the server call and the re-seal that follow.
+    expect(again).toBeLessThan(fn.indexOf("holdLeadWhile('PIN change'"));
+    expect(body('async function changePinAfterLeadCheck(')).toContain("route: 'pin-change'");
   });
 
   it('the whole change runs under a key-change token, so a takeover waits for it', () => {

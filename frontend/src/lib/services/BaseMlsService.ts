@@ -5465,7 +5465,7 @@ export abstract class BaseMlsService implements IMlsService {
       localStorage.setItem(deviceKey, resolved);
     } else if (isEnrolmentPending(userId, resolved)) {
       // AN ENROLMENT A RELOAD INTERRUPTED: the id was minted here and no checkpoint wrote its first
-      // state (`markEnrolmentWitnessed`). Reading the missing state as "saved state lost" rotated the
+      // state (`clearEnrolmentMark`). Reading the missing state as "saved state lost" rotated the
       // identity of a device that never had one, and retired the id server-side.
       console.log(
         `[MLS] ${sanitizeForLog(resolved)} is an enrolment a reload interrupted (its first state was never written) - completing it under the same id, no rotation`
@@ -5577,6 +5577,8 @@ export abstract class BaseMlsService implements IMlsService {
         );
         // A published round proves this page's identity is accepted: any refused-rotation run ended.
         forgetRefusedRotationReloads();
+        // The same proof ends a run of failed rotations: the count means failures IN A ROW.
+        resetRotationFailures(this.userId, 'a key package round published');
         // And the server is reachable: an abandoned id a rotation could not delete is retried here.
         this.retireAbandonedIds();
         return published;

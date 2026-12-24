@@ -417,8 +417,10 @@ pub(crate) fn mls_foreground_heartbeat() {
 /// write `mls.bin`. The guard would expire anyway after FOREGROUND_GRACE_MS; this speeds up the
 /// clean case (`hidden` event received) so background delivery is not delayed.
 #[tauri::command]
-pub(crate) fn pause_mls_foreground() {
-    crate::concurrency::mark_foreground_inactive();
+pub(crate) fn pause_mls_foreground(state: tauri::State<'_, AppState>) {
+    // The flag is copied from the manager's own fact before the guard drops, so a checkpoint that
+    // failed before its export still keeps the background writers out.
+    crate::concurrency::release_foreground_over(&state.mls_manager);
     // The leave's order is export, THEN this: from here a foreground command that advances state is
     // a leak (`note_foreground_advance`), named at the resume reload.
     #[cfg(any(target_os = "android", target_os = "ios"))]

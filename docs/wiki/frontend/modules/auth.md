@@ -2066,8 +2066,12 @@ takes a token for its whole run (`db/keyChangeInFlight.ts`: `changePinImpl`, `pe
 `moveSealedStoresOnly`, `holdOtherRealmsForKeyChange`; nesting is safe), and the handler reloads only once
 the tokens running when it asked have ended - a count of departures, no clock. `changePinImpl` also asks
 `thisTabMayChangeDeviceKey` again right before the `pin-change` POST, so a takeover in the derivations
-refuses cleanly with nothing asked of the server. The residual (a follower refused after the server took
-the new PIN) still ends in a recovery prompt: safe, no fork.
+refuses cleanly with nothing asked of the server, and from that second check to the end of the change the
+tab holds its lead (`holdLeadWhile`, `leadHolds.ts`): a hidden leader's hand-over waits for lead holds
+(`answerHandover`), so a takeover landing in the late window WAITS and the change completes instead of
+being torn into a recovery prompt. What remains is a takeover that wins the lead before the second check:
+it refuses cleanly (nothing asked of the server), and a tab that was already demoted when it started
+cannot reach the POST at all.
 
 **The epoch, for what the lock and the notice cannot reach.** The changer bumps a counter
 (`canari-device-key-epoch:<userId>` in `localStorage`) inside the exclusive mode. Every realm records

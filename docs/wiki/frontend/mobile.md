@@ -1017,9 +1017,14 @@ introuvable", so the assertion is about ROUTING and touches nobody's data.
 A leave whose checkpoint FAILED (a seal or a write refused) still releases the foreground guard
 (`runLeave`: holding it would strand delivery), over a live manager whose ratchet is ahead of `mls.bin`.
 `concurrency.rs` keeps a process-global atomic mirror of that fact (`live_manager_ahead_of_file`): raised
-where the failed write re-raises the manager's own flag, lowered by a write that lands, by a resume reload
-that installs the file and by the end of the session - an atomic, never a lock, because
-`mls_bin_write_lock` ranks after the manager mutex. `background_write_mls_bin_compare_and_swap` refuses
+where the failed write re-raises the manager's own flag, AND COPIED FROM THE MANAGER'S OWN FLAG AT THE
+RELEASE ITSELF (`release_foreground_over`, called by `pause_mls_foreground`, the manager mutex only, set
+BEFORE the guard drops). The second is what covers a checkpoint that failed BEFORE its export (the page's
+`rows` refusal, a poisoned manager lock, `save_state`): none of them attempted a write, so none raised
+the mirror, yet the manager is ahead - and iOS, which reads the same mirror, is covered by the same line
+(review of the pull request, 2026-12-24). Lowered by a write that lands, by a resume reload that installs
+the file and by the end of the session - an atomic, never a lock, because `mls_bin_write_lock` ranks after
+the manager mutex. `background_write_mls_bin_compare_and_swap` refuses
 under the write lock, typed `BackgroundWriteRefused::LiveAhead` (the Welcome writer answers its token
 `foreground-active`), and the iOS route reads the same fact (`canari_ios_foreground_guard_holds`), so a
 quick reply goes to the page. The resume's `live-ahead` persist is what frees it. Chosen over a flag in
