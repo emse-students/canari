@@ -289,11 +289,16 @@ pub(crate) fn mark_foreground_inactive() {
 /// stale `mls.bin`, encrypt and pass the compare-and-swap (`SecretReuseError` at the peers). Reading
 /// the manager once, here, covers every failure mode and iOS alike.
 ///
-/// Locks the MANAGER mutex only, never the `mls.bin` write lock (lock order: a background writer
+/// Takes the checkpoint ordering lock, then the MANAGER mutex, never the `mls.bin` write lock (lock order: a background writer
 /// holds the write lock and reads the mirror, never the manager). The mirror is set BEFORE the guard
 /// drops so no writer can see the guard released with the flag still down. An absent manager leaves
 /// the mirror alone (nothing to copy); a poisoned lock raises it (refusing is the safe side).
 pub(crate) fn release_foreground_over(manager_state: &Mutex<Option<mls_core::MlsManager>>) {
+    // THE ORDERING LOCK FIRST, like every checkpoint: a checkpoint in flight has exported (cleared the
+    // manager's flag) and may still FAIL its write, re-raising the flag only after the write lock is
+    // released. Copying before it ends would read false, drop the guard, and leave the file behind a
+    // flag that rises too late. Waiting here means the copy sees the flag after that restore.
+    let _ordered = foreground_checkpoint_lock();
     match manager_state.lock() {
         Ok(lock) => match lock.as_ref() {
             Some(manager) => {
@@ -413,9 +418,11 @@ fn live_manager_flag() -> &'static AtomicBool {
 /// session. A process-global atomic and never a lock: [`mls_bin_write_lock`] ranks AFTER the manager
 /// mutex, so a background writer holding the former cannot ask the manager for its flag.
 ///
-/// It mirrors the manager's flag only across a FAILED WRITE, which is the one way the guard can be
-/// released while the file is behind (the hand-off keeps every later page advance out, and
-/// `note_foreground_advance` names the ones that leak).
+/// It is written in two places: where a failed write re-raises the manager's flag, and at the leave's
+/// release ([`release_foreground_over`]), which copies the manager's own flag - the only way a
+/// checkpoint that failed BEFORE its export (nothing written, nothing raised) still keeps the writers
+/// out. The hand-off keeps every later page advance out, and `note_foreground_advance` names the ones
+/// that leak.
 fn live_ahead_of_file_flag() -> &'static AtomicBool {
     static AHEAD: AtomicBool = AtomicBool::new(false);
     &AHEAD
@@ -927,8 +934,9 @@ fn background_write_mls_bin_compare_and_swap<R>(
     if refuse_warm_process && live_manager_in_process() {
         return Err(BackgroundWriteRefused::WarmProcess);
     }
-    // Under the write lock like the compare: a checkpoint's failed write raised this before the guard
-    // was released, so a writer that got past `foreground_is_active` meets it here.
+    // Under the write lock like the compare: the leave's release copied the manager's own flag here
+    // (`release_foreground_over`) before the guard dropped, so a writer that got past
+    // `foreground_is_active` meets it here, whichever step of the checkpoint failed.
     if live_manager_ahead_of_file() {
         log::warn!(
             "[MLS] background mls.bin write refused: the live manager is ahead of the file after a failed checkpoint"
@@ -1284,6 +1292,55 @@ mod tests {
         release_foreground_over(&manager);
         assert!(!live_manager_ahead_of_file());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A LEAVE THAT ARRIVES WHILE A CHECKPOINT IS BETWEEN ITS EXPORT AND ITS FAILED WRITE waits for it:
+    /// the export cleared the manager's flag, so a release copying NOW would read false, drop the guard,
+    /// and the failed write would raise the mirror too late. The release takes the ordering lock first,
+    /// so it observes the flag AFTER the restore. Fails without that lock (the release returns inside
+    /// the write, having copied false).
+    #[test]
+    fn a_leave_during_a_checkpoint_that_then_fails_its_write_sees_the_restored_flag() {
+        let _s = serialise();
+        set_live_ahead_of_file(false, "test start");
+        mark_foreground_active();
+        let (mut alice, mut bob, gid) = joined_pair("leave-mid-checkpoint");
+        let frame = alice.send_message(&gid, b"spent here").unwrap();
+        bob.process_incoming_message(&gid, &frame).unwrap();
+        let manager = std::sync::Arc::new(Mutex::new(Some(bob)));
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let mut leave = None;
+
+        let failed = checkpoint_live_manager(&manager, &CKPT_KEY, |_| {
+            // Inside the write: the export has cleared the manager's flag and the ordering lock is held.
+            assert!(
+                !manager
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .has_unsaved_ratchet_advance(),
+                "precondition: the export cleared the flag"
+            );
+            let m = manager.clone();
+            leave = Some(std::thread::spawn(move || {
+                release_foreground_over(&m);
+                let _ = tx.send(live_manager_ahead_of_file());
+            }));
+            // Without the ordering lock the release answers at once (false); with it, it is parked
+            // behind this write. The bound only ends the wait on the broken path.
+            if let Ok(early) = rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                assert!(
+                    early,
+                    "the release copied the flag before the failed write raised it"
+                );
+            }
+            Err("disk full".into())
+        });
+        assert!(failed.is_err());
+        leave.unwrap().join().unwrap();
+        assert!(live_manager_ahead_of_file());
+        assert!(!foreground_is_active());
     }
 
     /// A LEAVE WHOSE CHECKPOINT FAILED RELEASES THE GUARD OVER A MANAGER AHEAD OF `mls.bin`: the
