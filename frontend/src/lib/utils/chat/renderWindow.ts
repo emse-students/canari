@@ -195,34 +195,67 @@ export function widenStepStart(currentStart: number, target: number, step: numbe
 }
 
 /**
+ * The height the rows from `firstKept` to the last mounted row would span, plus the scroller's
+ * padding, measured the way the entry fill measures (`fillStart`): rows' own rects, never
+ * `scrollHeight` (clamped to the pane's height, so it cannot say how short a list is).
+ *
+ * @param scroller The thread pane.
+ * @param firstKept The first row that stays mounted, or `null` when it is not in the DOM.
+ * @returns The kept content height in px, or `null` when it cannot be measured (no shrink then).
+ */
+export function measureKeptContentPx(
+  scroller: HTMLElement,
+  firstKept: HTMLElement | null
+): number | null {
+  if (!firstKept) return null;
+  const rows = scroller.querySelectorAll<HTMLElement>('[id^="msg-"]');
+  const last = rows.item(rows.length - 1);
+  if (!last) return null;
+  const style = getComputedStyle(scroller);
+  const chrome = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  return last.getBoundingClientRect().bottom - firstKept.getBoundingClientRect().top + chrome;
+}
+
+/**
  * The start the window RETURNS to when the reader is back at the live end, or `null` when there is
  * nothing to give back.
  *
  * The window only grows while the reader walks upwards (`stepWindowOlder`), at ~0.13 MB of heap and
  * 4 listeners per mounted bubble (measured on dev, 2026-11-14), so a reader who went up through a
  * 5000-message thread and came back would keep every row they passed. The one moment rows can be
- * dropped for free is the return to the bottom: the viewport shows the tail, the rows removed all
- * lie ABOVE it, and a pane pinned to the end stays pinned (the growth observer follows the shorter
- * `scrollHeight`), so no `scrollTop` has to be compensated - the correction `resolveRenderWindow`
- * says cannot be made cheap is never needed. Away from the bottom nothing is dropped.
+ * dropped for free is the return to the bottom: the rows removed lie ABOVE the viewport, and a pane
+ * pinned to the end stays pinned (the growth observer follows the shorter `scrollHeight`), so no
+ * `scrollTop` is compensated - the correction `resolveRenderWindow` says cannot be made cheap.
  *
- * The end is untouched (the newest row stays mounted), and the target is the full entry window, the
- * same size an entry settles on, so the bound is the same for a thread of any length.
+ * THE INVARIANT, which keeps this from ever fighting the short-thread fill (`ChatArea`'s
+ * `continueShortThreadFill` widens by a page whenever `scrollHeight <= clientHeight`): rows are
+ * released ONLY when the rows that stay still span the pane plus `ENTRY_OVERFLOW_PX`. After a
+ * release the fill's predicate is therefore false and the two can never both want to act; it also
+ * means the viewport (the bottom `clientHeight` px) lies wholly inside the kept rows, so nothing
+ * visible is ever removed, however many groups the pane holds (tall pane, large font, one-line
+ * rows: then NOTHING is released, the entry window is simply not enough to give back).
  *
  * @param currentStart The RESOLVED start of the window now.
  * @param groupCount Number of message groups currently in the list.
  * @param entryGroups The entry window size to return to.
  * @param pinnedToBottom Whether the pane is measured pinned to its end (`isPinnedToBottom`).
- * @returns The higher start, or `null` when the reader is not at the end or the window is already
- *   at most the entry size.
+ * @param clientHeight Height of the pane.
+ * @param keptContentPx Measures the content height of the rows kept from a candidate start
+ *   (`measureKeptContentPx`); called only when there is something to release.
+ * @returns The higher start, or `null`.
  */
 export function returnedWindowStart(
   currentStart: number,
   groupCount: number,
   entryGroups: number,
-  pinnedToBottom: boolean
+  pinnedToBottom: boolean,
+  clientHeight: number,
+  keptContentPx: (target: number) => number | null
 ): number | null {
   if (!pinnedToBottom) return null;
   const target = entryWindowStart(groupCount, entryGroups);
-  return target > currentStart ? target : null;
+  if (!(target > currentStart)) return null;
+  const kept = keptContentPx(target);
+  if (kept === null || !(kept >= clientHeight + ENTRY_OVERFLOW_PX)) return null;
+  return target;
 }

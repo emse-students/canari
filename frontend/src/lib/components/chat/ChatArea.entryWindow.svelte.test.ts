@@ -645,3 +645,54 @@ describe('ChatArea older-history page', () => {
     expect(scroller.scrollTop).toBe(400);
   });
 });
+
+/**
+ * THE WINDOW GIVES ITS ROWS BACK AT THE LIVE END, AND NEVER FIGHTS THE SHORT-THREAD FILL.
+ * `returnedWindowStart` releases rows only while the kept ones still overflow the pane; these pin the
+ * wiring in `measureScroll` (removing the call, or its pinned / overflow guards, fails one of them).
+ */
+describe('ChatArea window return at the live end', () => {
+  const LONG = 400;
+
+  async function readUpThenBack(target: HTMLElement) {
+    const scroller = target.querySelector<HTMLElement>('.chat-messages-scroll')!;
+    scroller.dispatchEvent(new Event('wheel'));
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event('scroll'));
+    await settleEntry();
+    const widened = target.querySelectorAll(ROW_SELECTOR).length;
+    // The reader is back at the end: the pane is pinned (scrollTop = overflow).
+    scroller.dispatchEvent(new Event('wheel'));
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    scroller.dispatchEvent(new Event('scroll'));
+    await settleEntry();
+    return { scroller, widened };
+  }
+
+  it('drops back to the 60-group entry window when the kept rows still overflow the pane', async () => {
+    rowPx = 36; // 60 rows = 2160 px > 700 + 120
+    modelGeometry();
+    const { target } = mountSwitchable(LONG);
+    await settleEntry();
+    expect(target.querySelectorAll(ROW_SELECTOR).length).toBe(60);
+    const { widened } = await readUpThenBack(target);
+    expect(widened).toBeGreaterThan(60);
+    expect(target.querySelectorAll(ROW_SELECTOR).length).toBe(60);
+  });
+
+  it('releases nothing, and does not oscillate, when 60 groups do not fill the pane', async () => {
+    rowPx = 8; // 60 rows = 480 px < 700 + 120: the fill owns the window size
+    modelGeometry();
+    const { target } = mountSwitchable(LONG);
+    await settleEntry();
+    const settled = target.querySelectorAll(ROW_SELECTOR).length;
+    const { widened } = await readUpThenBack(target);
+    const after = target.querySelectorAll(ROW_SELECTOR).length;
+    // The window never fell below what fills the pane, and further passes change nothing.
+    expect(after * rowPx).toBeGreaterThanOrEqual(PANE_PX + 120);
+    expect(after).toBeGreaterThanOrEqual(Math.min(settled, widened));
+    await settleEntry();
+    await settleEntry();
+    expect(target.querySelectorAll(ROW_SELECTOR).length).toBe(after);
+  });
+});

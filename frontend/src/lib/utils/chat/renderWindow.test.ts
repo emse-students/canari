@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import {
   clampWindowStart,
   entryWindowStart,
@@ -207,9 +208,16 @@ describe('widenStepStart - the widen after the reveal, a few groups per task', (
 });
 
 describe('returnedWindowStart - the window gives its rows back at the live end', () => {
-  it('returns a window widened by pagination to the entry size, whatever the thread length', () => {
+  const PANE = 700;
+  /** A model of the pane: every group is `rowPx` tall, so the kept rows span `(groups - target) * rowPx`. */
+  const kept = (groups: number, rowPx: number) => (target: number) => (groups - target) * rowPx;
+  /** The short-thread fill's own predicate (`continueShortThreadFill`): a pane the window does not overflow. */
+  const fillWantsMore = (start: number, groups: number, rowPx: number) =>
+    start > 0 && (groups - start) * rowPx <= PANE;
+
+  it('returns a widened window to the entry size, whatever the thread length', () => {
     for (const groups of [200, 1732, 5000, 50000]) {
-      const next = returnedWindowStart(0, groups, INITIAL, true);
+      const next = returnedWindowStart(0, groups, INITIAL, true, PANE, kept(groups, 36));
       expect(next).toBe(groups - INITIAL);
       const w = resolveRenderWindow(next as number, groups, INITIAL);
       // THE BOUND: the mounted count no longer depends on how far the reader went.
@@ -217,29 +225,63 @@ describe('returnedWindowStart - the window gives its rows back at the live end',
     }
   });
 
-  it('keeps the newest row and the viewport tail: the window only loses rows ABOVE (the anchor)', () => {
+  it('only ever releases rows above the kept ones, and the kept rows cover the viewport', () => {
     const groups = 5000;
-    const before = resolveRenderWindow(0, groups, INITIAL);
-    const next = returnedWindowStart(before.start, groups, INITIAL, true) as number;
-    const after = resolveRenderWindow(next, groups, INITIAL);
-    expect(after.end).toBe(before.end);
-    expect(after.start).toBeGreaterThan(before.start);
-    // Everything a pane pinned to the end can show (the last page of rows) is still mounted.
-    expect(after.start).toBeLessThanOrEqual(groups - INITIAL);
+    const next = returnedWindowStart(0, groups, INITIAL, true, PANE, kept(groups, 36)) as number;
+    const w = resolveRenderWindow(next, groups, INITIAL);
+    expect(w.start).toBeGreaterThan(0);
+    // The bottom `PANE` px, which a pinned reader sees, are inside the kept rows.
+    expect((w.end - w.start) * 36).toBeGreaterThanOrEqual(PANE + ENTRY_OVERFLOW_PX);
   });
 
-  it('drops nothing while the reader is away from the bottom', () => {
-    expect(returnedWindowStart(0, 5000, INITIAL, false)).toBeNull();
+  it('drops nothing while the reader is away from the bottom, and never measures then', () => {
+    const measure = vi.fn(() => 99999);
+    expect(returnedWindowStart(0, 5000, INITIAL, false, PANE, measure)).toBeNull();
+    expect(measure).not.toHaveBeenCalled();
   });
 
   it('has nothing to give back at or under the entry size, and never widens', () => {
-    expect(returnedWindowStart(140, 200, INITIAL, true)).toBeNull();
-    expect(returnedWindowStart(180, 200, INITIAL, true)).toBeNull();
-    expect(returnedWindowStart(0, 40, INITIAL, true)).toBeNull();
+    expect(returnedWindowStart(140, 200, INITIAL, true, PANE, kept(200, 36))).toBeNull();
+    expect(returnedWindowStart(180, 200, INITIAL, true, PANE, kept(200, 36))).toBeNull();
+    expect(returnedWindowStart(0, 40, INITIAL, true, PANE, kept(40, 36))).toBeNull();
   });
 
-  it('is a fixed point: once returned, the same measure asks for nothing more', () => {
-    const next = returnedWindowStart(0, 700, INITIAL, true) as number;
-    expect(returnedWindowStart(next, 700, INITIAL, true)).toBeNull();
+  it('releases NOTHING when the 60 groups do not overflow the pane (the ping-pong)', () => {
+    // A tall pane or one-line rows: 60 x 10 px = 600 px < 700 + 120. Releasing would make the fill
+    // widen again, the pin scroll, the return shrink again - 140 bubbles per pass, for good.
+    for (const rowPx of [1, 5, 10, 12]) {
+      expect(returnedWindowStart(0, 5000, INITIAL, true, PANE, kept(5000, rowPx))).toBeNull();
+    }
+    // Unmeasurable (the first kept row is not mounted): no release either.
+    expect(returnedWindowStart(0, 5000, INITIAL, true, PANE, () => null)).toBeNull();
+  });
+
+  it('the return and the fill never both want to act, for any row height', () => {
+    // Drive the two predicates together for 20 passes: the number of widen/shrink flips must be
+    // bounded (at most one shrink) and the loop must end on a state where neither acts.
+    for (const rowPx of [1, 4, 9, 12, 13, 14, 20, 36, 80]) {
+      const groups = 3000;
+      let start = groups - 10; // a short window: the fill widens it, the return must not undo that
+      let flips = 0;
+      for (let pass = 0; pass < 20; pass++) {
+        const back = returnedWindowStart(start, groups, INITIAL, true, PANE, kept(groups, rowPx));
+        if (back !== null) {
+          start = back;
+          flips++;
+          // After a release the fill predicate MUST be false.
+          expect(fillWantsMore(start, groups, rowPx)).toBe(false);
+        }
+        if (fillWantsMore(start, groups, rowPx)) {
+          start = stepWindowOlder(start, STEP);
+          flips++;
+        }
+      }
+      expect(flips).toBeLessThanOrEqual(1 + Math.ceil(groups / STEP));
+      expect(start).toBeGreaterThan(0);
+      expect(
+        returnedWindowStart(start, groups, INITIAL, true, PANE, kept(groups, rowPx))
+      ).toBeNull();
+      expect(fillWantsMore(start, groups, rowPx)).toBe(false);
+    }
   });
 });

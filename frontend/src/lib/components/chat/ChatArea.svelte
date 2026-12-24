@@ -43,6 +43,7 @@
     widenedEntryStart,
     widenStepStart,
     returnedWindowStart,
+    measureKeptContentPx,
   } from '$lib/utils/chat/renderWindow';
   import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
   import {
@@ -1140,15 +1141,27 @@
     lastVisibleAnchor = measureLastVisibleAnchor();
     updateStickyDateIndicator(byScroll);
     if (!byScroll) return;
-    // BACK AT THE LIVE END: give the rows paginated through on the way up back. Only rows ABOVE the
-    // viewport go and the pane is pinned, so the growth observer follows the shorter thread with no
+    // BACK AT THE LIVE END: give the rows paginated through on the way up back, but only while the
+    // rows kept still overflow the pane (`returnedWindowStart`: the short-thread fill never fights it).
+    // Only rows ABOVE the viewport go and the pane is pinned, so the growth observer follows the shorter thread with no
     // scrollTop compensation. Never during an entry or an older load, which own the window.
     if (!entering && !entryWidening && !isLoadingOlder) {
       const returned = returnedWindowStart(
         renderWindow.start,
         messageGroups.length,
         INITIAL_RENDER_GROUPS,
-        isPinnedToBottom(c)
+        isPinnedToBottom(c),
+        c.clientHeight,
+        (target) => {
+          // The first MESSAGE row at or after the candidate start is the first row that stays.
+          for (let i = target; i < messageGroups.length; i++) {
+            const g = messageGroups[i];
+            if (isMessageGroupRow(g)) {
+              return measureKeptContentPx(c, document.getElementById(`msg-${g.message.id}`));
+            }
+          }
+          return null;
+        }
       );
       if (returned !== null) {
         Log.d(
