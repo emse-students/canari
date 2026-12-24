@@ -291,7 +291,7 @@ the fonts: `git show 5041d12de:docs/wiki/frontend/emoji.md`.
 
 ## What a future campaign owes - the twelve rows (moved from the backlog, 2026-10-08)
 
-Rows for the **second campaign** ([cross-client-campaign](../cross-client-campaign.md#the-second-campaign-for-everything-that-is-not-chat---asked-2026-08-16)), asked for by the user on 2026-08-23 and rewritten for pictures on 2026-09-25. Every one names the evidence it rests on, because "the emoji looked fine" is not an observation.
+Rows for the **second campaign** ([cross-client-campaign](../cross-client-campaign.md#not-covered-yet)), asked for by the user on 2026-08-23 and rewritten for pictures on 2026-09-25. Every one names the evidence it rests on, because "the emoji looked fine" is not an observation.
 
 1. **Pictures, not glyphs**, per platform, on W1, W2 and A1 - and the iPhone, where the font never drew: every emoji of a message is an `img.emoji` with `naturalWidth > 0`, read from the DOM.
 2. **The same codepoint is the same picture on every device.** One message carrying a v1 emoji, a country flag, a ZWJ family, a skin-toned person, an Emoji 16 and an Emoji 17 addition, and one sent WITHOUT U+FE0F; compare the rendered bubble across the clients.

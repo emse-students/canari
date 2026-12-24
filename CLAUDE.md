@@ -24,7 +24,7 @@
 | A question the code cannot answer, parked deliberately | [docs/wiki/open-questions.md](docs/wiki/open-questions.md) |
 | The story of a defect that shipped | `CHANGELOG.md` |
 | **The `1.4.1` campaign on dev: the MLS core matrix that blocks the stable, its order and its open questions** | [cross-client-campaign-1-4-1.md](docs/wiki/cross-client-campaign-1-4-1.md) |
-| The pre-`1.4.1` campaign (board, design, restart: each carries a notice, superseded for `1.4.1` by the page above): every check and verdict, the ladder, the scope, the preflight, the standing rules for a run, [what a prompt handing ONE row to another session must carry](docs/wiki/cross-client-campaign.md#a-row-handed-to-another-session---the-delegation-contract), the delta since the pause | [board](docs/wiki/cross-client-testing.md), [design](docs/wiki/cross-client-campaign.md), [resume](docs/wiki/cross-client-campaign-resume.md) |
+| The pre-`1.4.1` campaign (board, design: each carries a notice, superseded for `1.4.1` by the page above): every check and verdict, the ladder, the scope, the preflight, the standing rules for a run, [what a prompt handing ONE row to another session must carry](docs/wiki/cross-client-campaign.md#a-row-handed-to-another-session---the-delegation-contract) | [board](docs/wiki/cross-client-testing.md), [design](docs/wiki/cross-client-campaign.md) |
 | Why a result may be believed | [docs/wiki/testing-methodology.md](docs/wiki/testing-methodology.md) |
 | What the app has that NOTHING watches | [docs/wiki/mechanism-audit.md](docs/wiki/mechanism-audit.md) |
 | How to operate the test rig | [tools/cross-client-harness/README.md](tools/cross-client-harness/README.md) |

@@ -1825,7 +1825,7 @@ Notices are one small dark pill above the bottom bar, one at a time; errors stay
 
 ### Tests - eight readings that waited for a rare event are closed by provoking tests
 
-A many-trips soak for the in-app log, a `key_packages_low` refill, the `row-health` wiring, and existing outage, suspension, resume, re-seal and Welcome-resend tests now carry the proof, each shown to fail without its behaviour ([campaign](docs/wiki/readings-campaign-1-10-1.md#t---closed-by-a-provoking-test---12)).
+A many-trips soak for the in-app log, a `key_packages_low` refill, the `row-health` wiring, and existing outage, suspension, resume, re-seal and Welcome-resend tests now carry the proof, each shown to fail without its behaviour ([campaign](docs/wiki/readings-campaign-1-10-1.md#t---closed-by-a-provoking-test)).
 
 ### Added - two Android emulator seats (E1, E2) in the cross-client harness
 
@@ -1841,7 +1841,7 @@ Names, titles and labels that overflow one line (chat header, sidebar, search, d
 
 ### Changed - four more owed readings are closed by tests that stay in CI
 
-The FCM cache take, the sign-out without a push deregistration, the notifications-off count and the offline reconnect lines are now provoked and asserted by tests, each proved by a mutation ([readings](docs/wiki/readings-campaign-1-10-1.md#t---closed-by-a-provoking-test---12)).
+The FCM cache take, the sign-out without a push deregistration, the notifications-off count and the offline reconnect lines are now provoked and asserted by tests, each proved by a mutation ([readings](docs/wiki/readings-campaign-1-10-1.md#t---closed-by-a-provoking-test)).
 
 ### Fixed - searching inside a group no longer counts "X a ajouté Y" lines as hits
 
