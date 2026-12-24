@@ -12,7 +12,7 @@ import { SEARCH_FOLD_PARAMS } from './search-fold';
  * BDE of all Saint-Etienne and the BDE FISA of FISA@saint-etienne share a name); the display label
  * (frontend `associations/disambiguate.ts`) separates them. Two LISTS whose promo years differ are
  * told apart by the year. An entity that reaches nobody (no rule) is never judged.
- * The readings are written in docs/wiki/association-permissions.md ("Homonyms").
+ * The readings are written in docs/wiki/association-homonyms.md.
  */
 export const NAME_TAKEN_IN_SPACE = 'ASSOCIATION_NAME_TAKEN_IN_SPACE';
 

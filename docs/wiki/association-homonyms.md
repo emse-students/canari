@@ -22,7 +22,8 @@ collide when ALL of these hold:
 
 **Overlapping reaches are allowed** (owner: the BDE ICM reaches all of Saint-Etienne and is still told
 from the BDE FISA). The first reading, "no shared formation x campus space", was replaced the same day.
-An entity with **no rule** (it reaches nobody) is never judged. A NULL rule is an ordinary part of the
+An entity with **no rule** (it reaches nobody, an institution before its audience is ticked included) is never
+judged when it is created; it is judged at its FIRST audience write. A NULL rule is an ordinary part of the
 signature: `* | saint-etienne` (the whole campus) differs from `FISA | saint-etienne`.
 
 Where it is judged, inside the write's own transaction, under a per-name advisory lock (two concurrent
@@ -63,7 +64,9 @@ campuses, all of them or none goes ONCE under "Plusieurs campus" (never duplicat
 so a name is never offered twice). Archived rows keep their own muted "Archivees" group.
 
 `reach` (the audience rules) is served on the member list reads (`GET /api/associations`, `me/list`)
-by `AssociationsService.reachMap`, one query.
+by `AssociationsService.reachMap`, one query. It carries ONLY `formation` and `campus` of each rule, nothing
+else: this narrow reach is deliberately readable by anyone who can already see the entity (a reversible
+choice, the lead's under the owner's delegation, [decisions](decisions/2026-12-24/association-homonyms-the-label-and-the-rule.md)).
 
 ## Surfaces wired
 
@@ -74,4 +77,4 @@ association, the profile role history, the admin Cercle page, the parent pickers
 `/lists`, `/institutions` (`AssociationTile` `sublabel`).
 
 Not wired, and why: mention suggestions list PEOPLE only; the universal search's association rows come
-from a separate endpoint that does not carry `reach` yet (planned follow-up).
+from a separate endpoint that does not carry `reach` yet ([backlog entry](backlog.d/search-association-rows-carry-reach.md)).

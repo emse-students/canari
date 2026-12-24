@@ -1600,7 +1600,7 @@ export class AssociationsService {
         ? dto.logoMediaId2
         : null;
     // A rename, an unarchive or a promo change may make this entity a homonym of an active one in a
-    // shared space: judged in the same transaction as the write (association-name-space.ts).
+    // shared space: judged in the same transaction as the write (association-name-space.ts, docs/wiki/association-homonyms.md).
     const judgesName =
       (dto.name !== undefined && dto.name !== asso.name) ||
       dto.archived === false ||
