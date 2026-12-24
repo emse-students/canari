@@ -192,7 +192,9 @@
   const answered = $derived(game.reveal?.answered ?? game.answeredCount ?? 0);
   const correctSet = $derived(
     new Set(
-      Array.isArray(game.reveal?.correct) && game.reveal?.kind !== 'typed_answer'
+      Array.isArray(game.reveal?.correct) &&
+        game.reveal?.kind !== 'typed_answer' &&
+        game.reveal?.kind !== 'ordering'
         ? (game.reveal?.correct as number[])
         : []
     )
@@ -201,6 +203,18 @@
     game.reveal?.kind === 'typed_answer' && Array.isArray(game.reveal.correct)
       ? (game.reveal.correct as string[]).join(', ')
       : ''
+  );
+  const isOrdering = $derived(question?.kind === 'ordering');
+  /** Ordering reveal: the items in the RIGHT order, each with how many players put it at its place. */
+  const orderedRows = $derived(
+    isOrdering && Array.isArray(game.reveal?.correct)
+      ? (game.reveal.correct as number[]).map((pos, rank) => ({
+          text: question?.items?.[pos] ?? '',
+          pos,
+          rank,
+          count: game.reveal?.counts?.[rank] ?? 0,
+        }))
+      : []
   );
   const typedList = $derived(game.reveal?.typed ?? []);
   const choices = $derived(question?.choices ?? []);
@@ -370,6 +384,29 @@
           {/if}
         {:else}
           <div class="hint big">{m.canaquiz_game_typed_wait()}</div>
+        {/if}
+      {:else if isOrdering}
+        {#if rev}
+          <div class="hint">{m.canaquiz_game_right_order()}</div>
+          <ol class="orderl">
+            {#each orderedRows as row (row.rank)}
+              <li class="good" style="animation-delay:{row.rank * 0.08}s">
+                <AnswerShape index={row.pos} />
+                <span>{row.text}</span>
+                <span class="nb"><Check size={22} strokeWidth={3} />{row.count}</span>
+              </li>
+            {/each}
+          </ol>
+        {:else}
+          <div class="grid">
+            {#each question?.items ?? [] as item, i (i)}
+              <div class="pt k{i % ANSWER_SHAPES.length}">
+                <AnswerShape index={i} />
+                <span>{item}</span>
+              </div>
+            {/each}
+          </div>
+          <div class="hint">{m.canaquiz_game_order_wait()}</div>
         {/if}
       {:else}
         <div class="grid">
@@ -708,6 +745,36 @@
   .typedl :global(.pv-text-hide) {
     cursor: pointer;
     font: inherit;
+  }
+  .orderl {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.2cqw;
+    counter-reset: rank;
+  }
+  .orderl li {
+    display: flex;
+    align-items: center;
+    gap: 1.6cqw;
+    padding: 1.2cqw 2.4cqw;
+    border-radius: 2cqw;
+    background: var(--cq-ok);
+    color: var(--cq-white);
+    font-size: 2.8cqw;
+    font-weight: 700;
+    animation: cq-join 0.5s both;
+  }
+  .orderl li::before {
+    counter-increment: rank;
+    content: counter(rank);
+    min-width: 3cqw;
+    text-align: center;
+  }
+  .orderl li > span:nth-of-type(1) {
+    flex: 1;
   }
   .typedl span.good {
     background: var(--cq-ok);

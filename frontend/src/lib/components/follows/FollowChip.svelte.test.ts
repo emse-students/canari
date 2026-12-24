@@ -69,6 +69,7 @@ import { resetFollowState } from '$lib/follows/followState.svelte';
 import { forgetReaderCaches } from '$lib/utils/sharedCache';
 import { FOLLOW_BLOCKED } from '$lib/follows/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { m } from '$lib/paraglide/messages';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -466,7 +467,7 @@ describe('an association', () => {
     asso.unfollowAssociation.mockResolvedValue({ ok: true });
     const led = await import('$lib/follows/followState.svelte');
     await render('association', 'a1');
-    await led.unfollowAssociationLedgered('a1'); // a write settles "not followed"
+    await led.oweAssociationFollow('a1', 'unfollow'); // a write settles "not followed"
     list([{ id: 'a1' }]); // the older read says followed
     await settle();
     expect(chip()?.dataset.followChipState).toBe('ask');
@@ -493,12 +494,23 @@ describe('an association', () => {
     expect(chip()).toBeNull();
   });
 
-  it('comes back with a toast when the follow fails', async () => {
-    asso.followAssociation.mockRejectedValue(new Error('down'));
+  it('comes back with a toast when the server refuses the follow', async () => {
+    asso.followAssociation.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
     await render('association', 'a1');
     chip()!.click();
     await settle();
     expect(chip()).not.toBeNull();
     expect(toast.showToast).toHaveBeenCalled();
+  });
+
+  it('with no network the follow is kept: the chip shows it followed and says so', async () => {
+    asso.followAssociation.mockRejectedValue(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    await render('association', 'a1');
+    chip()!.click();
+    await settle();
+    expect(chip()).toBeNull();
+    expect(toast.showToast).toHaveBeenCalledWith(m.follow_owed_toast());
   });
 });

@@ -517,7 +517,7 @@ interface ClosingContext {
  * - no provenance (a manager's roster grant, which the hourly report asks for): a delivery when first
  *   granted AFTER the payment was recorded (`createdAt` > `paidAt`, both written by the database).
  *   A tag that predates the payment is a renewal the payment did not buy. A revoke followed by a
- *   fresh grant counts as a delivery: the closing is manager-attested (docs/wiki/cotisations.md).
+ *   fresh grant counts as a delivery: the closing is manager-attested (docs/wiki/cotisations-paid-not-granted.md).
  */
 function deliveryOf(
   tag: Pick<UserTag, 'createdAt' | 'metadata'>,
@@ -1603,7 +1603,7 @@ export class ProductsService {
    * `cotisant:<slug>-...`), whatever tier, live or deleted, they belong to. Read inside the derived
    * create's lock, on its `manager`, so a derived key skips a stem whose holders a deleted tier left
    * (`orphanTierTags`) instead of re-adopting them. A typed key (older clients) is not checked
-   * against it: that path can still re-adopt (docs/wiki/cotisations.md).
+   * against it: that path can still re-adopt (docs/wiki/cotisations-tiers.md).
    */
   private async heldTierTagNames(
     manager: EntityManager,

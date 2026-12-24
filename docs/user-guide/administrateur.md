@@ -10,9 +10,9 @@ Le panneau d'administration est accessible sur `/admin`. Il est visible uniqueme
 comptes marques **"Global Admin"**.
 
 Pour qu'un utilisateur devienne administrateur global :
-1. Rendez-vous sur `/admin/users`.
-2. Trouvez l'utilisateur dans la liste.
-3. Activez le commutateur **"Administrateur"**.
+1. Rends-toi sur `/admin/users`.
+2. Trouve l'utilisateur dans la liste.
+3. Active le commutateur **"Administrateur"**.
 
 > Un administrateur ne peut pas revoquer son propre statut d'admin depuis l'interface.
 
@@ -46,15 +46,15 @@ ou d'une intervention sur les services backend.
 
 Si un utilisateur ouvre l'app avec une version inferieure, il est bloque et redirige vers le store
 (Google Play sur Android, App Store sur iOS, telechargement de l'APK s'il a installe l'app depuis
-GitHub). Laissez vide ou `0.0.0` pour desactiver le controle.
+GitHub). Laisse vide ou `0.0.0` pour desactiver le controle.
 
 C'est le **seul** message de mise a jour que l'app affiche : un utilisateur simplement en retard
 d'une version n'est plus derange, le store se charge des mises a jour tout seul. Il peut consulter
 sa version dans **Reglages > A propos**.
 
-> **Attention : ne relevez ce champ qu'une fois la nouvelle version reellement disponible sur les
+> **Attention : ne releve ce champ qu'une fois la nouvelle version reellement disponible sur les
 > stores.** Le blocage prend effet des l'enregistrement, alors qu'une publication Google Play met
-> plusieurs jours (validation + deploiement progressif) et l'App Store davantage. Si vous exigez une
+> plusieurs jours (validation + deploiement progressif) et l'App Store davantage. Si tu exiges une
 > version que personne ne peut encore installer, tous les utilisateurs mobiles se retrouvent bloques
 > devant un bouton qui mene a un store proposant toujours l'ancienne version. L'ordre a respecter :
 > publier, attendre que la version soit visible sur les deux stores, puis relever le minimum.
@@ -112,9 +112,9 @@ Liste tous les utilisateurs inscrits sur la plateforme.
 Les utilisateurs externes (non inscrits a l'EMSE) n'ont pas de compte Authentik automatique.
 Pour les ajouter :
 
-1. Connectez-vous au panneau d'administration **Authentik** (SSO EMSE).
-2. Creez un utilisateur manuel avec une adresse email.
-3. Assignez le groupe "canari-users" (ou equivalent selon la configuration).
+1. Connecte-toi au panneau d'administration **Authentik** (SSO EMSE).
+2. Cree un utilisateur manuel avec une adresse email.
+3. Assigne le groupe "canari-users" (ou equivalent selon la configuration).
 4. L'utilisateur recoit un email d'invitation pour definir son mot de passe.
 5. Il peut ensuite se connecter a Canari normalement.
 
