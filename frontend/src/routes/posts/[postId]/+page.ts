@@ -18,7 +18,7 @@ export const load: PageLoad = async ({ params }) => {
   // state rather than a hard 404, and it has done so since this route existed.
   const post: Promise<PostEntity | null> = getPost(params.postId).catch((e: unknown) => {
     // The page renders "not found" for both; the line keeps the cause (a refusal or a lost link).
-    swallowed('[POST]', `read of post ${params.postId.slice(0, 8)}`, 'd', routineFailure)(e);
+    swallowed('[POST]', `read of post ${params.postId.slice(0, 8)}`, 'w', routineFailure)(e);
     return null;
   });
 

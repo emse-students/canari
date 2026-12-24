@@ -32,6 +32,7 @@ const ALLOWED: Record<string, number> = {
   'lib/utils/callKeyRollover.ts': 1,
   'lib/utils/callNoiseSuppression.ts': 1,
   'lib/utils/chat/epochSendBarrier.ts': 1,
+  'lib/utils/chat/hardwareKeyMigration.ts': 1,
   'lib/utils/chat/fcmCache.ts': 1,
   'lib/utils/chat/history.ts': 1,
   'lib/utils/chat/messaging.ts': 1,

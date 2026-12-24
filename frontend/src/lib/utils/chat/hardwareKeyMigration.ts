@@ -31,7 +31,6 @@ import {
   type HardwareKeyPort,
 } from '$lib/crypto/hardwareHeldKey';
 import { KeyChangeInterruptedError } from './pinChange';
-import { swallowed } from '$lib/utils/swallowed';
 
 /** What {@link migrateToHardwareHeldKey} did. */
 export type HardwareKeyMigrationOutcome =
@@ -228,7 +227,8 @@ export function startHardwareKeyMigration(
 /** Settles once no migration is running in this page. Never rejects. */
 export async function whenHardwareKeyMigrationSettled(): Promise<void> {
   if (inFlight) {
-    await inFlight.catch(swallowed('[AT_REST_KEY]', 'wait for the migration in flight', 'd'));
+    // Another reader: `startHardwareKeyMigration` already logged this failure (its own catch above).
+    await inFlight.catch(() => {});
   }
 }
 
