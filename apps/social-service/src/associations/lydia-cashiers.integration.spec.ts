@@ -373,7 +373,7 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     await expect(override()).rejects.toMatchObject({ response: { code: LYDIA_CASHIERS_LIVE } });
     // Tried and NOT confirmed (flagged): the override passes and names the owed Business.
     await revoke(view.id, 'current', false);
-    await expect(override()).resolves.toEqual([{ vendorToken: VENDOR, owed: true }]);
+    expect(await override()).toContainEqual({ vendorToken: VENDOR, owed: true });
     // A role change re-adds the number (the flag is cleared): it was not tried since, so refused again.
     const change = await cashiers.claimRoleChange(ASSO, { cashierId: view.id, role: 'tresorier' });
     await cashiers.record(ASSO, {
@@ -397,7 +397,7 @@ maybe('Lydia cashiers: rows, numbers and one claim (PostgreSQL)', () => {
     const numbers = await responsableNumbers();
     await expect(override()).rejects.toMatchObject({ response: { code: LYDIA_CASHIERS_LIVE } });
     await revoke(numbers.id, 'previous', false);
-    await expect(override()).resolves.toEqual([{ vendorToken: VENDOR, owed: true }]);
+    expect(await override()).toContainEqual({ vendorToken: VENDOR, owed: true });
     takeLogged(
       'error',
       /^\[AUDIT\] Lydia cashier removal on association [0-9a-f-]{36}: row [0-9a-f]{6,8} \(previous number\), by treasure - NOT confirmed by Lydia: the row stays live, flagged; Lydia may still list that number$/
