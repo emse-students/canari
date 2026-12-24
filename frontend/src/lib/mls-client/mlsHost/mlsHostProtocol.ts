@@ -137,7 +137,8 @@ export type MlsHostEffect =
       actionId?: EnvironmentToastActionId;
     }
   | { kind: 'reachability'; reachable: boolean; evidence?: string }
-  | { kind: 'group-tree-changed'; groupId: string; why: string };
+  | { kind: 'group-tree-changed'; groupId: string; why: string }
+  | { kind: 'account-suspended' };
 
 /** The operations a tab may call. Grows with the slices. */
 export type MlsHostOp = 'describe' | 'mls';

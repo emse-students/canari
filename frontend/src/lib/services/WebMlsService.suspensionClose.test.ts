@@ -10,8 +10,7 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
 
-const probe = vi.hoisted(() => ({ probeSuspensionOnce: vi.fn(async () => {}) }));
-vi.mock('$lib/utils/suspensionProbe', () => probe);
+const probe = vi.hoisted(() => ({ probeSuspensionOnce: vi.fn() }));
 
 import { WebMlsService } from './WebMlsService';
 import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
@@ -38,7 +37,9 @@ class FakeSocket {
 }
 
 async function connected() {
-  const service = new WebMlsService(testServiceEnvironment());
+  const environment = testServiceEnvironment();
+  environment.accountSuspendedByGateway = probe.probeSuspensionOnce;
+  const service = new WebMlsService(environment);
   const reconnect = vi.fn();
   service.onDisconnect(reconnect);
   const promise = service.connect('token', service.socketFence());

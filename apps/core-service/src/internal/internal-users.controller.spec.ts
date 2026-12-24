@@ -1,6 +1,15 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
-import { InternalUsersController, SUSPENDED_AMONG_MAX } from './internal-users.controller';
+import {
+  InternalUsersController,
+  SUSPENDED_AMONG_MAX,
+  SuspendedAmongDto,
+} from './internal-users.controller';
 import type { User } from '../users/entities/user.entity';
 
 /**
@@ -160,20 +169,28 @@ describe('InternalUsersController.suspendedAmong', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('refuses a body that is not a bounded list of ids, and a caller without the secret', async () => {
-    const { controller, query } = make();
+  it('refuses a body that is not a bounded list of ids (the validation pipe)', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const meta = { type: 'body', metatype: SuspendedAmongDto } as const;
 
     for (const body of [
       {},
       { userIds: 'u-1' },
       { userIds: [1] },
       { userIds: [''] },
+      { userIds: ['x'.repeat(256)] },
       { userIds: Array.from({ length: SUSPENDED_AMONG_MAX + 1 }, (_, i) => `u-${i}`) },
     ]) {
-      await expect(controller.suspendedAmong(SECRET, body)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(pipe.transform(body, meta)).rejects.toBeInstanceOf(BadRequestException);
     }
+    await expect(pipe.transform({ userIds: ['u-1', 'u-2'] }, meta)).resolves.toBeInstanceOf(
+      SuspendedAmongDto
+    );
+  });
+
+  it('refuses a caller without the secret before touching the database', async () => {
+    const { controller, query } = make();
+
     await expect(controller.suspendedAmong('wrong', { userIds: ['u-1'] })).rejects.toBeInstanceOf(
       ForbiddenException
     );

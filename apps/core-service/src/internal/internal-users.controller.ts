@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -10,6 +9,7 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsString, Length } from 'class-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { assertInternalSecret } from './internal-secret.util';
@@ -64,8 +64,20 @@ export interface InternalRespondentIdentity {
  */
 export const RESPONDENT_UNKNOWN = 'RESPONDENT_UNKNOWN';
 
-/** The most ids one `users/suspended-among` call may carry (the gateway asks in smaller chunks). */
-export const SUSPENDED_AMONG_MAX = 1000;
+/**
+ * The most ids one `users/suspended-among` call may carry (the gateway asks in chunks of 250). Kept
+ * well under the WAF's 1000-leaf ceiling on a request body (docs/wiki/infrastructure/request-body-ceiling.md).
+ */
+export const SUSPENDED_AMONG_MAX = 500;
+
+/** Body of `POST /internal/users/suspended-among`: a bounded list of account ids, validated by the pipe. */
+export class SuspendedAmongDto {
+  @IsArray()
+  @ArrayMaxSize(SUSPENDED_AMONG_MAX)
+  @IsString({ each: true })
+  @Length(1, 255, { each: true })
+  userIds!: string[];
+}
 
 /**
  * Session-free display-name lookup, called by the web SSR process when it renders the Open Graph
@@ -121,27 +133,17 @@ export class InternalUsersController {
    * accounts it holds sockets for and closes the answered ones. `users."suspendedAt"` is the one
    * durable fact; nothing is mirrored.
    *
-   * Aggregate of a few hundred ids at most per call (the gateway chunks); more than
-   * {@link SUSPENDED_AMONG_MAX} is a 400. Answers the subset, ids as stored. Never names a reason.
+   * Aggregate of a few hundred ids at most per call (the gateway chunks); the body is a
+   * {@link SuspendedAmongDto}, so more than {@link SUSPENDED_AMONG_MAX} is a 400 from the validation pipe. Answers the subset, ids as stored. Never names a reason.
    */
   @Post('users/suspended-among')
   @HttpCode(200)
   async suspendedAmong(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { userIds?: unknown }
+    @Body() body: SuspendedAmongDto
   ): Promise<{ suspendedIds: string[] }> {
     assertInternalSecret(secret);
-    const ids = body?.userIds;
-    if (
-      !Array.isArray(ids) ||
-      ids.length > SUSPENDED_AMONG_MAX ||
-      !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 255)
-    ) {
-      this.logger.warn('internal suspended-among refused: userIds is not a bounded list of ids');
-      throw new BadRequestException(
-        `userIds must be a list of at most ${SUSPENDED_AMONG_MAX} non-empty strings`
-      );
-    }
+    const ids = body.userIds;
     if (ids.length === 0) return { suspendedIds: [] };
     const rows: { id: string }[] = await this.userRepo.query(
       'SELECT id FROM users WHERE id = ANY($1) AND "suspendedAt" IS NOT NULL',

@@ -13,7 +13,6 @@ import type {
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import { noteSuspensionFromCloseCode } from '$lib/stores/accountSuspension';
-import { probeSuspensionOnce } from '$lib/utils/suspensionProbe';
 import type { GatewaySocketOpen } from '$lib/mls-client/gatewaySocketOpen';
 import { createMlsCryptoWorkerSession } from '$lib/mls-client/mlsCryptoWorkerSession';
 import { sealWebMlsState } from '$lib/mls-client/mlsEncryptWorkerSession';
@@ -583,7 +582,7 @@ export class WebMlsService extends BaseMlsService {
           if (noteSuspensionFromCloseCode(event.code)) {
             // The bare note carries no date and no reason: one authenticated read gets the typed 403
             // the overlay draws them from (the request seam notes it with its details).
-            void probeSuspensionOnce((line) => console.log(line));
+            this.environment.accountSuspendedByGateway();
             return;
           }
           // A close while the page may be leaving is the browser tearing this document down -
