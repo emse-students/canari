@@ -2,7 +2,7 @@
 
 target: 1.12.3
 
-_Consolidated by chantier (owner decision, 14 December 2026). What remains is mostly production readings by the lead; the design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)._
+_Consolidated by chantier (owner decision, 14 December 2026). What remains is mostly production readings by the lead; the design and as-built are in [profiles-and-access](../alumni-merge.md)._
 
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 

@@ -31,11 +31,11 @@ through its event's card). What is left, each a defect to fix or a decision alre
   forms/criteria/formations` see the first cursus only.
 - **Staff in the app.** A staff account (a campus, an empty cursus) has no space: the agenda shows
   it memberships and read grants only, in the app and through its subscription link alike
-  ([owner, 2026-11-15](../profiles-and-access.md#a-staff-accounts-subscription-shows-its-in-app-agenda-owner-2026-11-15));
+  ([owner, 2026-11-15](../agenda-access.md));
   the shop, the partnerships and the association directory are empty for it. NOT opened by campus (owner, 2026-11-14): the door is a
   nominative read grant, which now opens the directory, the shop and the partnerships of its cell
   beside the posts and the agenda
-  ([as built](../profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
+  ([as built](../audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 - **The campus and formation admin (G5, WP-D1b)** is not built. Adding a formation or a campus today
   means changing together: `SPACE_FORMATIONS` / `SPACE_CAMPUSES`, the CHECK constraints of
   migrations 071 and 078, `FORMATIONS` / `CAMPUSES` in core-service and the frontend, the enrolment

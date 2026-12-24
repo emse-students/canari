@@ -1184,7 +1184,7 @@ Each service is the source of truth for its own half, and neither caches the oth
 `viewerIsCotisant` as for any members-only product. Proven in `products.service.spec.ts` ("the Cercle
 top-up reserved to cotisants"). Like every product, the top-up is LISTED on /shop only to the buyers
 its association is visible to, and stays payable by anyone holding the association page's link
-([profiles-and-access](profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31)) -
+([profiles-and-access](spaces-and-readers.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus)) -
 so the cotisant box, not the campus, is what reserves it.
 
 When a `balance_topup` product (created at `/admin/cercle`, global admin only) is purchased online,

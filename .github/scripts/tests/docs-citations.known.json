@@ -56,7 +56,6 @@
   "frontend/src/lib/mobile/androidWakeReplayWiring.test.ts -> docs/wiki/frontend/mobile.md \"The not-loaded notice is an ANNOUNCEMENT\" (no such heading)",
   "frontend/src/lib/mobile/iosTopInsetOwner.test.ts -> docs/wiki/frontend/android-ios-parity.md#11 (no such anchor)",
   "frontend/src/lib/posts/institutionReach.ts -> docs/wiki/backlog.d/institution-post-reach.md (no such page)",
-  "frontend/src/lib/profile/alumniLink.ts -> docs/wiki/profiles-and-access.md \"WP8 re-decided\" (no such heading)",
   "frontend/src/lib/stores/passingLeave.ts -> docs/wiki/visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending (no such anchor)",
   "frontend/src/lib/stores/user.ts -> docs/wiki/legacy-compatibility.md \"The profile batch without `deleted`\" (no such heading)",
   "frontend/src/lib/utils/calendarExport.ts -> docs/wiki/frontend/modules/calendar.md \"Publishing a month\" (no such heading)",
@@ -67,6 +66,5 @@
   "frontend/src/lib/workers/standIns/auth.ts -> docs/wiki/frontend/mls-shared-worker.md \"the auth reach the worker without storage\" (no such heading)",
   "frontend/src/routes/games/profile/[id]/+page.svelte -> docs/wiki/frontend/modules/minesweeper.md \"The profile\" (no such heading)",
   "frontend/vite.config.js -> docs/wiki/frontend/i18n.md (no such page)",
-  "infrastructure/authentik/blueprints/85-alumni-merge-push.yaml -> docs/wiki/alumni-merge.md (no such page)",
   "tools/cross-client-harness/idpform.mjs -> docs/wiki/backlog.md \"The MiConnect terms stage reaches production\" (no such heading)"
 ]

@@ -2451,7 +2451,7 @@ The build no longer prints the openExternal INEFFECTIVE_DYNAMIC_IMPORT warning: 
 
 ### Changed - the own profile is the same view as anyone's
 
-The own profile now draws the same cards as another person's (about, associations, career, information, publications) with a pencil beside each field you can edit, and lists your own posts. [profiles-and-access](docs/wiki/profiles-and-access.md#the-own-profile-is-the-same-view-with-pencils)
+The own profile now draws the same cards as another person's (about, associations, career, information, publications) with a pencil beside each field you can edit, and lists your own posts. [profiles-and-access](docs/wiki/miconnect-profile-pipeline.md#the-own-profile)
 
 ### Fixed - the notification prompt stops after two "Plus tard"
 
@@ -2491,7 +2491,7 @@ A lone product on `/shop` and on an association page no longer stretches across 
 
 ### Added - MiConnect is read every 24 h, so a profile no longer goes stale between sign-ins
 
-A core-service job now reads every MiConnect-linked account (read-only) every 24 h from boot and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect states a different value; a value MiConnect does not hold never erases a stored one (no campus, cursus, digest or class is blanked from absence). It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
+A core-service job now reads every MiConnect-linked account (read-only) every 24 h from boot and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect states a different value; a value MiConnect does not hold never erases a stored one (no campus, cursus, digest or class is blanked from absence). It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md#the-24-hour-sync), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
 
 ### Added - the open Mail list refreshes itself when new mail arrives, and offers the notification switch once
 
@@ -3127,11 +3127,11 @@ The cause (a DM header teardown re-evaluating the pane's derived) was fixed in #
 The page warned that a closed merge with no job toward the other sites was "signalée dans les
 journaux du serveur", but nothing logged it; the daily report now names each one at error. The two
 merges completed before `1.8.3` are its first population
-([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Changed - an association's repost also tells the readers who saw the post but were not told
 
-A repost of an association's post now tells the republisher's readers whom nothing has told about it, not only the readers it newly reaches, and never anyone twice: a durable ledger (migration 196) records who the announcement and each repost told, the push addresses exactly the rows written, the author and the reposting member are never told ([repost audience](docs/wiki/profiles-and-access.md#the-repost-audience-owner-2026-12-03-amending-d38)).
+A repost of an association's post now tells the republisher's readers whom nothing has told about it, not only the readers it newly reaches, and never anyone twice: a durable ledger (migration 196) records who the announcement and each repost told, the push addresses exactly the rows written, the author and the reposting member are never told ([repost audience](docs/wiki/republication-and-proposals.md#the-repost-audience-at-most-one-announce-family-notice-per-person-per-post)).
 
 ### Fixed - the backup report reads Le Cercle's archive too
 
@@ -3423,7 +3423,7 @@ A `user` report in the moderation queue now offers "Effacer la bio" beside the m
 
 ### Fixed - after an administrator corrected a profile, the person's feed kept the pages of the old campus or cursus for up to 30 seconds
 
-The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/profiles-and-access.md)).
 
 ### Fixed - a reply to a reply showed `text@[64 hex]` instead of a mention
 
@@ -3455,7 +3455,7 @@ Slice 3 of the admission fix-forward: in a group conversation, a device whose se
 
 ### Fixed - an Alumni merge no longer strands a Le Cercle top-up the duplicate paid
 
-The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183) (D52).
+The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/alumni-merge.md) (D52).
 
 ### Fixed - the phones no longer read the keystore every five seconds
 
@@ -3485,7 +3485,7 @@ Settling, accepting or refusing a request now removes the author's bell row, a m
 
 "Republier en tant que..." on one's own personal post: an author holding `POST_AS_ASSO` makes the
 republication at once on the request's route, with every other D38b check and the D38 announce
-unchanged ([D38b amended](docs/wiki/profiles-and-access.md#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
+unchanged ([D38b amended](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - a background join that fails now says why, from the typed error
 
@@ -3827,7 +3827,7 @@ The blue top banner is gone: the reminder is now the same one-line card as "Votr
 
 ### Added - the Alumni merge completes on MiConnect's push, can be done by hand, and follows on the sibling sites
 
-MiConnect now pushes each completed merge to Canari, and its journal line survives the duplicate's deletion. An admin can attach an Alumni account to an account of another name with a written reason. A completed merge queues one job per sibling site, which a later erasure of the person never drops: it erases the duplicate there instead ([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+MiConnect now pushes each completed merge to Canari, and its journal line survives the duplicate's deletion. An admin can attach an Alumni account to an account of another name with a written reason. A completed merge queues one job per sibling site, which a later erasure of the person never drops: it erases the duplicate there instead ([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Fixed - a campus trend push names its post again, so a post already displayed on the device stays silent and the banner opens the post
 
@@ -3941,7 +3941,7 @@ Every accepted commit now logs how long it waited for the MLS mutex and where it
 
 ### Fixed - a duplicate waiting for its Alumni merge is in no person picker, and homonyms are told apart
 
-The user search and the directory leave out the account of a duplicate that is waiting for its Alumni merge. The pickers and the mention list show the promo, or the formation, beside two people who have the same name ([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+The user search and the directory leave out the account of a duplicate that is waiting for its Alumni merge. The pickers and the mention list show the promo, or the formation, beside two people who have the same name ([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Fixed - post display polish: full text on the post page, one date, a viewer titled and downloadable, audio in the voice-note player
 
@@ -4467,7 +4467,7 @@ make it by a dismissible banner; global admins see the accounts an Alumni sign-i
 an existing one, and "Rattacher" marks the duplicate after naming what it holds in Canari, MiConnect
 moving its Alumni link onto the real account at its next Alumni sign-in - only if that account holds
 a CAS link and the name the Alumni SSO asserts - before the duplicate's Canari account is erased
-([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+([profiles-and-access](docs/wiki/profiles-and-access.md)).
 
 ### Added - MiConnect: the Alumni SSO on the login page, the link due mid second year, the cotisant gate
 
@@ -4829,7 +4829,7 @@ now say it, and a test holds it
 
 ### Changed - "Personnel" reaches every EMSE or ME post holder, students included
 
-An institution's "Personnel" public now reaches an account holding the MiConnect post EMSE or ME, with or without a cursus, instead of every account without a cursus; an alumnus who works at the School reads both student and staff posts. A form's "Personnel" status follows the same rule, so an ALUMNI post alone no longer counts ([profiles-and-access](docs/wiki/profiles-and-access.md#staff-is-a-post-emse-or-me-owner-2026-11-24)).
+An institution's "Personnel" public now reaches an account holding the MiConnect post EMSE or ME, with or without a cursus, instead of every account without a cursus; an alumnus who works at the School reads both student and staff posts. A form's "Personnel" status follows the same rule, so an ALUMNI post alone no longer counts ([profiles-and-access](docs/wiki/institution-reach.md#who-is-a-student-who-is-staff)).
 
 ### Fixed - drag zones, tab-row observers and the focus moves no longer depend on Svelte's action order
 
@@ -5722,13 +5722,13 @@ The moderation read of a post, its comments, its replay, the hidden-posts list a
 
 ### Fixed - an agenda subscription link serves what its holder sees, is revocable and ends with the account
 
-A calendar link now names its holder and serves exactly their own agenda at every poll; "Révoquer mes liens d'abonnement" ends every link they handed out once confirmed, a link is made only when asked, and an erased account's links stop. A link saved before still serves a campus-and-formation agenda; any other old link now shows an empty calendar ([D40 re-decided](docs/wiki/profiles-and-access.md#d40-re-decided-2026-11-14---the-link-is-its-holders)).
+A calendar link now names its holder and serves exactly their own agenda at every poll; "Révoquer mes liens d'abonnement" ends every link they handed out once confirmed, a link is made only when asked, and an erased account's links stop. A link saved before still serves a campus-and-formation agenda; any other old link now shows an empty calendar ([D40 re-decided](docs/wiki/agenda-access.md)).
 
 ### Fixed - deleting an association's event from its detail asks for the confirmation once
 
 The detail's Delete confirmed, then `removeEvent` confirmed again; `removeEvent` now owns the only
 confirmation (`frontend/src/lib/components/associations/AssociationCalendarSection.svelte`, read on
-dev 2026-11-14 in the institution event reach readings, [profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)).
+dev 2026-11-14 in the institution event reach readings, [profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-calendar-event)).
 
 ### Fixed - an archived association's forms and booking spaces close by their link too
 
@@ -5910,7 +5910,7 @@ The "Emojis" control now sits under its description on a narrow screen, as the T
 
 ### Fixed - the writer of a post in an entity's name keeps it only while they are a member of that entity
 
-An officer who left an association, a list or an institution no longer reads its posts through the author's door, nor is told of their comments and reactions; a personal post's writer keeps theirs. [The author's door](docs/wiki/profiles-and-access.md#the-authors-door-an-entitys-post-belongs-to-the-entity-2026-11-14).
+An officer who left an association, a list or an institution no longer reads its posts through the author's door, nor is told of their comments and reactions; a personal post's writer keeps theirs. [The author's door](docs/wiki/post-access-rules.md#the-authors-door-an-entitys-post-belongs-to-the-entity).
 
 ### Fixed - an erased account leaves the published carte de la vie asso
 
@@ -6233,7 +6233,7 @@ carries the padding that overhang needs, for every tile type ([design-reference]
 
 Owner's decision of 2026-11-14 ("Oui, par campus"): a staff account (a campus, no cursus) now reads, and
 is told of, an institution's post whose public is "Personnel" or "Tous" when a ticked space is
-on its campus ([as built](docs/wiki/profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+on its campus ([as built](docs/wiki/institution-reach.md#an-institutions-reach-per-post)).
 
 ### Fixed - the PIN gate's "Se déconnecter" no longer sits under the bottom bar
 
@@ -6294,13 +6294,13 @@ The reaction push is dropped whenever the app is in the foreground, so a reactio
 
 A nominative read grant already opened the directory, the shop and the partnerships of its cell; an
 association's booking spaces follow (owner, 2026-11-14), listing and every use by id
-([as built](docs/wiki/profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
+([as built](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - a nominative read access opens the association directory, the shop and the partnerships of its cell
 
 A named reader saw the posts and the agenda of the cells ticked for them and an empty directory,
 shop and partnership list; the three now follow the grant (owner, 2026-11-14)
-([profiles-and-access](docs/wiki/profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
+([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - readings batch 0: nineteen owed readings closed without a phone
 
@@ -6514,7 +6514,7 @@ it is still kept - it is what tells a student from staff - and now logged `[UNKN
 ### Changed - a staff account's calendar subscription shows exactly its in-app agenda
 
 The link no longer filters by campus what a grant or a membership opens
-([profiles-and-access](docs/wiki/profiles-and-access.md#a-staff-accounts-subscription-shows-its-in-app-agenda-owner-2026-11-15)).
+([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Changed - "Rester connecté sur cet appareil" is ticked by default on the PIN gate in the app
 
@@ -6734,7 +6734,7 @@ A per-form switch, off by default: a signed-in respondent reopens their answer w
 
 ### Added - an institution chooses the spaces and the public of each calendar event
 
-The posts' reach picker, refusals and chip now apply to an institution's events, editable both ways after validation, through one event predicate (migration 165). See [profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13).
+The posts' reach picker, refusals and chip now apply to an institution's events, editable both ways after validation, through one event predicate (migration 165). See [profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-calendar-event).
 
 ### Fixed - a Canari form link in a post or a chat previews as the form
 
@@ -7475,7 +7475,7 @@ In the viewers a tap plays or pauses like Reels and Shorts, turns a muted sound 
 
 ### Added - the agenda can be narrowed to one campus or one formation
 
-A reader whose agenda reaches several spaces gets a "Space" filter in place of the useless "Association" select; the choice is remembered per reader and only narrows the view ([profiles-and-access](docs/wiki/profiles-and-access.md#the-agendas-space-filter-owner-2026-11-10)).
+A reader whose agenda reaches several spaces gets a "Space" filter in place of the useless "Association" select; the choice is remembered per reader and only narrows the view ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Fixed - the App Store submission waits for its screenshots to finish processing
 
@@ -7507,7 +7507,7 @@ No expand button (the tap opens full screen), a bare white speaker drawn only wh
 
 ### Added - an institution chooses the reach of each post
 
-When publishing as an institution, the author ticks the spaces of the institution's audience the post targets and its public (everyone, students or staff) - mandatory, no default, editable afterwards both ways; the rule lives in the one visibility predicate, so every path follows it at once ([profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+When publishing as an institution, the author ticks the spaces of the institution's audience the post targets and its public (everyone, students or staff) - mandatory, no default, editable afterwards both ways; the rule lives in the one visibility predicate, so every path follows it at once ([profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-post)).
 
 ### Fixed - the first MiConnect sign-in drew its campus, status and formation choices in black on the dark page
 
@@ -8503,14 +8503,14 @@ Owner's decision of 2026-11-04: comments, and who reacted or voted, are withheld
 whose only door to a post is a read grant, unless a platform admin turns on their new switch
 "voit les commentaires" (off by default); reactions stay open. A reaction's answer no longer lists a
 post's reactors to someone who cannot open it, and a reply is pushed only to who may read the
-comments ([profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)).
+comments ([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - a named reader watching an association's live through their grant alone does not see its chat
 
 Owner's decision of 2026-11-04: such a reader sees the video and the floating reactions, but is served
 no chat line and may send or report none, unless the same "voit les commentaires" switch is on; a
 flip takes effect at the next poll, without reopening the live
-([profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)).
+([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Fixed - the iOS tab bar's show and hide can no longer apply out of order
 
@@ -8584,11 +8584,11 @@ The group management panel (and members, media, channel settings) left about 70 
 
 ### Fixed - a repost proposal's bell row no longer shows the text of a post later made "Entre étudiants"
 
-The bell blanks it at the read for a recipient the switch refuses, and the feed cache's counters are documented and tested as unevictable ([profiles-and-access](docs/wiki/profiles-and-access.md#the-students-only-switch-as-built-owner-2026-11-04)).
+The bell blanks it at the read for a recipient the switch refuses, and the feed cache's counters are documented and tested as unevictable ([profiles-and-access](docs/wiki/institution-reach.md#entre-etudiants-the-students-only-switch)).
 
 ### Added - an "Entre étudiants" switch on association and list posts
 
-An association or a list may publish a post that only students and its own members read, on every path, with a chip on the card; one predicate carries it, migration 133 adds the column ([profiles-and-access](docs/wiki/profiles-and-access.md#the-students-only-switch-as-built-owner-2026-11-04)).
+An association or a list may publish a post that only students and its own members read, on every path, with a chip on the card; one predicate carries it, migration 133 adds the column ([profiles-and-access](docs/wiki/institution-reach.md#entre-etudiants-the-students-only-switch)).
 
 ### Fixed - a member's new device entering a community's key group by itself is no longer logged as an error
 
@@ -8602,7 +8602,7 @@ The page now owns its audio session category: `ambient` for the app's tones, `pl
 
 ### Fixed - accepting a co-organisation on a validated event sends it back to validation
 
-An acceptance widens the event's audience with nothing validated behind the new part, so the event returns to pending in the acceptance's own transaction. The acceptance takes the event lock (associations, event, proposal), so it cannot race an edit. The validators are told it is an acceptance, the organiser and the partners are told why (one notice per person, the validator's first), as they now are when a date moves ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-q2-an-acceptance-on-a-validated-event-reopens-it-2026-11-03)).
+An acceptance widens the event's audience with nothing validated behind the new part, so the event returns to pending in the acceptance's own transaction. The acceptance takes the event lock (associations, event, proposal), so it cannot race an edit. The validators are told it is an acceptance, the organiser and the partners are told why (one notice per person, the validator's first), as they now are when a date moves ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Added - `/admin/spaces` reaches every association, list and institution, and creates one
 
@@ -8694,7 +8694,7 @@ The profile and the logos asked "Gérer les membres", so letting someone fix a d
 
 ### Fixed - creating an event with co-organisers is atomic
 
-The event was saved before its partners' proposals, so a failing proposal left an event with no proposals behind a 500, and the retry created it twice. Creation is now one transaction, announced after the commit ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+The event was saved before its partners' proposals, so a failing proposal left an event with no proposals behind a 500, and the retry created it twice. Creation is now one transaction, announced after the commit ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Changed - the Feed tab opens lighter: ASCII text skips emoji segmentation, the first "Voir plus" read waits for the layout observer
 
@@ -8750,23 +8750,23 @@ A granter could grant association flags it did not hold; an ordinary member is n
 
 ### Security - member reposts hardened
 
-Reposts are rate-limited and announced once per reader, the repost answer carries no count, a refusal no longer distinguishes a block, a repost's reach stays out of the Associations feed, and a repost drops only its audience's cached feeds ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+Reposts are rate-limited and announced once per reader, the repost answer carries no count, a refusal no longer distinguishes a block, a repost's reach stays out of the Associations feed, and a repost drops only its audience's cached feeds ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - posts of lists and members-only associations are not reposted by members
 
-A member can no longer repost the post of a list or of an association read by its members only; posts of other associations stay repostable, and the consent of personal posts is unchanged ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+A member can no longer repost the post of a list or of an association read by its members only; posts of other associations stay repostable, and the consent of personal posts is unchanged ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Fixed - a reader reached by a repost before an announcement is told once
 
-An association post reposted before it was announced is now told once to each reader the repost reached, whatever is reposted afterwards ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+An association post reposted before it was announced is now told once to each reader the repost reached, whatever is reposted afterwards ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Added - the author sees who reposted their post and removes one repost; "Republié par vous"
 
-On their own post, the author opens "Republié par N personnes" from the menu and can "Retirer" one repost; nobody across a block or the review cohort is listed, and the removed reposter is not told. A reader who reposted a post reads "vous" first on its "Republié par" line ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+On their own post, the author opens "Republié par N personnes" from the menu and can "Retirer" one repost; nobody across a block or the review cohort is listed, and the removed reposter is not told. A reader who reposted a post reads "vous" first on its "Republié par" line ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Fixed - menu icons keep their size, and the post menu offers the personal repost
 
-In the post's "..." menu a long label ("Republier au nom d'une association") wrapped and shrank its icon; the menu rows of the post, community rail and glass menus now never shrink their icons. The post menu also carries "Republier pour mes abonnés" / "Annuler ma republication", the same action as the share sheet ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+In the post's "..." menu a long label ("Republier au nom d'une association") wrapped and shrank its icon; the menu rows of the post, community rail and glass menus now never shrink their icons. The post menu also carries "Republier pour mes abonnés" / "Annuler ma republication", the same action as the share sheet ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - the MiGallery face rows describe the stored-template design
 
@@ -8784,7 +8784,7 @@ The new-post window drew square bottom corners because its action bar painted ov
 
 ### Changed - a BDE moderates its own spaces, only the author edits a post, an institution is the admin's to delete, no event is published to an anonymous reader
 
-`MODERATE` is scoped to the spaces the BDE governs; nobody, the platform admin included, edits another person's post or comment; deleting an institution needs the global admin; no event is served without a session except through a signed link, and a single event's `.ics` link is signed ([D23 amended](docs/wiki/profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02), [D40 closed](docs/wiki/profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02)).
+`MODERATE` is scoped to the spaces the BDE governs; nobody, the platform admin included, edits another person's post or comment; deleting an institution needs the global admin; no event is served without a session except through a signed link, and a single event's `.ics` link is signed ([D23 amended](docs/wiki/post-access-rules.md#moderate-is-scoped-and-only-the-author-edits), [D40 closed](docs/wiki/agenda-access.md)).
 
 ### Changed - every `@nestjs` package is at 12.3.2 in all four services, and four CodeQL alerts are fixed
 
@@ -8796,9 +8796,9 @@ The five conflicting Dependabot bumps are replaced by one aligned change; the Co
 
 ### Changed - a co-organiser edits an event's text and poster and may withdraw; the date, the partners and the delete are the organiser's
 
-Until now an accepted partner could change the date and delete another campus's event. It is now refused with one typed 403, `CALENDAR_PARTNER_ORGANISER_ONLY`, and the event form hides the date and the partner list from a partner and offers "withdraw" instead ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+Until now an accepted partner could change the date and delete another campus's event. It is now refused with one typed 403, `CALENDAR_PARTNER_ORGANISER_ONLY`, and the event form hides the date and the partner list from a partner and offers "withdraw" instead ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
-A partner no longer owns the form link either, an edit, a validation and a rejection of one event are now serialised by one row lock, and withdrawing asks for confirmation ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+A partner no longer owns the form link either, an edit, a validation and a rejection of one event are now serialised by one row lock, and withdrawing asks for confirmation ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Changed - a post with several documents shows compact rows, and a post holds at most ten attachments
 
@@ -8829,7 +8829,7 @@ A new row (G3a) records what the ledger holds, when it is written and every path
 
 ### Changed - lists and institutions may ask to carry a personal post, and a list's post may be reposted
 
-A list or an institution may now ask a student to republish their personal post, as an association could. An institution's request shows the author its potential audience before they answer, and an acceptance is refused if that audience changed meanwhile. An archived entity no longer carries anything, a post seen only through a carrier cannot be reposted further, and a bell row about a post disappears once its reader can no longer see the post. Members may repost a list's post like an association's ([profiles-and-access](docs/wiki/profiles-and-access.md#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)).
+A list or an institution may now ask a student to republish their personal post, as an association could. An institution's request shows the author its potential audience before they answer, and an acceptance is refused if that audience changed meanwhile. An archived entity no longer carries anything, a post seen only through a carrier cannot be reposted further, and a bell row about a post disappears once its reader can no longer see the post. Members may repost a list's post like an association's ([profiles-and-access](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - a deploy's reload no longer leaves a proxy with no replica: the replica lists are variable targets
 
@@ -8897,7 +8897,7 @@ Associations and lists get a governing parent BDE (the owner's validated list, a
 
 ### Changed - the register and the privacy policy re-read against follow requests and member reposts (WP-F7)
 
-Register C5 and the `/legal/privacy` paragraphs were checked against the code, after member reposts reached production (`v1.6.1`, #2859) and were hardened (#2917, #2920, which already amended both in step), and found exact; the backlog, the D37-D41 table and the queue now say so ([profiles-and-access](docs/wiki/profiles-and-access.md#follow-requests-member-reposts-and-visibility-between-spaces---the-decisions-of-2026-10-25-all-shipped)).
+Register C5 and the `/legal/privacy` paragraphs were checked against the code, after member reposts reached production (`v1.6.1`, #2859) and were hardened (#2917, #2920, which already amended both in step), and found exact; the backlog, the D37-D41 table and the queue now say so ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - a pin is a promotion per space (WP-PIN)
 
@@ -9116,7 +9116,7 @@ The caller now hears a soft canary phrase, looping, from the invite until the ot
 
 ### Fixed - the shop, the partnerships and the booking spaces follow the campus; the Cercle top-up may be reserved to cotisants
 
-/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31), [cotisations](docs/wiki/cotisations.md#outbound-canari---cercle-balance_topup-webhook)).
+/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/spaces-and-readers.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus), [cotisations](docs/wiki/cotisations.md#outbound-canari---cercle-balance_topup-webhook)).
 
 ### Added - a person seen in a conversation opens their profile
 
@@ -9160,7 +9160,7 @@ The yellow pill of "Associations / Suivis / Tout" is one element moved by a tran
 
 ### Added - an accepted follower reads a person's posts and lives across spaces (WP-F5)
 
-A personal post or live now reaches the author's ACCEPTED followers whatever their campus or formation, in Suivis and search (never Tout), never for an anonymous post, never through a read grant, and not across a block; removing a follower ends it at once, an unblock no longer brings a severed follow back, and the three follow lists page by cursor to their end ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f5---accepted-followers-read-across-spaces-as-built-2026-10-31)).
+A personal post or live now reaches the author's ACCEPTED followers whatever their campus or formation, in Suivis and search (never Tout), never for an anonymous post, never through a read grant, and not across a block; removing a follower ends it at once, an unblock no longer brings a severed follow back, and the three follow lists page by cursor to their end ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - every floating surface wears the one glass material, with an opaque fallback
 
@@ -9240,7 +9240,7 @@ A missing MLS service no longer loses the claimed files. Follow-up to #2821
 
 ### Added - a member reposts a post to their own followers, with the author's consent
 
-"Republier pour mes abonnés" in a post's or a reel's share sheet; a personal post only with its author's consent ("Autoriser mes abonnés à republier mes posts", on by default, and a per-post override), an entity post without it, never an anonymous one, never across a block. Migration 121 ([WP-F6 as built](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+"Republier pour mes abonnés" in a post's or a reel's share sheet; a personal post only with its author's consent ("Autoriser mes abonnés à republier mes posts", on by default, and a per-post override), an entity post without it, never an anonymous one, never across a block. Migration 121 ([WP-F6 as built](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - the member roster editor says things once, in plain words
 
@@ -9403,7 +9403,7 @@ The row counted lists and institutions as associations and still counted finishe
 
 ### Changed - the store reviewers' accounts are a cohort that is a space of its own
 
-`SERVICE_ACCOUNT_USER_ID` now names a list of review accounts, and nothing crosses the cohort's boundary in either direction: search, profiles, posts, lives, follows, mentions, conversations, calls, the shop, booking spaces, communities and association rosters; an entry that is not a user id stops the service at boot ([profiles-and-access](docs/wiki/profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)).
+`SERVICE_ACCOUNT_USER_ID` now names a list of review accounts, and nothing crosses the cohort's boundary in either direction: search, profiles, posts, lives, follows, mentions, conversations, calls, the shop, booking spaces, communities and association rosters; an entry that is not a user id stops the service at boot ([profiles-and-access](docs/wiki/review-cohort.md)).
 
 ## [1.5.2] - 2026-10-31
 
@@ -10925,7 +10925,7 @@ They read the tree once per file, outside test bodies, and the walker no longer 
 
 ### Changed - a user id is visible ASCII (no whitespace) with no ':' from the moment it is made
 
-The sign-in callback and the administrator's account creation share one validator, so every comparison of a user id agrees on every id that can exist ([profiles-and-access](docs/wiki/profiles-and-access.md#four-facts-the-plan-is-shaped-by)).
+The sign-in callback and the administrator's account creation share one validator, so every comparison of a user id agrees on every id that can exist ([profiles-and-access](docs/wiki/profiles-and-access-model.md#how-a-person-enters)).
 
 ### Fixed - a user write updates its columns and never saves the row it read
 
@@ -11462,7 +11462,7 @@ On a Wi-Fi handing out an IPv6 that routes nowhere, the phone app's chat socket 
 
 ### Added - an association may republish a person's post, with the author's consent
 
-An association asks the author, who accepts or refuses from `/notifications/requests`; nothing shows before the author accepts, and either side can withdraw it later (D38b, migration 096, [profiles-and-access](docs/wiki/profiles-and-access.md#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)).
+An association asks the author, who accepts or refuses from `/notifications/requests`; nothing shows before the author accepts, and either side can withdraw it later (D38b, migration 096, [profiles-and-access](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - small P3s: one reconcile line per sweep, every organiser in the calendar, Back swipe over a sheet, socket released on page leave
 
@@ -12217,7 +12217,7 @@ The seat-hold spec (#1906) built `FormsService` with nine arguments; the file qu
 
 ### Changed - the staff agenda subscription is read on a real runtime
 
-Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Security - a submission response no longer carries the association's Lydia vendor token or any provider id
 
@@ -12770,7 +12770,7 @@ Two code changes (a flag on a shared object, a tag strip without a regex) and tw
 
 ### Changed - an event has at most four organising associations
 
-The organiser plus three co-organisers, accepted and pending counted, refused by the server with a typed code the event form names ([profiles-and-access](docs/wiki/profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+The organiser plus three co-organisers, accepted and pending counted, refused by the server with a typed code the event form names ([profiles-and-access](docs/wiki/co-organisation.md)).
 
 ### Fixed - a seed request's decline is delivered like any other message, so a requester is no longer stranded
 
@@ -12910,7 +12910,7 @@ The server now computes `canRepublish` and the new `canVote` with the same grant
 
 ### Verified - the nominative read grants pass their eight dev checks
 
-Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/profiles-and-access.md#the-eight-dev-checks-2026-10-09-devcanari-emsefr-on-121-alpha1-same-code-as-v121), [backlog](docs/wiki/decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
+Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/audiences-and-read-grants.md), [backlog](docs/wiki/decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
 
 ### Added - a CanaReel received in a conversation is drawn as a tile and played in the reel viewer; every reel can be saved
 
@@ -13026,11 +13026,11 @@ A member can silence the push of ONE association from its page or from the notif
 
 ### Added - the audience of an association or list is chosen among presets
 
-A BDE or global admin picks "my whole campus" or "my campus and some formations" (an institution may also pick everyone), a creator with no campus is asked to complete the profile, and a BDE creating outside its own campus is refused. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-client-presets-as-built-wp-b-2026-10-08).
+A BDE or global admin picks "my whole campus" or "my campus and some formations" (an institution may also pick everyone), a creator with no campus is asked to complete the profile, and a BDE creating outside its own campus is refused. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#the-client-presets-wp-b).
 
 ### Changed - a BDE star reads the audience of its own campus's entities
 
-`GET /api/associations/:id/audiences` is open to a BDE star for entities within the campuses it governs (never an institution), and the audience editor now preselects the preset in force. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-client-presets-as-built-wp-b-2026-10-08).
+`GET /api/associations/:id/audiences` is open to a BDE star for entities within the campuses it governs (never an institution), and the audience editor now preselects the preset in force. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#the-client-presets-wp-b).
 
 ### Changed - the four media-service audit ignores re-checked, all premises still hold
 
@@ -13134,7 +13134,7 @@ The browser's own tooltip drew the same names on top of the app's reactors panel
 
 ### Added - named readers: a global admin grants read access to the associations of a campus or formation
 
-A named account reads, reacts to and comments on the posts of the associations, lists and institutions of the ticked campuses and formations, and sees their events - never a student's personal post, never notified, and it cannot vote, republish or publish through the grant. See [profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08).
+A named account reads, reacts to and comments on the posts of the associations, lists and institutions of the ticked campuses and formations, and sees their events - never a student's personal post, never notified, and it cannot vote, republish or publish through the grant. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24).
 
 ### Fixed - CanaReels recorded 19 frames a second and a hot, clipped sound; the review had black bars
 
@@ -13276,7 +13276,7 @@ Docs only ([backlog](docs/wiki/backlog.md)).
 
 ### Added - the server owns the audience of associations and lists
 
-A new association or list reaches its creator's campus by default, the server refuses an "everyone" audience on anything but an institution, and a BDE may set the audience of its own campus only. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-policy-as-built-wp-a-2026-10-08).
+A new association or list reaches its creator's campus by default, the server refuses an "everyone" audience on anything but an institution, and a BDE may set the audience of its own campus only. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#rules-in-force-the-audience-policy-wp-a).
 
 ### Fixed - the Rust audit no longer fails on libcrux-kem's two hybrid-KEM advisories
 
@@ -13360,7 +13360,7 @@ The text the stores and the GitHub release show for 1.1.2 ([store notes](store/w
 
 ### Fixed - EMSE staff can subscribe to the agenda of their own campus
 
-A reader with a campus and no formation (staff) could not subscribe and was told to complete their profile; they may now follow every formation of their own campus, students keep their own spaces ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+A reader with a campus and no formation (staff) could not subscribe and was told to complete their profile; they may now follow every formation of their own campus, students keep their own spaces ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Fixed - the agenda PDF no longer clips the title outline or leaves a grey sliver under a day
 
@@ -13368,7 +13368,7 @@ The outline of a clamped title was cut at its left and right edges and a cell lo
 
 ### Changed - the staff agenda subscription is read on a real runtime
 
-Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Changed - the store notes for 1.1.1 are written
 
@@ -13378,7 +13378,7 @@ The 1.1.1 notes tell staff they can subscribe to their whole campus agenda, see 
 
 ### Fixed - a 503 or an offline agenda link no longer reads as a campus refusal, and a short signing key fails the deploy
 
-The subscribe modal now says "unavailable, try later" for a 5xx or network failure, and `render-env.sh` refuses an `AGENDA_SIGNING_KEY` under 32 characters. See [profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06).
+The subscribe modal now says "unavailable, try later" for a 5xx or network failure, and `render-env.sh` refuses an `AGENDA_SIGNING_KEY` under 32 characters. See [profiles-and-access](docs/wiki/agenda-access.md).
 
 ### Fixed - Android haptics never fired: the manifest did not declare `VIBRATE`
 
@@ -13386,7 +13386,7 @@ Every `navigator.vibrate` (message long-press, reel capture, notifications) was 
 
 ### Changed - the public agenda is one feed per campus and/or formation (D40); a bare subscription URL is refused
 
-`feed` and `feed.ics` take `?campus=` and `?formation=`, and the subscribe modal and PDF export now ask for one (defaulting to the reader's own). **A bare anonymous feed URL is refused with a 400 `AGENDA_SELECTION_REQUIRED`: calendar subscriptions to the whole agenda saved before this release stop updating until re-subscribed** (user decision). See [profiles-and-access](docs/wiki/profiles-and-access.md#d40---the-anonymous-agenda-per-selection-as-built-2026-10-05) and [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05).
+`feed` and `feed.ics` take `?campus=` and `?formation=`, and the subscribe modal and PDF export now ask for one (defaulting to the reader's own). **A bare anonymous feed URL is refused with a 400 `AGENDA_SELECTION_REQUIRED`: calendar subscriptions to the whole agenda saved before this release stop updating until re-subscribed** (user decision). See [profiles-and-access](docs/wiki/agenda-access.md) and [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05).
 
 ### Fixed - the association management page is as wide as the association's own page
 
@@ -13470,7 +13470,7 @@ Every project has its `emse.fr` name, every old name redirects, the old Sky is d
 
 ### Fixed - a reader with no space and no association sees an empty state on the posts page, not "Impossible de charger les posts"
 
-The feed guard answers such a reader 403; the page rendered every rejection as the generic error. A 403 is now classified by status as "outside the audience" (dedicated empty state, remembered verdict corrected); other failures keep the generic error. See [profiles-and-access](docs/wiki/profiles-and-access.md#feed_gate---a-403-is-a-verdict-not-a-failure-2026-10-06).
+The feed guard answers such a reader 403; the page rendered every rejection as the generic error. A 403 is now classified by status as "outside the audience" (dedicated empty state, remembered verdict corrected); other failures keep the generic error. See [profiles-and-access](docs/wiki/spaces-and-readers.md#how-it-works-today).
 
 ### Added - the PDIS formation in the MiConnect enrolment and the profile edit
 
@@ -13743,7 +13743,7 @@ The sent message's re-render started a second download of the same media, whose 
 
 ### Changed - calendar subscription links are now signed, and only offer your own campus and programmes
 
-A subscription link saved before this release stops working (403): subscribe again from the calendar, which only offers your own campus and programmes. Single-event links are unchanged ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06), [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---an-unsigned-calendar-subscription-now-gets-a-403-2026-10-06)).
+A subscription link saved before this release stops working (403): subscribe again from the calendar, which only offers your own campus and programmes. Single-event links are unchanged ([profiles-and-access](docs/wiki/agenda-access.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---an-unsigned-calendar-subscription-now-gets-a-403-2026-10-06)).
 
 ### Added - spaces: the data model (nothing reads it yet)
 
@@ -13769,23 +13769,23 @@ All formation x campus spaces exist from the start; from `/admin/spaces` an admi
 
 ### Changed - a co-organiser is asked, and co-organises only once it accepts (D39)
 
-Naming a co-organiser on an event now sends it a proposal its publishers accept or refuse from the "Propositions" tab; until then it has no right on the event and its audience does not see it. An event reaches the union of its organiser's and its accepted co-organisers' audiences; existing co-organisers are kept as accepted ([profiles-and-access](docs/wiki/profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+Naming a co-organiser on an event now sends it a proposal its publishers accept or refuse from the "Propositions" tab; until then it has no right on the event and its audience does not see it. An event reaches the union of its organiser's and its accepted co-organisers' audiences; existing co-organisers are kept as accepted ([profiles-and-access](docs/wiki/co-organisation.md)).
 
 ### Changed - the association directory follows the reader's spaces, and a new association reaches its creator's
 
-`/associations` and `/lists` list only what reaches the reader's spaces or what they belong to (a hidden page stays reachable by its link), pickers and admin pages ask `?scope=all`, and a new association or list gets its creator's spaces as its default audience ([profiles-and-access](docs/wiki/profiles-and-access.md#d36-and-d37-as-built-2026-10-04)).
+`/associations` and `/lists` list only what reaches the reader's spaces or what they belong to (a hidden page stays reachable by its link), pickers and admin pages ask `?scope=all`, and a new association or list gets its creator's spaces as its default audience ([profiles-and-access](docs/wiki/spaces-and-readers.md#the-directory-d37-and-the-new-entity-default-d36)).
 
 ### Added - the institutions page
 
-Institutions have their own `/institutions` page, and a new institution reaches nobody but its members until an admin ticks the spaces grid ([profiles-and-access](docs/wiki/profiles-and-access.md#wp6e-institutions-as-built-2026-10-05)).
+Institutions have their own `/institutions` page, and a new institution reaches nobody but its members until an admin ticks the spaces grid ([profiles-and-access](docs/wiki/spaces-and-readers.md#institutions-wp6e)).
 
 ### Added - institutions (WP6e)
 
-A global admin can now create an institution (the School, a ME, the Alumni association); its members are added by name and only they publish, republish and propose events in its name ([profiles-and-access](docs/wiki/profiles-and-access.md#wp6e-institutions-as-built-2026-10-05)).
+A global admin can now create an institution (the School, a ME, the Alumni association); its members are added by name and only they publish, republish and propose events in its name ([profiles-and-access](docs/wiki/spaces-and-readers.md#institutions-wp6e)).
 
 ### Added - an association republishes another's post, or accepts it when proposed (D38)
 
-A post now reaches its association's audience plus every republishing association's. Republishing is immediate in your own association's name; sending a post to another association is a proposal that it accepts or refuses from a new "Republications" tab. Only first-time readers are notified, and the per-post space rules are removed ([profiles-and-access](docs/wiki/profiles-and-access.md#d38-republication-as-built-2026-10-04)).
+A post now reaches its association's audience plus every republishing association's. Republishing is immediate in your own association's name; sending a post to another association is a proposal that it accepts or refuses from a new "Republications" tab. Only first-time readers are notified, and the per-post space rules are removed ([profiles-and-access](docs/wiki/republication-and-proposals.md)).
 
 ### Avatars that are not round are true squircles
 
@@ -13873,7 +13873,7 @@ A `history_bundle` used to set the "edited" flag over the pre-edit text; it now 
 
 ### Docs - the ICM/ISMIN separation is the profile reform's spaces
 
-The 2026-09-05 direction is answered by D16-D23 and built by WP6, so its backlog entry is gone ([profiles-and-access](docs/wiki/profiles-and-access.md#2-the-model-the-user-decided)).
+The 2026-09-05 direction is answered by D16-D23 and built by WP6, so its backlog entry is gone ([profiles-and-access](docs/wiki/profiles-and-access-model.md#the-decisions-in-force)).
 
 ### Changed - the X-Internal-Token HMAC is one check, not three copies
 
@@ -14561,7 +14561,7 @@ Each tab now carries both states already coloured, instead of the bar being tint
 ### Security - MinoWiki and Archives no longer receive a MiGallery API key in their claims
 
 MiConnect's `avatar` mapping now hands out a per-person signed URL (MiGallery `v2.15.6`), and the
-leaked read key is deleted ([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+leaked read key is deleted ([profiles-and-access](docs/wiki/profiles-and-access.md)).
 
 ### Fixed - the MiConnect blueprints job no longer hangs for 25 minutes
 
@@ -14579,19 +14579,19 @@ proven equal to production, tested on a fresh instance in CI and dry-run by ever
 ### Removed - MiConnect's provider for the old Portail Etu
 
 Unused since 2026-07-01 and its callback gone; the next stable deletes it
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Changed - MiConnect's objects carry one naming scheme, and its providers allow only the code flow
 
 26 objects renamed in place to `miconnect-...`, PKCE `S256` on the CAS, launch URLs on the final
 hosts, and the unused grant types removed from every provider
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Changed - MiConnect holds a profile, and "Master" is now "Autre"
 
 Every account carries `attributes.profile` (campus, cursus, posts, explicit names); the old claims
 are derived from it, and the formation `Master` is sent as `Autre`
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Fixed - the agenda PDF saves on a phone, its logos are drawn, and post text can be copied
 
