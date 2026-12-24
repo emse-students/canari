@@ -147,6 +147,7 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { messageTime } from '$lib/utils/chat/messageTime';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { silentOpenIsArriving } from '$lib/utils/chat/selfArriving';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
 import { confirmSelfRow, confirmSelfRows } from '$lib/utils/chat/selfRowGuard';
 import {
@@ -3032,6 +3033,12 @@ export function useConversations() {
         }
         return { ok: true, key: held[0] };
       }
+    }
+    // A SILENT CALLER (calendar flush, notepad move) does not ask again what the server already
+    // answered: another device holds the group and its Welcome has not landed. Only an explicit open
+    // goes to the server, whose answer may have changed.
+    if (silent && silentOpenIsArriving(ctx.ensureMls(), ctx.userId)) {
+      return { ok: false, reason: 'self-conversation-arriving' };
     }
     const turn = silent
       ? captureSelectionTurn()

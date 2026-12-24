@@ -5,7 +5,7 @@
  * its row must say what it is across a reload because neither its name nor its roster can.
  * docs/wiki/frontend/modules/chat-new-conversations.md
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';
 
 // The title asks for the own profile once when it has no name yet (`selfConversationTitle`): no network here.
@@ -37,9 +37,25 @@ import {
   selfConversationTitle,
   toConversationMeta,
 } from './conversations';
+import { readSelfArriving } from './selfArriving';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
 import { createSelfConversation, devicesKnowingSelf } from './groupCreation';
 import { readSelfConversationDeviceCover } from './selfConversationLossNotice';
+
+/** The node test environment has no `localStorage`: a Map-backed one stands in. */
+function stubLocalStorage(): void {
+  const data = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, String(v)),
+    removeItem: (k: string) => void data.delete(k),
+    clear: () => data.clear(),
+    key: (i: number) => [...data.keys()][i] ?? null,
+    get length() {
+      return data.size;
+    },
+  });
+}
 
 const ME = 'a1'.repeat(32);
 const SELF_GROUP = 'e4c1f0aa-0000-4000-8000-00000000005e';
@@ -344,6 +360,7 @@ describe('discovery of a self group the server lists', () => {
 });
 
 describe('opening "Mes notes"', () => {
+  beforeEach(() => stubLocalStorage());
   function deps(conversations = new SvelteMap<string, Conversation>()) {
     const local = new Set<string>();
     const mlsService = {
@@ -416,6 +433,8 @@ describe('opening "Mes notes"', () => {
     });
     expect(d.selectConversation).not.toHaveBeenCalled();
     expect(d.mlsService.deleteGroupOnServer).not.toHaveBeenCalled();
+    // Recorded durably, so a silent caller does not ask the server again.
+    expect(readSelfArriving(ME)).toBe(PENDING_OLD);
   });
 
   it('a pending row not installed here and a 409 with otherHolders 0 still reaches replaceUnheld, its stale row dropped', async () => {
@@ -427,11 +446,15 @@ describe('opening "Mes notes"', () => {
     d.mlsService.createRemoteGroup.mockRejectedValueOnce(
       new SelfConversationExistsError(PENDING_OLD, 0)
     );
+    const deleteConversation = vi.fn(async () => {});
+    d.args.storage = { deleteConversation } as never;
     expect(await createSelfConversation(d.args)).toEqual({ ok: true, key: SELF_GROUP });
     expect(d.mlsService.createRemoteGroup).toHaveBeenNthCalledWith(2, null, false, 'self', {
       replaceUnheld: true,
     });
     expect(d.conversations.has(PENDING_OLD)).toBe(false);
+    // The stored row goes too, or it comes back at the next restore.
+    expect(deleteConversation).toHaveBeenCalledWith(PENDING_OLD);
     expect(d.conversations.get(SELF_GROUP)?.conversationType).toBe('self');
   });
 

@@ -499,6 +499,35 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(other.conversations.get(dmGroup)?.conversationType).not.toBe('self');
     });
 
+    it('an UNREADABLE tree never re-types a row typed self (only a foreign one does)', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const drawn = emptyConversation(dmGroup, { lifecycle: 'pending' });
+      const deps = baseDeps({
+        conversations: createTestConversations([
+          [dmGroup, { ...drawn, conversationType: 'self' } as typeof drawn],
+        ]),
+      });
+      const mls = deps.mlsService as any;
+      mls.getGroupMeta = vi.fn().mockResolvedValue({ name: '', isGroup: false, kind: 'self' });
+      let installed = false;
+      mls.getLocalGroups = vi.fn(() => (installed ? [dmGroup] : []));
+      mls.getGroupMemberIdentities = vi.fn().mockRejectedValue(new Error('state not loaded'));
+      mls.processWelcome = vi.fn(async () => {
+        installed = true;
+        return dmGroup;
+      });
+      mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+      setupMessageHandler(deps as any);
+      const onMsg = mls.onMessage.mock.calls[0][0] as (
+        a: string,
+        b: Uint8Array,
+        c?: string,
+        d?: boolean
+      ) => Promise<boolean>;
+      await onMsg('peer-user', new Uint8Array([1]), dmGroup, true);
+      expect(deps.conversations.get(dmGroup)?.conversationType).toBe('self');
+    });
+
     it('a first DM with this peer', async () => {
       const deps = await deliverDmWelcome([]);
 

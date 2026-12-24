@@ -3,9 +3,11 @@ import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
 import type { IStorage } from '$lib/db';
 import type { Conversation } from '$lib/types';
+import { clearSelfArriving, noteSelfArriving } from '$lib/utils/chat/selfArriving';
 import {
   deliverWelcomes,
   persistMlsStateAfterMutation,
+  purgeLocalConversationRecord,
   sendNameStatement,
   warnSkippedKeyPackages,
 } from '$lib/utils/chat/groupActions';
@@ -386,9 +388,21 @@ export async function createSelfConversation(
       if (created.ok && created.key) {
         const state = await selfTreeState(deps.mlsService, created.key, deps.userId);
         if (state !== 'mine') return selfRefusal(state, created.key, deps);
+        clearSelfArriving(deps.userId);
         // The group the server replaced leaves no row behind: its pending placeholder is dropped.
         if (unheldRowKey !== null && unheldRowKey !== created.key) {
-          deps.conversations.delete(unheldRowKey);
+          // THE STORE TOO: discovery persisted this row, so a memory-only removal comes back at the next
+          // restore (a POST and a 409 on every open, and a second "Mes notes" tile).
+          await purgeLocalConversationRecord({
+            conversations: deps.conversations,
+            contactKey: unheldRowKey,
+            groupId: unheldRowKey,
+            userId: deps.userId,
+            ...(deps.storage
+              ? { deleteConversation: (key: string) => deps.storage!.deleteConversation(key) }
+              : {}),
+            log: deps.log,
+          });
           deps.log(`[SELF] replaced unheld self row ${unheldRowKey.slice(0, 8)}... dropped`);
         }
       }
@@ -402,12 +416,15 @@ export async function createSelfConversation(
         const state = await selfTreeState(deps.mlsService, e.groupId, deps.userId);
         if (state !== 'mine') return selfRefusal(state, e.groupId, deps);
         deps.log(`[SELF] the live self conversation ${short}... is held here - its row put right`);
+        clearSelfArriving(deps.userId);
         return openHeldSelfConversation(e.groupId, deps);
       }
       if (e.otherHolders > 0 || replaceUnheld) {
         deps.log(
           `[SELF] the live self conversation ${short}... is held by ${e.otherHolders} other device(s) - its Welcome brings it here`
         );
+        // Durable, so a silent open does not ask the same question again (`silentOpenIsArriving`).
+        noteSelfArriving(deps.userId, e.groupId);
         return { ok: false, reason: 'self-conversation-arriving' };
       }
       deps.log(
