@@ -31,6 +31,7 @@
   } from '$lib/associations/associationFormDraft';
   import { wordingFor } from '$lib/associations/kindWording';
   import { dependencyRefusalMessage } from '$lib/associations/dependencies';
+  import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import { Log } from '$lib/utils/Log';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
@@ -281,7 +282,9 @@
       setTimeout(() => (saveSuccess = false), 3500);
     } catch (err) {
       Log.d('asso.profile.save failed', err);
-      settingsError = dependencyRefusalMessage(err) ?? m.common_save_error();
+      // A rename or a promo change refused as "name taken" says so (the audience refusals' sentence).
+      settingsError =
+        dependencyRefusalMessage(err) ?? audienceRefusalMessage(err) ?? m.common_save_error();
     } finally {
       saving = false;
     }

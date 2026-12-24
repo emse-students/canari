@@ -329,6 +329,25 @@ export function parkNativeRefreshTokenForRevocation(): Promise<string | null> {
   });
 }
 
+/**
+ * ANDROID SIGN-OUT: parks a credential the page read out of the WebView jar (route (a) of
+ * `docs/wiki/sessions.md`), in the same protected file and list as {@link
+ * parkNativeRefreshTokenForRevocation}. Android has no live credential in this file, so only the
+ * pending list and the last-event marker are written. REFUSES (throws) when the store is not proven
+ * loaded. The file is excluded from every Android backup channel (`data_extraction_rules.xml`).
+ */
+export function parkCarriedTokenForRevocation(token: string): Promise<void> {
+  return exclusively(async () => {
+    const store = await openProvenStore('park-carried');
+    const pending = await pendingOf(store);
+    if (!pending.includes(token)) pending.push(token);
+    await store.set(PENDING_REVOCATIONS_KEY, pending);
+    await store.set(LAST_EVENT_KEY, 'cleared');
+    await store.save();
+    console.debug(`[NATIVE_REFRESH] park-carried: kept for revocation (${pending.length} pending)`);
+  });
+}
+
 /** The credentials whose revocation is still owed, oldest first. Throws when the file is unreadable. */
 export function readPendingRevocations(): Promise<string[]> {
   return exclusively(async () => {

@@ -36,6 +36,9 @@ export function mediaPlaceholder(
         ...(described.placeholder ? { placeholder: described.placeholder } : {}),
         ...(described.voiceNote ? { voiceNote: true } : {}),
         ...(described.durationMs ? { durationMs: described.durationMs } : {}),
+        // A CanaReel's declaration: its row is drawn as a reel tile from the tap, as a DM's is.
+        ...(described.intent ? { intent: described.intent } : {}),
+        ...(described.expiresAtMs ? { expiresAtMs: described.expiresAtMs } : {}),
         ...(isMediaBatch(described)
           ? { batchId: described.batchId, batchCount: described.batchCount }
           : {}),

@@ -259,3 +259,18 @@ describe('what was typed and never saved (offline rule, 2026-11-30)', () => {
     localStorage.clear();
   });
 });
+
+describe('a rename refused as "name taken" says so (owner, 2026-12-24)', () => {
+  it('shows the name-taken sentence, not the generic save error', async () => {
+    const { SocialApiError } = await import('$lib/associations/api');
+    const { AUDIENCE_REFUSAL } = await import('$lib/associations/audienceRefusal');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const target = render(false);
+    api.updateAssociation.mockRejectedValueOnce(
+      new SocialApiError('taken', AUDIENCE_REFUSAL.NAME_TAKEN_IN_SPACE, 409)
+    );
+    await save(target);
+    await vi.waitFor(() => expect(target.textContent).toContain(m.audience_err_name_taken()));
+    expect(target.textContent).not.toContain(m.common_save_error());
+  });
+});

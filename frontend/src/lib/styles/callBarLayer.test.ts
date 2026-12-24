@@ -6,7 +6,7 @@
  * could not be ended until the layer closed. The bar is a row of the banner column (`--z-banner`,
  * 120) and those layers sit on the overlay stack (200-309), under the call.
  *
- * The rule (calls.md, "The bar is never under a layer"): while a call bar is up, the column takes
+ * The rule (calls-screen-and-sounds.md, "The bar is never under a layer"): while a call bar is up, the column takes
  * `--z-call`, and every covering surface pushes its top inset below the column. This file holds the
  * three halves that a later edit could undo without any other test noticing: the ORDER (no rung a
  * covering surface uses may reach `--z-call`), the CSS that applies it, and the inset every top

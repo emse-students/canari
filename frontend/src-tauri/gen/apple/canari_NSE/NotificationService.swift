@@ -818,7 +818,7 @@ class NotificationService: UNNotificationServiceExtension {
     trace?.noteCause(cause)
   }
 
-  /// A CALL HOLDS THE PHONE'S SOUND (owner, 2026-10-31; calls.md "The app's other sounds during a
+  /// A CALL HOLDS THE PHONE'S SOUND (owner, 2026-10-31; calls-screen-and-sounds.md "The app's other sounds during a
   /// call"): the notification is still delivered and shown, only its sound goes. "A call is up" is
   /// the system's own record, `CXCallObserver`: any call CallKit knows and has not ended - this app's
   /// native ring and the calls answered on it, and a cellular call too, which is no time for a trill

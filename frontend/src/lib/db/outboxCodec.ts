@@ -110,6 +110,7 @@ export function encodeOutboxSensitive(
   const payload: Record<string, unknown> = {};
   if (entry.text !== undefined) payload.text = entry.text;
   if (entry.replyTo) payload.replyTo = entry.replyTo;
+  if (entry.forwarded) payload.forwarded = true;
   if (entry.media) {
     const { fileBytes: _bytes, blob, ...rest } = entry.media;
     const keep = written ? { blob: written } : blob && !rest.uploadedRef ? { blob } : {};
@@ -181,6 +182,7 @@ export function decodeOutboxEntry(clear: OutboxClearColumns, payload?: any): Out
     createdAt: clear.createdAt,
     text: typeof payload?.text === 'string' ? payload.text : undefined,
     replyTo: payload?.replyTo,
+    ...(payload?.forwarded === true ? { forwarded: true as const } : {}),
     media,
     controlProto:
       typeof payload?.controlProtoB64 === 'string'

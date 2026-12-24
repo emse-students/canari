@@ -421,6 +421,11 @@ describe('FormQuestion - a file on its way', () => {
       expect(input(short({ format: 'email' })).type).toBe('email');
       expect(input(short({})).type).toBe('text');
     });
+
+    it('draws a date and a time as the native date and time inputs (G-DATE, G-TIME)', () => {
+      expect(input(short({ format: 'date' })).type).toBe('date');
+      expect(input(short({ format: 'time' })).type).toBe('time');
+    });
   });
 });
 

@@ -11,6 +11,8 @@ import {
   ShoppingBag,
   Pilcrow,
   Image,
+  SeparatorHorizontal,
+  MessageSquareHeart,
 } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { m } from '$lib/paraglide/messages';
@@ -43,6 +45,13 @@ export const QUESTION_TYPES: QuestionType[] = [
   // Content, not questions (`formBlocks.ts`): a heading and a paragraph, an image. Never answered.
   { value: 'text_block', label: () => m.qtype_text_block(), Icon: Pilcrow },
   { value: 'image_block', label: () => m.qtype_image_block(), Icon: Image },
+  // A page break and the message shown after the send (`formBlocks.ts`, G-SECTIONS and G-CONFIRM).
+  { value: 'section_block', label: () => m.qtype_section_block(), Icon: SeparatorHorizontal },
+  {
+    value: 'confirmation_block',
+    label: () => m.qtype_confirmation_block(),
+    Icon: MessageSquareHeart,
+  },
 ];
 
 /** The types every surface of this build handles: the editor writes them, the fill page draws them. */
@@ -72,6 +81,8 @@ export const AUTHORABLE_QUESTION_TYPE_VALUES: readonly string[] = [
   'product_grid',
   'text_block',
   'image_block',
+  'section_block',
+  'confirmation_block',
 ];
 
 /** {@link QUESTION_TYPES} restricted to {@link AUTHORABLE_QUESTION_TYPE_VALUES}, in canonical order. */
@@ -90,6 +101,8 @@ export const FILLABLE_QUESTION_TYPE_VALUES: readonly string[] = [
   'product_grid',
   'text_block',
   'image_block',
+  'section_block',
+  'confirmation_block',
 ];
 
 /** A survey grid answered with ONE column per row (radio buttons). */
@@ -146,6 +159,8 @@ const KIND_DESCRIPTIONS: Record<string, () => string> = {
   product_grid: () => m.qtype_desc_product_grid(),
   text_block: () => m.qtype_desc_text_block(),
   image_block: () => m.qtype_desc_image_block(),
+  section_block: () => m.qtype_desc_section_block(),
+  confirmation_block: () => m.qtype_desc_confirmation_block(),
 };
 
 /** The families and their order (owner, 2026-11-07). Every authorable kind sits in exactly one. */
@@ -160,7 +175,11 @@ const FAMILY_LAYOUT: { id: EditorQuestionFamily['id']; title: () => string; kind
   { id: 'other', title: () => m.qfamily_other(), kinds: ['file'] },
   // Not questions: what the form SAYS between them (owner, 2026-11-21). The add wizard inserts one
   // at once; a card's type menu never offers it, since a question does not turn into a block.
-  { id: 'content', title: () => m.qfamily_content(), kinds: ['text_block', 'image_block'] },
+  {
+    id: 'content',
+    title: () => m.qfamily_content(),
+    kinds: ['text_block', 'image_block', 'section_block', 'confirmation_block'],
+  },
 ];
 
 /** The kind a stored type is edited as: both survey grids are the "Grille de choix". */
