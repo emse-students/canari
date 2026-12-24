@@ -11,7 +11,7 @@ import type { PostNotification } from '$lib/posts/api';
 const sealed = vi.hoisted(() => ({ rows: new Map<string, unknown>() }));
 const api = vi.hoisted(() => ({
   get: vi.fn(),
-  markAll: vi.fn(),
+  markIds: vi.fn(),
 }));
 const saved = vi.hoisted(() => ({ id: 'me' as string | null }));
 
@@ -27,7 +27,7 @@ vi.mock('$lib/db', () => ({
 }));
 vi.mock('$lib/posts/api', () => ({
   getPostNotifications: api.get,
-  markPostNotificationsRead: api.markAll,
+  markPostNotificationsReadByIds: api.markIds,
   markPostNotificationsReadForPost: vi.fn(),
 }));
 vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => saved.id }));
@@ -36,6 +36,13 @@ import { BELL_SLOT, bindLocalCopies } from '$lib/localCopies/localCopyStore.svel
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { MAX_STORED_NOTIFICATIONS, postNotifStore } from './postNotifStore.svelte';
 import { TransportFailureError } from '$lib/utils/transportFailure';
+import { deliverBellRead, OWED_BELL_READ } from '$lib/notifications/bellReadWritesOwed';
+import {
+  flushOwedWrites,
+  listOwedWrites,
+  registerOwedHandler,
+  resetOwedWritesForTest,
+} from '$lib/utils/chat/owedWrites';
 
 const n = (id: string, read = false) => ({ id, read, postId: `p-${id}` }) as PostNotification;
 const settle = async () => {
@@ -59,7 +66,9 @@ describe('the bell, drawn from the device first', () => {
     localStorage.clear();
     sealed.rows.clear();
     api.get.mockReset();
-    api.markAll.mockReset();
+    api.markIds.mockReset();
+    resetOwedWritesForTest({ handlers: true });
+    registerOwedHandler(OWED_BELL_READ, (entry, userId) => deliverBellRead(entry, userId));
     saved.id = 'me';
     bindLocalCopies(null);
     endPeerNames('test');
@@ -182,20 +191,26 @@ describe('the bell, drawn from the device first', () => {
     expect(sealed.rows.has(`me/${BELL_SLOT}`)).toBe(false);
   });
 
-  it('does not send the read receipt while the list is still the device copy', async () => {
-    await sealOneList([n('a')]);
+  it('marks the rows of the device copy read at once and owes the receipt, which goes with the link', async () => {
+    await sealOneList([n('a'), n('b')]);
     bindLocalCopies({ userId: 'other', deviceKeyB64: 'K2' });
     await settle();
     bindLocalCopies(ME);
     await settle();
     expect(postNotifStore.fromCopy).toBe(true);
+    api.markIds.mockRejectedValueOnce(new TransportFailureError(new TypeError('Failed to fetch')));
     await postNotifStore.markAllRead();
-    expect(api.markAll).not.toHaveBeenCalled();
+    expect(postNotifStore.unread).toBe(0);
+    expect(listOwedWrites('me')).toHaveLength(1);
+    api.markIds.mockResolvedValue({ ok: true });
+    await flushOwedWrites('me', 'reconnect');
+    expect(api.markIds).toHaveBeenLastCalledWith(['a', 'b']);
+    expect(listOwedWrites('me')).toHaveLength(0);
   });
 
   it('seals a read-all so the copy does not bring the badge back', async () => {
     await sealOneList([n('a'), n('b')]);
-    api.markAll.mockResolvedValue(undefined);
+    api.markIds.mockResolvedValue({ ok: true });
     await postNotifStore.markAllRead();
     await settle();
     const items = (sealed.rows.get(`me/${BELL_SLOT}`) as { body: { items: { read: boolean }[] } })

@@ -126,6 +126,11 @@
       {m.settings_notifications_load_error()}
     </p>
   {/if}
+  {#if notificationPreferences.owed && !saveError}
+    <p class="text-text-muted mb-4 text-xs font-medium" role="status">
+      {m.settings_notifications_owed()}
+    </p>
+  {/if}
   {#if saveError}
     <p class="mb-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm font-medium text-red-600">
       {m.settings_notifications_save_error()}

@@ -1318,10 +1318,6 @@ export async function getPostNotifications(limit = 30): Promise<PostNotification
   });
 }
 
-export async function markPostNotificationsRead(): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>('/api/posts/notifications/read-all', { method: 'POST' });
-}
-
 /**
  * Marks the named notification rows as read (the reader's own only; the server ignores any other id).
  * The one call every "the target was seen" event ends in, whatever the kind (`postNotifStore.seeRoute`).
