@@ -18,7 +18,6 @@ import {
   type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
-  type LiveReplaysMode,
   type MailMode,
   type PushMode,
 } from './entities/platform-config.entity';
@@ -66,7 +65,6 @@ export type PlatformConfigPublic = {
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
-  liveReplaysMode: LiveReplaysMode;
   mailMode: MailMode;
   groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
@@ -120,7 +118,6 @@ const DEFAULT_ROW: PlatformConfig = {
   pushMode: 'full',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
-  liveReplaysMode: 'off',
   mailMode: 'off',
   groupCallsMode: 'off',
   callRelay: 'none',
@@ -368,16 +365,6 @@ export class PlatformService implements OnModuleInit {
       }
       changes.callAnswerUnlockMode = dto.callAnswerUnlockMode;
     }
-    if (dto.liveReplaysMode !== undefined) {
-      // Whether the lives started from now on are kept three days turns on it - a retention the
-      // register and the privacy policy describe - so who moved it, and when, is a warn line.
-      if (dto.liveReplaysMode !== row.liveReplaysMode) {
-        this.logger.warn(
-          `liveReplaysMode ${row.liveReplaysMode} -> ${dto.liveReplaysMode} by=${by}`
-        );
-      }
-      changes.liveReplaysMode = dto.liveReplaysMode;
-    }
     if (dto.mailMode !== undefined) {
       // Whether the Mail tab appears for students and staff - who moved it, and when, is a warn line.
       if (dto.mailMode !== row.mailMode) {
@@ -458,7 +445,7 @@ export class PlatformService implements OnModuleInit {
     this.configInFlight = null;
     const saved = await this.repo.findOneOrFail({ where: { id: 1 } });
     this.logger.debug(
-      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} callAnswerUnlockMode=${saved.callAnswerUnlockMode} liveReplaysMode=${saved.liveReplaysMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} mediaMaxMb=${saved.mediaMaxMb} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
+      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} callAnswerUnlockMode=${saved.callAnswerUnlockMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} mediaMaxMb=${saved.mediaMaxMb} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
     );
     // Media-service HOLDS the durations it stamps (it has no database): told after the save, it
     // re-reads them. Best-effort and logged; the save stands either way.
@@ -608,7 +595,6 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     pushMode: row.pushMode,
     checkpointSkipMode: row.checkpointSkipMode,
     callAnswerUnlockMode: row.callAnswerUnlockMode,
-    liveReplaysMode: row.liveReplaysMode,
     mailMode: row.mailMode,
     groupCallsMode: row.groupCallsMode,
     callRelay: row.callRelay,

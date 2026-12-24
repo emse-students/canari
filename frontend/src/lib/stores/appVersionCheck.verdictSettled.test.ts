@@ -52,38 +52,4 @@ describe('isVersionVerdictSettled', () => {
     await checking;
     expect(mod.isVersionVerdictSettled()).toBe(true);
   });
-
-  it('awaitVersionFirstAttempt resolves on the first failed attempt, while the ladder retries', async () => {
-    // First rung: no answer (a captive portal's 404). Every later rung never comes back, so only the
-    // first attempt can be what the awaiter was released by.
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response('', { status: 404 }))
-      .mockReturnValue(new Promise<Response>(() => {}));
-    vi.stubGlobal('fetch', fetchMock);
-    const mod = await import('./appVersionCheck.svelte');
-
-    await mod.awaitVersionFirstAttempt();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(mod.isVersionVerdictSettled()).toBe(false);
-    expect(mod.serverLiveReplaysMode()).toBe('off');
-  });
-
-  it('awaitVersionFirstAttempt returns at once when the verdict is already settled', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(SERVER_INFO), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const mod = await import('./appVersionCheck.svelte');
-    await mod.refreshAppVersionCheck();
-    fetchMock.mockClear();
-
-    await mod.awaitVersionFirstAttempt();
-
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });

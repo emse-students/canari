@@ -6,9 +6,8 @@ import { replayEndText, replaysAvailable } from './replayAvailability';
 import { LIVE_POSTER_MAX_CONCURRENT, LIVE_REPLAY_MIN_MS } from './constants';
 
 describe('replaysAvailable', () => {
-  it('is on only when the server says on', () => {
-    expect(replaysAvailable('on')).toBe(true);
-    expect(replaysAvailable('off')).toBe(false);
+  it('follows the build lives switch alone, the server has no replay switch any more', () => {
+    expect(replaysAvailable()).toBe(true);
   });
 });
 

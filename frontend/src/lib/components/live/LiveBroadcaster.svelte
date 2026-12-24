@@ -56,7 +56,7 @@
   import { currentUserId } from '$lib/stores/userState.svelte';
   import { shareLiveLink } from '$lib/live/shareLive';
   import { replayEndText, replaysAvailable } from '$lib/live/replayAvailability';
-  import { serverLiveReplaysMode, serverRetention } from '$lib/stores/appVersionCheck.svelte';
+  import { serverRetention } from '$lib/stores/appVersionCheck.svelte';
   import { retentionInForce } from '$lib/legal/retention';
   import { durationLabel } from '$lib/legal/retentionLabel';
   import { grabPosterFrame } from '$lib/live/livePoster';
@@ -260,7 +260,7 @@
   }
   // The switch is part of the start only while it is shown (see LiveBroadcast.replayOffered).
   $effect(() => {
-    broadcast.replayOffered = replaysAvailable(serverLiveReplaysMode());
+    broadcast.replayOffered = replaysAvailable();
   });
 
   // The element follows the shown stream; `muted` as a PROPERTY (CameraScreen: a cloned element
@@ -756,7 +756,7 @@
           />
         </label>
       {/if}
-      {#if replaysAvailable(serverLiveReplaysMode())}
+      {#if replaysAvailable()}
         <!-- "Rediffusion": ON by default, offered only here (owner, 2026-11-20); after the start it can only go off. -->
         <div data-live-replay-switch>
           <Toggle
@@ -789,13 +789,9 @@
       <ul class="flex flex-col gap-2 text-sm text-white/90">
         <li class="flex items-start gap-2.5">
           <Eye size={18} strokeWidth={2.25} class="mt-0.5 shrink-0" />
-          {#if replaysAvailable(serverLiveReplaysMode())}
-            {associationId
-              ? m.live_rule_audience_association_replay({ days: replayDaysLabel() })
-              : m.live_rule_audience_member_replay({ days: replayDaysLabel() })}
-          {:else}
-            {associationId ? m.live_rule_audience_association() : m.live_rule_audience_member()}
-          {/if}
+          {associationId
+            ? m.live_rule_audience_association_replay({ days: replayDaysLabel() })
+            : m.live_rule_audience_member_replay({ days: replayDaysLabel() })}
         </li>
         <li class="flex items-start gap-2.5">
           <ShieldAlert size={18} strokeWidth={2.25} class="mt-0.5 shrink-0" />

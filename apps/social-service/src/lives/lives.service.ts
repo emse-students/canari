@@ -88,7 +88,6 @@ import {
   type StoredLiveKey,
 } from './live-key-at-rest';
 import { closePosterKeyOutage, posterAgeMsSql, servedPoster } from './live-poster-key';
-import { readLiveReplaysMode } from './live-replays-mode';
 import { isReplayChatKept } from './live-enabled.guard';
 import { replayDurationMs } from './live-replay-duration';
 import { livePollAfterMs } from './live-poll-interval';
@@ -110,7 +109,7 @@ export interface LiveView {
   title: string | null;
   /**
    * Whether this live is kept three days as a replay at its end (docs/wiki/live-replays.md), fixed
-   * at its start from `live_replays_mode` and the organiser's "Rediffusion" switch: the broadcaster's
+   * at its start from the organiser's "Rediffusion" switch: the broadcaster's
    * own screens say so. A VIEWER is never told (owner, 2026-11-20), so the viewer's read omits it.
    */
   keepsReplay?: boolean;
@@ -593,11 +592,10 @@ export class LivesService implements OnModuleDestroy {
       await this.assertAssociationNotArchived(broadcasterId, associationId);
     }
     await this.assertRulesAccepted(broadcasterId, input.acceptedRulesVersion);
-    // FIXED HERE, ON THE ROW: a flip of the platform switch mid-live never makes half a replay. The
-    // ORGANISER's "Rediffusion" switch is the second lock (owner, 2026-11-20): on by default, and from
-    // here on it can only go OFF (`switchReplayOff`), never back on.
-    const keepsReplay =
-      wantsReplay && (await readLiveReplaysMode(this.db.manager, this.logger)) === 'on';
+    // FIXED HERE, ON THE ROW. The ORGANISER's "Rediffusion" switch (owner, 2026-11-20) is the only lock
+    // since the platform switch was removed: on by default, and from here on it can only go OFF
+    // (`switchReplayOff`), never back on.
+    const keepsReplay = wantsReplay;
     let row: LiveRow;
     // Its own earlier open live, ended by this start (see below), purged after the commit.
     let superseded: string | null = null;

@@ -8,7 +8,6 @@ import type {
   CallsMode,
   CheckpointSkipMode,
   LivesMode,
-  LiveReplaysMode,
   MailMode,
   GroupCallsMode,
   CallRelay,
@@ -81,13 +80,13 @@ export type AppVersionResponse = {
     mode: CallAnswerUnlockMode;
   };
   /**
-   * The server's switch for live replays (`platform_config.live_replays_mode`): `on` keeps a live
-   * started now three days as a replay. ENFORCED BY SOCIAL-SERVICE at the start of a live, which
-   * fixes it on the live row; a client reads it only to word the pre-live sheet, and reads an absent
-   * or unknown value as `off`.
+   * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the live-replays switch was removed, replays are
+   * always on, and every client from 1.7.0 up still gates its replay surfaces on this field and reads
+   * an absent one as `off`. So it is published as the constant `on` until the floor passes the last
+   * client that reads it. No current client reads it.
    */
   liveReplays: {
-    mode: LiveReplaysMode;
+    mode: 'on';
   };
   /**
    * The server's switch for the Mail tab (`platform_config.mail_mode`): `on` shows it to eligible
@@ -240,7 +239,7 @@ export class VersionService {
       lives: { mode: platform.livesMode },
       checkpointSkip: { mode: platform.checkpointSkipMode },
       callAnswerUnlock: { mode: platform.callAnswerUnlockMode },
-      liveReplays: { mode: platform.liveReplaysMode },
+      liveReplays: { mode: 'on' },
       mail: { mode: platform.mailMode },
       push: { mode: platform.pushMode },
       retention: publicRetention(platform),

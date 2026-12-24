@@ -61,7 +61,6 @@ function closedFeatures(c: PlatformConfig): number {
     c.callsMode === 'off',
     c.groupCallsMode === 'off',
     c.livesMode === 'off',
-    c.liveReplaysMode === 'off',
     c.mailMode === 'off',
   ].filter(Boolean).length;
 }

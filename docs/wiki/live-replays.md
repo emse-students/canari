@@ -2,8 +2,8 @@
 
 **State (2026-11-20, the organiser's switch added, [below](#the-organisers-rediffusion-switch-owner-2026-11-20)): BUILT AND ON. Every question decided by the owner on 2026-11-09
 ([the decisions](#the-owners-decisions-of-2026-11-09)); WP-R1 to WP-R5 built and shipped (the client in
-the `1.7.0` stable); `live_replays_mode` turned `on` in production and on dev on 2026-11-19 at the
-owner's request, BEFORE the texts (*"Prod maintenant, textes juste après"*,
+the `1.7.0` stable); the platform switch `live_replays_mode` turned `on` in production and on dev on 2026-11-19 at the
+owner's request (**removed 2026-12-24**: replays are always on, [the removal](#the-platform-switch-is-removed-2026-12-24)), BEFORE the texts (*"Prod maintenant, textes juste après"*,
 [decision 42](decisions/owner-decisions-of-2026-11-19.md)); WP-R6, the texts and `LIVE_RULES_VERSION` 3,
 [built](#wp-r6-as-built-the-texts) in the pull request that followed. The phone readings are owed.**
 
@@ -155,8 +155,7 @@ two generations of one phone write byte-equal inits) and any player but ffmpeg -
 ### C in detail
 
 1. **The trim keeps the replay, bounded in TIME (D1).** For a live that keeps a replay
-   (`lives."keepsReplay"`, written at the start from `live_replays_mode`, so a flip mid-live never
-   makes half a replay; on an ENDED row the final verdict, written by every end -
+   (`lives."keepsReplay"`, written at the start from the organiser's switch; on an ENDED row the final verdict, written by every end -
    [below](#the-end-texts-say-the-servers-verdict)), `trim` deletes the segments whose `createdAt` is more than `LIVE_REPLAY_MAX_MS`
    (3 hours) older than the newest segment's - the database's own times, never a process clock - and
    never the newest 20. Everything else of the trim is unchanged (the media delete first, then the
@@ -299,7 +298,7 @@ are its own constant whatever the reels' retention becomes.
 
 | Service | File | What | Held? |
 | --- | --- | --- | --- |
-| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern | plain (additive) |
+| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern; dropped by core `053` ([removal](#the-platform-switch-is-removed-2026-12-24)) | plain (additive) |
 | social | `156_live_replays.sql` | `lives."keepsReplay"`; `posts."liveId"` (FK to `lives`, no cascade) + its UNIQUE partial index; `posts_kind_shape` re-created with `replay`; the expiry index re-created on every row with an `expiresAt` (`idx_posts_expiry`, read by the worker for reels and replays alike); `live_replay_cap_evictions` | plain - every statement on the allowlist of `migration-hold.sh` |
 
 (`154` and `155` are taken by open drafts #3233 and #3237.) **No held migration**: nothing is
@@ -456,7 +455,7 @@ replay (`MIGRATION.md` section 6): the replay posts that come back with the data
 | CGU, "Directs" | `frontend/src/routes/legal/cgu/+page.svelte` | "Canari n'enregistre pas les directs et n'en propose aucune rediffusion" |
 | Privacy policy, section 2 "Directs" and section 6's row | `frontend/src/routes/legal/privacy/+page.svelte` | "Un direct n'est pas enregistré et n'a pas de rediffusion"; "Supprimés à la fin du direct" |
 | Register rows C19, C20 | [register-of-processing](compliance/register-of-processing.md) | "no replay, L3"; a cut targets a live "that just ended and is not purged yet" - now three days |
-| The pre-live screen | `live_rule_audience_member`, `live_rule_audience_association` in `frontend/messages/*.json` | "Rien n'en est gardé après la fin." |
+| The pre-live screen | `live_rule_audience_member_replay`, `live_rule_audience_association_replay` in `frontend/messages/*.json` (the unsuffixed pair, "Rien n'en est gardé après la fin", was deleted 2026-12-24 with the platform switch) | the replay and its duration |
 | The first-live rules | `LIVE_RULES_VERSION` | every broadcaster accepted "no replay": version 3, re-accepted before the next live |
 
 ### The readings owed
@@ -482,9 +481,9 @@ Sitting [S11](device-verification.md), 2026-11-19, dev only, `1.7.1-alpha.3`. A 
 
 ## WP-R4 and WP-R5 as built
 
-The client half (`frontend/`), inert while `live_replays_mode` is `off`:
+The client half (`frontend/`):
 
-- **The switch.** `/api/version` publishes `liveReplays.mode`; `serverLiveReplaysMode()` reads it (off until a server says on, fails closed). `listPosts` and `getPost` send `withReplays` only when it reads `on` (a list that cannot draw a replay passes `false`); `PostCard` draws nothing for a replay row left in a cache while it is off.
+- **The ask.** `listPosts` and `getPost` send `withReplays` whenever lives are compiled in (`replaysAvailable()`; a list that cannot draw a replay passes `false`); `PostCard` draws nothing for a replay row left in a cache when lives are compiled out. Until 2026-12-24 both waited on the server's `liveReplays.mode` ([removal](#the-platform-switch-is-removed-2026-12-24)).
 - **`live/replayPlayer.ts`** is a separate small machine, not a mode of the 1000-line `LivePlayer`: it shares that player's MSE flavour, buffer settle, init comparison and seal, and none of its live-edge policy. It lists pages of `GET /api/lives/:id/replay`, keeps 12 s ahead and 10 s behind the playhead, and MEASURES each appended segment's place in the buffer (`newMediaStart`) rather than trusting `atMs`. A seek takes the last segment at or before the target; a seek inside buffered media only moves the cursor. A replay trimmed to its last hours is rebased to zero under a `timestampOffset` so the player's bar reads its own length. Failures: `404` is "gone", transport and busy are a backoff retry, unsupported engine and undecryptable are final.
 - **`ReplayPane`** mounts the shared `VideoPlayer` (`reel` variant, `streamed`) on the MediaSource URL for the ACTIVE page only, with the "Rediffusion" mark and the time left (`replayTimeLeft`, from the replay route's own `expiresAt` and `serverNow`). `fullScreenPageOf` answers `replay`. **`ReplayCard`** is the feed card: mark, length, title, the time left, no inline play.
 - **The cover and the feed's clock.** A replay row is served (`GET /api/posts`, `GET /api/posts/:id`) with its live's last preview image as `poster` and the key that opens it alone as `posterKey` (`posterKeyOf`, the open-lives card's own derivation, its outage reported once), and the database's `now()` as `serverNow` beside `expiresAt` (`readReplayRowFacts`, one query per page, only when the page holds a replay). These are added AT SERVE TIME, on a cached page as on a computed one, never stored in the 30 s page cache - a cached clock would be up to 30 s old. A failed read is logged at ERROR and the rows go out without cover or clock, never a 500; a preview name without its time (`posterAgeMs` NULL) is no cover, never an age of 0 (`servedPoster`, shared with the open-lives list). The client's poster memo is bounded (24 images, least recently used out), since nothing lists the replays' covers to prune them. No new object: the live row and its prefix are kept while the replay post exists, so the image is where the card fetched it. The card draws the cover with `LivePosterImage` under the live's id (the same memo) and the time left with the pane's `replayTimeLeft`; the pane stands the cover over the page until the picture plays (on a neighbour page too) and drops it for a blocked autoplay or a failure. The list rows now select `posts."liveId"`, which the pane needs to start.
@@ -614,11 +613,8 @@ strike, the 20 GB total cap evicting the oldest.
 | Pre-live screen | `live_rule_audience_*_replay`: the time left, the last 3 hours, no repost, saved like a CanaReel, the chat kept with it only when the composer says so |
 | First-live rules | `LIVE_RULES_VERSION` **3** |
 
-**How the texts read while the switch is off.** The broadcaster's screen reads the switch: the
-`_replay` strings show only while `serverLiveReplaysMode()` is `on` (`replaysAvailable`, and
-`replayFollows` for the end texts), and the plain `live_rule_audience_member` /
-`_association` ("Rien n'en est gardé après la fin") are the OFF texts - true when off, so they are
-unchanged. The legal pages are static text and the repository's precedent for a runtime switch on
+**How the texts read.** The broadcaster's screen always shows the `_replay` strings (and `replayFollows`
+for the end texts); the organiser's own switch decides whether a given live keeps one. The legal pages are static text and the repository's precedent for a runtime switch on
 them is a sentence true in both states, not a text that changes with a fetch (the lives paragraphs
 carry "quand la fonction est ouverte"; an offline page would otherwise show a different contract): they
 describe the replay as the product does today, and say that if the Editor turns replays off, a live
@@ -838,13 +834,13 @@ re-run the effect) and the player's start runs untracked. Test: a re-keyed post,
 **Decided by the owner on 2026-11-20** ([decision 5](decisions/owner-decisions-of-2026-11-20.md)): a finished live
 stays as a replay ONLY if its organiser leaves a "Rediffusion" switch on. **Charter, principle 1 (your messages are
 yours, [principes](../principes.md)): the video is the organiser's, so keeping it is theirs to grant and to
-withdraw, at any moment, and withdrawing deletes it.** It narrows the platform switch (`live_replays_mode`), never
-widens it: both must say yes.
+withdraw, at any moment, and withdrawing deletes it.** It was the second lock behind the platform switch
+(`live_replays_mode`, removed 2026-12-24); it is now the only one.
 
 | Rule (owner, 2026-11-20) | Where it is enforced |
 | --- | --- |
 | The switch is shown when the live is launched and is ON by default | the pre-live sheet (`Toggle`, `LiveBroadcaster.svelte`); `POST /api/lives` `replay?: boolean`, absent = on, a non-boolean is `400 LIVE_REPLAY_INVALID` |
-| The server is the authority | `lives."keepsReplay"` is written at the start as `replay AND live_replays_mode = 'on'`; the client only asks, and shows the column's value it is answered |
+| The server is the authority | `lives."keepsReplay"` is written at the start as `replay`; the client only asks, and shows the column's value it is answered |
 | Once started it can only go OFF, during or after the live | `DELETE /api/lives/:id/replay` (`LivesService.switchReplayOff`): there is no route, statement or client path that writes `keepsReplay = true` on an existing row |
 | Switching off deletes what was kept | see below |
 | Viewers are not told whether the live will be replayed | `GET /api/lives/:id` OMITS `keepsReplay` unless the caller is the broadcaster (it used to answer the column to every viewer, though no viewer screen drew it); the viewer client never read it |
@@ -942,4 +938,17 @@ rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-c
   (5) a blocked author's line is absent for the blocker; (6) delete the replay (organiser switch): the `live_chat_messages`
   rows of that live are gone. PASS: all six. Then the lead flips it on production.
 
-**A cold page load asks for replays too (2026-12-13).** `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so the first read of a cold full-page load (feed, profile preview, `/profile/<id>/posts`, a post by its link) left without `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. `liveReplaysWanted()` in `posts/api.ts` awaits `awaitVersionFirstAttempt()` when the verdict is not settled (`isVersionVerdictSettled`): the check's FIRST attempt, never its whole retry ladder (about 26 s with `/api/version` unanswered, a captive portal for one). A first attempt that failed leaves the switch `off` and the read goes without replays; the next read, once the check has answered, asks again. On the fact, never a clock; the read's ordering point is issued after the wait. Tests: `api.withReplays.test.ts`, `appVersionCheck.verdictSettled.test.ts`.
+## The platform switch is removed (2026-12-24)
+
+`platform_config.live_replays_mode` was a rollout switch: `on` in production since 2026-11-19, several stables
+since, so under the owner's rule of 2026-12-23 ([decision](decisions/2026-12-23/admin-platform-redesign.md)) it goes.
+Gone: the column (core migration `053`, HELD like every `DROP COLUMN`), the entity field, the
+`/admin/platform` control and its confirmation, social-service's `live-replays-mode.ts`, and the client's wait on
+`/api/version` before a posts read (`liveReplaysWanted`, `awaitVersionFirstAttempt`, which also fixed the cold-load
+ordering of 2026-12-13 by construction: nothing is awaited). `keepsReplay` is now the organiser's switch alone. The
+kill switch for a live is still `lives_mode`.
+
+**The one thing kept, a legacy shim:** `GET /api/version` still publishes `liveReplays: { mode: 'on' }`, because every
+client from `1.7.0` up reads an absent field as `off` and would hide every replay surface
+([legacy-compatibility](legacy-compatibility.md#the-live-replays-field-of-apiversion-published-as-a-constant-2026-12-24)).
+Test: `version.service.spec.ts`.

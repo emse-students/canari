@@ -283,10 +283,6 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: "mail_mode IN ('off', 'on')",
     holds: oneOf('mail_mode', ['off', 'on']),
   },
-  CHK_platform_config_live_replays_mode: {
-    sql: "live_replays_mode IN ('off', 'on')",
-    holds: oneOf('live_replays_mode', ['off', 'on']),
-  },
   CHK_platform_config_group_calls_mode: {
     sql: "group_calls_mode IN ('off', 'mesh')",
     holds: oneOf('group_calls_mode', ['off', 'mesh']),

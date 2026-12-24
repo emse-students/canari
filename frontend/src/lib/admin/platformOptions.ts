@@ -11,7 +11,6 @@ import {
   CHECKPOINT_SKIP_MODES,
   GROUP_CALLS_MODES,
   LIVES_MODES,
-  LIVE_REPLAYS_MODES,
   MAIL_MODES,
   type CallAnswerUnlockMode,
   type CallRelay,
@@ -19,7 +18,6 @@ import {
   type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
-  type LiveReplaysMode,
   type MailMode,
 } from '$lib/utils/appVersion';
 import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
@@ -60,12 +58,6 @@ export const callAnswerUnlockModeOptions = (): PickerOption[] =>
   options<CallAnswerUnlockMode>(CALL_ANSWER_UNLOCK_MODES, {
     off: m.admin_platform_call_answer_unlock_mode_off,
     on: m.admin_platform_call_answer_unlock_mode_on,
-  });
-
-export const liveReplaysModeOptions = (): PickerOption[] =>
-  options<LiveReplaysMode>(LIVE_REPLAYS_MODES, {
-    off: m.admin_platform_live_replays_mode_off,
-    on: m.admin_platform_live_replays_mode_on,
   });
 
 export const mailModeOptions = (): PickerOption[] =>
