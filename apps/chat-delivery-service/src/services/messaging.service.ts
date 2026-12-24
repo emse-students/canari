@@ -123,6 +123,12 @@ import {
   type ExclusionWindow,
 } from '../utils/group-membership';
 import { RepeatCounter, cutDeviceId, cutUserId } from '../utils/log-repeat';
+import {
+  RENOTIFY_CLAIM_GC_SECONDS,
+  RENOTIFY_CLAIM_LUA,
+  pickRenotifyTargets,
+  renotifyClaimKey,
+} from '../utils/stale-add-renotify';
 import { selfConversationUnawareDevices } from '../utils/self-conversation';
 import { claimQueuedDelivery } from '../utils/queued-delivery-claim';
 import {
@@ -10054,6 +10060,100 @@ export class MessagingService {
   }
 
   /**
+   * A REFUSED STALE BACKGROUND ADD ASKS THE MEMBERS WHO ARE CURRENT (2026-12-24, option (c) of the
+   * review of #5254; docs/principes.md principle 2, an essential that is late).
+   *
+   * `send-welcome-and-commit` refused `epoch_mismatch`: the committing phone built its Add on a base
+   * the group has left, and only that phone's own app can repair it - which may stay shut for days.
+   * The `welcome_request_pending` wake goes AGAIN, but only to the group's other devices that hold the
+   * current epoch, so one of them answers the same request at once. Never to the refusing device (it
+   * just failed) nor to the requester (it has nothing to admit).
+   *
+   * CURRENT = NO UNDELIVERED COMMIT QUEUED. Every accepted commit is queued to each device of the
+   * group and leaves the queue only when the device acknowledges it, so a device with none queued has
+   * applied the log up to `activeEpoch`; the server keeps no other per-device epoch.
+   *
+   * IDEMPOTENT FROM DURABLE STATE, NEVER A CLOCK: one claim per (group, requester) holds the server
+   * epoch it last woke at, taken by an atomic compare-and-set; a refusal at an epoch already claimed
+   * wakes nobody. A new refusal wakes again only once the epoch has MOVED, i.e. the group changed. The
+   * key's expiry is garbage collection, not logic. Bounded by RENOTIFY_MAX_DEVICES.
+   *
+   * Never throws: the refusal the phone is about to read must not depend on this best-effort wake.
+   */
+  async renotifyCurrentMembersOfStaleAdd(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    serverEpoch: number | undefined,
+    traceId: string
+  ): Promise<{ woken: number; reason: string }> {
+    const who = `${cutUserId(requester.userId)}:${cutDeviceId(requester.deviceId)}`;
+    const refusedBy = `${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)}`;
+    this.logger.debug(
+      `[WELCOME_RENOTIFY][${traceId}] START group=${groupId} requester=${who} refusedBy=${refusedBy} serverEpoch=${serverEpoch}`
+    );
+    try {
+      if (typeof serverEpoch !== 'number' || !Number.isFinite(serverEpoch)) {
+        this.logger.warn(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} the refusal carried no server epoch - nobody re-notified`
+        );
+        return { woken: 0, reason: 'no-epoch' };
+      }
+      const requesterKey = `${requester.userId}:${requester.deviceId}`;
+      const claimed = await this.redis.eval(
+        RENOTIFY_CLAIM_LUA,
+        1,
+        renotifyClaimKey(groupId, requesterKey),
+        String(serverEpoch),
+        String(RENOTIFY_CLAIM_GC_SECONDS)
+      );
+      if (claimed !== 1) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} already answered - not woken again`
+        );
+        return { woken: 0, reason: 'already-claimed' };
+      }
+      const roster = await this.deviceGroupRepo.find({
+        where: { groupId, status: 'active' },
+        select: { userId: true, deviceId: true },
+      });
+      const lower = (id: string) => id.trim().toLowerCase();
+      const queuedCommits = roster.length
+        ? await this.queuedMessageRepo.find({
+            where: {
+              groupId,
+              isCommit: true,
+              deviceId: In(roster.map((r) => r.deviceId)),
+            },
+            select: { recipientId: true, deviceId: true },
+          })
+        : [];
+      const stale = new Set(queuedCommits.map((q) => `${lower(q.recipientId)}:${q.deviceId}`));
+      const pick = pickRenotifyTargets(roster, refuser, requester, stale);
+      this.logger.log(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} refusedBy=${refusedBy} ` +
+          `roster=${roster.length} wake=${pick.targets.length} excluded: refuser=${pick.excludedRefuser} ` +
+          `requester=${pick.excludedRequester} behind=${pick.excludedStale} overCap=${pick.overCap}`
+      );
+      if (pick.targets.length === 0) return { woken: 0, reason: 'no-current-device' };
+      const keys = new Set(pick.targets.map((t) => `${lower(t.userId)}:${t.deviceId}`));
+      await this.sendFcmWelcomeRequestPending(
+        groupId,
+        pick.targets.map((t) => `${t.userId}:${t.deviceId}`),
+        requesterKey,
+        traceId,
+        keys
+      );
+      return { woken: pick.targets.length, reason: 'woken' };
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} FAILED - the refusal stands, nobody re-notified: ${String(e)}`
+      );
+      return { woken: 0, reason: 'failed' };
+    }
+  }
+
+  /**
    * Sends a silent push to every registered ANDROID device of each group member to wake them up when
    * a welcome_request is pending and no peer was online to handle it.
    *
@@ -10078,7 +10178,9 @@ export class MessagingService {
     groupId: string,
     members: string[],
     requesterKey: string,
-    traceId: string
+    traceId: string,
+    /** When set, ONLY these `userId:deviceId` devices are woken (the stale-Add re-notification). */
+    onlyDevices?: ReadonlySet<string>
   ): Promise<void> {
     if (getApps().length === 0) return;
 
@@ -10112,7 +10214,12 @@ export class MessagingService {
         `[WELCOME_REQ][${traceId}] requester's own device not sent welcome_request_pending - it has nothing to admit`
       );
     }
-    const tokens = allTokens.filter((pt) => pt.platform !== 'ios' && !isRequesterDevice(pt));
+    const tokens = allTokens.filter(
+      (pt) =>
+        pt.platform !== 'ios' &&
+        !isRequesterDevice(pt) &&
+        (!onlyDevices || onlyDevices.has(`${pt.userId.trim().toLowerCase()}:${pt.deviceId}`))
+    );
     if (tokens.length === 0) return;
 
     // THE ONE MAP, for the full push and the envelope alike.

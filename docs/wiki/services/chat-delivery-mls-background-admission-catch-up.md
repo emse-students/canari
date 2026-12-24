@@ -59,6 +59,28 @@ device and the foreground has no stronger guarantee. Events of the applied commi
 `newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
+### A refused stale Add wakes the current members (2026-12-24)
+
+When `send-welcome-and-commit` is refused `epoch_mismatch` (the stale base the catch-up above does not
+prevent: a commit landed between the read and the Add), the route also calls
+`renotifyCurrentMembersOfStaleAdd`, not awaited and never rejecting, which re-sends the
+`welcome_request_pending` wake to OTHER devices of the group so one of them answers the same request now
+instead of waiting for the stale phone's app (charter principle 2).
+- **Who.** Active seats of `dm_device_group_memberships`, minus the refusing device and the requester,
+  minus every device with an undelivered commit of the group in its queue (a commit leaves the queue only
+  when the device acknowledges it, so none queued means it applied the log up to `activeEpoch`; the server
+  keeps no other per-device epoch). Android only, as the first wake. Sorted by `userId:deviceId` and capped at 8
+  (`RENOTIFY_MAX_DEVICES`); every exclusion count is on one `[WELCOME_RENOTIFY]` line.
+- **Once, from durable state.** One Redis key per (group, requester), `welcome_renotify:<group>:<requester>`,
+  holds the server epoch it last woke at; an atomic Lua compare-and-set wakes only when the refused epoch is
+  HIGHER. A repeated refusal at the same epoch, from any device, wakes nobody (debug line `already answered`);
+  the wake comes back only when the group moved. The key's 30-day expiry is garbage collection, not logic.
+  No migration (reversible: delete the method and the call).
+- **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a
+  second reader of the queue). `catch-up-too-far` and `queued-frame-would-strand` are decided ON the phone
+  and the server is told nothing, so they do not wake anyone yet: that needs a phone-to-server report, kept
+  in [the entry](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md).
+
 **Reading on the Mi 9T, 1.12.3-alpha.2 on dev, `push_mode = wake` (2026-12-23, PARTIAL, the entry stays).** The rig held the
 API with `tools/cross-client-harness/devfault.mjs` (strict Private DNS, applied on the first `run start group=` line, so the
 envelope fetch had already succeeded). A new device of the owner was minted on the web with every other seat of the
