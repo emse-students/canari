@@ -2449,7 +2449,7 @@ export function useMessaging() {
     try {
       file = await readSalonAttachment(
         ctx.userId,
-        messageId,
+        attachment.blobId ?? messageId,
         attachment.blobKeyB64,
         attachment.media
       );
@@ -2528,6 +2528,7 @@ export function useMessaging() {
       ),
       userId: ctx.userId,
       alreadyKept: true,
+      ...(attachment.blobId ? { blobId: attachment.blobId } : {}),
     });
     return true;
   }

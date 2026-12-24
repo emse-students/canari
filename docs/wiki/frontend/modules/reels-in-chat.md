@@ -1838,7 +1838,14 @@ It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
   stops only when every waiter left. The salon attachment encodes BEFORE its first byte leaves
   (`prepareReelStep`), then replaces the kept raw file and its ledger entry by the prepared ones, so a
   kill after that resumes the upload session of the exact bytes; a kill DURING the encode resumes from the
-  raw take and encodes it again. A refusal of the preparer is the preparer's own sentence; an encoder the
+  raw take and encodes it again - and each of N resumed salons encodes it on its own (the shared encode is
+  keyed by the identity of the in-memory `File`, which a restart loses: every resumed row reads its own
+  copy of the kept raw bytes), so after a restart N salons cost N encodes, one at a time behind the lease
+  (the common press, no kill, still encodes once). The prepared file is written under a FRESH blob id
+  (`<messageId>:p`), the ledger entry is rewritten to point at it (`attachment.blobId`), and only then is the
+  raw blob dropped, so a kill or a refused write between the steps leaves the old entry resolving; a salon
+  whose shared encode was stopped by another salon's cancel parks for a Retry (and a salon asking after the last
+  waiter left starts a fresh encode), never stays 'preparing'. A refusal of the preparer is the preparer's own sentence; an encoder the
   app leaving the view stopped parks the row for a Retry (the DM outbox re-prepares by itself on the
   return, the salon path does not yet); a take with no preparer is parked, never uploaded raw.
 - **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always

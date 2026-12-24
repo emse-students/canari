@@ -94,6 +94,11 @@ export interface UnsentSalonText {
   attachment?: {
     media: Omit<OutboxMediaPayload, 'fileBytes' | 'blob'>;
     blobKeyB64: string;
+    /**
+     * The id the file is kept under in the blob store; absent means the message id (every entry
+     * written before a reel's prepared file replaced its raw take under a fresh id).
+     */
+    blobId?: string;
   };
 }
 
@@ -122,24 +127,28 @@ function readAll(userId: string): UnsentSalonText[] {
   ];
 }
 
-function writeKey(key: string, entries: UnsentSalonText[]): void {
+/** Writes one ledger key; false when the device refused (logged), so a caller may not trust it. */
+function writeKey(key: string, entries: UnsentSalonText[]): boolean {
   try {
     if (entries.length === 0) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(entries));
+    return true;
   } catch (e) {
     console.warn(`[SALON-UNSENT] ledger ${key} not written - a kill now loses it - ${String(e)}`);
+    return false;
   }
 }
 
-function writeAll(userId: string, entries: UnsentSalonText[]): void {
-  writeKey(
+function writeAll(userId: string, entries: UnsentSalonText[]): boolean {
+  const texts = writeKey(
     ACCOUNT_KEY.salonUnsent(userId),
     entries.filter((e) => !e.attachment)
   );
-  writeKey(
+  const files = writeKey(
     ACCOUNT_KEY.salonUnsentFiles(userId),
     entries.filter((e) => e.attachment)
   );
+  return texts && files;
 }
 
 /**
@@ -147,14 +156,14 @@ function writeAll(userId: string, entries: UnsentSalonText[]): void {
  * the ledger's order is the order the texts were written in, which the next page life sends them in
  * (`salonSendLane.ts`), so re-recording a resumed entry must not move it behind a later one.
  */
-export function recordUnsentSalonText(userId: string, entry: UnsentSalonText): void {
+export function recordUnsentSalonText(userId: string, entry: UnsentSalonText): boolean {
   claimOwnerLock();
   const owned = { ...entry, owner: SALON_UNSENT_PAGE_LIFE };
   const all = readAll(userId);
   const at = all.findIndex((e) => e.messageId === entry.messageId);
   if (at >= 0) all[at] = owned;
   else all.push(owned);
-  writeAll(userId, all);
+  return writeAll(userId, all);
 }
 
 /**
@@ -232,10 +241,11 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
   const kept = all.filter((e) => !ids.has(e.messageId));
   // A FILE's bytes go with its entry: nothing of the message is owed any more.
   for (const gone of all.filter((e) => ids.has(e.messageId) && e.attachment)) {
-    void dropSalonAttachment(userId, gone.messageId).catch((e: unknown) =>
-      console.warn(
-        `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}… not deleted: ${String(e)}`
-      )
+    void dropSalonAttachment(userId, gone.attachment?.blobId ?? gone.messageId).catch(
+      (e: unknown) =>
+        console.warn(
+          `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}… not deleted: ${String(e)}`
+        )
     );
   }
   if (kept.length !== all.length) {
@@ -250,7 +260,7 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
 export function heldSalonAttachmentIds(userId: string): string[] {
   return readAll(userId)
     .filter((e) => e.attachment)
-    .map((e) => e.messageId);
+    .map((e) => e.attachment?.blobId ?? e.messageId);
 }
 
 /** The page lives whose owner lock is held or queued right now, or null without Web Locks. */

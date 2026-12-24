@@ -142,4 +142,26 @@ describe('the one encode of a reel take sent to several salons', () => {
     ctl.abort('cancel');
     await expect(prepare(raw(), opts(ctl.signal))).rejects.toBeInstanceOf(UploadAbortedError);
   });
+
+  it('a salon joining an encode whose last waiter just left starts a fresh one', async () => {
+    let runs = 0;
+    const encode = vi.fn<ReelEncode>((_file, o) =>
+      o.signal.aborted || ++runs > 1
+        ? Promise.resolve(encoded)
+        : new Promise((_, reject) =>
+            o.signal.addEventListener('abort', () => reject(new UploadAbortedError('cancel')))
+          )
+    );
+    const prepare = createSalonReelPreparer(encode);
+    const take = raw();
+    const first = new AbortController();
+    const dying = prepare(take, opts(first.signal));
+    dying.catch(() => {});
+    first.abort('cancel');
+    // The stop is on its way when the second salon asks: it must not inherit it.
+    const second = await prepare(take, opts());
+    expect(second.file.size).toBe(3);
+    expect(encode).toHaveBeenCalledTimes(2);
+    await expect(dying).rejects.toBeInstanceOf(UploadAbortedError);
+  });
 });

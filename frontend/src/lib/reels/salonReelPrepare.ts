@@ -75,6 +75,14 @@ export function createSalonReelPreparer(
     // Asked of an attempt already cancelled: no encode is started for nobody.
     if (opts.signal.aborted) throw new UploadAbortedError(opts.signal.reason);
     let run = shared.get(file);
+    if (run?.controller.signal.aborted) {
+      // Its last waiter left and the stop is on its way: this ask must not inherit that stop.
+      console.debug(
+        `[reel-salon] the shared encode of ${file.size} bytes is stopping - a new one starts`
+      );
+      shared.delete(file);
+      run = undefined;
+    }
     if (run) {
       console.debug(`[reel-salon] a take of ${file.size} bytes joins the encode already made`);
     } else {

@@ -56,7 +56,11 @@ import {
   recordUnsentSalonText,
 } from './salonUnsent';
 import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
-import { endSalonAttachmentWrite, keepSalonAttachment } from './salonAttachmentBlob';
+import {
+  dropSalonAttachment,
+  endSalonAttachmentWrite,
+  keepSalonAttachment,
+} from './salonAttachmentBlob';
 import {
   buildMediaMessage,
   OutboxPrepareInterruptedError,
@@ -169,6 +173,8 @@ interface Attachment {
    * true once {@link keepForRestart} recorded it, or from the start for one a past page life left.
    */
   persisted: boolean;
+  /** The id the kept file has in the blob store: the message id, or a fresh one for a prepared reel. */
+  blobId: string;
   attempts: number;
   /**
    * The resumable session this attachment's upload opened, in memory and, once recorded, in the
@@ -206,12 +212,15 @@ export function startSalonAttachment(input: {
   userId: string;
   /** True for one a past page life left in the ledger: its file and entry are already kept. */
   alreadyKept?: boolean;
+  /** The id its kept file has in the blob store, when not the message id (a prepared reel). */
+  blobId?: string;
 }): void {
-  const { alreadyKept, ...rest } = input;
+  const { alreadyKept, blobId, ...rest } = input;
   const item: Attachment = {
     ...rest,
     kept: null,
     persisted: alreadyKept === true,
+    blobId: blobId ?? rest.messageId,
     attempts: 0,
     furthest: 0,
     control: null,
@@ -272,14 +281,18 @@ async function keepForRestart(item: Attachment): Promise<void> {
 }
 
 /** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
-function recordLedgerEntry(item: Attachment, blobKeyB64: string): void {
-  recordUnsentSalonText(item.userId, {
+function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
+  return recordUnsentSalonText(item.userId, {
     messageId: item.messageId,
     conversationKey: item.conversationKey,
     text: '',
     sentAt: item.sentAt,
     ...(item.replyTo ? { replyTo: item.replyTo } : {}),
-    attachment: { media: item.media, blobKeyB64 },
+    attachment: {
+      media: item.media,
+      blobKeyB64,
+      ...(item.blobId !== item.messageId ? { blobId: item.blobId } : {}),
+    },
   });
 }
 
@@ -524,10 +537,20 @@ async function prepareReelStep(item: Attachment, control: AbortController): Prom
       },
     });
   } catch (error) {
-    if (error instanceof UploadAbortedError || control.signal.aborted) {
+    if (control.signal.aborted) {
       deps.log(
         `[MEDIA] ${id}… reel preparation aborted (${String(control.signal.reason ?? 'cancel')})`
       );
+      return false;
+    }
+    if (error instanceof UploadAbortedError) {
+      // Not this attempt's own cancel (a shared encode stopped under it): the row must not stay
+      // 'preparing' for ever, so it parks and its Retry prepares again.
+      console.warn(`[MEDIA] ${id}… the shared reel encode was stopped under this attempt - parked`);
+      deps.log(
+        `[MEDIA] ${id}… reel preparation stopped by another attempt - a Retry prepares it again`
+      );
+      park(item, 'stalled');
       return false;
     }
     if (error instanceof OutboxPrepareRefusedError) {
@@ -573,27 +596,46 @@ async function prepareReelStep(item: Attachment, control: AbortController): Prom
 }
 
 /**
- * Replaces the kept RAW file and its ledger entry by the prepared ones. Never throws: a device that
- * cannot write keeps the raw file and the old entry (the raw take is encoded again after a restart),
- * logged at warn because that is a fallback and a signal.
+ * Replaces the kept RAW file and its ledger entry by the prepared ones. The prepared bytes go under
+ * a FRESH blob id, the ledger entry is rewritten to point at it, and only then is the raw blob
+ * dropped: at every instant the entry on disk names a blob that exists and holds the key it was
+ * written with (a kill or a failed write between the steps leaves the raw take and its old entry
+ * intact, prepared again after a restart). Never throws; a failure is logged at warn because it is a
+ * fallback and a signal.
  */
 async function replaceKeptFile(item: Attachment): Promise<void> {
   const { deps, messageId, userId } = item;
+  const rawId = item.blobId;
+  const preparedId = `${messageId}:p`;
   let wroteBlob = false;
   try {
-    const blobKeyB64 = await keepSalonAttachment(userId, messageId, item.file);
+    const blobKeyB64 = await keepSalonAttachment(userId, preparedId, item.file);
     wroteBlob = true;
-    if (attachments.get(messageId) !== item) return;
-    recordLedgerEntry(item, blobKeyB64);
+    if (attachments.get(messageId) !== item) {
+      deps.log(
+        `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its prepared file was kept - dropping that blob`
+      );
+      await dropSalonAttachment(userId, preparedId);
+      return;
+    }
+    item.blobId = preparedId;
+    // The ledger reports a refused write (it never throws): only a written entry may release the
+    // raw blob, else the old entry would be left naming a blob we deleted.
+    if (!recordLedgerEntry(item, blobKeyB64)) {
+      item.blobId = rawId;
+      await dropSalonAttachment(userId, preparedId);
+      throw new Error('the ledger refused the entry');
+    }
     deps.log(
       `[MEDIA] ${messageId.slice(0, 8)}… prepared file and ledger entry kept in place of the raw take`
     );
+    if (rawId !== preparedId) await dropSalonAttachment(userId, rawId);
   } catch (error) {
     console.warn(
-      `[MEDIA] ${messageId.slice(0, 8)}… the prepared file was NOT kept - the raw take stays kept and is prepared again after a restart: ${String(error)}`
+      `[MEDIA] ${messageId.slice(0, 8)}… the prepared file was NOT recorded - the raw take and its entry are untouched and it is prepared again after a restart: ${String(error)}`
     );
   } finally {
-    if (wroteBlob) endSalonAttachmentWrite(userId, messageId);
+    if (wroteBlob) endSalonAttachmentWrite(userId, preparedId);
   }
 }
 

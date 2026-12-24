@@ -6,11 +6,16 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ generation: { now: 1 }, keep: vi.fn(), end: vi.fn() }));
+const h = vi.hoisted(() => ({
+  generation: { now: 1 },
+  keep: vi.fn(),
+  end: vi.fn(),
+  drop: vi.fn(),
+}));
 
 vi.mock('./salonAttachmentBlob', () => ({
   keepSalonAttachment: h.keep,
-  dropSalonAttachment: vi.fn().mockResolvedValue(undefined),
+  dropSalonAttachment: h.drop,
   endSalonAttachmentWrite: h.end,
   readSalonAttachment: vi.fn(),
 }));
@@ -27,6 +32,7 @@ vi.mock('./uploadProgress.svelte', () => ({
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { UploadAbortedError } from '$lib/utils/uploadXhr';
 import {
+  cancelSalonAttachment,
   forgetSalonAttachments,
   startSalonAttachment,
   type SalonAttachmentDeps,
@@ -94,6 +100,7 @@ beforeEach(() => {
   localStorage.clear();
   h.generation.now = 1;
   h.keep.mockReset().mockResolvedValueOnce('raw-key').mockResolvedValue('prepared-key');
+  h.drop.mockReset().mockResolvedValue(undefined);
   vi.mocked(patchUpload).mockClear();
   for (const m of ['log', 'debug', 'warn', 'error'] as const)
     vi.spyOn(console, m).mockImplementation(() => {});
@@ -123,8 +130,16 @@ describe('a CanaReel sent to a salon', () => {
     expect(h.keep).toHaveBeenCalledTimes(2);
     expect(h.keep.mock.calls[0][2]).toBe(raw);
     expect(h.keep.mock.calls[1][2]).toBe(prepared);
-    const entry = ledger()[0].attachment;
+    // The prepared bytes live under a FRESH id, and the raw blob is dropped only afterwards.
+    expect(h.keep.mock.calls[1][1]).toBe('reel-2:p');
+    await vi.waitFor(() => expect(h.drop).toHaveBeenCalledWith(USER, 'reel-2'));
+    const entry = ledger()[0].attachment as {
+      blobKeyB64: string;
+      blobId?: string;
+      media: Record<string, unknown>;
+    };
     expect(entry.blobKeyB64).toBe('prepared-key');
+    expect(entry.blobId).toBe('reel-2:p');
     // Prepared: no preparation is owed any more, and the message knows its length.
     expect(entry.media.prepare).toBeUndefined();
     expect(entry.media).toMatchObject({
@@ -146,8 +161,54 @@ describe('a CanaReel sent to a salon', () => {
     expect(entry.blobKeyB64).toBe('raw-key');
     expect(entry.media.prepare).toBe('chat-reel');
     expect(console.warn).toHaveBeenCalledWith(
-      expect.stringContaining('prepared file was NOT kept')
+      expect.stringContaining('prepared file was NOT recorded')
     );
+    expect(h.drop).not.toHaveBeenCalled();
+  });
+
+  it('keeps the old entry resolving when the prepared blob is written but the ledger write throws', async () => {
+    const d = deps();
+    const real = localStorage.setItem.bind(localStorage);
+    let armed = false;
+    h.keep
+      .mockReset()
+      .mockResolvedValueOnce('raw-key')
+      .mockImplementationOnce(async () => {
+        armed = true;
+        return 'prepared-key';
+      });
+    vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+      if (armed) throw new Error('quota');
+      return real(k, v);
+    });
+    start('reel-3b', d);
+    await vi.waitFor(() => expect(d.deliver).toHaveBeenCalled());
+    const entry = ledger()[0].attachment as {
+      blobKeyB64: string;
+      blobId?: string;
+      media: Record<string, unknown>;
+    };
+    // The entry still names the RAW blob (its own id, its own key), so a restart prepares it again.
+    expect(entry.blobKeyB64).toBe('raw-key');
+    expect(entry.blobId).toBeUndefined();
+    expect(entry.media.prepare).toBe('chat-reel');
+    expect(h.drop).toHaveBeenCalledWith(USER, 'reel-3b:p');
+    expect(h.drop).not.toHaveBeenCalledWith(USER, 'reel-3b');
+  });
+
+  it('drops the prepared blob when the member cancels while it is being kept', async () => {
+    let release: (key: string) => void = () => {};
+    h.keep
+      .mockReset()
+      .mockResolvedValueOnce('raw-key')
+      .mockImplementationOnce(() => new Promise<string>((resolve) => (release = resolve)));
+    const d = deps();
+    start('reel-3c', d);
+    await vi.waitFor(() => expect(h.keep).toHaveBeenCalledTimes(2));
+    cancelSalonAttachment('reel-3c');
+    release('prepared-key');
+    await vi.waitFor(() => expect(h.drop).toHaveBeenCalledWith(USER, 'reel-3c:p'));
+    expect(d.upload).not.toHaveBeenCalled();
   });
 
   it('a take a past page life left already prepared is not encoded again', async () => {
@@ -190,10 +251,30 @@ describe('a CanaReel sent to a salon', () => {
   });
 
   it('a cancel during the preparation is the member`s act: nothing is parked, uploaded or refused', async () => {
-    const d = deps({ prepareReel: vi.fn().mockRejectedValue(new UploadAbortedError('cancel')) });
+    const d = deps({
+      prepareReel: vi.fn(
+        (_f: File, o: { signal: AbortSignal }) =>
+          new Promise<never>((_, reject) =>
+            o.signal.addEventListener('abort', () => reject(new UploadAbortedError('cancel')))
+          )
+      ),
+    });
     start('reel-8', d);
     await vi.waitFor(() => expect(d.prepareReel).toHaveBeenCalled());
-    await Promise.resolve();
+    cancelSalonAttachment('reel-8');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(patchUpload).not.toHaveBeenCalledWith('reel-8', { phase: 'stalled' });
+    expect(patchUpload).not.toHaveBeenCalledWith('reel-8', { phase: 'error' });
+    expect(d.upload).not.toHaveBeenCalled();
+    expect(d.refused).not.toHaveBeenCalled();
+  });
+
+  it('parks, for a Retry, a salon whose shared encode was stopped by another salon cancel (never stuck preparing)', async () => {
+    const d = deps({ prepareReel: vi.fn().mockRejectedValue(new UploadAbortedError('cancel')) });
+    start('reel-8b', d);
+    await vi.waitFor(() =>
+      expect(patchUpload).toHaveBeenCalledWith('reel-8b', { phase: 'stalled' })
+    );
     expect(d.upload).not.toHaveBeenCalled();
     expect(d.refused).not.toHaveBeenCalled();
   });
