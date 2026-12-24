@@ -1,4 +1,5 @@
-import { ArrayMaxSize, IsArray, IsOptional } from 'class-validator';
+import { IsOptional } from 'class-validator';
+import { BoundedArray } from '../../common/loose-body';
 import { CHANNEL_VOTE_OPTIONS_MAX } from './channel.dto';
 
 /**
@@ -33,9 +34,7 @@ export class PinMessageBodyDto {
 
 /** `{ optionIds }`: a poll vote; empty retracts it. */
 export class ChannelVoteBodyDto {
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_VOTE_OPTIONS_MAX)
+  @BoundedArray(CHANNEL_VOTE_OPTIONS_MAX)
   optionIds?: string[];
 }
 

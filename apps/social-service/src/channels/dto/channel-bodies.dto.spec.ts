@@ -70,10 +70,32 @@ describe('channel and internal bodies are classes the WAF guard can measure', ()
     }
   );
 
-  it('keeps every leaf under the ceiling when the biggest arrays are full', () => {
+  it('keeps every leaf under the ceiling when the arrays that share a body are full', () => {
     // The scalar leaves beside the access list are isPrivate, writePolicy and baseAccessRevision.
     expect(CHANNEL_ACCESS_USER_IDS_MAX + 3).toBeLessThanOrEqual(1000);
     expect(CHANNEL_ORDER_IDS_MAX).toBeLessThanOrEqual(1000);
+    // A message: mentions + poll options + 13 scalars + the poll's two scalars.
+    expect(CHANNEL_MENTION_IDS_MAX + CHANNEL_POLL_OPTIONS_MAX + 15).toBeLessThanOrEqual(1000);
+  });
+
+  it('never refuses a message for a mention list the service truncates at 500', async () => {
+    await expect(run(SendChannelMessageDto, { mentionedUserIds: ids(600) })).resolves.toBeDefined();
+  });
+
+  it('leaves a wrong type to the handler, so its typed refusal stays reachable', async () => {
+    await expect(run(AlumniDuplicatesFoundBodyDto, { duplicateUuids: 'x' })).resolves.toMatchObject(
+      {
+        duplicateUuids: 'x',
+      }
+    );
+    await expect(run(QueueMediaDeleteBodyDto, { mediaIds: { a: 1 } })).resolves.toBeDefined();
+    // Above the handler's own bound (200 and 50) and under the ceiling: the handler answers.
+    await expect(
+      run(AlumniDuplicatesFoundBodyDto, { duplicateUuids: ids(201) })
+    ).resolves.toBeDefined();
+    await expect(run(QueueMediaDeleteBodyDto, { mediaIds: ids(51) })).resolves.toBeDefined();
+    await expect(run(SendChannelMessageDto, { poll: 'x' })).resolves.toBeDefined();
+    await expect(run(BioErasedBodyDto, { place: 'x' })).resolves.toBeDefined();
   });
 
   it('bounds the options of a poll nested in a message', async () => {

@@ -1,5 +1,5 @@
-import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsOptional, ValidateNested } from 'class-validator';
+import { IsOptional } from 'class-validator';
+import { BoundedArray, NestedIfObject } from '../common/loose-body';
 
 /**
  * The JSON bodies of the internal routes that were typed inline (`{ userId?: unknown }`), declared
@@ -12,17 +12,15 @@ import { ArrayMaxSize, IsArray, IsOptional, ValidateNested } from 'class-validat
  * declare the properties, without changing what a handler accepts.
  */
 
-/** Most duplicate uuids one alumni-duplicates notice may carry (the controller's own `MAX_FOUND`). */
-export const ALUMNI_DUPLICATES_MAX = 200;
+/** The WAF ceiling, above the controller's own `MAX_FOUND` (200) so its typed refusal stays the answer. */
+export const ALUMNI_DUPLICATES_MAX = 1000;
 
-/** Most media ids one queue-delete call may carry (the controller's own bound). */
-export const QUEUE_DELETE_MEDIA_IDS_MAX = 50;
+/** The WAF ceiling less the `reason` leaf, above the controller's own bound (50) so its typed refusal stays the answer. */
+export const QUEUE_DELETE_MEDIA_IDS_MAX = 999;
 
 /** `{ duplicateUuids }`: the alumni queue's "found" notice. */
 export class AlumniDuplicatesFoundBodyDto {
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(ALUMNI_DUPLICATES_MAX)
+  @BoundedArray(ALUMNI_DUPLICATES_MAX)
   duplicateUuids?: unknown;
 }
 
@@ -90,9 +88,7 @@ export class BioErasedBodyDto {
   @IsOptional()
   erasureId?: unknown;
 
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => ActingPlaceBodyDto)
+  @NestedIfObject(ActingPlaceBodyDto)
   place?: ActingPlaceBodyDto | null;
 
   @IsOptional()
@@ -110,9 +106,7 @@ export class ClassifyUnclassifiedBodyDto {
 
 /** `{ mediaIds, reason }`: a peer service says images are no longer used. */
 export class QueueMediaDeleteBodyDto {
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(QUEUE_DELETE_MEDIA_IDS_MAX)
+  @BoundedArray(QUEUE_DELETE_MEDIA_IDS_MAX)
   mediaIds?: unknown[];
 
   @IsOptional()

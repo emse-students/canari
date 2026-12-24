@@ -1,5 +1,5 @@
-import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsOptional, ValidateNested } from 'class-validator';
+import { IsOptional } from 'class-validator';
+import { BoundedArray, NestedIfObject } from '../../common/loose-body';
 
 /*
  * The JSON bodies of the channel routes are CLASSES, not interfaces, so the global `ValidationPipe`
@@ -18,14 +18,19 @@ export const CHANNEL_ORDER_IDS_MAX = 1000;
 /** Members one private-salon access list may name: the three scalar leaves beside it fit under 1000. */
 export const CHANNEL_ACCESS_USER_IDS_MAX = 997;
 
-/** Mentions one send may name; the service already stops at the same number (`MAX_NAMED_MENTIONS`). */
-export const CHANNEL_MENTION_IDS_MAX = 500;
+/**
+ * Mentions one send may carry before the bound bites. The service TRUNCATES a list at 500
+ * (`MAX_NAMED_MENTIONS`), so a message is never refused for its mentions below this number; it sits
+ * where the leaf budget ends (the poll options and about 15 scalars share the 1000 the shared host
+ * allows), and above it the host refuses the body anyway.
+ */
+export const CHANNEL_MENTION_IDS_MAX = 880;
 
-/** Options of one channel poll, as many as a post poll carries (`POLL_OPTIONS_MAX`). */
-export const CHANNEL_POLL_OPTIONS_MAX = 20;
+/** Options of one channel poll: the leaf budget left beside the mentions, not a product rule. */
+export const CHANNEL_POLL_OPTIONS_MAX = 100;
 
-/** Options one vote may select. */
-export const CHANNEL_VOTE_OPTIONS_MAX = 50;
+/** Options one vote may select: the WAF ceiling, the service decides what a vote means. */
+export const CHANNEL_VOTE_OPTIONS_MAX = 1000;
 
 export class CreateWorkspaceDto {
   @IsOptional()
@@ -38,17 +43,13 @@ export class CreateWorkspaceDto {
 
 /** Reorders a community's salons for everyone: the actor's visible salons, in the new order. */
 export class ReorderChannelsDto {
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_ORDER_IDS_MAX)
+  @BoundedArray(CHANNEL_ORDER_IDS_MAX)
   orderedIds: string[];
 }
 
 /** Reorders the calling user's communities: `orderedIds` in the desired top-to-bottom order. */
 export class ReorderWorkspacesDto {
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_ORDER_IDS_MAX)
+  @BoundedArray(CHANNEL_ORDER_IDS_MAX)
   orderedIds: string[];
 }
 
@@ -137,9 +138,7 @@ export const CHANNEL_WRITE_POLICIES: ChannelWritePolicy[] = [
 export class UpdateChannelAccessDto {
   @IsOptional()
   isPrivate: boolean;
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_ACCESS_USER_IDS_MAX)
+  @BoundedArray(CHANNEL_ACCESS_USER_IDS_MAX)
   allowedUserIds: string[];
   @IsOptional()
   writePolicy?: ChannelWritePolicy;
@@ -205,9 +204,7 @@ export class ChannelUpdateRoleDto {
  */
 export class ChannelPollInputDto {
   /** Opaque IDs (>= 2, unique) mirroring the encrypted option labels. */
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_POLL_OPTIONS_MAX)
+  @BoundedArray(CHANNEL_POLL_OPTIONS_MAX)
   optionIds: string[];
   @IsOptional()
   multipleChoice?: boolean;
@@ -309,8 +306,7 @@ export class SendChannelMessageDto {
   messageId?: string;
   /** When present, this message is a poll: it is auto-pinned when its author may pin, and accepts votes. */
   @IsOptional()
-  @ValidateNested()
-  @Type(() => ChannelPollInputDto)
+  @NestedIfObject(ChannelPollInputDto)
   poll?: ChannelPollInputDto;
   /**
    * The reel file this message carries, DECLARED in clear beside the ciphertext (migration 122,
@@ -327,9 +323,7 @@ export class SendChannelMessageDto {
    * the `mentions` notification level without decrypting the message. This intentionally
    * exposes WHO is mentioned (never the content) to the server.
    */
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(CHANNEL_MENTION_IDS_MAX)
+  @BoundedArray(CHANNEL_MENTION_IDS_MAX)
   mentionedUserIds?: string[];
   /**
    * The sender's text carries a PICKED `@[everyone]` token (drawn `@tous` / `@everyone`; a typed
