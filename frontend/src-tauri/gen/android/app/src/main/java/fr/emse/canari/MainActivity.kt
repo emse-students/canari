@@ -1150,7 +1150,11 @@ class MainActivity : TauriActivity() {
         // system ends a dead renderer (onRenderProcessGone usually kills the app) and the repo rejects
         // clocks, so no timeout is added to force a leave.
         if (web != null) {
+            // What separates the causes of a Back that leaves: whether the WebView still had a history to step.
+            val canGoBack = web.canGoBack()
+            val where = (web.url ?: "?").substringBefore('?').substringBefore('#')
             web.evaluateJavascript("window.__canariBackAtRoot?window.__canariBackAtRoot():false") { answer ->
+                Log.i("MainActivity", "Back at the root: canGoBack=$canGoBack, page answered $answer, at $where")
                 if (answer == "true") {
                     Log.i("MainActivity", "Back with no history on a Menu screen - the page returns to the Menu")
                 } else {

@@ -4,6 +4,15 @@ import { inAppPathFromHref, inAppPathFromPublicUrl, isPublicAppUrl } from '$lib/
 import { describeDeepLink } from '$lib/utils/logSanitize';
 import { noteOpenRoutedNowhere } from '$lib/utils/chat/resumeOpening.svelte';
 
+/** The line that says how the history moved around an in-app push (see {@link navigateInAppFromHref}). */
+export function historyEvidenceLine(
+  before: number,
+  after: number,
+  activeAtClick: boolean | undefined
+): string {
+  return `[appLink] history length ${before} -> ${after}, user activation at the click: ${activeAtClick === undefined ? 'unknown' : activeAtClick}`;
+}
+
 /**
  * Navigates to an in-app route when `href` is a public Canari URL or a supported relative path.
  * Returns true when navigation was handled, false when `href` names no in-app route or the
@@ -17,12 +26,16 @@ export async function navigateInAppFromHref(href: string): Promise<boolean> {
   const path = inAppPathFromHref(href);
   if (!path) return false;
 
-  console.log(
-    '[appLink] In-app navigation ->',
-    describeDeepLink(new URL(path, 'https://app.invalid').href)
-  );
+  const shape = describeDeepLink(new URL(path, 'https://app.invalid').href);
+  // The evidence that separates the causes of a Back that leaves the app (Samsung report,
+  // 2026-12-24): the history length around the push, and whether the click still held user
+  // activation when this ran. The push happens after an async route load, outside the click's task.
+  const before = history.length;
+  const active = navigator.userActivation?.isActive;
+  console.log('[appLink] In-app navigation ->', shape);
   try {
     await gotoAppPath(path);
+    console.log(historyEvidenceLine(before, history.length, active));
     return true;
   } catch (err) {
     console.error('[appLink] In-app navigation failed:', err);
