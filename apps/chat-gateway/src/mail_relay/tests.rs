@@ -230,6 +230,31 @@ fn records_are_counted_by_type_across_any_split() {
     assert!(not_tls.other >= 1);
 }
 
+// ── Readiness (the deploy's rotation waits on the upstream name) ─────────────────────────────────
+
+#[tokio::test]
+async fn a_replica_is_not_ready_while_the_upstream_name_does_not_resolve() {
+    // `.invalid` is reserved (RFC 6761): it never resolves, on any resolver.
+    let relay = relay_to("mail.upstream.invalid:443", String::new());
+    assert!(!relay.upstream_ready().await);
+    assert!(
+        !relay.upstream_ready().await,
+        "still no, and still no latch"
+    );
+}
+
+#[tokio::test]
+async fn a_replica_is_ready_once_the_name_resolves_and_stays_ready_after() {
+    let relay = relay_to("127.0.0.1:9", String::new());
+    assert!(relay.upstream_ready().await);
+    // Latched: a later outage of the name never takes the replica out of the rotation.
+    let relay = relay_to("mail.upstream.invalid:443", String::new());
+    relay
+        .upstream_resolved
+        .store(true, std::sync::atomic::Ordering::Release);
+    assert!(relay.upstream_ready().await);
+}
+
 // ── Places ───────────────────────────────────────────────────────────────────────────────────────
 
 fn relay_to(upstream: &str, core: String) -> MailRelay {

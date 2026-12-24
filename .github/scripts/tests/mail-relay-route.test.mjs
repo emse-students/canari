@@ -70,6 +70,16 @@ for (const [hop, bound] of [
   );
 }
 
+// THE ROTATION WAITS ON THE UPSTREAM NAME (docs/wiki/mail-client-transport.md#the-relay-is-ready-when-its-upstream-name-resolves-2026-12-24):
+// the gateway's health route consults the relay's readiness, and the compose healthcheck that
+// gates the rolling replace still reads that same route.
+const MAIN = read('apps', 'chat-gateway', 'src', 'main.rs');
+const COMPOSE = read('infrastructure', 'docker-compose.prod.yml');
+const healthFn = MAIN.slice(MAIN.indexOf('async fn health_check'), MAIN.indexOf('fn parse_allowed_origins'));
+need(healthFn.includes('upstream_ready()'), 'health_check no longer consults MailRelay::upstream_ready');
+const gw = COMPOSE.slice(COMPOSE.indexOf('  chat-gateway:'), COMPOSE.indexOf('  call-service:'));
+need(gw.includes('http://localhost:3000/api/health'), 'the chat-gateway healthcheck no longer reads /api/health, so the readiness gate gates nothing');
+
 if (failures.length) {
   for (const f of failures) console.error(`FAIL ${f}`);
   process.exit(1);

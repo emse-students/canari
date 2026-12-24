@@ -38,7 +38,7 @@ Presence, the addressing capabilities and the admin census are on
 | GET | `/api/presence?users=` | access token | legacy form of the same answer |
 | GET | `/api/admin/presence` | global admin | anonymous counts of connected devices |
 | GET | `/api/admin/presence/history` | global admin | the same counts over `24h`, `7d` or `30d` |
-| GET | `/api/health` | none | liveness |
+| GET | `/api/health` | none | liveness, and the rotation's readiness gate: 503 while the mail relay is on and its upstream name has never resolved ([mail-client-transport](../mail-client-transport.md#the-relay-is-ready-when-its-upstream-name-resolves-2026-12-24)) |
 
 nginx runs `auth_request` before the HTTP routes; the gateway also verifies the token itself.
 

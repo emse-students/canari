@@ -16,6 +16,7 @@ mod ws_dispatch;
 
 use axum::{
     Router,
+    extract::State,
     http::{HeaderValue, Method, StatusCode},
     response::IntoResponse,
     routing::get,
@@ -32,8 +33,19 @@ use crate::presence::{
 };
 use crate::state::AppState;
 
-/// Liveness probe endpoint - returns `200 OK` with body `"OK"`.
-async fn health_check() -> impl IntoResponse {
+/// Health probe, and the rotation's readiness gate: `200 OK` with body `"OK"`, except `503` while
+/// the mail relay is on and this replica cannot yet resolve its upstream's name
+/// ([`mail_relay::MailRelay::upstream_ready`]), so a deploy's rotation waits instead of Mail
+/// opens failing with a 502. Relay off (the default): always `200`.
+async fn health_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    if let Some(relay) = &state.mail_relay
+        && !relay.upstream_ready().await
+    {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "mail relay upstream not resolvable yet",
+        );
+    }
     (StatusCode::OK, "OK")
 }
 

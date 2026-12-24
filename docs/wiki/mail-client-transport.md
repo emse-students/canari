@@ -2728,3 +2728,30 @@ slice": the next slice is read only after the previous write settled - mutating 
 the stop between two slices, the stop while queued, a short source), `mailApi.test.ts` (a `File` in 256 KiB slices,
 the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
 percentage).
+
+## The relay is ready when its upstream name resolves (2026-12-24)
+
+**What was measured** (1.12.2 deploy, production, read-only): eight `connect to <upstream> FAILED:
+failed to lookup address information` lines and 502s from the container's start for about five
+minutes, then none. The relay resolves the name at EVERY connect (`TcpStream::connect((host, port))`,
+nothing cached), so it was never stale: the replica joined the `frontend:3000` rotation as soon as
+`/api/health` answered, and that route said nothing about the one dependency the relay needs, an
+EXTERNAL name. **The architectural cause is the missing readiness fact, not a slow resolver**:
+whatever delays the container's first answer (not named: it is the host or the network, outside this
+repository), the rotation must not depend on it being quick.
+
+**The gate** (`MailRelay::upstream_ready`, read by `health_check` in `main.rs`): while the relay is ON
+and this process has never resolved `MAIL_RELAY_UPSTREAM`, `/api/health` answers 503 (one bounded
+lookup per check, the connect deadline, no loop: the healthcheck interval is the only repetition).
+Once the name has resolved the answer is latched `true`, so a school DNS outage later never takes chat
+out of rotation. Relay off (the default): unchanged, always 200. Compose needs no change: the
+healthcheck is still `/api/health`, and `replace-modes` already makes the old replica wait for the new
+one to be `healthy`.
+
+**What it costs, and the reading it owes.** `wait_healthy` (`infrastructure/lib/rolling.sh`) reads for
+at most 90 x 2 s: a name that does not resolve within that fails the deploy, which rolls back to the old
+replica and leaves `readiness: ... does not resolve yet: <error>` lines in the new replica's log - the
+evidence, with the resolver error, that the five minutes are the host's. Chosen over a degraded rotation
+(reversible: switching the relay off, or deleting `upstream_ready`'s call in `health_check`, removes it).
+Tests: `a_replica_is_not_ready_while_the_upstream_name_does_not_resolve` (mutation: returning `true` on a
+lookup error fails it) and `a_replica_is_ready_once_the_name_resolves_and_stays_ready_after`.

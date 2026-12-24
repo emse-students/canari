@@ -515,6 +515,9 @@ pub struct MailRelay {
     /// test learns that a connection's task ENDED (a proof), instead of polling for a free place
     /// against a clock. `notify_one` keeps a permit when nobody waits yet, so no signal is lost.
     freed: tokio::sync::Notify,
+    /// Latched the first time the upstream's name resolved from THIS process: the readiness gate
+    /// ([`MailRelay::upstream_ready`]) is a statement about a replica's start, never a live probe.
+    upstream_resolved: std::sync::atomic::AtomicBool,
 }
 
 /// A held place: given back when dropped, whether the socket ran or was never upgraded.
@@ -560,6 +563,60 @@ impl MailRelay {
             accounts: Mutex::new(HashMap::new()),
             refusals: crate::log_repeat::RepeatCounter::new(4_096),
             freed: tokio::sync::Notify::new(),
+            upstream_resolved: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// The readiness gate behind `/api/health`: whether this replica can already RESOLVE the
+    /// upstream's name. A replica that answers health before its resolver can name the upstream
+    /// joins the rotation and hands every Mail open a 502 until it can (production, 1.12.2 deploy,
+    /// backlog p2-mail-relay-dns-fails-at-boot), so the rotation waits on this instead of the
+    /// client retrying against it. LATCHED: once the name resolved, later answers are `true`
+    /// without a lookup, so a school DNS outage after the start never takes chat out of rotation.
+    /// One bounded lookup per call (the connect deadline), no loop: the healthcheck's own interval
+    /// is the only repetition.
+    pub async fn upstream_ready(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.upstream_resolved.load(Ordering::Acquire) {
+            return true;
+        }
+        let target = (self.upstream.host.as_str(), self.upstream.port);
+        tracing::debug!("[mail-relay] readiness: resolving {}", self.upstream);
+        let looked_up =
+            tokio::time::timeout(UPSTREAM_CONNECT_DEADLINE, tokio::net::lookup_host(target))
+                .await
+                .map(|r| r.map(|mut a| a.next().is_some()));
+        match looked_up {
+            Ok(Ok(true)) => {
+                tracing::info!(
+                    "[mail-relay] readiness: {} resolves, gate open",
+                    self.upstream
+                );
+                self.upstream_resolved.store(true, Ordering::Release);
+                true
+            }
+            Ok(Ok(false)) => {
+                tracing::warn!(
+                    "[mail-relay] readiness: {} resolved to no address",
+                    self.upstream
+                );
+                false
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    "[mail-relay] readiness: {} does not resolve yet: {e}",
+                    self.upstream
+                );
+                false
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "[mail-relay] readiness: resolving {} took over {} s",
+                    self.upstream,
+                    UPSTREAM_CONNECT_DEADLINE.as_secs()
+                );
+                false
+            }
         }
     }
 
