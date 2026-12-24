@@ -16,16 +16,16 @@ const ok = (label, cond) => {
   if (!cond) failures++;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const HELD = ['dev.canari-emse.fr'];
+const HELD = ['api.example.test'];
 
-ok('a CONNECT line parses', JSON.stringify(parseConnect('CONNECT Dev.Canari-EMSE.fr:443 HTTP/1.1')) === '{"host":"dev.canari-emse.fr","port":443}');
+ok('a CONNECT line parses', JSON.stringify(parseConnect('CONNECT Api.Example.TEST:443 HTTP/1.1')) === '{"host":"api.example.test","port":443}');
 ok('a GET is not a tunnel', parseConnect('GET http://x/ HTTP/1.1') === null);
 ok('port 0 is refused', parseConnect('CONNECT x:0 HTTP/1.1') === null);
-ok('the held host and its subdomains are held', isHeld('dev.canari-emse.fr', HELD) && isHeld('a.dev.canari-emse.fr', HELD));
-ok('a look-alike suffix is NOT held', !isHeld('xdev.canari-emse.fr', HELD) && !isHeld('canari-emse.fr', HELD));
-ok('pass relays the held host', decide('pass', 'dev.canari-emse.fr', HELD) === 'relay');
-ok('hold queues the held host', decide('hold', 'dev.canari-emse.fr', HELD) === 'queue');
-ok('fail refuses the held host', decide('fail', 'dev.canari-emse.fr', HELD) === 'refuse');
+ok('the held host and its subdomains are held', isHeld('api.example.test', HELD) && isHeld('a.api.example.test', HELD));
+ok('a look-alike suffix is NOT held', !isHeld('xapi.example.test', HELD) && !isHeld('example.test', HELD));
+ok('pass relays the held host', decide('pass', 'api.example.test', HELD) === 'relay');
+ok('hold queues the held host', decide('hold', 'api.example.test', HELD) === 'queue');
+ok('fail refuses the held host', decide('fail', 'api.example.test', HELD) === 'refuse');
 ok('hold relays a host that is not held (the push path)', decide('hold', 'mtalk.google.com', HELD) === 'relay');
 ok('fail relays a host that is not held', decide('fail', 'mtalk.google.com', HELD) === 'relay');
 try {
@@ -62,7 +62,7 @@ const settled = (p) => Promise.race([p.then(() => true), sleep(300).then(() => f
 
 const push = tunnel('mtalk.google.com');
 ok('hold: a host that is not held answers at once', (await push).status.includes('200'));
-const api = tunnel('dev.canari-emse.fr');
+const api = tunnel('api.example.test');
 ok('hold: the held host is NOT answered', !(await settled(api)) && proxy.status().queued === 1);
 proxy.setMode('pass');
 const released = await api;
@@ -76,20 +76,25 @@ released.socket.on('close', () => (closed = true));
 proxy.setMode('fail');
 await sleep(100);
 ok('fail: an open held tunnel is destroyed', closed);
-const refused = await tunnel('dev.canari-emse.fr');
+const refused = await tunnel('api.example.test');
 ok('fail: a new CONNECT to the held host gets 502 at once', refused.status.includes('502'));
 ok('fail: a host that is not held still flows', (await tunnel('mtalk.google.com')).status.includes('200'));
 
 proxy.setMode('hold');
-const w1 = tunnel('dev.canari-emse.fr');
-const w2 = tunnel('dev.canari-emse.fr');
+const w1 = tunnel('api.example.test');
+const w2 = tunnel('api.example.test');
 await sleep(150);
 ok('hold: five-or-more style herd is queued, none answered', proxy.status().queued === 2);
 proxy.setMode('fail');
 ok('fail: queued CONNECTs are answered 502, not left hanging', (await w1).status.includes('502') && (await w2).status.includes('502') && proxy.status().queued === 0);
 
+// THE SUITE MUST END ON ITS OWN: no process.exit below. `close` ends every socket the proxy accepted
+// (a tunnel to a host that is not held included), so a handle left open keeps this process alive and
+// CI hangs - the 2026-12-23 hang was exactly `server.close` waiting on the push tunnel.
+(await push).socket.destroy();
 await proxy.close();
-upstream.close();
-push.then((p) => p.socket.destroy());
+await new Promise((r) => setImmediate(r));
+ok('close ended every accepted socket', proxy.status().openSockets === 0);
+await new Promise((r) => upstream.close(r));
 console.log(failures ? `\n${failures} FAILED` : '\nall ok');
-process.exit(failures ? 1 : 0);
+process.exitCode = failures ? 1 : 0;

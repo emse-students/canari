@@ -19,7 +19,7 @@
  * and no other client, and not the estate, knows it. It is an HTTP `CONNECT` proxy and never opens
  * TLS, so it sees only the host name. Every host that is not held is relayed untouched (that includes
  * Google's push hosts, should the push service ever honour the proxy). A held host is the API origin
- * (default `dev.canari-emse.fr`):
+ * (`--host`, REQUIRED: the host of the estate under test, `SITE` in `names.mjs`):
  *
  * | mode      | a new CONNECT to a held host                 | an already open tunnel to it |
  * | --------- | -------------------------------------------- | ---------------------------- |
@@ -40,7 +40,7 @@
  *
  * ## Operating it
  *
- *   bun devproxy.mjs start --serial <serial> [--port 18080] [--control 18081] [--host dev.canari-emse.fr] [--mode pass]
+ *   bun devproxy.mjs start --serial <serial> [--port 18080] [--control 18081] --host <estate host> [--mode pass]
  *   bun devproxy.mjs hold|fail|release|pass|status [--control 18081]
  *   bun devproxy.mjs off --serial <serial>
  *
@@ -103,11 +103,14 @@ export function decide(mode, host, held) {
  *           dial?: (host: string, port: number) => import('node:net').Socket }} opts
  */
 export async function startProxy(opts = {}) {
-  const held = (opts.held ?? ['dev.canari-emse.fr']).map((h) => h.toLowerCase());
+  if (!opts.held?.length) throw new Error('startProxy needs the held host(s): the proxy names no estate itself');
+  const held = opts.held.map((h) => h.toLowerCase());
   const log = opts.log ?? ((s) => console.log(`${new Date().toISOString()} ${s}`));
   const dial = opts.dial ?? ((host, port) => connect({ host, port }));
   let mode = opts.mode ?? 'pass';
   if (!MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
+  /** EVERY accepted client socket (held host or not), so `close` can end them all: `server.close` waits for open connections. */
+  const sockets = new Set();
   /** Open tunnels to a held host, destroyed when the mode stops passing. */
   const heldTunnels = new Set();
   /** CONNECTs waiting for a release: `{ client, host, port, head }`. */
@@ -168,6 +171,8 @@ export async function startProxy(opts = {}) {
   }
 
   const server = createServer((client) => {
+    sockets.add(client);
+    client.once('close', () => sockets.delete(client));
     let buf = Buffer.alloc(0);
     const onData = (chunk) => {
       buf = Buffer.concat([buf, chunk]);
@@ -215,11 +220,10 @@ export async function startProxy(opts = {}) {
       }
       log(`[devproxy] mode ${prev} -> ${next}`);
     },
-    status: () => ({ mode, held, queued: queue.length, openHeldTunnels: heldTunnels.size, ...counts }),
+    status: () => ({ mode, held, queued: queue.length, openHeldTunnels: heldTunnels.size, openSockets: sockets.size, ...counts }),
     close: () =>
       new Promise((resolve) => {
-        for (const w of queue) w.client.destroy();
-        for (const c of heldTunnels) c.destroy();
+        for (const c of sockets) c.destroy();
         server.close(() => resolve());
       }),
   };
@@ -277,7 +281,7 @@ async function main(argv) {
     const serial = assertSerial(arg(argv, 'serial'));
     const proxy = await startProxy({
       port: Number(arg(argv, 'port', '18080')),
-      held: arg(argv, 'host', 'dev.canari-emse.fr').split(','),
+      held: (arg(argv, 'host') ?? '').split(',').filter(Boolean),
       mode: arg(argv, 'mode', 'pass'),
     });
     const ctl = createHttp((req, res) => {
