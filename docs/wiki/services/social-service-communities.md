@@ -122,6 +122,17 @@ only the slug is unique.
   REMOVAL_EXCEEDS_ACTOR`. It is asked early (before any chat-delivery call) and again under the lock
   with rows `FOR SHARE`; a refusal abandons the departure (`cancelled`). A race that outlasts three
   inline retries answers `409 DEPARTURE_SUPERSEDED`; an erasure counts that as transient.
+- **The edges of that lock, closed (2026-12-24).** `reorderChannels` locks every salon row of the
+  community `ORDER BY id FOR UPDATE` before its first write, so it can no longer cross a departure
+  (`40P01`). The retirement of a salon's own group (`retireChannelDistributionGroup`) first clears the
+  column with one conditional `UPDATE ... WHERE "distributionGroupId" = G AND NOT "isPrivate"` and
+  deletes the group on chat-delivery only when that row changed: a salon made private again meanwhile
+  keeps its (idempotently minted) group. Roster and membership compares are case-blind
+  (`rosterNames`, `indexMembersByLowerId`, which merges the roles of two rows differing by case).
+  An invitation always asks the locked row (`grantPrivateChannelAccess`) what the salon IS, so a salon
+  read public and flipped private meanwhile is granted and announced private. Left open: a flip to
+  private whose group mint and column write straddle a retirement (mint before the retirement's
+  UPDATE, flip commit after) still needs the mint to move under the row lock.
 
 ### Invite links
 

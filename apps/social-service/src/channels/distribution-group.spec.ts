@@ -1390,6 +1390,30 @@ describe('ChannelService - the community distribution group', () => {
       );
     });
 
+    it('keeps the group when the salon went private again before the retirement ran', async () => {
+      // THE RETIREMENT RUNS AFTER THE COMMIT: another admin may have made the salon private again
+      // and the idempotent mint returned this very group. The conditional UPDATE changes no row,
+      // so no delete is sent and the private salon keeps its group.
+      const repos = makeService();
+      const channel = arrangePrivateSalon(repos);
+      arrangeActorRole(repos, [CHANNEL_PERMISSIONS.MANAGE_CHANNEL]);
+      repos.departures.retirement.rows = [];
+      global.fetch = answerWith({ deleted: true }) as unknown as typeof fetch;
+
+      await repos.service.updateChannelAccess(CHANNEL, USER, false, []);
+
+      const deletes = (global.fetch as jest.Mock).mock.calls.filter(
+        ([, init]: [unknown, RequestInit]) => init?.method === 'DELETE'
+      );
+      expect(deletes).toHaveLength(0);
+      expect(repos.departures.retirement.claims).toEqual([[CHANNEL, 'g-chan']]);
+      expect(channel.distributionGroupId).toBe('g-chan');
+      expect(repos.departures.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('DELETE FROM distribution_departures'),
+        expect.anything()
+      );
+    });
+
     it('mints a group when a PUBLIC salon becomes private, which the row cannot yet say', async () => {
       // THE GUARD USED TO READ THE ROW AND REFUSED EVERY SALON ON THIS PATH. The mint has to happen
       // BEFORE the save - that is what lets a salon whose group cannot be created stay public

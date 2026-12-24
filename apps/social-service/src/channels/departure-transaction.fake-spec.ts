@@ -37,12 +37,15 @@ export function fakeDepartureManager(
   nicknameClosures: { workspaceId: string; userId: string | null }[];
   /** Every deletion of a leaver's unread-mention entries, in order (`channel_unread_mentions`). */
   mentionDrops: { params: unknown[] }[];
+  /** What the salon-group retirement's conditional UPDATE answers: `[]` = the salon is private again. */
+  retirement: { rows: unknown[]; claims: unknown[][] };
 } {
   const decided: DecidedDepartures = new Map();
   const locks: string[] = [];
   const floors: { channelId: string; memberIds: string[] }[] = [];
   const nicknameClosures: { workspaceId: string; userId: string | null }[] = [];
   const mentionDrops: { params: unknown[] }[] = [];
+  const retirement = { rows: [{ id: 'claimed' }] as unknown[], claims: [] as unknown[][] };
   const keyOf = (params: unknown[]) => params.slice(0, 3).map(String).join(':');
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const key = keyOf(params);
@@ -79,6 +82,11 @@ export function fakeDepartureManager(
       });
       return [];
     }
+    if (sql.includes('UPDATE channels SET "distributionGroupId" = NULL')) {
+      // The retirement claims the column only while the salon is public and names the group.
+      retirement.claims.push(params);
+      return retirement.rows;
+    }
     if (sql.includes('DELETE FROM channel_unread_mentions')) {
       // The leaver's mention entries (migration 203) go in the departure's transaction; the effect
       // is proved on PostgreSQL (channel-unread-mentions.integration.spec.ts).
@@ -109,5 +117,5 @@ export function fakeDepartureManager(
       throw e;
     }
   });
-  return { query, transaction, decided, locks, floors, nicknameClosures, mentionDrops };
+  return { query, transaction, decided, locks, floors, nicknameClosures, mentionDrops, retirement };
 }
