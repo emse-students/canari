@@ -2398,7 +2398,8 @@ export class MlsDeliveryApi {
     groupInfoBase64?: string,
     admits?: Array<{ userId: string; deviceId: string }>,
     removes?: CommitRemoval[],
-    invitationSeatGeneration?: number
+    invitationSeatGeneration?: number,
+    afterDrain?: boolean
   ): Promise<{
     accepted: boolean;
     reason?: string;
@@ -2446,6 +2447,7 @@ export class MlsDeliveryApi {
               ...(admits?.length ? { admits } : {}),
               ...(removes?.length ? { removes } : {}),
               ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
+              ...(afterDrain ? { afterDrain: true } : {}),
             },
             'submitCommit'
           )
