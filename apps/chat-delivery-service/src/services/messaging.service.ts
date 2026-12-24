@@ -82,6 +82,8 @@ import {
   isPublicMlsFrame,
   readCommitFrame,
   sealedBeforeAdmission,
+  withholdSealedBeforeAdmissionRows,
+  type DeviceAdmissionFloor,
 } from '../utils/mls-frame-epoch';
 import { groupInfoHoldsUser, groupInfoLeafIdentity } from '../utils/mls-group-info';
 import {
@@ -1069,7 +1071,9 @@ export function activationRefusalException(
     reason === 'not_entitled' ||
     reason === 'departed'
     ? new ForbiddenException(
-        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', { reason })
+        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', {
+          reason,
+        })
       )
     : new BadRequestException(`Device is not addressable: ${reason}`);
 }
@@ -9170,7 +9174,8 @@ export class MessagingService {
     until: string | undefined,
     requester: string,
     quietWhenCaughtUp = false,
-    windows?: readonly ExclusionWindow[]
+    windows?: readonly ExclusionWindow[],
+    seat?: DeviceAdmissionFloor
   ): Promise<{
     rows: Record<string, unknown>[];
     head?: string;
@@ -9178,11 +9183,14 @@ export class MessagingService {
   }> {
     const streamKey = `history:${groupId}`;
     const endId = until ?? '+';
-    const filtering = windows !== undefined && windows.length > 0;
+    const withholdsSealed =
+      seat !== undefined && !seat.admissionInferred && seat.admittedByBaseEpoch !== null;
+    const filtering = (windows !== undefined && windows.length > 0) || withholdsSealed;
     // Without windows nothing is dropped, so this is the single read of `limit` it always was.
     const chunk = filtering ? Math.max(limit, HISTORY_FULL_PAGE_LIMIT) : limit;
     const kept: Record<string, unknown>[] = [];
     let withheld = 0;
+    let sealedBefore = 0;
     let read = 0;
     let lastRead = after;
     while (kept.length < limit) {
@@ -9192,7 +9200,9 @@ export class MessagingService {
       if (entries.length > 0) lastRead = entries[entries.length - 1][0];
       const page = withholdExcludedHistoryRows(this.mapHistoryEntries(entries), windows ?? []);
       withheld += page.withheld;
-      kept.push(...page.rows.slice(0, limit - kept.length));
+      const unreadable = withholdSealedBeforeAdmissionRows(page.rows, seat);
+      sealedBefore += unreadable.withheld;
+      kept.push(...unreadable.rows.slice(0, limit - kept.length));
       if (entries.length < chunk || !filtering) break;
     }
     const head = until
@@ -9206,7 +9216,12 @@ export class MessagingService {
       this.logger.log(
         `[HISTORY] ${requester} group=${groupId} after=${after ?? 'start'} ` +
           `until=${until ?? 'none'} head=${head ?? 'empty'} limit=${limit} entries=${kept.length}` +
-          (withheld > 0 ? ` withheld=${withheld} (sent while the reader was out of the group)` : '')
+          (withheld > 0
+            ? ` withheld=${withheld} (sent while the reader was out of the group)`
+            : '') +
+          (sealedBefore > 0
+            ? ` sealedBeforeAdmission=${sealedBefore} (sealed before this device was admitted: unreadable by construction)`
+            : '')
       );
     }
     return { rows: kept, head, caughtUp };
@@ -9306,6 +9321,9 @@ export class MessagingService {
     try {
       const arrivals = await this.arrivalFactsOf(headerUserId, [groupId]);
       const windows = await this.ownWithheldWindows(headerUserId, groupId, arrivals);
+      const seat = (await this.deviceAdmissionFloors(headerUserId, headerDeviceId, [groupId])).get(
+        groupId
+      );
       const page = await this.readHistoryStreamPage(
         groupId,
         after,
@@ -9313,7 +9331,8 @@ export class MessagingService {
         until,
         requester,
         false,
-        windows
+        windows,
+        seat
       );
       return {
         rows: await this.enrichHistoryWithDisplayNames(page.rows),
@@ -9323,6 +9342,45 @@ export class MessagingService {
       this.logger.error(`[HISTORY] ${requester} group=${groupId} error=${String(e)}`);
       throw new ServiceUnavailableException('History stream unavailable');
     }
+  }
+
+  /**
+   * The admission floor of the CALLER'S DEVICE in each of `groupIds`, read in ONE query: what
+   * `withholdSealedBeforeAdmissionRows` drops a stream row on. A group the device holds no seat in
+   * (or a caller naming no device) is absent from the map and nothing is dropped for it - the stream
+   * is then exactly what it was before this filter.
+   *
+   * A FAILED READ IS SAID AT ERROR AND SERVES THE STREAM UNFILTERED BY THIS RULE: unlike the
+   * exclusion windows this is no control (a frame sealed before the admission is unreadable to the
+   * device whoever hands it over), only the end of a reconciliation nobody can answer, so refusing the
+   * page would cost the reader more than the frames it spares.
+   */
+  private async deviceAdmissionFloors(
+    headerUserId: string | undefined,
+    headerDeviceId: string | undefined,
+    groupIds: readonly string[]
+  ): Promise<Map<string, DeviceAdmissionFloor>> {
+    const userId = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
+    const deviceId = sanitizeOptionalQueryValue(headerDeviceId, 'x-canari-device');
+    const floors = new Map<string, DeviceAdmissionFloor>();
+    if (!userId || !deviceId || groupIds.length === 0) return floors;
+    try {
+      const seats = await this.deviceGroupRepo.find({
+        where: { userId, deviceId, groupId: In([...groupIds]) },
+        select: { groupId: true, admittedByBaseEpoch: true, admissionInferred: true },
+      });
+      for (const s of seats) {
+        floors.set(s.groupId, {
+          admittedByBaseEpoch: s.admittedByBaseEpoch,
+          admissionInferred: s.admissionInferred === true,
+        });
+      }
+    } catch (e) {
+      this.logger.error(
+        `[HISTORY] device=${cutDeviceId(deviceId)} admission floors unreadable for ${groupIds.length} group(s) - the stream is served without the sealed-before-admission rule: ${String(e)}`
+      );
+    }
+    return floors;
   }
 
   /**
@@ -9482,6 +9540,7 @@ export class MessagingService {
       for (const { groupId } of normalized) histories[groupId] = [];
       return { histories, heads };
     }
+    const seats = await this.deviceAdmissionFloors(headerUserId, headerDeviceId, [...authorized]);
     await Promise.all(
       normalized.map(async ({ groupId, after, until, limit }) => {
         if (!authorized.has(groupId)) {
@@ -9500,7 +9559,8 @@ export class MessagingService {
             until,
             requester,
             true,
-            windows
+            windows,
+            seats.get(groupId)
           );
           histories[groupId] = page.rows;
           if (page.head) heads[groupId] = page.head;

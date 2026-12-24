@@ -14,6 +14,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { stubQueryBuilder } from '../testing/queryBuilder';
+import { mlsFrame } from '../testing/mlsFrameFixture';
 
 /**
  * A HISTORY WALK IS BOUNDED BY THE STREAM HEAD IT WAS GIVEN AT ITS START.
@@ -36,6 +37,8 @@ describe('MessagingService history - the walk is bounded by the head', () => {
     del: jest.Mock;
   };
   /** Held so a case can say which groups exist - the orphan purge answers first when they do not. */
+  /** The device-seat repository, so a case can give the reader's device an admission. */
+  let deviceSeats: ReturnType<typeof emptyRepo> & { createQueryBuilder: () => unknown };
   let groupRepo: ReturnType<typeof emptyRepo> & { find: jest.Mock; manager: { find: jest.Mock } };
 
   const GROUP = 'group-1';
@@ -85,6 +88,7 @@ describe('MessagingService history - the walk is bounded by the head', () => {
         ),
     };
 
+    deviceSeats = { ...emptyRepo(), createQueryBuilder: () => stubQueryBuilder() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagingService,
@@ -96,7 +100,7 @@ describe('MessagingService history - the walk is bounded by the head', () => {
         {
           provide: getRepositoryToken(DeviceGroupMembership),
           // The reader's earliest device row per group, read once per request: none here.
-          useValue: { ...emptyRepo(), createQueryBuilder: () => stubQueryBuilder() },
+          useValue: deviceSeats,
         },
         { provide: getRepositoryToken(PushToken), useValue: emptyRepo() },
         { provide: getRepositoryToken(MlsCommitLog), useValue: emptyRepo() },
@@ -199,5 +203,81 @@ describe('MessagingService history - the walk is bounded by the head', () => {
     await expect(service.getHistoryBatch(groups, MEMBER)).rejects.toThrow(
       'At most 50 groups per batch'
     );
+  });
+
+  /**
+   * A DEVICE IS NOT HANDED THE FRAMES SEALED BEFORE ITS OWN ADMISSION (HEAL-REVOKE-5, dev 2026-12-23).
+   * The person's windows are empty for a 1:1 and a key group, so a fresh device after a revocation
+   * wipe was served the whole stream, called each frame a loss and re-elected a responder for ever.
+   */
+  describe('a device reads nothing sealed before its admission', () => {
+    const GROUP_FRAME = '68227a77-0515-43d7-b7ee-2943bfa78f1f';
+    const framed = (id: string, epoch: bigint): [string, string[]] => [
+      id,
+      ['content', mlsFrame(2, GROUP_FRAME, epoch), 'timestamp', '2026-12-23T10:00:00.000Z'],
+    ];
+    const admittedAt = (base: number | null, inferred = false) =>
+      deviceSeats.find.mockResolvedValue([
+        { groupId: GROUP, admittedByBaseEpoch: base, admissionInferred: inferred },
+      ]);
+
+    beforeEach(() => {
+      redis.xrange.mockResolvedValue([framed('1-0', 3n), framed('2-0', 5n), framed('3-0', 6n)]);
+    });
+
+    it('serves only the frames of the epochs its admission created, on the single read', async () => {
+      admittedAt(5);
+
+      const { rows } = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+
+      expect(rows.map((r) => r['id'])).toEqual(['3-0']);
+    });
+
+    it('and on the batch read', async () => {
+      admittedAt(5);
+
+      const { histories } = await service.getHistoryBatch([{ groupId: GROUP }], MEMBER, 'dev-1');
+
+      expect(histories[GROUP].map((r) => r['id'])).toEqual(['3-0']);
+    });
+
+    it('serves everything when the device records no admission, or an inferred one', async () => {
+      admittedAt(null);
+      const none = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+      admittedAt(5, true);
+      const inferred = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+
+      expect(none.rows).toHaveLength(3);
+      expect(inferred.rows).toHaveLength(3);
+    });
+
+    it('serves everything to a caller naming no device', async () => {
+      admittedAt(5);
+
+      const { rows } = await service.getHistory(GROUP, undefined, MEMBER);
+
+      expect(rows).toHaveLength(3);
+    });
   });
 });
