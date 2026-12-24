@@ -2597,7 +2597,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // Answer = the conversation's link (navigation only) plus a PRIVATE answer: the call id
                 // and this ring's nonce as extras, which [CallRingAnswer.takeAnswer] turns into the
                 // pending accept from the facts recorded here. The webview joins on those facts once
-                // unlocked and caught up, never waiting for the caller's MLS invite (calls.md, "An
+                // unlocked and caught up, never waiting for the caller's MLS invite (calls-answer-from-ring.md, "An
                 // answer from the ring joins on the ring's facts").
                 val answerNonce = CallRingAnswer.record(context, groupId, callId, callerId, hasVideo)
                 val answerIntent = Intent(context, MainActivity::class.java).apply {
@@ -3378,7 +3378,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * /api/mls/push/call-answered`, PushSecret - the app may still be killed, and is behind the
          * phone's lock and the app's): the server then holds the call for this user while they
          * unlock and the app opens, past the ring window, for a bound (`CALL_ANSWER_JOIN_SEC`) - the
-         * late-answer fix of 2026-12-05 (calls.md, "Answering without the app lock").
+         * late-answer fix of 2026-12-05 (calls-answer-without-app-lock.md, "Answering without the app lock").
          *
          * NO RETRY AND NO QUEUE: the page still joins on the pending accept as before; without this
          * the answer only loses its hold past the window, which is what a lost POST costs. Every

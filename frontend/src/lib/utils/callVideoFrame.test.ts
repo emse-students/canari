@@ -13,7 +13,7 @@ import {
 
 /**
  * The clear prefix of an encrypted video frame and the codec a call is held to. The rig measured
- * WHY (calls.md, "Video, measured"): a VP8 frame encrypted whole decodes with ~500 key frames in 34 s
+ * WHY (calls-video.md, "Video, measured"): a VP8 frame encrypted whole decodes with ~500 key frames in 34 s
  * (the depacketiser reads a random P bit), and an H.264 one does not decode at all.
  */
 describe('isVp8KeyFrame', () => {

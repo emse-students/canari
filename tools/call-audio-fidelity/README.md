@@ -5,7 +5,7 @@ microphone playing a known file; the receiver records the decoded audio sample f
 sides read `getStats()` every second, and the recording is scored against the reference. No account,
 no estate, no phone. Built 2026-10-19 for "the call audio sounds horrible" / "a formless noise
 instead of a sound"; the results and the reading of them are in
-[calls.md, "Audio quality, measured 2026-10-19"](../../docs/wiki/frontend/modules/calls.md#audio-quality-measured-2026-10-19).
+[calls-e2e-bypass-and-media-diagnostics.md, "Audio quality, measured 2026-10-19"](../../docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it).
 
 ```sh
 bun test tools/call-audio-fidelity                 # self-test of the metrics (no browser)
@@ -75,7 +75,7 @@ fails it - which is why clean audio is never evidence of E2E. `late-reuse` puts 
 audio on the transceiver the caller's offer created (`addTrack` reuses it; `ontrack` armed its
 sender, as the app does) and must PASS; `fault-reuse-bare-sender` leaves that sender bare in
 `ontrack`, as the app did, and must fail
-([calls](../../docs/wiki/frontend/modules/calls.md#call-e2e-bypass-mi9t-2026-10-20---chromium-short-circuits-a-transform-assigned-one-task-late)).
+([calls](../../docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-chromium-bypass)).
 
 ## The noise-suppression rows (2026-10-31)
 
@@ -88,7 +88,7 @@ OFF, so every row measured before D-B keeps its meaning. A row whose sender runs
 frames, no fallback - otherwise the numbers are the raw path's under RNNoise's name. The driver
 starts measuring only once the page's switch says `on` (or `unavailable`). The run prints the
 worklet's cost per 10 ms frame and a noise-suppression table
-([calls](../../docs/wiki/frontend/modules/calls.md#noise-suppression-rnnoise---decided-2026-10-31-built-its-clean-speech-row-fails)).
+([calls](../../docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#noise-suppression-rnnoise)).
 
 **The rig was broken from #2176 (2026-10-21) to 2026-10-31.** The app's worker moved to two keys
 (`setKeys`, one per direction) and the page still posted `setKey`, which the worker ignores: every
@@ -126,10 +126,10 @@ of one core) and the rung the ladder ended on with its changes. `video-rung-720p
 and `video-rung-360p` are experiments that HOLD one rung (`videoRung`) to measure its encode cost
 apart. The rig cannot make the ladder drop: its impairment acts on frames at the receiver
 transform, never on the wire the congestion controller reads
-([calls](../../docs/wiki/frontend/modules/calls.md#the-quality-ladder-2026-10-21---720p-and-an-automatic-drop)).
+([calls](../../docs/wiki/frontend/modules/calls-video.md#the-quality-ladder-720p-and-an-automatic-drop)).
 
 `video-whole-frame` (VP8 encrypted whole) and `video-h264` (H.264 negotiated, encrypted whole) are
 the experiments that justify the clear header and the VP8-only rule; `fault-video-bare-sender` puts
 the callee's camera on the REUSED sender the caller's offer created, left bare, and must fail
 `video-in-path` and `video-decrypted`. The run writes a video table to `results.md`
-([calls](../../docs/wiki/frontend/modules/calls.md#video-lot-2-2026-10-20---vp8-behind-a-clear-header-held-by-every-transceiver)).
+([calls](../../docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots)).

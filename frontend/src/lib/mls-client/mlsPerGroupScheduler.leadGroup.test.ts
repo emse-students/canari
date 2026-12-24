@@ -1,7 +1,7 @@
 import { MlsPerGroupScheduler, type MlsQueuedMessage } from './mlsPerGroupScheduler';
 
 /**
- * A LEADING GROUP IS SERVED FIRST, IN ITS OWN ORDER (calls.md, "The answer joins on its own group"):
+ * A LEADING GROUP IS SERVED FIRST, IN ITS OWN ORDER (calls-answer-group-current.md, "The answer joins on its own group"):
  * a call answered on the ring needs one group current while a resume's catch-up applies every other
  * conversation's frames, and the round-robin served it one turn in N.
  */

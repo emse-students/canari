@@ -57,7 +57,7 @@ export interface ConnectionDeps {
    * Called once per opened socket, AFTER the post-connect catch-up (`settleUnresolvedCommits`, then
    * `fetchPendingMessages`). The signal a call answered on the native ring waits for: joined
    * earlier, its `exportSecret` and its answered notice would run at an epoch the pending frames
-   * are about to move (calls.md, "An answer from the ring joins on the ring's facts").
+   * are about to move (calls-answer-from-ring.md, "An answer from the ring joins on the ring's facts").
    */
   onCaughtUp: () => void;
   setReconnectAttempts: (value: number) => void;

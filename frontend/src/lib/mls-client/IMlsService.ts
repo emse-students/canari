@@ -2017,7 +2017,7 @@ export interface IMlsService {
    * Applies `groupId`'s queued frames ahead of every other group's until the returned release is
    * called (idempotent). Order within the group is unchanged. For a decision that needs ONE group
    * current while a catch-up applies everybody's - a call answered on the native ring, whose media
-   * keys are that group's `exportSecret` (calls.md, "The answer joins on its own group").
+   * keys are that group's `exportSecret` (calls-answer-group-current.md, "The answer joins on its own group").
    */
   leadGroup(groupId: string): () => void;
   /**

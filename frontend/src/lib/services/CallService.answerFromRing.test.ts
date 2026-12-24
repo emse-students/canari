@@ -10,7 +10,7 @@ import { setPendingCallAccept, takePendingCallAccept } from '$lib/stores/pending
  * the facts the ring carried, with NO MLS `call_invite`: the server delivers that transport frame
  * only to a device online when it is sent (`TRANSPORT_SKIPPED_OFFLINE`), and a phone rung while
  * closed was not. Before this, the answer waited for that invite, which never came, and the call
- * rang out into "missed" on both sides (1.5.2-alpha.1). calls.md, "An answer from the ring joins on
+ * rang out into "missed" on both sides (1.5.2-alpha.1). calls-answer-from-ring.md, "An answer from the ring joins on
  * the ring's facts".
  */
 

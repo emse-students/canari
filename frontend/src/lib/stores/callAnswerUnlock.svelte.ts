@@ -1,6 +1,6 @@
 /**
  * A CALL ANSWERED ON THE NATIVE RING JOINS BEFORE THE APP LOCK, AND NOTHING ELSE DOES (owner decision
- * of 2026-12-05, docs/wiki/decisions/owner-decisions-of-2026-12-05.md; calls.md, "Answering without
+ * of 2026-12-05, docs/wiki/decisions/owner-decisions-of-2026-12-05.md; calls-answer-without-app-lock.md, "Answering without
  * the app lock").
  *
  * On a phone the at-rest key has an UNATTENDED copy (decision of 2026-10-22: the push, the quick reply
