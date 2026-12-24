@@ -38,7 +38,7 @@
         rows="3"
         maxlength="2000"
         placeholder={m.admin_platform_message_placeholder()}
-        class="border-cn-border text-text-main placeholder:text-text-muted w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
+        class="border-cn-border text-text-main placeholder:text-text-placeholder w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
       ></textarea>
     </div>
 

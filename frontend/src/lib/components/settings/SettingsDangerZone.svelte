@@ -105,7 +105,7 @@
             autocomplete="off"
             spellcheck="false"
             autocapitalize="off"
-            inputClass="font-mono font-bold border-red-500/30! bg-red-500/5! text-red-400! placeholder-red-500/30!"
+            inputClass="font-mono font-bold border-red-500/30! bg-red-500/5! text-red-400! placeholder:text-red-err!"
           />
           {#if deletionError}
             <p

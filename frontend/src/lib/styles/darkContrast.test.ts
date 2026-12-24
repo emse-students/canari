@@ -14,7 +14,7 @@
  *    no placeholder class or rule may fade muted by its own percentage again.
  */
 import { describe, expect, it } from 'vitest';
-import { readSource } from '../../test/sourceTree';
+import { readSource, relativeTo, sourceFiles } from '../../test/sourceTree';
 import { shippedSources } from './markupTree';
 import { withoutAnyComments } from './markupSources';
 import { over, ratio, themeRgba, themeToken } from './contrast';
@@ -59,15 +59,57 @@ describe.each([
   });
 });
 
+/** Files that may fade a placeholder by their own percentage, each for a stated reason. */
+const FADED_PLACEHOLDER_ALLOWED: Record<string, string> = {
+  // A hint drawn over a live video preview: it sits on the picture, not on a surface token, so the
+  // surface ratios above do not apply; white at 60% is the overlay's own convention.
+  'lib/components/reels/ReelEditor.svelte': 'placeholder over a video, white at 60%',
+};
+
+/** A placeholder utility with an opacity suffix, or the opacity utility itself. */
+const FADED_PLACEHOLDER_CLASS = /placeholder[:-][^\s"'`]*\/\d+|placeholder:opacity-/;
+/** A `::placeholder` rule body that mixes by percentage or sets an opacity. */
+const FADED_PLACEHOLDER_RULE = /\d+%\s*,\s*transparent|opacity\s*:/;
+
+/** The `::placeholder` rules of a stylesheet text that fade their colour. */
+export function fadedPlaceholderRules(css: string): string[] {
+  const out: string[] = [];
+  for (const rule of css.matchAll(/([^{}]*::placeholder[^{}]*)\{([^}]*)\}/g)) {
+    if (FADED_PLACEHOLDER_RULE.test(rule[2])) out.push(rule[1].trim());
+  }
+  return out;
+}
+
 describe('no placeholder fades muted by itself', () => {
-  it('uses the token, never `placeholder:text-text-muted/NN` or a percentage `::placeholder` mix', () => {
+  it('recognises every spelling of a faded placeholder', () => {
+    expect(FADED_PLACEHOLDER_CLASS.test('placeholder:text-text-muted/50')).toBe(true);
+    expect(FADED_PLACEHOLDER_CLASS.test('placeholder-red-500/30!')).toBe(true);
+    expect(FADED_PLACEHOLDER_CLASS.test('placeholder:opacity-50')).toBe(true);
+    expect(FADED_PLACEHOLDER_CLASS.test('placeholder:text-text-placeholder')).toBe(false);
+    expect(
+      fadedPlaceholderRules('a::placeholder { color: color-mix(in srgb, red 50%, transparent); }')
+    ).toEqual(['a::placeholder']);
+    expect(fadedPlaceholderRules('a::placeholder { color: var(--text-placeholder); }')).toEqual([]);
+  });
+
+  it('uses the token in every class, .css file and <style> block', () => {
     const bad: string[] = [];
     for (const { path, text } of shippedSources('src')) {
-      if (/placeholder:text-text-muted\/\d+/.test(withoutAnyComments(text))) bad.push(path);
+      const file = relativeTo(path, 'src');
+      const body = withoutAnyComments(text);
+      if (FADED_PLACEHOLDER_CLASS.test(body) && !(file in FADED_PLACEHOLDER_ALLOWED))
+        bad.push(file);
+      for (const block of body.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+        for (const rule of fadedPlaceholderRules(block[1])) bad.push(`${file} ${rule}`);
+      }
     }
-    const css = readSource('src/app.css');
-    for (const rule of css.matchAll(/([^{}]*::placeholder[^{}]*)\{([^}]*)\}/g)) {
-      if (/var\(--text-muted\)\s*\d+%/.test(rule[2])) bad.push(`app.css ${rule[1].trim()}`);
+    for (const { path, text } of sourceFiles({
+      under: ['src'],
+      extensions: ['css'],
+      tests: 'exclude',
+    })) {
+      for (const rule of fadedPlaceholderRules(text))
+        bad.push(`${relativeTo(path, 'src')} ${rule}`);
     }
     expect(bad).toEqual([]);
   });

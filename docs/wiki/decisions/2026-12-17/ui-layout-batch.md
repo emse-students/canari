@@ -74,3 +74,4 @@ viewer (a close action, not a link), the admin, forms, mail and chat-area files.
   detail pane) and the respondent page is a form, not a detail. The shop is a product grid, not a list with a detail. `MasterDetail`
   is for a list whose pick is a route, as in settings; the next list of that shape takes it. The 1280 and 1920 px reading of the
   placeholder change is the lead's, on the web build.
+- **Charter** ([principes](../../principes.md), 7 "Simple, leger, agreable"): one token and one guard instead of a strength per file; the borderless fields (`Input quiet`, the mail body) keep full muted, 4.5:1, pinned by `quietContrast.test.ts`. The danger-zone field uses `red-err` at full strength (3:1 or better).
