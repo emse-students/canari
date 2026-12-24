@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /**
  * Tests 3 and 4 of docs/wiki/protocols/vss-referent-pc-slices.md, against the BUILT core and a real
  * IndexedDB implementation, with a fake WebAuthn that behaves like an authenticator: each credential
@@ -8,7 +9,6 @@
  *
  * The wasm is a build artefact (`bun run generate`) and is required, never skipped.
  */
-// @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';

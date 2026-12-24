@@ -186,7 +186,11 @@ impl PcKey {
 
     /// Zeroes the secret. Idempotent.
     pub fn close(&mut self) {
-        log::debug!("[VSS] PcKey::close (was open: {})", self.open);
+        log::debug!(
+            // log-safe: a boolean, whether the key was open, never the secret
+            "[VSS] PcKey::close (was open: {})",
+            self.open
+        );
         self.secret.zeroize();
         self.open = false;
     }
