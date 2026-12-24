@@ -28,7 +28,7 @@
   });
 </script>
 
-<Modal {open} {onClose} topAnchored title={m.sidebar_add_community_title()}>
+<Modal variant="form" {open} {onClose} title={m.sidebar_add_community_title()}>
   <div class="space-y-4 pt-2">
     <div>
       <label for="new-community-name" class="text-text-main mb-1 block text-sm font-medium">
@@ -49,6 +49,8 @@
     <p class="text-text-muted px-4 text-center text-xs">
       {m.chat_modal_community_description()}
     </p>
+  </div>
+  {#snippet footer()}
     <Button
       variant="bare"
       onclick={onSubmit}
@@ -57,5 +59,5 @@
     >
       {m.chat_modal_create_community_button()}
     </Button>
-  </div>
+  {/snippet}
 </Modal>

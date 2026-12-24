@@ -23,7 +23,7 @@
     <string name="notif_channel_mail_name">New mail</string>
     <string name="notif_channel_mail_desc">A new mail in the school mailbox</string>
     <string name="notif_channel_mail_watch_name">Receiving mail</string>
-    <string name="notif_channel_mail_watch_desc">The notification shown while Canari waits for new mail</string>
+    <string name="notif_channel_mail_watch_desc">A quiet notification with no status-bar icon, shown while Canari waits for new mail. You can hide it: mail keeps arriving.</string>
     <string name="mail_watch_ongoing_title">Receiving mail</string>
     <string name="mail_notif_subtext">Mail</string>
     <string name="mail_sender_unknown">Unknown sender</string>

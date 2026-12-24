@@ -132,7 +132,6 @@ const CANNOT_HOLD_A_MEDIA_ID = new Set<string>([
   'push_envelope.id',
   'push_envelope.payload',
   'push_envelope.userId',
-  'queued_message.content',
   'queued_message.deviceId',
   'queued_message.groupId',
   'queued_message.id',

@@ -1,10 +1,8 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
-  import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { X, ImagePlus, Link2, UserCheck } from '@lucide/svelte';
-  import { portal } from '$lib/actions/portal';
-  import { focusTrap } from '$lib/actions/focusTrap.svelte';
+  import Modal from '$lib/components/shared/Modal.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
@@ -28,7 +26,6 @@
   import type { Association } from '$lib/associations/api';
   import { m } from '$lib/paraglide/messages';
   import { composerDropZone } from '$lib/utils/composerDropZone';
-  import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
 
   /**
    * THE EVENT FORM, ONCE, FOR EVERY SURFACE THAT OFFERS ONE.
@@ -104,7 +101,6 @@
     ownerName = '',
     onClose,
   }: Props = $props();
-  const layer = useOverlayLayer(() => open, 'EventFormModal');
 
   let saving = $state(false);
   let error = $state('');
@@ -205,16 +201,6 @@
     }
   }
 
-  /**
-   * The keyboard inside the panel, as the shared `Modal` reads it: the key is stopped here, so an
-   * Escape closes this dialog and not one stacked under it (both are portaled, siblings under
-   * `body`), and Escape closes it the way a click on the backdrop does. Tab is `focusTrap`'s.
-   */
-  function onPanelKeydown(e: KeyboardEvent) {
-    e.stopPropagation();
-    if (e.key === 'Escape') onClose();
-  }
-
   async function onPosterRemoved() {
     if (!poster) return;
     try {
@@ -225,340 +211,316 @@
   }
 </script>
 
-{#if open}
-  <div use:portal>
-    <div
-      use:coversScreen
-      data-keyboard-aware-overlay
-      style:z-index={layer.z}
-      class="flex items-end justify-center bg-black/40 sm:items-center"
-      role="presentation"
-      onclick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        class="keyboard-aware-modal-panel border-cn-border max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl border bg-(--cn-surface) p-6 shadow-xl sm:rounded-2xl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="event-form-title"
-        tabindex="-1"
-        use:focusTrap
-        onkeydown={onPanelKeydown}
-      >
-        <h3 id="event-form-title" class="text-text-main text-lg font-bold">{heading}</h3>
-        {#if note}
-          <p class="text-text-muted text-xs">{note}</p>
-        {/if}
+<Modal {open} title={heading} variant="form" maxWidth="max-w-lg" {onClose}>
+  <div class="space-y-4" data-event-form>
+    {#if note}
+      <p class="text-text-muted text-xs">{note}</p>
+    {/if}
 
-        {#if capabilities.canTargetAnotherAssociation && !editing}
-          <div>
-            <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso">
-              {m.calendar_deposit_on_behalf()}
-            </label>
-            <Picker
-              id="event-form-asso"
-              label={m.calendar_deposit_on_behalf()}
-              value={values.targetAssociationId}
-              options={associationOptions}
-              onValueChange={(v) => (values.targetAssociationId = v)}
-              variant="field"
-            />
-          </div>
-        {/if}
+    {#if capabilities.canTargetAnotherAssociation && !editing}
+      <div>
+        <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso">
+          {m.calendar_deposit_on_behalf()}
+        </label>
+        <Picker
+          id="event-form-asso"
+          label={m.calendar_deposit_on_behalf()}
+          value={values.targetAssociationId}
+          options={associationOptions}
+          onValueChange={(v) => (values.targetAssociationId = v)}
+          variant="field"
+        />
+      </div>
+    {/if}
 
-        <Input label={m.asso_calendar_event_title_label()} bind:value={values.title} />
+    <Input label={m.asso_calendar_event_title_label()} bind:value={values.title} />
 
-        <!--
-          "Au nom du BDE" or neutral (owner, 2026-11-08): offered only to the BDE's agenda managers,
-          and on an existing event only from the organiser side (E2) - the server's own rule.
-        -->
-        {#if capabilities.canSetPresentation && values.writeSide === 'organiser'}
-          <div data-event-presentation={values.presentation}>
-            <Toggle
-              bind:checked={
-                () => values.presentation === 'neutral',
-                (on) => (values.presentation = on ? 'neutral' : 'association')
-              }
-              label={m.asso_calendar_event_neutral_label()}
-              hint={m.asso_calendar_event_neutral_hint()}
-            />
-          </div>
-        {/if}
+    <!--
+    "Au nom du BDE" or neutral (owner, 2026-11-08): offered only to the BDE's agenda managers,
+    and on an existing event only from the organiser side (E2) - the server's own rule.
+  -->
+    {#if capabilities.canSetPresentation && values.writeSide === 'organiser'}
+      <div data-event-presentation={values.presentation}>
+        <Toggle
+          bind:checked={
+            () => values.presentation === 'neutral',
+            (on) => (values.presentation = on ? 'neutral' : 'association')
+          }
+          label={m.asso_calendar_event_neutral_label()}
+          hint={m.asso_calendar_event_neutral_hint()}
+        />
+      </div>
+    {/if}
 
-        <!--
-          Entry kind: a normal event card vs a full-day background band (break / vacation). Offered
-          only to a viewer the server would accept (`assertMayDecideKind`) - and for everybody else
-          the field is not merely hidden but UNSENT, so editing a band someone else declared leaves
-          it a band instead of being refused for resending a kind they may not decide.
-        -->
-        {#if capabilities.canSetKind}
-          <div>
-            <span class="text-text-main mb-1 ml-1 block text-sm font-bold">
-              {m.asso_calendar_event_kind_label()}
-            </span>
-            <div class="grid grid-cols-2 gap-2">
-              <Button
-                variant="bare"
-                type="button"
-                onclick={() => (values.kind = 'event')}
-                class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
-                'event'
-                  ? 'border-accent-icon bg-accent/10 text-cn-dark'
-                  : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
-              >
-                {m.asso_calendar_event_kind_event()}
-              </Button>
-              <Button
-                variant="bare"
-                type="button"
-                onclick={() => (values.kind = 'break')}
-                class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
-                'break'
-                  ? 'border-accent-icon bg-accent/10 text-cn-dark'
-                  : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
-              >
-                {m.asso_calendar_event_kind_break()}
-              </Button>
-            </div>
-            {#if values.kind === 'break'}
-              <p class="text-text-muted mt-1 ml-1 text-xs">
-                {m.asso_calendar_event_kind_break_hint()}
-              </p>
-            {/if}
-          </div>
-        {/if}
-
-        <!--
-          E2: the date is the ORGANISER's. It is drawn only once the server has said the viewer
-          writes from that side, so a partner (or a viewer whose answer never arrived) is never
-          offered a field the write would refuse - and `toUpdatePayload` leaves it unsent.
-        -->
-        {#if values.writeSide === 'organiser'}
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                class="text-text-main mb-1 ml-1 block text-sm font-bold"
-                for="event-form-start"
-              >
-                {m.asso_calendar_event_start_label()}
-              </label>
-              <DateTimeField
-                id="event-form-start"
-                value={values.start}
-                onValueChange={(v) => (values.start = v)}
-                label={m.asso_calendar_event_start_label()}
-              />
-            </div>
-            <div>
-              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end">
-                {m.asso_calendar_event_end_label()}
-              </label>
-              <DateTimeField
-                id="event-form-end"
-                value={values.end}
-                onValueChange={(v) => (values.end = v)}
-                label={m.asso_calendar_event_end_label()}
-              />
-            </div>
-          </div>
-        {/if}
-
-        <div>
-          <p class="text-text-main mb-1 ml-1 block text-sm font-bold">
-            {m.asso_calendar_event_description_label()}
-          </p>
-          <MarkdownComposerField
-            bind:value={values.description}
-            placeholder={m.calendar_deposit_placeholder()}
-            minHeight="100px"
-          />
-        </div>
-
-        <!--
-          The poster needs an event id, because the upload endpoint addresses an existing row. That
-          restriction is a consequence of the endpoint rather than a policy, and it lives HERE now
-          rather than being re-derived by every surface that draws this form.
-        -->
-        {#if poster}
-          {#if editing}
-            <div class="space-y-2">
-              <p class="text-text-main ml-1 text-sm font-bold">
-                {m.asso_calendar_event_poster_label()}
-              </p>
-              {#if poster.url}
-                <div class="border-cn-border relative overflow-hidden rounded-xl border">
-                  <img
-                    src={poster.url}
-                    alt={m.asso_calendar_poster_alt()}
-                    class="max-h-48 w-full object-cover"
-                    loading="lazy"
-                  />
-                  <Button
-                    variant="bare"
-                    type="button"
-                    onclick={onPosterRemoved}
-                    disabled={poster.uploading}
-                    class="ui-icon-button absolute top-2 right-2 rounded-full bg-black/60 text-white hover:bg-black/80"
-                    title={m.asso_calendar_poster_remove_title()}
-                  >
-                    <X size={14} />
-                  </Button>
-                </div>
-              {:else}
-                <label
-                  use:composerDropZone={{
-                    onFiles: (files) => void uploadPoster(files[0]),
-                    onActiveChange: (v) => (posterDropActive = v),
-                    disabled: poster.uploading,
-                  }}
-                  class="border-cn-border bg-cn-bg text-text-muted hover:border-accent/50 flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-4 py-3 text-sm transition-colors {poster.uploading
-                    ? 'pointer-events-none opacity-50'
-                    : ''} {posterDropActive ? 'border-accent-icon bg-accent/15' : ''}"
-                >
-                  <ImagePlus size={18} class="text-text-muted/60 shrink-0" />
-                  {poster.uploading
-                    ? m.asso_calendar_poster_uploading()
-                    : m.asso_calendar_poster_add_label()}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    class="sr-only"
-                    onchange={onPosterPicked}
-                  />
-                </label>
-              {/if}
-            </div>
-          {:else}
-            <p class="text-text-muted text-xs">{m.asso_calendar_poster_after_save_note()}</p>
-          {/if}
-        {/if}
-
-        <!--
-          D39: the list is editable only once the co-organisers' STATES are read - the event's own
-          payload names only the accepted ones, and saving a list built from it would withdraw every
-          pending proposal. Until then (or if they never arrive) the list is shown as unchanged.
-        -->
-        {#if values.writeSide === 'partner'}
-          <div class="border-cn-border/70 bg-cn-bg/30 space-y-2 rounded-xl border p-3">
-            <p class="text-text-muted text-xs" data-write-side="partner">
-              {m.asso_calendar_partner_note()}
-            </p>
-            {#if onWithdraw}
-              <Button
-                variant="bare"
-                type="button"
-                onclick={withdraw}
-                disabled={saving}
-                class="border-red-err/30 text-red-err hover:bg-red-err/10 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
-              >
-                {m.asso_calendar_partner_withdraw_button()}
-              </Button>
-            {/if}
-          </div>
-        {:else if neutral}
-          <!-- No co-organiser on a neutral event: each would be a named association on it. -->
-        {:else if values.coOwnersLoad === 'ready'}
-          <CoOwnerPicker
-            bind:selectedIds={values.coOwnerIds}
-            excludeId={values.targetAssociationId}
-            states={values.coOwnerStates}
-          />
-        {:else}
-          <p class="text-text-muted text-xs" data-co-owners-load={values.coOwnersLoad}>
-            {values.coOwnersLoad === 'loading'
-              ? m.asso_calendar_co_owner_loading()
-              : m.asso_calendar_co_owner_failed()}
-          </p>
-        {/if}
-
-        {#if capabilities.canLinkForm && linkableForms && !neutral}
-          <div class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3">
-            <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
-              <Link2 size={14} />
-              {m.asso_calendar_link_form_label()}
-            </p>
-            <div>
-              <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link">
-                {m.asso_calendar_form_label()}
-              </label>
-              <Picker
-                id="event-form-link"
-                label={m.asso_calendar_form_label()}
-                value={values.linkedFormId}
-                options={linkableFormOptions}
-                onValueChange={(v) => (values.linkedFormId = v)}
-                variant="field"
-              />
-            </div>
-          </div>
-        {/if}
-
-        {#if registrationOffered}
-          <div
-            class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3"
-            data-event-registration
+    <!--
+    Entry kind: a normal event card vs a full-day background band (break / vacation). Offered
+    only to a viewer the server would accept (`assertMayDecideKind`) - and for everybody else
+    the field is not merely hidden but UNSENT, so editing a band someone else declared leaves
+    it a band instead of being refused for resending a kind they may not decide.
+  -->
+    {#if capabilities.canSetKind}
+      <div>
+        <span class="text-text-main mb-1 ml-1 block text-sm font-bold">
+          {m.asso_calendar_event_kind_label()}
+        </span>
+        <div class="grid grid-cols-2 gap-2">
+          <Button
+            variant="bare"
+            type="button"
+            onclick={() => (values.kind = 'event')}
+            class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
+            'event'
+              ? 'border-accent-icon bg-accent/10 text-cn-dark'
+              : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
           >
-            <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
-              <UserCheck size={14} />
-              {m.event_registration_label()}
-            </p>
-            {#if values.registrationLoad === 'loading'}
-              <p class="text-text-muted text-xs">{m.event_registration_loading()}</p>
-            {:else if values.registrationLoad === 'failed'}
-              <p class="text-text-muted text-xs">{m.event_registration_failed()}</p>
-            {:else}
-              <Picker
-                id="event-registration-mode"
-                label={m.event_registration_label()}
-                value={values.registrationMode}
-                options={registrationOptions}
-                onValueChange={(v) => (values.registrationMode = v as ParticipationMode)}
-                variant="field"
-              />
-              {#if values.registrationMode === 'simple'}
-                <Input
-                  label={m.event_registration_limit_label()}
-                  hint={m.event_registration_limit_hint()}
-                  type="number"
-                  bind:value={values.registrationLimit}
-                />
-              {:else if values.registrationMode === 'form'}
-                <p class="text-text-muted text-xs">{m.event_registration_hint_form()}</p>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-
-        {#if reachOffered && values.targetAssociationId}
-          <InstitutionReachPicker
-            bind:reach={values.reach}
-            associationId={values.targetAssociationId}
-            associationName={ownerName}
-            busy={saving}
-            required={values.reachRequired}
-            subject="event"
-            loadOptions={getEventReachOptions}
-            ontouch={() => (values.reachTouched = true)}
-          />
-        {/if}
-
-        {#if error}
-          <p class="text-red-err text-sm">{error}</p>
-        {/if}
-
-        <div class="flex flex-wrap justify-end gap-2 pt-2">
-          <Button variant="secondary" onclick={onClose}>
-            {m.common_cancel_button()}
+            {m.asso_calendar_event_kind_event()}
           </Button>
           <Button
-            variant="primary"
-            onclick={submit}
-            disabled={saving || reachBlocks}
-            data-event-form-submit
+            variant="bare"
+            type="button"
+            onclick={() => (values.kind = 'break')}
+            class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
+            'break'
+              ? 'border-accent-icon bg-accent/10 text-cn-dark'
+              : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
           >
-            {saving ? savingLabel : submitLabel}
+            {m.asso_calendar_event_kind_break()}
           </Button>
         </div>
+        {#if values.kind === 'break'}
+          <p class="text-text-muted mt-1 ml-1 text-xs">
+            {m.asso_calendar_event_kind_break_hint()}
+          </p>
+        {/if}
       </div>
+    {/if}
+
+    <!--
+    E2: the date is the ORGANISER's. It is drawn only once the server has said the viewer
+    writes from that side, so a partner (or a viewer whose answer never arrived) is never
+    offered a field the write would refuse - and `toUpdatePayload` leaves it unsent.
+  -->
+    {#if values.writeSide === 'organiser'}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-start">
+            {m.asso_calendar_event_start_label()}
+          </label>
+          <DateTimeField
+            id="event-form-start"
+            value={values.start}
+            onValueChange={(v) => (values.start = v)}
+            label={m.asso_calendar_event_start_label()}
+          />
+        </div>
+        <div>
+          <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end">
+            {m.asso_calendar_event_end_label()}
+          </label>
+          <DateTimeField
+            id="event-form-end"
+            value={values.end}
+            onValueChange={(v) => (values.end = v)}
+            label={m.asso_calendar_event_end_label()}
+          />
+        </div>
+      </div>
+    {/if}
+
+    <div>
+      <p class="text-text-main mb-1 ml-1 block text-sm font-bold">
+        {m.asso_calendar_event_description_label()}
+      </p>
+      <MarkdownComposerField
+        bind:value={values.description}
+        placeholder={m.calendar_deposit_placeholder()}
+        minHeight="100px"
+      />
     </div>
+
+    <!--
+    The poster needs an event id, because the upload endpoint addresses an existing row. That
+    restriction is a consequence of the endpoint rather than a policy, and it lives HERE now
+    rather than being re-derived by every surface that draws this form.
+  -->
+    {#if poster}
+      {#if editing}
+        <div class="space-y-2">
+          <p class="text-text-main ml-1 text-sm font-bold">
+            {m.asso_calendar_event_poster_label()}
+          </p>
+          {#if poster.url}
+            <div class="border-cn-border relative overflow-hidden rounded-xl border">
+              <img
+                src={poster.url}
+                alt={m.asso_calendar_poster_alt()}
+                class="max-h-48 w-full object-cover"
+                loading="lazy"
+              />
+              <Button
+                variant="bare"
+                type="button"
+                onclick={onPosterRemoved}
+                disabled={poster.uploading}
+                class="ui-icon-button absolute top-2 right-2 rounded-full bg-black/60 text-white hover:bg-black/80"
+                title={m.asso_calendar_poster_remove_title()}
+              >
+                <X size={14} />
+              </Button>
+            </div>
+          {:else}
+            <label
+              use:composerDropZone={{
+                onFiles: (files) => void uploadPoster(files[0]),
+                onActiveChange: (v) => (posterDropActive = v),
+                disabled: poster.uploading,
+              }}
+              class="border-cn-border bg-cn-bg text-text-muted hover:border-accent/50 flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-4 py-3 text-sm transition-colors {poster.uploading
+                ? 'pointer-events-none opacity-50'
+                : ''} {posterDropActive ? 'border-accent-icon bg-accent/15' : ''}"
+            >
+              <ImagePlus size={18} class="text-text-muted/60 shrink-0" />
+              {poster.uploading
+                ? m.asso_calendar_poster_uploading()
+                : m.asso_calendar_poster_add_label()}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                class="sr-only"
+                onchange={onPosterPicked}
+              />
+            </label>
+          {/if}
+        </div>
+      {:else}
+        <p class="text-text-muted text-xs">{m.asso_calendar_poster_after_save_note()}</p>
+      {/if}
+    {/if}
+
+    <!--
+    D39: the list is editable only once the co-organisers' STATES are read - the event's own
+    payload names only the accepted ones, and saving a list built from it would withdraw every
+    pending proposal. Until then (or if they never arrive) the list is shown as unchanged.
+  -->
+    {#if values.writeSide === 'partner'}
+      <div class="border-cn-border/70 bg-cn-bg/30 space-y-2 rounded-xl border p-3">
+        <p class="text-text-muted text-xs" data-write-side="partner">
+          {m.asso_calendar_partner_note()}
+        </p>
+        {#if onWithdraw}
+          <Button
+            variant="bare"
+            type="button"
+            onclick={withdraw}
+            disabled={saving}
+            class="border-red-err/30 text-red-err hover:bg-red-err/10 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
+          >
+            {m.asso_calendar_partner_withdraw_button()}
+          </Button>
+        {/if}
+      </div>
+    {:else if neutral}
+      <!-- No co-organiser on a neutral event: each would be a named association on it. -->
+    {:else if values.coOwnersLoad === 'ready'}
+      <CoOwnerPicker
+        bind:selectedIds={values.coOwnerIds}
+        excludeId={values.targetAssociationId}
+        states={values.coOwnerStates}
+      />
+    {:else}
+      <p class="text-text-muted text-xs" data-co-owners-load={values.coOwnersLoad}>
+        {values.coOwnersLoad === 'loading'
+          ? m.asso_calendar_co_owner_loading()
+          : m.asso_calendar_co_owner_failed()}
+      </p>
+    {/if}
+
+    {#if capabilities.canLinkForm && linkableForms && !neutral}
+      <div class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3">
+        <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
+          <Link2 size={14} />
+          {m.asso_calendar_link_form_label()}
+        </p>
+        <div>
+          <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link">
+            {m.asso_calendar_form_label()}
+          </label>
+          <Picker
+            id="event-form-link"
+            label={m.asso_calendar_form_label()}
+            value={values.linkedFormId}
+            options={linkableFormOptions}
+            onValueChange={(v) => (values.linkedFormId = v)}
+            variant="field"
+          />
+        </div>
+      </div>
+    {/if}
+
+    {#if registrationOffered}
+      <div
+        class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3"
+        data-event-registration
+      >
+        <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
+          <UserCheck size={14} />
+          {m.event_registration_label()}
+        </p>
+        {#if values.registrationLoad === 'loading'}
+          <p class="text-text-muted text-xs">{m.event_registration_loading()}</p>
+        {:else if values.registrationLoad === 'failed'}
+          <p class="text-text-muted text-xs">{m.event_registration_failed()}</p>
+        {:else}
+          <Picker
+            id="event-registration-mode"
+            label={m.event_registration_label()}
+            value={values.registrationMode}
+            options={registrationOptions}
+            onValueChange={(v) => (values.registrationMode = v as ParticipationMode)}
+            variant="field"
+          />
+          {#if values.registrationMode === 'simple'}
+            <Input
+              label={m.event_registration_limit_label()}
+              hint={m.event_registration_limit_hint()}
+              type="number"
+              bind:value={values.registrationLimit}
+            />
+          {:else if values.registrationMode === 'form'}
+            <p class="text-text-muted text-xs">{m.event_registration_hint_form()}</p>
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
+    {#if reachOffered && values.targetAssociationId}
+      <InstitutionReachPicker
+        bind:reach={values.reach}
+        associationId={values.targetAssociationId}
+        associationName={ownerName}
+        busy={saving}
+        required={values.reachRequired}
+        subject="event"
+        loadOptions={getEventReachOptions}
+        ontouch={() => (values.reachTouched = true)}
+      />
+    {/if}
+
+    {#if error}
+      <p class="text-red-err text-sm">{error}</p>
+    {/if}
   </div>
-{/if}
+  {#snippet footer()}
+    <Button variant="secondary" onclick={onClose}>
+      {m.common_cancel_button()}
+    </Button>
+    <Button
+      variant="primary"
+      onclick={submit}
+      disabled={saving || reachBlocks}
+      data-event-form-submit
+    >
+      {saving ? savingLabel : submitLabel}
+    </Button>
+  {/snippet}
+</Modal>
