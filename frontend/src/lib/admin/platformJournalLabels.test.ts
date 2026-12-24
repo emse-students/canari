@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'vitest';
+import { m } from '$lib/paraglide/messages';
+import { PLATFORM_OWNED_FIELDS } from '$lib/admin/platformConfig';
+import { journalFieldLabel, journalValueLabel } from './platformJournalLabels';
+
+describe('platform journal labels', () => {
+  it('labels every field a section owns, never leaving the raw name', () => {
+    for (const field of Object.values(PLATFORM_OWNED_FIELDS).flat()) {
+      expect(journalFieldLabel(field), field).not.toBe(field);
+    }
+  });
+
+  it('reads a mode value as its picker label and a payment provider as its name', () => {
+    expect(journalValueLabel('pushMode', 'wake')).toBe(m.admin_platform_push_mode_wake());
+    expect(journalValueLabel('paymentProvider', 'lydia')).toBe('Lydia');
+  });
+
+  it('leaves an unknown field, an unknown value, a free value and null as they are', () => {
+    expect(journalFieldLabel('futureSetting')).toBe('futureSetting');
+    expect(journalValueLabel('futureSetting', 'x')).toBe('x');
+    expect(journalValueLabel('pushMode', 'newmode')).toBe('newmode');
+    expect(journalValueLabel('minClientVersion', '1.2.3')).toBe('1.2.3');
+    expect(journalValueLabel('pushMode', null)).toBeNull();
+  });
+});

@@ -1020,6 +1020,8 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
     group_id: jni::objects::JString<'a>,
     requester: jni::objects::JString<'a>,
     key_package_b64: jni::objects::JString<'a>,
+    commits_json: jni::objects::JString<'a>,
+    queued_epochs_json: jni::objects::JString<'a>,
 ) -> jni::objects::JString<'a> {
     let result = (|| -> Result<serde_json::Value, String> {
         let files_dir_str: String = env
@@ -1044,6 +1046,17 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
             .get_string(&key_package_b64)
             .map_err(|e| e.to_string())?
             .into();
+        let commits_str: String = env
+            .get_string(&commits_json)
+            .map_err(|e| e.to_string())?
+            .into();
+        let commits = mobile::background::decode_commits_b64_json(&commits_str);
+        // "" is NOT KNOWN (the queue was not read); a JSON array of epochs is the server's answer.
+        let queued_str: String = env
+            .get_string(&queued_epochs_json)
+            .map_err(|e| e.to_string())?
+            .into();
+        let queued = mobile::background::decode_queued_epochs_json(&queued_str);
 
         Ok(mobile::background::prepare_welcome_background_with_key(
             std::path::Path::new(&files_dir_str),
@@ -1055,6 +1068,8 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
                 group_id: &group_id_str,
                 requester: &requester_str,
                 key_package_b64: &kp_b64,
+                commits: &commits,
+                queued_epochs: queued.as_deref(),
             },
         ))
     })();
@@ -1211,7 +1226,10 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
     device_id: jni::objects::JString<'a>,
     group_id: jni::objects::JString<'a>,
     target: jni::objects::JString<'a>,
+    reached_epoch: jni::sys::jlong,
 ) -> jni::objects::JString<'a> {
+    // Negative is Kotlin's "not asked": the stale memo then holds as it always did.
+    let reached = u64::try_from(reached_epoch).ok();
     let token = match (
         env.get_string(&files_dir),
         env.get_string(&key_b64),
@@ -1236,6 +1254,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
                 &did,
                 &gid,
                 &target,
+                reached,
             )
             .unwrap_or("")
         }

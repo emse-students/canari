@@ -7230,6 +7230,7 @@
   "notif_admin_report_text": "Un contenu ou une personne a été signalé.",
   "notif_community_nickname_report_text": "Un pseudo a été signalé dans une de tes communautés : juge-le depuis « {button} ».",
   "notif_admin_alumni_duplicate_text": "Doublon Alumni à rattacher : un compte créé par Alumni ressemble à un compte existant.",
+  "notif_admin_lydia_credential_refused_text": "Lydia refuse un identifiant de paiement de la plateforme : à remplacer dans Admin > Plateforme > Paiements > Identifiants.",
   "moderation_type_live": "Live",
   "moderation_type_live_chat": "Message de live",
   "moderation_chat_line_verified": "Texte vérifié par le serveur",

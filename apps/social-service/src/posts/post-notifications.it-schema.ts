@@ -163,6 +163,11 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now(),
       ADD COLUMN IF NOT EXISTS "updatedAt" timestamp NOT NULL DEFAULT now();
   `);
+  // The tables the refused Lydia credential notice's gate reads (`admin_lydia_credential_refused`) AND
+  // the account erasure anonymises: the real migration, never a hand copy that could drift from it.
+  await q(
+    readFileSync(join(__dirname, '..', 'migrations', '244_lydia_credentials_vault.sql'), 'utf8')
+  );
   // core-service's queue, from the file every estate ran (its `profile_changes` line needs the table).
   await q(
     `CREATE TABLE IF NOT EXISTS profile_changes (id uuid PRIMARY KEY DEFAULT gen_random_uuid())`

@@ -1925,20 +1925,31 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
    */
   private async cleanupOrphanGroups() {
     const fromRows = await findOrphanGroupIds(this.groupRepo.manager);
-    const fromRedis = await scanGroupRedisKeyOwners(this.redis);
+    const fromRedis = await scanGroupRedisKeyOwners(this.redis, (line) => this.logger.warn(line));
     const candidates = [...new Set([...fromRows, ...fromRedis])];
     if (candidates.length === 0) return;
 
     let purged = 0;
+    let failedChunks = 0;
     for (let i = 0; i < candidates.length; i += AppController.ORPHAN_PURGE_CHUNK) {
       const chunk = candidates.slice(i, i + AppController.ORPHAN_PURGE_CHUNK);
-      const { deliverable, tombstoned } = await this.messagingService.purgeOrphanGroups(chunk);
-      purged += chunk.length - deliverable.size - tombstoned.size;
+      // PER CHUNK: one chunk that throws is said and the next still runs, so a bad candidate can
+      // never leave every real orphan after it unpurged.
+      try {
+        const { deliverable, tombstoned } = await this.messagingService.purgeOrphanGroups(chunk);
+        purged += chunk.length - deliverable.size - tombstoned.size;
+      } catch (e) {
+        failedChunks++;
+        this.logger.error(
+          `[CRON] cleanupOrphanGroups: chunk of ${chunk.length} candidate(s) failed, continuing: ${String(e)}`
+        );
+      }
     }
 
     this.logger.log(
       `[CRON] cleanupOrphanGroups: ${candidates.length} candidate(s) ` +
-        `(${fromRows.length} by row, ${fromRedis.size} by key), ${purged} absent and purged`
+        `(${fromRows.length} by row, ${fromRedis.size} by key), ${purged} absent and purged` +
+        (failedChunks > 0 ? `, ${failedChunks} chunk(s) FAILED` : '')
     );
   }
 }

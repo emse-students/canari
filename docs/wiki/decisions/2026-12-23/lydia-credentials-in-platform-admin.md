@@ -115,3 +115,8 @@ them, the follow-up PR body says exactly which line.
   alert. Filed in the backlog entry.
 - **No measurement of the 104 wording per environment.** The probe says "unknown" for 104; telling "the
   other environment's token" from "an unknown token" needs a second call to the other base URL.
+
+
+## The refusal bell and the vendor token (2026-12-24)
+
+The bell row told to the global admins when a check turns refused names its credential in `meta.subject`: a Provider kind, or a Business **vendor token**. The vendor token is the public account identifier Lydia gives (it is already shown on this admin screen and travels in Lydia callbacks); the Business KEY and the Provider tokens are the secrets, and none is ever in a bell row. A credential has at most ONE notice: a new refusal deletes the earlier rows of the same subject in the transaction that records it, so a recovery then a new refusal never shows the old notice beside the new one.

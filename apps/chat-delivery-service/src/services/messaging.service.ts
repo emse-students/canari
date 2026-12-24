@@ -82,6 +82,11 @@ import {
   isPublicMlsFrame,
   readCommitFrame,
   sealedBeforeAdmission,
+  queuedFrameEpochs,
+  QUEUED_FRAME_EPOCHS_ROW_CAP,
+  type QueuedFrameEpochs,
+  withholdSealedBeforeAdmissionRows,
+  type DeviceAdmissionFloor,
 } from '../utils/mls-frame-epoch';
 import { groupInfoHoldsUser, groupInfoLeafIdentity } from '../utils/mls-group-info';
 import {
@@ -175,6 +180,7 @@ import {
 import {
   deleteGroupOwnedRows,
   deleteGroupRedisKeys,
+  sealedSkipKey,
   totalGroupOwnedRows,
 } from '../utils/group-purge';
 import {
@@ -1069,7 +1075,9 @@ export function activationRefusalException(
     reason === 'not_entitled' ||
     reason === 'departed'
     ? new ForbiddenException(
-        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', { reason })
+        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', {
+          reason,
+        })
       )
     : new BadRequestException(`Device is not addressable: ${reason}`);
 }
@@ -1131,6 +1139,16 @@ export interface HistoryBatchResponse {
 
 /** Redis stream MAXLEN (~1000) - upper bound for a full catch-up page. */
 const HISTORY_FULL_PAGE_LIMIT = 1000;
+
+/** A reader's device seat: its recorded admission floor, and the device that owns the skip record. */
+type ReaderSeat = DeviceAdmissionFloor & { deviceId: string };
+
+/** Orders two Redis stream ids (`ms-seq`) numerically; negative when `a` is the older. */
+function compareStreamIds(a: string, b: string): number {
+  const [am, as = '0'] = a.split('-');
+  const [bm, bs = '0'] = b.split('-');
+  return Number(am) - Number(bm) || Number(as) - Number(bs);
+}
 
 /** What dates a caller's arrival in one group: its row, and the caller's earliest device row there. */
 /** One page of the pending pull and where it resumes ({@link MessagingService.pullMessages}). */
@@ -4245,6 +4263,59 @@ export class MessagingService {
    * `gapAt` when an epoch inside the range was never recorded. In both cases the caller owes
    * rung-2 (re-Welcome); with `gapAt`, `commits` still carries the applicable prefix.
    */
+  /**
+   * The epochs of the application frames still queued (undelivered, unacknowledged) for one device of
+   * one group - the fact a background Add's bound is derived from. Commits and Welcomes are not
+   * counted: a commit is replayed from the log, a Welcome is not a frame of a state it joined.
+   * `null` when the group id is not a UUID (nothing is queued under it) is NOT reported as "none":
+   * the answer is {@link QueuedFrameEpochs} with `unreadable` set, so the phone treats it as unknown.
+   */
+  async queuedFrameEpochsOf(
+    groupId: string,
+    userId: string,
+    deviceId: string
+  ): Promise<QueuedFrameEpochs> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
+      this.logger.warn(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
+      return { count: 0, epochs: [], unreadable: 1 };
+    }
+    const rows = await this.queuedMessageRepo
+      .createQueryBuilder('q')
+      .leftJoin('q.payload', 'payload')
+      .select('q.id', 'id')
+      // The header only: group id (36 bytes) and epoch sit in the first 50 bytes of the frame.
+      .addSelect('LEFT(COALESCE(payload.proto, q.proto), 128)', 'head')
+      .where('q.recipientId = :userId', { userId })
+      .andWhere('q.deviceId = :deviceId', { deviceId })
+      .andWhere('q.groupId = :groupId', { groupId })
+      .andWhere('q.isCommit IS NOT TRUE')
+      .andWhere('q.isWelcome IS NOT TRUE')
+      .orderBy('q.createdAt', 'ASC')
+      .limit(QUEUED_FRAME_EPOCHS_ROW_CAP + 1)
+      .getRawMany<{ id: string; head: string | null }>();
+    if (rows.length > QUEUED_FRAME_EPOCHS_ROW_CAP) {
+      // A QUEUE TOO LONG TO READ IS AN UNKNOWN BOUND, NEVER A SHORT ONE: the phone leaves it to the app.
+      this.logger.warn(
+        `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId} holds more than ${QUEUED_FRAME_EPOCHS_ROW_CAP} frames - reported unreadable (the bound is unknown)`
+      );
+      return { count: rows.length, epochs: [], unreadable: rows.length };
+    }
+    const read = queuedFrameEpochs(rows.map((r) => r.head));
+    if (read.unreadable > 0) {
+      const ids = rows
+        .filter((r) => !r.head || mlsFrameEpoch(r.head) === null)
+        .map((r) => r.id)
+        .slice(0, 10);
+      this.logger.warn(
+        `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.unreadable} frame(s) with no readable epoch, the bound is unknown - rows ${ids.join(',')}`
+      );
+    }
+    this.logger.debug(
+      `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.count} frame(s), epochs [${read.epochs.join(',')}] unreadable=${read.unreadable}`
+    );
+    return read;
+  }
+
   async getCommitsSince(
     groupId: string,
     sinceEpoch: number,
@@ -9170,7 +9241,8 @@ export class MessagingService {
     until: string | undefined,
     requester: string,
     quietWhenCaughtUp = false,
-    windows?: readonly ExclusionWindow[]
+    windows?: readonly ExclusionWindow[],
+    seat?: ReaderSeat
   ): Promise<{
     rows: Record<string, unknown>[];
     head?: string;
@@ -9178,35 +9250,73 @@ export class MessagingService {
   }> {
     const streamKey = `history:${groupId}`;
     const endId = until ?? '+';
-    const filtering = windows !== undefined && windows.length > 0;
+    const withholdsSealed =
+      seat !== undefined && !seat.admissionInferred && seat.admittedByBaseEpoch !== null;
+    const filtering = (windows !== undefined && windows.length > 0) || withholdsSealed;
     // Without windows nothing is dropped, so this is the single read of `limit` it always was.
     const chunk = filtering ? Math.max(limit, HISTORY_FULL_PAGE_LIMIT) : limit;
     const kept: Record<string, unknown>[] = [];
     let withheld = 0;
+    let sealedBefore = 0;
     let read = 0;
-    let lastRead = after;
-    while (kept.length < limit) {
+    // WHERE THE SCAN BEGINS. A reader whose device has no readable row yet (a quiet group admitted
+    // after its last message) is never handed a row, so its cursor never moves: without this it
+    // would rescan the whole stream on every launch. The server remembers, per (group, device),
+    // how far the stream is known to be sealed-before-admission from its very start
+    // ({@link sealedSkipKey}); a read starting before that point starts there instead - the rows
+    // skipped are dropped by the same rule, so the answer is identical and the read is one XRANGE.
+    let skip = seat && withholdsSealed ? await this.readSealedSkip(groupId, seat) : undefined;
+    const skipUsed =
+      skip !== undefined && (after === undefined || compareStreamIds(after, skip) < 0);
+    let lastRead = skipUsed ? skip : after;
+    const scanStart = lastRead;
+    // The run of rows, from the stream's start, dropped by THIS rule alone: nothing kept and no
+    // window drop before it. A window drop ends the run - a window can be repaired to entitled
+    // (#1878), a clear-header epoch under a recorded admission never becomes readable.
+    const fromStart = after === undefined || skipUsed;
+    let run: string | undefined = skipUsed ? skip : undefined;
+    let runOpen = fromStart;
+    scan: while (kept.length < limit) {
       const startId = lastRead ? `(${lastRead}` : '-';
       const entries = await this.redis.xrange(streamKey, startId, endId, 'COUNT', chunk);
       read += entries.length;
       if (entries.length > 0) lastRead = entries[entries.length - 1][0];
-      const page = withholdExcludedHistoryRows(this.mapHistoryEntries(entries), windows ?? []);
-      withheld += page.withheld;
-      kept.push(...page.rows.slice(0, limit - kept.length));
+      for (const row of this.mapHistoryEntries(entries)) {
+        if (kept.length >= limit) break scan;
+        if (withholdExcludedHistoryRows([row], windows ?? []).withheld > 0) {
+          withheld++;
+          runOpen = false;
+        } else if (withholdSealedBeforeAdmissionRows([row], seat, groupId).withheld > 0) {
+          sealedBefore++;
+          if (runOpen) run = row['id'] as string;
+        } else {
+          kept.push(row);
+          runOpen = false;
+        }
+      }
       if (entries.length < chunk || !filtering) break;
+    }
+    if (seat && withholdsSealed && run !== undefined && (skip === undefined || run !== skip)) {
+      await this.writeSealedSkip(groupId, seat, run);
+      skip = run;
     }
     const head = until
       ? until
       : ((await this.redis.xrevrange(streamKey, '+', '-', 'COUNT', 1))[0]?.[0] ?? undefined);
     const caughtUp =
       kept.length === 0 &&
-      after !== undefined &&
-      (head === after || (read > 0 && lastRead === head));
+      scanStart !== undefined &&
+      (head === scanStart || (read > 0 && lastRead === head));
     if (!(quietWhenCaughtUp && caughtUp)) {
       this.logger.log(
         `[HISTORY] ${requester} group=${groupId} after=${after ?? 'start'} ` +
           `until=${until ?? 'none'} head=${head ?? 'empty'} limit=${limit} entries=${kept.length}` +
-          (withheld > 0 ? ` withheld=${withheld} (sent while the reader was out of the group)` : '')
+          (withheld > 0
+            ? ` withheld=${withheld} (sent while the reader was out of the group)`
+            : '') +
+          (sealedBefore > 0
+            ? ` sealedBeforeAdmission=${sealedBefore} (sealed before this device was admitted: unreadable by construction)`
+            : '')
       );
     }
     return { rows: kept, head, caughtUp };
@@ -9306,6 +9416,9 @@ export class MessagingService {
     try {
       const arrivals = await this.arrivalFactsOf(headerUserId, [groupId]);
       const windows = await this.ownWithheldWindows(headerUserId, groupId, arrivals);
+      const seat = (await this.deviceAdmissionFloors(headerUserId, headerDeviceId, [groupId])).get(
+        groupId
+      );
       const page = await this.readHistoryStreamPage(
         groupId,
         after,
@@ -9313,7 +9426,8 @@ export class MessagingService {
         until,
         requester,
         false,
-        windows
+        windows,
+        seat
       );
       return {
         rows: await this.enrichHistoryWithDisplayNames(page.rows),
@@ -9323,6 +9437,93 @@ export class MessagingService {
       this.logger.error(`[HISTORY] ${requester} group=${groupId} error=${String(e)}`);
       throw new ServiceUnavailableException('History stream unavailable');
     }
+  }
+
+  /**
+   * How far this device's reads of `groupId` are known to be dropped by the sealed-before-admission
+   * rule from the stream's very start, or `undefined` (nothing recorded, or recorded under another
+   * floor - a kick and re-add moves the floor, and a skip under a lower one proves nothing).
+   * DERIVED STATE, never a clock: it names a row id, it expires with the stream's retention. A failed
+   * read is said and answers undefined - the scan then simply starts from the beginning.
+   */
+  private async readSealedSkip(groupId: string, seat: ReaderSeat): Promise<string | undefined> {
+    try {
+      const raw = await this.redis.get(sealedSkipKey(groupId, seat.deviceId));
+      if (!raw) return undefined;
+      const [floor, id] = raw.split('|');
+      return Number(floor) === seat.admittedByBaseEpoch && id ? id : undefined;
+    } catch (e) {
+      this.logger.warn(
+        `[HISTORY] group=${groupId.slice(0, 8)} sealed-before-admission skip unreadable - scanning from the start: ${String(e)}`
+      );
+      return undefined;
+    }
+  }
+
+  /** Records {@link readSealedSkip}'s point; a failed write is said and costs only the next scan. */
+  private async writeSealedSkip(groupId: string, seat: ReaderSeat, id: string): Promise<void> {
+    try {
+      await this.redis.set(
+        sealedSkipKey(groupId, seat.deviceId),
+        `${seat.admittedByBaseEpoch}|${id}`,
+        'EX',
+        Math.floor(RETENTION_WINDOW_MS / 1000)
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[HISTORY] group=${groupId.slice(0, 8)} sealed-before-admission skip not recorded - the next read scans again: ${String(e)}`
+      );
+    }
+  }
+
+  /**
+   * The admission floor of the CALLER'S DEVICE in each of `groupIds`, read in ONE query: what
+   * `withholdSealedBeforeAdmissionRows` drops a stream row on. A group the device holds no seat in
+   * (or a caller naming no device) is absent from the map and nothing is dropped for it - the stream
+   * is then exactly what it was before this filter.
+   *
+   * A FAILED READ IS SAID AT ERROR AND SERVES THE STREAM UNFILTERED BY THIS RULE: unlike the
+   * exclusion windows this is no control (a frame sealed before the admission is unreadable to the
+   * device whoever hands it over), only the end of a reconciliation nobody can answer, so refusing the
+   * page would cost the reader more than the frames it spares.
+   */
+  private async deviceAdmissionFloors(
+    headerUserId: string | undefined,
+    headerDeviceId: string | undefined,
+    groupIds: readonly string[]
+  ): Promise<Map<string, ReaderSeat>> {
+    const floors = new Map<string, ReaderSeat>();
+    let userId: string | undefined;
+    let deviceId: string | undefined;
+    try {
+      userId = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
+      deviceId = sanitizeOptionalQueryValue(headerDeviceId, 'x-canari-device');
+    } catch (e) {
+      // A header the requester line already refused: the page is served, with no device floor.
+      this.logger.warn(
+        `[HISTORY] device header refused, no sealed-before-admission floor: ${String(e)}`
+      );
+      return floors;
+    }
+    if (!userId || !deviceId || groupIds.length === 0) return floors;
+    try {
+      const seats = await this.deviceGroupRepo.find({
+        where: { userId, deviceId, groupId: In([...groupIds]) },
+        select: { groupId: true, admittedByBaseEpoch: true, admissionInferred: true },
+      });
+      for (const s of seats) {
+        floors.set(s.groupId, {
+          deviceId,
+          admittedByBaseEpoch: s.admittedByBaseEpoch,
+          admissionInferred: s.admissionInferred === true,
+        });
+      }
+    } catch (e) {
+      this.logger.error(
+        `[HISTORY] device=${cutDeviceId(deviceId)} admission floors unreadable for ${groupIds.length} group(s) - the stream is served without the sealed-before-admission rule: ${String(e)}`
+      );
+    }
+    return floors;
   }
 
   /**
@@ -9482,6 +9683,7 @@ export class MessagingService {
       for (const { groupId } of normalized) histories[groupId] = [];
       return { histories, heads };
     }
+    const seats = await this.deviceAdmissionFloors(headerUserId, headerDeviceId, [...authorized]);
     await Promise.all(
       normalized.map(async ({ groupId, after, until, limit }) => {
         if (!authorized.has(groupId)) {
@@ -9500,7 +9702,8 @@ export class MessagingService {
             until,
             requester,
             true,
-            windows
+            windows,
+            seats.get(groupId)
           );
           histories[groupId] = page.rows;
           if (page.head) heads[groupId] = page.head;
