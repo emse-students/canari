@@ -1,5 +1,9 @@
 import { Log } from '$lib/utils/Log';
 import {
+  ACCOUNT_SUSPENDED_CLOSE_CODE,
+  noteSuspensionFromCloseCode,
+} from '$lib/stores/accountSuspension';
+import {
   MailTransportError,
   type ByteTransport,
   type ByteTransportHandlers,
@@ -139,6 +143,9 @@ export function relayEnd(code: number, ours: boolean): TransportEnd {
       return { kind: 'refused', reason: 'cap', cap: 'watch_share' };
     case RELAY_CLOSE.UNAVAILABLE:
       return { kind: 'refused', reason: 'unavailable' };
+    // The gateway ended the socket because the account was suspended while it was open.
+    case ACCOUNT_SUSPENDED_CLOSE_CODE:
+      return { kind: 'failed', detail: 'the account is suspended' };
     default:
       // 1006 (no close frame: a reset, the 120 s idle bound of nginx) and anything unforeseen.
       return { kind: 'failed', detail: `relay socket closed with code ${code}` };
@@ -233,6 +240,9 @@ export function relayTransport(
       };
       ws.onclose = (event: CloseEvent) => {
         stopEdges();
+        // 4403 is "this account was suspended while the socket was open": the suspension path runs
+        // (the mail transport then refuses every reconnect while it stands), and the end is told.
+        if (noteSuspensionFromCloseCode(event.code)) Log.w('MAIL-RELAY', 'closed 4403: suspended');
         if (!opened) {
           Log.w('MAIL-RELAY', `could not open ${redacted} (close code ${event.code})`);
           reject(new MailTransportError('unreachable', `relay refused or unreachable`));

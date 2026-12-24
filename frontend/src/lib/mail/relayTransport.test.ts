@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Log } from '$lib/utils/Log';
+import { clearAccountSuspension, isAccountSuspended } from '$lib/stores/accountSuspension';
 import {
   RELAY_CLOSE,
   RELAY_MAX_MESSAGE_BYTES,
@@ -208,6 +209,21 @@ describe('relayTransport', () => {
     await pending;
     sockets[0].shut(RELAY_CLOSE.NOT_ELIGIBLE);
     expect(ends).toEqual([{ kind: 'refused', reason: 'not_eligible' }]);
+  });
+
+  it('a 4403 close notes the suspension, ends once, and leaves no socket to reopen', async () => {
+    const { sockets, pending, ends } = opener();
+    sockets[0].accept();
+    const transport = await pending;
+    try {
+      sockets[0].shut(4403);
+      expect(isAccountSuspended()).toBe(true);
+      expect(ends).toEqual([{ kind: 'failed', detail: 'the account is suspended' }]);
+      await expect(transport.send(new Uint8Array([1]))).rejects.toMatchObject({ kind: 'closed' });
+      expect(sockets).toHaveLength(1);
+    } finally {
+      clearAccountSuspension();
+    }
   });
 
   it('our close is closed_by_us; a text frame from the relay closes the socket', async () => {

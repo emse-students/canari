@@ -130,21 +130,24 @@ Redis would be a second truth to reconcile, so the close is an EVENT, never a po
   down) sets a `pending` flag (ERROR in the gateway log); the next socket admission or the next pub/sub message claims the
   flag and asks once more, and a retry that fails arms the next one (`suspended.rs`, `CatchUp`; no timer). What is NOT
   covered: a gateway that sees no admission and no message at all after a failed question (the admin's "close their open
-  connections" is the manual answer), and the two sockets below. The gateway needs `CORE_SERVICE_URL` and
+  connections" is the manual answer), and nothing else. The gateway needs `CORE_SERVICE_URL` and
   `INTERNAL_SECRET` (both compose files and both estates carry them); like `DELIVERY_SERVICE_URL` and `INTERNAL_SECRET` for
   presence, a missing one is accused at ERROR at BOOT and the gateway keeps serving messages.
-- **A lift followed at once by a re-login can race a late event**: an event delayed past the lift (Redis delivers in
-  milliseconds, so the window is that long) would close the person's fresh socket with 4403, and the client would note a
-  suspension that no longer holds; the note is cleared by the next sign-in or sign-out (`auth.ts`, `clearAccountSuspension`),
-  and the person's ordinary requests are not refused meanwhile. Accepted and named: it costs one extra sign-in, never data.
-- **What is NOT closed.** The call service's signalling socket and the mail relay socket (`/api/mail/relay`) are not in the
-  chat gateway's `connected_users` map and are not reached by this event; both are authenticated at the upgrade only, so a
-  hostile client that kept either keeps that one connection until it drops ([backlog](../backlog.d/suspended-account-call-and-mail-sockets.md)).
+- **A lift followed at once by a re-login can race a late event**: an event delayed past the lift (milliseconds) would
+  close the person's fresh socket with 4403; the note is cleared by the next sign-in or sign-out (`auth.ts`,
+  `clearAccountSuspension`). Accepted: it costs one extra sign-in, never data.
+- **The call and mail sockets obey the same signal (2026-12-24).** Nothing new is published: the call service
+  (`apps/call-service/src/suspension.rs`) subscribes to `chat:account_suspended` itself and keeps the same catch-up and
+  the same no-timer retry (needs `REDIS_URL`, `CORE_SERVICE_URL`, `INTERNAL_SECRET`, accused at boot when missing), and the
+  mail relay registers each open socket in `MailRelay::sockets`, which `AppState::suspendable_sockets` hands to the one
+  `close_sockets_of_suspended` and `accounts_held`. Both end with 4403 `ACCOUNT_SUSPENDED`, logged with the reason, and
+  the socket leaves its registry. A reconnect is refused by the edge verify (403) and by the client, which takes 4403 as
+  the answer on these sockets too (`CallService`, `relayTransport`).
 - **The client** takes close code 4403 as the answer (`WebMlsService` `onclose` -> `noteSuspensionFromCloseCode`): the
   suspension path runs at once and no reconnect is dialled to be refused with a 403 (web service only; the native service
   reaches the same state through the refused reconnect and the probe).
-- Tests: `chat-gateway` `handlers.rs` (real sockets and a stub core; dropping the send-task arm or the catch-up
-  close fails them), `suspended.rs`, `subscribers.rs`, `PersonModerationTab.suspension`, `WebMlsService.suspensionClose`,
+- Tests: `chat-gateway` `handlers.rs` and `mail_relay/tests.rs` (real sockets and a stub core; dropping the send-task arm or the catch-up
+  close fails them), `call-service` `main.rs` tests, `suspended.rs`, `subscribers.rs`, `PersonModerationTab.suspension`, `WebMlsService.suspensionClose`,
   chat-delivery `internal.controller.suspension.spec.ts`, core `suspended-sockets.service.spec.ts` and
   `account-suspension.controller.spec.ts`.
 
