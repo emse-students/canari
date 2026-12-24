@@ -5,8 +5,8 @@
 **Service**: `src/lib/services/CallService.ts`
 
 This page is the INDEX of the calls module: the state, the map of every decision id to the page that holds it, and where each old
-section went. The mechanism lives in the `calls-*.md` pages below (condensed 2026-12-24 from one 73,000-word page; history, readings
-narratives and plans-as-written were cut, every rule, refusal code, invariant and open item was kept). Source comments that cite
+section went. The mechanism lives in the `calls-*.md` pages below (condensed 2026-12-24 from one 73,000-word page; rules, codes and open
+items were kept; measurements, narratives and per-alpha lists were cut). Source comments that cite
 `calls.md` without an anchor resolve here.
 
 > **STATE, 2026-12-24: IN-APP 1:1 AUDIO AND VIDEO ARE LIVE IN PRODUCTION; THE NATIVE RING AND THE GROUP MESH ARE BUILT.**

@@ -45,3 +45,27 @@ text)**, re-read the form before filling it ([store-ugc-answers](../../store-ugc
 - **Google Play**: the foreground-service declaration for `FOREGROUND_SERVICE_MICROPHONE` is FILLED (2026-10-21); `USE_FULL_SCREEN_INTENT`
   belongs to the native ring; the Data safety form is updated the same week as the stable.
 
+
+## Reusable texts (App Review notes and purpose strings)
+
+**Microphone and camera purpose strings** (asserted by `callsCompiled.test.ts`; the whole-word match `appels?`/`calls?` holds the microphone one):
+
+| Where | Text |
+| --- | --- |
+| `Info.plist` base and `fr.lproj` microphone | `Canari utilise le microphone pour vos appels audio et vidéo, pour enregistrer des messages vocaux et le son des vidéos que vous filmez pour vos publications et vos CanaReels.` |
+| `en.lproj` microphone | `Canari uses the microphone for your audio and video calls, to record voice messages and the sound of the videos you film for your posts and CanaReels.` |
+| camera | names video calls ("pour vos appels vidéo" / "for your video calls"), repeated in `project.yml` |
+
+(Before 1.5.2 the microphone text read "audio calls" / "appels audio" only.)
+
+**App Review notes, draft (English; App Store Connect > App Review Information > Notes).** Bracketed parts are filled at submission.
+
+> Canari is the messaging app of the Mines Saint-Etienne student community. This version offers one-to-one AUDIO and VIDEO calls between two members who share a direct conversation. Calls are end-to-end encrypted: the sound and the picture go directly between the two devices, relayed through Cloudflare's TURN service only when no direct path exists, and our servers never receive them. Nothing is recorded.
+>
+> To test: (1) on the sign-in screen, choose "Connexion externe (service-account)" and sign in with the account given in Sign-In Information; (2) open the direct conversation with [second account]; (3) tap the call button in the conversation header [confirm the label on the review build] - iOS asks for the microphone, and the request names calls; (4) a member of our team answers on a second device [window, Europe/Paris, and a contact to arrange another time]; (5) during the call, lock the screen: the call continues. That is what the `audio` background mode is used for - an ongoing call keeps its microphone while the screen is locked.
+>
+> For a VIDEO call, tap the video-call button in the conversation header [confirm the label]: iOS asks for the camera, and the request names video calls. The camera runs only during the call; the member can turn it off or switch cameras from the call screen, and it is turned off while the app is in the background (the audio continues) and back on when the app returns.
+>
+> [REWRITE before submitting: show the reviewer where `voip` is used. A call to a locked iPhone rings on the CallKit screen (`canari_push.mm` registers PushKit and reports every VoIP push to CallKit), see [the native ring](calls-native-ring.md).] From the conversation, a member can report and block the other; a blocked member cannot call.
+
+**Still owed (the owner's one-off clicks):** the answers to the privacy-label table above, the demo account pair, the App Review video, and the Play Data safety form. The purpose strings and the legal texts are done.
