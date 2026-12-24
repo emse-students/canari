@@ -3164,7 +3164,7 @@
   "asso_payments_provider_error": "Could not tell which payment provider is configured. Try again in a moment.",
   "asso_payments_provider_retry": "Try again",
   "asso_doc_vault_title": "Documents",
-  "asso_doc_vault_desc": "Encrypted documents. Only members with Documents access can download them.",
+  "asso_doc_vault_desc": "Protected documents. Only members with Documents access can download them.",
   "common_password_label": "Password",
   "common_password_show": "Show password",
   "form_cancel_title": "Payment cancelled",
