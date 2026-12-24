@@ -3644,15 +3644,40 @@ export class FormsService {
     if (oneAnswer) {
       await this.assertNoOtherAnswer(this.submissionRepo.manager, id, input.userId!, previous?.id);
     }
+    // THE RETRY CLAIMS THE ROW BEFORE IT CANCELS (`claimRetrySettle`): the cancel at Lydia makes Lydia
+    // call back, and a success page still open in another tab polls the request dead
+    // (`confirmPayment`); both are release paths that REFUSE a claimed row, so neither frees the seat
+    // this retry is about to re-use. Cleared by the transaction below, or by any refusal on the way.
+    let retryClaim: string | null = null;
+    const dropRetryClaim = async (why: string) => {
+      if (retryClaim) await this.releaseCashSwitchClaim(previous!.id, retryClaim, why);
+      retryClaim = null;
+    };
     if (previous) {
-      const settled = await this.settleOpenRequest(previous, form);
-      if (settled === 'paid') return { submissionId: previous.id, alreadyPaid: true };
+      retryClaim = await this.claimRetrySettle(previous, form);
+      let settled: 'free' | 'paid';
+      try {
+        settled = await this.settleOpenRequest(previous, form);
+      } catch (err: unknown) {
+        await dropRetryClaim('the previous request could not be settled');
+        throw err;
+      }
+      if (settled === 'paid') {
+        // `markPaid` cleared the claim with the payment; this covers a write that did not.
+        await dropRetryClaim('the previous request was paid');
+        return { submissionId: previous.id, alreadyPaid: true };
+      }
     }
     // A form that grants a tier takes money for it: refused here, before anything new is opened,
     // when it is not a rise over the tier held - the boutique's rule and codes. AFTER the settle,
     // so a person whose earlier request was in fact paid (and whose grant now makes the tier "held")
     // is answered `alreadyPaid`, never a 409 for the payment they already made.
-    if (totalCents > 0) await this.assertGrantedTierIsARise(form, input.userId);
+    if (totalCents > 0) {
+      await this.assertGrantedTierIsARise(form, input.userId).catch(async (err: unknown) => {
+        await dropRetryClaim('the granted tier is not a rise');
+        throw err;
+      });
+    }
 
     // An editor who took ONLINE payment off (a cash-only form) is refused an online answer before
     // anything is written; a form that accepts it but whose association cannot collect is refused
@@ -3663,6 +3688,7 @@ export class FormsService {
       !acceptsOnline(form)
     ) {
       this.logger.log(`[Forms] online answer refused on ${formTag(form)}: online not offered`);
+      await dropRetryClaim('online payment is not offered');
       throw new ConflictException({
         statusCode: 409,
         code: FORM_ONLINE_PAYMENT_NOT_OFFERED,
@@ -3681,6 +3707,7 @@ export class FormsService {
     let visitorKey: string | null = null;
     if (guest && totalCents > 0) {
       if (!visitorAddress) {
+        await dropRetryClaim('a guest paid answer has no visitor address');
         throw new Error(`guest paid answer on form ${id} reached submit without a visitor address`);
       }
       visitorKey = guestVisitorKey(id, visitorAddress);
@@ -3737,8 +3764,10 @@ export class FormsService {
             !['pending', 'cancelled', 'expired'].includes(existingPending.paymentStatus) ||
             existingPending.paymentRequestId !== previous.paymentRequestId ||
             existingPending.stripeSessionId !== previous.stripeSessionId ||
-            // A switch to cash claims it (`claimCashSwitch`): that switch decides the row.
-            !!existingPending.cashSwitchClaimId
+            // A switch to cash claims it (`claimCashSwitch`): that switch decides the row. This
+            // retry's OWN claim (`claimRetrySettle`) is the one claim it may find.
+            (!!existingPending.cashSwitchClaimId &&
+              existingPending.cashSwitchClaimId !== retryClaim)
           ) {
             throw this.previousPaymentOpen(
               previous.id,
@@ -3917,6 +3946,8 @@ export class FormsService {
             // The request ids go, so the order_ref and Business that named an EARLIER attempt go
             // with them: a stored order_ref must only ever come from the CURRENT attempt's `intend`.
             lydiaOrderRef: null,
+            // A retry's claim (`claimRetrySettle`) ends with the settle it protected.
+            cashSwitchClaimId: null,
             lydiaVendorToken: null,
             paymentCancelOrigin: null,
             waitlistOrder: order,
@@ -3956,6 +3987,8 @@ export class FormsService {
           existingPending.lydiaVendorToken = null;
           existingPending.paymentStatus = 'pending';
           existingPending.paymentCancelOrigin = null;
+          // The retry's claim ends with the settle it protected: the row names no request now.
+          existingPending.cashSwitchClaimId = null;
           savedSubmission = await manager.save(existingPending);
           // A new payment request is about to be issued for this row, so its hold restarts with it,
           // on the database clock like every other read of it (`seat-hold.ts`).
@@ -3987,6 +4020,8 @@ export class FormsService {
         await attachAnswerFiles(manager, savedSubmission);
       });
     } catch (e: unknown) {
+      // The transaction rolled back: the row is the payer's again, its claim ends with this refusal.
+      await dropRetryClaim('the retry transaction was refused');
       // A refusal after the promotion above rolled it back with the answer: the places it filled are
       // free again with people waiting, so they are promoted now, in a transaction of their own.
       if (promotedHere.length > 0) {
@@ -4662,6 +4697,59 @@ export class FormsService {
         `[Forms] switchToCash ${submissionId}: claimed - its seat is kept from every release while Lydia answers`
       );
       return { kind: 'claim', token, created: true };
+    });
+  }
+
+  /**
+   * THE CLAIM OF A RETRY (`submit` on a live pending row), in one short row-locked transaction: the
+   * same durable `cashSwitchClaimId` a switch to cash uses, taken BEFORE the old request is cancelled
+   * at Lydia (`settleOpenRequest`). Until the retry's transaction re-reads the row it still names the
+   * cancelled request, so Lydia's cancel callback and a success page's poll (`confirmPayment`) both
+   * read it dead and would release the row - and a single seat could go to another payer in between
+   * (review of #2210). Every release path refuses a claimed row, so none can.
+   *
+   * Answers the token, or null when the row holds no seat to protect (past its hold: settled with no
+   * claim, as before). A row ALREADY claimed (a switch to cash, or another retry mid-call) refuses
+   * `PREVIOUS_PAYMENT_OPEN`: two presses never settle one answer twice. A claim a crash leaves ends
+   * with the row's hold (`expireStalePendingPayments`).
+   */
+  private async claimRetrySettle(row: Submission, form: Form): Promise<string | null> {
+    this.logger.debug(
+      `[Forms] submit retry ${row.id}: claiming the row before its request is settled`
+    );
+    return this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
+      const locked = await manager.findOne(Submission, {
+        where: { id: row.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        !locked ||
+        locked.paymentStatus !== 'pending' ||
+        locked.paymentRequestId !== row.paymentRequestId ||
+        locked.stripeSessionId !== row.stripeSessionId
+      ) {
+        throw this.previousPaymentOpen(row.id, 'the row changed before its request was settled');
+      }
+      if (locked.cashSwitchClaimId) {
+        throw this.previousPaymentOpen(
+          row.id,
+          'another switch or retry of this answer is settling its request'
+        );
+      }
+      const holds =
+        (await manager.count(Submission, {
+          where: livePendingAtClockWhere(form.id, { id: row.id }),
+        })) > 0;
+      if (!holds) {
+        this.logger.debug(`[Forms] submit retry ${row.id}: no seat held - settled with no claim`);
+        return null;
+      }
+      const token = crypto.randomUUID();
+      await manager.update(Submission, row.id, { cashSwitchClaimId: token });
+      this.logger.log(
+        `[Forms] submit retry ${row.id}: claimed - its seat is kept from every release while Lydia answers`
+      );
+      return token;
     });
   }
 

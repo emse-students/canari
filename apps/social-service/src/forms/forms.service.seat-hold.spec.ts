@@ -1734,6 +1734,71 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(rows[0]).toMatchObject({ paymentStatus: 'pending', paymentRequestId: '1001' });
     });
 
+    // THE RETRY CLAIMS ITS ROW BEFORE IT CANCELS (`claimRetrySettle`, review of #2210): while the
+    // cancel is pending, Lydia's callback, a success page's poll (another tab) and a third payer's
+    // submit all run. The row still names the old request, which the poll reads dead - none of them
+    // may release the seat, or the single place goes to the third payer and the retry is "full".
+    it('keeps the seat of a retry from the poll, the cancel callback and a third submit', async () => {
+      const { service, rows, core } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      core.stateAnswer = 'cancelled-or-expired';
+      let during: unknown[] = [];
+      core.duringCancel = async () => {
+        core.duringCancel = null;
+        during = await Promise.all([
+          service.cancelPendingSubmission('mine', { requestId: '555' }, 'vendor'),
+          service.confirmPayment('mine'),
+          service.submit('f1', { userId: 'u2', answers: {} } as any).catch((e: unknown) => e),
+        ]);
+        expect(rows[0]).toMatchObject({ paymentStatus: 'pending' });
+        expect(rows[0].cashSwitchClaimId).toEqual(expect.any(String));
+      };
+      await expect(retry(service)).resolves.toMatchObject({ submissionId: 'mine' });
+      const [, polled, third] = during;
+      expect(polled).toMatchObject({ paymentStatus: 'pending' });
+      expect(third).toMatchObject({ response: { code: 'FORM_FULL' } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        paymentStatus: 'pending',
+        paymentRequestId: '1001',
+        cashSwitchClaimId: null,
+      });
+    });
+
+    // A second retry while the first is mid-call is refused, never a second settle of one answer.
+    it('refuses a second retry while the first one holds the claim', async () => {
+      const { service, core } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      let second: unknown;
+      core.duringCancel = async () => {
+        core.duringCancel = null;
+        second = await retry(service).catch((e: unknown) => e);
+      };
+      await expect(retry(service)).resolves.toMatchObject({ submissionId: 'mine' });
+      expect(second).toMatchObject({ response: { code: PREVIOUS_PAYMENT_OPEN } });
+    });
+
+    // A retry refused after its claim leaves the row the payer's again.
+    it('clears the claim when the settle is refused', async () => {
+      const { service, rows, core } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      core.cancelAnswer = new Error('connect ECONNREFUSED');
+      await expect(retry(service)).rejects.toBeInstanceOf(ConflictException);
+      expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+    });
+
     // P2-c: the submitter's own cancel settles the request by the same rules.
     it('cancels the Lydia request when the submitter cancels the answer', async () => {
       const { service, rows, core } = makeStore({
