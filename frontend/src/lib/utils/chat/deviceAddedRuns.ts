@@ -15,8 +15,8 @@ function isDeviceLine(group: MessageGroup | undefined): boolean {
  * name the device, so a contact who re-enrols again and again (a bench phone reinstalled, a reset
  * account) leaves a wall of the same sentence (about 20 in one DM on the 2026-12-25 reading).
  * Consecutive device lines with the same text, only time separators between them, are one row: the
- * LAST of the run stays (it carries the latest date) and the earlier ones, with the separators that
- * preceded them, are not drawn. The messages themselves are untouched: this is a view.
+ * LAST of the run stays (it carries the latest date) with the separator just before it; the earlier
+ * lines and the separators between them are not drawn. The messages themselves are untouched: this is a view.
  */
 export function collapseDeviceAddedRuns(groups: readonly MessageGroup[]): MessageGroup[] {
   const out: MessageGroup[] = [];
@@ -34,7 +34,8 @@ export function collapseDeviceAddedRuns(groups: readonly MessageGroup[]): Messag
         next.message.content === group.message.content
       ) {
         hidden++;
-        i = j - 1;
+        // Resume on the LAST separator before the kept line, so it keeps its own time.
+        i = j > i + 1 ? j - 2 : i;
         continue;
       }
     }

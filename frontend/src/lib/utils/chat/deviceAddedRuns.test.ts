@@ -19,10 +19,21 @@ describe('collapseDeviceAddedRuns', () => {
     expect(ids(out)).toEqual([deviceAddedLineId('g1', 'k3')]);
   });
 
-  it('folds across time separators and drops the ones that preceded a hidden line', () => {
-    const sep: MessageGroup = { type: 'time_separator', time: '10:00' };
-    const out = collapseDeviceAddedRuns([device('k1'), sep, device('k2')]);
-    expect(ids(out)).toEqual([deviceAddedLineId('g1', 'k2')]);
+  it('folds across time separators and keeps the last one before the kept line', () => {
+    const s1: MessageGroup = { type: 'time_separator', time: '10:00' };
+    const s2: MessageGroup = { type: 'time_separator', time: '11:00' };
+    const out = collapseDeviceAddedRuns([device('k1'), s1, s2, device('k2')]);
+    expect(out).toEqual([s2, device('k2')]);
+  });
+
+  it('a date separator breaks a run: one line per day', () => {
+    const day: MessageGroup = { type: 'date_separator', date: 'Hier' };
+    const out = collapseDeviceAddedRuns([device('k1'), device('k2'), day, device('k3')]);
+    expect(ids(out)).toEqual([
+      deviceAddedLineId('g1', 'k2'),
+      'date_separator',
+      deviceAddedLineId('g1', 'k3'),
+    ]);
   });
 
   it('keeps a real message between two device lines, and a different contact apart', () => {

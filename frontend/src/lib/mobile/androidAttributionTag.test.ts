@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { resolve, dirname, join } from 'node:path';
+import { resolve, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -15,14 +15,18 @@ import { describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const ANDROID = resolve(here, '../../../src-tauri');
 
-/** Every Kotlin, Java and manifest file we own under `dir`, build output and vendored code skipped. */
+/** Every Kotlin, Java, manifest and Rust (JNI) file we own under `dir`, build output and vendored code skipped. */
 function ownedSources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     if (name === 'target' || name === 'build' || name === 'node_modules' || name === '.gradle')
       continue;
     const full = join(dir, name);
     if (statSync(full).isDirectory()) ownedSources(full, out);
-    else if (/\.(kt|java|xml)$/.test(name) && full.includes('android')) out.push(full);
+    else if (
+      /\.(kt|java|xml|rs)$/.test(name) &&
+      /(^|[\\/])android([\\/]|$)|\.rs$/.test(relative(ANDROID, full))
+    )
+      out.push(full);
   }
   return out;
 }
@@ -37,7 +41,9 @@ describe('no Android code of ours passes an attribution tag', () => {
   it('never creates an attribution context, and declares no <attribution> in a manifest', () => {
     const offenders = files.filter((f) => {
       const src = readFileSync(f, 'utf8');
-      return /createAttributionContext|setAttributionTag|<attribution\b/.test(src);
+      return /createAttributionContext|setAttributionTag|withAttributionTag|AttributionSource|<attribution\b/.test(
+        src
+      );
     });
     expect(offenders).toEqual([]);
   });
