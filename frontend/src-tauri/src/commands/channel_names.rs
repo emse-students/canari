@@ -287,7 +287,7 @@ pub(crate) fn lookup_channel_title(
 /// What the Android reader (`nativeChannelNames`) is answered for `channel_id`: the held names and
 /// the title [`compose_channel_title`] makes of them, or the TOKEN saying why the copy holds none
 /// ([`ChannelNameAbsent::token`]). One JSON object, so the Kotlin service reads typed fields and never
-/// a reason out of prose: `{"title","workspace","salon"}` or `{"title":null,"reason":"<token>"}`.
+/// a reason out of prose: `{"title","workspace","channel"}` or `{"title":null,"reason":"<token>"}`.
 #[cfg_attr(
     not(any(test, target_os = "android", target_os = "ios")),
     allow(dead_code)
@@ -308,7 +308,7 @@ pub(crate) fn channel_names_answer(
         Ok(names) => serde_json::json!({
             "title": compose_channel_title(&names.workspace, &names.name),
             "workspace": names.workspace,
-            "salon": names.name,
+            "channel": names.name,
         }),
         Err(absent) => serde_json::json!({ "title": null, "reason": absent.token() }),
     }
@@ -417,7 +417,7 @@ mod tests {
         let held = channel_names_answer(&dir, OWNER, Some(&KEY), "channel_S1");
         assert_eq!(held["title"], "BDE - #general");
         assert_eq!(held["workspace"], "BDE");
-        assert_eq!(held["salon"], "general");
+        assert_eq!(held["channel"], "general");
         let absent = |ans: serde_json::Value| ans["reason"].as_str().unwrap().to_string();
         assert_eq!(
             absent(channel_names_answer(&dir, OWNER, Some(&KEY), "s9")),

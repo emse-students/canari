@@ -5286,7 +5286,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * The community and salon names this phone holds for a salon (`channel_names.json`, sealed,
      * written by the WebView), for a salon push that names its channel by id only (sealed community
      * state, E2c: `commands/channel_names.rs`). [cacheKeyB64] is the install's native cache key.
-     * Answers `{"title","workspace","salon"}`, or `{"title": null, "reason": "<token>"}` when the
+     * Answers `{"title","workspace","channel"}`, or `{"title": null, "reason": "<token>"}` when the
      * phone holds none - see [heldChannelNames].
      */
     external fun nativeChannelNames(
@@ -10804,7 +10804,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return null
         }
         Log.d(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} named by the names the device holds")
-        return Pair(answer.optString("workspace"), answer.optString("salon"))
+        return Pair(answer.optString("workspace"), answer.optString("channel"))
     }
 
     /**

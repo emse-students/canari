@@ -680,7 +680,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
 /// The names this phone holds for a salon (`channel_names.json`, sealed, written by the WebView),
 /// for a salon push that names its channel by id only (sealed community state, E2c): `dataDir`, the
 /// account in `push_context.json`, the salon's id as the push carries it, and `cacheKeyB64`, the
-/// install's native cache key. Answers `{"title","workspace","salon"}` or `{"title":null,"reason":
+/// install's native cache key. Answers `{"title","workspace","channel"}` or `{"title":null,"reason":
 /// "<token>"}` (`commands::channel_names::channel_names_answer`).
 #[cfg(target_os = "android")]
 #[no_mangle]
