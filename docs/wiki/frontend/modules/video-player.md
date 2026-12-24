@@ -536,7 +536,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-does-not-follow-the-device-volume-on-ios-owner-2026-11-09).
+  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-follows-the-device-volume-both-producers-built-owed-the-phones-readings).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness
