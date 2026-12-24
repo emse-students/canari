@@ -71,6 +71,8 @@ a 304 would not carry as a fresh fact; no header is added there) and the pull (`
 stored answer, which is still a time after every name the unchanged body returns. Reading owed: a dev boot twice in a
 row showing 304s on these families.
 
+**Same header on four social-service reads (2026-12-24):** the key group's `distribution-group` and `members`, community and salon (see the boot entry in [boot-render-and-load-performance](boot-render-and-load-performance.md)); same reasoning, same safety.
+
 **The three `users/:id/groups` reads of one boot are NOT merged (decided 2026-12-24).** The callers, read from code
 (not observed, no HAR kept): the catch-up classification (`loadExistingConversations`, `conversations.ts`), the
 connection sweep (`initializeConnection` through `readGroupSweepSnapshot`) and group discovery
