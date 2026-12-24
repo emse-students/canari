@@ -945,19 +945,44 @@ static void CanariPushDeviceVolume(NSString *why) {
 }
 @end
 
+/// ONE handler for the life of the process; the KVO registration alone comes and goes. `didBecomeActive`
+/// fires at every return to the foreground, and a second `addObserver` would double every event while
+/// a `removeObserver` of an observer never added throws, so `g_canariVolumeObserving` is the one
+/// truth: add only when not observing, remove only when observing (`willResignActive`).
+static CanariDeviceVolumeHandler *g_canariVolumeHandler = nil;
+static BOOL g_canariVolumeObserving = NO;
+
 static void CanariObserveDeviceVolume(void) {
-  static CanariDeviceVolumeHandler *handler = nil;
   WKWebView *webView = CanariFindWebView();
-  if (webView == nil || handler != nil) {
+  if (webView == nil) {
+    NSLog(@"[CanariIOS] device volume not observed: no WebView yet");
     return;
   }
-  handler = [CanariDeviceVolumeHandler new];
-  [webView.configuration.userContentController addScriptMessageHandler:handler name:@"canariDeviceVolume"];
-  [[AVAudioSession sharedInstance] addObserver:handler
+  if (g_canariVolumeHandler == nil) {
+    g_canariVolumeHandler = [CanariDeviceVolumeHandler new];
+    [webView.configuration.userContentController addScriptMessageHandler:g_canariVolumeHandler
+                                                                    name:@"canariDeviceVolume"];
+  }
+  if (g_canariVolumeObserving) {
+    return;
+  }
+  [[AVAudioSession sharedInstance] addObserver:g_canariVolumeHandler
                                     forKeyPath:@"outputVolume"
                                        options:NSKeyValueObservingOptionNew
                                        context:NULL];
+  g_canariVolumeObserving = YES;
   NSLog(@"[CanariIOS] listening for the device volume");
+}
+
+/// Stops the KVO when the app leaves the foreground: nothing shows a speaker in the background, and
+/// `didBecomeActive` re-registers and the page pulls again at its own attach.
+static void CanariUnobserveDeviceVolume(void) {
+  if (!g_canariVolumeObserving || g_canariVolumeHandler == nil) {
+    return;
+  }
+  [[AVAudioSession sharedInstance] removeObserver:g_canariVolumeHandler forKeyPath:@"outputVolume"];
+  g_canariVolumeObserving = NO;
+  NSLog(@"[CanariIOS] stopped listening for the device volume");
 }
 
 /// WHICH WAY THE APP MAY TURN (owner, 2026-11-09; docs/wiki/frontend/screen-orientation.md). The
@@ -2309,6 +2334,7 @@ static void CanariOnWillResignActive(__unused NSNotification *note) {
   CanariPublishActive();
   CanariSetAppGroupForegroundFlag(NO);
   canari_ios_on_pause();
+  CanariUnobserveDeviceVolume();
   // Snapshot the push context and secret into the App Group container before suspending
   // (mls.bin already follows each of its writes - see didBecomeActive).
   CanariMirrorPushStateToAppGroup();
