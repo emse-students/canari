@@ -86,7 +86,6 @@ import {
   parseReadWatermarks,
   boundedServerMarks,
   receivedReadWatermarkMark,
-  watermarkAfterReading,
   withOwnReadAdvanced,
   withReadMark,
 } from '$lib/utils/chat/readState';
@@ -110,7 +109,6 @@ import type {
 import { keepPendingMutation, settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
 import { isPushPreview } from '$lib/utils/chat/messageMerge';
-import { applyReactionFrame } from './reactionFrame';
 import { publishConversationRead, publishReadState } from '$lib/mls-client/tabMessageSync';
 import {
   DISCUSSIONS_CLEARED_EVENT,
@@ -1773,33 +1771,18 @@ export async function handleSystemEvent(
     return true;
   }
 
-  if (event === 'read_watermark' || event === 'read_receipt') {
+  if (event === 'read_watermark') {
     const c = conversations.get(convoKey);
     if (c) {
-      // `read_receipt` is the shape senders used before the watermark, and it names message ids
-      // instead of an instant. Translated rather than dropped: the ids we hold give the instant
-      // directly, and ids we do not hold say nothing we could act on anyway.
       // A `read_watermark` says which clock it is on (`serverAt` from this build, a bare `at` from an
-      // older one); ids translate through the rows we hold, whose key is the server's clock.
-      const received =
-        event === 'read_watermark'
-          ? receivedReadWatermarkMark(data, deliveryMeta?.queuedCreatedAt)
-          : null;
-      if (received?.refused) {
+      // older one).
+      const received = receivedReadWatermarkMark(data, deliveryMeta?.queuedCreatedAt);
+      if (received.refused) {
         console.error(
           `[READ] REFUSED a read mark from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}…: ${received.refused}`
         );
       }
-      const mark =
-        event === 'read_watermark'
-          ? (received?.mark ?? null)
-          : {
-              at: watermarkAfterReading(
-                c.messages.filter((m) => (data.messageIds ?? []).includes(m.id)),
-                0
-              ),
-              clock: 'server' as const,
-            };
+      const mark = received.mark ?? null;
       const at = mark?.at ?? 0;
       const merged = mark ? withReadMark(c, senderNorm, mark.at, mark.clock) : null;
       // Read by OURSELVES on another device: clear the badge here too, which is the whole point of
@@ -2576,32 +2559,27 @@ export async function handleSystemEvent(
     return true;
   }
 
-  // LEGACY FRAME. Taking a reaction back now travels as a `ReactionMsg` with `removed` set, the
-  // same frame that placed it. This branch only ever sees entries written to the shared log before
-  // that change; no client sends one any more. Removal condition in
-  // `docs/wiki/legacy-compatibility.md`.
-  if (event === 'remove_reaction' && data.messageId && data.emoji) {
-    // Dated with the delivery time, which is the only clock this frame shape carries. It is
-    // therefore ordered after every placement that preceded it in the log, which is what it meant.
-    // Through the ONE reaction path, so a removal whose message is not here yet is kept for it.
-    const at = deliveryMeta?.queuedCreatedAt ?? Date.now();
-    await applyReactionFrame(
-      ctx,
-      convoKey,
-      senderNorm,
-      { messageId: String(data.messageId), emoji: String(data.emoji), at, removed: true },
-      undefined,
-      deliveryMeta?.queuedCreatedAt,
-      deliveryMeta?.queuedMessageId
+  // Retired live shapes (floor 1.12.0, docs/wiki/legacy-compatibility.md): only a client below the
+  // floor still sends them, so the drop ACCUSES rather than passing silently. The replay of the
+  // archive still reads them until 2027-02-14.
+  if (event === 'remove_reaction' || event === 'read_receipt') {
+    console.error(
+      `[LEGACY] DROPPED a live ${event} frame from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: a client below the floor sent a retired frame shape`
     );
     return true;
   }
 
   if ((event === 'pin' || event === 'unpin') && data.messageId) {
-    // `at` is the sender's clock, and the merge needs it. A frame from a client too old to send one
-    // is dated on receipt: later than anything we hold, which is the right answer for a frame
-    // arriving live, and the only one available. See `docs/wiki/legacy-compatibility.md`.
-    applyPin(convoKey, String(data.messageId), event === 'pin', Number(data.at) || Date.now());
+    // `at` is the sender's clock, and the merge needs it: every client above the floor sends it. A
+    // frame without one is refused, never dated on receipt (this device's clock is no sender's).
+    const at = Number(data.at);
+    if (!(at > 0)) {
+      console.error(
+        `[PINS] REFUSED a ${event} frame from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: it carries no \`at\``
+      );
+      return true;
+    }
+    applyPin(convoKey, String(data.messageId), event === 'pin', at);
     return true;
   }
 
