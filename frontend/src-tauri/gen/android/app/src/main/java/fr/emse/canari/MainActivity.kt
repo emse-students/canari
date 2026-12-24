@@ -1154,12 +1154,13 @@ class MainActivity : TauriActivity() {
             val canGoBack = web.canGoBack()
             val where = (web.url ?: "?").substringBefore('?').substringBefore('#')
             web.evaluateJavascript("window.__canariBackAtRoot?window.__canariBackAtRoot():false") { answer ->
-                Log.i("MainActivity", "Back at the root: canGoBack=$canGoBack, page answered $answer, at $where")
+                // The raw answer is page-controlled text: only these two comparisons reach the log.
+                Log.i("MainActivity", "Back at the root: canGoBack=$canGoBack, answeredTrue=${answer == "true"}, answeredNull=${answer == "null"}, at $where")
                 if (answer == "true") {
                     Log.i("MainActivity", "Back with no history on a Menu screen - the page returns to the Menu")
                 } else {
                     // The raw answer tells "null" (page not loaded, or a bundle without the hook) from a real "false".
-                    Log.i("MainActivity", "Back at the root: the page answered $answer - leaving")
+                    Log.i("MainActivity", "Back at the root: answeredNull=${answer == "null"} - leaving")
                     leaveAtRoot()
                 }
             }
