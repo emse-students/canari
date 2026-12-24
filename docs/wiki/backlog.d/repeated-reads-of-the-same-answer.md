@@ -68,8 +68,7 @@ wire bytes (a boot of 33 groups: 443 KB of `revoked-leaves` bodies), not the ser
 purpose:** `groups/:id` (its caller reads it `no-store` because the answer's `Date` is the server's clock NOW, which
 a 304 would not carry as a fresh fact; no header is added there) and the pull (`no-store`, paging headers).
 `users/:id/groups` is read for its `Date` too (`noteServerTime`): a browser merges the 304's own `Date` into the
-stored answer, which is still a time after every name the unchanged body returns. Reading owed: a dev boot twice in a
-row showing 304s on these families.
+stored answer, which is still a time after every name the unchanged body returns. **Read 2026-12-24 on dev `1.12.3-alpha.3` (`dev.90caf2c`), W1, two reloads in a row, wire status from `Network.responseReceivedExtraInfo`:** `users/:id/groups` 3 of 3 requests per boot answered 304 with `If-None-Match` sent and an ETag; `groups/:id/revoked-leaves` 33 per boot, 26 answered 304 (INM sent) and 7 answered 200 (no INM sent: no stored copy to revalidate, to be looked at); `groups/:id/user-members` 16 of 16 304s over two passes of opening 8 conversations; `groups/:id/exclusions` fired once (first boot, 200 with INM sent) and not again, so its 304 is NOT yet observed. Every response of the four families carried `Cache-Control: private, no-cache` and an ETag. `groups/:id` was never requested in a boot or a conversation open, so its unchanged state is read from code only (no decorator on it). Reading still owed: `exclusions` second fetch, and `groups/:id` on the wire.
 
 **The three `users/:id/groups` reads of one boot are NOT merged (decided 2026-12-24).** The callers, read from code
 (not observed, no HAR kept): the catch-up classification (`loadExistingConversations`, `conversations.ts`), the
