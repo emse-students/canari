@@ -9,11 +9,29 @@ const api = vi.hoisted(() => ({
   saveGroupCallsAllowed: vi.fn(),
 }));
 vi.mock('$lib/notifications/preferencesApi', () => api);
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: (...a: unknown[]) => toast(...a) }));
+const toast = vi.hoisted(() => vi.fn());
 
 import { notificationPreferences } from './notificationPreferences.svelte';
 import { eraseNotificationPreferenceCopies } from '$lib/notifications/preferencesSnapshot';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import {
+  flushOwedWrites,
+  listOwedWrites,
+  registerOwedHandler,
+  resetOwedWritesForTest,
+} from '$lib/utils/chat/owedWrites';
+import {
+  deliverPreferences,
+  OWED_NOTIFICATION_PREFERENCES,
+} from '$lib/notifications/preferencesWritesOwed';
+
+const refused = () => new ApiRefusalError(400, null, 'notification-preferences (400)');
+const unreachable = () => new TransportFailureError(new TypeError('Failed to fetch'));
 
 /** The account every test starts signed in as: the store reads and decides only for a bound account. */
 const A = 'account-a';
@@ -21,6 +39,11 @@ const A = 'account-a';
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedHandler(OWED_NOTIFICATION_PREFERENCES, async (entry, userId) =>
+    deliverPreferences(entry, userId)
+  );
+  setCurrentUserId(A);
   notificationPreferences.reset();
   notificationPreferences.bind(A, { offline: false });
   api.saveDisabledCategories.mockResolvedValue(undefined);
@@ -108,7 +131,7 @@ describe('notificationPreferences', () => {
 
   it('puts both switches back when the server refuses a push write', async () => {
     await notificationPreferences.setEnabled('suggestions', false);
-    api.saveDisabledCategories.mockRejectedValueOnce(new Error('500'));
+    api.saveDisabledCategories.mockRejectedValueOnce(refused());
     expect(await notificationPreferences.setPushEnabled('suggestions', true)).toBe(false);
     expect(notificationPreferences.isEnabled('suggestions')).toBe(false);
     expect(notificationPreferences.isPushEnabled('suggestions')).toBe(false);
@@ -128,12 +151,13 @@ describe('notificationPreferences', () => {
     expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], ['a_category_from_later'], []);
     // A sign-out forgets them with the rest: the next account never sends another's choice.
     notificationPreferences.reset();
+    notificationPreferences.bind(A, { offline: false });
     await notificationPreferences.setEnabled('forms', false);
     expect(api.saveDisabledCategories).toHaveBeenLastCalledWith(['forms'], [], []);
   });
 
   it('puts the switch back when the server refuses the write', async () => {
-    api.saveDisabledCategories.mockRejectedValueOnce(new Error('500'));
+    api.saveDisabledCategories.mockRejectedValueOnce(refused());
     expect(await notificationPreferences.setEnabled('mentions', false)).toBe(false);
     expect(notificationPreferences.isEnabled('mentions')).toBe(true);
   });
@@ -466,5 +490,111 @@ describe('readFailed while a retry is in flight', () => {
     });
     expect(await retry).toBe(true);
     expect(notificationPreferences.readFailed).toBe(false);
+  });
+});
+
+describe('a toggle made with no network is OWED: one entry carrying the latest whole set', () => {
+  it('keeps the switch, says it is owed, and sends the set at the next flush', async () => {
+    api.saveDisabledCategories.mockRejectedValueOnce(unreachable());
+    expect(await notificationPreferences.setEnabled('posts', false)).toBe(true);
+    expect(notificationPreferences.isEnabled('posts')).toBe(false);
+    expect(notificationPreferences.owed).toBe(true);
+    expect(listOwedWrites(A)).toHaveLength(1);
+    // Nothing the server did not answer is kept as the device copy.
+    expect(localStorage.getItem(ACCOUNT_KEY.notificationPreferences(A))).toBeNull();
+
+    await flushOwedWrites(A, 'reconnect');
+    expect(api.saveDisabledCategories).toHaveBeenLastCalledWith(['posts'], [], []);
+    expect(listOwedWrites(A)).toHaveLength(0);
+    expect(notificationPreferences.owed).toBe(false);
+    expect(localStorage.getItem(ACCOUNT_KEY.notificationPreferences(A))).not.toBeNull();
+  });
+
+  it('latest wins: three toggles offline owe the LAST whole set once, never three requests', async () => {
+    api.saveDisabledCategories.mockRejectedValue(unreachable());
+    await notificationPreferences.setEnabled('posts', false);
+    await notificationPreferences.setEnabled('forms', false);
+    await notificationPreferences.setEnabled('posts', true);
+    expect(listOwedWrites(A)).toHaveLength(1);
+    api.saveDisabledCategories.mockReset();
+    api.saveDisabledCategories.mockResolvedValue(undefined);
+    await flushOwedWrites(A, 'reconnect');
+    await flushOwedWrites(A, 'foreground');
+    expect(api.saveDisabledCategories).toHaveBeenCalledTimes(1);
+    expect(api.saveDisabledCategories).toHaveBeenCalledWith(['forms'], [], []);
+  });
+
+  it('survives a kill: the next sign-in shows the owed set and a read does not undo it', async () => {
+    api.saveDisabledCategories.mockRejectedValue(unreachable());
+    await notificationPreferences.setEnabled('events', false);
+    // A kill: nothing of the page life remains, only the device.
+    notificationPreferences.reset();
+    notificationPreferences.bind(A, { offline: false });
+    expect(notificationPreferences.isEnabled('events')).toBe(false);
+    expect(notificationPreferences.owed).toBe(true);
+
+    api.fetchNotificationPreferences.mockResolvedValue({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    await notificationPreferences.load();
+    expect(notificationPreferences.isEnabled('events')).toBe(false);
+    // The device copy is the server's answer, not the owed set.
+    const copy = JSON.parse(localStorage.getItem(ACCOUNT_KEY.notificationPreferences(A)) ?? '{}');
+    expect(JSON.stringify(copy)).not.toContain('events');
+  });
+
+  it('a refusal of the set puts the category back and reads the set the server holds', async () => {
+    api.saveDisabledCategories.mockRejectedValueOnce(refused());
+    api.fetchNotificationPreferences.mockResolvedValue({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    expect(await notificationPreferences.setEnabled('mentions', false)).toBe(false);
+    expect(notificationPreferences.isEnabled('mentions')).toBe(true);
+    expect(notificationPreferences.owed).toBe(false);
+    expect(listOwedWrites(A)).toHaveLength(0);
+    expect(api.fetchNotificationPreferences).toHaveBeenCalled();
+    // The screen of the tap says it; no second toast.
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('a set refused after a kill is told by a toast, since no screen waits for it', async () => {
+    api.saveDisabledCategories.mockRejectedValue(unreachable());
+    await notificationPreferences.setEnabled('mentions', false);
+    notificationPreferences.reset();
+    notificationPreferences.bind(A, { offline: false });
+    api.saveDisabledCategories.mockReset();
+    api.saveDisabledCategories.mockRejectedValue(refused());
+    api.fetchNotificationPreferences.mockResolvedValue({
+      disabled: [],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    await flushOwedWrites(A, 'start');
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(listOwedWrites(A)).toHaveLength(0);
+    expect(notificationPreferences.isEnabled('mentions')).toBe(true);
+  });
+
+  it('a 500 is no verdict: the set stays owed for the next trigger', async () => {
+    api.saveDisabledCategories.mockRejectedValueOnce(new Error('500'));
+    expect(await notificationPreferences.setEnabled('mentions', false)).toBe(true);
+    expect(notificationPreferences.isEnabled('mentions')).toBe(false);
+    expect(listOwedWrites(A)).toHaveLength(1);
+  });
+
+  it('writes nothing when no account is bound', async () => {
+    notificationPreferences.reset();
+    expect(await notificationPreferences.setEnabled('forms', false)).toBe(false);
+    expect(api.saveDisabledCategories).not.toHaveBeenCalled();
   });
 });

@@ -57,7 +57,7 @@ describe('PushController - POST mls/push/membership-active', () => {
     save: jest.fn(),
     upsert: jest.fn(),
   };
-  const messaging = { activateDeviceMembership: jest.fn() };
+  const messaging = { activateDeviceMembership: jest.fn(), groupImageMediaId: jest.fn() };
 
   const emptyRepo = () => ({ findOne: jest.fn(), find: jest.fn(), save: jest.fn() });
 
@@ -68,6 +68,7 @@ describe('PushController - POST mls/push/membership-active', () => {
       pushSecret: crypto.createHash('sha256').update(SECRET).digest('hex'),
     });
     messaging.activateDeviceMembership.mockResolvedValue({ ok: true });
+    messaging.groupImageMediaId.mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PushController],
@@ -107,12 +108,39 @@ describe('PushController - POST mls/push/membership-active', () => {
       groupId: GROUP,
     });
 
-    expect(got).toEqual({ status: 'active' });
+    expect(got).toEqual({ status: 'active', imageMediaId: null });
     expect(messaging.activateDeviceMembership).toHaveBeenCalledWith(USER, DEVICE, GROUP, {
       tag: 'MEMBERSHIP_ACTIVE_PUSH',
       // A report: the writer promotes the seat its Welcome came with and never creates one.
       authority: 'report',
     });
+  });
+
+  it("hands the group's picture id to the device whose seat was just promoted", async () => {
+    messaging.groupImageMediaId.mockResolvedValue('media-7');
+
+    const got = await controller.markMembershipActivePush(HEADER, {
+      userId: USER,
+      deviceId: DEVICE,
+      groupId: GROUP,
+    });
+
+    expect(got).toEqual({ status: 'active', imageMediaId: 'media-7' });
+    expect(messaging.groupImageMediaId).toHaveBeenCalledWith(GROUP);
+  });
+
+  it('never reads the picture of a group whose seat was refused', async () => {
+    messaging.activateDeviceMembership.mockResolvedValue({ ok: false, reason: 'no_seat' });
+
+    await expect(
+      controller.markMembershipActivePush(HEADER, {
+        userId: USER,
+        deviceId: DEVICE,
+        groupId: GROUP,
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    expect(messaging.groupImageMediaId).not.toHaveBeenCalled();
   });
 
   // The same hole as `invitations/status`, through the PushSecret door: any account can hold a

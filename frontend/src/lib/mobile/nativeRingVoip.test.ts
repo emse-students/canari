@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * The iPhone's native ring, read as TEXT (WP-C6, `docs/wiki/frontend/modules/calls.md`, "The native
+ * The iPhone's native ring, read as TEXT (WP-C6, `docs/wiki/frontend/modules/calls-native-ring.md`, "The native
  * ring on the iPhone"). Nothing on this machine compiles Objective-C: this proves what is written,
  * never what runs - the iOS CI job compiles it, and K6/K7/K8 on the iPhone are what run it.
  */

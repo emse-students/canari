@@ -15,13 +15,13 @@
  * THE INTENT IS THE WHOLE ANSWER. It carries every fact joining the call needs - the conversation,
  * the call, video or not, the caller - all of them from the ring the server sent, so the join never
  * waits for the caller's MLS `call_invite`, a transport frame the server delivers only to a device
- * ONLINE when it was sent (calls.md, "An answer from the ring joins on the ring's facts").
+ * ONLINE when it was sent (calls-answer-from-ring.md, "An answer from the ring joins on the ring's facts").
  *
  * WHEN IT IS ACTED ON: AT ONCE - as soon as an intent is held and the session has registered its
  * handler, whichever comes second. The handler shows the call screen straight away and holds only
  * the JOIN until the call's own group is proven current (`services/callGroupCurrent.ts`); it no
  * longer waits for the catch-up of every conversation (owner, 2026-11-28: 10.7 s of a 1.8.2 answer
- * were other conversations' frames - calls.md, "The answer joins on its own group").
+ * were other conversations' frames - calls-answer-group-current.md, "The answer joins on its own group").
  * {@link whenNextCatchUp} is one of the EVENTS that wait re-reads its facts on - never a proof.
  */
 import { invoke } from '@tauri-apps/api/core';
@@ -355,7 +355,7 @@ export const NATIVE_CALL_ACCEPT_EVENT = 'canari:call-accept';
  *
  * WHY AN EVENT: a page iOS launched in the background is already `visible`, and a warm Android
  * activity at the PIN gate stays visible - neither sees the `visibilitychange` the resume drains
- * wait for (calls.md, "The iPhone's answer never joined"). A repeated event is harmless: the drain
+ * wait for (calls-answer-from-ring.md, "The iPhone's answer never joined"). A repeated event is harmless: the drain
  * empties the file, so a second one reads nothing.
  */
 export function listenForNativeCallAccept(): () => void {

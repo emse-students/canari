@@ -102,6 +102,32 @@ describe('sendEncryptedChannelMessage', () => {
     expect(sealChannelMessage).toHaveBeenLastCalledWith(RAW, PAYLOAD, {});
   });
 
+  it('declares the CanaReel it carries in the POST body, and in the post a seal carries for an adopting leader', async () => {
+    const reel = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    await sendEncryptedChannelMessage(CHANNEL, PAYLOAD, 'm-3', undefined, undefined, {
+      resentByQueue: true,
+      reelMediaId: reel,
+    });
+    expect(sendMessage.mock.calls.at(-1)?.[1]).toMatchObject({
+      messageId: 'm-3',
+      reelMediaId: reel,
+    });
+
+    await sendEncryptedChannelMessage(CHANNEL, PAYLOAD, 'm-4', undefined, undefined, {
+      reelMediaId: reel,
+    });
+    expect(sealChannelMessage).toHaveBeenLastCalledWith(RAW, PAYLOAD, {
+      postIfAdopted: { messageId: 'm-4', reelMediaId: reel },
+    });
+  });
+
+  it('declares nothing for an ordinary message: the body carries no reelMediaId', async () => {
+    await sendEncryptedChannelMessage(CHANNEL, PAYLOAD, 'm-5', undefined, undefined, {
+      resentByQueue: true,
+    });
+    expect(sendMessage.mock.calls.at(-1)?.[1]).not.toHaveProperty('reelMediaId');
+  });
+
   it('sends index 0 as a number, never dropped as falsy', async () => {
     sealChannelMessage.mockResolvedValue({
       ciphertext: 'Y2lwaGVy',

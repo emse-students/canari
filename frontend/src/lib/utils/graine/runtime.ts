@@ -88,6 +88,11 @@ export function setGraineRuntime(next: GraineRuntime | null): void {
     seedCache.clear();
     openedKeys.clear();
     repairListener = null;
+    // Same account-bound state as the sibling listener: a community id held for the account that is
+    // leaving must never be flushed into the next account's drain, nor handed to its listener.
+    stateSeedListener = null;
+    heldStateCommunities.clear();
+    pendingStateCommunities.clear();
     // Salons of the account that is leaving. The DEPTH is kept: it counts windows the MLS service
     // opened and will close, and zeroing it here would turn their closes into unmatched releases.
     heldRepairs.clear();
@@ -238,6 +243,43 @@ export function setGraineRepairListener(listener: ((channelIds: string[]) => voi
 }
 
 /**
+ * Told which COMMUNITIES just gained a sealed-state seed (sealed-names slice E2), so their opened
+ * names are re-read. A state record is no conversation, so it never reaches {@link repairListener}.
+ * The record event can reach a device before the seed that opens it; that read then left the
+ * plaintext and the record is not announced again, so the seed's own arrival is the trigger.
+ */
+let stateSeedListener: ((workspaceIds: string[]) => void) | null = null;
+
+export function setGraineStateSeedListener(
+  listener: ((workspaceIds: string[]) => void) | null
+): void {
+  console.debug(`[STATE] state seed listener ${listener ? 'wired' : 'cleared'}`);
+  stateSeedListener = listener;
+  // A drain can close before the shell mounts (the hold observer is registered with the frame
+  // handler, the listener at mount): the communities whose seed arrived meanwhile are re-read now,
+  // by the arrival of the listener, never by a timer.
+  if (listener && pendingStateCommunities.size > 0) {
+    const communities = [...pendingStateCommunities];
+    pendingStateCommunities.clear();
+    deliverStateSeeds(communities);
+  }
+}
+
+/** Communities whose state seed arrived while no listener was wired: flushed when one is. */
+const pendingStateCommunities = new Set<string>();
+
+/**
+ * The community a state text belongs to: its own id for a community or roles record, the salon's
+ * community for a salon record (null while this session has not registered that salon).
+ */
+function communityOfStateText(text: string): string | null {
+  const scope = stateScopeOf(text);
+  if (!scope) return null;
+  if (scope.kind === 'salon') return workspaceForChannel(scope.channelId);
+  return scope.workspaceId;
+}
+
+/**
  * How many bulk-ingest windows are open, and the salons repaired inside them.
  *
  * ONE RE-READ PER SALON PER DRAIN, NOT ONE PER SEED. A device coming back reads its queued frames in
@@ -254,6 +296,8 @@ export function setGraineRepairListener(listener: ((channelIds: string[]) => voi
  */
 let repairHoldDepth = 0;
 const heldRepairs = new Set<string>();
+/** The communities whose state seed arrived inside the same window: re-read once, at its close. */
+const heldStateCommunities = new Set<string>();
 
 /** Opens a hold: repairs announced until the matching {@link releaseGraineRepairs} are deferred. */
 export function holdGraineRepairs(): void {
@@ -272,7 +316,16 @@ export function releaseGraineRepairs(): void {
     return;
   }
   repairHoldDepth -= 1;
-  if (repairHoldDepth > 0 || heldRepairs.size === 0) return;
+  if (repairHoldDepth > 0) return;
+  if (heldStateCommunities.size > 0) {
+    const communities = [...heldStateCommunities];
+    heldStateCommunities.clear();
+    console.debug(
+      `[STATE] drain over - re-reading the names of ${communities.length} community(ies) once for the state seeds it brought`
+    );
+    deliverStateSeeds(communities);
+  }
+  if (heldRepairs.size === 0) return;
   const channelIds = [...heldRepairs];
   heldRepairs.clear();
   console.debug(
@@ -309,12 +362,23 @@ export const graineRepairHoldObserver: BulkIngestObserver = {
  */
 export function announceGraineRepair(channelIds: string[]): void {
   // A state record is no conversation: handing its text to the listener would make the background
-  // service load a `channel_state1:...` history that does not exist. E2 reads records by its own path.
+  // service load a `channel_state1:...` history that does not exist. Its seed opens the community's
+  // names instead, so it goes to the state-seed listener, by community (never a timer).
   const conversations = channelIds.filter((id) => stateScopeOf(id) === null);
   if (conversations.length !== channelIds.length) {
+    const communities = new Set<string>();
+    for (const id of channelIds) {
+      if (stateScopeOf(id) === null) continue;
+      const community = communityOfStateText(id);
+      if (community) communities.add(community);
+      else
+        console.debug(`[STATE] a state seed names a salon of no registered community: not re-read`);
+    }
     console.debug(
-      `[STATE] ${channelIds.length - conversations.length} repaired state record(s) are not announced as a conversation`
+      `[STATE] ${channelIds.length - conversations.length} state seed(s) arrived: re-reading the names of ${communities.size} community(ies)`
     );
+    if (repairHoldDepth > 0) for (const c of communities) heldStateCommunities.add(c);
+    else if (communities.size > 0) deliverStateSeeds([...communities]);
   }
   channelIds = conversations;
   if (channelIds.length === 0) return;
@@ -323,6 +387,24 @@ export function announceGraineRepair(channelIds: string[]): void {
     return;
   }
   deliverRepair(channelIds);
+}
+
+/** Hands the communities whose state seed arrived to the listener, or says nobody will re-read. */
+function deliverStateSeeds(workspaceIds: string[]): void {
+  if (!stateSeedListener) {
+    // Not an accusation: the shell has not mounted yet, and the listener's arrival flushes these.
+    console.debug(
+      `[STATE] ${workspaceIds.length} community(ies) gained a state seed before the listener was wired - kept for it`
+    );
+    for (const id of workspaceIds) pendingStateCommunities.add(id);
+    return;
+  }
+  try {
+    stateSeedListener(workspaceIds);
+  } catch (error) {
+    // One failing re-read must not stop the conversation repairs behind it in the same drain.
+    console.error(`[STATE] the state seed listener threw: ${String(error)}`);
+  }
 }
 
 /** Hands repaired channels to the listener, or says that nobody will re-read them. */

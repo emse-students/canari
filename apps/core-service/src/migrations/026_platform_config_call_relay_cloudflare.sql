@@ -1,6 +1,6 @@
 -- Migration 026: `cloudflare` becomes a value of `platform_config.call_relay` (WP-GC3, owner decision
 -- D2 of 2026-11-01: Cloudflare Realtime serves now, call-service is kept working, one setting picks;
--- docs/wiki/frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16).
+-- docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-relay-the-server-proxy-wp-gc3).
 --
 --   cloudflare    Cloudflare Realtime's SFU carries a group call from the start, as `call-service`
 --                 does (the interim rule of 023, until WP-GC5's mid-call switch). The client never
