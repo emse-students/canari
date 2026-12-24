@@ -867,6 +867,7 @@
   "profile_unblock_done": "Person unblocked.",
   "profile_block_owed": "No network: the block is NOT in force yet. It is kept and will be applied when the network is back.",
   "profile_unblock_owed": "No network: the unblock is kept and will be applied when the network is back.",
+  "follow_owed_toast": "No network: your follow choice is kept and will be sent when the network is back.",
   "profile_block_not_applied": "The block could not be applied: the server refused it.",
   "profile_unblock_not_applied": "The unblock could not be applied: the server refused it.",
   "profile_block_now_in_force": "The block you asked for while offline is now in force.",

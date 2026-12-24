@@ -17,11 +17,9 @@
   import { PROFILE_SELF_SEGMENT } from '$lib/profile/profileSections';
   import { getFollowStatus, type FollowStatus } from '$lib/follows/api';
   import {
-    askPerson,
     followEpoch,
-    leavePerson,
+    owePersonFollow,
     recordPersonStatus,
-    withdrawPerson,
   } from '$lib/follows/followState.svelte';
   import FollowAlsoSuggestions from '$lib/components/suggestions/FollowAlsoSuggestions.svelte';
   import AccountBell from '$lib/components/follows/AccountBell.svelte';
@@ -285,13 +283,21 @@
     actionMessage = '';
     Log.d('profile.handleFollowToggle', `${action} from ${was ?? 'none'}`);
     try {
-      if (action === 'ask') {
-        followStatus = await askPerson(profile.id);
-        followedHereId = profile.id;
+      // OWED: kept on the device first and sent at once; offline it goes at the reconnect.
+      const { result, status } = await owePersonFollow(
+        profile.id,
+        action === 'unfollow' ? 'leave' : action
+      );
+      if (result === 'dropped') {
+        // The server refused and the owed write told the reader: the state is unchanged.
+        followStatus = was;
+      } else if (result === 'pending') {
+        actionMessage = m.follow_owed_toast();
+      } else if (result === 'sent' && action !== 'unfollow') {
+        // A withdraw answers where the pair stands NOW: a request accepted meanwhile stays a follow.
+        followStatus = status;
+        if (action === 'ask') followedHereId = profile.id;
       }
-      // A withdraw answers where the pair stands NOW: a request accepted meanwhile stays a follow.
-      else if (action === 'withdraw') followStatus = await withdrawPerson(profile.id);
-      else await leavePerson(profile.id);
     } catch (err) {
       Log.d('profile.handleFollowToggle failed', err);
       followStatus = was;
