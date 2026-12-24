@@ -8721,7 +8721,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     if (refusedKind == "SecretReuse") {
                         Log.i(TAG, "$where: this frame's generation is already spent (duplicate of a frame this device has read) - nothing left to read, no retry owed")
                     } else {
-                        Log.w(TAG, "$where: MLS refused it at an epoch this device holds kind=$refusedKind - no catch-up or retry can read it")
+                        Log.w(TAG, "$where: MLS refused it at an epoch this device holds kind=$refusedKind - no catch-up or retry can read it") // log-safe: a DecryptErrorKind variant name set by Rust (an enum constant), no content
                     }
                     PushDecrypt.RefusedForGood
                 }

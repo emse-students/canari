@@ -10,6 +10,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import Redis from 'ioredis';
+import { IsString, MaxLength } from 'class-validator';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { sanitizeQueryValue } from '../utils/sanitize';
 import {
@@ -19,6 +20,25 @@ import {
   type AddLockAcquisition,
 } from '../utils/add-lock';
 import { MessagingService } from '../services/messaging.service';
+
+/**
+ * The body of `PATCH /mls/add-lock`: three short strings (the global `ValidationPipe` refuses
+ * anything else with a 400 before the handler runs, and the request-body budget reads the bound
+ * from here: three leaves).
+ */
+export class RenewAddLockRequest {
+  @IsString()
+  @MaxLength(256)
+  groupId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  deviceId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  token!: string;
+}
 
 /**
  * The JWT-guarded door to the MLS add-lock, which serialises add commits on a group.
@@ -69,10 +89,7 @@ export class LocksController {
    * holding a lock must not be able to renew it for ever and stall every Add of the group (before
    * renewal the lock died 30 s after the kick).
    */
-  async renewAddLock(
-    @Body() body: { groupId: string; deviceId: string; token: string },
-    @Headers('x-user-id') userIdRaw?: string
-  ) {
+  async renewAddLock(@Body() body: RenewAddLockRequest, @Headers('x-user-id') userIdRaw?: string) {
     const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
     const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
