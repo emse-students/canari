@@ -241,7 +241,7 @@ export function useChatSession() {
     // An answer given on the ring is handed to this service as soon as both it and the service
     // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
     // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;
-    // calls.md, "The answer joins on its own group").
+    // calls-answer-group-current.md, "The answer joins on its own group").
     setPendingCallAcceptHandler((why) => callService?.answerFromSystemSurface(why));
   }
 

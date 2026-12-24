@@ -1,9 +1,44 @@
-import { Controller, Post, Delete, Body, Headers, Inject, UseGuards, Logger } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Headers,
+  Inject,
+  UseGuards,
+  Logger,
+} from '@nestjs/common';
 import Redis from 'ioredis';
+import { IsString, MaxLength } from 'class-validator';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { sanitizeQueryValue } from '../utils/sanitize';
-import { acquireAddLock, releaseAddLock, type AddLockAcquisition } from '../utils/add-lock';
+import {
+  acquireAddLock,
+  releaseAddLock,
+  renewAddLock,
+  type AddLockAcquisition,
+} from '../utils/add-lock';
 import { MessagingService } from '../services/messaging.service';
+
+/**
+ * The body of `PATCH /mls/add-lock`: three short strings (the global `ValidationPipe` refuses
+ * anything else with a 400 before the handler runs, and the request-body budget reads the bound
+ * from here: three leaves).
+ */
+export class RenewAddLockRequest {
+  @IsString()
+  @MaxLength(256)
+  groupId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  deviceId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  token!: string;
+}
 
 /**
  * The JWT-guarded door to the MLS add-lock, which serialises add commits on a group.
@@ -44,6 +79,30 @@ export class LocksController {
     const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
     await this.messagingService.assertCallerActsOnGroup('ADD_LOCK', groupId, userId);
     return acquireAddLock(this.redis, this.logger, { groupId, userId, deviceId }, 'jwt');
+  }
+
+  @Patch('mls/add-lock')
+  /**
+   * Renews the group's add-lock to a full lifetime, if it is still the acquisition `token` names:
+   * `{renewed: true}`, or `{renewed: false}` when it expired or was retaken. Ownership-checked like
+   * the release - but UNLIKE the release it asks the group's membership first: a member removed while
+   * holding a lock must not be able to renew it for ever and stall every Add of the group (before
+   * renewal the lock died 30 s after the kick).
+   */
+  async renewAddLock(@Body() body: RenewAddLockRequest, @Headers('x-user-id') userIdRaw?: string) {
+    const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');
+    const groupId = sanitizeQueryValue(body.groupId, 'groupId');
+    const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
+    const token = sanitizeQueryValue(body.token ?? '', 'token');
+    await this.messagingService.assertCallerActsOnGroup('ADD_LOCK', groupId, userId);
+    const renewed = await renewAddLock(
+      this.redis,
+      this.logger,
+      { groupId, userId, deviceId },
+      'jwt',
+      token
+    );
+    return { renewed };
   }
 
   @Delete('mls/add-lock')

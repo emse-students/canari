@@ -59,9 +59,14 @@
      * no `role` is known, since a role says the same thing and more.
      */
     isMember?: boolean;
+    /**
+     * The small line that tells this tile from a homonym shown beside it (campus, formation, a
+     * logo-less list's promo year): computed by the page over what it lists, `disambiguate.ts`.
+     */
+    sublabel?: string;
   }
 
-  let { association, href, isMember = false }: Props = $props();
+  let { association, href, isMember = false, sublabel = '' }: Props = $props();
 
   /**
    * The accent, from the ONE derivation - which is what this comment used to CLAIM and was wrong
@@ -137,6 +142,9 @@
           >
             <a {href} class="after:absolute after:inset-0 after:content-['']">{association.name}</a>
           </h3>
+          {#if sublabel}
+            <div class="text-text-muted text-2xs" data-testid="tile-sublabel">{sublabel}</div>
+          {/if}
         </div>
       </div>
 

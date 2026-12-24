@@ -25,7 +25,7 @@ SET lock_timeout = '5s';
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS association_creation_requests (
-  "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "id" uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
   "requesterId" varchar(255) NOT NULL,
   "name" varchar(100) NOT NULL,
   "description" varchar(2000),

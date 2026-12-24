@@ -10,7 +10,6 @@ import type { PostNotification } from '$lib/posts/api';
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
-  markAll: vi.fn(),
   markIds: vi.fn(),
 }));
 const shade = vi.hoisted(() => ({
@@ -20,7 +19,6 @@ const shade = vi.hoisted(() => ({
 
 vi.mock('$lib/posts/api', () => ({
   getPostNotifications: api.get,
-  markPostNotificationsRead: api.markAll,
   markPostNotificationsReadByIds: api.markIds,
   markPostNotificationsReadForPost: vi.fn(),
 }));
@@ -46,6 +44,8 @@ import { KNOWN_NOTIFICATION_TYPES } from '$lib/posts/notificationTarget';
 import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
 import { bannerRouteKey } from './noticeShade';
 import { rowBannerKeys, rowRouteKey } from './noticeSeen';
+import { deliverBellRead, OWED_BELL_READ } from './bellReadWritesOwed';
+import { registerOwedHandler, resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
 
 /** Kinds whose tap opens a PAGE: seen the moment that page is. */
 const SEEN_ON_PAGE = [
@@ -156,7 +156,10 @@ describe('seeing a notice reads its row and takes its banner down - one mechanis
   beforeEach(() => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     api.get.mockReset();
-    api.markAll.mockReset().mockResolvedValue({ ok: true });
+    localStorage.clear();
+    localStorage.setItem('canari_saved_user', 'me');
+    resetOwedWritesForTest({ handlers: true });
+    registerOwedHandler(OWED_BELL_READ, (entry, userId) => deliverBellRead(entry, userId));
     api.markIds.mockReset().mockResolvedValue({ ok: true });
     shade.standing = [];
     shade.withdrawn = [];
@@ -187,7 +190,9 @@ describe('seeing a notice reads its row and takes its banner down - one mechanis
     expect(unreadKinds()).toContain(type);
     await postNotifStore.markAllRead();
     expect(unreadKinds()).toEqual([]);
-    expect(api.markAll).toHaveBeenCalledTimes(1);
+    // One batch naming the rows seen, never a blanket "read all" that a later replay could widen.
+    expect(api.markIds).toHaveBeenCalled();
+    expect(api.markIds.mock.calls.flatMap((c) => c[0] as string[])).toContain(`n-${type}`);
   });
 
   it('a banner is taken down when ITS page is seen, and only that one', async () => {
@@ -228,7 +233,7 @@ describe('seeing a notice reads its row and takes its banner down - one mechanis
     api.get.mockResolvedValue(ALL_KINDS.map((t, i) => ({ ...row(t, i), read: true })));
     await postNotifStore.load(50);
     await postNotifStore.markAllRead();
-    expect(api.markAll).not.toHaveBeenCalled();
+    expect(api.markIds).not.toHaveBeenCalled();
     expect(shade.standing).toEqual([]);
   });
 });

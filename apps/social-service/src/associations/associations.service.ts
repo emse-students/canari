@@ -238,6 +238,7 @@ import {
   type SpacePair,
 } from '../spaces/reader-spaces';
 import { AssociationAudience } from '../spaces/association-audience.entity';
+import { assertNameFreeInSpace } from './association-name-space';
 import {
   institutionReachOptionsOffered,
   resolveInstitutionReachWrite,
@@ -1108,7 +1109,11 @@ export class AssociationsService {
     );
   }
 
-  /** The transaction of {@link insertAssociation}: the row, its parent, its default audience. */
+  /**
+   * The transaction of {@link insertAssociation}: the row, its parent, its default audience, then
+   * the name judged on what was just written (one active entity per name in a space,
+   * `association-name-space.ts`): a refusal rolls the whole create back.
+   */
   private insertAssociationTx(
     asso: Association,
     dto: CreateAssociationDto,
@@ -1121,91 +1126,117 @@ export class AssociationsService {
       // An ACCEPTED REQUEST is judged first, under the request's row lock: still pending, and the
       // decider still entitled (see `createFromRequest`).
       const seat = acceptance ? await this.assertAcceptance(manager, acceptance) : null;
-      // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
-      // lock before the row that stores it is written (ids are not secrets).
-      if (dto.logoMediaId2) {
-        await citePublicMediaInTx(manager, this.logger, [dto.logoMediaId2], userId, 'create logo2');
-      }
-      // Its base cotisation tag must never coincide with another association's tag names.
-      await assertCotisationStemFree(manager, null, asso.slug);
-      const dependency = acceptance
-        ? { parentId: acceptance.bdeId, labelId: null }
-        : await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
-      asso.parentAssociationId = dependency.parentId;
-      asso.displayParentAssociationId = dependency.labelId;
-      const saved = await manager.save(asso);
-      if (dependency.parentId !== null) {
-        await writeDependencyJournal(
-          manager,
-          'entity',
-          saved.id,
-          null,
-          dependency.parentId,
-          acceptance ? acceptance.decider.userId : userId,
-          'create'
-        );
-      }
-      if (acceptance && seat) {
-        await this.sealAcceptance(manager, saved, acceptance, seat, userId);
-      }
-      if (placement) {
-        // Only a platform admin reaches a placement (refused above otherwise).
-        await this.placeNewAssociation(manager, saved, placement, { userId, isGlobalAdmin });
-        return saved;
-      }
-      if (dto.type === 'institution') {
-        // The type decides the default (D33's one mechanism): an institution addresses nobody until
-        // an admin ticks the /admin/spaces grid - a global admin's own spaces are rarely the School's.
-        this.logger.log(
-          `[spaces] ${saved.id} is an institution: no default rule, visible to its members only`
-        );
-        return saved;
-      }
-      if (dependency.parentId !== null) {
-        // The same audience as the parent BDE (owner, 2026-12-17), copied once: the parent's later
-        // changes never rewrite it. The creator's campus is read only when the parent reaches two.
-        const parentRules = await manager.find(AssociationAudience, {
-          where: { associationId: dependency.parentId },
-        });
-        const [creator] = spansCampuses(parentRules)
-          ? ((await manager.query(READER_PROFILE_SQL, [userId])) as { campus: string | null }[])
-          : [];
-        const fromParent = defaultRulesFromParent(parentRules, creator?.campus ?? null);
-        if (fromParent.length === 0) {
-          this.logger.warn(
-            `[spaces] ${saved.id} reaches its members only: its parent ${dependency.parentId} has no audience to hand down`
-          );
-          return saved;
-        }
-        this.logger.log(
-          `[spaces] ${saved.id} takes its parent's audience: ${fromParent.map((r) => `${r.formation ?? '*'}|${r.campus ?? '*'}`).join(', ')}`
-        );
-        await manager.insert(
-          AssociationAudience,
-          fromParent.map((r) => ({
-            associationId: saved.id,
-            formation: r.formation,
-            campus: r.campus,
-          }))
-        );
-        return saved;
-      }
-      const [profile] = (await manager.query(READER_PROFILE_SQL, [userId])) as {
-        campus: string | null;
-      }[];
-      // Only a platform admin creates with no parent (`resolveCreateDependency` gives every
-      // non-admin creator one of its BDEs). Thrown inside the transaction: the row saved above is
-      // rolled back with it.
-      const rules = defaultCampusRules(profile?.campus ?? null);
+      const saved = await this.writeNewAssociation(
+        manager,
+        asso,
+        dto,
+        userId,
+        isGlobalAdmin,
+        placement,
+        acceptance && seat ? { acceptance, seat } : undefined
+      );
+      await assertNameFreeInSpace(manager, saved.id);
+      return saved;
+    });
+  }
+
+  /** The writes of {@link insertAssociationTx}, inside its transaction. */
+  private async writeNewAssociation(
+    manager: EntityManager,
+    asso: Association,
+    dto: CreateAssociationDto,
+    userId: string,
+    isGlobalAdmin: boolean,
+    placement?: AssociationPlacement,
+    accepted?: {
+      acceptance: RequestAcceptance;
+      seat: { granter: MemberGranter; standing: GranterStanding };
+    }
+  ): Promise<Association> {
+    // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
+    // lock before the row that stores it is written (ids are not secrets).
+    if (dto.logoMediaId2) {
+      await citePublicMediaInTx(manager, this.logger, [dto.logoMediaId2], userId, 'create logo2');
+    }
+    // Its base cotisation tag must never coincide with another association's tag names.
+    await assertCotisationStemFree(manager, null, asso.slug);
+    const dependency = accepted
+      ? { parentId: accepted.acceptance.bdeId, labelId: null }
+      : await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
+    asso.parentAssociationId = dependency.parentId;
+    asso.displayParentAssociationId = dependency.labelId;
+    const saved = await manager.save(asso);
+    if (dependency.parentId !== null) {
+      await writeDependencyJournal(
+        manager,
+        'entity',
+        saved.id,
+        null,
+        dependency.parentId,
+        accepted ? accepted.acceptance.decider.userId : userId,
+        'create'
+      );
+    }
+    if (accepted) {
+      await this.sealAcceptance(manager, saved, accepted.acceptance, accepted.seat, userId);
+    }
+    if (placement) {
+      // Only a platform admin reaches a placement (refused above otherwise).
+      await this.placeNewAssociation(manager, saved, placement, { userId, isGlobalAdmin });
+      return saved;
+    }
+    if (dto.type === 'institution') {
+      // The type decides the default (D33's one mechanism): an institution addresses nobody until
+      // an admin ticks the /admin/spaces grid - a global admin's own spaces are rarely the School's.
       this.logger.log(
-        `[spaces] ${saved.id} reaches its creator's spaces: ${rules.map((r) => `${r.formation ?? '*'}|${r.campus}`).join(', ')}`
+        `[spaces] ${saved.id} is an institution: no default rule, visible to its members only`
+      );
+      return saved;
+    }
+    if (dependency.parentId !== null) {
+      // The same audience as the parent BDE (owner, 2026-12-17), copied once: the parent's later
+      // changes never rewrite it. The creator's campus is read only when the parent reaches two.
+      const parentRules = await manager.find(AssociationAudience, {
+        where: { associationId: dependency.parentId },
+      });
+      const [creator] = spansCampuses(parentRules)
+        ? ((await manager.query(READER_PROFILE_SQL, [userId])) as { campus: string | null }[])
+        : [];
+      const fromParent = defaultRulesFromParent(parentRules, creator?.campus ?? null);
+      if (fromParent.length === 0) {
+        this.logger.warn(
+          `[spaces] ${saved.id} reaches its members only: its parent ${dependency.parentId} has no audience to hand down`
+        );
+        return saved;
+      }
+      this.logger.log(
+        `[spaces] ${saved.id} takes its parent's audience: ${fromParent.map((r) => `${r.formation ?? '*'}|${r.campus ?? '*'}`).join(', ')}`
       );
       await manager.insert(
         AssociationAudience,
-        rules.map((r) => ({ associationId: saved.id, formation: r.formation, campus: r.campus }))
+        fromParent.map((r) => ({
+          associationId: saved.id,
+          formation: r.formation,
+          campus: r.campus,
+        }))
       );
       return saved;
-    });
+    }
+    const [profile] = (await manager.query(READER_PROFILE_SQL, [userId])) as {
+      campus: string | null;
+    }[];
+    // Only a platform admin creates with no parent (`resolveCreateDependency` gives every
+    // non-admin creator one of its BDEs). Thrown inside the transaction: the row saved above is
+    // rolled back with it.
+    const rules = defaultCampusRules(profile?.campus ?? null);
+    this.logger.log(
+      `[spaces] ${saved.id} reaches its creator's spaces: ${rules.map((r) => `${r.formation ?? '*'}|${r.campus}`).join(', ')}`
+    );
+    await manager.insert(
+      AssociationAudience,
+      rules.map((r) => ({ associationId: saved.id, formation: r.formation, campus: r.campus }))
+    );
+    return saved;
   }
 
   /**
@@ -1542,6 +1573,7 @@ export class AssociationsService {
     );
 
     const parents = await this.parentNameMap(associations.map(shownParentId));
+    const reach = await this.reachMap(associations.map((a) => a.id));
 
     return associations.map((a) => {
       const shown = shownParentId(a);
@@ -1549,8 +1581,31 @@ export class AssociationsService {
         ...a,
         memberCount: countMap.get(a.id) ?? 0,
         parentName: shown ? (parents.get(shown) ?? null) : null,
+        reach: reach.get(a.id) ?? [],
       };
     });
+  }
+
+  /**
+   * The audience rules of many entities in ONE query, as `reach` on the member reads: what the
+   * clients' shared label (`associations/disambiguate.ts`) separates two homonyms by (campus, then
+   * formation). NULL is "any". An entity with no rule maps to nothing (`[]`).
+   */
+  private async reachMap(
+    ids: readonly string[]
+  ): Promise<Map<string, { formation: string | null; campus: string | null }[]>> {
+    const out = new Map<string, { formation: string | null; campus: string | null }[]>();
+    if (ids.length === 0) return out;
+    const rules = await this.assoRepo.manager.find(AssociationAudience, {
+      where: { associationId: In([...ids]) },
+    });
+    for (const r of rules) {
+      const own = out.get(r.associationId) ?? [];
+      own.push({ formation: r.formation, campus: r.campus });
+      out.set(r.associationId, own);
+    }
+    this.logger.debug(`[REACH] ${rules.length} rule(s) read for ${ids.length} entity(ies)`);
+    return out;
   }
 
   /**
@@ -1720,7 +1775,18 @@ export class AssociationsService {
       dto.logoMediaId2 !== asso.logoMediaId2
         ? dto.logoMediaId2
         : null;
-    if (dto.archived !== undefined || dto.cotisationMode === null || citedLogo2 !== null) {
+    // A rename, an unarchive or a promo change may make this entity a homonym of an active one in a
+    // shared space: judged in the same transaction as the write (association-name-space.ts, docs/wiki/association-homonyms.md).
+    const judgesName =
+      (dto.name !== undefined && dto.name !== asso.name) ||
+      dto.archived === false ||
+      (dto.promo !== undefined && dto.promo !== asso.promo);
+    if (
+      dto.archived !== undefined ||
+      dto.cotisationMode === null ||
+      citedLogo2 !== null ||
+      judgesName
+    ) {
       // Archiving is ordered against a purchase on the association ROW: `decidePurchase` reads it
       // FOR SHARE under the buyer's lock, so this write waits for a checkout already deciding, and a
       // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md "Gating and pricing of any boutique product").
@@ -1748,6 +1814,7 @@ export class AssociationsService {
           });
         }
         await manager.update(Association, id, patch);
+        if (judgesName) await assertNameFreeInSpace(manager, id);
       });
       if (dto.archived !== undefined) {
         this.logger.log(`[ASSO] association=${id.slice(0, 8)} archived=${dto.archived}`);
@@ -2757,10 +2824,12 @@ export class AssociationsService {
       .andWhere('a.archived = false')
       .getMany();
 
+    const reach = await this.reachMap(associations.map((a) => a.id));
     return associations.map((a) => {
       const m = memberships.find((mem) => mem.associationId === a.id);
       return {
         ...a,
+        reach: reach.get(a.id) ?? [],
         role: m?.role,
         permissions: m?.permissions ?? 0,
         isAdmin: (m?.permissions ?? 0) > 0,

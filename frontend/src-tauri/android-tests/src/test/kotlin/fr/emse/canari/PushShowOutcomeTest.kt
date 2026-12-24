@@ -1,6 +1,7 @@
 package fr.emse.canari
 
 import fr.emse.canari.push.ConversationRef
+import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.push.NativePushLogLine
 import fr.emse.canari.push.PushShowOutcome
 import fr.emse.canari.push.PushShowOutcome.OsState
@@ -17,6 +18,16 @@ class PushShowOutcomeTest {
 
     /** An ordinary phone: notifications on, not paused, a HIGH channel, no DND, active, no saver. */
     private val open = OsState(true, false, 4, 1, 10, false)
+
+    @Test
+    fun `the line states which picture the post carried, and only when a post chose one`() {
+        for (source in ConversationShortcutIcon.Source.entries) {
+            val line = PushShowOutcome.line(Outcome.POSTED, "0123456789abcdef", "canari_messages_v3", open, null, source)
+            assertTrue(line, line.startsWith("[PUSH_SHOW] outcome=posted conv=${ConversationRef.of("0123456789abcdef")} channel=canari_messages_v3 icon=${source.token} os:"))
+        }
+        // A decision that never reached the point choosing one says nothing about it.
+        assertFalse(PushShowOutcome.line(Outcome.SUPPRESSED_FOREGROUND, "g", null, null).contains("icon="))
+    }
 
     @Test
     fun `a post is classified in the order the builder decides its alert`() {

@@ -1,4 +1,13 @@
-import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+import { Association } from './association.entity';
 
 /** The kinds a student may ask for: never an institution (the School's, a platform admin's alone). */
 export const REQUESTABLE_KINDS = ['association', 'list'] as const;
@@ -20,8 +29,15 @@ export const ASSOCIATION_REQUEST_PENDING_LIMIT = 3;
  * entity through `AssociationsService.create` and names it in `createdAssociationId`.
  */
 @Entity('association_creation_requests')
+@Check('association_creation_requests_type_check', `"type" IN ('association', 'list')`)
+@Check(
+  'association_creation_requests_status_check',
+  `"status" IN ('pending', 'accepted', 'refused', 'withdrawn')`
+)
 export class AssociationCreationRequest {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid', {
+    primaryKeyConstraintName: 'association_creation_requests_pkey',
+  })
   id: string;
 
   @Column({ type: 'varchar', length: 255 })
@@ -43,6 +59,13 @@ export class AssociationCreationRequest {
   @Column({ type: 'uuid' })
   bdeId: string;
 
+  @ManyToOne(() => Association, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'bdeId',
+    foreignKeyConstraintName: 'association_creation_requests_bdeId_fkey',
+  })
+  bde?: Association;
+
   @Column({ type: 'varchar', length: 16, default: 'pending' })
   status: AssociationRequestStatus;
 
@@ -57,6 +80,13 @@ export class AssociationCreationRequest {
 
   @Column({ type: 'uuid', nullable: true })
   createdAssociationId: string | null;
+
+  @ManyToOne(() => Association, { onDelete: 'SET NULL' })
+  @JoinColumn({
+    name: 'createdAssociationId',
+    foreignKeyConstraintName: 'association_creation_requests_createdAssociationId_fkey',
+  })
+  createdAssociation?: Association;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

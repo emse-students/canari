@@ -27,6 +27,8 @@ What applies to every task, whatever the area, is in `CLAUDE.md`.
   algorithm to capture users beyond what is necessary (the principles are in [principes](../principes.md)).
   A new third-party recipient is a line in the [register of processing](compliance/register-of-processing.md)
   AND a line in the privacy policy, written together.
+- **Security stays quiet for the ordinary user: no banner, no new friction; fingerprints and hashes are for experts who look.**
+  Because the owner decided it (2026-12-24, [decision](decisions/2026-12-24/hardening-decisions-of-2026-12-24.md)).
 
 ## The areas
 

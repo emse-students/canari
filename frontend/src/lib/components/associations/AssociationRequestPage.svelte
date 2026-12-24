@@ -3,6 +3,7 @@
   import Input from '$lib/components/ui/Input.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { resolve } from '$app/paths';
@@ -109,13 +110,11 @@
 </script>
 
 <PageContainer width="reading">
-  <PageHeader title={m.assoc_request_heading()} subtitle={m.assoc_request_intro()}>
-    {#snippet actions()}
-      <a href={resolve('/associations')} class="text-text-muted hover:text-text-main text-sm">
-        {m.assoc_request_back()}
-      </a>
-    {/snippet}
-  </PageHeader>
+  <PageHeader
+    title={m.assoc_request_heading()}
+    subtitle={m.assoc_request_intro()}
+    backHref="/associations"
+  />
 
   {#if loadError}
     <p class="text-red-err text-sm" role="alert">{loadError}</p>
@@ -130,24 +129,15 @@
       </p>
     {:else}
       <form class="space-y-4" onsubmit={submit}>
-        <div class="flex gap-2" role="radiogroup" aria-label={m.assoc_request_kind_label()}>
-          <Button
-            type="button"
-            variant={kind === 'association' ? 'primary' : 'secondary'}
-            onclick={() => (kind = 'association')}
-            aria-pressed={kind === 'association'}
-          >
-            {m.assoc_request_kind_association()}
-          </Button>
-          <Button
-            type="button"
-            variant={kind === 'list' ? 'primary' : 'secondary'}
-            onclick={() => (kind = 'list')}
-            aria-pressed={kind === 'list'}
-          >
-            {m.assoc_request_kind_list()}
-          </Button>
-        </div>
+        <SegmentedControl
+          label={m.assoc_request_kind_label()}
+          items={[
+            { key: 'association', label: m.assoc_request_kind_association() },
+            { key: 'list', label: m.assoc_request_kind_list() },
+          ]}
+          value={kind}
+          onSelect={(key) => (kind = key)}
+        />
 
         <Input
           label={m.assoc_request_name_label()}

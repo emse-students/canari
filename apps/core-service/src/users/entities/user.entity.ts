@@ -85,9 +85,10 @@ export class User {
 
   /**
    * Per-user key for {@link notesCiphertext}, 32 bytes hex, generated on first
-   * use and served only to the owner. It keeps the notepad unreadable in a
-   * database dump; it is deliberately NOT zero-knowledge, so a forgotten PIN
-   * never costs the user their notes.
+   * use and served only to the owner. It is kept server-side BY DESIGN, so a
+   * forgotten PIN never costs the user their notes (charter principle 2); it is
+   * NOT zero-knowledge, and the notes are protected only as far as the database
+   * and this service are.
    */
   @Column({ type: 'varchar', nullable: true })
   notesKey?: string | null;

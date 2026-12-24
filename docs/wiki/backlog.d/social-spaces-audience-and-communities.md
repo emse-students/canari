@@ -42,19 +42,14 @@ Moved out of `1.7.0` by the owner on 2026-11-16
 ([decisions](../decisions/owner-decisions-of-2026-11-16.md#decided-the-evening-of-2026-11-16)): the "Envoyer à..."
 list can draw salon rows (the share picker's rows,
 [reels-in-chat section 22](../frontend/modules/reels-in-chat.md#22-the-two-paths-owner-2026-11-16)),
-but the reel sheet lists none and a salon's camera takes photos only until this ships
+which the reel sheet did not list and a salon's camera could not film until the build below
 ([2.3](../frontend/modules/reels-in-chat.md#23-salons), [15.4](../frontend/modules/reels-in-chat.md#154-a-moderators-delete-in-one-place-erases-the-file-everywhere)).
 
-**Built since (RC-14, #2898):** migration `122_channel_message_reel_media_id.sql` (the salon row declares `reelMediaId`, `channel.service.ts:5992`) and the moderator's delete purging through `chat-reel-purge` with the ownership allowlist (`ChatReelMediaClient`, `channel.service.ts:7841`).
+**Built since (RC-14, #2898):** migration `122_channel_message_reel_media_id.sql` (the salon row declares `reelMediaId`) and the moderator's delete purging through `chat-reel-purge` with the ownership allowlist.
 
-What is left:
+**Built (2026-12-24, [section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)):** the client salon send of a reel (a salon attachment, its raw take encoded once, uploaded as `chat-reel`, the file declared on the post), the salon rows of the sheet where the member may post, the salon's own camera, and the download question settled (any signed-in account may fetch the opaque blob, accepted and pinned by a spec).
 
-- **The client salon send of a reel** (RC-8): a reel `MediaMsg` into a salon, the `chat-reel` class, the salon declaration the server already accepts. `ChatArea.svelte:2913` still passes `reelMessages={!isChannel}`.
-- **The salon media-download access check**: a salon reel is served only to a member of that salon (not verified in code; RC-0 left it open).
-- **The salon rows in the sheet** (15.8): listed where the member holds `SEND_MESSAGES`, is not muted
-  in the community and the salon is not read-only for them; `reelMessages = !isChannel` lifted for a
-  salon that passes; the salon readings of 21.4 (a salon target, a salon moderator's purge read as a
-  tombstone in a DM).
+**Reading owed, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate):** a salon target, and a salon moderator's purge - the steps are the last paragraph of section 23. Left after it: one file shared between the salons, the DMs and the feed of a single press (a salon uploads its own today).
 
 ### P2 - a community's own moderation leaves no trace its co-moderators can read
 
@@ -146,39 +141,6 @@ a list collects through a delegation its receiver accepted, built in
 WP-E and WP-R5, and the owner's decisions (no question left open) - is
 [spaces-and-audiences-reform](../spaces-and-audiences-reform.md). Once it merges every WP is built;
 each migration waits for the owner's hand-merge.
-
-### P3 - Edges of the community removal lock, left by the review of #2284 (2026-10-24)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-- **A salon reorder can deadlock with a departure or a community deletion.** A departure now locks
-  the community's private salons in one order (`ORDER BY id`) before the membership rows, and a grant
-  and `hardDeleteWorkspace` take salon rows before membership rows (the grant-vs-deletion cycle
-  #2284's review found is closed; since 2026-10-26 `hardDeleteWorkspace` also opens with the
-  removal lock, so it is serialised with every departure). Left: the reorder transaction writes
-  several salon rows in the order the client sent, so it can cross a departure on two salons.
-  PostgreSQL aborts one side (`40P01`); an aborted departure settles `cancelled` and is retried
-  inline, a reorder is answered 5xx. The fix is the same `ORDER BY id` lock (a `SELECT ... FOR
-  UPDATE`) before the bulk write.
-- **A group retirement runs after the commit, outside any lock.** A makes a salon public, B makes it
-  private again (the idempotent mint returns the same group G), then A's retirement deletes G on
-  chat-delivery and nulls `distributionGroupId`: a private salon with no group. The fix is a
-  conditional retirement - `UPDATE ... WHERE "distributionGroupId" = G AND NOT "isPrivate"`, and the
-  delete only when that row changed.
-- **Case.** The removal bound's member map takes the LAST of two membership rows differing only by
-  case; it should merge their roles. Allowlist entries written before the actor id was lowercased may
-  be mixed case, which `stripFromChannels`' exact compare misses: one `GROUP BY` over production's
-  `allowedUsers` for an uppercase letter settles whether any exist. A comma inside a user id would
-  corrupt the comma-separated `allowedUsers` column (theoretical).
-- **An invitation that reads a salon public and loses the race to a private flip** announces it
-  `public` and grants nothing (pre-existing): the flip's allowlist does not name the invitee.
-
-Re-read 2026-11-11: the four edges are unchanged in code; re-read again 2026-12-11.
-
-([social-service](../services/social-service-communities.md#a-community-always-has-an-admin-or-it-has-no-members))
 
 ### P3 - "Seen up to": one server-side date per account, for the "Nouveau" badge and a real "unseen" first in Pour toi (owner, 2026-11-10, after 1.6.9)
 

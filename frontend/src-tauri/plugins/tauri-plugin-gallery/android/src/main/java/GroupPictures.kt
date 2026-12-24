@@ -34,6 +34,32 @@ object GroupPictures {
     }
 
     /**
+     * Adds ONE group's picture to the set, keeping every other entry - for the background join, which
+     * learns a single group's picture from the server and has no statement of the whole set to
+     * replace it with (the page restates the whole set when it runs, and that replaces this). Returns
+     * whether it was written (said when not).
+     */
+    @Synchronized
+    fun put(context: Context, groupId: String, mediaId: String): Boolean {
+        if (groupId.isEmpty() || mediaId.isEmpty()) return false
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        val merged = HashMap<String, String>()
+        try {
+            if (raw != null) {
+                val json = JSONObject(raw)
+                for (key in json.keys()) merged[key] = json.optString(key, "")
+            }
+        } catch (e: Exception) {
+            // An unreadable set is replaced by this one entry rather than kept unreadable: the page's
+            // next statement restores the rest.
+            Log.w(TAG, "put: the stored set was unreadable (${e.javaClass.simpleName}) - starting from this entry")
+            merged.clear()
+        }
+        merged[groupId] = mediaId
+        return replace(context, merged)
+    }
+
+    /**
      * The public media id stated for [groupId], or null when none is. THROWS when the store is
      * unreadable, so the caller says it (`ConversationShortcutIcon.groupPicture`).
      */

@@ -2684,6 +2684,36 @@ export class MlsDeliveryApi {
   }
 
   /**
+   * Renews the acquisition of the add-lock `token` names to a full lifetime (`PATCH mls/add-lock`).
+   * Non-throwing.
+   *
+   * @returns `true`/`false` when the server ANSWERED (renewed, or the acquisition is gone), and
+   *   `undefined` when it did not - which says nothing about the lock.
+   */
+  async renewAddLock(groupId: string, token: string): Promise<boolean | undefined> {
+    try {
+      const res = await this.f(`${this.historyUrl}/api/mls/add-lock`, {
+        method: 'PATCH',
+        headers: await this.auth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ groupId, deviceId: this.deviceId, token }),
+      });
+      if (!res.ok) {
+        console.warn(
+          `[ADD_LOCK] ${groupId.slice(0, 8)}... the renew was answered ${res.status} - the lock's lifetime is unchanged`
+        );
+        return undefined;
+      }
+      const data = (await res.json()) as { renewed?: unknown };
+      return data.renewed === true;
+    } catch (e) {
+      console.warn(
+        `[ADD_LOCK] ${groupId.slice(0, 8)}... the renew got no answer - the lock's lifetime is unchanged: ${String(e).slice(0, 120)}`
+      );
+      return undefined;
+    }
+  }
+
+  /**
    * Releases the acquisition of the add-lock `token` names (`undefined`: the legacy owner-only
    * release, for a server that returned no token). Non-throwing.
    *
@@ -3635,7 +3665,10 @@ export class MlsDeliveryApi {
       const sent = new Set(chunk);
       const res = await this.trackedFetch(
         this.f,
-        `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
+        // `?by=body`: an unsafe method on a URL invalidates the stored GET entry of THAT URL (RFC 9111
+        // 4.4), so the same path would make the next boot's GET carry no validator and cost a full 200.
+        // The query is ignored by the server (old builds too) and keeps the GET's `no-cache` copy.
+        `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves?by=body`,
         {
           method: 'POST',
           headers: await this.auth({ 'Content-Type': 'application/json' }),
