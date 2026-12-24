@@ -21,7 +21,11 @@
 </script>
 
 {#if count > 1}
-  <nav class="mt-4 flex items-center justify-between gap-3" data-testid="form-pager">
+  <nav
+    class="mt-4 flex items-center justify-between gap-3"
+    aria-label={m.form_view_page_nav()}
+    data-testid="form-pager"
+  >
     <div class="min-w-0 flex-1">
       {#if index > 0}
         <Button variant="secondary" onclick={onPrevious} data-testid="form-pager-previous">
@@ -29,7 +33,11 @@
         </Button>
       {/if}
     </div>
-    <span class="text-text-muted shrink-0 text-xs font-medium" data-testid="form-pager-progress">
+    <span
+      class="text-text-muted shrink-0 text-xs font-medium"
+      aria-live="polite"
+      data-testid="form-pager-progress"
+    >
       {m.form_view_page_progress({ current: index + 1, total: count })}
     </span>
     <div class="flex min-w-0 flex-1 justify-end">

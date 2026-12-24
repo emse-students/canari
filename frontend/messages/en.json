@@ -7625,6 +7625,7 @@
   "form_block_section_title_placeholder": "Page title (optional)",
   "form_block_confirmation_title_placeholder": "Message heading (optional)",
   "form_block_confirmation_hint": "Shown only after the answer is sent, nowhere in the form itself.",
+  "form_view_page_nav": "Form pages",
   "form_view_page_previous": "Previous page",
   "form_view_page_next": "Next page",
   "form_view_page_progress": "Page {current} of {total}",

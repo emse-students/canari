@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { clampPage, confirmationOf, pageIndexOf, pagesOf } from './formPages';
+import {
+  clampPage,
+  confirmationOf,
+  pageIndexOf,
+  pageIndexOfRefusal,
+  pagesOf,
+  resolvePage,
+} from './formPages';
 import { isFormBlock, newFormBlock, questionItemsOf } from './formBlocks';
 
 const q = (id: string) => ({ id, type: 'short_text' });
@@ -23,9 +30,9 @@ describe('pagesOf - G-SECTIONS', () => {
     ]);
   });
 
-  it('a form that opens on a section has no empty leading page; an empty section keeps its page', () => {
+  it('a form that opens on a section has no empty leading page; an empty section has no page either', () => {
     expect(pagesOf([section('s1'), q('a')]).map((p) => p.key)).toEqual(['s1']);
-    expect(pagesOf([q('a'), section('s1')]).map((p) => p.key)).toEqual(['first', 's1']);
+    expect(pagesOf([q('a'), section('s1')]).map((p) => p.key)).toEqual(['first']);
   });
 
   it('finds the page of an item or of a section, and -1 for a stranger', () => {
@@ -59,5 +66,49 @@ describe('the new blocks are blocks - G-SECTIONS, G-CONFIRM', () => {
       type: 'confirmation_block',
       description: '',
     });
+  });
+});
+
+describe('the reader is tracked by page key - nit 1', () => {
+  const pages = (...ids: string[]) =>
+    pagesOf(ids.flatMap((id) => (id.startsWith('s') ? [section(id), q(`${id}q`)] : [q(id)])));
+
+  it('stays on the same page when an EARLIER page appears or goes', () => {
+    const three = pages('a', 's1', 's2');
+    expect(resolvePage(three, 's2', 2)).toBe(2);
+    const fewer = pages('a', 's2'); // s1 was hidden by a condition
+    expect(resolvePage(fewer, 's2', 2)).toBe(1);
+    const more = pages('a', 's0', 's1', 's2');
+    expect(resolvePage(more, 's2', 2)).toBe(3);
+  });
+
+  it('a null key is the first page; a vanished page falls back to the clamped last index', () => {
+    const two = pages('a', 's1');
+    expect(resolvePage(two, null, 5)).toBe(0);
+    expect(resolvePage(two, 'gone', 5)).toBe(1);
+    expect(resolvePage(two, 'gone', 0)).toBe(0);
+  });
+});
+
+describe('a page with no item is dropped - nit 2', () => {
+  it('a section with nothing under it, or with its items hidden, is no page', () => {
+    expect(pagesOf([q('a'), section('s1'), section('s2'), q('b')]).map((p) => p.key)).toEqual([
+      'first',
+      's2',
+    ]);
+    expect(pagesOf([q('a'), section('s1')]).map((p) => p.key)).toEqual(['first']);
+    expect(pagesOf([section('s1')]).map((p) => p.key)).toEqual(['first']);
+    expect(pagesOf([]).map((p) => p.key)).toEqual(['first']);
+  });
+});
+
+describe('the page of a refusal - nit 5', () => {
+  const pages = pagesOf([q('a'), section('s1'), q('b')]);
+  it('only the two refusals that name one question point at its page', () => {
+    expect(pageIndexOfRefusal(pages, 'FORM_ANSWER_FORMAT_INVALID', 'b')).toBe(1);
+    expect(pageIndexOfRefusal(pages, 'FORM_BLOCK_INVALID', 'a')).toBe(0);
+    expect(pageIndexOfRefusal(pages, 'FORM_CLOSED', 'b')).toBe(-1);
+    expect(pageIndexOfRefusal(pages, 'FORM_ANSWER_FORMAT_INVALID', null)).toBe(-1);
+    expect(pageIndexOfRefusal(pages, 'FORM_ANSWER_FORMAT_INVALID', 'zzz')).toBe(-1);
   });
 });

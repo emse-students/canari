@@ -1,5 +1,5 @@
-import { Log } from '$lib/utils/Log';
 import { CONFIRMATION_BLOCK_TYPE, SECTION_BLOCK_TYPE } from './formBlocks';
+import { FORM_ANSWER_FORMAT_INVALID, FORM_BLOCK_INVALID } from './answerBounds';
 
 /**
  * THE PAGES OF A FORM BEING FILLED IN (G-SECTIONS, 2026-12-24): the visible items cut at each
@@ -27,9 +27,10 @@ export interface FormPage<T extends PagedItem> {
 }
 
 /**
- * Cuts `items` into pages at each section. A leading page with no item at all (a form that opens on
- * a section) is dropped, so the first page always holds something; a section with nothing under it
- * is a page of its own heading, kept: the organiser put it there.
+ * Cuts `items` into pages at each section. A page with no item under it is dropped - a leading page
+ * (a form that opens on a section) and a section whose items a condition hid or that has none - so
+ * a reader never meets an empty page. The one exception is a form with no item at all: it keeps its
+ * single (empty) page.
  */
 export function pagesOf<T extends PagedItem>(items: readonly T[]): FormPage<T>[] {
   const pages: FormPage<T>[] = [{ key: 'first', section: null, items: [] }];
@@ -41,8 +42,8 @@ export function pagesOf<T extends PagedItem>(items: readonly T[]): FormPage<T>[]
     }
     pages[pages.length - 1].items.push(item);
   }
-  if (pages.length > 1 && pages[0].items.length === 0) pages.shift();
-  return pages;
+  const kept = pages.filter((page) => page.items.length > 0);
+  return kept.length > 0 ? kept : pages.slice(0, 1);
 }
 
 /** The index of the page holding item `id`, or -1 (a section's own id is its page). */
@@ -55,9 +56,48 @@ export function pageIndexOf<T extends PagedItem>(
 
 /** `index` kept inside `[0, count - 1]`: a page that disappeared (a condition) never strands the reader. */
 export function clampPage(index: number, count: number): number {
-  const clamped = Math.max(0, Math.min(index, count - 1));
-  if (clamped !== index) Log.d('formPages', `page ${index} of ${count} clamped to ${clamped}`);
-  return clamped;
+  return Math.max(0, Math.min(index, count - 1));
+}
+
+/**
+ * The index of the page the reader is on. The reader is tracked by the page's KEY, so a condition
+ * that adds or removes an EARLIER page does not move them; when the page itself is gone the last
+ * known index is kept inside the range (`clampPage`). A null key is the first page.
+ */
+export function resolvePage<T extends PagedItem>(
+  pages: readonly FormPage<T>[],
+  key: string | null,
+  lastIndex: number
+): number {
+  if (key === null) return 0;
+  const found = pages.findIndex((page) => page.key === key);
+  return found >= 0 ? found : clampPage(lastIndex, pages.length);
+}
+
+/**
+ * The page of the question a server refusal names: only the two refusals that point at ONE item
+ * (`FORM_ANSWER_FORMAT_INVALID`, `FORM_BLOCK_INVALID`) count, so the page can show where the fault is.
+ * -1 for any other refusal or an item on no page.
+ */
+export function pageIndexOfRefusal<T extends PagedItem>(
+  pages: readonly FormPage<T>[],
+  code: string | null,
+  itemId: string | null
+): number {
+  if (!itemId || (code !== FORM_ANSWER_FORMAT_INVALID && code !== FORM_BLOCK_INVALID)) return -1;
+  return pageIndexOf(pages, itemId);
+}
+
+/** The DOM id of a page's container (the focus target after a page change). */
+export function pageDomId(key: string): string {
+  return `form-page-${key}`;
+}
+
+/** Whether the reader asked the system for less motion (a smooth scroll is then an instant one). */
+export function scrollBehavior(): ScrollBehavior {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'auto'
+    : 'smooth';
 }
 
 /** The confirmation message of a form, or null: at most one is stored. */

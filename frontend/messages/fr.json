@@ -7625,6 +7625,7 @@
   "form_block_section_title_placeholder": "Titre de la page (facultatif)",
   "form_block_confirmation_title_placeholder": "Titre du message (facultatif)",
   "form_block_confirmation_hint": "Affiché seulement après l'envoi, jamais dans le formulaire lui-même.",
+  "form_view_page_nav": "Pages du formulaire",
   "form_view_page_previous": "Page précédente",
   "form_view_page_next": "Page suivante",
   "form_view_page_progress": "Page {current} sur {total}",

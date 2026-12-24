@@ -43,13 +43,22 @@
   import { formSubmitRefusalMessage } from '$lib/forms/answerBounds';
   import { isOptionFull, OPTION_FULL } from '$lib/forms/optionQuota';
   import { refusalCode } from '$lib/utils/apiRefusal';
+  import { SocialApiError } from '$lib/associations/api';
   import { formatFormOpensAt } from '$lib/posts/postComposerDraft';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import { isFormBlock, questionNumbers } from '$lib/forms/formBlocks';
   import FormPager from '$lib/components/forms/FormPager.svelte';
-  import { clampPage, confirmationOf, pageIndexOf, pagesOf } from '$lib/forms/formPages';
+  import {
+    confirmationOf,
+    pageDomId,
+    pageIndexOf,
+    pageIndexOfRefusal,
+    pagesOf,
+    scrollBehavior,
+  } from '$lib/forms/formPages';
+  import { createPageTracker } from '$lib/forms/pageTracker.svelte';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
@@ -171,19 +180,12 @@
   const numbers = $derived(questionNumbers(visibleItems));
   /** The pages (G-SECTIONS, `formPages.ts`): one, drawn as ever, when the form has no section. */
   const pages = $derived(pagesOf(visibleItems));
-  let pageIndex = $state(0);
-  const pageNow = $derived(clampPage(pageIndex, pages.length));
+  /** Where the reader stands, by page key (reset to the first page whenever a new answer starts). */
+  const tracker = createPageTracker(() => pages, 'PublicForm');
+  const pageNow = $derived(tracker.now);
   const onLastPage = $derived(pageNow === pages.length - 1);
   /** The organiser's message for after the send (G-CONFIRM); never in the body. */
   const confirmation = $derived(confirmationOf(form?.items));
-
-  /** Moves to page `index` and brings the form's top into view. */
-  async function showPage(index: number) {
-    Log.d('PublicForm', `page ${pageNow} -> ${index} of ${pages.length}`);
-    pageIndex = clampPage(index, pages.length);
-    await tick();
-    document.getElementById('form-pages')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }
 
   /** "Next page": the page's own required questions are judged first, said on their cards. */
   async function nextPage() {
@@ -194,10 +196,10 @@
       error = '';
       document
         .getElementById(`q-${missing.itemId}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
-    await showPage(pageNow + 1);
+    await tracker.goTo(pageNow + 1);
   }
   /** The slices the server sent: a guest has no cursus, so one (its "everyone else" row). */
   const slices = $derived(form ? cursusSlicesOf(form) : NO_PRICING_SLICE);
@@ -281,12 +283,12 @@
       // The card's page is shown first - a hidden card cannot be scrolled to.
       const holder = pageIndexOf(pages, missing.itemId);
       if (holder >= 0 && holder !== pageNow) {
-        pageIndex = holder;
+        await tracker.goTo(holder, false);
         await tick();
       }
       document
         .getElementById(`q-${missing.itemId}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
     // The name and e-mail the creator asked, said on their own fields, brought into view.
@@ -297,7 +299,7 @@
       Log.d('PublicForm', `submit held: guest ${identityProblem} missing or invalid`);
       document
         .getElementById('guest-identity')
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
     // The promo and formation, status and campus the creator asked, said on their own fields.
@@ -308,7 +310,7 @@
       Log.d('PublicForm', `submit held: declared ${declaredMissing} missing or invalid`);
       document
         .getElementById('declared-identity')
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
     // Lydia's request goes to an address. When the form asked the guest's e-mail, that one is it
@@ -347,6 +349,13 @@
       // Worded in the reader's language from the refusal's code (a form's, then a payment's); the
       // server's sentence is English and for the log - the guest reads ours.
       error = formSubmitRefusalMessage(e, m.form_guest_submit_failed(), true);
+      // A refusal naming one question (a format, a block) shows the page that holds it.
+      const refused = pageIndexOfRefusal(
+        pages,
+        refusalCode(e),
+        e instanceof SocialApiError ? e.itemId : null
+      );
+      if (refused >= 0 && refused !== pageNow) await tracker.goTo(refused);
       // An option filled while the guest typed: the page is told which, and greys it.
       if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
@@ -368,7 +377,15 @@
   /** What a question's card says after a refused send: why, while it is still unanswered. */
   function questionError(item: { id: string }): string | null {
     if (!missingAnswer || missingAnswer.itemId !== item.id) return null;
+    // A FORMAT fault is raised on an answer that IS typed: it stays said while that answer stands
+    // (as the member page does), where a missing-answer sentence goes once the question is answered.
     const shown = visibleItems.find((i) => i.id === item.id);
+    if (missingAnswer.kind === 'format') {
+      // Said while the typed answer still does not fit, gone as soon as it does.
+      return shown && firstMissingAnswer([shown], selections)?.kind === 'format'
+        ? missingAnswerMessage(missingAnswer, true)
+        : null;
+    }
     return shown && isItemAnswered(shown, selections[item.id])
       ? null
       : missingAnswerMessage(missingAnswer, true);
@@ -379,6 +396,7 @@
     if (!form) return;
     selections = initialSelections(form.items);
     missingAnswer = null;
+    tracker.reset();
     submitted = false;
     cashOwedCents = null;
     cashReference = null;
@@ -488,7 +506,12 @@
       <div id="form-pages">
         {#each pages as formPage, pageNo (formPage.key)}
           <!-- One page: all of it when the form has no section. A page not shown is hidden, never unmounted. -->
-          <div class="space-y-3 sm:space-y-4" hidden={pageNo !== pageNow}>
+          <div
+            id={pageDomId(formPage.key)}
+            tabindex="-1"
+            class="space-y-3 outline-none sm:space-y-4"
+            hidden={pageNo !== pageNow}
+          >
             {#if formPage.section}
               <FormBlock item={formPage.section} formTitle={form.title} />
             {/if}
@@ -538,7 +561,7 @@
       <FormPager
         index={pageNow}
         count={pages.length}
-        onPrevious={() => void showPage(pageNow - 1)}
+        onPrevious={() => void tracker.goTo(pageNow - 1)}
         onNext={() => void nextPage()}
       />
 
@@ -593,42 +616,45 @@
         {#if shownError}
           <p class="text-red-err mt-4 text-center text-sm font-medium">{shownError}</p>
         {/if}
+      {/if}
 
-        {#if hasProductGrid && !price.priceUnavailable}
-          <!-- An order is totalled where it is paid, stuck to the bottom from the first item. -->
-          <div
-            data-order-bar-wrap
-            class="sticky bottom-0 z-50 mt-6 pb-[max(0.75rem,var(--safe-area-inset-bottom,0px))]"
-          >
-            <ProductGridOrderBar
-              lines={price.gridLines}
-              totalCents={total}
-              currency={form.currency}
-              items={form.items}
-              action={guestPayButton}
-            />
-            {#if paysOnline}
-              <p class="text-text-muted mt-2 text-center text-xs">{paymentNote}</p>
-            {/if}
-          </div>
-        {:else}
-          <div class="mt-6 flex flex-col items-center gap-2">
-            {#if total > 0}
-              <p class="text-text-muted text-xs font-medium">
-                {m.form_view_total_to_pay()}{price.appliedLabel}
-                <span class="text-cn-dark text-base font-bold">
-                  {formatAmount(total, form.currency)}
-                </span>
-              </p>
-            {/if}
+      {#if hasProductGrid && !price.priceUnavailable}
+        <!-- An order is totalled where it is paid, stuck to the bottom from the first item - and on
+           every page of a paged form, the send button only on the last. -->
+        <div
+          data-order-bar-wrap
+          class="sticky bottom-0 z-50 mt-6 pb-[max(0.75rem,var(--safe-area-inset-bottom,0px))]"
+        >
+          <ProductGridOrderBar
+            lines={price.gridLines}
+            totalCents={total}
+            currency={form.currency}
+            items={form.items}
+            action={onLastPage ? guestPayButton : undefined}
+          />
+          {#if paysOnline && onLastPage}
+            <p class="text-text-muted mt-2 text-center text-xs">{paymentNote}</p>
+          {/if}
+        </div>
+      {:else if onLastPage || total > 0}
+        <div class="mt-6 flex flex-col items-center gap-2">
+          {#if total > 0}
+            <p class="text-text-muted text-xs font-medium" data-testid="form-running-total">
+              {m.form_view_total_to_pay()}{price.appliedLabel}
+              <span class="text-cn-dark text-base font-bold">
+                {formatAmount(total, form.currency)}
+              </span>
+            </p>
+          {/if}
+          {#if onLastPage}
             {@render guestPayButton()}
             {#if paysOnline}
               <p class="text-text-muted max-w-sm text-center text-xs">
                 {paymentNote}
               </p>
             {/if}
-          </div>
-        {/if}
+          {/if}
+        </div>
       {/if}
     {/if}
 

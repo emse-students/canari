@@ -2625,8 +2625,15 @@ draws "Page n sur m" with the way back and the way on. "Page suivante" judges th
 questions first (`firstMissingAnswer` on that page's items) and says the fault on its card; the real
 send judges the whole form and, when the first fault sits on another page, shows that page before
 scrolling to it. The submit bar (signed-in page) and the guest page's identity, payment and send block
-show on the last page only (a read-only submitted answer keeps its bar on every page). A condition that
-hides every item of a page removes the page (`clampPage` keeps the reader in range). Not built: "go to
+show on the last page only (a read-only submitted answer keeps its bar on every page). A page with
+no visible item is DROPPED (a section whose items a condition hid, or that has none - its heading alone is no page),
+so a reader never meets an empty page. The reader is tracked by the page's KEY (`pageTracker.svelte.ts`: a condition
+adding or removing an EARLIER page does not move them; `clampPage` keeps them in range when their own page is gone),
+and goes back to the first page on a send, on entering edit mode and on another form. After "Page suivante" or "Page
+precedente" the page's container takes focus (the "next" button vanishes on the last page), the progress is a polite live
+region, the nav is labelled, and the scroll respects `prefers-reduced-motion`. A server 400 naming one item
+(`FORM_ANSWER_FORMAT_INVALID`, `FORM_BLOCK_INVALID`) shows that item's page. A priced shop form keeps its order bar (the
+running total) on every page and its send on the last only. Not built: "go to
 section" jumps (branching by page) and conditions on a grid answer - a question's `showIf` already hides
 questions, which covers the branching the audit's trips and recruitment forms asked for.
 

@@ -73,6 +73,7 @@
   import {
     getCalendarEventLinkedToForm,
     getAssociation,
+    SocialApiError,
     type AssociationCalendarEvent,
   } from '$lib/associations/api';
   import {
@@ -90,7 +91,15 @@
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import FormPager from '$lib/components/forms/FormPager.svelte';
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
-  import { clampPage, confirmationOf, pageIndexOf, pagesOf } from '$lib/forms/formPages';
+  import {
+    confirmationOf,
+    pageDomId,
+    pageIndexOf,
+    pageIndexOfRefusal,
+    pagesOf,
+    scrollBehavior,
+  } from '$lib/forms/formPages';
+  import { createPageTracker } from '$lib/forms/pageTracker.svelte';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
   import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
@@ -489,6 +498,7 @@
     form = null;
     win.clear();
     selections = {};
+    tracker.reset();
     answersDraftBase = null;
     answersRestore = null;
     submitted = false;
@@ -925,6 +935,7 @@
     // A form taking several answers: the one being read gives way to the one being changed.
     if (!submitted) shownAnswer = null;
     editing = answer;
+    tracker.reset();
     selections = selectionsFromAnswers(form.items, answer.answers as Record<string, any>);
     error = '';
     successMessage = '';
@@ -1053,12 +1064,12 @@
       Log.d('FormView', `submit held: required question ${missing.itemId} (${missing.kind})`);
       const holder = pageIndexOf(pages, missing.itemId);
       if (holder >= 0 && holder !== pageNow) {
-        pageIndex = holder;
+        await tracker.goTo(holder, false);
         await tick();
       }
       document
         .getElementById(`q-${missing.itemId}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return false;
     }
     // What an anonymous form asks to be declared, said on its own fields, brought into view.
@@ -1069,7 +1080,7 @@
       Log.d('FormView', `submit held: declared ${declaredMissing} missing or invalid`);
       document
         .getElementById('declared-identity')
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return false;
     }
     return true;
@@ -1235,6 +1246,13 @@
       win.adopt(e);
       // Worded from the refusal's CODE, never from the server's English (D6).
       error = formSubmitRefusalMessage(e, m.form_guest_submit_failed());
+      // A refusal naming one question (a format, a block) shows the page that holds it.
+      const refused = pageIndexOfRefusal(
+        pages,
+        refusalCode(e),
+        e instanceof SocialApiError ? e.itemId : null
+      );
+      if (refused >= 0 && refused !== pageNow) await tracker.goTo(refused);
       // The form's join changed since this page read it (principle 1): the form is read again so
       // the notice shows what WILL go with the answer, and what the member typed is kept.
       if (refusalCode(e) === FORM_RESPONDENT_FIELDS_CHANGED) await reloadFormKeepingAnswers();
@@ -1704,19 +1722,18 @@
    * the answers, the prices and the send read the whole form regardless of the page.
    */
   const pages = $derived(pagesOf(visibleItems));
-  let pageIndex = $state(0);
-  const pageNow = $derived(clampPage(pageIndex, pages.length));
+  /** Where the reader stands, by page key; back to the first page on a send, an edit and another form. */
+  const tracker = createPageTracker(() => pages, 'FormView');
+  const pageNow = $derived(tracker.now);
+  $effect(() => {
+    // A sent answer starts the next one on the first page, never on the last with the rest hidden.
+    if (submitted) untrack(() => tracker.reset());
+  });
+  /** A priced shop form keeps its running total and order bar on EVERY page, the send only on the last. */
+  const showsOrderBar = $derived(hasProductGrid && !readOnly && !priceUnavailable && !editing);
   const onLastPage = $derived(pageNow === pages.length - 1);
   /** The organiser's message for after the send (G-CONFIRM); never in the body. */
   const confirmation = $derived(confirmationOf(form?.items));
-
-  /** Moves to page `index` and brings the form's top into view. */
-  async function showPage(index: number) {
-    Log.d('FormView', `page ${pageNow} -> ${index} of ${pages.length}`);
-    pageIndex = clampPage(index, pages.length);
-    await tick();
-    document.getElementById('form-pages')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }
 
   /** "Next page": the page's own required questions are judged first, said on their cards. */
   async function nextPage() {
@@ -1727,10 +1744,10 @@
       error = '';
       document
         .getElementById(`q-${missing.itemId}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       return;
     }
-    await showPage(pageNow + 1);
+    await tracker.goTo(pageNow + 1);
   }
   const progressPct = $derived(totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0);
 
@@ -2287,7 +2304,12 @@
     >
       {#each pages as formPage, pageNo (formPage.key)}
         <!-- One page: all of it when the form has no section. A page not shown is hidden, never unmounted. -->
-        <div class="space-y-3 sm:space-y-4" hidden={pageNo !== pageNow}>
+        <div
+          id={pageDomId(formPage.key)}
+          tabindex="-1"
+          class="space-y-3 outline-none sm:space-y-4"
+          hidden={pageNo !== pageNow}
+        >
           {#if formPage.section}
             <FormBlock item={formPage.section} formTitle={form.title} />
           {/if}
@@ -2338,7 +2360,7 @@
       <FormPager
         index={pageNow}
         count={pages.length}
-        onPrevious={() => void showPage(pageNow - 1)}
+        onPrevious={() => void tracker.goTo(pageNow - 1)}
         onNext={() => void nextPage()}
       />
     </div>
@@ -2396,7 +2418,7 @@
 
 <!-- ── Submit bar: sits at the end by default, sticks for good once earned ── -->
 <!-- Hidden while one of several answers is READ: nothing is sent from there, "Fermer" goes back. -->
-{#if form && !loading && !(shownAnswer && !submitted) && (onLastPage || (submitted && !editing))}
+{#if form && !loading && !(shownAnswer && !submitted) && (onLastPage || (submitted && !editing) || showsOrderBar)}
   <!-- `position: sticky`, never `fixed`: .page-scroll-wrap (the ancestor this bar renders
        inside) has `will-change: transform` (app.css, for swipe-nav-between-tabs), which makes
        it the containing block for `position: fixed` descendants - and on real mobile browsers,
@@ -2444,13 +2466,13 @@
     {/if}
     <!-- AN ORDER IS TOTALLED WHERE IT IS PAID, from the first item (owner's mockup, 2026-11-06): a
          form with a priced grid keeps the bar stuck from the start, with the order's recap. -->
-    {#if hasProductGrid && !readOnly && !priceUnavailable && !editing}
+    {#if showsOrderBar}
       <ProductGridOrderBar
         lines={price.gridLines}
         totalCents={calculateTotal()}
         currency={form.currency}
         items={form.items}
-        action={payButton}
+        action={onLastPage ? payButton : undefined}
       />
     {:else}
       <div
