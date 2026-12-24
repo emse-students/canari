@@ -495,7 +495,12 @@ like the theme: not per account, not wiped by a sign-out.
   0 the speaker AND the tap's "sound on" pop (`VideoFeedbackGlyph`) both draw the struck speaker: the
   tap still answers, but never promises a sound the phone cannot make. The device half
   (`deviceSilent`) is what a local-scope video's speaker reads; `effectiveMuted` adds the app-wide
-  answer. iOS has no producer yet, so there the value stays `null` and nothing changes.
+  answer. **iOS** (`canari_ios.mm`, `CanariObserveDeviceVolume`): KVO on
+  `AVAudioSession.outputVolume` pushes the same event, and the page's pull there is a message
+  (`webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`) the shell answers with one event,
+  because WKWebView has no synchronous bridge (`pullDeviceVolume`, `deviceVolumeBridge.pull.test.ts`).
+  The Objective-C half is compiled only by the iOS build; the reading on the iPhone 12 is in the
+  backlog entry `video-sound-sync-and-playback`.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for

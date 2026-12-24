@@ -1,6 +1,6 @@
 ## P2 - Video: sound, A/V sync, the gated switch, seek and CanaReel loading
 
-target: 1.12.3
+target: 1.12.4
 
 ### P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 
@@ -14,6 +14,8 @@ Reading that settles it: pre-release on the Mi 9T, link shaped with the TCP shap
 
 Fixed in #3058 ([video-preparation](../frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes)); shipped in `v1.6.6`. Owed: the `tools/video-av-sync` rows through the Mi 9T's and iPhone 12's own encoders and decoders (the restore rests on one decoded chunk per packet, checked by a `console.error` never observed there) and the pre-pass decode timed on a phone; no row is recorded in device-verification. Also a committed AAC source so a copied-audio row runs in CI: Chrome on Linux has no AAC encoder, so the rig must take a committed source instead of encoding one (`tools/video-av-sync/README.md`).
 
-### P3 - the video speaker does not follow the device volume on iOS (owner, 2026-11-09)
+### P3 - the video speaker follows the device volume: both producers built, owed the phones' readings
 
-Built for Android: the page pulls the current value at attach (`canariAudio.mediaVolume()`) and `DeviceVolumeWatch` (volume-changed broadcast) pushes changes through the `canari-device-volume` event, `deviceVolumeBridge.ts` hands it to `videoSound.deviceVolume`, and the speaker glyph is struck at volume 0 without writing the reader's choice ([video-player](../frontend/modules/video-player.md#the-sound-state)). Owed: iOS `AVAudioSession.outputVolume` by KVO, posting the same event (detail `{ volume }`, a fraction), in the iOS shell like the theme bridge; and the Android reading on the Mi 9T (the Kotlin producer is compiled only by the app build, its arithmetic by `DeviceVolumeTest`): open a video in the feed, press volume down to 0 on the phone, the glyph shows struck, also start the app at volume 0 and reopen it (the glyph is struck at once, with no key press); press up, it shows the reader's own answer again, and the stored `canari-video-sound` never changes.
+Built: Android (`DeviceVolumeWatch`, `canariAudio.mediaVolume()`, arithmetic by `DeviceVolumeTest`) and iOS (`AVAudioSession.outputVolume` KVO in `canari_ios.mm`, `CanariObserveDeviceVolume`, answering the page's `canariDeviceVolume` pull message with the same `canari-device-volume` event; the page side by `deviceVolumeBridge.pull.test.ts`), see [video-player](../frontend/modules/video-player.md#the-sound-state). The two native halves are compiled only by the app builds, so the readings are the proof.
+
+Reading, Mi 9T and iPhone 12 (procedure, taken the day the alpha is installed; not a `Reading owed - ` entry): open a video in the feed, press volume down to 0, the speaker glyph shows struck; also start the app at volume 0 and reopen it (struck at once, with no key press); press up, it shows the reader's own answer again, and the stored `canari-video-sound` never changes. On the iPhone also read the in-app log for `listening for the device volume` and `device volume ... sent` lines (a value that never arrives names the cause: the handler missing, or `outputVolume` unreadable before the audio session is active; then activate the session in the shell and re-read).

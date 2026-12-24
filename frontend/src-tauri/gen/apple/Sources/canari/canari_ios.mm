@@ -898,6 +898,68 @@ static void CanariObserveTheme(void) {
   NSLog(@"[CanariIOS] listening for the app theme");
 }
 
+/// THE DEVICE VOLUME, for the video speaker (backlog video-sound-sync-and-playback). The page shows a
+/// phone at volume 0 as a muted speaker without touching the reader's stored choice, so it needs the
+/// hardware volume: `AVAudioSession.outputVolume`, observed by KVO, pushed as the
+/// `canari-device-volume` event (`detail {volume}`, a fraction; `deviceVolumeBridge.ts`, the same
+/// event Android's `DeviceVolumeWatch` sends). The page also PULLS at attach, through
+/// `webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`, so the order of shell and page
+/// never matters (a cold start at volume 0 would otherwise wait for a key press).
+static void CanariPushDeviceVolume(NSString *why) {
+  float volume = [AVAudioSession sharedInstance].outputVolume;
+  if (!isfinite(volume) || volume < 0.0f || volume > 1.0f) {
+    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);
+    return;
+  }
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil) {
+    NSLog(@"[CanariIOS] device volume %f on %@ with no WebView - dropped", volume, why);
+    return;
+  }
+  NSLog(@"[CanariIOS] device volume %f sent (%@)", volume, why);
+  NSString *js = [NSString
+      stringWithFormat:@"window.dispatchEvent(new CustomEvent('canari-device-volume',{detail:{volume:%f}}));",
+                       volume];
+  [webView evaluateJavaScript:js
+            completionHandler:^(__unused id result, NSError *error) {
+              if (error != nil) {
+                NSLog(@"[CanariIOS] ERROR device volume not delivered to the page: %@", CanariErrorReason(error));
+              }
+            }];
+}
+
+@interface CanariDeviceVolumeHandler : NSObject <WKScriptMessageHandler>
+@end
+@implementation CanariDeviceVolumeHandler
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+  CanariPushDeviceVolume(@"page pull");
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+  if ([keyPath isEqualToString:@"outputVolume"]) {
+    CanariPushDeviceVolume(@"volume changed");
+  }
+}
+@end
+
+static void CanariObserveDeviceVolume(void) {
+  static CanariDeviceVolumeHandler *handler = nil;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil || handler != nil) {
+    return;
+  }
+  handler = [CanariDeviceVolumeHandler new];
+  [webView.configuration.userContentController addScriptMessageHandler:handler name:@"canariDeviceVolume"];
+  [[AVAudioSession sharedInstance] addObserver:handler
+                                    forKeyPath:@"outputVolume"
+                                       options:NSKeyValueObservingOptionNew
+                                       context:NULL];
+  NSLog(@"[CanariIOS] listening for the device volume");
+}
+
 /// WHICH WAY THE APP MAY TURN (owner, 2026-11-09; docs/wiki/frontend/screen-orientation.md). The
 /// iPhone is portrait everywhere except the video and camera screens, which ask through
 /// `webkit.messageHandlers.canariOrientation` (`screenOrientation.svelte.ts`):
@@ -2202,6 +2264,7 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
   CanariApplyWebViewTransparency();
   CanariObserveDocumentScrollRange();
   CanariObserveTheme();
+  CanariObserveDeviceVolume();
   CanariObserveOrientation();
   CanariObserveCamera();
   CanariRegisterCallPageHandlers(@"activation");
