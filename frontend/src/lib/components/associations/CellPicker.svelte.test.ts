@@ -30,11 +30,19 @@ const pressed = (selector: string) =>
 
 describe('CellPicker', () => {
   it('shows the pairs it is given, and a campus with only some of them as not fully ticked', () => {
-    render(new Set([cellOf('ICM', 'gardanne')]));
-    expect(pressed(`[data-cell="${cellOf('ICM', 'gardanne')}"]`)).toBe('true');
-    expect(pressed(`[data-cell="${cellOf('ISMIN', 'gardanne')}"]`)).toBe('false');
+    render(new Set([cellOf('ISMIN', 'gardanne')]));
+    expect(pressed(`[data-cell="${cellOf('ISMIN', 'gardanne')}"]`)).toBe('true');
+    expect(pressed(`[data-cell="${cellOf('Autre', 'gardanne')}"]`)).toBe('false');
     expect(pressed('[data-cell-campus="gardanne"]')).toBe('false');
     expect(pressed('[data-cell-campus="saint-etienne"]')).toBe('false');
+  });
+
+  it('offers only the couples of the grid: no ISMIN at Saint-Etienne, one Autre on each campus', () => {
+    render(new Set());
+    expect(document.querySelector('[data-cell="ISMIN|saint-etienne"]')).toBeNull();
+    expect(document.querySelector('[data-cell="ICM|gardanne"]')).toBeNull();
+    expect(document.querySelector('[data-cell="Autre|saint-etienne"]')).not.toBeNull();
+    expect(document.querySelector('[data-cell="Autre|gardanne"]')).not.toBeNull();
   });
 
   it('a campus box ticks every formation of that campus and no other', () => {
@@ -53,14 +61,14 @@ describe('CellPicker', () => {
   it('a formation box toggles one pair, so two campuses can be reached by one formation each', () => {
     render(new Set());
     document
-      .querySelector<HTMLButtonElement>(`[data-cell="${cellOf('ICM', 'gardanne')}"]`)!
+      .querySelector<HTMLButtonElement>(`[data-cell="${cellOf('ISMIN', 'gardanne')}"]`)!
       .click();
     document
-      .querySelector<HTMLButtonElement>(`[data-cell="${cellOf('ISMIN', 'saint-etienne')}"]`)!
+      .querySelector<HTMLButtonElement>(`[data-cell="${cellOf('PDIS', 'saint-etienne')}"]`)!
       .click();
     flushSync();
-    expect(pressed(`[data-cell="${cellOf('ICM', 'gardanne')}"]`)).toBe('true');
-    expect(pressed(`[data-cell="${cellOf('ISMIN', 'saint-etienne')}"]`)).toBe('true');
+    expect(pressed(`[data-cell="${cellOf('ISMIN', 'gardanne')}"]`)).toBe('true');
+    expect(pressed(`[data-cell="${cellOf('PDIS', 'saint-etienne')}"]`)).toBe('true');
     expect(pressed(`[data-cell="${cellOf('ICM', 'saint-etienne')}"]`)).toBe('false');
   });
 });

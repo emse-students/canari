@@ -125,7 +125,7 @@ describe("the inbox, an institution's potential audience", () => {
     });
     const text = target.querySelector('[data-testid="institution-audience-warning"]')?.textContent;
     expect(text).toContain(m.republication_requests_audience_any_formation());
-    expect(text).toContain(m.profile_campus_gardanne());
+    expect(text).toContain('Gardanne');
     expect(text).not.toContain(m.republication_requests_audience_everyone());
     expect(text).not.toContain(m.republication_requests_audience_staff());
     // Its members are always named, also when it has rules (review of #2965).

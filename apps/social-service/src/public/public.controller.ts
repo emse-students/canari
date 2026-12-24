@@ -20,6 +20,8 @@ import { PosterService, type PublishedCarteResponse } from '../associations/post
 import type { PublishedCarteCard, PublishedCarteUnit } from '../associations/published-carte';
 import { CARTE_ERROR } from '../associations/poster-scope';
 import { parsePublicSpaceParam } from '../spaces/public-space';
+import { GridService } from '../grid/grid.service';
+import { publicGridPayload, type Grid } from '../grid/grid';
 import { internalCoreRequestConfig } from '../internal/core-request';
 import { coreUrl } from '../internal/service-urls';
 import { PostPreviewService, type PostSharePreview } from '../posts/post-preview.service';
@@ -135,8 +137,21 @@ export class PublicController {
     private readonly associations: AssociationsService,
     private readonly products: ProductsService,
     private readonly poster: PosterService,
-    private readonly postPreviews: PostPreviewService
+    private readonly postPreviews: PostPreviewService,
+    private readonly grid: GridService
   ) {}
+
+  /**
+   * THE CAMPUS AND FORMATION GRID (WP-D1b): the campuses, the formations and the couples between
+   * them. Public and read-only: the app draws its pickers from it and MiConnect's enrolment reads it
+   * at run time, so what MiConnect offers can never drift from what Canari holds
+   * (`campus-grid-parity.test.mjs`). Nothing in it is personal.
+   */
+  @Get('campus-grid')
+  async campusGrid(): Promise<Grid> {
+    this.logger.debug('public campus-grid');
+    return publicGridPayload(await this.grid.read());
+  }
 
   /**
    * Lists associations and/or lists. `?type=association|list` restricts; omit for both.
@@ -156,7 +171,11 @@ export class PublicController {
     @Query('type') type?: string,
     @Query('space') rawSpace?: unknown
   ): Promise<PublicAssociation[]> {
-    const space = parsePublicSpaceParam(rawSpace, 'GET public/associations');
+    const space = parsePublicSpaceParam(
+      rawSpace,
+      'GET public/associations',
+      await this.grid.read()
+    );
     const filter =
       type === 'association' || type === 'list' || type === 'institution' ? type : undefined;
     this.logger.debug(
@@ -177,7 +196,11 @@ export class PublicController {
    */
   @Get('associations/slug/:slug')
   async getBySlug(@Param('slug') slug: string, @Query('space') rawSpace?: unknown) {
-    const space = parsePublicSpaceParam(rawSpace, 'GET public/associations/slug');
+    const space = parsePublicSpaceParam(
+      rawSpace,
+      'GET public/associations/slug',
+      await this.grid.read()
+    );
     this.logger.debug(`public getBySlug ${slug}`);
     const a = await this.associations.findBySlug(slug);
     if (space && !(await this.associations.offeredInSpace(space)).has(a.id)) {
@@ -353,7 +376,7 @@ export class PublicController {
   @Get('carte')
   @Header('Cache-Control', 'public, max-age=300')
   async getPublishedCarte(@Query('space') rawSpace?: unknown): Promise<PublicCarteResponse> {
-    const space = parsePublicSpaceParam(rawSpace, 'GET public/carte');
+    const space = parsePublicSpaceParam(rawSpace, 'GET public/carte', await this.grid.read());
     this.logger.debug(
       `public getPublishedCarte ${space ? `${space.formation}:${space.campus}` : '(no space)'}`
     );

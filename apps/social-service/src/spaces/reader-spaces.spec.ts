@@ -46,6 +46,63 @@ describe('readerSpaces', () => {
   });
 });
 
+describe('readerSpaces, several couples (D6 amended 2026-12-24)', () => {
+  const GRID_SPACES: SpacePair[] = [
+    { formation: 'ISMIN', campus: 'gardanne' },
+    { formation: 'ICM', campus: 'saint-etienne' },
+    { formation: 'Autre', campus: 'gardanne' },
+    { formation: 'Autre', campus: 'saint-etienne' },
+  ];
+
+  it('is the set of the couples, on two campuses', () => {
+    expect(
+      readerSpaces(
+        {
+          campus: 'gardanne',
+          cursus: [
+            { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+            { formation: 'ICM', promo: 2026, campus: 'saint-etienne' },
+          ],
+        },
+        GRID_SPACES
+      )
+    ).toEqual([
+      { formation: 'ISMIN', campus: 'gardanne' },
+      { formation: 'ICM', campus: 'saint-etienne' },
+    ]);
+  });
+
+  it('an entry carrying its own campus ignores the account campus', () => {
+    expect(
+      readerSpaces(
+        {
+          campus: 'gardanne',
+          cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        },
+        GRID_SPACES
+      )
+    ).toEqual([{ formation: 'ICM', campus: 'saint-etienne' }]);
+  });
+
+  it('a legacy entry with no campus key takes the account campus (shim)', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+        GRID_SPACES
+      )
+    ).toEqual([{ formation: 'ISMIN', campus: 'gardanne' }]);
+  });
+
+  it('an outside-grid couple opens no space', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }] },
+        GRID_SPACES
+      )
+    ).toEqual([]);
+  });
+});
+
 describe('isStaffProfile (owner, 2026-11-24: staff is a post EMSE or ME, and nothing else)', () => {
   const saved = process.env[REVIEW_COHORT_ENV];
   afterEach(() => {

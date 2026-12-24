@@ -291,6 +291,7 @@ import {
   sameAnswer,
 } from './answer-edit';
 import { pricedQuestionIds, type PriceMatrix, type PricingView } from '../pricing/price-matrix';
+import { loadGrid, NO_GRID } from '../grid/grid';
 import { criteriaContextFor, parseAudienceCondition, parsePriceMatrix } from '../pricing/validate';
 import {
   answerSelections,
@@ -970,7 +971,7 @@ export class FormsService {
     // something asks for one. A plain paid form still pays for no catalogue lookup and still works
     // on an association that has no cotisation at all.
     const tiers = assocId ? await this.userTagService.listCotisationTiers(assocId) : [];
-    const ctx = criteriaContextFor(tiers, input.items ?? []);
+    const ctx = criteriaContextFor(tiers, input.items ?? [], await loadGrid(this.formRepo.manager));
 
     // Validated even when nothing is granted: a grid and a submit condition are not cotisation
     // settings, and refusing them only when a cotisation is involved would let an incomplete grid
@@ -1047,7 +1048,15 @@ export class FormsService {
       form.associationId && productGridsNameCotisation(list)
         ? await this.userTagService.listCotisationTiers(form.associationId)
         : [];
-    const normalised = normaliseProductGridItems(list, criteriaContextFor(tiers, []), form);
+    const normalised = normaliseProductGridItems(
+      list,
+      criteriaContextFor(
+        tiers,
+        [],
+        productGridItems(list).length > 0 ? await loadGrid(this.formRepo.manager) : NO_GRID
+      ),
+      form
+    );
     const grids = productGridItems(normalised);
     if (grids.length > 0) {
       const required = grids.filter((g) => (g as { required?: unknown }).required === true).length;
@@ -8222,7 +8231,12 @@ export class FormsService {
             `${ANONYMOUS_CURSUS_JOIN_MIN_CLIENT_VERSION} (or announcing nothing): asked it instead`
         );
       } else {
-        const declared = declaredIdentityFor(askedOfMember(form), input, identityFormId(form));
+        const declared = declaredIdentityFor(
+          askedOfMember(form),
+          input,
+          identityFormId(form),
+          await loadGrid(this.formRepo.manager)
+        );
         const account = input.userId
           ? await this.pricingFacts.accountIdentity(input.userId, { anonymous: true })
           : null;
@@ -8238,10 +8252,12 @@ export class FormsService {
         askedDeclaredFields(form.guestFields),
         input,
         identityFormId(form),
+        await loadGrid(this.formRepo.manager),
         predatesDeclaredFields(input.clientVersion)
       );
     }
-    declaredIdentityFor([], input, form.id);
+    // Nothing is asked here, so the grid is never read: only a declared field the form did not ask is refused.
+    declaredIdentityFor([], input, form.id, NO_GRID);
     const joined = joinedAccountFields(form);
     if (joined.length === 0 || !input.userId) return accountSnapshot([], null);
     // The names and the campus are read here, from the shared table: the default form (the two

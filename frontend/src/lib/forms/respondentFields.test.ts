@@ -210,13 +210,11 @@ describe('the responses list', () => {
   });
 
   it('writes each cell from the snapshot', () => {
-    expect(identityCellText(member, 'cursus')).toBe(
-      `2024 ICM, 2020 ${m.profile_formation_other()}`
-    );
+    expect(identityCellText(member, 'cursus')).toBe(`2024 ICM, 2020 ${'Autre'}`);
     expect(identityCellText(member, 'status')).toBe(
       `${m.form_respondent_status_student()}, ${m.form_respondent_status_staff()}`
     );
-    expect(identityCellText(member, 'campus')).toBe(m.profile_campus_gardanne());
+    expect(identityCellText(member, 'campus')).toBe('Gardanne');
     expect(identityCellText(null, 'campus')).toBe('');
   });
 

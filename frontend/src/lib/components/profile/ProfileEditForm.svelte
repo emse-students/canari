@@ -11,17 +11,18 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { formationsOfCampus } from '$lib/grid/campusGrid.svelte';
   import {
     CAMPUSES,
     POSTS,
     campusLabel,
+    formationLabel,
     postLabel,
     type Campus,
     type CursusEntry,
     type Post,
   } from '$lib/profile/miconnectProfile';
   import {
-    FORMATIONS,
     profileErrorMessage,
     saveProfile,
     type ProfileEditInput,
@@ -49,9 +50,12 @@
   // The form is a COPY: nothing reaches the server until Save, and a cancelled edit leaves no trace.
   // The props are read once, on purpose - the form is mounted per edit and does not follow them.
   /* svelte-ignore state_referenced_locally */
-  let campus = $state<Campus>(person.campus ?? 'saint-etienne');
+  let campus = $state<Campus>(person.campus ?? CAMPUSES[0] ?? '');
+  // An entry stored before migration core-053 has no campus of its own: it takes the account's.
   /* svelte-ignore state_referenced_locally */
-  let cursus = $state<CursusEntry[]>((person.cursus ?? []).map((c) => ({ ...c })));
+  let cursus = $state<CursusEntry[]>(
+    (person.cursus ?? []).map((c) => ({ ...c, campus: c.campus ?? person.campus ?? undefined }))
+  );
   /* svelte-ignore state_referenced_locally */
   let posts = $state<Post[]>([...(person.posts ?? [])]);
   /* svelte-ignore state_referenced_locally */
@@ -61,8 +65,22 @@
   let saving = $state(false);
   let error = $state('');
 
+  /** The grid's first couple on the person's campus: a new entry offers only couples that exist. */
   function addCursus() {
-    cursus = [...cursus, { formation: 'ICM', promo: new Date().getFullYear() }];
+    const entryCampus = campus || CAMPUSES[0] || '';
+    const formation = formationsOfCampus(entryCampus)[0] ?? '';
+    Log.d('profile.edit', `add cursus ${formation}@${entryCampus}`);
+    cursus = [...cursus, { formation, promo: new Date().getFullYear(), campus: entryCampus }];
+  }
+
+  /** An entry's campus changed: its formation must still be attached there, or it moves to one that is. */
+  function setEntryCampus(entry: CursusEntry, next: string) {
+    entry.campus = next;
+    const offered = formationsOfCampus(next);
+    if (!offered.includes(entry.formation)) {
+      Log.d('profile.edit', `formation ${entry.formation} not attached to ${next}: reset`);
+      entry.formation = offered[0] ?? '';
+    }
   }
 
   function togglePost(post: Post) {
@@ -74,7 +92,11 @@
     error = '';
     const input: ProfileEditInput = {
       campus,
-      cursus: cursus.map((c) => ({ formation: c.formation, promo: Number(c.promo) })),
+      cursus: cursus.map((c) => ({
+        formation: c.formation,
+        promo: Number(c.promo),
+        campus: c.campus,
+      })),
       posts,
       firstName,
       lastName,
@@ -117,9 +139,19 @@
         <div class="flex items-center gap-2">
           <Select
             class="min-w-0 flex-1"
+            accessibleName={m.profile_edit_cursus_campus()}
+            value={entry.campus ?? ''}
+            options={CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) }))}
+            onValueChange={(v) => setEntryCampus(entry, v)}
+          />
+          <Select
+            class="min-w-0 flex-1"
             accessibleName={m.profile_edit_formation()}
             value={entry.formation}
-            options={FORMATIONS.map((f) => ({ value: f, label: f }))}
+            options={formationsOfCampus(entry.campus ?? '').map((f) => ({
+              value: f,
+              label: formationLabel(f),
+            }))}
             onValueChange={(v) => (entry.formation = v)}
           />
           <Input

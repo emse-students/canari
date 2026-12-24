@@ -44,7 +44,31 @@ entries:
       field_key: "attributes.formation"
       label: "Formation :"
       type: "radio-button-group"
-      placeholder: "return [\"ICM\", \"ISMIN\", \"FISA\", \"PDIS\", \"Autre\"]"
+      # Only the formations attached to the campus chosen on the first page (WP-D1b).
+      placeholder: |-
+        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
+        # check a campus or a formation carry this same text, the parity test holds them to it.
+        import logging
+        import os
+        import requests
+
+        def load_grid():
+            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
+            try:
+                answer = requests.get(url, timeout=3)
+                answer.raise_for_status()
+                return answer.json()
+            except Exception as error:
+                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
+                return {"campuses": [], "formations": []}
+        # canari-grid-fetch-end
+
+        try:
+            context = prompt_context
+        except NameError:
+            context = request.context
+        campus = context.get("prompt_data", {}).get("campus")
+        return [{"label": f["label"], "value": f["slug"]} for f in load_grid()["formations"] if campus in f["campuses"]]
       order: 2
       placeholder_expression: true
   - model: authentik_stages_prompt.prompt
@@ -67,7 +91,26 @@ entries:
       field_key: "campus"
       label: "Mon campus :"
       type: "radio-button-group"
-      placeholder: "return [{\"label\": \"Saint-Étienne\", \"value\": \"saint-etienne\"}, {\"label\": \"Gardanne\", \"value\": \"gardanne\"}]"
+      # The choices are Canari's grid, read at run time (WP-D1b): nothing here to keep in step.
+      placeholder: |-
+        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
+        # check a campus or a formation carry this same text, the parity test holds them to it.
+        import logging
+        import os
+        import requests
+
+        def load_grid():
+            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
+            try:
+                answer = requests.get(url, timeout=3)
+                answer.raise_for_status()
+                return answer.json()
+            except Exception as error:
+                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
+                return {"campuses": [], "formations": []}
+        # canari-grid-fetch-end
+
+        return [{"label": c["label"], "value": c["slug"]} for c in load_grid()["campuses"]]
       order: 1
       placeholder_expression: true
       required: true
@@ -118,6 +161,39 @@ entries:
             return True
         ak_message("Coche au moins une case : élève, École, Maison des Élèves ou Alumni.")
         return False
+  # A couple Canari does not hold is impossible at enrolment (WP-D1b, owner 2026-12-24): the choices
+  # above are the grid's own, and this refuses a posted value that was never offered. Fails closed.
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-enrollment-validate-couple"
+    attrs:
+      execution_logging: true
+      expression: |-
+        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
+        # check a campus or a formation carry this same text, the parity test holds them to it.
+        import logging
+        import os
+        import requests
+
+        def load_grid():
+            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
+            try:
+                answer = requests.get(url, timeout=3)
+                answer.raise_for_status()
+                return answer.json()
+            except Exception as error:
+                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
+                return {"campuses": [], "formations": []}
+        # canari-grid-fetch-end
+
+        data = context.get("prompt_data", {})
+        campus = data.get("campus")
+        formation = data.get("attributes", {}).get("formation")
+        for item in load_grid()["formations"]:
+            if item["slug"] == formation and campus in item["campuses"]:
+                return True
+        ak_message("Cette formation n'existe pas sur ce campus.")
+        return False
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
       name: "miconnect-enrollment-validate-promo"
@@ -158,9 +234,10 @@ entries:
         student = bool(prompt_data.get("is_student"))
         formation = attributes.get("formation") if student else None
         promo = attributes.get("promo") if student else None
-        cursus = [{"formation": formation, "promo": int(promo)}] if formation and promo is not None else []
-        posts = [post for key, post in (("post_emse", "EMSE"), ("post_me", "ME"), ("post_alumni", "ALUMNI")) if prompt_data.get(key)]
         campus = prompt_data.get("campus")
+        # Each entry carries its own campus (D6 amended, owner 2026-12-24).
+        cursus = [{"formation": formation, "promo": int(promo), "campus": campus}] if formation and promo is not None else []
+        posts = [post for key, post in (("post_emse", "EMSE"), ("post_me", "ME"), ("post_alumni", "ALUMNI")) if prompt_data.get(key)]
         attributes["school_status"] = "Elève" if student else "Personnel de l'école"
         # The membership read of an Alumni enrolment (D43, 30-sources.yaml), kept like every later one.
         if prompt_data.get("alumni_read"):
@@ -339,6 +416,7 @@ entries:
         - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-formation"]]
         - !Find [authentik_stages_prompt.prompt, [name, "miconnect-enrollment-prompt-promo"]]
       validation_policies:
+        - !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-validate-couple"]]
         - !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-validate-promo"]]
   - model: authentik_stages_user_write.userwritestage
     identifiers:

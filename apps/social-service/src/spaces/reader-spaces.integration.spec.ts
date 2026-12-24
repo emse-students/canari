@@ -310,6 +310,51 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
     expect(icm).toEqual([{ formation: 'ICM', campus: 'saint-etienne' }]);
   });
 
+  it('a person holding two couples on two campuses reads both spaces, SQL and pure alike (D6 amended 2026-12-24)', async () => {
+    const all = (await client.query(`SELECT formation, campus FROM spaces`)).rows as SpacePair[];
+    const key = (s: SpacePair) => `${s.formation}|${s.campus}`;
+    const cases: { id: string; campus: string; cursus: unknown; expected: string[] }[] = [
+      {
+        id: 'twoCampuses',
+        campus: 'gardanne',
+        cursus: [
+          { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+          { formation: 'ICM', promo: 2026, campus: 'saint-etienne' },
+        ],
+        expected: ['ICM|saint-etienne', 'ISMIN|gardanne'],
+      },
+      {
+        // A legacy entry with no campus key takes the account campus (the shim).
+        id: 'legacyEntry',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024 }],
+        expected: ['ISMIN|gardanne'],
+      },
+      {
+        // An entry's own campus wins over the account campus.
+        id: 'ownCampusWins',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        expected: ['ICM|saint-etienne'],
+      },
+    ];
+    await client.query('BEGIN');
+    try {
+      for (const c of cases) {
+        await client.query(
+          `INSERT INTO users (id, admin, campus, cursus, posts) VALUES ($1, false, $2, $3, '{}')`,
+          [c.id, c.campus, JSON.stringify(c.cursus)]
+        );
+        const sql = (await client.query(READER_SPACES_SQL, [c.id])).rows as SpacePair[];
+        const pure = readerSpaces({ campus: c.campus, cursus: c.cursus }, all);
+        expect(sql.map(key).sort()).toEqual(c.expected);
+        expect(pure.map(key).sort()).toEqual(c.expected);
+      }
+    } finally {
+      await client.query('ROLLBACK');
+    }
+  });
+
   it('isCampusStaffSql and campusWideReaderCampus agree for every reader (the staff-by-campus door)', async () => {
     for (const [id, u] of Object.entries(USERS)) {
       const { rows } = await client.query(

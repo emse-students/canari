@@ -390,10 +390,10 @@ built their tables), then `infrastructure/local/apply-local-migrations.sh`.
   compose project but `canari-local`. `local-migrations.test.sh` proves on a real PostgreSQL that seeded
   rows survive a replay and that a second replay is a no-op.
 - **What it cannot do, and what covers it.** The skipped files are the history: 071's `INSERT INTO spaces` is
-  never replayed (and its `FSSS` rows are refused by the CHECK 187 narrowed). `local-stack-up` therefore
-  runs `make seed-local-spaces` after the replay: `infrastructure/local/spaces-seed-sql.mjs` reads
-  `SPACE_FORMATIONS` x `SPACE_CAMPUSES` from `space.entity.ts` (never a copy of 071) and inserts every
-  pair, idempotently (`local-spaces-seed.test.mjs`). Other seeded data still needs `tools/dev-seed`.
+  never replayed. `local-stack-up` therefore runs `make seed-local-spaces` after the replay:
+  `infrastructure/local/spaces-seed-sql.mjs` prints migrations 246 (the campus and formation grid, WP-D1b)
+  and 247 (the four couples that do not exist) verbatim, with one `spaces` row per couple between them,
+  idempotently (`local-spaces-seed.test.mjs`). Other seeded data still needs `tools/dev-seed`.
 
 ## Local services (Docker Compose)
 

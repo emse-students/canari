@@ -6,8 +6,9 @@ import type { SpaceCampus, SpaceFormation } from './space.entity';
 /**
  * WHO SEES WHAT, STATED ONCE: the readers of spaces (WP6b, docs/wiki/profiles-and-access.md).
  *
- * A reader's SPACES are the formation x campus pairs whose formation is one of their cursus
- * formations and whose campus is their campus (D16). No campus or no cursus is no space at all.
+ * A reader's SPACES are the formation x campus pairs that are COUPLES of their cursus: each entry
+ * names a formation and a campus (D16, D6 amended 2026-12-24: a person may hold several couples, on
+ * different campuses). An entry with no campus, or a couple that is not a space, opens nothing.
  * Every server read that serves a post, an event or an announcement asks the SQL below, and the
  * pure `readerSpaces` is its twin - `reader-spaces.integration.spec.ts` runs both against a real
  * PostgreSQL and fails the day they disagree.
@@ -39,7 +40,7 @@ export interface ReaderProfile {
   /** The reader's id, when known: a review account has no space, whatever its profile. */
   id?: string;
   campus: string | null;
-  /** jsonb `[{formation, promo}]`; anything that is not an array is no cursus. */
+  /** jsonb `[{formation, promo, campus}]`; anything that is not an array is no cursus. */
   cursus: unknown;
 }
 
@@ -85,15 +86,20 @@ export function isStaffProfile(user: StaffProfile): boolean {
  */
 export function readerSpaces(user: ReaderProfile, spaces: readonly SpacePair[]): SpacePair[] {
   if (isInReviewCohort(user.id)) return [];
-  if (!user.campus || !Array.isArray(user.cursus)) return [];
-  const formations = new Set(
-    (user.cursus as unknown[])
-      .map((entry) =>
-        entry && typeof entry === 'object' ? (entry as { formation?: unknown }).formation : null
-      )
-      .filter((f): f is string => typeof f === 'string')
-  );
-  return spaces.filter((s) => s.campus === user.campus && formations.has(s.formation));
+  if (!Array.isArray(user.cursus)) return [];
+  // D6 AMENDED (owner, 2026-12-24): a person holds SEVERAL couples, each cursus entry carrying its
+  // own campus (ISMIN Gardanne AND ICM Saint-Etienne, a change of campus mid-schooling). Their spaces
+  // are the set of those couples. An entry that carries NO campus is a LEGACY entry (stored before
+  // migration core-053 and not re-copied by a sign-in since): it takes the account's `campus`, as
+  // every entry did until then (`legacy-compatibility.md`). It goes with that shim.
+  const couples = new Set<string>();
+  for (const entry of user.cursus as unknown[]) {
+    const e = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    if (typeof e.formation !== 'string') continue;
+    const campus = typeof e.campus === 'string' ? e.campus : user.campus;
+    if (campus) couples.add(`${e.formation}|${campus}`);
+  }
+  return spaces.filter((s) => couples.has(`${s.formation}|${s.campus}`));
 }
 
 /**
@@ -112,13 +118,20 @@ export function campusWideReaderCampus(user: StaffProfile): string | null {
 // row) and uses its own inner aliases, each distinct, so nesting never shadows a name.
 
 /**
- * Space row `space` is one of user row `user`'s spaces. Containment (`@>`) rather than
+ * Space row `space` is one of user row `user`'s spaces: a COUPLE of the cursus - an entry naming the
+ * space's formation AND campus (D6 amended 2026-12-24: several couples per person) - or, for a LEGACY
+ * entry with no `campus` key (shim, removed with migration core-053's last stragglers: its rate is the
+ * query in `legacy-compatibility.md`), the formation on the account's own campus. Containment (`@>`) rather than
  * `jsonb_array_elements`: a malformed `cursus` (not an array) simply contains nothing, where the
  * function would raise and take every reader's query down with one bad row. A review account has
  * none (`review-cohort.ts`).
  */
 export function isReaderSpaceSql(space: string, user: string): string {
-  return `(${space}.campus = ${user}.campus AND ${user}.cursus @> jsonb_build_array(jsonb_build_object('formation', ${space}.formation)) AND NOT ${inReviewCohortSql(`${user}.id`)})`;
+  return `((${user}.cursus @> jsonb_build_array(jsonb_build_object('formation', ${space}.formation, 'campus', ${space}.campus))
+      OR (${user}.campus = ${space}.campus
+          AND jsonb_typeof(${user}.cursus) = 'array'
+          AND jsonb_path_exists(${user}.cursus, '$[*] ? (@.formation == $f && !exists(@.campus))', jsonb_build_object('f', ${space}.formation))))
+    AND NOT ${inReviewCohortSql(`${user}.id`)})`;
 }
 
 /**

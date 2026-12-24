@@ -3,6 +3,7 @@ import { DataSource, IsNull, MoreThan, Not, type Repository } from 'typeorm';
 import { User } from './entities/user.entity';
 import { MiconnectAccountClient } from './miconnect-account.client';
 import { profileOfAccount } from './miconnect-account-claims';
+import { loadGrid, type Grid } from './grid';
 import { profileChanges } from './miconnect-profile';
 import { schoolMailDigestKey } from './school-mail-digest';
 import { updateUserColumnsIfUnchanged, UserRowGoneError } from './user-write';
@@ -149,6 +150,8 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
   }
 
   private async scan(repo: Repository<User>, summary: SyncSummary): Promise<void> {
+    // The grid is read ONCE per run: it changes only when an admin edits it, never mid-scan.
+    const grid = await loadGrid(this.dataSource);
     let after = '';
     let consecutiveFailures = 0;
     for (;;) {
@@ -162,7 +165,7 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
       for (const row of page) {
         after = row.id;
         summary.scanned++;
-        const failed = await this.syncOne(repo, row, summary);
+        const failed = await this.syncOne(repo, row, summary, grid);
         consecutiveFailures = failed ? consecutiveFailures + 1 : 0;
         if (consecutiveFailures >= SYNC_MAX_CONSECUTIVE_FAILURES) {
           summary.aborted = true;
@@ -176,7 +179,12 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
   }
 
   /** Handles one account; answers true when MiConnect could not be read (counts toward the abort). */
-  private async syncOne(repo: Repository<User>, row: User, summary: SyncSummary): Promise<boolean> {
+  private async syncOne(
+    repo: Repository<User>,
+    row: User,
+    summary: SyncSummary,
+    grid: Grid
+  ): Promise<boolean> {
     const who = row.id.slice(0, 8);
     try {
       const read = await this.accounts.read(row.miconnectUuid as string);
@@ -196,7 +204,7 @@ export class MiconnectProfileSyncService implements OnModuleInit, OnModuleDestro
         this.logger.warn(`[MICONNECT_SYNC] ${who}: MiConnect has no such account, row left as is`);
         return false;
       }
-      const { profile, names } = profileOfAccount(read.account, who);
+      const { profile, names } = profileOfAccount(read.account, who, grid);
       // positiveOnly: a value MiConnect does not hold never erases a stored one.
       const diff = profileChanges(row, names, profile, { positiveOnly: true });
       if (diff.lostCampus || diff.lostCursus) {

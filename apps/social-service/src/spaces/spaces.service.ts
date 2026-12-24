@@ -4,6 +4,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { Association } from '../associations/entities/association.entity';
 import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
+import { assertRuleInGrid, loadGrid } from '../grid/grid';
 import { AssociationAudience } from './association-audience.entity';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { associationNotFoundBody, spaceNotFoundBody } from '../common/refusal-codes';
@@ -531,6 +532,9 @@ export class SpacesService {
         type: string;
       }[];
       if (!locked) throw new NotFoundException(associationNotFoundBody());
+      // Every named campus, formation and couple must be of the grid (typed 400, never a foreign key 500).
+      const grid = await loadGrid(manager);
+      for (const rule of rules) assertRuleInGrid(grid, rule);
       this.judged('write', associationId, () => assertAudienceAllowedForType(locked.type, rules));
       if (!actor.isGlobalAdmin) {
         const current = (await manager.find(AssociationAudience, { where: { associationId } })).map(

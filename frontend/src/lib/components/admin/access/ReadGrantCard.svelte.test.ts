@@ -38,14 +38,14 @@ it('draws one chip per scope held, grouped under its campus', () => {
   const { target } = render([
     grant('gardanne', 'ISMIN'),
     grant('saint-etienne', null),
-    grant('gardanne', 'ICM'),
+    grant('gardanne', 'Autre'),
   ]);
   const terms = [...target.querySelectorAll('dt')].map((d) => d.textContent!.trim());
-  expect(terms).toEqual([m.profile_campus_saint_etienne(), m.profile_campus_gardanne()]);
+  expect(terms).toEqual(['Saint-Étienne', 'Gardanne']);
   const chips = [...target.querySelectorAll('[data-testid="read-grant-chip"]')].map((c) =>
     c.textContent!.trim()
   );
-  expect(chips).toEqual([m.readaccess_whole_campus(), 'ICM', 'ISMIN']);
+  expect(chips).toEqual([m.readaccess_whole_campus(), 'ISMIN', 'Autre']);
 });
 
 it('says so when the person holds nothing yet', () => {

@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import AnnouncementSection from '$lib/components/admin/platform/AnnouncementSection.svelte';
+  import CampusesSection from '$lib/components/admin/platform/CampusesSection.svelte';
   import DataSection from '$lib/components/admin/platform/DataSection.svelte';
   import FeaturesSection from '$lib/components/admin/platform/FeaturesSection.svelte';
   import MaintenanceSection from '$lib/components/admin/platform/MaintenanceSection.svelte';
@@ -56,6 +57,8 @@
   <FeaturesSection {title} />
 {:else if section === 'data'}
   <DataSection {title} />
+{:else if section === 'campuses'}
+  <CampusesSection {title} />
 {:else if section === 'announcement'}
   <AnnouncementSection {title} />
 {:else if section === 'schemes'}

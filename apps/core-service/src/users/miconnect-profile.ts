@@ -2,19 +2,26 @@ import { Logger } from '@nestjs/common';
 import { NO_SCHOOL_MAIL, readSchoolMail, type StoredMailClass } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
 import type { User } from './entities/user.entity';
+import { hasCampus, hasCouple, hasFormation, type Grid } from './grid';
 
-/** The campuses MiConnect enrols a person on (D6: the person's own choice, never deduced). */
-export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
 /** The posts a person may hold (D1: cumulative with a cursus). */
 export const POSTS = ['EMSE', 'ME', 'ALUMNI'] as const;
 
-export type Campus = (typeof CAMPUSES)[number];
+/** A campus slug, as the grid holds it (`campuses`): data since WP-D1b, never a closed list in the code. */
+export type Campus = string;
 export type Post = (typeof POSTS)[number];
 
-/** One line of a person's schooling: a formation and the year they entered it. */
+/**
+ * One line of a person's schooling: a formation, the year they entered it and the campus it was
+ * followed on. A person may hold several couples on different campuses (D6 amended, owner 2026-12-24),
+ * so the campus belongs to the ENTRY; `users.campus` is the HOME campus. Always present on a stored
+ * entry (migration core-053, and the parser fills it from the claim's `campus`); optional in the type
+ * because an older profile may not carry it.
+ */
 export interface CursusEntry {
   formation: string;
   promo: number;
+  campus?: string;
 }
 
 /** What Canari stores of the MiConnect profile - the four columns the OIDC callback replaces. */
@@ -96,14 +103,16 @@ export function readSignInViaAlumni(claims: MiconnectClaims, who = 'an account')
  * not guessed at - a value the provider should never send is the provider's defect to see. A
  * well-formed cursus entry whose FORMATION no space names is kept and said (see below).
  *
+ * @param grid - The campus and formation grid the claims are checked against (WP-D1b).
  * @param who - A short label of the account for the warnings (never the full id).
  */
 export function parseProfileClaims(
   claims: MiconnectClaims,
+  grid: Grid,
   who = 'an account',
   schoolMailGranted = false
 ): MiconnectProfile {
-  const campus = CAMPUSES.find((c) => c === claims.campus) ?? null;
+  const campus = hasCampus(grid, claims.campus) ? claims.campus : null;
   if (claims.campus !== undefined && campus === null) {
     logger.warn(`profile claim: unknown campus ${JSON.stringify(claims.campus)} dropped`);
   }
@@ -119,12 +128,25 @@ export function parseProfileClaims(
         // which is the definition of staff - and hand the person the staff public and the whole
         // campus agenda. Ignored, because it matches no space (`isReaderSpaceSql` is an exact
         // containment). Said, because until now such a person had no space and nothing told why.
-        if (!FORMATIONS.some((f) => f === e.formation)) {
+        // THE ENTRY'S OWN CAMPUS (D6 amended): the claim's entry names it, else the account's campus
+        // (an older MiConnect profile). Kept even when it is outside the grid: the account works,
+        // opens no space for it, and the platform settings screen counts it ([OUTSIDE_GRID]).
+        const entryCampus =
+          typeof e.campus === 'string' && e.campus ? e.campus : (campus ?? undefined);
+        if (!hasFormation(grid, e.formation)) {
           logger.warn(
             `[UNKNOWN_FORMATION] ${who}: cursus formation ${JSON.stringify(e.formation)} matches no space - kept, opens nothing`
           );
+        } else if (!hasCouple(grid, e.formation, entryCampus)) {
+          logger.warn(
+            `[OUTSIDE_GRID] ${who}: cursus couple ${e.formation}:${entryCampus ?? 'no campus'} is not attached in the grid - kept, opens nothing`
+          );
         }
-        cursus.push({ formation: e.formation, promo: e.promo as number });
+        cursus.push(
+          entryCampus === undefined
+            ? { formation: e.formation, promo: e.promo as number }
+            : { formation: e.formation, promo: e.promo as number, campus: entryCampus }
+        );
       } else {
         logger.warn(`profile claim: malformed cursus entry ${JSON.stringify(entry)} dropped`);
       }
@@ -184,7 +206,12 @@ export function parseProfileClaims(
 export function sameCursus(a: CursusEntry[], b: CursusEntry[]): boolean {
   return (
     a.length === b.length &&
-    a.every((e, i) => e.formation === b[i].formation && e.promo === b[i].promo)
+    a.every(
+      (e, i) =>
+        e.formation === b[i].formation &&
+        e.promo === b[i].promo &&
+        (e.campus ?? null) === (b[i].campus ?? null)
+    )
   );
 }
 
@@ -274,9 +301,6 @@ export function cursusViewsOf(user: {
   return views;
 }
 
-/** The formations a cursus may name (D4): `Autre` is the one bucket for masters, doctorates, the rest. */
-export const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre'] as const;
-
 /** The oldest and newest entry year an edit accepts - a typo guard, not a school rule. */
 const PROMO_MIN = 1900;
 const PROMO_MAX = 2100;
@@ -329,7 +353,8 @@ export interface ProfileEditProblem {
  * authentik's enrolment flow does not guard.
  */
 export function validateProfileEdit(
-  input: unknown
+  input: unknown,
+  grid: Grid
 ): { ok: true; profile: ProfileSnapshot } | { ok: false; problems: ProfileEditProblem[] } {
   const problems: ProfileEditProblem[] = [];
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -337,7 +362,7 @@ export function validateProfileEdit(
   }
   const body = input as Record<string, unknown>;
 
-  const campus = CAMPUSES.find((c) => c === body.campus);
+  const campus = hasCampus(grid, body.campus) ? body.campus : undefined;
   if (!campus) problems.push({ field: 'campus', reason: 'unknown campus' });
 
   const cursus: CursusEntry[] = [];
@@ -348,18 +373,25 @@ export function validateProfileEdit(
   } else {
     for (const entry of body.cursus as unknown[]) {
       const e = entry as Partial<CursusEntry> | null;
-      const formation = FORMATIONS.find((f) => f === e?.formation);
+      const formation = hasFormation(grid, e?.formation) ? e?.formation : undefined;
       const promo = e?.promo;
-      if (
+      // The entry's campus: its own (several couples, D6 amended), else the home campus of the edit.
+      const entryCampus = typeof e?.campus === 'string' && e.campus ? e.campus : campus;
+      if (formation && entryCampus && !hasCouple(grid, formation, entryCampus)) {
+        // THE CHOICE IS IMPOSSIBLE (owner, 2026-12-24): a couple that is not attached is refused here
+        // as MiConnect's enrolment refuses it, never stored and left to be counted outside the grid.
+        problems.push({ field: 'cursus', reason: 'formation not attached to that campus' });
+      } else if (
         !formation ||
         !Number.isInteger(promo) ||
         (promo as number) < PROMO_MIN ||
         (promo as number) > PROMO_MAX
       ) {
         problems.push({ field: 'cursus', reason: 'unknown formation or impossible entry year' });
-      } else {
-        cursus.push({ formation, promo: promo as number });
+      } else if (entryCampus) {
+        cursus.push({ formation, promo: promo as number, campus: entryCampus });
       }
+      // No campus at all: the campus problem above already says so, one problem per fault.
     }
   }
 

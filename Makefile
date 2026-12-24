@@ -337,6 +337,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
 	@bun .github/scripts/tests/no-long-dashes.test.mjs
+	@bun .github/scripts/tests/campus-grid-parity.test.mjs
 	@bun .github/scripts/tests/request-body-leaves-copies.test.mjs
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
@@ -707,11 +708,11 @@ local-stack-up:
 	@$(MAKE) --no-print-directory apply-local-migrations
 	@$(MAKE) --no-print-directory seed-local-spaces
 
-# LES ESPACES (formation x campus), LUS DANS LES CONSTANTES DE L'ENTITE (pas copiés de 071, un fichier
+# LA GRILLE (campus, formations) ET SES ESPACES: les migrations 246 et 247 lues telles quelles (des fichiers
 # de données que le rejeu saute). Idempotent. Voir infrastructure/local/spaces-seed-sql.mjs.
 seed-local-spaces:
 	@bun infrastructure/local/spaces-seed-sql.mjs | $(LOCAL_COMPOSE) exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U admin -d auth_db
-	@echo "local spaces: every formation x campus pair of space.entity.ts seeded"
+	@echo "local spaces: the grid (migrations 246 and 247) and its spaces seeded"
 
 # LES FICHIERS DE MIGRATION, REJOUÉS SUR LA BASE LOCALE (2026-11-30). Le schéma local vient de
 # `synchronize` ; sans ceci, une table que SEULE une migration crée (090, 071) n'existait jamais ici.

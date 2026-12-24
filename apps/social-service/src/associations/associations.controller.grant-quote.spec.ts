@@ -8,6 +8,7 @@ import {
   PERM_FLAG_KEY,
 } from './guards/global-admin-or-association-role.guard';
 import { ProductsService } from './products.service';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * THE CASH SALE'S QUOTE IS GUARDED EXACTLY LIKE THE SALE (user, 2026-10-29).
@@ -49,7 +50,8 @@ describe('AssociationsController.quoteCashSale - the guards of the sale it quote
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     await controller.quoteCashSale('asso-a', 'prod-1', 'user-1');

@@ -18,6 +18,7 @@ export default defineConfig({
     setupFiles: [
       './src/test/locale.ts',
       './src/test/noRealNetwork.ts',
+      './src/test/campusGrid.ts',
       './src/test/emojiWarmUp.ts',
     ],
     globals: true,

@@ -5,6 +5,7 @@ import { AssociationsService } from '../associations/associations.service';
 import { ProductsService } from '../associations/products.service';
 import { PosterService } from '../associations/poster.service';
 import { PostPreviewService } from '../posts/post-preview.service';
+import { testGridService } from '../grid/grid.fixture';
 
 describe('PublicController.getPublishedCarte (WP-CARTO-1, one live map per space)', () => {
   function makeController(
@@ -19,7 +20,8 @@ describe('PublicController.getPublishedCarte (WP-CARTO-1, one live map per space
       associations as unknown as AssociationsService,
       {} as ProductsService,
       poster,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, getPublished, getSoleLegacyPublished };
   }
@@ -129,7 +131,8 @@ describe('PublicController - the association directory of one space (owner, 2026
       { list, offeredInSpace, findBySlug, listMembersPublic } as unknown as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, list, offeredInSpace };
   }
@@ -215,7 +218,8 @@ describe("PublicController.getMemberAvatar (a public roster row's photo)", () =>
       { publicMemberUserId } as unknown as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
   }
 
@@ -390,7 +394,8 @@ describe('PublicController.getCotisantStatus (WP-COT-4, inbound Cercle check)', 
       associations,
       products,
       {} as PosterService,
-      {} as PostPreviewService
+      {} as PostPreviewService,
+      testGridService()
     );
     return { controller, getCotisantStatusBySlug };
   }
@@ -441,7 +446,8 @@ describe('PublicController - shared post link previews', () => {
       {} as AssociationsService,
       {} as ProductsService,
       {} as PosterService,
-      previews as PostPreviewService
+      previews as PostPreviewService,
+      testGridService()
     );
   }
 

@@ -1,11 +1,14 @@
 import { m } from '$lib/paraglide/messages';
+import { gridCampusLabel, gridFormationLabel } from '$lib/grid/campusGrid.svelte';
 
-/** The campuses MiConnect enrols a person on. Mirrors `core-service` `CAMPUSES`. */
-export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
+// The campuses and the formations are DATA, edited in the platform settings (WP-D1b, owner 2026-12-24):
+// the reactive lists live in the grid store and are re-exported here, where the profile code reads them.
+export { CAMPUSES, FORMATIONS } from '$lib/grid/campusGrid.svelte';
 /** The posts a person may hold, cumulative with a cursus. Mirrors `core-service` `POSTS`. */
 export const POSTS = ['EMSE', 'ME', 'ALUMNI'] as const;
 
-export type Campus = (typeof CAMPUSES)[number];
+/** A campus slug, as the grid names it. */
+export type Campus = string;
 export type Post = (typeof POSTS)[number];
 
 /**
@@ -20,15 +23,20 @@ export function holdsStaffPost(posts: readonly Post[] | null | undefined): boole
   return (posts ?? []).some((p) => STAFF_POSTS.includes(p));
 }
 
-/** One line of a person's schooling: a formation and the year they entered it. */
+/**
+ * One line of a person's schooling: a formation, the year they entered it and the campus it is followed
+ * on (D6 amended 2026-12-24: a person may hold several couples, on different campuses). `campus` is
+ * absent only on an entry stored before migration core-053.
+ */
 export interface CursusEntry {
   formation: string;
   promo: number;
+  campus?: string;
 }
 
-/** The localized name of a campus. */
+/** The name of a campus, as the platform admin set it. */
 export function campusLabel(campus: Campus): string {
-  return campus === 'gardanne' ? m.profile_campus_gardanne() : m.profile_campus_saint_etienne();
+  return gridCampusLabel(campus);
 }
 
 /** The localized name of a post. */
@@ -43,11 +51,10 @@ export function postLabel(post: Post): string {
   }
 }
 
-/** The formations MiConnect knows (D4). Mirrors `social-service` `SPACE_FORMATIONS`. */
-export const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre'] as const;
-export type Formation = (typeof FORMATIONS)[number];
+/** A formation slug, as the grid names it. */
+export type Formation = string;
 
-/** The localized name of a formation: the four acronyms stand for themselves, the rest is "Other". */
+/** The name of a formation, as the platform admin set it. */
 export function formationLabel(formation: Formation): string {
-  return formation === 'Autre' ? m.profile_formation_other() : formation;
+  return gridFormationLabel(formation);
 }

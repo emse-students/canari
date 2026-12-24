@@ -89,12 +89,12 @@ it('a box in the sheet saves at once, and the toast undoes it with the inverse w
   const target = await render();
   target.querySelector<HTMLButtonElement>('[data-testid="read-grant-card"] button')!.click();
   flushSync();
-  const box = document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ICM"]')!;
+  const box = document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ISMIN"]')!;
   expect(box.checked).toBe(false);
 
   box.click();
   await vi.waitFor(() =>
-    expect(api.setReadGrant).toHaveBeenCalledWith('u1', 'gardanne', 'ICM', true)
+    expect(api.setReadGrant).toHaveBeenCalledWith('u1', 'gardanne', 'ISMIN', true)
   );
   // Re-read after the write: the server is the truth.
   await vi.waitFor(() => expect(api.listReadGrants).toHaveBeenCalledTimes(2));
@@ -103,15 +103,15 @@ it('a box in the sheet saves at once, and the toast undoes it with the inverse w
   expect(toast.message).toBe(
     m.readaccess_granted_toast({
       name: 'Name u1',
-      campus: m.profile_campus_gardanne(),
-      scope: 'ICM',
+      campus: 'Gardanne',
+      scope: 'ISMIN',
     })
   );
   expect(toast.action?.label).toBe(m.common_undo_label());
 
   toast.action!.run();
   await vi.waitFor(() =>
-    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'ICM', false)
+    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'ISMIN', false)
   );
   // The undo is not itself offered for undoing.
   await vi.waitFor(() => expect(api.listReadGrants).toHaveBeenCalledTimes(3));
@@ -155,17 +155,17 @@ it('an older re-read landing after a newer one is dropped: B stays ticked, the n
   api.listReadGrants.mockReturnValueOnce(afterA.promise).mockReturnValueOnce(afterB.promise);
 
   const boxA = () =>
-    document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ICM"]')!;
+    document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ISMIN"]')!;
   const boxB = () =>
-    document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|PDIS"]')!;
+    document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|Autre"]')!;
   boxA().click();
   await vi.waitFor(() => expect(api.listReadGrants).toHaveBeenCalledTimes(2));
   boxB().click();
   await vi.waitFor(() => expect(api.listReadGrants).toHaveBeenCalledTimes(3));
 
-  afterB.resolve({ grants: [GRANT, cell('ICM'), cell('PDIS')], journal: JOURNAL });
+  afterB.resolve({ grants: [GRANT, cell('ISMIN'), cell('Autre')], journal: JOURNAL });
   await vi.waitFor(() => expect(boxB().getAttribute('aria-busy')).toBe('false'));
-  afterA.resolve({ grants: [GRANT, cell('ICM')], journal: JOURNAL });
+  afterA.resolve({ grants: [GRANT, cell('ISMIN')], journal: JOURNAL });
   await vi.waitFor(() => expect(boxA().getAttribute('aria-busy')).toBe('false'));
   flushSync();
 
@@ -174,12 +174,12 @@ it('an older re-read landing after a newer one is dropped: B stays ticked, the n
   const chips = [...target.querySelectorAll('[data-testid="read-grant-chip"]')].map((c) =>
     c.textContent!.trim()
   );
-  expect(chips).toContain('PDIS');
+  expect(chips).toContain('Autre');
 
   // The next click on B is a revoke only because B IS held.
   boxB().click();
   await vi.waitFor(() =>
-    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'PDIS', false)
+    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'Autre', false)
   );
 });
 
@@ -189,7 +189,7 @@ it('a box still saving is marked busy, and a click on it is put back', async () 
   flushSync();
   const write = deferred<void>();
   api.setReadGrant.mockReturnValueOnce(write.promise);
-  const box = document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ICM"]')!;
+  const box = document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ISMIN"]')!;
   box.click();
   flushSync();
   expect(box.getAttribute('aria-busy')).toBe('true');
@@ -207,7 +207,7 @@ it('the last change is undoable from inside the sheet, where the focus trap keep
   const target = await render();
   target.querySelector<HTMLButtonElement>('[data-testid="read-grant-card"] button')!.click();
   flushSync();
-  document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ICM"]')!.click();
+  document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ISMIN"]')!.click();
   const row = await vi.waitFor(() => {
     const el = document.querySelector('[data-testid="read-grant-last-change"]');
     expect(el).not.toBeNull();
@@ -218,7 +218,7 @@ it('the last change is undoable from inside the sheet, where the focus trap keep
   expect(undo.textContent!.trim()).toBe(m.common_undo_label());
   undo.click();
   await vi.waitFor(() =>
-    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'ICM', false)
+    expect(api.setReadGrant).toHaveBeenLastCalledWith('u1', 'gardanne', 'ISMIN', false)
   );
   flushSync();
   expect(document.querySelector('[data-testid="read-grant-last-change"]')).toBeNull();
@@ -242,7 +242,7 @@ it('"Ajouter" opens the sheet for the person picked, and only then clears the fi
   expect(addForm(FIELD).input.value).toBe('Rita');
   addForm(FIELD).submit();
   await vi.waitFor(() =>
-    expect(document.querySelector('input[data-cell="r2|gardanne|ICM"]')).not.toBeNull()
+    expect(document.querySelector('input[data-cell="r2|gardanne|ISMIN"]')).not.toBeNull()
   );
   await vi.waitFor(() => expect(addForm(FIELD).input.value).toBe(''));
   expect(api.setReadGrant).not.toHaveBeenCalled();
@@ -262,7 +262,7 @@ it("a write landing after its sheet closed never puts its undo row in another pe
   flushSync();
   const write = deferred<void>();
   api.setReadGrant.mockReturnValueOnce(write.promise);
-  document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ICM"]')!.click();
+  document.querySelector<HTMLInputElement>('input[data-cell="u1|gardanne|ISMIN"]')!.click();
   flushSync();
   // Close u1's sheet with the write still in flight, and open u2's.
   [...document.querySelectorAll<HTMLButtonElement>('button')]
@@ -272,7 +272,7 @@ it("a write landing after its sheet closed never puts its undo row in another pe
   edit(1).click();
   flushSync();
   await vi.waitFor(() =>
-    expect(document.querySelector('input[data-cell="u2|gardanne|ICM"]')).not.toBeNull()
+    expect(document.querySelector('input[data-cell="u2|gardanne|ISMIN"]')).not.toBeNull()
   );
 
   write.resolve();

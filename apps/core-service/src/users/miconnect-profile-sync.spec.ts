@@ -14,6 +14,7 @@ import {
 } from './miconnect-account.client';
 import { claimsOfAccount } from './miconnect-account-claims';
 import { parseProfileClaims } from './miconnect-profile';
+import { TEST_GRID, testGridQuery } from './grid.fixture';
 import { schoolMailDigestOf } from './school-mail-digest';
 
 const KEY = 'k'.repeat(40);
@@ -101,7 +102,7 @@ function fakeRepo(rows: Row[]) {
   const repo = { find, findOne, update, count, createQueryBuilder };
   const getRepository = jest.fn(() => repo);
   return {
-    dataSource: { getRepository } as unknown as DataSource,
+    dataSource: { getRepository, query: testGridQuery } as unknown as DataSource,
     repo: repo as unknown as Repository<User>,
     update,
     find,
@@ -203,7 +204,7 @@ describe('MiconnectProfileSyncService', () => {
       names.displayName,
       names.firstName,
       names.lastName,
-      parseProfileClaims(claims, 'x', schoolMailGranted)
+      parseProfileClaims(claims, TEST_GRID, 'x', schoolMailGranted)
     );
     // Sync: the same account, the same starting row.
     const syncTable = [base('a1', 'u1')];

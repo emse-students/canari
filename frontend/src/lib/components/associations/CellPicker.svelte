@@ -15,7 +15,8 @@
     toggleGroup,
     type Cell,
   } from '$lib/associations/audienceRules';
-  import { CAMPUSES, FORMATIONS, campusLabel, formationLabel } from '$lib/profile/miconnectProfile';
+  import { CAMPUSES, campusLabel, formationLabel } from '$lib/profile/miconnectProfile';
+  import { formationsOfCampus } from '$lib/grid/campusGrid.svelte';
   import { m } from '$lib/paraglide/messages';
 
   interface Props {
@@ -53,7 +54,7 @@
         </span>
       </Button>
       <div class="mt-2 flex flex-wrap gap-2">
-        {#each FORMATIONS as formation (formation)}
+        {#each formationsOfCampus(campus) as formation (formation)}
           {@const cell = cellOf(formation, campus)}
           {@const reached = cells.has(cell)}
           <Button

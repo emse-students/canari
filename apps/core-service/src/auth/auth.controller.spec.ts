@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { TEST_GRID } from '../users/grid.fixture';
 import {
   BadRequestException,
   ConflictException,
@@ -860,7 +861,8 @@ describe('AuthController sessions', () => {
         isAccessBlockedByMaintenance: jest.fn().mockReturnValue(false),
       };
       return new AuthController(
-        users as never,
+        // The sign-in reads the campus and formation grid to parse the profile claims.
+        { readGrid: jest.fn().mockResolvedValue(TEST_GRID), ...users } as never,
         platform as never,
         sessions as unknown as AuthSessionsService,
         { enabled: false } as never,

@@ -28,6 +28,7 @@ import {
   type AccountIdentity,
 } from './respondent-identity';
 import { cursusSourceOf, showsCursusSource } from './respondent-source';
+import { TEST_GRID } from '../grid/grid.fixture';
 
 /**
  * THE RESPONDENT'S ACCOUNT FIELDS A FORM JOINS TO EACH ANSWER (owner, 2026-11-16).
@@ -199,16 +200,18 @@ describe('the respondent account fields of a form', () => {
     });
 
     it('requires every declared field asked, refuses one not asked, and takes "none" for staff', () => {
-      expect(() => declaredIdentityFor(['status'], {}, 'f1')).toThrow(BadRequestException);
-      expect(() => declaredIdentityFor([], { declaredCampus: 'gardanne' }, 'f1')).toThrow(
+      expect(() => declaredIdentityFor(['status'], {}, 'f1', TEST_GRID)).toThrow(
         BadRequestException
       );
-      expect(() => declaredIdentityFor(['cursus'], { declaredFormation: 'ICM' }, 'f1')).toThrow(
-        BadRequestException
-      );
-      expect(() => declaredIdentityFor(['campus'], { declaredCampus: 'paris' }, 'f1')).toThrow(
-        BadRequestException
-      );
+      expect(() =>
+        declaredIdentityFor([], { declaredCampus: 'gardanne' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
+      expect(() =>
+        declaredIdentityFor(['cursus'], { declaredFormation: 'ICM' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
+      expect(() =>
+        declaredIdentityFor(['campus'], { declaredCampus: 'paris' }, 'f1', TEST_GRID)
+      ).toThrow(BadRequestException);
       expect(
         declaredIdentityFor(
           ['cursus', 'status', 'campus'],
@@ -218,7 +221,8 @@ describe('the respondent account fields of a form', () => {
             declaredStatus: 'student',
             declaredCampus: 'saint-etienne',
           },
-          'f1'
+          'f1',
+          TEST_GRID
         )
       ).toEqual({
         source: 'declared',
@@ -226,11 +230,13 @@ describe('the respondent account fields of a form', () => {
         status: ['student'],
         campus: 'saint-etienne',
       });
-      expect(declaredIdentityFor(['cursus'], { declaredFormation: 'none' }, 'f1')).toEqual({
+      expect(
+        declaredIdentityFor(['cursus'], { declaredFormation: 'none' }, 'f1', TEST_GRID)
+      ).toEqual({
         source: 'declared',
         cursus: [],
       });
-      expect(declaredIdentityFor([], {}, 'f1')).toBeNull();
+      expect(declaredIdentityFor([], {}, 'f1', TEST_GRID)).toBeNull();
     });
 
     it('stores the declared asks beside the guest ones, and an older editor keeps them', () => {

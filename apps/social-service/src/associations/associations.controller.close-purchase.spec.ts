@@ -13,6 +13,7 @@ import {
 } from './guards/global-admin-or-association-role.guard';
 import { ClosePaidNotGrantedDto } from './dto/association.dto';
 import { ProductsService } from './products.service';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * CLOSING A PAYMENT PAID AND NOT GRANTED IS AN ASSOCIATION'S OWN ACT (migration 113).
@@ -94,7 +95,8 @@ describe('AssociationsController.closePaidNotGranted - one association closes on
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     await expect(

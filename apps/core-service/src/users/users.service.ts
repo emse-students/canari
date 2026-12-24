@@ -11,6 +11,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
+import { loadGrid, type Grid } from './grid';
 import { User } from './entities/user.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import {
@@ -128,6 +129,11 @@ export class UsersService implements OnModuleInit {
     private readonly dataSource: DataSource,
     private readonly blocksService: UserBlocksService
   ) {}
+
+  /** The campus and formation grid, as the sign-in parser and the profile edit check a profile against it. */
+  readGrid(): Promise<Grid> {
+    return loadGrid(this.dataSource);
+  }
 
   /**
    * Enables the PostgreSQL extensions used by user search: `unaccent` (accent-insensitive

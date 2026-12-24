@@ -853,7 +853,8 @@ governor (a `dependency_journal` line, source `grid`), delete the space row, del
 HOME campus. The parser fills a missing entry campus from the claim's `campus` (older MiConnect profiles), so a
 stored entry always carries one; 053 backfills the rows already stored. Readers moved to the entry campus:
 `isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`): a reader's spaces are the couples of their
-entries. Readers still on the legacy column, on purpose: staff campus-wide agenda access (`campusWideReaderCampus`),
+entries; on the client the agenda (`readerCouples`, `calendar/agendaSelection.ts`) and the admin's profile form (a
+campus select per entry offering only attached couples). Readers still on the legacy column, on purpose: staff campus-wide agenda access (`campusWideReaderCampus`),
 the display of the home campus, form respondent identity and pricing (formation and promo only), the directory.
 The legacy column goes when nothing but the home campus needs it.
 
