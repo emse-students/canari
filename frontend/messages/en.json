@@ -8795,7 +8795,7 @@
   "canaquiz_game_wrong": "Not this time",
   "canaquiz_game_timeout": "Time is up",
   "canaquiz_game_right_answer": "The right answer: {answers}",
-  "canaquiz_game_right_order": "The right order: {answers}",
+  "canaquiz_game_right_order": "The right order",
   "canaquiz_game_order_hint": "Tap the items in the right order",
   "canaquiz_game_order_undo": "Undo the last one",
   "canaquiz_game_order_wait": "Put the items in order on your phone",

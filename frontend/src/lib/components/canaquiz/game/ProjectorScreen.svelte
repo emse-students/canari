@@ -387,6 +387,7 @@
         {/if}
       {:else if isOrdering}
         {#if rev}
+          <div class="hint">{m.canaquiz_game_right_order()}</div>
           <ol class="orderl">
             {#each orderedRows as row (row.rank)}
               <li class="good" style="animation-delay:{row.rank * 0.08}s">
