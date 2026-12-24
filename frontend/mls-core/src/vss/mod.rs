@@ -35,6 +35,8 @@ mod referent_tests;
 mod tests;
 #[cfg(test)]
 mod vectors;
+#[cfg(test)]
+mod web_tests;
 
 /// Why an operation failed - a TYPE, classified by the JS side on [`VssError::code`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

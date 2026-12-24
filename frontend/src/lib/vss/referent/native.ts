@@ -43,6 +43,7 @@ export type JournalAction =
   | { kind: 'add-referent'; account: string; device: string; platform: number }
   | { kind: 'confirm-referent'; account: string }
   | { kind: 'add-own-device'; device: string; platform: number }
+  | { kind: 'add-own-web-device'; device: string; platform: number }
   | { kind: 'remove-own-device'; device: string }
   | { kind: 'leave' }
   | { kind: 'publish-form'; hash: string }

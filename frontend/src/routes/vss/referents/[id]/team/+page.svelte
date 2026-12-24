@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CircleHelp, Crown, RefreshCw, ShieldCheck, Smartphone, UserPlus } from '@lucide/svelte';
+  import {
+    CircleHelp,
+    Crown,
+    Monitor,
+    RefreshCw,
+    ShieldCheck,
+    Smartphone,
+    UserPlus,
+  } from '@lucide/svelte';
   import { page } from '$app/state';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
@@ -18,9 +26,11 @@
   import {
     deletedAccounts,
     journalLine,
+    PLATFORM_WEB,
     platformName,
     serverName,
     spaceFailure,
+    webDeviceNotices,
   } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
   import {
@@ -54,6 +64,7 @@
   let deleted = $state<string[]>([]);
 
   const view = $derived(team.view);
+  const webNotices = $derived(view ? webDeviceNotices(view, nameOf) : []);
   const me = $derived(view?.me.account ?? null);
   const mine = $derived(view?.referents.find((r) => r.account === me) ?? null);
   const iAmRoot = $derived(mine?.root ?? false);
@@ -391,6 +402,22 @@
         </section>
       {/if}
 
+      {#if webNotices.length > 0}
+        <section class="space-y-2" aria-label={m.vss_ref_platform_web()}>
+          {#each webNotices as notice (notice.seq)}
+            <p
+              class="border-cn-border bg-cn-surface text-text-main flex items-center gap-2 rounded-2xl border p-4 text-sm"
+              role="status"
+              data-testid="vss-web-notice"
+            >
+              <Monitor size={16} class="text-accent shrink-0" />
+              <span class="flex-1">{notice.text}</span>
+              <InfoTip label={m.vss_ref_platform_web()} text={m.vss_ref_web_notice_hint()} />
+            </p>
+          {/each}
+        </section>
+      {/if}
+
       <section class="space-y-3">
         <h2 class="text-text-main font-bold">{m.vss_ref_in_post()}</h2>
         {#if deleted.length > 0}
@@ -425,7 +452,9 @@
               <ul class="text-text-muted space-y-1 text-xs">
                 {#each referent.devices as device (device.id)}
                   <li class="flex items-center gap-2">
-                    <Smartphone size={14} />{platformName(device.platform)}
+                    {#if device.platform === PLATFORM_WEB}<Monitor size={14} />{:else}<Smartphone
+                        size={14}
+                      />{/if}{platformName(device.platform)}
                     {#if device.mine}· {m.vss_ref_this_phone()}{/if}
                     {#if referent.account === me && !device.mine && referent.devices.length > 1}
                       <Button

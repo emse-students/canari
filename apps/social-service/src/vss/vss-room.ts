@@ -25,6 +25,11 @@ const CHAIN_SHARE: Volume = { entries: 150, bytes: MIB / 4 };
  * two entries nobody may refuse. The root may add more, so nobody is locked out by a colleague.
  */
 const PHONES = 20;
+/**
+ * PCs of one account over its whole life (docs/wiki/protocols/vss-referent-pc.md): a PC is no phone and does not
+ * count in {@link PHONES}, but each one come and gone still costs the dossiers entries, so it has its own cap.
+ */
+const PCS = 5;
 
 const DOSSIER: Volume = { entries: 2000, bytes: 16 * MIB };
 /** Past this only the depositor writes: an exclusion must always go through. */
@@ -82,6 +87,9 @@ export function chainTakes(need: Need, byRoot: boolean, length: number, mine: Vo
 
 /** Whether an account may have had that many phones, the last one included. */
 export const takesPhone = (ever: number): boolean => ever <= PHONES;
+
+/** Whether an account may have had that many PCs, the last one included. */
+export const takesPc = (ever: number): boolean => ever <= PCS;
 
 /** A dossier as its last entry leaves it, that entry included. */
 export interface DossierRoom {

@@ -166,6 +166,9 @@ fn action_view(action: &ChainAction) -> Value {
         ChainAction::AddOwnDevice { device } => json!({
             "kind": "add-own-device", "device": hex(&device.id), "platform": device.platform,
         }),
+        ChainAction::AddOwnWebDevice { device } => json!({
+            "kind": "add-own-web-device", "device": hex(&device.id), "platform": device.platform,
+        }),
         ChainAction::RemoveOwnDevice { id } => {
             json!({ "kind": "remove-own-device", "device": hex(id) })
         }
