@@ -33,7 +33,7 @@ fermés à clé avant l'envoi.
 
 **Il voit quand même** :
 
-- que tu as un compte, et dans quelles conversations et communautés tu êtes ;
+- que tu as un compte, et dans quelles conversations et communautés tu es ;
 - qui parle à qui, à quel moment, et la taille approximative de ce qui est envoyé ;
 - la liste des membres : c'est le serveur qui décide qui fait partie d'une communauté.
 
@@ -107,7 +107,7 @@ Ce qu'il faut retenir, et l'écran le dit aussi :
   l'équipe de Canari. **Note-le.**
 - Si tu l'oublies, la seule issue est "Réinitialiser mon PIN". Cela "conserve ton compte, tes
   publications et la communauté, mais efface définitivement l'historique de tes messages chiffrés".
-  Tu êtes ensuite ré-invité à tes conversations.
+  Tu es ensuite ré-invité à tes conversations.
 - Si tu changes ton PIN sur un appareil, tes **autres appareils devront se reconnecter** avec le
   nouveau PIN. Sur un autre appareil, l'écran propose alors "Mon PIN a changé sur un autre appareil
   → Récupérer mes messages" : tu saisis l'ancien PIN de cet appareil puis le nouveau, et rien
@@ -153,7 +153,7 @@ groupe ?". Concrètement :
   "reprise" à distance.
 - **Tu ne reçois rien de ce qui est dit après ton départ** : tes accès sont coupés tout de
   suite, et les membres restants passent à de nouvelles clés dont te ne faites plus partie.
-- Si tu reviens plus tard, tu êtes de nouveau un nouveau membre, et l'historique que tu
+- Si tu reviens plus tard, tu es de nouveau un nouveau membre, et l'historique que tu
   retrouve dépend du réglage de la communauté.
 
 ## Combien de temps les messages de salon sont-ils gardés

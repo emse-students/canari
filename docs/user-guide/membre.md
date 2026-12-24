@@ -9,7 +9,7 @@
 ### Compte ICM (etudiants et personnel EMSE)
 
 1. Sur la page de connexion, clique sur **"Se connecter avec mon compte EMSE"**.
-2. Tu etes redirige vers la page Authentik de l'EMSE. Entre tes identifiants EMSE habituels.
+2. Tu es redirige vers la page Authentik de l'EMSE. Entre tes identifiants EMSE habituels.
 3. A ton tout premier lancement, Canari te demande de choisir un **code PIN**.
 
 ### Compte non-ICM (externes, invites)
@@ -129,7 +129,7 @@ aux membres.
 
 1. Ouvre la page **Boutique** (`/shop`).
 2. Repere le produit de type **"Cotisation"** de l'association qui t'interesse.
-3. Clique pour payer : tu etes redirige vers la page de paiement Lydia ("Paiement Canari").
+3. Clique pour payer : tu es redirige vers la page de paiement Lydia ("Paiement Canari").
 4. Apres le paiement, ton statut de cotisant est enregistre automatiquement.
 
 Une cotisation peut etre **a vie** (payee une seule fois) ou **annuelle** (a renouveler chaque

@@ -44,7 +44,7 @@ formation...) leur est seul ouvert : sinon, " Cet espace n'est pas ouvert a ton 
 - Chaque case dit son etat : **Libre**, **Occupe**, **Ma reservation**, **Indisponible** (un
   gestionnaire l'a fermee) ou **Non reservable**.
 - Les horaires sont toujours ceux de l'espace (son fuseau est rappele sous la grille), quel que soit
-  l'endroit ou tu etes.
+  l'endroit ou tu es.
 
 Touche une case libre. Si l'espace propose des **creneaux fixes**, le creneau se reserve en entier.
 S'il propose des **pas reguliers** (par exemple des tranches de 30 minutes), tu choisis la
@@ -82,15 +82,15 @@ annule puis reserve a nouveau (le creneau peut etre pris entre-temps).
 ### Mes reservations
 
 Chaque reservation a venir affiche ton role (**Titulaire**, **Participant**, ou **Ta colonne**
-si tu etes la personne liee a la colonne), les personnes qui y sont, et le bouton d'ajout a ton
+si tu es la personne liee a la colonne), les personnes qui y sont, et le bouton d'ajout a ton
 calendrier (**Ajouter a mon calendrier**).
 
 - Le **titulaire** peut **Annuler la reservation** jusqu'a son debut.
 - Un **participant** peut **Me retirer** : la reservation reste celle de son titulaire. L'espace peut
   fixer un delai (" jusqu'a X minutes avant ") ; passe ce delai, on ne peut plus se retirer.
 - Une fois qu'une reservation a commence, elle ne se modifie plus : c'est l'historique.
-- **Tu etes prevenu par une notification** quand l'organisateur annule une reservation ou tu
-  etes (avec son message s'il en laisse un), quand le titulaire annule une reservation ou tu etes
+- **Tu es prevenu par une notification** quand l'organisateur annule une reservation ou tu
+  es (avec son message s'il en laisse un), quand le titulaire annule une reservation ou tu es
   participant, quand un participant se retire de la ton et quand quelqu'un t'ajoute a une
   reservation. Personne n'est prevenu de son propre geste. Ces notifications se reglent dans les
   reglages, categorie **Reservations**.

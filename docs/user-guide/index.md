@@ -5,7 +5,7 @@
 
 ## A qui s'adresse cette doc ?
 
-| Tu etes... | Lis... |
+| Tu es... | Lis... |
 |---|---|
 | Etudiant ou personnel EMSE utilisant Canari | [Guide membre](membre.md) |
 | Secretaire, tresorier ou president d'une association | [Guide responsable d'association](responsable-association.md) |
