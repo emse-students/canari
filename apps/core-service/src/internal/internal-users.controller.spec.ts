@@ -1,6 +1,15 @@
-import { NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
-import { InternalUsersController } from './internal-users.controller';
+import {
+  InternalUsersController,
+  SUSPENDED_AMONG_MAX,
+  SuspendedAmongDto,
+} from './internal-users.controller';
 import type { User } from '../users/entities/user.entity';
 
 /**
@@ -115,5 +124,76 @@ describe('InternalUsersController.respondentIdentity', () => {
     await expect(controller.respondentIdentity('nobody', SECRET)).rejects.toMatchObject({
       response: { code: 'RESPONDENT_UNKNOWN' },
     });
+  });
+});
+
+/**
+ * THE DURABLE HALF OF THE SOCKET CLOSE: a gateway that re-subscribes asks which of the accounts it
+ * holds sockets for are suspended, and the database column answers.
+ */
+describe('InternalUsersController.suspendedAmong', () => {
+  const SECRET = 'internal-secret-for-tests';
+  let saved: string | undefined;
+  beforeEach(() => {
+    saved = process.env.INTERNAL_SECRET;
+    process.env.INTERNAL_SECRET = SECRET;
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.INTERNAL_SECRET;
+    else process.env.INTERNAL_SECRET = saved;
+  });
+
+  function make(rows: { id: string }[] = [{ id: 'u-2' }]) {
+    const query = jest.fn().mockResolvedValue(rows);
+    const controller = new InternalUsersController({ query } as unknown as Repository<User>);
+    return { controller, query };
+  }
+
+  it('answers the suspended subset of the ids asked, read from the suspension column', async () => {
+    const { controller, query } = make();
+
+    await expect(controller.suspendedAmong(SECRET, { userIds: ['u-1', 'u-2'] })).resolves.toEqual({
+      suspendedIds: ['u-2'],
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('"suspendedAt" IS NOT NULL');
+    expect(query.mock.calls[0][1]).toEqual([['u-1', 'u-2']]);
+  });
+
+  it('asks nothing of the database for an empty list', async () => {
+    const { controller, query } = make();
+
+    await expect(controller.suspendedAmong(SECRET, { userIds: [] })).resolves.toEqual({
+      suspendedIds: [],
+    });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('refuses a body that is not a bounded list of ids (the validation pipe)', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const meta = { type: 'body', metatype: SuspendedAmongDto } as const;
+
+    for (const body of [
+      {},
+      { userIds: 'u-1' },
+      { userIds: [1] },
+      { userIds: [''] },
+      { userIds: ['x'.repeat(256)] },
+      { userIds: Array.from({ length: SUSPENDED_AMONG_MAX + 1 }, (_, i) => `u-${i}`) },
+    ]) {
+      await expect(pipe.transform(body, meta)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    await expect(pipe.transform({ userIds: ['u-1', 'u-2'] }, meta)).resolves.toBeInstanceOf(
+      SuspendedAmongDto
+    );
+  });
+
+  it('refuses a caller without the secret before touching the database', async () => {
+    const { controller, query } = make();
+
+    await expect(controller.suspendedAmong('wrong', { userIds: ['u-1'] })).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(query).not.toHaveBeenCalled();
   });
 });

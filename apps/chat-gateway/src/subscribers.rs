@@ -56,6 +56,19 @@ fn live_mls_frame(json: &serde_json::Value, proto_b64: &str) -> serde_json::Valu
     frame
 }
 
+/// The Redis channel chat-delivery-service publishes `{ "userId": "..." }` on when core-service says
+/// an account was suspended: every socket of that account on this process is closed
+/// (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices").
+pub const ACCOUNT_SUSPENDED_CHANNEL: &str = "chat:account_suspended";
+
+/// The account a suspension event names, or `None` for a payload without a non-empty `userId`
+/// string (logged and dropped by the caller: an event naming nobody closes nothing).
+fn suspended_user_of(json: &serde_json::Value) -> Option<&str> {
+    json.get("userId")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+}
+
 /// Alias for the per-connection outbound channel sender.
 /// Each live WebSocket connection owns one of these; the pub/sub loop clones
 /// and stores senders here so it can push frames without holding the lock.
@@ -211,6 +224,7 @@ pub fn spawn_redis_subscriber(
     redis_client: redis::Client,
     connected_users: ConnectedUsers,
     session_caps: Arc<Mutex<HashMap<u64, crate::addressing::SessionCaps>>>,
+    catchup: Option<Arc<crate::suspended::CatchUp>>,
 ) {
     tokio::spawn(async move {
         loop {
@@ -246,9 +260,42 @@ pub fn spawn_redis_subscriber(
                 }
             }
 
+            match pubsub.subscribe(ACCOUNT_SUSPENDED_CHANNEL).await {
+                Ok(_) => tracing::info!(
+                    "Subscribed to Redis channel '{}'",
+                    ACCOUNT_SUSPENDED_CHANNEL
+                ),
+                Err(e) => {
+                    tracing::warn!(
+                        "Redis subscribe to {} failed: {}. Retry in 5s...",
+                        ACCOUNT_SUSPENDED_CHANNEL,
+                        e
+                    );
+                    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+            }
+
+            // THE DURABLE HALF (crate::suspended): the subscription stands, so a suspension from
+            // now on arrives as an event; one made while this gateway was cut off is asked of
+            // core-service now, and its sockets closed. Subscribe FIRST, ask AFTER: no suspension
+            // can fall between the two. A task, so the stream below is read meanwhile (Redis holds
+            // what arrives).
+            if let Some(catchup) = &catchup {
+                let catchup = catchup.clone();
+                let connected_users = connected_users.clone();
+                tokio::spawn(async move {
+                    catchup.run(&connected_users).await;
+                });
+            }
+
             // Listen for direct messages from backend services or other gateway instances.
             let mut stream = pubsub.on_message();
             while let Some(msg) = stream.next().await {
+                // A message is an event: it retries a catch-up whose question failed.
+                if let Some(catchup) = &catchup {
+                    catchup.spawn_retry(connected_users.clone());
+                }
                 let channel_name = msg.get_channel_name();
                 if let Ok(payload_str) = msg.get_payload::<String>() {
                     let payload_len = payload_str.len();
@@ -476,6 +523,19 @@ pub fn spawn_redis_subscriber(
                                     queue_id
                                 );
                             }
+                        } else if channel_name == ACCOUNT_SUSPENDED_CHANNEL {
+                            match suspended_user_of(&json) {
+                                Some(user_id) => {
+                                    crate::state::close_sockets_of_suspended(
+                                        &connected_users,
+                                        user_id,
+                                    );
+                                }
+                                None => tracing::warn!(
+                                    "[PubSub] {} payload without a userId, dropping",
+                                    ACCOUNT_SUSPENDED_CHANNEL
+                                ),
+                            }
                         } else if channel_name == "chat:channel_events" {
                             distribute_channel_event(&connected_users, &json);
                         }
@@ -499,7 +559,22 @@ pub fn spawn_redis_subscriber(
 
 #[cfg(test)]
 mod tests {
-    use super::live_mls_frame;
+    use super::{live_mls_frame, suspended_user_of};
+
+    #[test]
+    fn a_suspension_event_names_its_account_or_nothing() {
+        assert_eq!(
+            suspended_user_of(&serde_json::json!({ "userId": "u-1" })),
+            Some("u-1")
+        );
+        for odd in [
+            serde_json::json!({}),
+            serde_json::json!({ "userId": "" }),
+            serde_json::json!({ "userId": 7 }),
+        ] {
+            assert_eq!(suspended_user_of(&odd), None, "accepted {odd}");
+        }
+    }
 
     #[test]
     fn a_live_frame_carries_the_server_acceptance_time() {

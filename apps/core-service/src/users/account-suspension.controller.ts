@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -19,6 +20,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { AccountSuspensionService, SUSPENSION_REASON_MAX } from './account-suspension.service';
+import { SuspendedSocketsService } from './suspended-sockets.service';
 
 /** Body of `POST /users/:id/suspension`: the text the suspended person is shown. */
 export class SuspendAccountDto {
@@ -45,7 +47,8 @@ export class AccountSuspensionController {
 
   constructor(
     private readonly suspensions: AccountSuspensionService,
-    private readonly sessions: AuthSessionsService
+    private readonly sessions: AuthSessionsService,
+    private readonly sockets: SuspendedSocketsService
   ) {}
 
   /** Whether `id` is suspended, since when and why: what the person page's Moderation tab shows. */
@@ -95,15 +98,62 @@ export class AccountSuspensionController {
     }
     const change = await this.suspensions.suspend(targetId, actorId, reason);
     const sessionsEnded = await this.sessions.revokeOthers(targetId, null);
+    // The third step, an event: the gateways close the sockets the account already holds. Run on a
+    // retry too. A failure does NOT undo or fail the suspension (it is committed and the sessions are
+    // ended): the answer says `socketsClosed: false`, and the person page offers "close their open
+    // connections" (`POST :id/sockets/close`), which sends the event again.
+    let socketsClosed = true;
+    let gatewaysHeard = 0;
+    try {
+      gatewaysHeard = await this.sockets.announce(targetId);
+    } catch (err) {
+      socketsClosed = false;
+      this.logger.error(
+        `[SUSPENSION] target=${targetId.slice(0, 8)} suspended but its sockets were NOT told: ${String(err)}`
+      );
+    }
     this.logger.log(
-      `[SUSPENSION] target=${targetId.slice(0, 8)} suspended (changed=${change.changed}) - ${sessionsEnded} session(s) ended`
+      `[SUSPENSION] target=${targetId.slice(0, 8)} suspended (changed=${change.changed}) - ${sessionsEnded} session(s) ended, ${gatewaysHeard} gateway(s) told, socketsClosed=${socketsClosed}`
     );
     return {
       ok: true,
       userId: targetId,
       suspendedAt: change.suspendedAt.toISOString(),
       sessionsEnded,
+      socketsClosed,
     };
+  }
+
+  /**
+   * Sends the socket-close event of a SUSPENDED account again: the admin's retry when the suspension
+   * answered `socketsClosed: false`, or a doubt about a connection that stayed open. Idempotent, and
+   * it writes nothing: no second journal row, no second end of sessions, the suspension itself is
+   * untouched. Refused (409) for an account that is not suspended - this route never closes the
+   * sockets of a live account. A failure to send is the 503 of {@link SuspendedSocketsService}.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Post(':id/sockets/close')
+  @HttpCode(200)
+  async closeSockets(@Param('id') targetId: string, @Headers('x-user-id') actorId: string) {
+    this.logger.log(
+      `[SUSPENSION] sockets close re-announced requested target=${targetId.slice(0, 8)} by=${(actorId ?? '').slice(0, 8)}`
+    );
+    if ((await this.suspensions.suspensionOf(targetId)) === null) {
+      this.logger.warn(
+        `[SUSPENSION] sockets close refused: target=${targetId.slice(0, 8)} is not suspended`
+      );
+      throw new ConflictException(
+        refusalBody(
+          RefusalCode.ACCOUNT_NOT_SUSPENDED,
+          'The account is not suspended: its sockets are not closed.'
+        )
+      );
+    }
+    const gatewaysHeard = await this.sockets.announce(targetId);
+    this.logger.log(
+      `[SUSPENSION] target=${targetId.slice(0, 8)} sockets re-announced by=${(actorId ?? '').slice(0, 8)}: ${gatewaysHeard} gateway(s) told`
+    );
+    return { ok: true, userId: targetId, socketsClosed: true };
   }
 
   /** Lifts the suspension of `id`. The sessions it ended are not restored: the person signs in again. */

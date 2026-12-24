@@ -51,6 +51,7 @@ export function testServiceEnvironment(): TestServiceEnvironment {
     groupTreeChanged: (groupId, why) => {
       groupTreeChanges.push({ groupId, why });
     },
+    accountSuspendedByGateway: () => undefined,
   };
   return env;
 }

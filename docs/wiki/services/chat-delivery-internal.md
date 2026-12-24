@@ -76,6 +76,7 @@ They carry no session credential, because a Docker-network call has none.
 | GET | `/api/internal/push/users/:userId/devices/:deviceId` | core | `{ registered, sessionId }`, the first half of core's compare-and-delete on a device's push registration |
 | DELETE | `/api/internal/push/users/:userId/sessions/:sessionId` | core | remove the push row that session registered, and optionally the device's stale row only if still bound to what core read (`device`, `ifBoundTo`); idempotent (`removed: 0` is a success) |
 | DELETE | `/api/internal/mls/devices/users/:userId/:deviceId/visitor-end` | core | end the device of an ended visitor session: purge, ban as `retired`, signal; idempotent, 2xx only once the ban is written |
+| POST | `/api/internal/users/:userId/suspended` | core | publish `{ userId }` on `chat:account_suspended` so every chat gateway closes that account's open sockets (4403 `ACCOUNT_SUSPENDED`); answers `{ receivers }`, a failed publish throws so core reports it and a retry resends ([account-suspension](account-suspension.md#what-the-person-sees)) |
 | POST | `/api/internal/presence/shared-conversations` | gateway | which of `userIds` share a live conversation with `viewerId` (admitted seats only, tombstoned excluded); half of the presence audience |
 | POST | `/api/internal/mls/distribution-groups` | social | create or return the key-distribution group of a community or private salon (a public salon gets none) |
 | GET | `/api/internal/mls/distribution-groups/:scope/:scopeId` | social | the group and its latest GroupInfo; `memberDevices` when `userId` is given |
@@ -134,7 +135,7 @@ Secrets are declared in `infrastructure/MIGRATION.md` and the env manifest, neve
 
 ## How to verify
 
-- `internal.controller.*.spec.ts` (`account-erasure`, `presence-audience`, `session-end`, `visitor-end`,
+- `internal.controller.*.spec.ts` (`account-erasure`, `presence-audience`, `session-end`, `suspension`, `visitor-end`,
   `device-count`, `holdings`, `media-references`, `push`) and `internal.distribution-group.spec.ts`.
 - `account-erasure-coverage.spec.ts`: every column has a disposition.
 - `calls.service.spec.ts`, `calls.controller.call-answered.spec.ts`, `cloudflare-sfu.service.spec.ts`,

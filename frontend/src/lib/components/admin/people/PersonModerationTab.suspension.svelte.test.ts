@@ -21,6 +21,8 @@ vi.mock('$lib/moderation/api', () => ({
 }));
 
 import Tab from './PersonModerationTab.svelte';
+import { toastStore } from '$lib/stores/toast.svelte';
+import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
 
@@ -120,5 +122,50 @@ describe('the suspension block of the Moderation tab', () => {
     document.querySelector<HTMLElement>('[data-testid="sessions-end"]')!.click();
     await vi.waitFor(() => expect(callsWith('POST')).toHaveLength(1));
     expect(callsWith('POST')[0][0]).toBe('https://core.test/api/users/u-ana/sessions/end');
+  });
+
+  it('closes the open connections of a suspended account only after a yes, with no other write', async () => {
+    await render({ suspended: true, suspendedAt: '2026-12-20T10:00:00Z', reason: 'because' });
+    confirm.showConfirm.mockResolvedValueOnce(false);
+    document.querySelector<HTMLElement>('[data-testid="suspension-close-sockets"]')!.click();
+    await vi.waitFor(() => expect(confirm.showConfirm).toHaveBeenCalledTimes(1));
+    expect(callsWith('POST')).toHaveLength(0);
+    await settle();
+
+    confirm.showConfirm.mockResolvedValueOnce(true);
+    document.querySelector<HTMLElement>('[data-testid="suspension-close-sockets"]')!.click();
+    await vi.waitFor(() => expect(callsWith('POST')).toHaveLength(1));
+    expect(callsWith('POST')[0][0]).toBe('https://core.test/api/users/u-ana/sockets/close');
+    expect(callsWith('DELETE')).toHaveLength(0);
+  });
+
+  it('does not offer to close connections on an account that is not suspended', async () => {
+    await render({ suspended: false, suspendedAt: null, reason: null });
+    expect(document.querySelector('[data-testid="suspension-close-sockets"]')).toBeNull();
+  });
+
+  it('says so, and keeps the retry in reach, when the suspension answers socketsClosed false', async () => {
+    await render({ suspended: false, suspendedAt: null, reason: null });
+    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'POST') return json({ ok: true, socketsClosed: false });
+      if (url.includes('/suspension')) {
+        return json({ suspended: true, suspendedAt: '2026-12-20T10:00:00Z', reason: 'spam' });
+      }
+      return json({});
+    });
+    document.querySelector<HTMLElement>('[data-testid="suspension-open"]')!.click();
+    flushSync();
+    const area = document.querySelector<HTMLTextAreaElement>('[data-testid="suspension-reason"]')!;
+    area.value = 'spam';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    confirm.showConfirm.mockResolvedValue(true);
+    document.querySelector<HTMLButtonElement>('[data-testid="suspension-reason-confirm"]')!.click();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="suspension-close-sockets"]')).not.toBeNull()
+    );
+    expect(toastStore.current?.type).toBe('error');
+    expect(toastStore.current?.message).toBe(m.admin_suspension_done_sockets_open());
   });
 });
