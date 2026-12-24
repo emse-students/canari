@@ -511,7 +511,7 @@ impl VssDevice {
 
 /// The input the browser hands the authenticator's PRF extension for the wrap: ONE copy, the core's.
 #[wasm_bindgen]
-pub fn vss_pc_prf_salt() -> Vec<u8> {
+pub fn vss_pc_prf_input() -> Vec<u8> {
     PC_PRF_INPUT.to_vec()
 }
 

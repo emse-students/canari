@@ -119,6 +119,9 @@ in the PR that lands the second of the two slices.
   the passkey is named with the account so two accounts of one PC differ; the backup state is refreshed at each assertion.
   A space opened in an already hidden tab closes at once. **Slice 4's `onClosed` must drop every decrypted view and store**
   (a page restored from the back-forward cache must show no dossier), since close only zeroes the core's secret.
+  **"Created, then closed at once" (a hidden tab) is a NORMAL path for slice 4**: the device exists and its entry may be signed,
+  the space is simply closed and opens with the next assertion. **Once slice 4 ships, any change to the AAD, the PRF
+  input or the HKDF parameters needs a new label**, since every stored blob was wrapped under them.
 - **OWED, THE LEAD'S BENCH, gating slice 4**: Windows Hello with Chrome offers PRF (and says whether the passkey is synced),
   Touch ID with Safari offers it too. The fake authenticator proves the logic around the extension, never that a real
   authenticator answers it.

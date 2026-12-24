@@ -238,6 +238,13 @@ mod tests {
         );
     }
 
+    /// Frozen: the PRF input the authenticator evaluates. Once slice 4 ships, a change is a new label.
+    #[test]
+    fn the_prf_input_is_frozen() {
+        assert_eq!(PC_PRF_INPUT, b"canari-vss-web-v1/wrap");
+        assert_eq!(HKDF_SALT, b"canari-vss-web-v1");
+    }
+
     #[test]
     fn a_blob_moved_to_another_account_does_not_open_even_under_the_same_prf() {
         let made = PcKey::create(&PRF, &CTX).unwrap();

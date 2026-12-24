@@ -87,12 +87,31 @@ export class PcRecordStore {
     }
   }
 
-  /** Replaces the record in place (only the backup state moves, read at each assertion). */
-  async put(record: PcRecord): Promise<void> {
+  /**
+   * Updates ONLY the backup state, in ONE transaction that re-reads the record and writes only if it is
+   * still `seen` (same credential id AND blob): a device forgotten or re-made while an assertion
+   * prompt was up is never written back or resurrected. Returns whether it wrote.
+   */
+  async refreshBackupState(seen: PcRecord, backupState: boolean): Promise<boolean> {
     const tx = await this.connection.transaction(KEYS, 'readwrite');
     const done = idbCommitted(tx);
-    tx.objectStore(KEYS).put(record);
+    const store = tx.objectStore(KEYS);
+    let wrote = false;
+    const read = store.get(DEVICE);
+    read.onsuccess = () => {
+      const now = read.result as PcRecord | undefined;
+      if (
+        !now ||
+        !sameBytes(now.credentialId, seen.credentialId) ||
+        !sameBytes(now.blob, seen.blob)
+      ) {
+        return;
+      }
+      store.put({ ...now, backupState });
+      wrote = true;
+    };
     await done;
+    return wrote;
   }
 
   async delete(): Promise<void> {
@@ -182,6 +201,11 @@ function recordsOfCurrentAccount(): PcRecordStore {
   return new PcRecordStore(userId);
 }
 
+/** Whether two byte strings are equal (neither is secret: an id and a wrapped blob). */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
 /** Zero-fills what the authenticator gave, whatever happened to it. */
 function wiped<T>(bytes: Uint8Array, run: () => T): T {
   try {
@@ -208,7 +232,7 @@ export async function pcSpaceState(): Promise<'unsupported' | 'none' | 'held'> {
 /** What the caller hands {@link createPcSpace}. */
 export interface CreateOptions {
   /** The account's name as the operating system's passkey list should show it. */
-  accountLabel?: string;
+  accountLabel: string;
   onClosed?: () => void;
 }
 
@@ -220,7 +244,7 @@ export interface CreateOptions {
  * Re-pairing deletes the device first ({@link forgetPcDevice}). A creation that loses the race leaves
  * one unused passkey in the authenticator's own list (named for the account); the design says so.
  */
-export async function createPcSpace(options: CreateOptions = {}): Promise<PcSpace> {
+export async function createPcSpace(options: CreateOptions): Promise<PcSpace> {
   Log.d('VSS', 'createPcSpace');
   const records = recordsOfCurrentAccount();
   try {
@@ -229,8 +253,7 @@ export async function createPcSpace(options: CreateOptions = {}): Promise<PcSpac
       throw new VssError('pc-already-held');
     }
     const wasm = await vssEngine();
-    const label = options.accountLabel ?? records.userId.slice(0, 8);
-    const made = await makePasskey(wasm.vss_pc_prf_salt(), label);
+    const made = await makePasskey(wasm.vss_pc_prf_input(), options.accountLabel);
     const key = wiped(made.prf, () =>
       judged(() => wasm.VssPcKey.create(made.prf, made.credentialId, records.userId))
     );
@@ -276,7 +299,7 @@ export async function openPcSpace(onClosed?: () => void): Promise<PcSpace> {
       throw new VssError('pc-no-prf');
     }
     const wasm = await vssEngine();
-    const { prf, backupState } = await assertPrf(record.credentialId, wasm.vss_pc_prf_salt());
+    const { prf, backupState } = await assertPrf(record.credentialId, wasm.vss_pc_prf_input());
     let key;
     try {
       key = wiped(prf, () =>
@@ -293,8 +316,13 @@ export async function openPcSpace(onClosed?: () => void): Promise<PcSpace> {
     if (backupState !== null && backupState !== record.backupState) {
       current = { ...record, backupState };
       try {
-        await records.put(current);
-        Log.i('VSS', 'the passkey backup state changed since it was made - record refreshed');
+        const wrote = await records.refreshBackupState(record, backupState);
+        Log.i(
+          'VSS',
+          wrote
+            ? 'the passkey backup state changed since it was made - record refreshed'
+            : 'the PC record changed while the prompt was up - backup state not written'
+        );
       } catch (e) {
         // The space still opens: the flag is only what a sentence says, and the next entry reads it again.
         Log.w('VSS', 'the refreshed backup state could not be stored', e);

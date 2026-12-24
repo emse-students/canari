@@ -138,7 +138,7 @@ A web device can never govern (above), so it cannot hide itself by removing the 
 - **A passkey made for the space** (WebAuthn, `userVerification: "required"`) with the **PRF extension**.
   Each assertion returns 32 bytes only the authenticator computes. The relying-party id is the site's
   host; **the real separation of estates is that the IndexedDB blob lives in the production origin's
-  storage**, which no other origin can read, and the PRF salt is `canari-vss-web-v1`.
+  storage**, which no other origin can read, and the PRF input is `canari-vss-web-v1/wrap`.
 - **The device secret** (the same 32 random bytes a phone keeps, from which `referent::device_keys` derives both
   pairs) is generated once, wrapped with AES-256-GCM under a key derived (HKDF) from the PRF output, and the
   WRAPPED blob goes to IndexedDB. Without the authenticator it is noise.

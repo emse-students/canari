@@ -53,6 +53,10 @@ class FakeAuthenticator {
   readonly issued: ArrayBuffer[] = [];
   /** How many times the results were read. */
   resultReads = 0;
+  /** Runs while an assertion prompt is up (another tab acting meanwhile), once. */
+  duringPrompt: (() => Promise<void>) | null = null;
+  /** A browser that does not expose the authenticator data of a creation. */
+  hideAuthData = false;
 
   private output(id: Uint8Array, salt: Uint8Array): ArrayBuffer {
     const secret = this.credentials.get(Buffer.from(id).toString('hex'));
@@ -89,7 +93,7 @@ class FakeAuthenticator {
       : undefined;
     return {
       rawId: id.buffer.slice(id.byteOffset, id.byteOffset + id.byteLength),
-      response: { getAuthenticatorData: () => data.buffer },
+      response: this.hideAuthData ? {} : { getAuthenticatorData: () => data.buffer },
       getClientExtensionResults: () => {
         this.resultReads++;
         return prf ? { prf } : {};
@@ -101,6 +105,9 @@ class FakeAuthenticator {
     this.prompts++;
     if (this.refuse) throw new DOMException('refused', 'NotAllowedError');
     const wanted = options.publicKey?.allowCredentials?.[0]?.id as Uint8Array;
+    const meanwhile = this.duringPrompt;
+    this.duringPrompt = null;
+    await meanwhile?.();
     const salt = saltOf(options.publicKey?.extensions);
     // An authenticator that does not hold the credential is no one's: the assertion is refused.
     const data = new Uint8Array(37);
@@ -114,6 +121,8 @@ class FakeAuthenticator {
     };
   }
 }
+
+const LABEL = { accountLabel: 'Account A' };
 
 let authenticator: FakeAuthenticator;
 
@@ -147,6 +156,22 @@ afterEach(async () => {
   });
 });
 
+/** Overwrites the stored record behind the store's back, as a hostile or broken browser could. */
+async function tamper(record: unknown): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open(vssPcDbName('referent-a'));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('keys', 'readwrite');
+    tx.objectStore('keys').put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
 /** What the browser's storage holds, read raw. */
 async function stored() {
   const store = new PcRecordStore('referent-a');
@@ -159,7 +184,7 @@ async function stored() {
 
 describe('the PC space at rest (test 3)', () => {
   it('stores only the wrapped blob: the secret, the PRF output and the derived id appear nowhere in it', async () => {
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     const id = await space.withDevice((d) => d.id());
     const record = (await stored())!;
     expect(record.blob.length).toBe(1 + 12 + 32 + 16);
@@ -173,7 +198,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('opens with the same passkey, to the same device', async () => {
-    const first = await createPcSpace();
+    const first = await createPcSpace(LABEL);
     const id = await first.withDevice((d) => d.id());
     first.close();
     const second = await openPcSpace();
@@ -182,7 +207,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('opens nothing for a second authenticator, and says which sentence', async () => {
-    const first = await createPcSpace();
+    const first = await createPcSpace(LABEL);
     first.close();
     const credentialId = (await stored())!.credentialId;
     // The same credential id, but an authenticator whose secret function is not the one that wrapped.
@@ -193,22 +218,20 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('refuses a blob moved under another passkey record (the credential id is bound)', async () => {
-    const first = await createPcSpace();
+    const first = await createPcSpace(LABEL);
     first.close();
     const record = (await stored())!;
     // A second device on the same authenticator, whose credential computes the SAME PRF output: only
     // the credential id bound in the AAD tells the two records apart.
     await forgetPcDevice();
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     authenticator.share(record.credentialId, (await stored())!.credentialId);
-    const store = new PcRecordStore('referent-a');
-    await store.put({ ...(await store.get())!, blob: record.blob });
-    await store.close();
+    await tamper({ ...(await stored())!, blob: record.blob });
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
   });
 
   it('refuses a blob moved to another account even under the same passkey and PRF', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     const record = (await stored())!;
     const other = new PcRecordStore('referent-b');
     await other.add(record);
@@ -222,7 +245,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('two creations racing store ONE device: the loser is refused and the winner is the one kept', async () => {
-    const results = await Promise.allSettled([createPcSpace(), createPcSpace()]);
+    const results = await Promise.allSettled([createPcSpace(LABEL), createPcSpace(LABEL)]);
     const won = results.filter((r) => r.status === 'fulfilled');
     const lost = results.filter((r) => r.status === 'rejected');
     expect(won).toHaveLength(1);
@@ -239,7 +262,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('zero-fills every PRF output the authenticator handed out, at creation and at opening', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     (await openPcSpace()).close();
     expect(authenticator.issued.length).toBeGreaterThanOrEqual(2);
     for (const buffer of authenticator.issued) {
@@ -248,23 +271,23 @@ describe('the PC space at rest (test 3)', () => {
     authenticator.prfAtCreate = false;
     await forgetPcDevice();
     authenticator.issued.length = 0;
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     for (const buffer of authenticator.issued) {
       expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
     }
   });
 
   it('reads the creation results once', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     expect(authenticator.resultReads).toBe(1);
   });
 
   it('refuses a passkey that did not verify the user, at creation and at opening, keeping nothing', async () => {
     authenticator.uv = false;
-    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-unverified' });
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'pc-unverified' });
     expect(await stored()).toBeNull();
     authenticator.uv = true;
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     authenticator.uv = false;
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-unverified' });
     for (const buffer of authenticator.issued) {
@@ -272,8 +295,51 @@ describe('the PC space at rest (test 3)', () => {
     }
   });
 
+  it('refuses a creation whose authenticator data is unreadable, keeping nothing', async () => {
+    authenticator.hideAuthData = true;
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'pc-unverified' });
+    expect(await stored()).toBeNull();
+    for (const buffer of authenticator.issued) {
+      expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it('asks the authenticator for the frozen PRF input, one per purpose', async () => {
+    expect(Buffer.from(wasm.vss_pc_prf_input()).toString()).toBe('canari-vss-web-v1/wrap');
+    const create = vi.spyOn(navigator.credentials, 'create');
+    (await createPcSpace(LABEL)).close();
+    const ext = (create.mock.calls[0][0]!.publicKey as PublicKeyCredentialCreationOptions)
+      .extensions as { prf: { eval: { first: Uint8Array } } };
+    expect(Buffer.from(ext.prf.eval.first).toString()).toBe('canari-vss-web-v1/wrap');
+  });
+
+  it('never writes an old record back over a device re-made while the prompt was up', async () => {
+    (await createPcSpace(LABEL)).close();
+    authenticator.assertedBs = true; // the opening would refresh the backup state
+    let second: Awaited<ReturnType<typeof stored>> = null;
+    authenticator.duringPrompt = async () => {
+      // Another tab forgets the device and makes a new one while this prompt is up.
+      await forgetPcDevice();
+      (await createPcSpace(LABEL)).close();
+      second = await stored();
+    };
+    // The open itself succeeds (it holds the first record in memory); what it must not do is store it back.
+    (await openPcSpace()).close();
+    const now = (await stored())!;
+    expect(Buffer.from(now.blob)).toEqual(Buffer.from(second!.blob));
+    expect(now.backupState).toBe(second!.backupState);
+  });
+
+  it('does not resurrect a device forgotten while the prompt was up', async () => {
+    (await createPcSpace(LABEL)).close();
+    authenticator.assertedBs = true;
+    authenticator.duringPrompt = () => forgetPcDevice();
+    (await openPcSpace()).close();
+    expect(await stored()).toBeNull();
+  });
+
   it('refuses an assertion that names another credential than the pinned one', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     authenticator.answerAs = new Uint8Array(16).fill(1);
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
     for (const buffer of authenticator.issued) {
@@ -282,7 +348,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('refreshes the backup state from each assertion', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     expect((await stored())!.backupState).toBe(false);
     authenticator.assertedBs = true;
     const space = await openPcSpace();
@@ -299,14 +365,12 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('refuses an altered blob', async () => {
-    const first = await createPcSpace();
+    const first = await createPcSpace(LABEL);
     first.close();
     const record = (await stored())!;
     const altered = Uint8Array.from(record.blob);
     altered[20] ^= 1;
-    const store = new PcRecordStore('referent-a');
-    await store.put({ ...record, blob: altered });
-    await store.close();
+    await tamper({ ...record, blob: altered });
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
   });
 
@@ -314,7 +378,7 @@ describe('the PC space at rest (test 3)', () => {
     const without = new FakeAuthenticator();
     without.prf = false;
     install(without);
-    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-no-prf' });
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'pc-no-prf' });
     expect(await stored()).toBeNull();
     expect(spaceFailure(new VssError('pc-no-prf'))).toBe(
       'Ce navigateur ne peut pas protéger vos clés : utilisez Chrome, Edge ou Safari récent, ou votre téléphone.'
@@ -323,7 +387,7 @@ describe('the PC space at rest (test 3)', () => {
 
   it('asks the assertion for the output when the creation gave none', async () => {
     authenticator.prfAtCreate = false;
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     expect(authenticator.prompts).toBe(2);
     space.close();
     expect((await openPcSpace()).isOpen).toBe(true);
@@ -336,7 +400,7 @@ describe('the PC space at rest (test 3)', () => {
       [{ be: false, bs: false }, [false, false]],
     ] as const) {
       authenticator.flags = flags;
-      const space = await createPcSpace();
+      const space = await createPcSpace(LABEL);
       const record = (await stored())!;
       expect([record.backupEligible, record.backupState]).toEqual(expected);
       space.close();
@@ -346,18 +410,18 @@ describe('the PC space at rest (test 3)', () => {
 
   it('never replaces a device it holds, and never leaves a record from a dismissed prompt', async () => {
     authenticator.refuse = true;
-    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-cancelled' });
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'pc-cancelled' });
     expect(await stored()).toBeNull();
     authenticator.refuse = false;
-    (await createPcSpace()).close();
-    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-already-held' });
+    (await createPcSpace(LABEL)).close();
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'pc-already-held' });
     authenticator.refuse = true;
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-cancelled' });
   });
 
   it('says what the browser holds: nothing, a device, or no WebAuthn', async () => {
     expect(await pcSpaceState()).toBe('none');
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     expect(await pcSpaceState()).toBe('held');
     delete (globalThis as { PublicKeyCredential?: unknown }).PublicKeyCredential;
     expect(await pcSpaceState()).toBe('unsupported');
@@ -369,7 +433,7 @@ describe('the PC space at rest (test 3)', () => {
   });
 
   it('keeps each account to its own record', async () => {
-    (await createPcSpace()).close();
+    (await createPcSpace(LABEL)).close();
     setCurrentUserId('referent-b');
     expect(await pcSpaceState()).toBe('none');
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-no-key' });
@@ -379,7 +443,7 @@ describe('the PC space at rest (test 3)', () => {
 
   it('refuses without a signed-in account', async () => {
     setCurrentUserId(null);
-    await expect(createPcSpace()).rejects.toMatchObject({ code: 'no-session' });
+    await expect(createPcSpace(LABEL)).rejects.toMatchObject({ code: 'no-session' });
   });
 });
 
@@ -399,7 +463,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
 
   it('is readable while open, whatever time passes', async () => {
     // The space is made on real timers (IndexedDB needs them); only the waiting is faked.
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     vi.useFakeTimers();
     try {
       vi.advanceTimersByTime(24 * 3600 * 1000);
@@ -412,7 +476,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
 
   it('closes when the route is left', async () => {
     const closed = vi.fn();
-    const space = await createPcSpace({ onClosed: closed });
+    const space = await createPcSpace({ ...LABEL, onClosed: closed });
     space.close('route');
     expect(await probe(space)).toBe('unreadable');
     expect(closed).toHaveBeenCalledTimes(1);
@@ -421,13 +485,13 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   });
 
   it('closes on pagehide', async () => {
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     window.dispatchEvent(new Event('pagehide'));
     expect(await probe(space)).toBe('unreadable');
   });
 
   it('closes when the tab turns hidden, and not when it turns visible', async () => {
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     const state = vi.spyOn(document, 'visibilityState', 'get');
     state.mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
@@ -438,7 +502,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   });
 
   it('asks for the passkey again after a close, which is the cost the design names', async () => {
-    await createPcSpace();
+    await createPcSpace(LABEL);
     const before = authenticator.prompts;
     window.dispatchEvent(new Event('pagehide'));
     const again = await openPcSpace();
@@ -449,7 +513,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   it('stops listening once closed: a closed space leaves no listener behind', async () => {
     const remove = vi.spyOn(window, 'removeEventListener');
     const removeDoc = vi.spyOn(document, 'removeEventListener');
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     space.close();
     expect(remove.mock.calls.map((c) => c[0])).toContain('pagehide');
     expect(removeDoc.mock.calls.map((c) => c[0])).toContain('visibilitychange');
@@ -458,7 +522,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   it('closes at once when the tab is already hidden as the space opens', async () => {
     const closed = vi.fn();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    const space = await createPcSpace({ onClosed: closed });
+    const space = await createPcSpace({ ...LABEL, onClosed: closed });
     expect(space.isOpen).toBe(false);
     expect(closed).toHaveBeenCalledTimes(1);
     expect(await probe(space)).toBe('unreadable');
@@ -467,7 +531,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   it('closing zeroes and frees the core handle, exactly once', async () => {
     const close = vi.spyOn(wasm.VssPcKey.prototype, 'close');
     const free = vi.spyOn(wasm.VssPcKey.prototype, 'free');
-    const space = await createPcSpace();
+    const space = await createPcSpace(LABEL);
     expect(close).not.toHaveBeenCalled();
     space.close();
     space.close();

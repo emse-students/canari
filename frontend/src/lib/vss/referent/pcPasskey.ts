@@ -140,7 +140,7 @@ export async function assertPrf(credentialId: Uint8Array, salt: Uint8Array): Pro
 
 /**
  * Makes the passkey of this PC and reads its first PRF output. `salt` is the core's own
- * (`vss_pc_prf_salt`). The creation is refused when the extension is not enabled; some authenticators
+ * (`vss_pc_prf_input`). The creation is refused when the extension is not enabled; some authenticators
  * only compute the output at an assertion, so one more follows when the creation gave none.
  * `accountLabel` is what the operating system's passkey list shows, so two accounts of one PC can be
  * told apart.
@@ -186,18 +186,19 @@ export async function makePasskey(salt: Uint8Array, accountLabel: string): Promi
   const flags = flagsOf(
     (credential.response as AuthenticatorAttestationResponse).getAuthenticatorData?.()
   );
-  if (flags !== null && (flags & UV) === 0) {
+  // An unreadable authenticator data is refused like a missing flag: no fallback (the assertion path
+  // refuses the same case), so the user verification the design relies on is always checked.
+  if (flags === null || (flags & UV) === 0) {
     made?.fill(0);
-    Log.w('VSS', 'the new passkey did not verify the user - the PC space is refused');
+    Log.w('VSS', 'the new passkey did not verify the user, or says nothing of it - refused');
     throw new VssError('pc-unverified');
   }
-  if (flags === null) Log.w('VSS', 'the authenticator data is not readable - backup flags unknown');
   const credentialId = new Uint8Array(credential.rawId.slice(0));
   const prf = made ?? (await assertPrf(credentialId, salt)).prf;
   return {
     credentialId,
     prf,
-    backupEligible: flags === null ? null : (flags & BE) !== 0,
-    backupState: flags === null ? null : (flags & BS) !== 0,
+    backupEligible: (flags & BE) !== 0,
+    backupState: (flags & BS) !== 0,
   };
 }
