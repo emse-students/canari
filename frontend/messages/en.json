@@ -8357,6 +8357,7 @@
   "mail_thread_none": "Pick a mail to read it.",
   "mail_images_blocked": "Remote images are blocked to protect your privacy.",
   "mail_images_show": "Show images",
+  "mail_unsubscribe": "Unsubscribe",
   "mail_colours_original": "Show original colours",
   "mail_colours_adapt": "Adapt to dark mode",
   "mail_to_line": "to {names}",

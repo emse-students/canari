@@ -8357,6 +8357,7 @@
   "mail_thread_none": "Choisis un mail pour le lire.",
   "mail_images_blocked": "Les images à distance sont bloquées pour protéger ta vie privée.",
   "mail_images_show": "Afficher les images",
+  "mail_unsubscribe": "Se désabonner",
   "mail_colours_original": "Afficher les couleurs d'origine",
   "mail_colours_adapt": "Adapter au mode sombre",
   "mail_to_line": "à {names}",
