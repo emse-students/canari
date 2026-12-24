@@ -303,7 +303,10 @@ pub(crate) fn release_foreground_over(manager_state: &Mutex<Option<mls_core::Mls
         Ok(lock) => match lock.as_ref() {
             Some(manager) => {
                 let ahead = manager.has_unsaved_ratchet_advance();
-                log::debug!("[MLS] the foreground leaves: manager ratchet flag is {ahead}");
+                log::debug!(
+                    // log-safe: a boolean, the manager's own ratchet flag.
+                    "[MLS] the foreground leaves: manager ratchet flag is {ahead}"
+                );
                 set_live_ahead_of_file(
                     ahead,
                     "the leave released the guard over the manager's own flag",
