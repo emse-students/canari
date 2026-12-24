@@ -22,6 +22,7 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { AssociationCreationRequestsService } from './association-creation-requests.service';
+import { Association } from './entities/association.entity';
 import {
   ASSOCIATION_REQUEST_PENDING_LIMIT,
   AssociationCreationRequest,
@@ -57,13 +58,16 @@ maybe('association creation requests against PostgreSQL (migration 246)', () => 
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [AssociationCreationRequest],
+      // The request's two foreign keys name `Association`; its table below is a stand-in.
+      entities: [Association, AssociationCreationRequest],
       synchronize: false,
       uuidExtension: 'pgcrypto',
       installExtensions: false,
-      extra: { options: `-c search_path=${schema}`, max: 20 },
+      extra: { options: `-c search_path=${schema},public`, max: 20 },
     });
     await ds.initialize();
+    // The migration's id default is `uuid_generate_v4()`, as the entity's (production installs `uuid-ossp`).
+    await ds.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA public`);
     await ds.query(`CREATE TABLE associations (id uuid PRIMARY KEY, name varchar, slug varchar)`);
     await ds.query(
       `CREATE TABLE users (id varchar(255) PRIMARY KEY, "displayName" varchar, "firstName" varchar, "lastName" varchar)`
