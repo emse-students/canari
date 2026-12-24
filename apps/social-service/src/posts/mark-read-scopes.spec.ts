@@ -78,6 +78,8 @@ describe('MarkNotificationsReadDto (POST /api/posts/notifications/read)', () => 
       validate(plainToInstance(MarkNotificationsReadDto, { ids: [], upTo }));
     expect(await v('2026-12-01T10:00:00.123Z')).toEqual([]);
     expect((await v('yesterday')).length).toBeGreaterThan(0);
+    // An impossible calendar date is a 400, never an Invalid Date reaching the query.
+    expect((await v('2026-02-30T10:00:00.000Z')).length).toBeGreaterThan(0);
   });
 
   it('refuses a missing list, a non-uuid, and more rows than the bell shows', async () => {

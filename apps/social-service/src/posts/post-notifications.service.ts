@@ -1570,8 +1570,12 @@ export class PostNotificationsService {
    * target was seen (`postNotifStore.seeRoute`). Another account's id matches nothing.
    */
   async markRowsRead(userId: string, ids: string[], upTo?: Date) {
-    if (ids.length > 0 || upTo) {
-      await markReadUnderLock(this.notifRepo.manager, userId, { ids, upTo });
+    // A bound in the future names rows that cannot exist yet: clamped to now so it never reads a row
+    // that arrives after the request. No ids and no bound is a no-op.
+    const now = new Date();
+    const bound = upTo && upTo.getTime() > now.getTime() ? now : upTo;
+    if (ids.length > 0 || bound) {
+      await markReadUnderLock(this.notifRepo.manager, userId, { ids, upTo: bound });
     }
     return { ok: true };
   }
