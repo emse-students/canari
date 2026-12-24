@@ -1,6 +1,6 @@
 # VSS referents on a PC - added by a QR scanned from their phone
 
-**Design (2026-12-23, revised the same day after a deep review). Slice 0 is BUILT (2026-12-23, `1.12.3`): type 12 and the void rules, phones only, below; the rest is not.** Decisions:
+**Design (2026-12-23, revised the same day after a deep review). Slices 0 to 3 are BUILT (`1.12.3`): type 12 and the void rules, the core on the web, the PC key store, the pairing mailbox; the gesture and the web opening are not.** Decisions:
 [vss-referents-on-a-pc](../decisions/2026-12-23/vss-referents-on-a-pc.md). It extends
 [vss-referent-devices](vss-referent-devices.md) (cooptation, anchoring) and
 [vss-dossiers](vss-dossiers.md) (the chain). Today the space opens in the phone apps only and refuses

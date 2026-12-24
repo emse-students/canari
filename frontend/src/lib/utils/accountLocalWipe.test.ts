@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { publishQueueDbName } from '$lib/posts/publishQueue/publishQueueStore';
 import { tabCommitDbName } from './chat/tabCommitStore';
+import { vssPcDbName } from '$lib/vss/referent/pcDbName';
 import { loadDeviceKey, saveDeviceKey } from './deviceKeyVault';
 import {
   accountIndexedDbNames,
@@ -140,6 +141,11 @@ describe('wipeDeletedAccountLocalData', () => {
   it("deletes that account's handed-over tab commits: group names and user ids wait there", () => {
     expect(accountIndexedDbNames('user-a')).toContain(tabCommitDbName('user-a'));
     expect(tabCommitDbName('user-a')).toBe('CanariDBTabCommit_user-a');
+  });
+
+  it("deletes that account's referent PC device: it names a device of a chain the account was in", () => {
+    expect(accountIndexedDbNames('user-a')).toContain(vssPcDbName('user-a'));
+    expect(vssPcDbName('user-a')).toBe('CanariDBVssPc_user-a');
   });
 
   it("a revoked device's account wipe does not mark the account deleted - it may sign in here again", async () => {

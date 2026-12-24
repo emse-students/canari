@@ -5,6 +5,7 @@ import { closeMlsDb } from '$lib/utils/hex';
 import { publishQueueDbName } from '$lib/posts/publishQueue/publishQueueStore';
 import { forgetTabCommitAccount, tabCommitDbName } from '$lib/utils/chat/tabCommitStore';
 import { formDraftCopiesDbName } from '$lib/forms/draftCopies';
+import { vssPcDbName } from '$lib/vss/referent/pcDbName';
 import { clearDeviceKey } from '$lib/utils/deviceKeyVault';
 import { deleteIndexedDbByName } from '$lib/utils/indexedDbDelete';
 import { dropUploadReleaseMarksOf } from '$lib/utils/chat/uploadReleaseMarks';
@@ -53,6 +54,9 @@ export function accountIndexedDbNames(userId: string): string[] {
     // A form's edits no save has landed yet (the editor's device copy): its content and the
     // account that typed it go together.
     formDraftCopiesDbName(userId),
+    // A referent's PC device, wrapped under a passkey: noise without it, but it names a device of a
+    // chain that the deleted account was in, so it goes with the account.
+    vssPcDbName(userId),
   ];
 }
 
