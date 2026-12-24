@@ -909,7 +909,7 @@ function likedByFrench(likedBy: NonNullable<TrendLikedBy>): string {
  * is that account's name and `count` how many others reacted, and the device words "Aimée par Léa et
  * 9 autres" - one sentence per count form (none, one, several), chosen by every native table from
  * `count`, so the plural is exact in French and English. With nobody to name, `actorName` is empty
- * and the body the fixed "Une publication qui fait réagir votre espace" - an anonymous post stays
+ * and the body the fixed "Une publication qui fait réagir ton espace" - an anonymous post stays
  * anonymous either way: only REACTORS the reader follows are named, never the author.
  */
 export function campusTrendContent(
