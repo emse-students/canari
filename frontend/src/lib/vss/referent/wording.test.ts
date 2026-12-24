@@ -124,6 +124,16 @@ describe('the single-phone nudge', () => {
     expect(singlePhoneNudge(withPc)).toBe(true);
   });
 
+  it('is not shown to a PC-only viewer: zero non-web devices', () => {
+    expect(singlePhoneNudge(team([], [{ id: 'pc', platform: PLATFORM_WEB }]))).toBe(false);
+  });
+
+  it('is not shown when me.account is null', () => {
+    const view = team([], [{ id: 'phone', platform: 1 }]);
+    (view.me as { account: string | null }).account = null;
+    expect(singlePhoneNudge(view)).toBe(false);
+  });
+
   it('is not shown to a viewer who is not in post', () => {
     const view = team([], [{ id: 'phone', platform: 1 }]);
     view.me = { device: 'phone', account: 'stranger' };

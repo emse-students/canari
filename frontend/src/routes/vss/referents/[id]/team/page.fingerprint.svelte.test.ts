@@ -10,7 +10,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 const ENTRY = btoa('abc');
 const ENTRY_HASH = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 
-const world = vi.hoisted(() => ({ head: '', served: [] as string[], nudge: false }));
+const world = vi.hoisted(() => ({ head: '', served: [] as string[], nudge: false, root: true }));
 const log = vi.hoisted(() => ({ d: vi.fn() }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: log.d, w: vi.fn(), e: vi.fn(), i: vi.fn() } }));
 vi.mock('$app/state', () => ({ page: { params: { id: '07070707-0707-0707-0707-070707070707' } } }));
@@ -44,7 +44,9 @@ vi.mock('$lib/vss/referent/space.svelte', () => ({
         length: 1,
         head: world.head,
         me: { account: 'root', device: 'd' },
-        referents: [{ account: 'root', root: true, confirmed: true, devices: [], coopted: [] }],
+        referents: [
+          { account: 'root', root: world.root, confirmed: world.root, devices: [], coopted: [] },
+        ],
         proposals: [],
         journal: [],
       };
@@ -53,6 +55,7 @@ vi.mock('$lib/vss/referent/space.svelte', () => ({
   },
 }));
 
+import { m } from '$lib/paraglide/messages';
 import Page from './+page.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -70,6 +73,7 @@ beforeEach(() => {
   world.head = ENTRY_HASH;
   world.served = [ENTRY];
   world.nudge = false;
+  world.root = true;
 });
 afterEach(() => {
   if (component) void unmount(component);
@@ -102,6 +106,23 @@ describe('the single-phone nudge on the team page', () => {
     component = mount(Page, { target: document.body });
     await settle();
     expect(nudge()).not.toBeNull();
+  });
+
+  it('sits with the add button for an unconfirmed referent, who may add their own phone', async () => {
+    world.nudge = true;
+    world.root = false;
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(nudge()).not.toBeNull();
+    expect(document.body.textContent).toContain(m.vss_ref_add());
+  });
+
+  it('sits with the add button for the root', async () => {
+    world.nudge = true;
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(nudge()).not.toBeNull();
+    expect(document.body.textContent).toContain(m.vss_ref_add());
   });
 
   it('is not drawn otherwise', async () => {
