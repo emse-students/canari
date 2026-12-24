@@ -303,6 +303,14 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
             THEN ${meta}->'duplicateUuids' ELSE '[]'::jsonb END)::uuid)
           || ARRAY[(${target})::uuid])
         AND ${alumniDuplicatePendingSql('bell_adf')}))`,
+  // A stored Lydia credential Lydia refuses (owner, 2026-12-23): ONE row per refusal, to every global
+  // admin, kept while the credential it names (`meta.subject`: a Provider kind or a Business vendor
+  // token) is STILL refused - a key replaced or a later check that passes takes it off every bell.
+  admin_lydia_credential_refused: ({ reader, meta }) => `(${isGlobalAdminSql(reader)}
+    AND (EXISTS (SELECT 1 FROM lydia_platform_credentials bell_lpc
+          WHERE bell_lpc.kind = ${meta}->>'subject' AND bell_lpc."lastCheckResult" = 'refused')
+      OR EXISTS (SELECT 1 FROM lydia_business_key_status bell_lbs
+          WHERE bell_lbs."vendorToken" = ${meta}->>'subject' AND bell_lbs."lastCheckResult" = 'refused')))`,
   // The question put to a form left open (owner, 2026-11-21): shown to the recipients the sweep
   // chose (`formManagerRecipients`: the MANAGE_FORMS holders of an association's form, the owner of a
   // personal one) while the question is STILL put - the form open, asked, not answered by a close,

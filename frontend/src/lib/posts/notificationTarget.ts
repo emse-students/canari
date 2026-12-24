@@ -26,6 +26,9 @@ export const ADMIN_PROFILE_CORRECTIONS_ROUTE = '/admin/profile-corrections' sati
 export const ADMIN_MODERATION_ROUTE = '/admin/moderation' satisfies AppPath;
 /** See {@link ADMIN_PROFILE_CORRECTIONS_ROUTE}. */
 export const ADMIN_ALUMNI_DUPLICATES_ROUTE = '/admin/alumni-duplicates' satisfies AppPath;
+/** Where an `admin_lydia_credential_refused` row lands: Admin > Plateforme > Paiements > Identifiants. */
+export const ADMIN_LYDIA_CREDENTIALS_ROUTE =
+  '/admin/platform/payments/credentials' satisfies AppPath;
 
 /**
  * The help page a new Lydia cashier is sent to (enrolment lot 3): what Lydia Pro is, what the role
@@ -256,6 +259,10 @@ export function notificationHref(
       return null;
     case 'admin_alumni_duplicate':
       return ADMIN_ALUMNI_DUPLICATES_ROUTE;
+    // A stored Lydia credential Lydia refuses (owner, 2026-12-23): `postId` is the association or the
+    // Provider kind, which has no page of its own - the credentials screen lists every account.
+    case 'admin_lydia_credential_refused':
+      return ADMIN_LYDIA_CREDENTIALS_ROUTE;
     // A type this build does not know has an id of unknown meaning. The old default sent it to
     // `/posts/<id>`, a dead link for anything that is not a post.
     default:
@@ -333,6 +340,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'admin_report',
   'admin_alumni_duplicate',
   'community_nickname_report',
+  'admin_lydia_credential_refused',
 ]);
 
 /** Whether this build knows how to render and route a notification of this type. */

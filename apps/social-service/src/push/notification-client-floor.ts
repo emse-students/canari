@@ -108,6 +108,14 @@ export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
  */
 export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
 
+/**
+ * The first build that draws the notice told to the global admins when Lydia refuses a stored
+ * credential (`admin_lydia_credential_refused`, owner, 2026-12-23). A bell row only: no push, so no
+ * push key. An older build draws the neutral unknown-type row, a wrong sentence no server change can
+ * take back, so the row is held back from it.
+ */
+export const LYDIA_CREDENTIAL_REFUSED_MIN_CLIENT_VERSION = '1.12.3';
+
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
 
@@ -180,6 +188,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
   // A reported nickname, told to its community's moderators (owner, 2026-12-01).
   community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
+  // A stored Lydia credential Lydia refuses, told to the global admins (owner, 2026-12-23).
+  admin_lydia_credential_refused: LYDIA_CREDENTIAL_REFUSED_MIN_CLIENT_VERSION,
   // The heir of a Lydia Responsable hand-over (2026-11-20): the first build that draws it. The
   // `1.7.2` pre-releases already out do not, and a floor compares the version core only.
   lydia_responsable_handed_over: '1.7.3',
