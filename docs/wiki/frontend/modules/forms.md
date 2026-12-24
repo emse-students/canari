@@ -3249,7 +3249,9 @@ single-seat form could be filled in between and answer "Form is full" to the pay
 The retry therefore claims the row first (a row already claimed, by a switch or another retry, is
 refused `PREVIOUS_PAYMENT_OPEN`), calls Lydia with no lock held, and its transaction accepts only its
 OWN token and clears it with the new request's reset of the row; every refusal on the way clears it, and
-a crash's leftover ends with the hold as above. Tests: `forms.service.seat-hold.spec.ts` ("keeps the
+a crash's leftover ends with the hold as above. **One owner per claim**: the column is a `uuid`, so the
+owner rides in the token (a retry's token has version nibble `8`, a switch's is a plain v4; `isRetryClaimToken`)
+and a switch to cash REFUSES a retry-owned claim (`PREVIOUS_PAYMENT_OPEN`) instead of adopting it. Tests: `forms.service.seat-hold.spec.ts` ("keeps the
 seat of a retry ...").
 
 **How a claim ends, from durable state.** Every outcome of the switch clears it. A claim a CRASH leaves

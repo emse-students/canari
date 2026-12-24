@@ -57,6 +57,7 @@ describe('FormsService - the seat a pending payment holds', () => {
   const HOLD_MS = PENDING_PAYMENT_HOLD_SECONDS * 1000;
   /** A Lydia `request_uuid`: 32 hex digits, no dash (measured on the sandbox). */
   const LYDIA_UUID = '00112233445566778899aabbccddeeff';
+  const SWITCH_CLAIM = '11111111-2222-4333-8444-555555555555';
   const T0 = new Date('2026-10-15T12:00:00Z');
   type Row = {
     id: string;
@@ -1797,6 +1798,85 @@ describe('FormsService - the seat a pending payment holds', () => {
       core.cancelAnswer = new Error('connect ECONNREFUSED');
       await expect(retry(service)).rejects.toBeInstanceOf(ConflictException);
       expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+    });
+
+    // THE DROP PATHS: every refusal after the claim leaves the row the payer's again.
+    it('clears the claim when online payment is not offered', async () => {
+      const { service, rows } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        allowOnlinePayment: false,
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      await expect(retry(service)).rejects.toBeInstanceOf(ConflictException);
+      expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+    });
+
+    it('clears the claim when the granted tier is not a rise', async () => {
+      const { service, rows } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      jest
+        .spyOn(service as any, 'assertGrantedTierIsARise')
+        .mockRejectedValue(new ConflictException('not a rise'));
+      await expect(retry(service)).rejects.toBeInstanceOf(ConflictException);
+      expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+    });
+
+    it('clears the claim when the retry transaction is refused (the row changed meanwhile)', async () => {
+      const { service, rows, core } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      core.duringCancel = async () => {
+        core.duringCancel = null;
+        rows[0].stripeSessionId = 'another-request';
+      };
+      await expect(retry(service)).rejects.toMatchObject({
+        response: { code: PREVIOUS_PAYMENT_OPEN },
+      });
+      expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+    });
+
+    // A paid callback landing during the retry's cancel records the payment, clears the claim, and
+    // the retry refuses rather than issue a second request over a paid answer.
+    it('refuses the retry when the payment is recorded while its old request is cancelled', async () => {
+      const { service, rows, core } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID })],
+      });
+      core.duringCancel = async () => {
+        core.duringCancel = null;
+        await service.markPaid('mine', LYDIA_UUID);
+      };
+      await expect(retry(service)).rejects.toMatchObject({
+        response: { code: PREVIOUS_PAYMENT_OPEN },
+      });
+      expect(rows[0]).toMatchObject({ paymentStatus: 'paid' });
+      expect(rows[0].cashSwitchClaimId ?? null).toBeNull();
+      expect(core.calls.map((c) => c.route)).not.toContain('create-checkout-session');
+    });
+
+    // The claim has ONE owner: a retry refuses a row a switch to cash claimed.
+    it("refuses a retry of a row a switch to cash claimed, and leaves the switch's claim", async () => {
+      const { service, rows } = makeStore({
+        maxSubmissions: 1,
+        basePrice: 1500,
+        provider: 'lydia',
+        rows: [mine({ stripeSessionId: LYDIA_UUID, cashSwitchClaimId: SWITCH_CLAIM })],
+      });
+      await expect(retry(service)).rejects.toMatchObject({
+        response: { code: PREVIOUS_PAYMENT_OPEN },
+      });
+      expect(rows[0].cashSwitchClaimId).toBe(SWITCH_CLAIM);
     });
 
     // P2-c: the submitter's own cancel settles the request by the same rules.
@@ -4048,6 +4128,25 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(transitions).toEqual(['ans:pending->pending_cash']);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ paymentStatus: 'pending_cash', cashSwitchClaimId: null });
+    });
+
+    // ONE OWNER PER CLAIM: a switch to cash arriving while a retry of the card answer is mid-cancel
+    // is refused (never adopted), so the retry keeps the row and finishes.
+    it('refuses a switch to cash while a retry holds the claim', async () => {
+      const { service, rows, core } = cashForm(
+        [card({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) })],
+        { maxSubmissions: 1 }
+      );
+      let switched: unknown;
+      core.duringCancel = async () => {
+        core.duringCancel = null;
+        switched = await toCash(service).catch((e: unknown) => e);
+      };
+      await expect(
+        service.submit('f1', { userId: 'u1', answers: {} } as any)
+      ).resolves.toMatchObject({ submissionId: 'ans' });
+      expect(switched).toMatchObject({ response: { code: PREVIOUS_PAYMENT_OPEN } });
+      expect(rows[0]).toMatchObject({ paymentStatus: 'pending', cashSwitchClaimId: null });
     });
 
     // A SECOND PRESS ADOPTS THE CLAIM (third review of #4019, D1): press 2 arrives while press 1 is

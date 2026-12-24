@@ -617,6 +617,22 @@ export const FORM_REWRITE_OWNER_ONLY = 'FORM_REWRITE_OWNER_ONLY';
 export const FORM_ASSOCIATION_UNKNOWN = 'FORM_ASSOCIATION_UNKNOWN';
 
 /** A UUID in its canonical textual form - what `associations.id` holds. */
+/**
+ * THE OWNER OF A `cashSwitchClaimId`, carried in the token itself (the column is a `uuid`, so no
+ * prefix fits and a new column would need a migration): a retry's claim (`claimRetrySettle`) is a
+ * v4 uuid whose version nibble is rewritten to `8`; a switch to cash keeps the plain v4. The switch
+ * REFUSES a retry-owned claim, the retry refuses any claim: one press settles a row at a time.
+ */
+const RETRY_CLAIM_VERSION = '8';
+function newRetryClaimToken(): string {
+  const id = crypto.randomUUID();
+  return `${id.slice(0, 14)}${RETRY_CLAIM_VERSION}${id.slice(15)}`;
+}
+/** Whether a claim token was minted by a retry (`newRetryClaimToken`). */
+function isRetryClaimToken(token: string): boolean {
+  return token.charAt(14) === RETRY_CLAIM_VERSION;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** An association id as a log names it: its first 8 characters, or `none` for a personal form. */
@@ -3650,7 +3666,8 @@ export class FormsService {
     // this retry is about to re-use. Cleared by the transaction below, or by any refusal on the way.
     let retryClaim: string | null = null;
     const dropRetryClaim = async (why: string) => {
-      if (retryClaim) await this.releaseCashSwitchClaim(previous!.id, retryClaim, why);
+      if (retryClaim)
+        await this.releaseCashSwitchClaim(previous!.id, retryClaim, why, 'submit retry');
       retryClaim = null;
     };
     if (previous) {
@@ -4675,6 +4692,13 @@ export class FormsService {
       if (!locked) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       const replay = this.switchReplayOrRefusal(row, locked, settleable);
       if (replay) return { kind: 'replay', outcome: replay };
+      if (locked.cashSwitchClaimId && isRetryClaimToken(locked.cashSwitchClaimId)) {
+        // A retry of the card answer is settling its request (`claimRetrySettle`): never adopted.
+        throw this.previousPaymentOpen(
+          submissionId,
+          'a retry of this answer is settling its request'
+        );
+      }
       const holds =
         (await manager.count(Submission, {
           where: livePendingAtClockWhere(form.id, { id: submissionId }),
@@ -4744,7 +4768,7 @@ export class FormsService {
         this.logger.debug(`[Forms] submit retry ${row.id}: no seat held - settled with no claim`);
         return null;
       }
-      const token = crypto.randomUUID();
+      const token = newRetryClaimToken();
       await manager.update(Submission, row.id, { cashSwitchClaimId: token });
       this.logger.log(
         `[Forms] submit retry ${row.id}: claimed - its seat is kept from every release while Lydia answers`
@@ -4761,7 +4785,8 @@ export class FormsService {
   private async releaseCashSwitchClaim(
     submissionId: string,
     token: string,
-    why: string
+    why: string,
+    by = 'switchToCash'
   ): Promise<void> {
     try {
       const cleared = await this.submissionRepo.update(
@@ -4769,11 +4794,11 @@ export class FormsService {
         { cashSwitchClaimId: null }
       );
       this.logger.log(
-        `[Forms] switchToCash ${submissionId}: claim ${cleared?.affected === 0 ? 'already taken over' : 'cleared'} (${why})`
+        `[Forms] ${by} ${submissionId}: claim ${cleared?.affected === 0 ? 'already taken over' : 'cleared'} (${why})`
       );
     } catch (err: unknown) {
       this.logger.error(
-        `[Forms] switchToCash ${submissionId}: clearing the claim failed (${why}): ${err instanceof Error ? err.message : String(err)} - it ends with the row's hold`
+        `[Forms] ${by} ${submissionId}: clearing the claim failed (${why}): ${err instanceof Error ? err.message : String(err)} - it ends with the row's hold`
       );
     }
   }
