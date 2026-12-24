@@ -644,7 +644,7 @@ ends a lost race the same way (CC-1, CC-2, CC-4 of the 1.4.1 campaign):
   member commit because frames still queued for THIS device are older than the window of the epoch the
   commit creates, so its own gesture would lose them. The epoch did not move; the client drains its queue
   (pull, idle barrier, ack chain) and builds the commit again once; a second refusal is handed up typed
-  ([background-welcome](../services/chat-delivery-mls-background-welcome.md#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-queue-2026-12-24)).
+  ([background-welcome](../services/chat-delivery-mls-background-welcome.md#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-own-queue-2026-12-24)).
 - **A `concurrent_commit` reads the commit log once** (`catchUpOnRefusedCommit`): its `currentEpoch` is
   what the gate read while the winner held the lock, so "not ahead" is not an answer. A winner that
   landed is applied - the progress the rebuild needs; one that did not leaves the epoch, and no gap is

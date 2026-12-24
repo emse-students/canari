@@ -146,7 +146,7 @@ takes the reached epoch from the plan (the service fetches it only when the memo
 
 **Residual exposure.** A frame that reaches the queue AFTER the read, sealed by a member two epochs
 behind, could still be stranded by the Add's merge: the commit gate now closes it
-([below](#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-queue-2026-12-24)). Events of the applied commits stay in the state
+([below](#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-own-queue-2026-12-24)). Events of the applied commits stay in the state
 (`pending_device_events`) for the app; the background announces only the Add's own. The pre-lock
 `newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
