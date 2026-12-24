@@ -40,6 +40,23 @@ const mirrorOf = (extra: Partial<OutboxMirrorEntry> = {}): OutboxMirrorEntry => 
   ...extra,
 });
 
+describe('adoptMirrorEntry keeps the forwarded marker', () => {
+  const forwardedMirror = () =>
+    mirrorOf({ proto: toBase64(buildOutboxProto({ ...text, forwarded: true })!) });
+
+  it('a forwarded native entry is adopted forwarded, entry and row alike', () => {
+    const adopted = adoptMirrorEntry(forwardedMirror(), 'me');
+    expect(adopted?.outbox.forwarded).toBe(true);
+    expect(parseEnvelope(adopted!.message!.content)).toMatchObject({ forwarded: true });
+  });
+
+  it('an ordinary native entry is not', () => {
+    const adopted = adoptMirrorEntry(mirrorOf(), 'me');
+    expect(adopted?.outbox.forwarded).toBeUndefined();
+    expect(parseEnvelope(adopted!.message!.content)).not.toHaveProperty('forwarded');
+  });
+});
+
 describe('adoptMirrorEntry', () => {
   it('adopts a native entry pending - the flusher sends it', () => {
     const adopted = adoptMirrorEntry(mirrorOf(), 'me');

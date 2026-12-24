@@ -61,6 +61,13 @@ describe('MessageBubble - forwarded caption', () => {
     );
   });
 
+  it('draws nothing on a forwarded message that was deleted', () => {
+    const content = serializeEnvelope(mkTextEnvelope('hello', undefined, true));
+    expect(render(content, { senderHeaderShown: true })).toBe('Message transféré');
+    document.body.innerHTML = '';
+    expect(render(content, { senderHeaderShown: true, isDeleted: true })).toBeNull();
+  });
+
   it('draws nothing on an ordinary message', () => {
     expect(render(serializeEnvelope(mkTextEnvelope('hello')))).toBeNull();
   });
