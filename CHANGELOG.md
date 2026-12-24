@@ -6120,7 +6120,7 @@ On the Mi 9T in portrait the five action buttons crushed the broadcaster's name 
 
 ### Fixed - five frontend tests no longer fail when the whole suite runs under load
 
-Five tests spent their 5 s timeout (or a 1 s `waitFor`) on a cold dynamic import; each is now warmed or imported statically. The chat scroll-anchor file (CPU contention, no cold import) is NOT fixed here and stays open in its backlog entry. Test-only change; the causes are in [testing-methodology](docs/wiki/testing-methodology.md#four-tests-that-passed-alone-and-failed-under-load-2026-11-16).
+Five tests spent their 5 s timeout (or a 1 s `waitFor`) on a cold dynamic import; each is now warmed or imported statically. The chat scroll-anchor file (CPU contention, no cold import) is NOT fixed here and stays open in its backlog entry. Test-only change; the causes are in [testing-methodology](docs/wiki/testing-methodology-heal-and-identity.md#four-tests-that-passed-alone-and-failed-under-load-2026-11-16).
 
 ### Fixed
 
@@ -7158,7 +7158,7 @@ A token refresh that got no answer under a media request is a `MediaUnreachableE
 
 ### Fixed - a salon handover test waited one tick for WebCrypto
 
-`channelSeal.followerTab.test.ts` now awaits the gate mock's own call instead of a `setTimeout(0)`, which a slow decrypt outran on a loaded runner and leaked into the next test ([testing-methodology](docs/wiki/testing-methodology.md#16-wait-for-the-event-never-for-a-delay---and-a-wait-that-can-end-two-ways-must-assert-the-state-between-them)).
+`channelSeal.followerTab.test.ts` now awaits the gate mock's own call instead of a `setTimeout(0)`, which a slow decrypt outran on a loaded runner and leaked into the next test ([testing-methodology](docs/wiki/testing-methodology-watching-time-and-builds.md#rule-16-wait-for-the-event-never-for-a-delay-a-wait-that-can-end-two-ways-asserts-the-state-between)).
 
 ### Fixed - a second tab no longer writes its copy of the encrypted state over the main tab's
 
@@ -16238,7 +16238,7 @@ deplace qu'un seul fichier. NOTIF-15 passe depuis ([board](docs/wiki/cross-clien
 d'une heure lisait donc `SERVER NOT CLEAN` pour deux rapports disant que le parc va bien. Meme chose
 cote client pour la cinquieme orthographe de `[HISTORY_RANGE]`. Les deux regles matchent la phrase
 PROPRE et jamais le tag, donc les alertes chiffrees restent visibles.
-[methodologie](docs/wiki/testing-methodology.md#43-a-periodic-reports-clean-sentence-is-a-line-only-the-row-that-straddles-the-hour-ever-sees).
+[methodologie](docs/wiki/testing-methodology-observation-and-classifiers.md#rule-43-a-periodic-reports-clean-sentence-is-seen-only-by-the-row-that-straddles-the-hour).
 
 ### Fixed - le dev n'avait jamais recu `INTERNAL_SECRET`, et le garde qui le dit visait l'autre estate
 

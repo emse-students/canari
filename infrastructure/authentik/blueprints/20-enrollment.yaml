@@ -79,6 +79,16 @@ entries:
       label: "Je suis ou j'ai été élève"
       type: "checkbox"
       order: 2
+      # PRE-TICKED FOR AN ALUMNI ARRIVAL: a person who came through the Alumni source is, by
+      # definition, a former student (the 2026-12-11 first-connection pass left this out). Still
+      # unticked for the CAS, and always editable. An empty answer leaves the box off.
+      initial_value_expression: true
+      initial_value: |-
+        # The prompt's own context holds only the name and username, and `request.context` is not the
+        # plan's: the plan, with the source that started the flow, is in the browser session
+        # under the key authentik names SESSION_KEY_PLAN (authentik.flows.views.executor).
+        plan = request.http_request.session.get("authentik/flows/plan") if request.http_request is not None else None
+        return getattr(plan.context.get("source") if plan is not None else None, "slug", None) == "alumni"
       required: false
   - model: authentik_stages_prompt.prompt
     identifiers:

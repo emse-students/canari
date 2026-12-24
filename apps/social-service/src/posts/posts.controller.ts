@@ -112,7 +112,11 @@ export class PostsController {
   @UseGuards(NginxAuthGuard)
   @HttpPost('notifications/read')
   markRowsRead(@Headers('x-user-id') xUserId: string, @Body() body: MarkNotificationsReadDto) {
-    return this.notifications.markRowsRead(xUserId, body.ids);
+    return this.notifications.markRowsRead(
+      xUserId,
+      body.ids,
+      body.upTo ? new Date(body.upTo) : undefined
+    );
   }
 
   /** Marks notifications about one post as read when the post is opened. */

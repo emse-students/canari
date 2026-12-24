@@ -4428,6 +4428,15 @@ export abstract class BaseMlsService implements IMlsService {
               console.log(
                 `[QUEUE] Welcome for key group ${groupId.slice(0, 8)}... - not announced to the conversation layer`
               );
+            } else if (!installed && !this.getLocalGroups().includes(groupId)) {
+              // THE HANDLER RETURNED `true` (ACK) WITHOUT INSTALLING A GROUP THIS DEVICE DOES NOT
+              // HOLD: a Welcome for a group deleted server-side, or refused `CannotDecryptOwnMessage`
+              // with nothing held. The listener writes an `active` row for any group it is told of,
+              // which here would be a row for a group that does not exist on this device - so the
+              // verdict the handler already gave (`installed`, read ONCE above) is what decides.
+              console.log(
+                `[QUEUE] Welcome for ${groupId.slice(0, 8)}... installed nothing and the group is not held - ACKed, not announced to the conversation layer`
+              );
             } else {
               this.welcomeProcessedCallback?.(groupId, installed);
               // A re-admission's Welcome is what makes a `pending` conversation active again: a
@@ -6577,6 +6586,30 @@ export abstract class BaseMlsService implements IMlsService {
         this.replanOwedInvitations('add lock released');
       }
     }
+  }
+
+  /**
+   * Renews this device's add lock on `groupId` (see {@link IMlsService.renewAddLock}). A lock taken
+   * with no token (a server that predates it) cannot be renewed: said `not-held`, and it ends by its
+   * lifetime as it always did.
+   */
+  async renewAddLock(groupId: string): Promise<'renewed' | 'not-held' | 'lost' | 'unanswered'> {
+    const short = groupId.slice(0, 8);
+    const token = this.addLocksHeld.get(groupId);
+    if (!token) {
+      console.log(`[ADD_LOCK] ${short}... renew skipped - this device holds no renewable lock`);
+      return 'not-held';
+    }
+    const answer = await this.delivery.renewAddLock(groupId, token);
+    if (answer === undefined) return 'unanswered';
+    if (!answer) {
+      console.warn(
+        `[ADD_LOCK] ${short}... the lock this Add held is gone (expired or retaken) - the commit gate's epoch check is the fence now`
+      );
+      return 'lost';
+    }
+    console.log(`[ADD_LOCK] ${short}... lock renewed for a rebuild`);
+    return 'renewed';
   }
 
   /**

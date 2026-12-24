@@ -68,6 +68,22 @@ describe('fetchRevokedLeaves - the GET', () => {
     expect(calls).toEqual([{ method: 'GET', url: URL_OF, body: null }]);
   });
 
+  it('the POST goes to another URL than the GET, so it never invalidates the GET cache entry', async () => {
+    const { api: a, calls } = api((c) =>
+      c.method === 'GET' ? json({ revoked: [], held: ['alice:a-1'] }) : json({ revoked: [] })
+    );
+
+    await a.fetchRevokedLeaves('kg-1', ['alice:a-1', 'bob:b-live']);
+
+    const get = calls.find((c) => c.method === 'GET');
+    const post = calls.find((c) => c.method === 'POST');
+    expect(get?.url).toBe(URL_OF);
+    expect(post?.url).toBeDefined();
+    // RFC 9111 4.4: an unsafe method invalidates the stored entry of the SAME effective URL.
+    expect(post?.url).not.toBe(get?.url);
+    expect(new URL(post!.url).pathname).toBe(new URL(URL_OF).pathname);
+  });
+
   it('a malformed `revoked` entry refuses the whole answer - never skipped into "not revoked"', async () => {
     for (const bad of [
       { userId: 7, deviceId: 'y' },

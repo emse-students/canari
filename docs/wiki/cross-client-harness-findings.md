@@ -24,7 +24,7 @@ the least. P3: nothing has cost a verdict since the wording changed.
 
 A conversation forked one epoch behind refuses every commit while every reading the rig takes stays
 green (`data-ready="true"`, `syncing: 0`, `amber: []`); only the server's refusal count shows it
-([testing-methodology](testing-methodology.md#a-green-sidebar-tile-does-not-prove-the-group-is-not-epoch-forked)).
+([testing-methodology](testing-methodology-heal-and-identity.md#a-green-sidebar-tile-does-not-prove-the-group-is-not-epoch-forked)).
 The predicate: `epochfork.mjs` compares, `archive/syncrows.mjs` `readEpochForks` reads both halves, the
 client half is `window.__canariMlsEpochs()` (`mls-client/epochDevTools.ts`, installed by
 `createMlsService`). The row: MULTI-11 (`archive/multi.mjs`) asks `readEpochForks` of every group each
