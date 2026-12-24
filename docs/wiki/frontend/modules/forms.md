@@ -3241,6 +3241,19 @@ The switch runs as a durable CLAIM instead (`submissions."cashSwitchClaimId"`, m
    (a crash between the settle and the release leaves none on a paid row). A refusal clears only a
    claim THIS press created, by its token; an adopted one stays with its owner.
 
+**The retry of a card answer uses the same claim** (`claimRetrySettle`, review of #2210): `submit`
+on a live `pending` row cancels the old request at Lydia before its transaction re-reads the row, and
+until then the row still names that request. Lydia's cancel callback and a success page left open in
+another tab (`confirmPayment` reads the request dead) both release a row that names it, so a
+single-seat form could be filled in between and answer "Form is full" to the payer who was retrying.
+The retry therefore claims the row first (a row already claimed, by a switch or another retry, is
+refused `PREVIOUS_PAYMENT_OPEN`), calls Lydia with no lock held, and its transaction accepts only its
+OWN token and clears it with the new request's reset of the row; every refusal on the way clears it, and
+a crash's leftover ends with the hold as above. **One owner per claim**: the column is a `uuid`, so the
+owner rides in the token (a retry's token has version nibble `8`, a switch's is a plain v4; `isRetryClaimToken`)
+and a switch to cash REFUSES a retry-owned claim (`PREVIOUS_PAYMENT_OPEN`) instead of adopting it. Tests: `forms.service.seat-hold.spec.ts` ("keeps the
+seat of a retry ...").
+
 **How a claim ends, from durable state.** Every outcome of the switch clears it. A claim a CRASH leaves
 (the process dies during the call) ends in one of two ways, neither a new clock: the next press
 re-drives it (it adopts the claim and finishes, the finish clearing it - the cancel at Lydia is
