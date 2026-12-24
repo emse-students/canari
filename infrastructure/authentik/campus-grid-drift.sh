@@ -36,7 +36,7 @@ esac || {
   echo "::error title=MiConnect campus grid::Canari's public grid could not be read - no verdict"
   exit 1
 }
-if ! printf '%s' "$public" | grep -q '"campuses"'; then
+if ! grep -q '"campuses"' <<<"$public"; then
   echo "::error title=MiConnect campus grid::what was read as Canari's public grid is not a grid - no verdict"
   exit 1
 fi
