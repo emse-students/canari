@@ -20,14 +20,14 @@ Les exemples ci-dessous nomment, a chaque fois, le droit necessaire.
 
 ## 1. Acceder a l'interface de gestion
 
-1. Rendez-vous sur la fiche de votre association (`/associations/[votre-association]`).
-2. Si vous avez le role Administrateur, un bouton **"Gerer"** est visible.
-3. Vous pouvez aussi acceder directement depuis le **Dashboard** (`/dashboard`).
+1. Rends-toi sur la fiche de ton association (`/associations/[ton-association]`).
+2. Si tu as le role Administrateur, un bouton **"Gerer"** est visible.
+3. Tu peux aussi acceder directement depuis le **Dashboard** (`/dashboard`).
 
-Le bouton **"Gerer"** apparait des que vous avez au moins un droit de gestion. L'interface
+Le bouton **"Gerer"** apparait des que tu as au moins un droit de gestion. L'interface
 comprend jusqu'a dix sections - **Profil**, **Membres**, **Documents**, **Achats**,
 **Cotisations**, **Delegation**, **Formulaires**, **Partenariats**, **Paiements**, **Danger** -
-et chacune n'est visible que si vous avez le droit correspondant
+et chacune n'est visible que si tu as le droit correspondant
 ([tableau complet](permissions-association.md#4-ce-que-les-onglets-de-gestion-demandent)).
 
 ---
@@ -40,7 +40,7 @@ Dans l'onglet **Profil** :
 - Changer le **logo** (image carre recommandee).
 - Choisir la **couleur** principale de l'association (affichee dans l'annuaire).
 
-Cliquez sur **"Enregistrer"** pour appliquer les modifications.
+Clique sur **"Enregistrer"** pour appliquer les modifications.
 
 ---
 
@@ -52,22 +52,22 @@ Dans l'onglet **Membres** :
 
 > Toute cette section demande le droit *Gerer les membres*.
 
-1. Cherchez l'utilisateur par nom ou identifiant dans le champ de recherche.
-2. Choisissez **"Membre"** (aucun droit) ou **"Administrateur"** (tous les droits de gestion de
+1. Cherche l'utilisateur par nom ou identifiant dans le champ de recherche.
+2. Choisis **"Membre"** (aucun droit) ou **"Administrateur"** (tous les droits de gestion de
    l'association, y compris la gestion du compte bancaire).
-3. Cliquez sur **"Ajouter"**.
+3. Clique sur **"Ajouter"**.
 
 ### Modifier les droits d'un membre
 
 Le champ texte a cote du membre change son libelle de role, sans toucher a ses droits. Pour les
-droits eux-memes, cliquez sur le bouton affichant leur nombre : chaque case cochee ou decochee est
+droits eux-memes, clique sur le bouton affichant leur nombre : chaque case cochee ou decochee est
 enregistree immediatement. Voir [Les permissions d'une association](permissions-association.md).
 
 ### Retirer un membre
 
-Cliquez sur l'icone de suppression a cote du membre.
+Clique sur l'icone de suppression a cote du membre.
 
-> Vous ne pouvez pas retirer le droit *Gerer les membres* au dernier membre qui le possede :
+> Tu ne peux pas retirer le droit *Gerer les membres* au dernier membre qui le possede :
 > l'association se retrouverait sans personne pour gerer ses membres.
 
 ---
@@ -76,10 +76,10 @@ Cliquez sur l'icone de suppression a cote du membre.
 
 Pour publier une actualite **au nom de l'association** :
 
-1. Depuis la page **Posts**, cliquez sur **"Nouvelle publication"**.
-2. Dans le champ "Publier en tant que", selectionnez votre association
-   (visible uniquement si vous avez le droit *Publier au nom de l'asso*).
-3. Redigez votre contenu (Markdown supporte).
+1. Depuis la page **Posts**, clique sur **"Nouvelle publication"**.
+2. Dans le champ "Publier en tant que", selectionne ton association
+   (visible uniquement si tu as le droit *Publier au nom de l'asso*).
+3. Redige ton contenu (Markdown supporte).
 
 Options disponibles :
 - **Image** : joindre une image a la publication.
@@ -89,7 +89,7 @@ Options disponibles :
 
 ### Epingler une publication
 
-Depuis la liste des publications, cliquez sur "..." -> **"Epingler"** pour mettre la
+Depuis la liste des publications, clique sur "..." -> **"Epingler"** pour mettre la
 publication en tete de fil. Action reservee aux membres ayant le droit
 *Publier au nom de l'asso*.
 
@@ -97,20 +97,20 @@ publication en tete de fil. Action reservee aux membres ayant le droit
 
 ## 5. Evenements et calendrier
 
-Depuis la fiche de votre association (section Calendrier) ou depuis `/events/new` :
+Depuis la fiche de ton association (section Calendrier) ou depuis `/events/new` :
 
 ### Creer un evenement
 
-1. Cliquez sur **"Nouvel evenement"**.
-2. Renseignez : titre, description, date/heure de debut et de fin, lieu.
+1. Clique sur **"Nouvel evenement"**.
+2. Renseigne : titre, description, date/heure de debut et de fin, lieu.
 3. En option : limite de participants, lien vers un formulaire d'inscription.
-4. Cliquez sur **"Creer"**.
+4. Clique sur **"Creer"**.
 
 L'evenement apparait dans le calendrier de l'association et dans le calendrier global du campus.
 
 ### Modifier ou supprimer un evenement
 
-Cliquez sur l'evenement puis sur **"Modifier"** ou **"Supprimer"**.
+Clique sur l'evenement puis sur **"Modifier"** ou **"Supprimer"**.
 
 ---
 
@@ -120,8 +120,8 @@ Cliquez sur l'evenement puis sur **"Modifier"** ou **"Supprimer"**.
 
 Dans l'onglet **Formulaires** :
 
-1. Cliquez sur **"Nouveau formulaire"**.
-2. Renseignez :
+1. Clique sur **"Nouveau formulaire"**.
+2. Renseigne :
    - **Titre** et **description**.
    - **Champs** : texte court, texte long, choix unique, choix multiple, nombre, date.
    - **Periode d'ouverture** : date/heure de debut et de fin.
@@ -129,15 +129,15 @@ Dans l'onglet **Formulaires** :
    - **Prix** : 0 pour un formulaire gratuit, ou un montant en euros.
    - **Paiement sur place autorise** : si oui, les soumissions "sur place" seront en attente
      de validation manuelle.
-3. Cliquez sur **"Creer"**.
+3. Clique sur **"Creer"**.
 
 ### Gerer les soumissions
 
-- Cliquez sur un formulaire pour voir la liste des soumissions.
+- Clique sur un formulaire pour voir la liste des soumissions.
 - Pour les **paiements sur place en attente** :
-  - Cliquez sur **"Valider"** une fois le paiement recu, ou **"Refuser"** si le membre
+  - Clique sur **"Valider"** une fois le paiement recu, ou **"Refuser"** si le membre
     ne s'est pas presente.
-- Exportez les reponses en **fichier Excel** (.xlsx) via le bouton **"Exporter"**.
+- Exporte les reponses en **fichier Excel** (.xlsx) via le bouton **"Exporter"**.
 
 ### Formulaire public (personnes sans compte)
 
@@ -157,11 +157,11 @@ Aucune configuration requise.
 
 ## 7. Documents
 
-Depuis la fiche de votre association (section Documents) :
+Depuis la fiche de ton association (section Documents) :
 
-- **Ajouter** : cliquez sur "+" et selectionnez un fichier (PDF, images...).
+- **Ajouter** : clique sur "+" et selectionne un fichier (PDF, images...).
 - **Telechargement** : les membres peuvent telecharger les documents publics.
-- **Supprimer** : cliquez sur la corbeille a cote du document.
+- **Supprimer** : clique sur la corbeille a cote du document.
 
 ---
 
@@ -175,24 +175,24 @@ arrive sur ce compte, jamais sur celui de Canari.
 
 Dans l'onglet **Paiements** (droit *Gerer le compte bancaire*) :
 
-1. Dans la carte **Lydia Pro**, renseignez les informations legales de l'association : nom legal,
+1. Dans la carte **Lydia Pro**, renseigne les informations legales de l'association : nom legal,
    adresse, code postal, ville, pays, email et telephone de contact. Elles sont transmises
    directement a Lydia.
-2. Cliquez sur **"Creer le compte Lydia Pro"**. Le compte est cree chez Lydia et passe en
+2. Clique sur **"Creer le compte Lydia Pro"**. Le compte est cree chez Lydia et passe en
    **"En attente"**.
 3. Lydia valide ensuite le dossier de l'association. Canari ne suit pas encore cette validation
    automatiquement : un administrateur de la plateforme confirme l'activation (bouton
    **"Valider l'onboarding"**, qu'il est le seul a voir). Le statut passe alors a **"Actif"**.
-4. Renseignez la **cle privee Business** dans le champ prevu a cet effet. Vous la trouvez dans votre
+4. Renseigne la **cle privee Business** dans le champ prevu a cet effet. Tu la trouves dans ton
    espace Lydia Business, rubrique "Mes informations". Elle est chiffree sur le serveur et ne
-   s'affiche plus jamais, meme pour vous (utilisez **"Remplacer la cle privee"** pour la changer).
+   s'affiche plus jamais, meme pour toi (utilise **"Remplacer la cle privee"** pour la changer).
    Canari ne controle pas la cle a l'enregistrement : une cle erronee ne se voit qu'a la premiere
    confirmation refusee.
 
 Cette cle permet a Canari de verifier les notifications envoyees par Lydia. Sans elle, ces
 notifications ne peuvent pas etre verifiees : le paiement est alors suivi surtout lorsque la
 personne qui paie revient dans l'application. Canari ne promet pas de confirmation automatique de
-chaque paiement : en cas de doute sur un paiement, verifiez son statut dans l'onglet **Achats**
+chaque paiement : en cas de doute sur un paiement, verifie son statut dans l'onglet **Achats**
 et dans le tableau de bord Lydia.
 
 Le bouton **"Ouvrir le tableau de bord Lydia"** ouvre l'espace Lydia de l'association ;
@@ -203,7 +203,7 @@ faudra refaire toute la configuration pour accepter a nouveau des paiements en l
 > formulaires payants, et les produits de la boutique restent inactifs. Ils se remettent en vente
 > d'eux-memes des que les paiements sont prets. Si l'onglet indique qu'aucun prestataire de paiement
 > n'est configure, les paiements en ligne sont coupes sur toute la plateforme : ce n'est pas un
-> reglage de votre association.
+> reglage de ton association.
 
 ### Les caissiers Lydia Pro
 
@@ -222,12 +222,12 @@ Chaque personne ajoutee recoit un SMS de Lydia et une notification Canari qui me
 
 **Retirer** un caissier lui enleve tous ses droits chez Lydia, apres confirmation. Canari verifie
 aupres de Lydia que le retrait a bien eu lieu : sinon la ligne reste affichee avec **"Retrait non
-confirme chez Lydia, reessayez"**, et il suffit de recommencer.
+confirme chez Lydia, reessaie"**, et il suffit de recommencer.
 
 **Changer le numero du Responsable** (pas encore ouvert : d'ici la, le bouton s'appelle **"Renvoyer
 le SMS"** et ne fait que cela). Seul le Responsable lui-meme, ou un administrateur de la plateforme,
 peut changer son numero : dans l'etape Responsable, **"Renvoyer le SMS ou changer de numero"**, puis
-saisissez le nouveau numero. Le nouveau numero est ajoute chez Lydia ; l'ancien ne perd ses droits
+saisis le nouveau numero. Le nouveau numero est ajoute chez Lydia ; l'ancien ne perd ses droits
 qu'une fois le nouveau confirme par Lydia. Tant que l'autre numero n'est pas retire, il reste affiche
 dans la liste des caissiers ("Un autre numero ... a encore acces au compte Lydia") avec le bouton
 **"Retirer cet autre numero"**. On peut aussi revenir a l'ancien numero en le saisissant a nouveau.
@@ -240,16 +240,16 @@ Un troisieme numero n'est accepte qu'une fois l'autre retire.
 
 Depuis la carte **Boutique** de l'onglet **Paiements** (droit *Gerer la boutique et les cotisations*) :
 
-1. Cliquez sur **"Nouveau produit"**.
-2. Renseignez le nom, la description, puis le prix : un **prix fixe**, ou un **montant libre**
-   (avec un minimum et un maximum). Vous pouvez aussi fixer un **tarif cotisant**, reserver le
+1. Clique sur **"Nouveau produit"**.
+2. Renseigne le nom, la description, puis le prix : un **prix fixe**, ou un **montant libre**
+   (avec un minimum et un maximum). Tu peux aussi fixer un **tarif cotisant**, reserver le
    produit aux cotisants, ou definir une **grille tarifaire** (prix different selon la promotion,
    la formation ou la cotisation).
-3. Reglez si besoin les **limites d'achat** : achats multiples, maximum par utilisateur, stock
+3. Regle si besoin les **limites d'achat** : achats multiples, maximum par utilisateur, stock
    global.
-4. Cliquez sur **"Creer le produit"**.
+4. Clique sur **"Creer le produit"**.
 
-Le produit apparait dans la boutique globale et sur la fiche de votre association. Chaque tentative
+Le produit apparait dans la boutique globale et sur la fiche de ton association. Chaque tentative
 d'achat est enregistree separement : un paiement refuse ou abandonne peut etre retente.
 
 ### Suivre les ventes
@@ -257,7 +257,7 @@ d'achat est enregistree separement : un paiement refuse ou abandonne peut etre r
 L'onglet **Achats** liste l'historique des paiements de la boutique et des formulaires payants
 (date, acheteur, article, type, mode de paiement **"En ligne"** ou **"Sur place / manuel"**, montant).
 Il permet aussi d'attribuer un produit a la main (paiement sur place, paiement anterieur a Canari).
-Pour le detail cote Lydia, utilisez **"Ouvrir le tableau de bord Lydia"** dans l'onglet
+Pour le detail cote Lydia, utilise **"Ouvrir le tableau de bord Lydia"** dans l'onglet
 **Paiements**.
 
 ---
@@ -266,22 +266,22 @@ Pour le detail cote Lydia, utilisez **"Ouvrir le tableau de bord Lydia"** dans l
 
 ### Creer un channel
 
-Depuis le workspace de votre association dans la messagerie :
+Depuis le workspace de ton association dans la messagerie :
 
-1. Cliquez sur **"+"** a cote de "Channels".
-2. Donnez un nom et choisissez la visibilite (public / prive).
-3. Pour un channel prive, selectionnez les membres qui y ont acces.
+1. Clique sur **"+"** a cote de "Channels".
+2. Donne un nom et choisis la visibilite (public / prive).
+3. Pour un channel prive, selectionne les membres qui y ont acces.
 
 ### Gerer les membres d'un channel
 
-Cliquez sur le nom du channel -> **"Parametres"** -> **"Membres"** pour ajouter ou retirer
+Clique sur le nom du channel -> **"Parametres"** -> **"Membres"** pour ajouter ou retirer
 des participants.
 
 ---
 
 ## 10. Bonnes pratiques
 
-- **Nommez les channels clairement** : "general", "evenements-2025", "logistique-gala", etc.
-- **Archivez les channels inactifs** plutot que de les supprimer (les messages sont conserves).
-- **Verifiez vos soumissions de formulaires** regulierement, surtout les paiements sur place.
-- **Mettez a jour le profil** de l'association chaque annee (logo, description, contacts).
+- **Nomme les channels clairement** : "general", "evenements-2025", "logistique-gala", etc.
+- **Archive les channels inactifs** plutot que de les supprimer (les messages sont conserves).
+- **Verifie tes soumissions de formulaires** regulierement, surtout les paiements sur place.
+- **Mets a jour le profil** de l'association chaque annee (logo, description, contacts).

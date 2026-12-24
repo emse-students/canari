@@ -8,7 +8,7 @@ serveurs (les *services*). Chaque service a un métier précis.
                      |
                      v
           Nginx  (la seule porte d'entrée)
-          vérifie qui vous êtes, puis aiguille
+          vérifie qui tu êtes, puis aiguille
                      |
    +---------+-------+--------+-----------+-----------+
    |         |                |           |           |
