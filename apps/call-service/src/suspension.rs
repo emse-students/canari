@@ -71,6 +71,12 @@ impl<M: Clone + Send + 'static> Sockets<M> {
         self.by_user.remove_if(user_id, |_, held| held.is_empty());
     }
 
+    /// How many sockets `user_id` holds here (tests wait on it).
+    #[cfg(test)]
+    pub fn count(&self, user_id: &str) -> usize {
+        self.by_user.get(user_id).map_or(0, |held| held.len())
+    }
+
     /// The distinct accounts holding a socket here.
     pub fn accounts(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.by_user.iter().map(|e| e.key().clone()).collect();
@@ -190,6 +196,18 @@ impl<M: Clone + Send + 'static> Suspension<M> {
         }
     }
 
+    /// Registers one socket of `user_id` for as long as the returned guard lives: the entry leaves
+    /// the registry when the guard drops, on every path out of the socket's task (a `break`, a
+    /// `return`, a panic), so no pairing of add and remove can be forgotten.
+    pub fn register(self: &Arc<Self>, user_id: &str, tx: mpsc::Sender<M>) -> SocketGuard<M> {
+        let id = self.sockets.add(user_id, tx);
+        SocketGuard {
+            suspension: self.clone(),
+            user_id: user_id.to_string(),
+            id,
+        }
+    }
+
     /// The event: close every socket of `user_id`.
     pub fn on_event(&self, user_id: &str) -> usize {
         warn!(
@@ -257,6 +275,19 @@ impl<M: Clone + Send + 'static> Suspension<M> {
     }
 }
 
+/// One registered socket; removes its registry entry when dropped ([`Suspension::register`]).
+pub struct SocketGuard<M: Clone + Send + 'static> {
+    suspension: Arc<Suspension<M>>,
+    user_id: String,
+    id: u64,
+}
+
+impl<M: Clone + Send + 'static> Drop for SocketGuard<M> {
+    fn drop(&mut self) {
+        self.suspension.sockets.remove(&self.user_id, self.id);
+    }
+}
+
 /// Subscribes to the suspension channel, runs the catch-up once the subscription stands, then reads
 /// events. Reconnects with a back-off when the connection fails or drops (a transport retry, not a
 /// decision about any account).
@@ -280,12 +311,15 @@ pub fn spawn_subscriber<M: Clone + Send + Sync + 'static>(
                 Ok(p) => p,
                 Err(e) => {
                     warn!("[suspension] Redis pub/sub connection failed: {e}. Retry in 5s...");
+                    // The transport back-off is also a moment to answer a question that failed.
+                    suspension.retry_if_pending().await;
                     tokio::time::sleep(REDIS_RETRY).await;
                     continue;
                 }
             };
             if let Err(e) = pubsub.subscribe(ACCOUNT_SUSPENDED_CHANNEL).await {
                 warn!("[suspension] subscribe to {ACCOUNT_SUSPENDED_CHANNEL} failed: {e}. Retry in 5s...");
+                suspension.retry_if_pending().await;
                 tokio::time::sleep(REDIS_RETRY).await;
                 continue;
             }
@@ -326,6 +360,7 @@ pub fn spawn_subscriber<M: Clone + Send + Sync + 'static>(
                 }
             }
             warn!("[suspension] Redis pub/sub stream ended. Reconnect in 5s...");
+            // Every (re)subscription then runs a full catch-up, which supersedes any pending one.
             tokio::time::sleep(REDIS_RETRY).await;
         }
     });
@@ -356,6 +391,23 @@ mod tests {
         s.sockets.remove("u-1", id);
         assert_eq!(s.sockets.accounts(), vec!["u-1".to_string()]);
         s.sockets.remove("u-1", id2);
+        assert!(s.sockets.accounts().is_empty());
+    }
+
+    /// The registry entry leaves with its guard on EVERY way out of the socket's task, a panic
+    /// included: a hand-paired add and remove would leak the entry past the panic.
+    #[tokio::test]
+    async fn a_socket_guard_removes_its_entry_even_when_the_task_panics() {
+        let s = Arc::new(Suspension::new(None, 0u8));
+        let (tx, _rx) = mpsc::channel(1);
+        let held = s.clone();
+        let task = tokio::spawn(async move {
+            let _guard = held.register("u-1", tx);
+            assert_eq!(held.sockets.count("u-1"), 1);
+            panic!("the socket task dies");
+        });
+        assert!(task.await.unwrap_err().is_panic());
+        assert_eq!(s.sockets.count("u-1"), 0);
         assert!(s.sockets.accounts().is_empty());
     }
 

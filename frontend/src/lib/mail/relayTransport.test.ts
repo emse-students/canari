@@ -226,6 +226,28 @@ describe('relayTransport', () => {
     }
   });
 
+  it('a late 4403 of a socket opened for another account does not mark the active one', async () => {
+    let active: string | null = 'a';
+    const sockets: FakeSocket[] = [];
+    const open = relayTransport(
+      'wss://x/api/mail/relay',
+      'wss://x/api/mail/relay',
+      (url) => {
+        const s = new FakeSocket(url);
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      },
+      undefined,
+      () => active
+    );
+    const pending = open({ onBytes: () => {}, onEnd: () => {} });
+    sockets[0].accept();
+    await pending;
+    active = 'b';
+    sockets[0].shut(4403);
+    expect(isAccountSuspended()).toBe(false);
+  });
+
   it('our close is closed_by_us; a text frame from the relay closes the socket', async () => {
     const { sockets, pending, ends } = opener();
     sockets[0].accept();

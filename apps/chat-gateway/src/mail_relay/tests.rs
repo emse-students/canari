@@ -871,13 +871,19 @@ async fn the_upstream_closing_ends_the_socket_with_its_code() {
 
 #[tokio::test]
 async fn an_upstream_that_refuses_the_connect_is_a_502() {
-    // Bound, then dropped: nothing listens on this port any more.
-    let addr = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap().to_string()
-    };
+    // Port 0 is never listening and no other test can ever bind it: the connect fails by
+    // construction (`Upstream::parse` refuses it, so the struct is built directly). The previous
+    // shape bound a port and dropped it, and a parallel test could take that port in between.
     let core = fake_core(&[("student", Some("student"))]).await;
-    let url = serve(Some(relay_to(&addr, core))).await;
+    let relay = MailRelay::new(RelayConfig {
+        upstream: Upstream {
+            host: "127.0.0.1".into(),
+            port: 0,
+        },
+        core_url: core,
+        internal_secret: INTERNAL.into(),
+    });
+    let url = serve(Some(relay)).await;
     assert_eq!(
         open(&url("student")).await.err(),
         Some(StatusCode::BAD_GATEWAY)

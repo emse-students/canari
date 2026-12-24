@@ -163,12 +163,15 @@ export function relayTransport(
   url: string,
   redacted: string,
   socketFactory: (url: string) => WebSocket = (u) => new WebSocket(u),
-  tag?: string
+  tag?: string,
+  activeAccount: () => string | null = () => null
 ): TransportOpener {
   return (handlers: ByteTransportHandlers) =>
     new Promise<ByteTransport>((resolve, reject) => {
       Log.d('MAIL-RELAY', `opening ${redacted}`);
       const ws = socketFactory(url);
+      // The account this socket was opened for: a late 4403 must mark that one only.
+      const socketAccount = activeAccount();
       ws.binaryType = 'arraybuffer';
       let opened = false;
       let closedByUs = false;
@@ -242,7 +245,13 @@ export function relayTransport(
         stopEdges();
         // 4403 is "this account was suspended while the socket was open": the suspension path runs
         // (the mail transport then refuses every reconnect while it stands), and the end is told.
-        if (noteSuspensionFromCloseCode(event.code)) Log.w('MAIL-RELAY', 'closed 4403: suspended');
+        if (
+          noteSuspensionFromCloseCode(event.code, {
+            opened: socketAccount,
+            active: activeAccount(),
+          })
+        )
+          Log.w('MAIL-RELAY', 'closed 4403: suspended');
         if (!opened) {
           Log.w('MAIL-RELAY', `could not open ${redacted} (close code ${event.code})`);
           reject(new MailTransportError('unreachable', `relay refused or unreachable`));

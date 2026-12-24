@@ -1331,7 +1331,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
     info!("[call] socket open peer={}", peer_id);
     // Registered where the suspension signal reaches it, and a socket ADMISSION is an event: it
     // retries a catch-up whose question failed (no timer).
-    let socket_id = state.suspension.sockets.add(&user_id, tx.clone());
+    let _socket_guard = state.suspension.register(&user_id, tx.clone());
     if state.suspension.is_pending() {
         let retrying = state.suspension.clone();
         tokio::spawn(async move {
@@ -1526,8 +1526,6 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
             }
         }
     }
-
-    state.suspension.sockets.remove(&user_id, socket_id);
 
     if let (Some(room_id), RoomMode::P2p) = (session.room_id.clone(), session.mode) {
         // The FIRST cause on the record decides: a socket already replaced (sibling, resume) holds
@@ -4673,14 +4671,7 @@ mod tests {
     /// handshake completes on the client side).
     async fn registered(state: &AppState, user: &str, n: usize) {
         for _ in 0..200 {
-            let held = state
-                .suspension
-                .sockets
-                .accounts()
-                .iter()
-                .filter(|a| a.as_str() == user)
-                .count();
-            if held >= n.min(1) {
+            if state.suspension.sockets.count(user) >= n {
                 return;
             }
             tokio::task::yield_now().await;
