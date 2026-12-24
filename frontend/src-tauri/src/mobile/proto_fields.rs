@@ -8,6 +8,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
 use crate::mobile::graine::GRAINE_SEED_BYTES;
+use crate::mobile::inline_format::strip_inline_format;
 use crate::mobile::push_text::{clean_file_name, PushLanguage, PushText};
 
 /// Reads a protobuf varint from `bytes` at position `pos`.
@@ -419,7 +420,13 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         if let Some(content_bytes) = find_length_delimited_field(&text_msg, 1) {
             if let Ok(text) = String::from_utf8(content_bytes) {
                 if !text.is_empty() {
-                    return ok_message_json(text, message_id, sent_at, "text");
+                    // A banner reads like the bubble: the hand-typed markers are not shown.
+                    return ok_message_json(
+                        strip_inline_format(&text),
+                        message_id,
+                        sent_at,
+                        "text",
+                    );
                 }
             }
         }
@@ -429,6 +436,7 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         let content = find_length_delimited_field(&reply_msg, 1)
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
+        let content = strip_inline_format(&content);
         if !content.is_empty() {
             let reply_to = find_length_delimited_field(&reply_msg, 2).map(|ref_bytes| {
                 let id = find_length_delimited_field(&ref_bytes, 1)
@@ -482,7 +490,8 @@ pub fn extract_full_message_info(bytes: &[u8], language: PushLanguage) -> serde_
         };
         let caption = find_length_delimited_field(&media_msg, 8)
             .and_then(|b| String::from_utf8(b).ok())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(|s| strip_inline_format(&s));
         // `voice_note` (field 11) is DECLARED BY THE SENDER: a recording and an imported `.m4a` are
         // the same bytes and the same mime, so nothing else here could tell them apart. Absent reads
         // as false, which is every message from before 2026-09-17 - announced as an audio file, as
@@ -1090,6 +1099,18 @@ mod tests {
             BASE64.encode([7u8; 32]),
             "a photo keeps its thumbnail"
         );
+    }
+
+    /// A banner reads like the bubble: the hand-typed markers of a text message are not shown, and the
+    /// plain text of one that has none is passed through as written.
+    #[test]
+    fn a_text_banner_drops_the_formatting_markers() {
+        let formatted = build_text_app_message("m-1", 1, "RDV *demain* a _18h_");
+        let info = extract_full_message_info(&formatted, PushLanguage::French);
+        assert_eq!(info["text"], "RDV demain a 18h");
+        let plain = build_text_app_message("m-2", 1, "2 * 3 * 4");
+        let info = extract_full_message_info(&plain, PushLanguage::French);
+        assert_eq!(info["text"], "2 * 3 * 4");
     }
 
     /// An audio `MediaMsg`, declared a voice note (field 11) or not.

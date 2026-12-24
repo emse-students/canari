@@ -12,9 +12,15 @@ The RENDERED bubble reads markers typed by hand, like WhatsApp and Messenger: `*
 - **Client side only.** The plaintext in the encrypted payload keeps its markers: no protocol change, an older client shows the asterisks.
 - **No `{@html}`.** The runs are Svelte text nodes inside a span (`InlineFormatSpan`); a test proves `<script>` and `<img>` stay text.
 - **One renderer.** `MessageTextBody` (every bubble: private, group, salon) and the caption of a media bubble (`MessageMediaRenderer`) both map the segments through `formatInlineSegments`.
-- **Lines without markers.** The conversation list, notification rows, and reply/forward quotes call `stripInlineFormat`, the same parser, so a line never strips what the bubble would not have drawn. The local search index still holds the raw text.
+- **Lines without markers.** The conversation list, notification rows, and reply/forward quotes call `stripInlineFormat`, the same parser, so a line never strips what the bubble would not have drawn. Native push banners (Android background, iOS, the notification extension) strip in Rust (`mobile/inline_format.rs`, applied in `extract_full_message_info` to a text, a reply and a media caption). The two strips cannot drift: both suites assert every case of `libs/contracts/inline-format-strip.cases.json`.
 
 Code: `frontend/src/lib/utils/chat/inlineFormat.ts` (parser), `messageDisplay.ts` (`stripInlineFormat`, `splitTextWithLinksRaw`), `components/messages/InlineFormatSpan.svelte`.
+
+## Left as it is, on purpose
+
+- The local search snippets and index stay RAW (a search for `*gras*` finds what was typed).
+- A search term spanning a style boundary (`gras` typed `*gr*as`) no longer highlights: the highlight is drawn per run.
+-
 
 ## What was not built
 
