@@ -6,7 +6,7 @@ viewer-cap ladder and the owner's points on the lives terms and privacy text.** 
 on [lives](../../services/lives.md), the store mapping on [store-ugc-answers](../../store-ugc-answers.md),
 the register rows C19/C20 on [register-of-processing](../../compliance/register-of-processing.md).
 Read against `main` at `0413bdeff` (2026-10-21). **Nothing here flips a switch.** It mirrors what
-[calls](calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21) did for audio calls.
+[calls](calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open) did for audio calls.
 
 ## 1. Every lock between a production member and a working live - and the flip (2026-10-30)
 
@@ -66,7 +66,7 @@ estate; `owed` = not done. A gate closes only when its last column is true.
 | G10 | **The owner's texts**: (a) the terms' (`/legal/cgu#directs`) section 6 paragraph on lives - the cut, the ladder, the first-live rules, no replay; (b) the filtering statement for the stores (R1: post-hoc moderation, no automatic filter) | (a) **merged (#2698)** ([section 5](#5-the-privacy-policy-and-the-terms---written-2026-10-29-owed-the-owners-reread)); (b) **owed - the owner's** | both texts approved, the terms merged with G11 |
 | G11 | **The privacy policy and the register, together** (CLAUDE.md: the policy is the register's public face) - `/legal/privacy` gains its lives paragraphs and C19/C20 point at them | **merged with G10 (a) (#2698)**; C19/C20 dropped "switched OFF on production" in the flip pull request | the owner's yes on the wording; the pull request merged before or with the flip |
 | G12 | **The stores (WP-L9)**: the review notes ([draft](../../store-ugc-answers.md#what-to-write-in-the-review-notes-draft-english)) re-read against Apple 1.2 and Play UGC as published that day; **the review VIDEO** showing a report and a staff cut on a running live (L7); the App Privacy labels and Play Data safety re-read for live video and chat; the camera and microphone purpose strings (name lives since the flip pull request, asserted by `livePurposeStrings.test.ts`) | **owed**, the purpose strings done | the video recorded FROM a pre-release run (never staged after), the notes and labels the owner approved |
-| G13 | **A global stop that is not a release** (see section 1): a runtime switch read by the live guard, as calls got `platform_config.calls_mode` (B12 of [calls](calls.md#the-blockers-each-with-its-evidence)) | **built** - `platform_config.lives_mode` (2026-10-21) | done |
+| G13 | **A global stop that is not a release** (see section 1): a runtime switch read by the live guard, as calls got `platform_config.calls_mode` (B12 of [calls](calls-production-rollout.md#the-blockers-b0-b16-as-rules-that-still-hold)) | **built** - `platform_config.lives_mode` (2026-10-21) | done |
 | G14 | **Two questions to the school IT department, asked before the first public live** (asking is a question, not a change): whether the host's CrowdSec reads a lecture hall behind one campus address (~10-20 requests a second) as a crawl; and the link's real speed and Canari's share (Q3), which sets the cap | **CrowdSec: measured read-only 2026-10-30** - a request from a server inside the school network and one from the student-residence server both reach Canari from addresses the host's CrowdSec whitelists cover (the school's network ranges and the private ranges), so a lecture hall on the school network cannot get the campus address banned. **Not measured:** whether student Wi-Fi leaves by another path than those servers. **The link speed (Q3): owed** | their written answers, recorded in the private operations notes, the cap figure on this page |
 | G15 | **The production preflight** (section 4), read-only | **written below; owed** | every line read |
 | G16 | A seat taken AFTER an end's release outlived the end by up to its 30 s lease (found by the server review) | **done 2026-11-15**: the take refuses a closed live and a removed viewer in the evaluation that grants, so no seat follows a release ([lives](../../services/lives-viewers.md#no-seat-is-taken-on-a-closed-live-2026-11-15)) | - |
@@ -243,4 +243,4 @@ phone shows no live surface at all.
 - [lives](../../services/lives.md) - the server as built, its switch and its numbers
 - [store-ugc-answers](../../store-ugc-answers.md) - what each store asks, mapped
 - [register-of-processing](../../compliance/register-of-processing.md) - rows C19, C20
-- [calls](calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21) - the same exercise for audio calls
+- [calls](calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open) - the same exercise for audio calls

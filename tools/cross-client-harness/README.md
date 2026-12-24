@@ -1087,7 +1087,7 @@ bun callpeer.mjs --browser w2 --launch --wav <file.wav> --dial --hangup   # the 
 
 The known-good engine (the call-audio rig measured desktop Chrome clean) on one end, a phone on the
 other: the phone that sounds wrong FROM it, or makes it conceal, is the faulty one
-([calls](../../docs/wiki/frontend/modules/calls.md#the-mi-9t-logged-no-worker-line-at-all-131-alpha2---the-worker-is-now-asked)).
+([calls](../../docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-worker-report)).
 
 - `--launch` starts the profile with a FAKE microphone (Chrome's beep, or `--wav`). The flags are
   read at start, so a profile already up is refused: `bun launch.mjs close w3` first.

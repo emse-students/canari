@@ -999,7 +999,7 @@ says `z-(--z-banner)`; twenty-six call sites were converted. **OVERLAYS ARE NO L
 | `--z-nav-drawer` | 44 | |
 | `--z-banner` | 120 | the window-scale banner column in the root layout |
 | `--z-toast` | 310 | the answer to what the reader just did, over every overlay; non-interactive |
-| `--z-call` | 330 | the full-screen call, ABOVE every overlay and any confirmation; and the banner column while a minimised call's bar is up ([calls](modules/calls.md#the-bar-is-never-under-a-layer-call-bar-covered-2026-10-19)); a minimised call is a row of the banner column, in flow, and the 340 incoming-call rung went with its toast on 2026-10-19 ([calls](modules/calls.md#which-layer-the-call-is-on-and-what-it-may-never-cover)) |
+| `--z-call` | 330 | the full-screen call, ABOVE every overlay and any confirmation; and the banner column while a minimised call's bar is up ([calls](modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)); a minimised call is a row of the banner column, in flow, and the 340 incoming-call rung went with its toast on 2026-10-19 ([calls](modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)) |
 | `--z-tooltip` | 400 | follows the pointer, never interactive |
 | `--z-skip-link` | 500 | the way out for someone who cannot use a pointer |
 

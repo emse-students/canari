@@ -40,8 +40,7 @@
 //!
 //! ONE DEVICE PER USER (WP-GC8, 2026-11-16). Group-call keys are per USER, so a user holds ONE
 //! seat: a second device's `Join` REPLACES the first, in a 1:1 room as in a mesh. The wire, which
-//! the client rebuilds on (docs/wiki/frontend/modules/calls.md, "One device per user: the relay's
-//! wire"):
+//! the client rebuilds on (docs/wiki/frontend/modules/calls-group-mesh.md, "One device per user: the wire"):
 //!
 //! - the replaced device gets `PeerLeft` naming NOBODY (it is the one out), then nothing;
 //! - every other PRESENT participant gets exactly ONE `PeerReady { peer: <user id>, resumed: false }`
