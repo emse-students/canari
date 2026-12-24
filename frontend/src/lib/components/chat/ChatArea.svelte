@@ -42,6 +42,7 @@
     stepWindowOlder,
     widenedEntryStart,
     widenStepStart,
+    returnedWindowStart,
   } from '$lib/utils/chat/renderWindow';
   import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
   import {
@@ -1139,6 +1140,27 @@
     lastVisibleAnchor = measureLastVisibleAnchor();
     updateStickyDateIndicator(byScroll);
     if (!byScroll) return;
+    // BACK AT THE LIVE END: give the rows paginated through on the way up back. Only rows ABOVE the
+    // viewport go and the pane is pinned, so the growth observer follows the shorter thread with no
+    // scrollTop compensation. Never during an entry or an older load, which own the window.
+    if (!entering && !entryWidening && !isLoadingOlder) {
+      const returned = returnedWindowStart(
+        renderWindow.start,
+        messageGroups.length,
+        INITIAL_RENDER_GROUPS,
+        isPinnedToBottom(c)
+      );
+      if (returned !== null) {
+        Log.d(
+          'ChatArea',
+          `back at the live end: window ${renderWindow.start} -> ${returned} (${returned - renderWindow.start} group(s) above released)`
+        );
+        windowStart = returned;
+        void tick().then(() => {
+          if (chatContainer === c && isNearBottom) scrollToBottom('windowReturn');
+        });
+      }
+    }
     // A pane its thread does not fill cannot be scrolled by the reader: a scroll event there is a box
     // changing (the keyboard), and its past is the silent entry fill's to bring.
     if (

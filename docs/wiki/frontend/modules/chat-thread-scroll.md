@@ -141,6 +141,12 @@ iOS shell contract (`canari_ios.mm`):
   (`clampWindowStart`, via `resolveRenderWindow`). **A non-empty list always yields a non-empty window.**
 - **The end of the window is the end of the list.** The window only grows upward (`stepWindowOlder`), so the newest row is mounted at
   every instant and nothing removed needs a scroll correction.
+- **The window gives its rows back at the live end** (`returnedWindowStart`, called from `measureScroll`): when a scroll leaves the
+  pane pinned to the end and the window is wider than the entry size (60), `windowStart` returns to the entry start. Only rows ABOVE
+  the viewport are released and the pane is pinned, so the growth observer follows the shorter thread and no `scrollTop` is
+  compensated; the end and the newest row never move. Never during `entering`, `entryWidening` or an older load. Bound: a reader who
+  came back holds at most 60 groups whatever the thread length (`renderWindow.test.ts`). Not done: shrinking while the reader stays
+  above the bottom (backlog `boot-render-and-load-performance`).
 - **An entry mounts 20 groups, then widens**, in this order:
   1. `awaitingEntry` (entry key differs from `lastConversationKey`) makes the window the entry frame from the first render of a mount or
      switch, before the entry effect has run. The list stays hidden (`hideDuringEntry`) until pinned.

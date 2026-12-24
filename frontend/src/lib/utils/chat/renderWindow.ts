@@ -193,3 +193,36 @@ export function widenStepStart(currentStart: number, target: number, step: numbe
   if (currentStart <= target) return null;
   return Math.max(target, currentStart - Math.max(1, step));
 }
+
+/**
+ * The start the window RETURNS to when the reader is back at the live end, or `null` when there is
+ * nothing to give back.
+ *
+ * The window only grows while the reader walks upwards (`stepWindowOlder`), at ~0.13 MB of heap and
+ * 4 listeners per mounted bubble (measured on dev, 2026-11-14), so a reader who went up through a
+ * 5000-message thread and came back would keep every row they passed. The one moment rows can be
+ * dropped for free is the return to the bottom: the viewport shows the tail, the rows removed all
+ * lie ABOVE it, and a pane pinned to the end stays pinned (the growth observer follows the shorter
+ * `scrollHeight`), so no `scrollTop` has to be compensated - the correction `resolveRenderWindow`
+ * says cannot be made cheap is never needed. Away from the bottom nothing is dropped.
+ *
+ * The end is untouched (the newest row stays mounted), and the target is the full entry window, the
+ * same size an entry settles on, so the bound is the same for a thread of any length.
+ *
+ * @param currentStart The RESOLVED start of the window now.
+ * @param groupCount Number of message groups currently in the list.
+ * @param entryGroups The entry window size to return to.
+ * @param pinnedToBottom Whether the pane is measured pinned to its end (`isPinnedToBottom`).
+ * @returns The higher start, or `null` when the reader is not at the end or the window is already
+ *   at most the entry size.
+ */
+export function returnedWindowStart(
+  currentStart: number,
+  groupCount: number,
+  entryGroups: number,
+  pinnedToBottom: boolean
+): number | null {
+  if (!pinnedToBottom) return null;
+  const target = entryWindowStart(groupCount, entryGroups);
+  return target > currentStart ? target : null;
+}

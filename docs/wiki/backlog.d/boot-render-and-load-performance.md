@@ -40,13 +40,11 @@ Owner log `1.8.3`: 14 loads and 141 `GET /api/channels/workspaces/<id>/distribut
 
 **Re-checked 2026-12-17, still not buildable frontend-only:** neither route carries a version, epoch or etag, so there is nothing to ask "what changed since" with. It needs (1) a per-community monotonic version on the server, bumped by every membership change and distribution-group commit, returned by the batched `workspaces/boot-reads` and accepted as `?since=` on both routes with an "unchanged" answer; (2) the device storing the last answer WITH its version, sealed. The key-group reference carries the device roster that is unsafe to read before MLS is ready (review of #3332), so a stale copy is a security question: it needs the MLS deep review. The follower-tab half (take the leader's answer over the tab channel) waits for the same stored answer.
 
-### P3 - the thread's render window only grows, at 0.13 MB a bubble: reopen it
+### P3 - the thread's render window only grows while the reader is above the bottom
 
-_Looked at 2026-12-17, not built: shrinking removes rows ABOVE the viewport, so the scroll position must be compensated in the same frame (Safari has no `overflow-anchor`), the exact correction `resolveRenderWindow`'s comment says could not be made cheap; it needs a browser and a phone to judge, which a worker here does not have._
+_Built 2026-12-24: the window gives its rows back when the reader returns to the live end (`returnedWindowStart`, [chat-thread-scroll](../frontend/modules/chat-thread-scroll.md#the-render-window)). Left: a reader who STAYS far up a very long thread still holds every row paginated through, at ~0.13 MB and 4 listeners per bubble (measured on dev 2026-11-14, linear to 1732 bubbles = 251 MB). Dropping the NEWEST end is refused by design (the end anchor), and dropping the oldest rows while reading above needs the scroll compensation that only a browser and a phone can judge._
 
-`renderWindow.ts` never shrinks the mounted range; each `MessageBubble` adds a non-passive `touchmove` listener. Measured on dev (2026-11-14, seeded 5000-message thread): per mounted text bubble 28 DOM nodes, 4 listeners, ~0.13 MB of heap, linear to 1732 bubbles (48.5k thread nodes, 251 MB heap; 5000 mounted would be ~650 MB). The grow-only window is therefore worth reopening for long threads.
-
-**Build:** let the window shrink (drop rows far from the viewport) while keeping scroll anchoring. **Check:** a DOM-node and listener count on a seeded 5k thread that stays bounded.
+**Build:** while the reader is above the bottom, release rows far BELOW the viewport only if the end anchor is given up for a measured bound, or virtualize. **Check:** a DOM-node and listener count on a seeded 5k thread read upward then back, on a phone, that stays bounded.
 
 ### P3 - Split the shared ~1 MB app chunk, then drop the raised chunk-size limit
 

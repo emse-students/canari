@@ -6,6 +6,7 @@ import {
   widenedEntryStart,
   fillStart,
   widenStepStart,
+  returnedWindowStart,
   ENTRY_OVERFLOW_PX,
   OLDER_TRIGGER_PX,
 } from './renderWindow';
@@ -202,5 +203,43 @@ describe('widenStepStart - the widen after the reveal, a few groups per task', (
     expect(widenStepStart(104, 100, 10)).toBe(100);
     expect(widenStepStart(100, 100, 10)).toBeNull();
     expect(widenStepStart(50, 100, 10)).toBeNull();
+  });
+});
+
+describe('returnedWindowStart - the window gives its rows back at the live end', () => {
+  it('returns a window widened by pagination to the entry size, whatever the thread length', () => {
+    for (const groups of [200, 1732, 5000, 50000]) {
+      const next = returnedWindowStart(0, groups, INITIAL, true);
+      expect(next).toBe(groups - INITIAL);
+      const w = resolveRenderWindow(next as number, groups, INITIAL);
+      // THE BOUND: the mounted count no longer depends on how far the reader went.
+      expect(w.end - w.start).toBe(INITIAL);
+    }
+  });
+
+  it('keeps the newest row and the viewport tail: the window only loses rows ABOVE (the anchor)', () => {
+    const groups = 5000;
+    const before = resolveRenderWindow(0, groups, INITIAL);
+    const next = returnedWindowStart(before.start, groups, INITIAL, true) as number;
+    const after = resolveRenderWindow(next, groups, INITIAL);
+    expect(after.end).toBe(before.end);
+    expect(after.start).toBeGreaterThan(before.start);
+    // Everything a pane pinned to the end can show (the last page of rows) is still mounted.
+    expect(after.start).toBeLessThanOrEqual(groups - INITIAL);
+  });
+
+  it('drops nothing while the reader is away from the bottom', () => {
+    expect(returnedWindowStart(0, 5000, INITIAL, false)).toBeNull();
+  });
+
+  it('has nothing to give back at or under the entry size, and never widens', () => {
+    expect(returnedWindowStart(140, 200, INITIAL, true)).toBeNull();
+    expect(returnedWindowStart(180, 200, INITIAL, true)).toBeNull();
+    expect(returnedWindowStart(0, 40, INITIAL, true)).toBeNull();
+  });
+
+  it('is a fixed point: once returned, the same measure asks for nothing more', () => {
+    const next = returnedWindowStart(0, 700, INITIAL, true) as number;
+    expect(returnedWindowStart(next, 700, INITIAL, true)).toBeNull();
   });
 });
