@@ -109,7 +109,13 @@
   {/if}
 
   {#if creatorOpen}
-    <Modal open title={m.bookings_tab_new_button()} fullViewport onClose={closeCreator}>
+    <Modal
+      variant="form"
+      open
+      title={m.bookings_tab_new_button()}
+      fullViewport
+      onClose={closeCreator}
+    >
       <SpaceWizard
         {associationId}
         initialName=""

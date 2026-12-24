@@ -1584,7 +1584,7 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 - **Android: `MailWatchService`**, a foreground service, the K-9 model, held for the NATIVE watcher.
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
-  - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
+  - It holds a persistent, MINIMUM-importance, silent notification (channel `canari_mail_watch_min`; see [the quiet notification](#the-watch-notification-is-minimum-importance-2026-12-24)).
     **It carries a title only, "Réception des mails" / "Receiving mail"** (owner, 2026-11-30, on
     1.8.4-alpha.7: no explanatory text). The title is what a foreground-service notification owes:
     Android requires a notification so the reader can tell the service runs, and Play's `specialUse`
@@ -2728,3 +2728,33 @@ slice": the next slice is read only after the previous write settled - mutating 
 the stop between two slices, the stop while queued, a short source), `mailApi.test.ts` (a `File` in 256 KiB slices,
 the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
 percentage).
+
+### The watch notification is minimum importance (2026-12-24)
+
+A user asked to hide the "Receiving mail" notification, always in the shade. **New mail cannot be
+learned without the service**: the school mailbox is read over a connection the client itself keeps
+open through the relay, there is no server-side push wake for it (the relay has no way to reach a
+sleeping phone, and FCM carries Canari messages only), and a process with nothing in the foreground
+loses its network. So the service stays, and the notification Android requires for it is made as quiet
+as the OS allows, on its own channel:
+
+- `MAIL_WATCH_CHANNEL_ID = canari_mail_watch_min`, `IMPORTANCE_MIN` and `PRIORITY_MIN`: no status-bar
+  icon, collapsed at the bottom of the shade, silent. A channel's importance cannot be raised or
+  lowered by the app once created, hence a NEW id; the former LOW `canari_mail_watch` is deleted at
+  the first start (`SUPERSEDED_MAIL_WATCH_CHANNEL_IDS`). The reader's own choices on the old channel
+  were only the default LOW, so none is lost.
+- Settings, under the "Notifications de nouveaux mails" switch on Android: a button "Régler cette
+  notification" sends the `watch-settings` bridge op, which opens the channel's system settings
+  (`ACTION_CHANNEL_NOTIFICATION_SETTINGS`), where the reader can switch the channel off.
+- **What hiding the channel costs: nothing.** The foreground service, its type (`specialUse`) and the
+  watcher run exactly the same; only the notification is not drawn. Android 14+ also lets the reader
+  swipe it away with the same result. No trick is used: the notification is still posted, as the OS
+  requires.
+
+**Mi 9T reading (the lead, on the first alpha holding this change; not a gate on a stable).** Install
+the alpha over the existing app, data kept. Turn the new-mail switch on (password remembered), lock the
+phone and open the shade: the "Réception des mails" row is at the bottom with NO icon in the status
+bar, and `adb shell dumpsys notification` shows channel `canari_mail_watch_min` with importance 1 and
+no `canari_mail_watch`. Tap "Régler cette notification": the system page of that channel opens. Switch
+the channel off, send the test account a mail, and confirm the new-mail notification still arrives and
+`dumpsys activity services fr.emse.canari` still lists `MailWatchService`.
