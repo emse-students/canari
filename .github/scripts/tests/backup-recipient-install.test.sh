@@ -82,8 +82,9 @@ if [ -n "$step_line" ] && [ -n "$released_line" ] && [ "$step_line" -lt "$deploy
 else
   fail "step order: install=$step_line deploy=$deploy_line released=$released_line"
 fi
-if sed -n "${step_line},$((step_line + 8))p" "$WORKFLOW" | grep -q 'BACKUP_GPG_RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}' \
-  && sed -n "${step_line},$((step_line + 10))p" "$WORKFLOW" | grep -q 'install-backup-recipient.sh'; then
+STEP_BLOCK="$(sed -n "${step_line},$((step_line + 10))p" "$WORKFLOW")"
+if grep -q 'BACKUP_GPG_RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}' <<<"$STEP_BLOCK" \
+  && grep -q 'install-backup-recipient.sh' <<<"$STEP_BLOCK"; then
   pass "the variable reaches the script through env:, and the step runs the script"
 else
   fail "step wiring"
