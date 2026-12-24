@@ -9,7 +9,9 @@ import {
   retypedAsGroup,
   selfConversationIdentity,
 } from './conversations';
+import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { holdsGroupState } from './groupUsability';
+import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
 import { Log } from '$lib/utils/Log';
 import { selfTreeState } from './selfThreadTree';
@@ -167,7 +169,8 @@ export type AnswerSender = (
  * may not, and a caller about to make this device a member has to treat them as such rather than
  * joining anyway: `peer-unresolved` and `duplicate` clear by themselves on a later pass,
  * `exit-owed` clears when the exit is answered, `in-creation` when this device's own creation
- * writes the row (`groupsInCreation.ts`).
+ * writes the row (`groupsInCreation.ts`). `not-a-member` is the server's definite 403 on the group's
+ * roster: recovery ends on it (`stopRecovering`), as on `isNotAGroupMember`.
  */
 export type EnsureConversationOutcome =
   | 'existed'
@@ -175,7 +178,8 @@ export type EnsureConversationOutcome =
   | 'peer-unresolved'
   | 'duplicate'
   | 'exit-owed'
-  | 'in-creation';
+  | 'in-creation'
+  | 'not-a-member';
 
 /**
  * Writes the group's creation instant onto a row that does not carry one yet, and moves the row's
@@ -802,6 +806,25 @@ export async function ensureConversationForServerGroup(
           log(`[WARN] Self conversation persistence failed for ${groupId}: ${String(e)}`);
         }
       }
+    } else {
+      // A ROW ALREADY TYPED SELF IS RE-CONFIRMED FROM THE TREE once one is installed: a pending row
+      // drawn from the label (a new device) is "Mes notes" only until the group this device joined
+      // says otherwise. A server-forged label on a foreign group must not stay the account's own.
+      const state = await selfTreeState(mlsService, groupId, userId);
+      if (state === 'foreign') {
+        conversations.set(known[0], retypedAsGroup(known[1]));
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} typed self but its tree is not this account's alone - re-typed as a group`
+        );
+        if (saveConversation) {
+          try {
+            await saveConversation(known[0]);
+          } catch (e) {
+            log(`[WARN] Group re-type persistence failed for ${groupId}: ${String(e)}`);
+          }
+        }
+        return 'existed';
+      }
     }
     await recordGroupStart(known[0], group, conversations, saveConversation);
     return 'existed';
@@ -915,15 +938,16 @@ export async function ensureConversationForServerGroup(
     // the join and its Welcome still make the tree check before anything is sent on it.
     const state = await selfTreeState(mlsService, groupId, userId);
     if (state === 'not_held') {
-      const roster = await mlsService.getGroupUserMembers(groupId).catch((e: unknown) => {
+      const roster = await readGroupUserRoster(mlsService, groupId, log);
+      if (roster.kind === 'not-a-member') return 'not-a-member';
+      const mine = canonicalUserId(userId);
+      if (
+        roster.kind === 'unreadable' ||
+        roster.members.length === 0 ||
+        roster.members.some((m) => canonicalUserId(m.userId) !== mine)
+      ) {
         log(
-          `[DISCOVERY] ${groupIdShort(groupId)} self roster unreadable (${String(e).slice(0, 80)}) - no row yet`
-        );
-        return null;
-      });
-      if (roster === null || roster.length === 0 || roster.some((m) => m.userId !== userId)) {
-        log(
-          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (not_held, roster ${roster === null ? 'unread' : 'not this account alone'}) - no row yet`
+          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (not_held, roster ${roster.kind === 'unreadable' ? 'unread' : 'empty or not this account alone'}) - no row yet`
         );
         return 'peer-unresolved';
       }

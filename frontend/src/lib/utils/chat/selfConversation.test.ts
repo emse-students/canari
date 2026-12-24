@@ -21,6 +21,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 import type { Conversation } from '$lib/types';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import {
   SelfConversationExistsError,
@@ -196,6 +197,73 @@ describe('discovery of a self group the server lists', () => {
     });
   });
 
+  const unheldDeps = (
+    getGroupUserMembers: () => Promise<{ userId: string }[]>,
+    conversations: Map<string, Conversation>
+  ) => ({
+    mlsService: {
+      getLocalGroups: () => [] as string[],
+      getGroupUserMembers: vi.fn(getGroupUserMembers),
+      notifyConversationAvailable: vi.fn(),
+    } as unknown as IMlsService,
+    userId: ME,
+    conversations,
+    saveConversation: vi.fn(async () => {}),
+    owedExits: new Set<string>(),
+    log: vi.fn(),
+  });
+  const labelled = { groupId: SELF_GROUP, name: null, isGroup: false, kind: 'self' } as const;
+
+  it('an EMPTY roster draws no row', async () => {
+    const conversations = new Map<string, Conversation>();
+    expect(
+      await ensureConversationForServerGroup(
+        labelled,
+        unheldDeps(async () => [], conversations)
+      )
+    ).toBe('peer-unresolved');
+    expect(conversations.size).toBe(0);
+  });
+
+  it('the roster is compared on the canonical user id (case), as the Welcome path does', async () => {
+    const conversations = new Map<string, Conversation>();
+    const outcome = await ensureConversationForServerGroup(
+      labelled,
+      unheldDeps(async () => [{ userId: ME.toUpperCase() }], conversations)
+    );
+    expect(outcome).toBe('created');
+  });
+
+  it("the roster's definite 403 is its own outcome, typed at the throw", async () => {
+    const conversations = new Map<string, Conversation>();
+    const outcome = await ensureConversationForServerGroup(
+      labelled,
+      unheldDeps(async () => {
+        throw new ApiRefusalError(403, 'NOT_A_MEMBER', 'refused');
+      }, conversations)
+    );
+    expect(outcome).toBe('not-a-member');
+    expect(conversations.size).toBe(0);
+  });
+
+  it('a pending self row whose installed tree holds someone else is re-typed as a group', async () => {
+    const conversations = new Map<string, Conversation>([
+      [SELF_GROUP, selfRow({ lifecycle: 'pending' })],
+    ]);
+    await ensureConversationForServerGroup(labelled, {
+      mlsService: {
+        getLocalGroups: () => [SELF_GROUP],
+        getGroupMemberIdentities: async () => ['attacker:phone'],
+      } as unknown as IMlsService,
+      userId: ME,
+      conversations,
+      saveConversation: vi.fn(async () => {}),
+      owedExits: new Set<string>(),
+      log: vi.fn(),
+    });
+    expect(conversations.get(SELF_GROUP)?.conversationType).toBe('group');
+  });
+
   it("does not re-type a row held as a group from the server label when its tree is not the account's alone", async () => {
     const asGroup = buildConversationRow({
       id: SELF_GROUP,
@@ -333,13 +401,38 @@ describe('opening "Mes notes"', () => {
     expect(d.selectConversation).not.toHaveBeenCalled();
   });
 
-  it('a held row not installed here yet is arriving, not a failure', async () => {
-    const d = deps(new SvelteMap([[SELF_GROUP, selfRow()]]));
+  const PENDING_OLD = 'f00dfeed-0000-4000-8000-0000000000ee';
+
+  it('a pending row not installed here: the server says another device holds it - arriving', async () => {
+    const d = deps(
+      new SvelteMap([[PENDING_OLD, selfRow({ id: PENDING_OLD, lifecycle: 'pending' })]])
+    );
+    d.mlsService.createRemoteGroup.mockRejectedValueOnce(
+      new SelfConversationExistsError(PENDING_OLD, 1)
+    );
     expect(await createSelfConversation(d.args)).toEqual({
       ok: false,
       reason: 'self-conversation-arriving',
     });
     expect(d.selectConversation).not.toHaveBeenCalled();
+    expect(d.mlsService.deleteGroupOnServer).not.toHaveBeenCalled();
+  });
+
+  it('a pending row not installed here and a 409 with otherHolders 0 still reaches replaceUnheld, its stale row dropped', async () => {
+    // The only device that held the notes group was revoked: no Welcome can ever come. The pending row
+    // discovery drew must not hide the server's answer.
+    const d = deps(
+      new SvelteMap([[PENDING_OLD, selfRow({ id: PENDING_OLD, lifecycle: 'pending' })]])
+    );
+    d.mlsService.createRemoteGroup.mockRejectedValueOnce(
+      new SelfConversationExistsError(PENDING_OLD, 0)
+    );
+    expect(await createSelfConversation(d.args)).toEqual({ ok: true, key: SELF_GROUP });
+    expect(d.mlsService.createRemoteGroup).toHaveBeenNthCalledWith(2, null, false, 'self', {
+      replaceUnheld: true,
+    });
+    expect(d.conversations.has(PENDING_OLD)).toBe(false);
+    expect(d.conversations.get(SELF_GROUP)?.conversationType).toBe('self');
   });
 
   it('opens the one it holds and creates nothing', async () => {

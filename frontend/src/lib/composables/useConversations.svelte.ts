@@ -3022,13 +3022,16 @@ export function useConversations() {
     if (held) {
       // A row typed self is believed only when the group's own tree is this account's alone.
       const state = await selfTreeState(ctx.ensureMls(), held[0], ctx.userId);
-      if (state === 'not_held') return { ok: false, reason: 'self-conversation-arriving' };
-      if (state !== 'mine') return { ok: false, reason: 'creation-failed' };
-      if (!silent) {
-        selectConversationWithCtx(held[0], ctx, 'tap');
-        loadHistoryOf(held[0], ctx);
+      // NOT HELD is not "arriving" either: the creation asks the server whether any device holds it
+      // (`createSelfConversation`), so a group whose only holder is gone is replaced, not awaited.
+      if (state !== 'not_held') {
+        if (state !== 'mine') return { ok: false, reason: 'creation-failed' };
+        if (!silent) {
+          selectConversationWithCtx(held[0], ctx, 'tap');
+          loadHistoryOf(held[0], ctx);
+        }
+        return { ok: true, key: held[0] };
       }
-      return { ok: true, key: held[0] };
     }
     const turn = silent
       ? captureSelectionTurn()

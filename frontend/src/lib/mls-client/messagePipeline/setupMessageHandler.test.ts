@@ -432,7 +432,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       initial: Array<[string, ReturnType<typeof emptyConversation>]>,
       overrides: Record<string, unknown> = {},
       meta: Record<string, unknown> = { name: 'user-a::peer-user', isGroup: false },
-      tree?: string[]
+      tree?: string[],
+      /** The group is held only once its Welcome is processed - a device that did not hold it before. */
+      installsOnWelcome = false
     ) {
       const deps = baseDeps({ conversations: createTestConversations(initial), ...overrides });
       const mls = deps.mlsService as any;
@@ -442,6 +444,14 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         mls.getLocalGroups = vi.fn().mockReturnValue([dmGroup]);
       }
       mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
+      if (installsOnWelcome) {
+        let installed = false;
+        mls.getLocalGroups = vi.fn(() => (installed ? [dmGroup] : []));
+        mls.processWelcome = vi.fn(async () => {
+          installed = true;
+          return dmGroup;
+        });
+      }
       mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
       setupMessageHandler(deps as any);
       const onMsg = mls.onMessage.mock.calls[0][0] as (
@@ -472,6 +482,20 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         'user-a:dev-x',
         'peer-user:phone',
       ]);
+      expect(other.conversations.get(dmGroup)?.conversationType).not.toBe('self');
+    });
+
+    it('a row already typed self (drawn from the label) is no longer typed self when the installed tree holds a stranger', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const drawn = emptyConversation(dmGroup, { lifecycle: 'pending' });
+      const other = await deliverDmWelcome(
+        [[dmGroup, { ...drawn, conversationType: 'self' } as typeof drawn]],
+        {},
+        { name: '', isGroup: false, kind: 'self' },
+        ['user-a:dev-x', 'attacker:phone'],
+        true
+      );
+      // Whatever the rest of the join reads it as (the label says a 1:1), it is never "Mes notes" any more.
       expect(other.conversations.get(dmGroup)?.conversationType).not.toBe('self');
     });
 

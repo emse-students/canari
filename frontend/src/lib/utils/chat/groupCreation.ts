@@ -358,12 +358,23 @@ export async function createSelfConversation(
   deps: GroupCreationDeps
 ): Promise<ConversationOutcome> {
   const held = findSelfConversation(deps.conversations);
+  // A ROW THIS DEVICE DOES NOT HOLD YET (the pending one discovery draws for a new device) IS NOT
+  // "ARRIVING": whether a Welcome can ever come is the SERVER's fact (`otherHolders` of its 409), so the
+  // creation below asks it - the one source of truth. The old group may be dead (its only holder revoked).
+  let unheldRowKey: string | null = null;
   if (held) {
     const state = await selfTreeState(deps.mlsService, held[0], deps.userId);
-    if (state !== 'mine') return selfRefusal(state, held[0], deps);
-    deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
-    deps.selectConversation(held[0]);
-    return { ok: true, key: held[0] };
+    if (state === 'not_held') {
+      unheldRowKey = held[0];
+      deps.log(
+        `[SELF] ${held[0].slice(0, 8)}... is drawn but not installed here - the server is asked whether a device holds it`
+      );
+    } else {
+      if (state !== 'mine') return selfRefusal(state, held[0], deps);
+      deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
+      deps.selectConversation(held[0]);
+      return { ok: true, key: held[0] };
+    }
   }
   deps.log('[SELF] no self conversation on this device - creating one');
   let replaceUnheld = false;
@@ -375,6 +386,11 @@ export async function createSelfConversation(
       if (created.ok && created.key) {
         const state = await selfTreeState(deps.mlsService, created.key, deps.userId);
         if (state !== 'mine') return selfRefusal(state, created.key, deps);
+        // The group the server replaced leaves no row behind: its pending placeholder is dropped.
+        if (unheldRowKey !== null && unheldRowKey !== created.key) {
+          deps.conversations.delete(unheldRowKey);
+          deps.log(`[SELF] replaced unheld self row ${unheldRowKey.slice(0, 8)}... dropped`);
+        }
       }
       return created;
     } catch (e) {
