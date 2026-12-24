@@ -89,6 +89,7 @@ pub fn spawn_redis_subscriber(
     redis_client: redis::Client,
     connected_users: ConnectedUsers,
     session_caps: Arc<Mutex<HashMap<u64, crate::addressing::SessionCaps>>>,
+    core: Option<Arc<crate::suspended::CoreSuspensions>>,
 ) {
     tokio::spawn(async move {
         loop {
@@ -138,6 +139,24 @@ pub fn spawn_redis_subscriber(
                     tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
                     continue;
                 }
+            }
+
+            // THE DURABLE HALF (crate::suspended): the subscription stands, so a suspension from
+            // now on arrives as an event; one made while this gateway was cut off is asked of
+            // core-service now, and its sockets closed. Subscribe FIRST, ask AFTER: no suspension
+            // can fall between the two. A task, so the stream below is read meanwhile (Redis holds
+            // what arrives).
+            match &core {
+                Some(core) => {
+                    let core = core.clone();
+                    let connected_users = connected_users.clone();
+                    tokio::spawn(async move {
+                        crate::suspended::close_suspended_held(&connected_users, &core).await;
+                    });
+                }
+                None => tracing::error!(
+                    "[suspension] CORE_SERVICE_URL or INTERNAL_SECRET is not set - a suspension missed while cut off from Redis will NOT be caught up"
+                ),
             }
 
             // Listen for direct messages from backend services or other gateway instances.

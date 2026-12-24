@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { AccountSuspensionController } from './account-suspension.controller';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
@@ -40,6 +40,7 @@ describe('AccountSuspensionController', () => {
       userId: 'target',
       suspendedAt: '2026-12-20T10:00:00.000Z',
       sessionsEnded: 3,
+      socketsClosed: true,
     });
   });
 
@@ -134,7 +135,7 @@ describe('AccountSuspensionController', () => {
     expect(suspensions.refuseSessionsEndOfAdmin).not.toHaveBeenCalled();
   });
 
-  it.each(['state', 'suspend', 'lift', 'endSessions'] as const)(
+  it.each(['state', 'suspend', 'lift', 'endSessions', 'closeSockets'] as const)(
     '%s is a global-admin route (the platform admin alone, never a BDE)',
     (handler) => {
       const guards: unknown[] =
@@ -166,12 +167,45 @@ describe('AccountSuspensionController - the open sockets', () => {
     expect(order).toEqual(['sessions', 'sockets', 'sessions', 'sockets']);
   });
 
-  it('lets a failure to tell the gateways reach the admin, the suspension having committed', async () => {
-    const { controller, suspensions, sockets } = build();
+  it('answers 200 with socketsClosed false when the gateways could not be told, the suspension standing', async () => {
+    const { controller, suspensions, sessions, sockets } = build();
     sockets.announce.mockRejectedValue(new Error('503'));
 
-    await expect(controller.suspend('target', 'actor', { reason: 'r' })).rejects.toThrow('503');
+    const out = await controller.suspend('target', 'actor', { reason: 'r' });
+
+    expect(out).toMatchObject({ ok: true, socketsClosed: false, sessionsEnded: 3 });
     expect(suspensions.suspend).toHaveBeenCalledTimes(1);
+    expect(sessions.revokeOthers).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-announces a suspended account, writing no journal row and ending no session', async () => {
+    const { controller, suspensions, sessions, sockets } = build(new Date('2026-12-20T10:00:00Z'));
+
+    await expect(controller.closeSockets('target', 'actor')).resolves.toEqual({
+      ok: true,
+      userId: 'target',
+      socketsClosed: true,
+    });
+
+    expect(sockets.announce).toHaveBeenCalledWith('target');
+    expect(suspensions.suspend).not.toHaveBeenCalled();
+    expect(sessions.revokeOthers).not.toHaveBeenCalled();
+  });
+
+  it('refuses (409) to close the sockets of an account that is not suspended', async () => {
+    const { controller, sockets } = build();
+
+    await expect(controller.closeSockets('target', 'actor')).rejects.toBeInstanceOf(
+      ConflictException
+    );
+    expect(sockets.announce).not.toHaveBeenCalled();
+  });
+
+  it('lets the announce failure of the explicit retry reach the admin', async () => {
+    const { controller, sockets } = build(new Date('2026-12-20T10:00:00Z'));
+    sockets.announce.mockRejectedValue(new Error('503'));
+
+    await expect(controller.closeSockets('target', 'actor')).rejects.toThrow('503');
   });
 
   it('tells nobody when the suspension is refused', async () => {

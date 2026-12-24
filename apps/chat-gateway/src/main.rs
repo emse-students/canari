@@ -10,6 +10,7 @@ mod origin;
 mod presence;
 mod state;
 mod subscribers;
+mod suspended;
 mod usage;
 mod ws_dispatch;
 
@@ -200,6 +201,18 @@ async fn main() {
         );
         "*".to_string()
     });
+    // Who is suspended, asked of core-service whenever the suspension channel is (re)subscribed.
+    let core_suspensions = match (
+        std::env::var("CORE_SERVICE_URL")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        std::env::var("INTERNAL_SECRET")
+            .ok()
+            .filter(|v| !v.is_empty()),
+    ) {
+        (Some(url), Some(secret)) => Some(Arc::new(suspended::CoreSuspensions::new(url, secret))),
+        _ => None,
+    };
     let mut app_state = AppState::new(redis_client.clone(), jwt_secret, audience);
     app_state.upgrade_origins = origin::UpgradeOrigins::parse(&allow_origin);
     if app_state.upgrade_origins == origin::UpgradeOrigins::Wildcard {
@@ -269,6 +282,7 @@ async fn main() {
         redis_client.clone(),
         app_state.connected_users.clone(),
         app_state.session_caps.clone(),
+        core_suspensions,
     );
 
     // ── Anonymous census: one sample a minute, idempotent across replicas ─

@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 /// Alias for the per-connection outbound channel sender.
 /// Each live WebSocket connection owns one of these; the pub/sub loop clones
 /// and stores senders here so it can push frames without holding the lock.
-type ConnectedUser = mpsc::Sender<String>;
+pub type ConnectedUser = mpsc::Sender<String>;
 
 /// Live sockets this process holds at most, all accounts together. Not yet set against a measured
 /// peak: the census (`GET /api/admin/presence/history?window=30d`) is the reading owed, see

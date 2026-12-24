@@ -1774,6 +1774,73 @@ mod tests {
         );
     }
 
+    /// THE DURABLE HALF: a gateway cut off from Redis while a suspension was published missed the
+    /// event, and on its re-subscription (`suspended::close_suspended_held`) asks core-service which
+    /// of the accounts it holds are suspended. A real socket of such an account is closed with 4403,
+    /// the secret is on the wire, only held accounts are asked, and a socket of a live account stays.
+    #[tokio::test]
+    async fn a_resubscribing_gateway_closes_the_socket_of_an_account_suspended_while_it_was_cut_off()
+     {
+        use axum::{Json, http::HeaderMap, routing::post};
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let asked: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let seen = asked.clone();
+        let core = Router::new().route(
+            "/api/internal/users/suspended-among",
+            post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        assert_eq!(headers["x-internal-secret"], "core-secret");
+                        seen.lock().unwrap().push(body);
+                        // The account suspended while the gateway was cut off.
+                        Json(serde_json::json!({ "suspendedIds": ["user-1"] }))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, core).await.unwrap() });
+
+        let state = Arc::new(state());
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+
+        let client = crate::suspended::CoreSuspensions::new(
+            format!("http://{core_addr}"),
+            "core-secret".to_string(),
+        );
+        let closed = crate::suspended::close_suspended_held(&state.connected_users, &client).await;
+        assert_eq!(closed, 1);
+
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["userIds"], serde_json::json!(["user-1", "user-2"]));
+
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+            }
+            other => {
+                panic!("a socket suspended while cut off must end on its Close, got {other:?}")
+            }
+        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), neighbour.next())
+                .await
+                .is_err(),
+            "a live account's socket was sent something"
+        );
+    }
+
     /// A client that sends a frame after its `disconnect` did not leave (a `beforeunload` the page
     /// cancelled). Its socket is out of routing, so kept open it would be deaf; the gateway ends it,
     /// and the client sees the end at once instead of a pong - never the pong of a live socket.

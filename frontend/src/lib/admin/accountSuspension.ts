@@ -15,8 +15,17 @@ import { getSavedUserId } from '$lib/stores/user';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 
-/** How a write ended: done, declined by the admin, refused by the server with a sentence, or failed. */
-export type SuspensionOutcome = 'done' | 'cancelled' | 'self' | 'reason-required' | 'failed';
+/**
+ * How a write ended: done, done but the account's open connections were not closed (`sockets-open`:
+ * the server committed the suspension and could not tell the gateways), declined by the admin, refused by the server with a sentence, or failed.
+ */
+export type SuspensionOutcome =
+  | 'done'
+  | 'sockets-open'
+  | 'cancelled'
+  | 'self'
+  | 'reason-required'
+  | 'failed';
 
 /** One account's suspension as the person page reads it. */
 export interface SuspensionState {
@@ -89,6 +98,19 @@ export async function suspendAccount(opts: {
       await sayRefusal(res);
       return 'failed';
     }
+    // `socketsClosed` is false only when the server could not tell the gateways: the suspension
+    // stands and the page offers "close their open connections".
+    let socketsClosed = true;
+    try {
+      socketsClosed = ((await res.json()) as { socketsClosed?: unknown }).socketsClosed !== false;
+    } catch {
+      Log.d('admin.suspension suspend answer carries no JSON body - sockets taken as closed');
+    }
+    if (!socketsClosed) {
+      Log.d('admin.suspension done, open sockets NOT closed');
+      showToast(m.admin_suspension_done_sockets_open(), 'error');
+      return 'sockets-open';
+    }
     showToast(m.admin_suspension_done(), 'info');
     return 'done';
   } catch (e) {
@@ -124,6 +146,41 @@ export async function liftSuspension(opts: {
     return 'done';
   } catch (e) {
     Log.d('admin.suspension lift failed', e);
+    showToast(m.common_generic_error_label(), 'error');
+    return 'failed';
+  }
+}
+
+/**
+ * Confirms, then asks the server to close the open connections of a SUSPENDED account again (the
+ * retry of a suspension whose socket-close event failed, or a doubt). Writes nothing else: no second
+ * journal row, no second end of sessions.
+ */
+export async function closeAccountSockets(opts: {
+  targetId: string;
+  name: string;
+}): Promise<SuspensionOutcome> {
+  const { targetId, name } = opts;
+  Log.d(`admin.suspension close sockets requested target=${targetId.slice(0, 8)}`);
+  const ok = await showConfirm(m.admin_suspension_close_sockets_confirm({ name }), {
+    confirmLabel: m.admin_suspension_close_sockets_button(),
+    cancelLabel: m.admin_suspension_keep_button(),
+  });
+  if (!ok) {
+    Log.d('admin.suspension close sockets cancelled: nothing sent');
+    return 'cancelled';
+  }
+  try {
+    const res = await apiFetch(`${base(targetId)}/sockets/close`, { method: 'POST' });
+    if (!res.ok) {
+      Log.d(`admin.suspension close sockets refused HTTP ${res.status}`);
+      await sayRefusal(res);
+      return 'failed';
+    }
+    showToast(m.admin_suspension_close_sockets_done(), 'info');
+    return 'done';
+  } catch (e) {
+    Log.d('admin.suspension close sockets failed', e);
     showToast(m.common_generic_error_label(), 'error');
     return 'failed';
   }
