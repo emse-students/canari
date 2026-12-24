@@ -16,6 +16,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import fr.emse.canari.call.classifyStartRefusal
+import fr.emse.canari.mail.MAIL_WATCH_CHANNEL_ID
+import fr.emse.canari.mail.SUPERSEDED_MAIL_WATCH_CHANNEL_IDS
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
@@ -38,7 +40,7 @@ import fr.emse.canari.push.throwableSite
  * service is that hold for the NATIVE watcher, the only one that watches off screen on Android: a
  * paused WebView defers the page's large IPC answers, so a page watch that went to the background hung
  * on its delta until the app came back (1.8.4-alpha.6). It holds the persistent notification Android
- * requires (LOW importance, silent, a title only). The page watches by itself only on
+ * requires (MIN importance: no status-bar icon, collapsed at the bottom of the shade; silent, a title only). The page watches by itself only on
  * screen with nothing sealed, and holds no service for it.
  *
  * TYPE `specialUse`. `dataSync` is capped at six hours a day from Android 15 and cannot start from
@@ -72,8 +74,8 @@ class MailWatchService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_REASON = "reason"
 
-        /** The persistent notification's channel: LOW importance, silent, created on the first start. */
-        const val CHANNEL_ID = "canari_mail_watch"
+        /** The persistent notification's channel: MIN importance, silent, created on the first start. */
+        const val CHANNEL_ID = MAIL_WATCH_CHANNEL_ID
 
         private const val NOTIFICATION_ID = fr.emse.canari.push.FixedNotifIds.MAIL_WATCH_FOREGROUND
 
@@ -399,7 +401,7 @@ class MailWatchService : Service() {
             // and Play ask of a foreground-service notification. No explanatory line.
             .setContentTitle(spec.title)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -411,13 +413,18 @@ class MailWatchService : Service() {
     /** Created on the first start, so a phone that never turns the switch on never shows the channel. */
     private fun ensureChannel() {
         val manager = notificationManager()
+        for (old in SUPERSEDED_MAIL_WATCH_CHANNEL_IDS) {
+            if (manager.getNotificationChannel(old) == null) continue
+            manager.deleteNotificationChannel(old)
+            Log.i(TAG, "deleted the superseded watch channel $old (LOW importance, replaced by $CHANNEL_ID)")
+        }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         // The language chosen in the app, not the phone's - the rule every native string follows.
         val res = appLocaleContext(this)
         val channel = NotificationChannel(
             CHANNEL_ID,
             res.getString(R.string.notif_channel_mail_watch_name),
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_MIN,
         ).apply {
             description = res.getString(R.string.notif_channel_mail_watch_desc)
             setSound(null, null)
@@ -425,6 +432,6 @@ class MailWatchService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
-        Log.d(TAG, "created channel $CHANNEL_ID")
+        Log.d(TAG, "created channel $CHANNEL_ID at importance MIN")
     }
 }

@@ -422,3 +422,23 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     expect(fcmServiceKt).toMatch(/\.setOnlyAlertOnce\(true\)/);
   });
 });
+
+describe('the mail watch notification is minimum importance (2026-12-24)', () => {
+  const read = (rel: string) => readFileSync(resolve(ANDROID_MAIN, rel), 'utf8');
+
+  it('its channel is the _min id, created at IMPORTANCE_MIN, and the LOW one is deleted', () => {
+    expect(read('java/fr/emse/canari/mail/MailWatch.kt')).toContain(
+      'const val MAIL_WATCH_CHANNEL_ID = "canari_mail_watch_min"'
+    );
+    const serviceKt = read('java/fr/emse/canari/MailWatchService.kt');
+    expect(serviceKt).toContain('NotificationManager.IMPORTANCE_MIN');
+    expect(serviceKt).toContain('NotificationCompat.PRIORITY_MIN');
+    expect(serviceKt).not.toContain('IMPORTANCE_LOW');
+    expect(serviceKt).toContain('deleteNotificationChannel(old)');
+  });
+
+  it('the bridge opens exactly that channel in the system settings', () => {
+    const bridgeKt = read('java/fr/emse/canari/MailWatchBridge.kt');
+    expect(bridgeKt).toContain('EXTRA_CHANNEL_ID, MAIL_WATCH_CHANNEL_ID');
+  });
+});
