@@ -97,4 +97,10 @@ describe('the worker service environment', () => {
       { kind: 'group-tree-changed', groupId: 'g1', why: 'a commit of this device' },
     ]);
   });
+
+  it('reports the gateway suspension close for the tabs to probe', () => {
+    const { env, effects } = make();
+    env.accountSuspendedByGateway();
+    expect(effects).toEqual([{ kind: 'account-suspended' }]);
+  });
 });

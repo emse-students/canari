@@ -129,3 +129,23 @@ export function noteSuspensionFromBody(body: unknown): boolean {
   });
   return true;
 }
+
+/**
+ * The WebSocket close code the chat gateway ends a socket with when the account was suspended while
+ * it was open (apps/chat-gateway `SUSPENDED_CLOSE_CODE`, docs/wiki/services/account-suspension.md).
+ */
+export const ACCOUNT_SUSPENDED_CLOSE_CODE = 4403;
+
+/**
+ * Notes the suspension when a socket closed with {@link ACCOUNT_SUSPENDED_CLOSE_CODE}: the server
+ * said it, so the existing suspension path runs at once (every stopper, every reconnect loop
+ * refusing) and no reconnect is dialled just to be refused with a 403.
+ *
+ * @returns whether the code was the suspension close.
+ */
+export function noteSuspensionFromCloseCode(code: number): boolean {
+  if (code !== ACCOUNT_SUSPENDED_CLOSE_CODE) return false;
+  Log.d('accountSuspension.closeCode: the gateway closed this socket, the account is suspended');
+  noteAccountSuspended();
+  return true;
+}

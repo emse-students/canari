@@ -295,7 +295,7 @@ for (const { name, samples } of rendered) {
 }
 console.log(`common gain x${gain.toFixed(2)} (loudest peak -3 dBFS)`);
 
-// THE CALLER'S RINGBACK (`RINGBACK_PHRASE`, calls.md "The caller's ringback"). Its own level, not the
+// THE CALLER'S RINGBACK (`RINGBACK_PHRASE`, calls-screen-and-sounds.md "The caller's ringback"). Its own level, not the
 // notifications' common gain: it plays for up to the whole ring window, on the earpiece, so its
 // loudest peak sits at RINGBACK_PEAK_DBFS. The file is EXACTLY one loop - the phrase, its room, then
 // silence up to RINGBACK_PERIOD_S - because the `<audio loop>` playing it repeats the whole file, and
@@ -322,7 +322,7 @@ console.log(`common gain x${gain.toFixed(2)} (loudest peak -3 dBFS)`);
   );
 }
 
-// THE INCOMING-CALL RING (`RING_PHRASE`, the owner's "C1" of 2026-11-01; calls.md "The incoming
+// THE INCOMING-CALL RING (`RING_PHRASE`, the owner's "C1" of 2026-11-01; calls-screen-and-sounds.md "The incoming
 // ring"). Rendered exactly as the candidate the owner approved: the voices with their room, then
 // FOLDED circularly onto one loop of RING_PERIOD_S - every sample past the loop's end (the cadence's
 // tail, the room) is added back at its start - so a player's `loop` repeats it with no seam. Its own

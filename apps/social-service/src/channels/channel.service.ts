@@ -456,6 +456,40 @@ export function compareRailOrder(
   return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+/**
+ * True when `normalised` (already trimmed and lowercased) is on a salon's roster. Entries are
+ * compared case-blind: one written before the actor id was lowercased may be mixed case, and an
+ * exact compare would miss it and leave a departed member on the roster.
+ */
+export function rosterNames(
+  allowedUsers: readonly string[] | null | undefined,
+  normalised: string
+): boolean {
+  return (allowedUsers || []).some((u) => u.trim().toLowerCase() === normalised);
+}
+
+/**
+ * Indexes membership rows by lowercased user id. Two rows differing only by case MERGE their
+ * `roleIds` (the union) instead of the last one winning: a member must never read as holding fewer
+ * roles than their rows together grant.
+ */
+export function indexMembersByLowerId<T extends { userId: string; roleIds?: string[] | null }>(
+  rows: readonly T[]
+): Map<string, T> {
+  const index = new Map<string, T>();
+  for (const row of rows) {
+    const key = row.userId.trim().toLowerCase();
+    const seen = index.get(key);
+    index.set(
+      key,
+      seen
+        ? { ...row, roleIds: [...new Set([...(seen.roleIds ?? []), ...(row.roleIds ?? [])])] }
+        : row
+    );
+  }
+  return index;
+}
+
 /** The community's own order: the arranged position, then age, then id so it is total. */
 export function sortChannels<T extends Pick<Channel, 'id' | 'sortOrder' | 'createdAt'>>(
   channels: T[]
@@ -733,7 +767,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const moderateRoleIds = new Set(
       roles.filter((r) => roleGrantsModeration(r.permissions)).map((r) => r.id)
     );
-    const byUser = new Map(members.map((m) => [m.userId.trim().toLowerCase(), m]));
+    const byUser = indexMembersByLowerId(members);
 
     for (const id of userIds) {
       const roleIds = byUser.get(id.trim().toLowerCase())?.roleIds ?? [];
@@ -1196,19 +1230,28 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Asks chat-delivery for a salon's own distribution group (idempotent: the same salon gets the
+   * same group back) and logs it. The ONE mint call, shared by a salon created private and by a flip
+   * to private, which makes it under the salon's row lock.
+   */
+  private async mintSalonGroup(channelId: string): Promise<string> {
+    const groupId = await createDistributionGroup(this.internalSecret, channelScope(channelId));
+    this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channelId} group=${groupId}`);
+    return groupId;
+  }
+
+  /**
    * Gives a PRIVATE salon its own distribution group, or returns the one it already has.
    *
-   * BEFORE THE ROW IS CALLED PRIVATE, AND ALLOWED TO ABORT THAT. A salon marked private whose group
-   * could not be created is a salon whose seeds have nowhere to go: the client would fall back to
-   * nothing, or worse, to the community's group - which is the sharing this whole scope exists to
-   * end. Failing here leaves the salon as it was, which is the only state that stays reconcilable
-   * (the same rule `createWorkspace` and `hardDeleteWorkspace` already follow).
+   * FOR A SALON CREATED PRIVATE, AND ALLOWED TO ABORT THE CREATION (`createChannel` is the only
+   * caller). A salon marked private whose group could not be created is a salon whose seeds have
+   * nowhere to go: the client would fall back to nothing, or worse, to the community's group - which
+   * is the sharing this whole scope exists to end. The creation is unwound on failure (the same rule
+   * `createWorkspace` and `hardDeleteWorkspace` follow).
    *
-   * THE PRECONDITION IS THE CALLER'S INTENT, NEVER THE ROW. `channel.isPrivate` is what the salon
-   * still IS, and on the public -> private path that is `false` right up to the save this mint has
-   * to happen before - so a guard reading the row refused every salon that was becoming private,
-   * which is one of the two paths that reaches here. The fact was known at the call site all along;
-   * it is passed rather than re-derived from a row that answers a different question.
+   * A flip of an EXISTING salon to private does NOT come through here: it mints inside
+   * `updateChannelAccess`'s transaction, under the salon's row lock, so a retirement cannot
+   * interleave. `willBePrivate` is the caller's intent, never a row read.
    *
    * Idempotent on the delivery side through a partial unique index, so a retry costs nothing.
    */
@@ -1219,14 +1262,13 @@ export class ChannelService implements OnApplicationBootstrap {
     if (!willBePrivate) {
       throw new Error(`ensureChannelDistributionGroup called for public channel ${channel.id}`);
     }
-    const groupId = await createDistributionGroup(this.internalSecret, channelScope(channel.id));
+    const groupId = await this.mintSalonGroup(channel.id);
     if (channel.distributionGroupId !== groupId) {
       channel.distributionGroupId = groupId;
       // THE ONE COLUMN, never `save(channel)`: the copy was read outside any lock, and a save writes
       // back every column it differs on - a concurrent flip's `isPrivate` and allowlist included.
       await this.channelRepo.update({ id: channel.id }, { distributionGroupId: groupId });
     }
-    this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channel.id} group=${groupId}`);
     return groupId;
   }
 
@@ -1241,12 +1283,39 @@ export class ChannelService implements OnApplicationBootstrap {
   private async retireChannelDistributionGroup(channel: Channel, reason: string): Promise<void> {
     if (!channel.distributionGroupId) return;
     const groupId = channel.distributionGroupId;
+    this.logger.debug(
+      `[CHANNEL_GRAINE] retiring group channel=${channel.id} group=${groupId} reason=${reason}`
+    );
     try {
-      await deleteDistributionGroup(this.internalSecret, channelScope(channel.id));
+      // ONE ROW LOCK SERIALISES THIS WITH EVERY FLIP TO PRIVATE. This runs after the save's commit,
+      // and another admin may make the salon private again meanwhile. That flip mints its group
+      // UNDER THE SAME ROW LOCK (`updateChannelAccess`), so the two can never interleave: a flip
+      // that locks first commits a private salon and this retirement sees it and keeps the group;
+      // a retirement that locks first deletes the group and clears the column before the flip's
+      // mint, which then mints a fresh one. The delete is idempotent, and a failure rolls the
+      // transaction back with the column still naming the group, so the leftover stays findable.
+      const retired = await this.memberRepo.manager.transaction(async (m) => {
+        const rows: { isPrivate: boolean; distributionGroupId: string | null }[] = await m.query(
+          `SELECT "isPrivate", "distributionGroupId" FROM channels WHERE id = $1 FOR UPDATE`,
+          [channel.id]
+        );
+        const row = rows[0];
+        if (!row || row.isPrivate || row.distributionGroupId !== groupId) return false;
+        await deleteDistributionGroup(this.internalSecret, channelScope(channel.id));
+        await m.query(`UPDATE channels SET "distributionGroupId" = NULL WHERE id = $1`, [
+          channel.id,
+        ]);
+        await m.query(DELETE_GROUP_DEPARTURES_SQL, [[groupId]]);
+        return true;
+      });
+      if (!retired) {
+        this.logger.warn(
+          `[CHANNEL_GRAINE] group NOT retired channel=${channel.id} group=${groupId} reason=${reason}: ` +
+            `the salon is private again or names another group, the group is live`
+        );
+        return;
+      }
       channel.distributionGroupId = null;
-      // The one column, for the reason `ensureChannelDistributionGroup` gives.
-      await this.channelRepo.update({ id: channel.id }, { distributionGroupId: null });
-      await this.memberRepo.manager.query(DELETE_GROUP_DEPARTURES_SQL, [[groupId]]);
       this.logger.log(
         `[CHANNEL_GRAINE] group retired channel=${channel.id} group=${groupId} reason=${reason}`
       );
@@ -1322,7 +1391,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const privateChannels = await this.channelRepo.find({
       where: { workspaceId, isPrivate: true },
     });
-    const held = privateChannels.filter((c) => (c.allowedUsers || []).includes(normalised));
+    const held = privateChannels.filter((c) => rosterNames(c.allowedUsers, normalised));
     this.logger.log(
       `[CHANNEL_GRAINE] private salons to cut workspace=${workspaceId} user=${userId.slice(0, 8)} ` +
         `reason=${reason} salons=${held.length}/${privateChannels.length}`
@@ -1392,7 +1461,12 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       return { outcome: 'granted' as const, channel: locked };
     });
-    if (result.outcome !== 'granted') {
+    if (result.outcome === 'public') {
+      // Expected: an invitation asks the locked row what the salon is, and most salons are public.
+      this.logger.debug(
+        `[CHANNEL] grant skipped channel=${channelId} user=${userId.slice(0, 8)} outcome=public`
+      );
+    } else if (result.outcome !== 'granted') {
       this.logger.warn(
         `[CHANNEL] grant refused channel=${channelId} user=${userId.slice(0, 8)} outcome=${result.outcome}`
       );
@@ -1533,7 +1607,7 @@ export class ChannelService implements OnApplicationBootstrap {
         continue;
       }
       const before = locked.allowedUsers || [];
-      locked.allowedUsers = before.filter((u) => u !== normalised);
+      locked.allowedUsers = before.filter((u) => u.trim().toLowerCase() !== normalised);
       // A NEW REVISION when the list changed: a settings panel still showing this user must not
       // rewrite a list that no longer names them as if nothing had happened. Unchanged, it stays.
       if (locked.allowedUsers.length !== before.length) locked.accessRevision += 1;
@@ -1610,7 +1684,7 @@ export class ChannelService implements OnApplicationBootstrap {
           order: { id: 'ASC' },
           lock: { mode: 'pessimistic_write' },
         })
-      ).filter((c) => (c.allowedUsers || []).includes(normalised) && !heldIds.has(c.id));
+      ).filter((c) => rosterNames(c.allowedUsers, normalised) && !heldIds.has(c.id));
       if (late.length > 0) {
         this.logger.warn(
           `[KEY_DISTRIBUTION] departure SUPERSEDED - granted a private salon since its read ` +
@@ -3723,6 +3797,17 @@ export class ChannelService implements OnApplicationBootstrap {
     const queue = [...orderedIds];
     const final = all.map((c) => (named.has(c.id) ? queue.shift()! : c.id));
     await this.channelRepo.manager.transaction(async (mgr) => {
+      // EVERY SALON ROW OF THE COMMUNITY IS LOCKED IN ONE ORDER (`ORDER BY id`) BEFORE THE FIRST
+      // WRITE, the order a departure locks its private salons in. The writes below follow the order
+      // the client sent, so without this a reorder crossed a departure on two salons and PostgreSQL
+      // aborted one side (`40P01`): a departure retried, a reorder answered 5xx.
+      const locked: { id: string }[] = await mgr.query(
+        `SELECT id FROM channels WHERE "workspaceId" = $1 ORDER BY id FOR UPDATE`,
+        [workspaceId]
+      );
+      this.logger.debug(
+        `[CHANNEL_ORDER] salons locked workspace=${workspaceId} count=${locked.length}`
+      );
       for (const [index, id] of final.entries()) {
         await mgr.update(Channel, { id, workspaceId }, { sortOrder: index });
       }
@@ -4364,12 +4449,17 @@ export class ChannelService implements OnApplicationBootstrap {
     );
     this.assertGranteesAreMembers(channel, actorUserId, addedTo(channel), earlyMembers, false);
 
-    // BEFORE THE SAVE, and allowed to abort it - the same asymmetry as a community departure. Going
-    // private without a group would leave the salon's seeds nowhere to go; the people this save
-    // drops leave the salon's group as one departure, the save being its roster write.
-    // `dropped` is non-empty only while the salon stays private, so its group is the one cut.
+    // MINTED UNDER THE SALON'S ROW LOCK (inside the transaction below), and allowed to abort the
+    // save - the same asymmetry as a community departure. Going private without a group would leave
+    // the salon's seeds nowhere to go; a failed mint rolls the save back and the salon stays public.
+    // Under the lock because a retirement (`retireChannelDistributionGroup`) takes the same lock: a
+    // mint outside it could be deleted by a retirement that ran between the mint and the commit,
+    // leaving a PRIVATE salon with no group. The people this save drops leave the salon's group as
+    // one departure, the save being its roster write; `dropped` is non-empty only while the salon
+    // stays private, so its group is the one cut.
     const mintedGroup = isPrivate && !wasPrivate;
-    if (mintedGroup) await this.ensureChannelDistributionGroup(channel, isPrivate);
+    // Set once the mint returned inside the transaction: a refusal before it minted nothing.
+    let mintedGroupId: string | null = null;
     try {
       await this.departDistributionGroups(
         this.channelCuts(channel, dropped),
@@ -4388,6 +4478,12 @@ export class ChannelService implements OnApplicationBootstrap {
             throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
           if (locked.accessRevision !== channel.accessRevision) {
             this.refuseStaleAccessRewrite(locked, actorUserId, channel.accessRevision);
+          }
+          if (mintedGroup) {
+            const groupId = await this.mintSalonGroup(channelId);
+            mintedGroupId = groupId;
+            locked.distributionGroupId = groupId;
+            channel.distributionGroupId = groupId;
           }
           // WHO GAINS SIGHT OF THE SALON'S PAST, read from the locked row: a private salon's new
           // names, or, when it goes public, every member it did not name. Their unread count starts
@@ -4458,13 +4554,18 @@ export class ChannelService implements OnApplicationBootstrap {
         }
       );
     } catch (e) {
-      // THE GROUP MINTED ABOVE IS LEFT, NOT RETIRED. While the salon stays public it is inert, and
-      // the next flip gets it back (the mint is idempotent). Retiring it from here would be a call
-      // outside the lock, and a concurrent flip that did commit may be using the very same group.
-      if (mintedGroup) {
+      // A group minted before the failure is LEFT, never retired from here (inert while the salon
+      // is public, and the next flip's idempotent mint returns it). A refusal before the mint made
+      // none.
+      if (mintedGroupId) {
         this.logger.warn(
           `[CHANNEL_GRAINE] privacy refused, minted group kept channel=${channelId} ` +
-            `group=${channel.distributionGroupId} by=${actorUserId.slice(0, 8)}`
+            `group=${mintedGroupId} by=${actorUserId.slice(0, 8)}`
+        );
+      } else if (mintedGroup) {
+        this.logger.warn(
+          `[CHANNEL_GRAINE] privacy refused before any group was minted channel=${channelId} ` +
+            `by=${actorUserId.slice(0, 8)}`
         );
       }
       throw e;
@@ -5023,35 +5124,32 @@ export class ChannelService implements OnApplicationBootstrap {
     if (isNewMember) {
       // ACCESS IS GRANTED BEFORE IT IS ANNOUNCED, and the order is the whole point: the audience of
       // the announcement is derived from `allowedUsers`, so granting afterwards would address the
-      // invitation to everyone EXCEPT the person invited. For private channels with user-based
-      // access this is the only row change left, so the save belongs to this branch alone.
-      if (channel.isPrivate) {
-        const granted = await this.grantPrivateChannelAccess(channelId, input.targetUserId);
-        // GONE: no event at all - announcing it would hand the private salon's name to the whole
-        // community as a public one. The membership this call created is taken back through the one
-        // departure path (its admission voucher goes with the row), so nothing is left half-made.
-        if (granted.outcome === 'gone') {
-          await this.removeFromWorkspace(
-            channel.workspaceId,
-            input.targetUserId,
-            'invite_withdrawn'
-          );
-          throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
-        }
-        // Removed since their row was written: nobody to announce to, and nothing granted.
-        if (granted.outcome === 'not_member') {
-          throw new ConflictException({
-            statusCode: 409,
-            code: CHANNEL_ACCESS_CHANGED,
-            message: 'The salon access changed meanwhile, retry.',
-          });
-        }
-        // Made public meanwhile: the community membership above is the whole grant.
-        if (granted.outcome === 'public') channel.isPrivate = false;
-        else if (granted.outcome === 'granted') {
-          channel.allowedUsers = granted.channel.allowedUsers;
-          channel.accessRevision = granted.channel.accessRevision;
-        }
+      // invitation to everyone EXCEPT the person invited. THE LOCKED ROW DECIDES, NEVER THE READ AT THE
+      // TOP: a salon read public that was made private meanwhile is granted here and announced private.
+      const granted = await this.grantPrivateChannelAccess(channelId, input.targetUserId);
+      // GONE: no event at all - announcing it would hand the private salon's name to the whole
+      // community as a public one. The membership this call created is taken back through the one
+      // departure path (its admission voucher goes with the row), so nothing is left half-made.
+      if (granted.outcome === 'gone') {
+        await this.removeFromWorkspace(channel.workspaceId, input.targetUserId, 'invite_withdrawn');
+        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
+      }
+      // Removed since their row was written: nobody to announce to, and nothing granted.
+      if (granted.outcome === 'not_member') {
+        throw new ConflictException({
+          statusCode: 409,
+          code: CHANNEL_ACCESS_CHANGED,
+          message: 'The salon access changed meanwhile, retry.',
+        });
+      }
+      // Made public meanwhile: the community membership above is the whole grant.
+      if (granted.outcome === 'public') channel.isPrivate = false;
+      else if (granted.outcome === 'granted') {
+        // The row was read public and is private now (a flip after the read): the locked row is
+        // the truth, the announcement says what the salon IS.
+        channel.isPrivate = true;
+        channel.allowedUsers = granted.channel.allowedUsers;
+        channel.accessRevision = granted.channel.accessRevision;
       }
 
       // Publish event to notify the invited user and connected clients
@@ -5351,7 +5449,7 @@ export class ChannelService implements OnApplicationBootstrap {
     // they name - a salon made private compares the whole community. Matched case-blind, because an
     // allowlist entry is lowercased and a membership row keeps its id as written.
     const rows = communityRows ?? (await members.find({ where: { workspaceId }, ...lock }));
-    const memberOf = new Map(rows.map((r) => [r.userId.trim().toLowerCase(), r]));
+    const memberOf = indexMembersByLowerId(rows);
     const roleIds = [
       ...new Set(targetUserIds.flatMap((u) => memberOf.get(u.trim().toLowerCase())?.roleIds ?? [])),
     ];

@@ -38,11 +38,13 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const answerIfAlreadyAccepted = jest.fn();
   const sendWelcome = jest.fn();
   const sendMessage = jest.fn();
+  const renotify = jest.fn();
   const messagingService = {
     validateCommit,
     answerIfAlreadyAccepted,
     sendWelcome,
     sendMessage,
+    renotifyCurrentMembersOfStaleAdd: renotify,
   } as unknown as MessagingService;
 
   const emptyRepo = () => ({ findOne: jest.fn(), find: jest.fn(), save: jest.fn() });
@@ -67,6 +69,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     answerIfAlreadyAccepted.mockResolvedValue(null);
     sendWelcome.mockResolvedValue(undefined);
     sendMessage.mockResolvedValue(undefined);
+    renotify.mockResolvedValue({ woken: 0, reason: 'woken' });
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PushController],
@@ -231,6 +234,42 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     });
     expect(sendWelcome).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
+    // THE STALE PHONE IS NOT THE ONLY ONE ASKED: the group's current devices are re-woken, with the
+    // refusing device and the requester named so the service can exclude both.
+    expect(renotify).toHaveBeenCalledWith(
+      'g1',
+      { userId: 'u1', deviceId: 'd1' },
+      { userId: 'u2', deviceId: 'd2' },
+      9,
+      expect.any(String)
+    );
+  });
+
+  it('answers the 409 all the same when the re-notification rejects unexpectedly', async () => {
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'epoch_mismatch',
+      currentEpoch: 9,
+    });
+    renotify.mockRejectedValue(new Error('boom'));
+
+    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+    await new Promise((r) => setImmediate(r));
+
+    expect(refusal.status).toBe(409);
+    expect(renotify).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-notifies nobody for a refusal that is not a stale base', async () => {
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'concurrent_commit',
+      currentEpoch: 7,
+    });
+
+    await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+
+    expect(renotify).not.toHaveBeenCalled();
   });
 
   it('answers a commit racing another with 409 and a typed concurrent_commit', async () => {

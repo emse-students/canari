@@ -844,6 +844,15 @@ export interface BulkIngestObserver {
    * hold above.
    */
   framesLeftUnstored?(): ReadonlySet<string>;
+  /**
+   * THE CONVERSATION THE READER LEADS HAS NOTHING LEFT IN THE DRAIN ({@link IMlsService.leadGroup}):
+   * the scheduler proved its queue empty and no frame of it is in flight, while the window - the
+   * whole mailbox's - stays open. An observer holding rows of that group in memory stores and shows
+   * them now, instead of at the window's close. Never closes the window; a later frame of the group
+   * is held again and stored by the next call or the close. Optional - only a row-holding observer
+   * implements it.
+   */
+  onGroupDrained?(groupId: string): void | Promise<void>;
 }
 
 /** Row from `GET /api/mls/users/:id/groups`. */
@@ -1637,6 +1646,14 @@ export interface IMlsService {
   /** Releases the lock acquired via acquireAddLock. */
   releaseAddLock(groupId: string): Promise<void>;
   /**
+   * Renews the add lock this device holds on `groupId` to a full lifetime - sent at each rebuild of
+   * a lost commit race, so a long chain of rebuilds never outlives the lock a single Add was sized
+   * for. `not-held`: this device holds none (nothing sent); `lost`: the server answered that the
+   * acquisition expired or was retaken (the commit path's epoch check is still the fence);
+   * `unanswered`: no answer, which says nothing about the lock.
+   */
+  renewAddLock(groupId: string): Promise<'renewed' | 'not-held' | 'lost' | 'unanswered'>;
+  /**
    * Fetches one Redis Stream history page for a group, optionally starting after a given stream
    * entry ID. Pass the first page's `head` back as `until` to keep the walk bounded to the rows
    * that existed when it started - see {@link import('./historyTypes').HistoryPage}.
@@ -2009,7 +2026,7 @@ export interface IMlsService {
    * Applies `groupId`'s queued frames ahead of every other group's until the returned release is
    * called (idempotent). Order within the group is unchanged. For a decision that needs ONE group
    * current while a catch-up applies everybody's - a call answered on the native ring, whose media
-   * keys are that group's `exportSecret` (calls.md, "The answer joins on its own group").
+   * keys are that group's `exportSecret` (calls-answer-group-current.md, "The answer joins on its own group").
    */
   leadGroup(groupId: string): () => void;
   /**

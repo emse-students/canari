@@ -22,7 +22,9 @@ import fr.emse.canari.mail.MAIL_NOTICE_TAGS
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
+import fr.emse.canari.mail.MAIL_WATCH_CHANNEL_ID
 import fr.emse.canari.mail.MailBridgeOp
+import fr.emse.canari.mail.SUPERSEDED_MAIL_WATCH_CHANNEL_IDS
 import fr.emse.canari.mail.mailBridgeMessageAccepted
 import fr.emse.canari.mail.mailBridgeOrigins
 import fr.emse.canari.mail.mailNoticeOf
@@ -342,9 +344,9 @@ class MailWatchTest {
     }
 
     @Test
-    fun `the bridge knows its nine ops and nothing else`() {
+    fun `the bridge knows its ten ops and nothing else`() {
         assertEquals(
-            listOf("notify", "summary", "page", "native", "view", "claim", "arm", "forget", "release"),
+            listOf("notify", "summary", "page", "native", "view", "claim", "arm", "forget", "release", "watch-settings"),
             MailBridgeOp.entries.map { it.wire },
         )
         // The page's foreground hold is gone: a `start` or a `stop` is an unknown op.
@@ -353,6 +355,14 @@ class MailWatchTest {
         assertEquals(MailBridgeOp.NATIVE, MailBridgeOp.of("native"))
         assertEquals(MailBridgeOp.SUMMARY, MailBridgeOp.of("summary"))
         assertEquals(null, MailBridgeOp.of("eval"))
+    }
+
+    @Test
+    fun `the watch notification has its own MIN channel and the LOW one is superseded`() {
+        // Importance of an existing channel is the reader's: the move from LOW is a NEW id.
+        assertEquals("canari_mail_watch_min", MAIL_WATCH_CHANNEL_ID)
+        assertEquals(listOf("canari_mail_watch"), SUPERSEDED_MAIL_WATCH_CHANNEL_IDS)
+        assertFalse(MAIL_WATCH_CHANNEL_ID in SUPERSEDED_MAIL_WATCH_CHANNEL_IDS)
     }
 
     @Test

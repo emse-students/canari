@@ -1264,7 +1264,11 @@ export class PushController {
       { tag: 'MEMBERSHIP_ACTIVE_PUSH', authority: 'report' }
     );
     if (!outcome.ok) throw activationRefusalException(outcome.reason);
-    return { status: 'active' };
+    // THE GROUP'S PICTURE, to the device that has just proven its seat: a group first seen by the
+    // background engine draws its notifications with the picture, not the initials, from its first
+    // banner on (the page's own statement comes only when the app opens). Null when it has none.
+    const imageMediaId = await this.messagingService.groupImageMediaId(groupId);
+    return { status: 'active', imageMediaId };
   }
 
   /**
@@ -1537,6 +1541,24 @@ export class PushController {
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
       if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
+      // A STALE BASE: the group's other CURRENT devices are asked the same question, once per
+      // epoch (the claim lives in the service). Not awaited - the phone reads its 409 at once - and
+      // never rejecting.
+      if (validation.reason === 'epoch_mismatch') {
+        void this.messagingService
+          .renotifyCurrentMembersOfStaleAdd(
+            groupId,
+            { userId, deviceId },
+            { userId: targetUserId, deviceId: targetDeviceId },
+            validation.currentEpoch,
+            traceId
+          )
+          .catch((e: unknown) =>
+            this.logger.warn(
+              `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
+            )
+          );
+      }
       throw backgroundWelcomeRefusal({
         status: 'rejected',
         reason: validation.reason ?? 'unspecified',

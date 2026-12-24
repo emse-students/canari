@@ -1,6 +1,10 @@
 import { handleSystemEvent } from './systemMessageHandler';
 import { m } from '$lib/paraglide/messages';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import {
+  isQuoteParentDeleted,
+  resetDeletedQuoteParents,
+} from '$lib/utils/chat/deletedQuoteParents.svelte';
 
 /**
  * A deletion reaches its target wherever the target is - shown, stored but not shown, or not here
@@ -103,6 +107,8 @@ describe('handleSystemEvent - a delete_message whose target is stored but not sh
 });
 
 describe('handleSystemEvent - a delete_message that arrives before its target', () => {
+  beforeEach(() => resetDeletedQuoteParents());
+
   it('KEEPS it as a pending mutation - never a message row, never shown', async () => {
     const { ctx, store, storage, conversations } = makeCtx({});
 
@@ -124,6 +130,8 @@ describe('handleSystemEvent - a delete_message that arrives before its target', 
     expect(store.size).toBe(0);
     expect(storage.saveMessagesIfAbsent).not.toHaveBeenCalled();
     expect(conversations.get('g1').messages).toHaveLength(0);
+    // Not yet authorised against an author: no quote shows a placeholder for it.
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
   });
 
   it('keeps nothing from a frame with no server time, and says so at error', async () => {
@@ -151,5 +159,26 @@ describe('handleSystemEvent - a delete_message that arrives before its target', 
 
     expect(storage.putPendingMutation).not.toHaveBeenCalled();
     expect(storage.mergeMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleSystemEvent - a delete_message reaches the quotes of its target', () => {
+  beforeEach(() => resetDeletedQuoteParents());
+
+  it('marks a STORED, never-loaded parent so a reply quoting it shows the placeholder live', async () => {
+    const { ctx } = makeCtx({ m1: stored() });
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
+
+    await handleSystemEvent('delete_message', { messageId: 'm1' }, ctx as any);
+
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(true);
+  });
+
+  it('does not mark a deletion refused for a non-author', async () => {
+    const { ctx } = makeCtx({ m1: stored('someone-else') });
+
+    await handleSystemEvent('delete_message', { messageId: 'm1' }, ctx as any);
+
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
   });
 });

@@ -485,7 +485,7 @@ describe('a walk whose mutations or conversation row could not be written', () =
       .mockResolvedValue(undefined);
     const w = startWalk({
       pageRows: [archiveRow(1)],
-      decryptPage: async () => [systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')],
+      decryptPage: async () => [systemFrame('read_watermark', { at: 1000 }, 'rr-1')],
       advancesLiveState: true,
       shown: true,
       saveConversation,
@@ -576,7 +576,7 @@ describe('a walk whose write the store refuses for what it is', () => {
     });
     const w = startWalk({
       pageRows: [archiveRow(1)],
-      decryptPage: async () => [systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')],
+      decryptPage: async () => [systemFrame('read_watermark', { at: 1000 }, 'rr-1')],
       advancesLiveState: true,
       shown: true,
       saveConversation,
@@ -698,7 +698,7 @@ describe('what the page mark covers, and what a write repeats', () => {
     await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
 
     const taken = w.checkpoint();
-    page.resolve([departure(), systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')]);
+    page.resolve([departure(), systemFrame('read_watermark', { at: 1000 }, 'rr-1')]);
     await taken;
     expect(saveConversation).toHaveBeenCalledTimes(1);
 

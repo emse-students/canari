@@ -18,6 +18,7 @@ pub mod codec;
 pub mod dossier;
 pub mod keys;
 pub mod notes;
+pub mod pcstore;
 pub mod referent;
 pub mod work;
 

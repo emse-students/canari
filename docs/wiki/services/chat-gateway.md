@@ -20,7 +20,7 @@ Presence, the addressing capabilities and the admin census are on
 | `AppState`, admission, `prune_closed_senders` | `apps/chat-gateway/src/state.rs` |
 | Token decoding (member and guest) | `apps/chat-gateway/src/models.rs` |
 | Origin rule of an upgrade | `apps/chat-gateway/src/origin.rs` |
-| Redis pub/sub loop (`chat:messages`, `chat:channel_events`) | `apps/chat-gateway/src/subscribers.rs` |
+| Redis pub/sub loop (`chat:messages`, `chat:channel_events`, `chat:account_suspended`) | `apps/chat-gateway/src/subscribers.rs` |
 | Inbound frames (`typing`, `disconnect`, retired frames) | `apps/chat-gateway/src/ws_dispatch.rs` |
 | Per-connection frame census and limits | `apps/chat-gateway/src/frame_census.rs` |
 | Repeat counter for logs | `apps/chat-gateway/src/log_repeat.rs` |
@@ -131,6 +131,8 @@ string or number, otherwise dropped with a WARN. Delivery goes to every local se
 that declared the required capability; a session that did not is logged at ERROR. When a send fails
 the message stays in chat-delivery's queue and is fetched on reconnect; when every sender of the
 device is gone the gateway removes the presence session so chat-delivery stops routing here.
+
+**`chat:account_suspended`**, published by chat-delivery-service for core-service: `{ userId }`, answered by closing every socket of the account on the process with code 4403 `ACCOUNT_SUSPENDED` ([account-suspension](account-suspension.md#what-the-person-sees)).
 
 **`chat:channel_events`**, published by social-service: `{ userIds, type, data }`, fanned out as
 `{ type, data }` to every connected device of each listed user. A full channel drops the frame with

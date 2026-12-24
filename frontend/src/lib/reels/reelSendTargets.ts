@@ -16,16 +16,54 @@ import {
   shareDestinationPresentation,
   type PickerSection,
   type ShareCandidate,
+  type WorkspaceLike,
 } from '$lib/sharing/shareDestinations';
 
 /**
- * Whether the sheet lists `c`: a DM or a group the member belongs to. NOT listed: a salon (RC-8 has
- * not shipped, D-salons-later: the camera films in no salon today), a conversation the member left
- * (`removed`), a pending invitation or message request (`awaitingAdmission` on a `pending` row), and a
- * DM with a person the member blocked. A group that is merely not ready yet queues like any message.
+ * A community as the sheet reads it: the share picker's shape, plus - per salon - what the server
+ * said about the viewer's right to post (`ChannelSidebarItem.canWrite` and `hasAccess`).
  */
-export function isReelSendListed(c: Conversation, blockedPeerIds: ReadonlySet<string>): boolean {
-  if (c.conversationType === 'channel' || isChannelConversationId(c.id)) return false;
+export interface ReelSendWorkspace extends WorkspaceLike {
+  channels: Array<{ id: string; canWrite?: boolean; hasAccess?: boolean }>;
+}
+
+/**
+ * The salons the member may POST in, by conversation id (RC-8, 15.8): the ones the server said the
+ * viewer may write (`canWrite`, the salon's write policy applied to their roles - which covers a
+ * read-only salon) and may read (`hasAccess`). An ABSENT verdict reads as allowed, exactly as the
+ * composer reads it (`ChannelSidebarItem.canWrite`: a withheld control on missing data would lock
+ * every salon whose listing has not answered), and the server refuses a forbidden post regardless.
+ * A salon in no listed community is NOT in the set: the sheet never lists a salon it cannot name.
+ *
+ * Moderation's account mute is NOT a condition: it sanctions posts and comments, and a salon message
+ * is not refused by it (`ChannelService.sendMessage` reads the write policy and nothing else).
+ */
+export function sendableSalonIds(workspaces: readonly ReelSendWorkspace[]): Set<string> {
+  const ids = new Set<string>();
+  for (const ws of workspaces) {
+    for (const channel of ws.channels) {
+      if (channel.canWrite === false || channel.hasAccess === false) continue;
+      ids.add(channel.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Whether the sheet lists `c`: a DM or a group the member belongs to, or a salon where they may post
+ * (`sendableSalons`, {@link sendableSalonIds}). NOT listed: a salon they cannot post in or that no
+ * community names, a conversation the member left (`removed`), a pending invitation or message
+ * request (`awaitingAdmission` on a `pending` row), and a DM with a person the member blocked. A
+ * group that is merely not ready yet queues like any message.
+ */
+export function isReelSendListed(
+  c: Conversation,
+  blockedPeerIds: ReadonlySet<string>,
+  sendableSalons: ReadonlySet<string> = new Set()
+): boolean {
+  if (c.conversationType === 'channel' || isChannelConversationId(c.id)) {
+    return c.lifecycle !== 'removed' && sendableSalons.has(c.id);
+  }
   if (c.lifecycle === 'removed' || isNeverAdmitted(c)) return false;
   if (c.conversationType === 'direct' && c.directPeerId && blockedPeerIds.has(c.directPeerId)) {
     return false;
@@ -44,14 +82,18 @@ export function reelSendCandidates(input: {
   peerNames: Readonly<Record<string, string>>;
   query: string;
   blockedPeerIds: ReadonlySet<string>;
+  /** The communities, to name each salon's community and to know where the member may post. */
+  workspaces?: readonly ReelSendWorkspace[];
 }): ShareCandidate[] {
+  const workspaces = input.workspaces ?? [];
+  const sendable = sendableSalonIds(workspaces);
   const listed = [...input.conversations].filter(([, c]) =>
-    isReelSendListed(c, input.blockedPeerIds)
+    isReelSendListed(c, input.blockedPeerIds, sendable)
   );
   return shareCandidates({
     conversations: listed,
     currentUserId: input.currentUserId,
-    workspaces: [],
+    workspaces,
     peerNames: input.peerNames,
     query: input.query,
     order: 'recent',

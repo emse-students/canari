@@ -82,6 +82,7 @@ app's authorization runs in the system's authentication browser and ends on the 
 - **The cotisant refusal states the rule**: these services are reserved to students and to Mines
   Saint-Étienne Alumni members for the current calendar year; it says where to pay and that signing
   in again re-reads it. The length of a free window is never given as an argument.
+- **An Alumni arrival finds "Je suis ou j'ai été élève" already ticked** (`initial_value_expression` on the box, true when the plan's source is `alumni`; the CAS arrival finds it unticked; `test-enrollment-flow.py` asserts both).
 - **The terms notice stays short**; the detail stays on the terms page it links.
 
 ## Telling the merged alumnus

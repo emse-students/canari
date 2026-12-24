@@ -18,6 +18,7 @@ import type { IStorage, PendingMutation, StoredMessagePatch, StoredRowsById } fr
 import { mergeStoredMessage } from '$lib/db/messagePayload';
 import { classifyRowWriteFailure } from '$lib/db/rowWriteFailure';
 import { isPushPreview } from './messageMerge';
+import { markQuoteParentDeleted } from './deletedQuoteParents.svelte';
 import {
   PENDING_MUTATION_LIMITS,
   settleAgainstPending,
@@ -599,6 +600,8 @@ function showSettled(
   fields: SettledFields
 ): void {
   if (fields.reactions) deps.messageReactions.set(conversationId, id, fields.reactions);
+  // A settled deletion reaches the quotes of the message, shown or not.
+  if (fields.isDeleted) markQuoteParentDeleted(conversationId, id);
   const c = deps.conversations.get(conversationId);
   if (!c || !c.messages.some((row) => row.id === id)) return;
   deps.conversations.set(conversationId, {

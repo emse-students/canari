@@ -63,6 +63,12 @@ import { banAndPurgeDevice } from '../utils/device-ban';
 import { isUntracedPush } from '../utils/untraced-push';
 
 /**
+ * The Redis channel the chat gateways listen on to close the sockets of a suspended account; its
+ * payload is `{ "userId": "..." }`. The same name is in `apps/chat-gateway/src/subscribers.rs`.
+ */
+export const ACCOUNT_SUSPENDED_CHANNEL = 'chat:account_suspended';
+
+/**
  * Whether a flagged 1:1's roster lets an erasure END the conversation: KNOWN (something still names
  * someone) and at most two people. An empty or unknown roster is not a 1:1, it is a conversation this
  * route cannot see the people of, and it takes the remove-this-account-only path.
@@ -383,6 +389,35 @@ export class InternalController {
       groupsCleaned: purge.groupsCleaned,
       queuedMessagesDeleted: purge.queuedMessagesDeleted,
     };
+  }
+
+  /**
+   * Tells the chat gateways that `userId` was suspended, so each closes the sockets of that account it
+   * already holds - called by core-service right after a suspension committed
+   * (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices"). One publish on
+   * {@link ACCOUNT_SUSPENDED_CHANNEL}, an EVENT: nothing polls and no second copy of the fact is kept.
+   *
+   * Answers how many subscribers heard it. Zero is returned, not refused: no gateway listening means
+   * no gateway holds a socket (or one is inside its few seconds of re-subscribing, which the caller
+   * logs at WARN); a failure of the publish itself throws, so core-service reports it and a retry of
+   * the suspension - idempotent - sends the event again.
+   */
+  @Post('users/:userId/suspended')
+  @HttpCode(200)
+  async announceSuspension(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Param('userId') userIdRaw: string
+  ): Promise<{ receivers: number }> {
+    this.assertInternalSecret(headerSecret);
+    const userId = sanitizeQueryValue(userIdRaw, 'userId');
+    const receivers = await this.redis.publish(
+      ACCOUNT_SUSPENDED_CHANNEL,
+      JSON.stringify({ userId })
+    );
+    this.logger.log(
+      `[SUSPENSION] user=${userId.slice(0, 8)} announced on ${ACCOUNT_SUSPENDED_CHANNEL}: ${receivers} receiver(s)`
+    );
+    return { receivers };
   }
 
   /**

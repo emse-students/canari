@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 /// Alias for the per-connection outbound channel sender.
 /// Each live WebSocket connection owns one of these; the pub/sub loop clones
 /// and stores senders here so it can push frames without holding the lock.
-type ConnectedUser = mpsc::Sender<String>;
+pub type ConnectedUser = mpsc::Sender<String>;
 
 /// Live sockets this process holds at most, all accounts together. Not yet set against a measured
 /// peak: the census (`GET /api/admin/presence/history?window=30d`) is the reading owed, see
@@ -81,6 +81,60 @@ pub fn prune_closed_senders(
     false
 }
 
+/// The in-band order a socket's send task obeys by ending its socket: never a frame a client reads.
+///
+/// Every legitimate outbound frame is a JSON object, so a string starting with a NUL byte cannot be
+/// one; the send task compares the whole string and closes with [`SUSPENDED_CLOSE_CODE`] instead of
+/// relaying it.
+pub const CLOSE_ACCOUNT_SUSPENDED: &str = "\u{0}canari:close:account-suspended";
+
+/// The WebSocket close code of a socket ended because its account was suspended (private-use range,
+/// 4403 after the 403 the upgrade answers). The reason text is [`SUSPENDED_CLOSE_REASON`].
+pub const SUSPENDED_CLOSE_CODE: u16 = 4403;
+
+/// The close reason: the refusal code core-service answers at every door of a suspended account.
+pub const SUSPENDED_CLOSE_REASON: &str = "ACCOUNT_SUSPENDED";
+
+/// Order every socket of `user_id` on this process to close, because the account was suspended.
+///
+/// Returns how many sockets were ordered. The order is delivered by `send().await` in its own task,
+/// never `try_send`: a socket whose outbound channel is momentarily full (a slow reader) must still
+/// be closed, so the order waits for room, and ends with the socket if it dies first. Guests
+/// (`guest:` subjects) are never an account's, so the `userId:` prefix cannot reach one.
+pub fn close_sockets_of_suspended(
+    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    user_id: &str,
+) -> usize {
+    let who = user_id.get(..8).unwrap_or(user_id);
+    tracing::info!("[suspension] closing the sockets of user={}", who);
+    let prefix = format!("{user_id}:");
+    let senders: Vec<ConnectedUser> = {
+        let map = connected_users.lock().unwrap();
+        map.iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .flat_map(|(_, held)| held.values().cloned())
+            .collect()
+    };
+    let ordered = senders.len();
+    for sender in senders {
+        tokio::spawn(async move {
+            if sender
+                .send(CLOSE_ACCOUNT_SUSPENDED.to_string())
+                .await
+                .is_err()
+            {
+                tracing::info!("[suspension] a socket ended before its close order was delivered");
+            }
+        });
+    }
+    tracing::info!(
+        "[suspension] user={} - {} socket(s) ordered closed on this process",
+        who,
+        ordered
+    );
+    ordered
+}
+
 /// Why [`AppState::admit`] did not register a socket. Each carries the count that decided.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AdmissionRefusal {
@@ -151,6 +205,9 @@ pub struct AppState {
     pub census_coarse_key: String,
     /// The blind mail relay (`crate::mail_relay`), `None` while `MAIL_RELAY_ENABLED` is off.
     pub mail_relay: Option<Arc<crate::mail_relay::MailRelay>>,
+    /// The suspension catch-up and its retry flag (`crate::suspended`); `None` when core-service is
+    /// not configured (refused loudly at boot).
+    pub catchup: Option<Arc<crate::suspended::CatchUp>>,
 }
 
 impl AppState {
@@ -183,6 +240,7 @@ impl AppState {
             census_key: crate::census::SAMPLES_KEY.to_string(),
             census_coarse_key: crate::census::COARSE_KEY.to_string(),
             mail_relay: None,
+            catchup: None,
         }
     }
 

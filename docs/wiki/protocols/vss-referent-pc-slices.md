@@ -1,6 +1,6 @@
 # VSS referents on a PC - the tests and the slices
 
-**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slices 0 to 3 are built (2026-12-23)**, nothing else is.
+**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slices 0 to 3 are built (2026-12-23 and 2026-12-24)**, nothing else is. Slice 2's gate also owes a bench reading, below.
 
 ## The tests that would prove it
 
@@ -42,9 +42,10 @@
    this slice's stable has served dev and both stores.
 1. **Core on the web** (`1.12.3`): the WASM core exposes the referent functions to the browser build, plus the shared
    vector. Gate: test 1.
-2. **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
-   flags. Gates: tests 3 and 4, and **the bench check that Windows Hello with Chrome offers PRF** before the
-   slice merges.
+2. **BUILT 2026-12-24, `1.12.3`, the bench reading still owed.** **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
+   flags. Gates: tests 3 and 4. **The bench check that Windows Hello with Chrome offers PRF gates slice 4, not this
+   slice** (lead, 2026-12-24, reversible): slice 2 is unreachable code with a typed no-PRF refusal and no fallback, so it
+   merges first ([the entry](../backlog.d/p2-pc-reading-before-opening.md)).
 3. **Pairing mailbox**: one migration (an expiring table, classified with
    `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8 (the e2e round trip moves to slice 4).
 4. **The gesture and the web opening** (`1.12.4`): the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
@@ -74,6 +75,56 @@ and uses the platform byte; the vector's platform is `PLATFORM_WEB`, which slice
 in the PR that lands the second of the two slices.
 
 **Bundle**: `mls_wasm_bg.wasm` 2,895,017 (main) -> 2,883,000 bytes (-12,017), gzip 1,031,922 -> 1,029,593 (-2,329), re-measured after the review fixes (the first draft was +5,349 / +2,046; the by-value secret and the fixed platform removed code, and wasm-opt moves a few KB run to run), so the export costs nothing measurable.
+
+## Slice 2 built (2026-12-24): the PC key store
+
+**Nothing calls it yet** (slice 4 opens the route); the browser code is reachable only from its tests, like slice 1.
+
+- **The core does every secret operation** (`mls-core/src/vss/pcstore.rs`, wrapped for the browser as `VssPcKey` in
+  `mls-wasm/src/vss.rs`): `PcKey::create` draws the 32-byte device secret and wraps it, `open` unwraps a stored blob, `keys` derives
+  the device (`referent::device_keys`, the phones' own derivation), `close` zeroes the secret in place and every later
+  call is refused (`closed`/`locked`). JavaScript holds only the PRF output it passes in (zero-filled by the caller, and
+  by the core on its own copy), the blob it stores, and a derived `VssDevice` for the length of one `withDevice` call.
+- **The wrap**: wrapping key = HKDF-SHA-256(ikm = the 32-byte PRF output, salt = `canari-vss-web-v1`, info = `wrap`);
+  AES-256-GCM, 96-bit random nonce; blob = `01 || nonce || ciphertext || tag` (61 bytes, no other length parses); AAD =
+  `lp("canari-vss-web-wrap-v1") || 01 || lp(credential id) || lp(account)`. **The credential id and the account are bound**, so a blob moved under
+  another passkey's record does not open; a wrong PRF output (a second authenticator), a changed byte or a wrong id are
+  ONE answer, `refused`, which the screen words as "this fingerprint does not open this computer". The PRF salt the
+  browser passes to the authenticator is the core's own constant, read through `vss_pc_prf_salt()`: one copy.
+- **The browser side** (`frontend/src/lib/vss/referent/`): `pcPasskey.ts` (WebAuthn: create with `userVerification: required`
+  and the PRF extension, a second assertion when the creation computed no output, the BE and BS flags read from the
+  authenticator data), `pcSpace.ts` (the IndexedDB record `CanariDBVssPc_<account>`, deleted with the account by
+  `accountIndexedDbNames`; `createPcSpace`, `openPcSpace`, `PcSpace`). A failure is classified at the throw as a typed
+  `VssError`: `pc-no-prf` (no WebAuthn, no PRF, `NotSupportedError`), `pc-cancelled` (`NotAllowedError`, `AbortError`),
+  `pc-no-key`, `pc-wrong-passkey`; the refusal sentence is `vss_pc_no_prf`, the design's, verbatim.
+- **Close**: ONE deterministic event, never a timer. `PcSpace.close()` (the route's teardown calls it), `pagehide`, and
+  `visibilitychange` to `hidden`. Close drops the listeners, zeroes the secret and frees the core's handle. A test advances
+  a day of fake time and the space is still readable; it closes only on the three events.
+- **Kept beside the blob, not shown yet**: `backupEligible` and `backupState` (null when the browser does not expose the
+  authenticator data: "unknown", never "not synced"). The sentence "Votre empreinte est synchronisee..." is slice 4's UI.
+- **What was decided on the way (reversible)**: a device already held is NEVER replaced by `createPcSpace` (it refuses);
+  re-pairing deletes it first (`forgetPcDevice`), which is also the design's re-pairing order. The blob stays across a
+  sign-out (it is noise without the authenticator and keeps the device identity), and goes with a deleted account.
+  The wrapped pairing secret `s` of slice 4 reuses the same wrapping key (one assertion at the entry), with its own context
+  string in the AAD and a fresh nonce; it is not built here. The PRF input is per purpose, `canari-vss-web-v1/wrap`.
+- **Tests**: native `vss::pcstore::tests` (round trip, second authenticator, wrong id, every byte altered, nonce freshness,
+  the layout rebuilt by hand from this page, the zeroing); `src/lib/vss/referent/pcSpace.test.ts` against the BUILT core,
+  a real IndexedDB (`fake-indexeddb`) and a fake WebAuthn whose PRF is a per-credential HMAC (tests 3 and 4: no PRF,
+  second authenticator, moved or altered blob, flags, one record per account, the three closing events, a probe that
+  reads the closed space as unreadable). **Mutations that fail them**: drop the credential id from the AAD, skip the
+  zeroing in `close`, drop the `visibilitychange` listener.
+- **Hardening from the review**: creation `add`s the record (two racing creations: the loser is `pc-already-held`, and
+  leaves one unused passkey in the authenticator's list, named for the account; slice 4 may call `signalUnknownCredential`
+  where supported). Both the creation and each assertion must carry the user-verified flag and name the pinned credential;
+  the passkey is named with the account so two accounts of one PC differ; the backup state is refreshed at each assertion.
+  A space opened in an already hidden tab closes at once. **Slice 4's `onClosed` must drop every decrypted view and store**
+  (a page restored from the back-forward cache must show no dossier), since close only zeroes the core's secret.
+  **"Created, then closed at once" (a hidden tab) is a NORMAL path for slice 4**: the device exists and its entry may be signed,
+  the space is simply closed and opens with the next assertion. **Once slice 4 ships, any change to the AAD, the PRF
+  input or the HKDF parameters needs a new label**, since every stored blob was wrapped under them.
+- **OWED, THE LEAD'S BENCH, gating slice 4**: Windows Hello with Chrome offers PRF (and says whether the passkey is synced),
+  Touch ID with Safari offers it too. The fake authenticator proves the logic around the extension, never that a real
+  authenticator answers it.
 
 ## Slice 3, built (2026-12-23): the pairing mailbox
 

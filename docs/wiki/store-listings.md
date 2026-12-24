@@ -51,7 +51,7 @@ Stale against `store/whats-new.txt` (v1.1.2) and `CHANGELOG`:
 2. **"audio calls" is false.** Calling is held off (`CALLS_ENABLED = false`). It becomes true with
    the stable that flips `CALLS_COMPILED`, AUDIO 1:1 only (owner, 2026-10-21): the bullet then says
    audio calls and never video, and changes in the same week as that stable, with the store answers
-   of [calls, B14](frontend/modules/calls.md#the-store-answers-b14).
+   of [calls, B14](frontend/modules/calls-store-answers.md#the-store-answers-b14).
 3. Missing, and shipped: audiences (an agenda scoped to your campus and programme, staff following
    a whole campus), Canareels (short videos, camera tab), communities, institutions created in-app,
    the carte de la vie asso poster generator, nominative read grants.
@@ -207,7 +207,7 @@ and no agent changes them. Where they disagree with the code and the privacy pol
 | --- | --- | --- | --- |
 | 1 | Apple App Privacy | "Data not collected" | The server stores name, login id, user content, device ids and push tokens, presence and message metadata; Play declares name and user id as collected |
 | 2 | Play "payment info" collected and shared | Stripe-era answer | Stripe is gone; the app keeps amount, product, status and a provider transaction id, never bank details |
-| 3 | Play shared list (audio, photos, videos, files) vs Apple | Declared on Play, absent on Apple | One answer for both stores, including whether end-to-end audio counts as collected (the owed question of [calls](frontend/modules/calls.md#the-store-answers-b14)) |
+| 3 | Play shared list (audio, photos, videos, files) vs Apple | Declared on Play, absent on Apple | One answer for both stores, including whether end-to-end audio counts as collected (the owed question of [calls](frontend/modules/calls-store-answers.md#the-store-answers-b14)) |
 | 4 | Messages, device or other ids, app activity | Declared on neither | Stored per the privacy policy |
 | 5 | Purchase history, phone number, e-mail | Declared on neither | Records and guest data of paid forms |
 | 6 | Apple age rating | 13+ | The policy says not for people under 15; Play shows parental guidance |

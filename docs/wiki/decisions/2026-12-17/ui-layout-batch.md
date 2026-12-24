@@ -60,3 +60,18 @@ Moved onto `BackArrow`/`PageHeader`: the space page and its editor, the Mineswee
 chat header and reel sheets (a full-screen chrome, not a page), wizard step buttons (`SpaceWizard`, `AddQuestionWizard`: a step
 back, not a page back), the Minesweeper mode modal (a close and a leaderboard link carrying `data-back-link`), the full-screen
 viewer (a close action, not a link), the admin, forms, mail and chat-area files.
+
+## 2026-12-24: the placeholder strength, and the desktop grid settled (lead, reversible)
+
+- **One placeholder token.** `--text-placeholder` (`app.css`) is muted at 80%: 3.18:1 on the faintest field fill in light (it was
+  2.3-2.4:1 at the 50-60% every field used), 5.2:1 in dark. `placeholder:text-text-placeholder` and the `::placeholder` rules read it;
+  `darkContrast.test.ts` holds 3:1 in BOTH themes (the light skip is gone) and refuses a `placeholder:text-text-muted/NN` or a
+  percentage mix in a `::placeholder` rule. A different strength is one number in one line. The faded-element allowlist of
+  `mutedTextOpacity.test.ts` holds only the forms files of #5266 and two decorative cases; the admin and mail files are already clean.
+- **Directory, forms and shop stay as they are on the desktop (a decision, so the row closes).** The directory's contact card is a
+  76-line modal with no address of its own: a route per person would be a new public page for no gain (the profile page already is
+  that route), and a modal reads well at 1280 and 1920 px. The forms list opens a responses table (`tool` width, nothing to put in a
+  detail pane) and the respondent page is a form, not a detail. The shop is a product grid, not a list with a detail. `MasterDetail`
+  is for a list whose pick is a route, as in settings; the next list of that shape takes it. The 1280 and 1920 px reading of the
+  placeholder change is the lead's, on the web build.
+- **Charter** ([principes](../../../principes.md), 7 "Simple, leger, agreable"): one token and one guard instead of a strength per file; the borderless fields (`Input quiet`, the mail body) keep full muted, 4.5:1, pinned by `quietContrast.test.ts`. The danger-zone field uses `red-err` at full strength (3:1 or better).

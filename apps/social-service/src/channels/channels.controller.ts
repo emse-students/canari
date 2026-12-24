@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   Param,
   Patch,
@@ -16,6 +17,7 @@ import {
 } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
+import { REVALIDATE_CACHE_CONTROL } from '../common/revalidate';
 import { Throttle } from '@nestjs/throttler';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { COMMUNITY_BOOT_READS_MAX, ChannelService, roleLabelOfBody } from './channel.service';
@@ -232,6 +234,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/distribution-group')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   getDistributionGroup(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
@@ -293,6 +296,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/distribution-group')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   getChannelDistributionGroup(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
@@ -549,6 +553,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/members')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   listChannelMembers(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
@@ -671,6 +676,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/members')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   listWorkspaceMembers(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
