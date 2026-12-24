@@ -10,7 +10,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 const ENTRY = btoa('abc');
 const ENTRY_HASH = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 
-const world = vi.hoisted(() => ({ head: '', served: [] as string[] }));
+const world = vi.hoisted(() => ({ head: '', served: [] as string[], nudge: false }));
 const log = vi.hoisted(() => ({ d: vi.fn() }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: log.d, w: vi.fn(), e: vi.fn(), i: vi.fn() } }));
 vi.mock('$app/state', () => ({ page: { params: { id: '07070707-0707-0707-0707-070707070707' } } }));
@@ -23,6 +23,7 @@ vi.mock('$lib/vss/referent/wording', () => ({
   platformName: () => '',
   PLATFORM_WEB: 3,
   webDeviceNotices: () => [],
+  singlePhoneNudge: () => world.nudge,
   serverName: async () => null,
   spaceFailure: () => 'failure',
 }));
@@ -68,6 +69,7 @@ beforeEach(() => {
   log.d.mockClear();
   world.head = ENTRY_HASH;
   world.served = [ENTRY];
+  world.nudge = false;
 });
 afterEach(() => {
   if (component) void unmount(component);
@@ -89,5 +91,22 @@ describe('the team page code', () => {
     await settle();
     expect(section()).toBeNull();
     expect(log.d).toHaveBeenCalledWith('VSS', expect.stringContaining('does not hash to the head'));
+  });
+});
+
+describe('the single-phone nudge on the team page', () => {
+  const nudge = () => document.querySelector('[data-testid="vss-single-phone-nudge"]');
+
+  it('is drawn when the wording says the referent holds one phone', async () => {
+    world.nudge = true;
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(nudge()).not.toBeNull();
+  });
+
+  it('is not drawn otherwise', async () => {
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(nudge()).toBeNull();
   });
 });

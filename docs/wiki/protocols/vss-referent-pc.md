@@ -174,7 +174,7 @@ A web device can never govern (above), so it cannot hide itself by removing the 
 | A lone root | Loses the scheme, as today: **a scheme's root coopts a second referent before real dossiers**. |
 
 (The owner's earlier "two-device habit with a nudge", 2026-12-23, is kept for phones only; the PC leaves
-the recovery set by the re-decision. Open for the owner, if wanted: the nudge's exact wording.)
+the recovery set by the re-decision. The nudge's wording is built, [slices](vss-referent-pc-slices.md).)
 
 ### Why MiConnect's two-factor sign-in cannot hand out the keys
 

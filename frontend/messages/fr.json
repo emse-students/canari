@@ -9275,6 +9275,8 @@
   "vss_ref_journal": "Historique de l'équipe",
   "vss_ref_web_notice": "{who} a ajouté un ordinateur. Il lit tous les dossiers de ce dispositif jusqu'à ce qu'un téléphone le retire.",
   "vss_ref_web_notice_hint": "Un ordinateur lit et travaille, mais ne gère jamais l'équipe : il ne peut ni ajouter ni retirer personne. Si vous ne le reconnaissez pas : s'il est à vous, retirez-le depuis votre propre téléphone ; s'il est à un collègue, contactez ce référent ou, si son compte semble compromis, retirez le référent.",
+  "vss_ref_single_phone": "Vous n'avez qu'un seul téléphone dans cette équipe.",
+  "vss_ref_single_phone_hint": "Si vous le perdez, un collègue devra vous ajouter de nouveau. Ajoutez dès maintenant un second téléphone ou une tablette, pendant que vous avez encore le premier : touchez le bouton d'ajout et scannez le code avec le second appareil. Un ordinateur ne compte pas comme appareil de secours.",
   "vss_ref_journal_unreadable": "Action illisible, sans effet",
   "vss_ref_act_nobody": "Un téléphone hors de l'équipe",
   "vss_ref_act_genesis": "{who} a ouvert le dispositif",
