@@ -126,8 +126,8 @@ are ~70 s of the 974 s. The cost is the per-file setup every one of the 866 file
 | `tools/cross-client-harness` | 256 tracked files, 73,399 lines of `.mjs` |
 | `archive/` | 164 files: 41 selftests and ~120 phase runners. **Its README says "there is no archive"** - the name is the one thing in the rig that says the opposite of what it is |
 | Direct SQL in the rig | 16 files call `psql(...)` from `estate.mjs` (one transport, good), each with its own inline SQL against `dm_groups`, `channel_messages`, `dm_device_group_memberships` - the schema knowledge is copied, not shared |
-| IndexedDB opened by hand | 9 runners (`del1`, `dismiss`, `grainestore`, `grp`, `identity`, `mlsdb`, `multi`, `mut`, `recon`) while `idb.mjs` exists - the [finding](cross-client-harness-findings.md#eight-runners-open-indexeddb-by-hand-and-idbmjs-exists) counted eight; `multi` is new |
-| Bubble helpers in one runner | `mut.mjs`, [finding](cross-client-harness-findings.md#the-bubble-action-and-observation-helpers-live-in-one-runner) |
+| IndexedDB opened by hand | 9 runners (`del1`, `dismiss`, `grainestore`, `grp`, `identity`, `mlsdb`, `multi`, `mut`, `recon`) while `idb.mjs` exists - the [finding](cross-client-harness-findings.md#shared-helpers-live-in-one-runner-and-eight-runners-open-indexeddb-by-hand) counted eight; `multi` is new |
+| Bubble helpers in one runner | `mut.mjs`, [finding](cross-client-harness-findings.md#shared-helpers-live-in-one-runner-and-eight-runners-open-indexeddb-by-hand) |
 | `make test` | runs gateway, chat-delivery (`test-history`), frontend, harness and CI scripts - **not** core, social or media, which only CI runs |
 
 ## 3. What the measurement found that is a DEFECT, not a cost

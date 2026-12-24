@@ -121,7 +121,7 @@ state was SAVED, not only held in memory):
 
 1. **One tree.** Every member device of the group reports the same epoch AND the same epoch
    fingerprint (`window.__canariMlsEpochs()`, the predicate of
-   [cross-client-harness-findings](cross-client-harness-findings.md#no-row-can-tell-a-healthy-conversation-from-an-epoch-forked-one-2026-08-29));
+   [cross-client-harness-findings](cross-client-harness-findings.md#no-row-can-tell-a-healthy-conversation-from-an-epoch-forked-one));
    no fork finding (`fork`, `unproven`, `contradiction`) was recorded.
 2. **No stage left behind** unless the row expects one: no group holds a `pending_submission`; the
    server's commit log has exactly one row per epoch the row moved.
