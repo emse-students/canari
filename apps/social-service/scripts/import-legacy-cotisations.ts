@@ -1,6 +1,6 @@
 /**
  * Loads a legacy estate's cotisants into the `legacy_cotisations` staging table, where each row
- * waits for its holder to sign into Canari (see migration 059 and `docs/wiki/cotisations.md`).
+ * waits for its holder to sign into Canari (see migration 059 and `docs/wiki/cotisations-legacy-seeding.md`).
  *
  * One-shot, run by hand, never on a schedule: both sources are frozen exports of systems Canari
  * replaced. Re-running it is safe - a row already staged is skipped, not duplicated.

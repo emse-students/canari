@@ -1552,7 +1552,7 @@ export class AssociationsService {
     if (dto.archived !== undefined || dto.cotisationMode === null || citedLogo2 !== null) {
       // Archiving is ordered against a purchase on the association ROW: `decidePurchase` reads it
       // FOR SHARE under the buyer's lock, so this write waits for a checkout already deciding, and a
-      // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md).
+      // checkout deciding after it reads `archived` committed (docs/wiki/cotisations.md "Gating and pricing of any boutique product").
       // CLEARING the cotisation mode takes the same lock and counts the members-only rows under it
       // (`assertCotisationModeClearable`, 409 `COTISATION_MODE_IN_USE`), the order a members-only
       // save's `FOR SHARE` gate reads the mode in.
