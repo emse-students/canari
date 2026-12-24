@@ -1,9 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { onAppScreenChange } from '$lib/utils/appForeground';
-import { isMobileTauriRuntime } from '$lib/utils/appVersion';
-import { Log } from '$lib/utils/Log';
 import { isRawId } from './rawId';
-import { serialFlush } from './serialFlush';
+import { createNativeMirror } from './nativeMirror';
 
 /**
  * The community and salon names this device shows, mirrored for the native salon push title
@@ -31,7 +27,10 @@ export interface MirroredSalon {
 
 /** The salon ids the native copy is keyed by: the id the push carries, without the `channel_` prefix. */
 export function salonCopyKey(id: string): string {
-  return id.trim().replace(/^channel_/, '');
+  return id
+    .trim()
+    .replace(/^channel_/, '')
+    .toLowerCase();
 }
 
 /** A name worth stating: not empty and not a placeholder id (never mirrored as a name). */
@@ -61,144 +60,41 @@ export function heldSalonNames(
   return salons;
 }
 
-/** The set waiting to be written, with the account it belongs to. */
-let owed: { owner: string; salons: Record<string, MirroredSalon>; signature: string } | null = null;
-/** The signature last written, by account. */
-let written: { owner: string; signature: string } | null = null;
-/**
- * The accounts whose copy the sign-out removed: nothing more is written for them until a session of
- * theirs opens again ({@link openChannelNameMirror}) - the sign-out runs while the session still
- * reads as signed in, so a row change in that window would otherwise write the copy back.
- */
-const retired = new Set<string>();
-/** Whether the last write found no cache key - said on the transition only, as Rust's `KeyPresence`. */
-let keyMissing = false;
-
-/** What `store_channel_names` answers (Rust `ChannelNamesStored`). */
-type ChannelNamesStored =
-  | { outcome: 'stored'; held: number }
-  | { outcome: 'noKey' }
-  | { outcome: 'noReader' };
-
-/** `account` in the form the copy names its owner, or null when there is no native reader. */
-function ownerOf(account: string | null | undefined): string | null {
-  const id = account?.trim().toLowerCase();
-  return id && isMobileTauriRuntime() ? id : null;
-}
-
-/** A stable text of a set, to tell an unchanged set from a changed one. */
-function signatureOf(salons: Record<string, MirroredSalon>): string {
-  return JSON.stringify(
-    Object.keys(salons)
-      .sort()
-      .map((id) => [id, salons[id].w, salons[id].n])
-  );
-}
+const mirrorOf = createNativeMirror<{ salons: Record<string, MirroredSalon> }>({
+  tag: 'ChannelNameMirror',
+  prefix: 'CHANNEL_NAME_MIRROR',
+  storeCommand: 'store_channel_names',
+  forgetCommand: 'forget_channel_names',
+  noun: 'salon name',
+  signatureOf: ({ salons }) =>
+    JSON.stringify(
+      Object.keys(salons)
+        .sort()
+        .map((id) => [id, salons[id].w, salons[id].n])
+    ),
+});
 
 /**
  * Owes a write of `salons` (from {@link heldSalonNames}) under `account`, THE ACCOUNT THE LIST
  * BELONGS TO - never the one signed in when the write runs. Skipped when that exact set is the one
  * already written. Resolves once the write it scheduled is done or kept.
  */
-export async function mirrorChannelNames(
+export const mirrorChannelNames = (
   account: string,
   salons: Record<string, MirroredSalon>
-): Promise<void> {
-  const who = ownerOf(account);
-  if (!who) return;
-  if (retired.has(who)) {
-    Log.d('ChannelNameMirror', 'the account signed out - its copy is not written again');
-    return;
-  }
-  const signature = signatureOf(salons);
-  if (written?.owner === who && written.signature === signature) {
-    owed = null;
-    return;
-  }
-  owed = { owner: who, salons, signature };
-  await flushChannelNameMirror();
-}
+): Promise<void> => mirrorOf.mirror(account, { salons });
 
-/** Hands the owed set to Rust in ONE call; on failure it stays owed for the next write. */
-async function writeOwed(): Promise<void> {
-  const batch = owed;
-  if (!batch) return;
-  owed = null;
-  try {
-    const answer = await invoke<ChannelNamesStored>('store_channel_names', {
-      userId: batch.owner,
-      salons: batch.salons,
-    });
-    if (answer.outcome === 'noKey') {
-      // KEPT OWED, said on the transition only: a line per change is one its reader learns to skip.
-      owed ??= batch;
-      if (!keyMissing) {
-        keyMissing = true;
-        console.warn(
-          '[CHANNEL_NAME_MIRROR] no native cache key - nothing written, the set stays owed until the key is readable'
-        );
-      }
-      return;
-    }
-    if (keyMissing) {
-      keyMissing = false;
-      Log.i('ChannelNameMirror', 'the native cache key is readable again - the set is written');
-    }
-    written = { owner: batch.owner, signature: batch.signature };
-    Log.d(
-      'ChannelNameMirror',
-      answer.outcome === 'stored'
-        ? `mirrored ${answer.held} salon name(s)`
-        : 'no native reader here - nothing mirrored'
-    );
-  } catch (e) {
-    // A newer set, noted while this one failed, wins.
-    owed ??= batch;
-    console.warn(
-      `[CHANNEL_NAME_MIRROR] store failed, the set stays owed for the next write: ${String(e).slice(0, 160)}`
-    );
-  }
-}
-
-/**
- * Writes the owed set, if any. Resolves once it is written (or kept after a failure), including a
- * write already in flight when it was called.
- */
-export const flushChannelNameMirror = serialFlush(() => owed !== null, writeOwed);
+/** Writes the owed set, if any; resolves once it is written or kept, a write in flight included. */
+export const flushChannelNameMirror = mirrorOf.flush;
 
 /**
  * Removes `userId`'s native copy and drops what was owed for it - a mirror outliving its account is
  * a defect. Only the copy that names `userId` is removed (Rust checks the owner).
  */
-export async function forgetChannelNameMirror(userId: string): Promise<void> {
-  const who = userId.trim().toLowerCase();
-  if (!who || !isMobileTauriRuntime()) return;
-  // RETIRED FIRST, synchronously: no write for this account is noted from here on.
-  retired.add(who);
-  if (owed?.owner === who) owed = null;
-  if (written?.owner === who) written = null;
-  // A WRITE ALREADY IN FLIGHT LANDS BEFORE THE REMOVAL, never after it.
-  await flushChannelNameMirror.settled();
-  try {
-    const removed = await invoke<boolean>('forget_channel_names', { userId: who });
-    Log.d('ChannelNameMirror', `sign-out: native copy ${removed ? 'removed' : 'absent'}`);
-  } catch (e) {
-    console.error(
-      `[CHANNEL_NAME_MIRROR] the native copy of ${who.slice(0, 8)} was NOT removed: ${String(e)}`
-    );
-  }
-}
+export const forgetChannelNameMirror = mirrorOf.forget;
 
 /**
  * Opens `account`'s mirror for a new session: a copy its earlier sign-out retired is written again.
  * Called once per signed-in session, before its first {@link mirrorChannelNames}.
  */
-export function openChannelNameMirror(account: string): void {
-  const who = ownerOf(account);
-  if (who) retired.delete(who);
-}
-
-// Hiding the app is the last chance before a killed app's pushes read the copy.
-onAppScreenChange((onScreen) => {
-  if (!onScreen) void flushChannelNameMirror();
-});
+export const openChannelNameMirror = mirrorOf.open;

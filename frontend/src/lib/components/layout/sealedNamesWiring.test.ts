@@ -128,8 +128,9 @@ describe('useChannelWorkspaces - the automatic heal of the sealed names', () => 
 });
 
 describe('slice E2c - the salon names the native push title is composed from', () => {
-  it('the shell restates the rail names under the account the rows belong to', () => {
+  it('the shell restates the rail names under the account the LIST was drawn for', () => {
     expect(shell).toContain('heldSalonNames(globalChannels.channelWorkspaces)');
+    expect(shell).toContain('globalChannels.workspacesOwner,\n          heldSalonNames(');
     expect(shell).toMatch(
       /openChannelNameMirror\(account\);\s*\}\s*void mirrorChannelNames\(account, salons\)/
     );

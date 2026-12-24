@@ -822,10 +822,14 @@
   // server holds no name to compose `<community> - #<salon>` from, so a killed app's push path reads
   // the device's copy (`channelNameMirror.ts`), derived from the rail's rows (the opened sealed
   // record's name when there is one) and restated whenever it changes. A TEXT key, as above, tagged
-  // with the account the rows belong to.
+  // with the account the LIST was drawn for (`workspacesOwner`), never the one signed in: a sign-in
+  // without a sign-out must not write the next account's copy with the previous account's names.
   const channelNamesKey = $derived(
-    globalSession.isLoggedIn && globalSession.userId
-      ? JSON.stringify([globalSession.userId, heldSalonNames(globalChannels.channelWorkspaces)])
+    globalSession.isLoggedIn && globalChannels.workspacesOwner
+      ? JSON.stringify([
+          globalChannels.workspacesOwner,
+          heldSalonNames(globalChannels.channelWorkspaces),
+        ])
       : ''
   );
   let channelNameMirrorOpenFor: string | null = null;

@@ -210,6 +210,16 @@ fn open_raw(key: &CacheKey, purpose: Purpose, sealed: &[u8]) -> Result<Vec<u8>, 
         .map_err(|_| SealError::Unopenable)
 }
 
+/// Writes `bytes` to `path` and flushes them to the disk before returning, so a rename of `path`
+/// over a live file never publishes a file a power cut can leave empty (the mirrors write a temporary
+/// file with this, then rename it).
+pub(crate) fn write_synced(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 /// Seals a whole file's bytes.
 pub(crate) fn seal_file(key: &CacheKey, purpose: Purpose, plain: &[u8]) -> Vec<u8> {
     let mut out = FILE_MAGIC.to_vec();

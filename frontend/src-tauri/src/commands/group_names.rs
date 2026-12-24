@@ -39,7 +39,7 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
+use crate::native_cache::{open_file, seal_file, write_synced, CacheKey, Opened, Purpose};
 
 /// The file every native reader opens, in the app's data directory (and, on iOS, in the App Group
 /// container the notification extension reads).
@@ -482,7 +482,7 @@ fn write_set(dir: &Path, owner: &str, key: &CacheKey, set: &HeldSet) -> Result<(
     let root = serde_json::json!({ "userId": owner, "groups": STANDARD.encode(sealed) });
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(GROUP_NAMES_TMP_FILE);
-    std::fs::write(&tmp, root.to_string())
+    write_synced(&tmp, root.to_string().as_bytes())
         .and_then(|()| std::fs::rename(&tmp, dir.join(GROUP_NAMES_FILE)))
         .map_err(|e| format!("write {GROUP_NAMES_FILE}: {e}"))
 }

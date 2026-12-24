@@ -160,3 +160,75 @@ describe('forgetChannelNameMirror', () => {
     });
   });
 });
+
+describe('a sign-out racing a write (the shared skeleton, nativeMirror.ts)', () => {
+  const salons = { s1: { w: 'W', n: 'a' } };
+  const gated = () => {
+    let release: (v: unknown) => void = () => {};
+    let fail: (e: Error) => void = () => {};
+    const gate = new Promise((res, rej) => {
+      release = res;
+      fail = rej;
+    });
+    invoke.mockImplementationOnce(() => gate);
+    return { release, fail };
+  };
+  const commands = () => invoke.mock.calls.map((c) => c[0]);
+
+  it('a write in flight lands BEFORE the removal, never after it', async () => {
+    const g = gated();
+    const write = mirrorChannelNames(me, salons);
+    const forgotten = forgetChannelNameMirror(me);
+    await Promise.resolve();
+    // The removal waits for the write: only the store was called so far.
+    expect(commands()).toEqual(['store_channel_names']);
+    g.release(STORED);
+    await write;
+    await forgotten;
+    expect(commands()).toEqual(['store_channel_names', 'forget_channel_names']);
+  });
+
+  it('a write that FAILS after the sign-out is never owed again, so a flush writes nothing back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const g = gated();
+    const write = mirrorChannelNames(me, salons);
+    const forgotten = forgetChannelNameMirror(me);
+    g.fail(new Error('disk full'));
+    await write;
+    await forgotten;
+    await flushChannelNameMirror();
+    expect(commands()).toEqual(['store_channel_names', 'forget_channel_names']);
+    warn.mockRestore();
+  });
+
+  it('a write that finds NO KEY after the sign-out is never owed again either', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const g = gated();
+    const write = mirrorChannelNames(me, salons);
+    const forgotten = forgetChannelNameMirror(me);
+    g.release({ outcome: 'noKey' });
+    await write;
+    await forgotten;
+    await flushChannelNameMirror();
+    expect(commands()).toEqual(['store_channel_names', 'forget_channel_names']);
+    warn.mockRestore();
+  });
+
+  it('a sign-in right after the sign-out writes AFTER the removal and is rewritten', async () => {
+    await mirrorChannelNames(me, salons);
+    invoke.mockClear();
+    const g = gated();
+    const write = mirrorChannelNames(me, { s9: { w: 'W', n: 'z' } });
+    const forgotten = forgetChannelNameMirror(me);
+    openChannelNameMirror(me);
+    const next = mirrorChannelNames(me, salons);
+    g.release(STORED);
+    await Promise.all([write, forgotten, next]);
+    expect(commands()).toEqual([
+      'store_channel_names',
+      'forget_channel_names',
+      'store_channel_names',
+    ]);
+    expect(invoke).toHaveBeenLastCalledWith('store_channel_names', { userId: me, salons });
+  });
+});
