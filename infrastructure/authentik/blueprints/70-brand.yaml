@@ -263,6 +263,16 @@ entries:
             margin: 0.5rem 0;
         }
 
+        /* Centred like the title above it, by its own bare rule: the group rule above names it
+         * next to `.pf-c-login__main` and `.pf-c-form__group`, and the description was read
+         * left-aligned under a centred title (audit, 2026-12-13). The header box and the
+         * description's own paragraph both carry it, so no shadow-root split can leave one out.
+         */
+        .pf-c-login__main-header, .pf-c-login__main-header-desc,
+        .pf-c-login__main-header-desc p {
+            text-align: center !important;
+        }
+
         .pf-c-login__main-header-desc {
             color: var(--mc-text-muted) !important;
             font-size: 14px;

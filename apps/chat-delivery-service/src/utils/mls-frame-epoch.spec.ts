@@ -3,8 +3,10 @@ import {
   isBeyondPastEpochWindow,
   mlsFrameEpoch,
   publisherAdmissionBase,
+  queuedFrameEpochs,
   readCommitFrame,
   sealedBeforeAdmission,
+  withholdSealedBeforeAdmissionRows,
 } from './mls-frame-epoch';
 import {
   externalCommitBody,
@@ -196,6 +198,53 @@ describe('sealedBeforeAdmission', () => {
   });
 });
 
+describe('withholdSealedBeforeAdmissionRows', () => {
+  const row = (id: string, epoch: bigint) => ({ id, content: frame(2, GROUP, epoch) });
+  const seat = { admittedByBaseEpoch: 5, admissionInferred: false };
+
+  it('drops what was sealed at the admitting base or before, keeps what the admission created', () => {
+    const out = withholdSealedBeforeAdmissionRows(
+      [row('a', 3n), row('b', 5n), row('c', 6n), row('d', 40n)],
+      seat,
+      GROUP
+    );
+    expect(out.rows.map((r) => r['id'])).toEqual(['c', 'd']);
+    expect(out.withheld).toBe(2);
+  });
+
+  it('keeps a row whose epoch cannot be read: a drop needs proof', () => {
+    const rows = [{ id: 'x', content: 'not-a-frame' }, { id: 'y' }];
+    expect(withholdSealedBeforeAdmissionRows(rows, seat, GROUP).rows).toEqual(rows);
+  });
+
+  it('keeps a frame whose header names another group than the stream', () => {
+    const rows = [row('a', 1n)];
+    expect(withholdSealedBeforeAdmissionRows(rows, seat, 'another-group').rows).toEqual(rows);
+  });
+
+  it('drops nothing for no seat, no recorded admission, or an inferred floor', () => {
+    const rows = [row('a', 1n)];
+    expect(withholdSealedBeforeAdmissionRows(rows, undefined, GROUP).rows).toBe(rows);
+    expect(
+      withholdSealedBeforeAdmissionRows(
+        rows,
+        {
+          admittedByBaseEpoch: null,
+          admissionInferred: false,
+        },
+        GROUP
+      ).rows
+    ).toBe(rows);
+    expect(
+      withholdSealedBeforeAdmissionRows(
+        rows,
+        { admittedByBaseEpoch: 5, admissionInferred: true },
+        GROUP
+      ).rows
+    ).toBe(rows);
+  });
+});
+
 describe('publisherAdmissionBase', () => {
   // The publish records an admission on ANY active seat without one - a member whose seat carries
   // none, not only the creator - so the device holding epoch 7 must still be handed a frame a peer
@@ -214,5 +263,24 @@ describe('publisherAdmissionBase', () => {
   it('never records below 0, the base of the first commit', () => {
     expect(publisherAdmissionBase(0)).toBe(0);
     expect(publisherAdmissionBase(1)).toBe(0);
+  });
+});
+
+describe('queuedFrameEpochs', () => {
+  it('names the distinct epochs of the queued frames, ascending, from the header alone', () => {
+    // The service reads only the first 128 characters of a frame: the header is enough.
+    const heads = [frame(2, GROUP, 7n), frame(2, GROUP, 5n), frame(2, GROUP, 7n)].map((f) =>
+      f.slice(0, 128)
+    );
+    expect(queuedFrameEpochs(heads)).toEqual({ count: 3, epochs: [5, 7], unreadable: 0 });
+  });
+
+  it('answers none for an empty queue, and counts a frame it cannot read as unreadable (unknown)', () => {
+    expect(queuedFrameEpochs([])).toEqual({ count: 0, epochs: [], unreadable: 0 });
+    expect(queuedFrameEpochs([null, 'AAAA', frame(2, GROUP, 3n).slice(0, 128)])).toEqual({
+      count: 3,
+      epochs: [3],
+      unreadable: 2,
+    });
   });
 });

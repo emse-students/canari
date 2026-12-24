@@ -8,6 +8,7 @@ import {
   Query,
   Inject,
   UseGuards,
+  Header,
   Headers,
   ForbiddenException,
   UnauthorizedException,
@@ -34,6 +35,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { activeRevocationWhere } from '../utils/revocation';
 import { addInFlightOf, readPendingMembershipFacts } from '../utils/pending-membership-facts';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import { REVALIDATE_CACHE_CONTROL } from '../utils/revalidate';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { Throttle } from '@nestjs/throttler';
 import {
@@ -362,6 +364,7 @@ export class MembersController {
   }
 
   @UseGuards(HeaderAuthGuard)
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   @Get('mls/users/:userId/groups')
   /**
    * Lists all groups a user belongs to, most recent first: by the newest visible frame's receive
@@ -922,6 +925,7 @@ export class MembersController {
     withSeatGeneration: '1'
   ): Promise<{ seatGeneration: number; members: UserMemberRow[] }>;
   @UseGuards(HeaderAuthGuard)
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   @Get('mls/groups/:groupId/user-members')
   async getGroupUserMembers(
     @Param('groupId') groupId: string,
@@ -1277,6 +1281,7 @@ export class MembersController {
    */
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Throttle({ default: { limit: REVOKED_LEAVES_LIMIT_PER_MINUTE, ttl: 60_000 } })
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   @Get('mls/groups/:groupId/revoked-leaves')
   async listRevokedLeaves(
     @Param('groupId') groupId: string,
@@ -1638,6 +1643,7 @@ export class MembersController {
    * the field missing and keeps the broadcast answer, rather than learning it by a refused send.
    */
   @UseGuards(HeaderAuthGuard)
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   @Get('mls/groups/:groupId/exclusions')
   async getGroupExclusions(
     @Param('groupId') groupId: string,

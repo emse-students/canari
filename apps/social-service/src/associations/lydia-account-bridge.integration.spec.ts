@@ -336,7 +336,9 @@ maybe(
       // Lydia refusing the key of ANY Business the association holds (here the pending one) raises the
       // managers' alert, and a later ok check lowers it.
       expect(managers.lydiaKeyRefused).toBe(false);
-      const vault = new LydiaCredentialsService(ds.getRepository(Association));
+      const vault = new LydiaCredentialsService(ds.getRepository(Association), {
+        createNotificationRows: async () => 0,
+      } as never);
       const check = async (result: 'ok' | 'refused') => {
         const found = await vault.businessKeyForCheck(ENROLLED);
         return vault.recordBusinessCheck(ENROLLED, result, found!.keyHash);

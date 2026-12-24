@@ -58,6 +58,14 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     });
     await ds.initialize();
     await admin.query(migration('167_lydia_account_bridge.sql'));
+    // The refusal notice reads the platform admins (`users`): one admin, so the notice has a reader.
+    await admin.query(
+      `CREATE TABLE IF NOT EXISTS users (id varchar(255) PRIMARY KEY, admin boolean NOT NULL DEFAULT false)`
+    );
+    await admin.query(`INSERT INTO users (id, admin) VALUES ('it-admin', true)`);
+    // The notice writer's table (a refusal retires the credential's earlier notices).
+    await admin.query(`CREATE TABLE IF NOT EXISTS post_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "recipientId" varchar NOT NULL, type varchar NOT NULL, "postId" varchar NOT NULL, meta jsonb)`);
     await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query('RESET lock_timeout');
@@ -68,7 +76,7 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
       [ASSO, VENDOR]
     );
     const repo = ds.getRepository(Association);
-    vault = new LydiaCredentialsService(repo);
+    vault = new LydiaCredentialsService(repo, { createNotificationRows: async () => 0 } as never);
   });
 
   afterAll(async () => {
@@ -281,5 +289,47 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     await expect(vault.completeDailyCheck(second!)).resolves.toBe(false);
     takeLogged('error', /^\[LYDIA-CREDENTIALS\] the daily check outlived its lease/);
     await expect(vault.completeDailyCheck(taker!)).resolves.toBe(true);
+  });
+
+  it('a recovery then a new refusal leaves ONE notice of the credential, not the old one beside the new', async () => {
+    await ds.query(
+      `INSERT INTO users (id, admin) VALUES ('it-admin', true) ON CONFLICT (id) DO NOTHING`
+    );
+    // Writes the rows the way the bell writer does, on the caller's transaction.
+    const writing = new LydiaCredentialsService(ds.getRepository(Association), {
+      createNotificationRows: async (input: {
+        manager: { query: (sql: string, p: unknown[]) => Promise<unknown> };
+        type: string;
+        postId: string;
+        rows: Array<{ recipientId: string; meta: unknown }>;
+      }) => {
+        for (const r of input.rows) {
+          await input.manager.query(
+            `INSERT INTO post_notifications ("recipientId", type, "postId", meta) VALUES ($1, $2, $3, $4)`,
+            [r.recipientId, input.type, input.postId, JSON.stringify(r.meta)]
+          );
+        }
+        return input.rows.length;
+      },
+    } as never);
+    const run = async (result: 'ok' | 'refused') => {
+      const found = await writing.businessKeyForCheck(VENDOR);
+      await writing.recordBusinessCheck(VENDOR, result, found!.keyHash);
+    };
+    const rows = () =>
+      count(
+        `SELECT count(*) AS n FROM post_notifications WHERE type = 'admin_lydia_credential_refused' AND meta->>'subject' = '${VENDOR}'`
+      );
+    await ds.query(`DELETE FROM post_notifications`);
+    await run('ok');
+    await run('refused');
+    expect(await rows()).toBe(1);
+    await run('refused');
+    expect(await rows()).toBe(1);
+    await run('ok');
+    await run('refused');
+    // R1 was retired by R2: exactly one row per admin.
+    expect(await rows()).toBe(1);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/, 3);
   });
 });

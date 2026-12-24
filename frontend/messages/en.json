@@ -7237,6 +7237,7 @@
   "notif_admin_report_text": "Some content or a person was reported.",
   "notif_community_nickname_report_text": "A nickname was reported in one of your communities: judge it from \"{button}\".",
   "notif_admin_alumni_duplicate_text": "Alumni duplicate to merge: an account created through Alumni looks like an existing one.",
+  "notif_admin_lydia_credential_refused_text": "Lydia refuses a payment credential of the platform: replace it in Admin > Platform > Payments > Credentials.",
   "moderation_type_live": "Live",
   "moderation_type_live_chat": "Live chat message",
   "moderation_chat_line_verified": "Text verified by the server",

@@ -1594,7 +1594,7 @@ WORST CASE (a busy 90 s take: ~28-35 MB) on either phone, and three real ineffic
 code (feed cards fetch every reel in full, a failed publish orphans a blob for ever, the reel upload
 has none of the attachment upload's progress and cancel). Nothing found is a P1.
 
-**What was run** (bench Mi 9T `fa71073b`, Android 16, WebView 152, app `1.2.3-alpha.4` on dev,
+**What was run** (bench Mi 9T, Android 16, WebView 152, app `1.2.3-alpha.4` on dev,
 account "fourth", the app's own DevTools socket for the console, `ps`/`top`/`gfxinfo` sampled every
 ~4 s). The camera looked at a ceiling, so every take is a STATIC scene: sizes below are a floor, not
 the 2.5 Mb/s the plan can reach.

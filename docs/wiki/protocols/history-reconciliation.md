@@ -1479,6 +1479,54 @@ its exclusion window and stops re-asking) and HEAL-REVOKE-5 (a fresh device afte
 counts its pre-admission frames, reconciles for none; and the day-5 case: a loss from before a removal still reconciles). Never read "no fingerprint repeats across
 runs" as "new messages".
 
+### The device floor - a frame sealed before THIS device's admission is never served (2026-12-24)
+
+**The defect (HEAL-REVOKE-5 on dev `1.12.3-alpha.2`, 2026-12-23).** The entitlement floor above works on the PERSON's
+`withheld` windows. Those are empty for a 1:1 and a key group (`withholdsArrivalSpan`: no arrival span) and for a member's NEW
+device in any group: the person was there all along. So a device re-registered after a revocation wipe was served the person's
+whole history stream, every frame sealed before ITS admission was unreadable by construction (`past-epoch-application`, a Welcome
+and an external join start with no secret of an earlier epoch), none fell in a window (no `predate this device's entitlement`
+line), each raised the evidence-carrying escalation, and the repair could never land: the peers held no ciphertext to give, and the
+state comparison already agreed. Measured: 238 `still holds frames it cannot read` elections over 28 groups, never settled.
+
+**The fact is the server's and is already recorded:** `DeviceGroupMembership.admittedByBaseEpoch` (the base of the commit that
+admitted the seat, `sealedBeforeAdmission`), and the frame's epoch is in its clear header (`mlsFrameEpoch`). Live delivery
+already withholds such a frame at send time; the history stream did not. `/history` and `/history/batch` now drop, for the
+reader's own device (`x-canari-device`), every row with epoch at or below its recorded admission base
+(`withholdSealedBeforeAdmissionRows`, applied in `readHistoryStreamPage` beside the windows; the page still fills, the drop is
+logged as `sealedBeforeAdmission=N`; a frame whose header names another group is kept). Never learned by failing, never a clock.
+
+**Why this does not repeat the refused "single admission instant".** That floor decided whether a MESSAGE's content is owed
+to the person, and one instant over a prefix hid a genuine day-5 loss. This floor decides only whether a CIPHERTEXT could ever have
+been opened by this device. The content of what the device missed still reaches it by the state comparison on every connection,
+against the member's store, exactly as before; the dropped frames are the ones no member can re-send as the same bytes.
+
+**The cost of a quiet group, and why the cursor may skip HERE (and not for the windows).** The client moves its
+cursor only past rows it was handed and never stores the server's head, so a device admitted after the last message of a
+QUIET group gets `rows: []` and its cursor never moves: every launch would XRANGE the whole stream (up to 8000 rows) and log a
+line per group. The server therefore remembers, per (group, device), the id up to which the stream is known to be dropped by this
+rule from its very start (`historyskip:{group}:{device}`, value `floor|id`, expiring with the stream's retention) and starts the
+next read after it: one XRANGE, and a caught-up read logs nothing. The skip is DERIVED state, not a clock, and it is safe
+precisely where the #1878 refusal of `skipTo` was not: that one jumped over rows a repaired window could make entitled again;
+here a clear-header epoch under a recorded admission never becomes readable later, the floor only rises while a seat stands, a
+kick nulls it (a skip recorded under another floor is ignored), and an inferred floor filters nothing. A row dropped by a WINDOW
+ends the recorded run, so the skip never crosses one. A failed read or write of the record is logged and costs only a rescan.
+
+The key sits OUTSIDE every group-owned prefix on purpose: as `history:skip:...` the orphan sweep read `skip:<g>:<d>` as a group id and aborted on a uuid column. The sweep now yields only uuid owners (a stray key is counted and warned once, never sent to SQL), catches per chunk. The skip keys are NOT deleted with their group: that would be a `SCAN MATCH` per group, and a scan walks the whole keyspace (500 groups in a sweep = 500 full scans on the shared Redis). They expire with the stream's retention, like the MLS locks.
+
+**A known edge.** A cron-demoted seat that is re-Added raises its floor to the new base B. If it then catches up on its old leaf
+instead of the Welcome, it loses the history frames in (last read, B]; their content still reaches it by the state comparison.
+
+**What it does not change.** An inferred floor (`admissionInferred`) or no recorded admission drops nothing; a caller naming no
+device, or a seat the device does not hold, is served as before; a failed seat read is logged at error and serves the page
+unfiltered by this rule (it is no control: the frame is unreadable whoever hands it over). A row whose epoch cannot be read is kept.
+Older clients benefit with no change. No migration, no client change, so a client-only build is not needed to read the row.
+
+**Reading owed once deployed to dev:** `bun archive/healrevoke.mjs --row 5` must show no `still holds frames it cannot read` line
+for the groups the victim returned to, `settledInMs` set on both devices, and `theVictimHeldTheWorldFirst` and `bothSettled` met.
+If the row still stalls, the first step of the backlog entry stands: keep the victim's console and classify the kind of each
+`[HISTORY_RECONCILE]` frame.
+
 ### Why it converges, and why a third device needs nothing extra
 
 Union merge is commutative, associative and idempotent, so repeated pairwise exchanges - any order,

@@ -39,6 +39,7 @@ A frame enters through `POST mls/send` or `POST mls/welcome`, is queued per devi
 | Routes: messaging, relay, invitations | [messaging API](chat-delivery-api-messaging.md) |
 | Locks, calls, internal routes, health, environment variables | [internal](chat-delivery-internal.md) |
 | Background Welcome and Welcome by reference | [background Welcome](chat-delivery-mls-background-welcome.md) |
+| The stale-phone catch-up of a background admission and its queue bound | [catch-up](chat-delivery-mls-background-admission-catch-up.md) |
 | Key-group frames stored once | [key-group frames](chat-delivery-mls-key-group-frames.md) |
 | Roster seats, creation bootstrap, invitation asks | [roster](chat-delivery-mls-roster.md) |
 | Stranded seats, commit-log health, accusation ledger | [reports](chat-delivery-mls-reports.md) |

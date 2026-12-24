@@ -191,6 +191,9 @@ file, the pre-release dry-run prints the change, the stable applies it, then che
   frame goes and content sits on the page with a 24 px gutter. The logo is `img.branding-logo`; the header
   is a fixed 120 px.
 
+- **The description is centred** under the title by its own bare rule (the group rule alone left it
+  left-aligned in the audit); pinned in `brand-css-alignment.test.mjs`.
+
 Open: the consent, MFA and recovery stages and a screenshot check that guards the layout
 ([backlog](../backlog.d/authentik-and-identity-provider-operations.md)).
 
