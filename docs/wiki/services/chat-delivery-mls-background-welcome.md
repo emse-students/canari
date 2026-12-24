@@ -184,7 +184,7 @@ accepted, external exempt, asked after the epoch gate), `mls-frame-epoch.spec.ts
 `push.controller.welcome-commit.spec.ts`, `BaseMlsService.refusedCommit.test.ts` (drain order, flagged
 rebuild, Remove through with an unackable frame, the real ack chain behind an in-flight drain ack, batched
 retry, second refusal typed, failed drain, no drain for other refusals), `BackgroundWelcomeAnswerTest.kt`.
-Follow-up: [a covering index](../backlog.d/queued-message-covering-index-for-the-queue-epoch-read.md).
+The read is served by `IDX_queued_message_queue_epoch` on `(recipientId, deviceId, groupId, createdAt)` (migration `242`, built `CONCURRENTLY`, additive, idempotent): one group's frames of one device are an index range scan already in order, whatever the length of the rest of the device's queue (before it the read walked the device's rows of every group through the `(recipientId, deviceId)` index). Proven by `messaging.queue-epoch-index.integration.spec.ts`, which EXPLAINs the read on a 25000-row queue and fails without the index. Decided without a measurement of the queue sizes on dev (none could be taken from the build session): the index is cheap, additive and the read sits in every commit's transaction; drop it (`DROP INDEX IF EXISTS`) if dev shows no queue long enough to matter.
 
 ## Rules in force
 
