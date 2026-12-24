@@ -1,0 +1,3 @@
+### Fixed - a commit can no longer make its own committer lose a message it has not read yet
+
+The commit gate refuses a member commit once when the committing device still has a queued message that the commit alone would make unreadable. The app reads its queue and sends the commit again, and the gate then accepts it, so a message the app cannot clear never blocks a removal or a key update; a phone answering in the background leaves it to the app ([chat-delivery-mls-background-welcome](docs/wiki/services/chat-delivery-mls-background-welcome.md#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-own-queue-2026-12-24)).

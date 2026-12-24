@@ -52,9 +52,11 @@ written on any refusal.
 memo recorded (`serverEpoch`): the same bytes plus newer commits are a newer base. The pre-lock read
 takes the reached epoch from the plan (the service fetches it only when the memo is what would refuse).
 
-**Residual exposure.** A frame that reaches the queue AFTER the read, sealed by a member two epochs
-behind, can still be stranded by the Add's merge; any member's commit has the same effect on every
-device and the foreground has no stronger guarantee. Events of the applied commits stay in the state
+**Residual exposure.** The commit gate now refuses an Add (or any member commit) that would strand a frame queued
+before its advance took the row lock, and the foreground has the gate plus the drain
+([the gate](chat-delivery-mls-background-welcome.md#the-commit-gate-refuses-a-member-commit-that-strands-the-committers-own-queue-2026-12-24)).
+What remains is a frame arriving after the acceptance (the send side's `STALE_EPOCH_FRAME` case) and the frames a
+commit accepted under `afterDrain` lets go. Events of the applied commits stay in the state
 (`pending_device_events`) for the app; the background announces only the Add's own. The pre-lock
 `newcomer` verdict still reads the loaded (possibly stale) tree. The pace of a burst of 42 is untouched
 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
