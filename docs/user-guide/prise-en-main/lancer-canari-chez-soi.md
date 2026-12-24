@@ -2,7 +2,7 @@
 
 > Un **mode démo** (l'interface seule, sans Docker ni Rust) est en préparation : quand il existera, ce
 > sera la première étape de cette page. En attendant, voici l'installation complète, celle qui marche
-> aujourd'hui. Pour proposer un changement ensuite, lisez [CONTRIBUTING.md](../../../CONTRIBUTING.md).
+> aujourd'hui. Pour proposer un changement ensuite, lis [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
 ## Ce qu'il faut sur la machine
 

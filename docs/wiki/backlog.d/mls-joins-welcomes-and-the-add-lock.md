@@ -22,6 +22,8 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 **Wrong:** a CUT holder cannot release the add lock (`ADD_LOCK_TTL_SEC = 30`, `apps/chat-delivery-service/src/utils/add-lock.ts`, `SET NX EX`; its owed release goes only before its own next acquire, `addLockMarkers.ts`), so the lock ends by the TTL alone. The waiter (`wakeAtAddLockExpiry`, `BaseMlsService.ts`) re-plans at the server `PTTL` (bounded by `ADD_LOCK_WAIT_BOUND_MS`, `mlsDeliveryApi.ts`) and sleeps to about 30 s even if the holder released after 2 s. Measured OFF-3 on dev: lock taken and holder cut at t0, key gone at t0+30 s, next member took it at t0+45 s. The commit lock (`mls:commitlock`, 5 s) is a crash backstop only.
 
+**State (2026-12-24):** the add lock is now RENEWED at each rebuild of a lost race (`PATCH mls/add-lock`, [channel-encryption](../protocols/channel-encryption.md)); what is left is the release event below.
+
 **Build:** a release (explicit, or by the gateway when the holder's socket closes) PUBLISHES an event to waiters, who re-plan on it; the `PTTL` wake stays as the dead-holder backstop. The design must keep the H1 hazard fenced (a socket blip mid-Add must not free the lock under a commit in flight; the fence is the commit path's epoch check, `epoch_mismatch` / `concurrent_commit`) and show it covers every race of a socket-close release with an in-flight Add, the Welcome loop after the accept included. Needs an Opus design and security review.
 
 ### P2 - a device that accuses frames falsely walks the whole online membership at every cold start (#3762)
@@ -56,33 +58,22 @@ Precondition of lifting `FURTHER_DEVICE_SELF_JOIN_OPEN` (still `false`, `device-
 
 **Build (recommended):** a frame lends nothing while its application persists an encrypted checkpoint: return the loan before a `history_bundle` system event is APPLIED, not bound it by a clock. Test: a bundle under a loan never delays the lender's merge. MLS locking, adversarial review.
 
-### P3 - The FCM decrypt of a spent generation over-states a duplicate (DUP-2, 2026-10-25)
-
-**Wrong:** after a late Welcome the background FCM decrypt can meet a duplicate (`CanariFCM: decryptProto ... kind=SecretReuse`), logged WARN with "no catch-up or retry can read it", which over-states a duplicate. **Fix:** soften that wording and the level for a spent generation (one line).
-
 ### P3 - A refused Welcome's leaf stays in a private salon's tree, and the next Add reads it as "already holds a leaf" (RM-5, `1.4.1-alpha.6`, 2026-10-26)
 
 **State:** the P2 shape (a grant standing after a refused Welcome, the subject never able to read the salon) was REFUTED on `1.5.0-alpha.2` (2026-10-27): the closing grant seated both devices, a message reached the subject, no duplicate leaf. What remains is the cause: the granter's Add of a device whose Welcome was refused (`not_entitled`) leaves its leaf, and the next ADMIT logs `[GRAINE] ADMIT ... all N device(s) already hold a leaf - no commit` (silent for the granter; the subject's client shows the salon then a 403 on its distribution group).
 
 **Build:** (1) write down where the stray sweep runs for a salon's distribution group (`graine/`) beside the seat rule in [channel-encryption](../protocols/channel-encryption.md); (2) proposed: that ADMIT decides from the device's seat (`active`), not the leaf (`commitRace.ts` "already hold a leaf"), so a leaf no seat holds is re-added and the stale one removed in the same commit.
 
-### P3 - The add lock is not renewed through a long rebuild chain (review of #2416, 2026-10-25)
-
-**Wrong:** an Add takes the add lock once (`ADD_LOCK_TTL_SEC`, 30 s) and nothing renews it while `rebuildOnRace` rebuilds; each rebuild adds round trips, so a long chain can outlive the TTL and a second Add can take the lock while the first still stages. Still true on main; the server does not check the lock at commit time.
-
-**Build:** a renew route per rebuild attempt (plus its push-controller twin), or the server answering `add-lock-busy` on the commit itself. A client-side bound by the TTL needs a clock and is refused by the no-timer rule.
-
 ### P3 - A 1:1 creation carries no invitation: a kept-then-lost Add leaves the creator alone (reviews of #2426, 2026-10-25)
 
 Not built ([mls-protocol](../protocols/mls-protocol.md#an-invitation-whose-kept-commit-did-not-land-is-re-planned-or-the-member-is-told-2026-10-25)): a 1:1 creation carries no invitation, so a kept-then-lost Add is cleared silently (read from the code, not measured). The creator's own devices recover through their own `welcome_request`; the 1:1 contact does NOT (registered only after the merge, `performDirectAdd`), leaving the creator alone in the conversation.
 
-### P3 - Three Welcome paths still end in a conversation row or skip a key-group step (2026-10-25)
+### P3 - Two Welcome paths still end in a conversation row or skip a key-group step (2026-10-25)
 
-None built (the fixed part: [channel-encryption](../protocols/channel-encryption.md#a-key-groups-welcome-wrote-a-conversation-row-and-discovery-asked-its-roster---fixed-2026-10-25)):
+The third path (a Welcome for a group deleted server-side, or refused `CannotDecryptOwnMessage`, announced and given a row) is fixed: the drain announces only a Welcome that installed the group or one for a group this device holds (`BaseMlsService.processQueue`). The two below are not built (the older fix: [channel-encryption](../protocols/channel-encryption.md#a-key-groups-welcome-wrote-a-conversation-row-and-discovery-asked-its-roster---fixed-2026-10-25)):
 
 - **A key-group Welcome whose row is unreadable AND whose group this session does not name.** `handleWelcome` (`setupMessageHandler.ts`) classifies from `getGroupMeta`, then `isDistributionGroup`; with neither (typically a first Welcome before any community load) it takes the CONVERSATION path (placeholder row, `upsertConversation`), a seed carrier in the sidebar until discovery purges it at the next boot. Policy choice: hold the Welcome unacknowledged until the row is readable, or install without a row and classify afterwards. Unmeasured: how often the meta read fails.
 - **A Welcome owed while `ensureDistributionGroupFor` (`utils/graine/distributionGroup.ts`) answered `false`** leaves `askForHistory` / `reconcileRoster` unrun once it installs (`handleDistributionWelcome`). The install, not the ensure, should own those steps.
-- **A Welcome for a group deleted server-side, or refused `CannotDecryptOwnMessage`, is still announced**: `handleWelcome` returns `true` (ACK) and `processQueue` fires `onWelcomeProcessed` on any non-throwing Welcome, whose listener writes an `active` row for a group that has none. The drain needs the handler's verdict ("installed a conversation").
 
 ### P3 - Two devices of one account joining a community at once: one exhausts its external-join attempts and loses a frame (LIST-RACE-1-W, 2026-10-27)
 

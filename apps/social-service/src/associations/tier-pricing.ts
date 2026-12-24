@@ -4,7 +4,7 @@ import { PRODUCT_ALREADY_PURCHASED, TIER_NOT_A_RISE, TIER_NOT_RANKABLE } from '.
 /**
  * The money decisions a cotisation tier sale rests on, as pure functions shared by the checkout
  * (`ProductsService.decidePurchase`), its settlement and the shop listings, so the price a viewer is
- * QUOTED and the price a checkout CHARGES are one computation (docs/wiki/cotisations.md
+ * QUOTED and the price a checkout CHARGES are one computation (docs/wiki/cotisations-checkout-and-closing.md
  * "Rising to a higher tier").
  */
 
@@ -215,7 +215,7 @@ export function linkedTierKey(
 
 /**
  * A cotisation tag an association issued for a tier it no longer has: what a holder keeps when the
- * tier's product is deleted (docs/wiki/cotisations.md "A tier deleted while people still hold it").
+ * tier's product is deleted (docs/wiki/cotisations-tiers.md "A tier deleted while people still hold it").
  * `variantKey` is the key read back from the tag name (`null` for the base tier's stem), and never
  * equals the key of a tier that exists.
  */

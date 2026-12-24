@@ -89,7 +89,7 @@
         rows="4"
         maxlength="500"
         placeholder={m.moderation_mute_placeholder()}
-        class="border-cn-border text-text-main placeholder:text-text-muted/60 bg-cn-surface min-h-[6rem] w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
+        class="border-cn-border text-text-main placeholder:text-text-placeholder bg-cn-surface min-h-[6rem] w-full resize-y rounded-xl border px-3 py-2.5 text-sm outline-none"
         disabled={loading}></textarea>
     </label>
 

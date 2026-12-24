@@ -14,6 +14,8 @@ the association's payments panel carries an alert when Lydia refuses its key. Mi
 
 **Also built (2026-12-24):** the bell row for the platform admins when a check turns refused (`admin_lydia_credential_refused`, bell only, floor `1.12.3`, once per transition, [posts](../frontend/modules/posts.md)); the boot read of the env pair now logs its case (vault holds the pair: WARN that the env is read by nothing; vault empty and env set: ERROR, legacy seed; both empty: ERROR, payments off).
 
+**Also built (2026-12-24):** dev's seed FAILED on `1.12.3-alpha.3` (core booted before the new social-service replica, the old one answered 404 on `provider-pair`, the single boot call gave up; the vault stayed empty and Lydia payments were off there). Every read of the pair now seeds when the vault answers empty, a 404 or transport error is never read as empty and the next read retries ([decision](../decisions/2026-12-23/lydia-credentials-in-platform-admin.md#the-seed-decides-from-a-vault-answer-never-from-the-boot-2026-12-24)). The reading "set" on dev is now reached by the first payment, daily check or admin screen load after the deploy.
+
 **Remains:**
 1. After production AND dev show both Provider tokens "set" on the screen (the one-shot seed ran),
    delete `LydiaCredentialsService.seedFromEnv` and the vault route `provider-seed` it alone calls,

@@ -4,7 +4,7 @@
  * Every tier read derives a holder's tier from the membership products that exist, so a tier
  * product deleted under its holders left them holding a tag that named nothing: ranked as holding
  * no tier, they could buy any tier, a cheaper one included, and the sibling XOR never revoked the
- * tag. Two halves, both proven here (docs/wiki/cotisations.md "A tier deleted while people still
+ * tag. Two halves, both proven here (docs/wiki/cotisations-tiers.md "A tier deleted while people still
  * hold it"):
  *
  * - deleting a tier people hold is refused `409 TIER_HAS_HOLDERS`, under the association's tier

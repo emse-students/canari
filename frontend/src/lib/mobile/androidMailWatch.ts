@@ -28,7 +28,8 @@ import { Log } from '$lib/utils/Log';
  *   the switch on;
  * - `forget` - EVERY forget path: the sealed copy erased AND every native run stopped and joined, as
  *   one native op (`NativeMailWatcher.forget`) - sent whatever the page believes is running;
- * - `release` - the page's watcher stopped: a push check may read the delta again.
+ * - `release` - the page's watcher stopped: a push check may read the delta again;
+ * - `watch-settings` - open the system settings of the watch's own notification channel.
  *
  * Outcomes come back as ONE DOM event, {@link NATIVE_MAIL_EVENT}: `started` (`code` `native`),
  * `failed` (with a `code`, logged only: the native side resumes a sealed watch nobody runs at the next
@@ -188,6 +189,19 @@ export function forgetAndroidMailWatch(userId: string | null, alsoCursor = false
 /** The page's watcher stopped: the native side may let a push check read the delta again. */
 export function releaseAndroidMailWatch(): void {
   if (send('release', {})) Log.d('MAIL-WATCH', 'the page let the watch go');
+}
+
+/**
+ * Opens the system settings of the watch's own notification channel ("Receiving mail"), where the
+ * reader can hide it. The service keeps running whatever they choose. `false` with no bridge.
+ */
+export function openAndroidMailWatchChannelSettings(): boolean {
+  if (send('watch-settings', {})) {
+    Log.i('MAIL-WATCH', 'the watch channel settings are asked for');
+    return true;
+  }
+  Log.w('MAIL-WATCH', 'ERROR: no window.canariMail - the watch channel settings cannot open');
+  return false;
 }
 
 /** Posts one notice natively. `false` when there is no bridge. */

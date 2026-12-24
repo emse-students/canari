@@ -71,7 +71,6 @@ maybe('a removal against PostgreSQL', () => {
   /** chat-delivery's group per salon, minted once (its create is idempotent per scope). */
   const groups = new Map<string, string>();
   /** Run once by the next group create, before it answers - a test's way into that moment. */
-  let beforeCreate: (() => Promise<void>) | null = null;
   /** Run once by the next call to chat-delivery whose URL contains `beforeCall.on`. */
   let beforeCall: { on: string; run: () => Promise<void> } | null = null;
   /** The events the service published, by name. */
@@ -175,9 +174,6 @@ maybe('a removal against PostgreSQL', () => {
       );
       if (init?.method === 'POST' && typeof init.body === 'string') {
         const { scopeId } = JSON.parse(init.body) as { scopeId: string };
-        const hook = beforeCreate;
-        beforeCreate = null;
-        if (hook) await hook();
         if (!groups.has(scopeId)) groups.set(scopeId, crypto.randomUUID());
         return new Response(JSON.stringify({ groupId: groups.get(scopeId) }), { status: 200 });
       }
@@ -423,9 +419,10 @@ maybe('a removal against PostgreSQL', () => {
 
   it('refuses a flip computed from a public row another admin made private meanwhile', async () => {
     // Admin B reads the salon public; admin A then commits it private (group G, A and Bob listed)
-    // while B's mint is in flight. B's mint answers the same G, and recording it must not write back
-    // B's stale public copy - or the check under the lock would see a public row, pass, and drop A
-    // and Bob with no departure begun. B is refused whole and A's row stands.
+    // before B's transaction takes the row. B's group mint runs INSIDE that transaction, under the
+    // row lock, so A can no longer commit "while B's mint is in flight" (what this test used to
+    // drive, and what the lock now forbids): B parks on the row, sees A's revision, and is refused
+    // whole WITHOUT minting - and A's row stands, B's stale public copy never written back.
     await member('bob', BASE_ROLE);
     const channels = ds.getRepository(Channel);
     const { id } = await channels.save(
@@ -433,17 +430,29 @@ maybe('a removal against PostgreSQL', () => {
     );
     const group = crypto.randomUUID();
     groups.set(id, group);
-    beforeCreate = async () => {
-      await q(
+    const posts = () =>
+      (global.fetch as unknown as jest.Mock).mock.calls.filter(
+        ([, init]: [unknown, { method?: string }?]) => init?.method === 'POST'
+      ).length;
+    const postsBefore = posts();
+    const other = await holder();
+    try {
+      await other.client.query('BEGIN');
+      await other.client.query(
         `UPDATE channels SET "isPrivate" = true, "allowedUsers" = 'owner,bob', "distributionGroupId" = $1,
                 "accessRevision" = "accessRevision" + 1
          WHERE id = $2`,
         [group, id]
       );
-    };
-    expect(await started(service.updateChannelAccess(id, 'owner2', true, [])).outcome).toBe(
-      CHANNEL_ACCESS_CHANGED
-    );
+      const flip = started(service.updateChannelAccess(id, 'owner2', true, []));
+      await blockedBy(other.pid, flip.settled);
+      await other.client.query('COMMIT');
+      expect(await flip.outcome).toBe(CHANNEL_ACCESS_CHANGED);
+    } finally {
+      await other.client.query('ROLLBACK').catch(() => undefined);
+      await other.client.end();
+    }
+    expect(posts()).toBe(postsBefore);
     const row = await channels.findOneByOrFail({ id });
     expect(row.isPrivate).toBe(true);
     expect(row.allowedUsers).toEqual(['owner', 'bob']);
@@ -459,7 +468,7 @@ maybe('a removal against PostgreSQL', () => {
     );
     takeLogged(
       'warn',
-      /^\[CHANNEL_GRAINE\] privacy refused, minted group kept channel=[0-9a-f-]{36} group=[0-9a-f-]{36} by=owner2$/
+      /^\[CHANNEL_GRAINE\] privacy refused before any group was minted channel=[0-9a-f-]{36} by=owner2$/
     );
   });
 

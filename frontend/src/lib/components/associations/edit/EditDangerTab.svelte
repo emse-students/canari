@@ -6,6 +6,7 @@
   import { m } from '$lib/paraglide/messages';
   import { wordingFor, type AssociationKind } from '$lib/associations/kindWording';
   import { dependencyRefusalMessage } from '$lib/associations/dependencies';
+  import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import { SocialApiError } from '$lib/associations/api';
   import { LYDIA_CASHIER_SOCIAL_REFUSAL } from '$lib/associations/lydiaCashierCodes';
   import { Log } from '$lib/utils/Log';
@@ -54,7 +55,9 @@
     try {
       onUpdated(await updateAssociation(asso.id, { archived: next }));
     } catch (err) {
-      error = m.common_save_error();
+      Log.d('asso.danger.archive failed', err);
+      // Unarchiving can be refused as "name taken": the sentence says so.
+      error = audienceRefusalMessage(err) ?? m.common_save_error();
     } finally {
       archiving = false;
     }

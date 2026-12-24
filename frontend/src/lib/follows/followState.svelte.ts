@@ -23,11 +23,8 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
   didMyAssociationsProbeFail,
   ensureMyAssociations,
-  followAssociation,
-  type FollowAssociationAnswer,
   getAssociationFollowStatus,
   listMyFollowedAssociations,
-  unfollowAssociation,
 } from '$lib/associations/api';
 import { listBlockedUsers, onBlocksChanged } from '$lib/users/blocks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -38,6 +35,12 @@ import {
   tapPersonFollow,
   type PersonFollowWant,
 } from './followWritesOwed';
+import {
+  setAssociationFollowLedgerSink,
+  tapAssociationFollow,
+  takeBellReset,
+  type AssociationFollowWant,
+} from './associationFollowWritesOwed';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { refusalCode } from '$lib/utils/apiRefusal';
 import { Log } from '$lib/utils/Log';
@@ -473,26 +476,6 @@ export async function withdrawPerson(userId: string): Promise<FollowStatus | nul
 }
 
 /**
- * Follows an association and writes it. Throws on failure. Returns the server's answer, whose
- * `bellReset` tells a bell still on screen to take its default level.
- */
-export async function followAssociationLedgered(
-  associationId: string
-): Promise<FollowAssociationAnswer> {
-  const at = epoch;
-  const answer = await followAssociation(associationId);
-  recordAssociationFollowed(associationId, true, at);
-  return answer;
-}
-
-/** Stops following an association and writes it. Throws on failure. */
-export async function unfollowAssociationLedgered(associationId: string): Promise<void> {
-  const at = epoch;
-  await unfollowAssociation(associationId);
-  recordAssociationFollowed(associationId, false, at);
-}
-
-/**
  * The tap on a person's chip: asks, or withdraws a request. The state flips first and is put back
  * on a refusal, whose sentence is the profile's. A withdraw that raced the other side ends in what
  * the server says now (a follow, or none) - no toast, no stuck state. If the reader changed while
@@ -560,7 +543,29 @@ export async function owePersonFollow(
 // The owed delivery writes what the server answered into this ledger, in any page life that loaded it.
 setPersonFollowLedgerSink((userId, status) => recordPersonStatus(userId, status));
 
-/** The tap on an association's chip: follows at once, goes back on a failure. True once followed. */
+// The same for an association: the owed delivery writes the settled state into this ledger.
+setAssociationFollowLedgerSink((associationId, followed) =>
+  recordAssociationFollowed(associationId, followed)
+);
+
+/**
+ * Owes the state wanted on the pair (reader, `associationId`) and sends it at once; offline it
+ * waits for the reconnect, a kill included. Answers how the entry ended and, once SENT, whether the
+ * follow reset the bell to its default (a picker on screen then takes it).
+ */
+export async function oweAssociationFollow(
+  associationId: string,
+  want: AssociationFollowWant
+): Promise<{ result: SetWriteResult; bellReset: boolean }> {
+  const result = await tapAssociationFollow(currentUserId() ?? '', associationId, want);
+  Log.d('followState.oweAssociationFollow', `${want} ${result}`);
+  return { result, bellReset: result === 'sent' && takeBellReset(associationId) };
+}
+
+/**
+ * The tap on an association's chip: follows at once, goes back on a refusal. True once followed
+ * (the server said so); offline the chip shows the follow, says it is kept, and answers false.
+ */
 export async function tapAssociation(associationId: string): Promise<boolean> {
   if (tapping.has(associationId) || followedAssociations.has(associationId)) return false;
   const at = epoch;
@@ -569,8 +574,18 @@ export async function tapAssociation(associationId: string): Promise<boolean> {
   recordAssociationFollowed(associationId, true);
   Log.d('followState.tapAssociation', associationId.slice(0, 8));
   try {
-    await followAssociationLedgered(associationId);
-    return at === epoch;
+    const { result } = await oweAssociationFollow(associationId, 'follow');
+    if (at !== epoch) return false;
+    if (result === 'dropped') {
+      // The server refused and the owed write told the reader: the state goes back.
+      recordAssociationFollowed(associationId, false);
+      return false;
+    }
+    if (result === 'pending') {
+      showToast(m.follow_owed_toast());
+      return false;
+    }
+    return true;
   } catch (err) {
     Log.d('followState.tapAssociation failed', err);
     if (at === epoch) {

@@ -270,7 +270,7 @@ type VideoRtpEntry = RtpCodecEntry & {
  * carries video, so a phone reading says whether the picture decoded smoothly, not only whether it
  * was encrypted. Counts are cumulative over the stream's life; `encode_ms` is the mean encode time
  * per frame so far and `enc` the encoder (software `libvpx` or a hardware one) - what the phone
- * reading compares across the quality ladder's rungs (calls.md, "The quality ladder").
+ * reading compares across the quality ladder's rungs (calls-video.md, "The quality ladder").
  */
 export function describeVideoStats(stats: RTCStatsReport): string {
   const entries = new Map<string, VideoRtpEntry>();

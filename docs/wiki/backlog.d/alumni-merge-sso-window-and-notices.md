@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026). What remains is mostly production readings by the lead; the design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)._
+_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
 
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 
@@ -47,11 +47,9 @@ Merged (#195, 2026-11-29) and deployed (v1.5.0, 2026-12-03). Owed, by the lead: 
 
 What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection)) did not do:
 
-- Pre-tick "Je suis ou j'ai été élève" on the enrolment page for an Alumni arrival (needs the enrolment test to drive it).
-- Hide Canari's profile-photo invite when MiGallery refuses the person (to verify first).
-- The "vous" register of the rest of Canari's error and guide catalogue (`auth_*` errors, `guide_*` bodies): only the entry path was converted to "tu".
+- Hide Canari's profile-photo invite when MiGallery refuses the person. NOT closable from Canari alone: the invite's server gate (`HelpSeenService.profilePhotoPromptEligible`) reads Canari's own profile, while MiGallery's refusal is `alumniGateAdmits` over MiConnect facts Canari does not store (posts, the cotisant read, the `acces-migallery` group); a promo-only guess would hide the invite from an alumnus the gallery lets in. Needs the handoff reader's facts (`MiconnectReaderClient`) behind one cached call, then a test per rule case of `libs/contracts/alumni-access.json`.
 - The same texts in MiGallery, Sky and Le Cercle (their own repositories), and Alumnforce's SAML promo attribute.
-- A push (not only the bell row) for `alumni_merge_done`: needs its native content key.
+- A push (not only the bell row) for `alumni_merge_done`: needs its native content key on Android and iOS (a sentence in each push table, [decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)), so it ships with a pre-release read on both phones; `notification-category.ts` keeps `null` until then.
 
 ### P3 - the Alumni e-mail in the Canari directory
 

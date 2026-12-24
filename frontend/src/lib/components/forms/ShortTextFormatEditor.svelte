@@ -30,6 +30,8 @@
     { value: 'number', label: m.form_format_number() },
     { value: 'phone', label: m.form_format_phone() },
     { value: 'email', label: m.form_format_email() },
+    { value: 'date', label: m.form_format_date() },
+    { value: 'time', label: m.form_format_time() },
   ]);
 
   function setFormat(format: string) {
