@@ -82,6 +82,8 @@ const SEEN_ON_PAGE = [
   'profile_correction_applied',
   'profile_correction_refused',
   'alumni_merge_done',
+  'association_request_pending',
+  'association_request_decided',
   'follow_request',
   'follow_accepted',
   'birthday',

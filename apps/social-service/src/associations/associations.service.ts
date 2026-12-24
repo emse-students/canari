@@ -876,7 +876,8 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    requestedFirstAdmin?: FirstAdminDto
   ) {
     if (placement && !isGlobalAdmin) {
       this.logger.warn(`[create] placement refused: ${userId.slice(0, 8)} is not a platform admin`);
@@ -904,7 +905,8 @@ export class AssociationsService {
           logoUrl,
           userId,
           isGlobalAdmin,
-          placement
+          placement,
+          requestedFirstAdmin
         );
         this.logger.log(`[slug] derived ${candidate} from the name`);
         return saved;
@@ -1028,7 +1030,8 @@ export class AssociationsService {
     logoUrl: string | null,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    requestedFirstAdmin?: FirstAdminDto
   ) {
     const asso = this.assoRepo.create({
       ...dto,
@@ -1040,7 +1043,7 @@ export class AssociationsService {
     // A parent the trigger refuses (a race with the check below, or a placement naming a parented
     // governor) reaches the client as the same typed 409 as every other dependency door (F6).
     return withDependencyRefusals(this.logger, `the creation of ${slug}`, () =>
-      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement)
+      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement, requestedFirstAdmin)
     );
   }
 
@@ -1050,7 +1053,8 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    requestedFirstAdmin?: FirstAdminDto
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
       // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
@@ -1073,6 +1077,22 @@ export class AssociationsService {
           dependency.parentId,
           userId,
           'create'
+        );
+      }
+      if (requestedFirstAdmin) {
+        // An ACCEPTED CREATION REQUEST (association-creation-requests.service.ts): the requester is the
+        // first admin, in the same transaction as the row, so a half-made entity never exists. The
+        // deciding BDE manager or platform admin was authorised by the caller before this call.
+        await this.insertMembership(
+          manager,
+          saved,
+          requestedFirstAdmin,
+          0,
+          { userId, isGlobalAdmin },
+          'create.request'
+        );
+        this.logger.log(
+          `[create] ${saved.id} first admin ${requestedFirstAdmin.userId.slice(0, 8)} (accepted request)`
         );
       }
       if (placement) {

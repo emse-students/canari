@@ -89,7 +89,7 @@ Proof: `spaces/bde.integration.spec.ts` runs the predicate against PostgreSQL wi
 space, a space with no BDE, and none) and asserts who validates, who is told, each user's reach and
 the list filter; a control with the space test removed fails 10 of its 13 cases.
 
-### Creating an entity: two routes, two tiers
+### Creating an entity: three routes, three tiers
 
 A BDE holding `MANAGE_ASSO` still creates through `POST /associations` (unscoped: there is no
 association yet). That route keeps its own rules. The entity reaches the creator's campus by default,
@@ -107,7 +107,13 @@ first member manager.
 placement from anyone else as well (`ADMIN_ASSOCIATION_PLATFORM_ADMIN_ONLY`), because a guard on the
 route is not a check in the function.
 
-Both routes call the same `AssociationsService.create`. An entity created there may have **no member
+**A third door, for any student (owner, 2026-12-24): a REQUEST.** A signed-in student files a request
+for an association or a list under the BDE of their space; that BDE's `MANAGE_ASSO` holders or a
+platform admin accept it (`mayAct(user, bde, MANAGE_ASSO)`), which creates the entity through the same
+`create` with the BDE as parent and the requester as first admin
+([association-creation-requests](association-creation-requests.md)). An institution is never requestable.
+
+All three routes call the same `AssociationsService.create`. An entity created there may have **no member
 at all**, which was already the case for every `POST /associations` create (the creator is never
 added). The zero-member audit of 2026-11-02 found nothing that breaks:
 - the last-admin guards run only when a member holding `MANAGE_MEMBERS` is changed;
@@ -146,7 +152,7 @@ elsewhere, which is exactly why the audit had to read call sites rather than cou
 | `MANAGE_DOCUMENTS` | 3 | 8 | the private document vault (including `GET :id/vault-key`) and the association notes |
 | `MANAGE_FORMS` | 4 | 1 | `GET :id/forms`, plus `assertFormManager` on every form write and every submission read |
 | `VALIDATE_EVENTS` | 5 | 0 | BDE only, **scoped to the associations its spaces reach** (WP6c step 2, above). `mayValidateEvent` / `mayValidateEventsOf` - validating, rejecting, editing and deleting those associations' events, and depositing one on their calendars. **It never validates by typing**: a deposit is a proposal like any other (2026-09-14) |
-| `MANAGE_ASSO` | 6 | 0 | BDE only. Creating an association through `POST /associations` (unscoped: there is none yet; never the platform admin's `POST /associations/admin`, [below](#creating-an-entity-two-routes-two-tiers)), **deleting one** it governs (`DELETE :id`, widened from global-admin-only 2026-09-10, scoped 2026-10-04), and **being the super-admin tier above** on its children (WP-D2) |
+| `MANAGE_ASSO` | 6 | 0 | BDE only. Creating an association through `POST /associations` (unscoped: there is none yet; never the platform admin's `POST /associations/admin`, [below](#creating-an-entity-three-routes-three-tiers)), **deleting one** it governs (`DELETE :id`, widened from global-admin-only 2026-09-10, scoped 2026-10-04), and **being the super-admin tier above** on its children (WP-D2) |
 | `MODERATE` | 7 | 0 | BDE only. `isContentModerator` - reports, mutes and comment deletion (`moderation.controller.ts`), plus editing and deleting any post (`assertMayManage` and the `canManage` field). **Pinning is not moderation since WP-PIN (owner, 2026-11-03; built)**: a per-space promotion right ([section 11](spaces-and-audiences-reform.md#11-wp-pin---a-pin-is-a-promotion-per-space-not-a-global-flag-decided-2026-11-03)) - `MODERATE` in the BDE of THAT space (`bdeStandingInSpaceSql`, `posts/space-pins.ts`), institution posts included; `canPin`/`pinSpaces` are served from it, never from `isContentModerator` |
 | `MANAGE_PRODUCTS` | 8 | 21 | the boutique, purchases and their exports, webhook failures, the whole payment-delegation tree, and the cotisation settings on `PATCH :id`. Never held on an institution (`TYPE_EXCLUDED_FLAGS`); ACCEPTING a delegation reads it on the receiver without the BDE tier, while requesting, re-pointing or cancelling a list's own delegation keeps the BDE tier (intended, owner 2026-11-03). A list with no holder (32 of 44 on production, 2026-11-03, empty lists per the owner) gets it from its governing BDE super-admin or the platform admin, never a backfill - its own managers cannot grant a flag they lack ([grant ceiling](#the-grant-ceiling-who-may-write-which-bits-2026-11-02), [payments](frontend/modules/payments.md#payment-delegation-parent-association-routing)) |
 | `MANAGE_PAYOUT_ACCOUNT` | 9 | 0 | `GET :id/manage-permission`, which core-service asks before opening Connect onboarding; `GET :id/payout-account`, the Lydia panel's read of the vendor token and dashboard URL. Never held on a list or an institution (`TYPE_EXCLUDED_FLAGS`) |

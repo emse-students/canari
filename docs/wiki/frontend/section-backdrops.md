@@ -28,7 +28,7 @@ lists the bare ones (login, auth, legal, camera, `/f`, `/q`, `/vss`, `/dev`, the
 | `/calendar`, `/events`, `/timetable` | Agenda | translucent |
 | `/chat`, `/g` (group invite) | Discussions | opaque |
 | `/communities`, `/c` (invite) | Communities | opaque |
-| `/associations`, `/institutions` | Communities | translucent |
+| `/associations`, `/institutions` | Communities (the theme's key only: a visual grouping, no link between a community and an association, [decision](../decisions/owner-decisions-of-2026-12-24-communities-autonomous.md)) | translucent |
 | `/mail` | Mail | opaque |
 | `/games`, `/canaquiz`, `/settings`, `/shop`, `/account` | their own | translucent |
 | `/notifications`, `/dashboard`, `/profile`, `/search`, `/help`, `/directory`, `/documents`, `/lists` | neutral | translucent |

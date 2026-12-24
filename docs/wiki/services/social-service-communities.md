@@ -6,6 +6,11 @@ A community is a `channel_workspaces` row with salons (`channels`), members (`ch
 roles (`channel_roles`) and invite links (`workspace_invites`). This page is who may do what in it and
 which invariants every write keeps. Messages are on [social-service-channels](social-service-channels.md).
 
+**A community is an autonomous group** (owner, 2026-12-24): anyone creates one, for an association as for a
+class, a project or friends, and it belongs to its creator and its administrators, never to an association.
+No table, route or right joins a community to an association, and a change of an association's board
+changes nothing in a community ([decision](../decisions/owner-decisions-of-2026-12-24-communities-autonomous.md)).
+
 ## Where it lives
 
 | What | Where |

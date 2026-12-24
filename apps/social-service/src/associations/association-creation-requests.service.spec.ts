@@ -1,0 +1,375 @@
+import { Logger } from '@nestjs/common';
+import { AssociationCreationRequestsService } from './association-creation-requests.service';
+import {
+  ASSOCIATION_REQUEST_PENDING_LIMIT,
+  type AssociationCreationRequest,
+} from './entities/association-creation-request.entity';
+import { AssociationPermissionFlag } from './entities/association-member.entity';
+
+/**
+ * ANY STUDENT ASKS, THE BDE DECIDES (owner, 2026-12-24). The service is driven with a fake
+ * repository and a fake `AssociationsService`: what is proved here is WHO may decide, WHAT is refused
+ * (typed), and that an accepted request goes through the ONE creation function with the BDE as its
+ * parent and the requester as first admin.
+ */
+const BDE = '11111111-1111-4111-8111-111111111111';
+const BDE_B = '22222222-2222-4222-8222-222222222222';
+const REQ_ID = '33333333-3333-4333-8333-333333333333';
+
+function row(over: Partial<AssociationCreationRequest> = {}): AssociationCreationRequest {
+  return {
+    id: REQ_ID,
+    requesterId: 'student-1',
+    name: 'Club Robots',
+    description: null,
+    type: 'association',
+    logoUrl: null,
+    bdeId: BDE,
+    status: 'pending',
+    decidedBy: null,
+    decidedAt: null,
+    refusalReason: null,
+    createdAssociationId: null,
+    createdAt: new Date(0),
+    ...over,
+  };
+}
+
+interface World {
+  bdes?: { id: string; name: string; slug: string }[];
+  pending?: number;
+  twin?: boolean;
+  managers?: string[];
+  admins?: string[];
+  stored?: AssociationCreationRequest | null;
+  mayAct?: boolean;
+  governs?: boolean;
+  saveError?: unknown;
+  updateAffected?: number;
+}
+
+function make(world: World = {}) {
+  const stored = world.stored === undefined ? row() : world.stored;
+  const query = jest.fn(async (sql: string) => {
+    if (sql.includes('FROM spaces rb_space'))
+      return world.bdes ?? [{ id: BDE, name: 'BDE', slug: 'bde' }];
+    if (sql.includes('rm."associationId" = $1'))
+      return (world.managers ?? ['mgr-1']).map((userId) => ({ userId }));
+    if (sql.includes('plat_admin'))
+      return (world.admins ?? ['adm-1']).map((userId) => ({ userId }));
+    if (sql.includes('lower(name) = lower($3)')) return world.twin ? [{ '?column?': 1 }] : [];
+    if (sql.includes('isBde') || sql.includes('FROM associations a WHERE a.id = $1'))
+      return world.governs === false ? [] : [{ '?column?': 1 }];
+    return [{ id: REQ_ID }];
+  });
+  const requests = {
+    query,
+    count: jest.fn(async () => world.pending ?? 0),
+    create: jest.fn((v: object) => v),
+    save: jest.fn(async (v: object) => {
+      if (world.saveError) throw world.saveError;
+      return { ...row(), ...v, id: REQ_ID };
+    }),
+    findOne: jest.fn(async () => stored),
+    update: jest.fn(async () => ({ affected: world.updateAffected ?? 1 })),
+  };
+  const associations = {
+    create: jest.fn(async () => ({ id: 'new-asso' })),
+    mayAct: jest.fn(async () => world.mayAct ?? false),
+    isAssociationSuperAdmin: jest.fn(async () => world.mayAct ?? false),
+  };
+  const notifications = { createNotifications: jest.fn(async () => 1) };
+  const service = new AssociationCreationRequestsService(
+    requests as never,
+    associations as never,
+    notifications as never
+  );
+  return { service, requests, associations, notifications, query };
+}
+
+async function code(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (err) {
+    const body = (err as { getResponse?: () => { code?: string } }).getResponse?.();
+    return body?.code ?? 'NO_CODE';
+  }
+  return 'RESOLVED';
+}
+
+describe('AssociationCreationRequestsService', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'debug', 'warn', 'error'] as const)
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('filing', () => {
+    it('files with the only BDE governing the requester and tells its MANAGE_ASSO holders', async () => {
+      const { service, requests, notifications } = make();
+      await service.file('student-1', { name: ' Club Robots ', type: 'list' });
+      expect(requests.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requesterId: 'student-1',
+          name: 'Club Robots',
+          type: 'list',
+          bdeId: BDE,
+        })
+      );
+      expect(notifications.createNotifications).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientIds: ['mgr-1'],
+          type: 'association_request_pending',
+          postId: REQ_ID,
+          actorId: 'student-1',
+          skipPush: true,
+        })
+      );
+    });
+
+    it('tells the platform admins when the BDE has no MANAGE_ASSO holder', async () => {
+      const { service, notifications } = make({ managers: [] });
+      await service.file('student-1', { name: 'X', type: 'association' });
+      expect(notifications.createNotifications).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientIds: ['adm-1'] })
+      );
+    });
+
+    it('refuses an institution with a typed code and writes nothing', async () => {
+      const { service, requests } = make();
+      expect(await code(service.file('s', { name: 'The School', type: 'institution' }))).toBe(
+        'ASSOCIATION_REQUEST_KIND_INVALID'
+      );
+      expect(requests.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses a requester no BDE governs', async () => {
+      const { service } = make({ bdes: [] });
+      expect(await code(service.file('s', { name: 'X', type: 'association' }))).toBe(
+        'ASSOCIATION_REQUEST_NO_BDE'
+      );
+    });
+
+    it('asks for a choice when several BDEs govern and none is named, and takes a named one', async () => {
+      const bdes = [
+        { id: BDE, name: 'A', slug: 'a' },
+        { id: BDE_B, name: 'B', slug: 'b' },
+      ];
+      const { service, requests } = make({ bdes });
+      expect(await code(service.file('s', { name: 'X', type: 'association' }))).toBe(
+        'ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED'
+      );
+      await service.file('s', { name: 'X', type: 'association', bdeId: BDE_B });
+      expect(requests.create).toHaveBeenCalledWith(expect.objectContaining({ bdeId: BDE_B }));
+    });
+
+    it('refuses a BDE that does not govern one of the requester spaces', async () => {
+      const { service } = make();
+      expect(await code(service.file('s', { name: 'X', type: 'association', bdeId: BDE_B }))).toBe(
+        'ASSOCIATION_REQUEST_BDE_NOT_YOURS'
+      );
+    });
+
+    it('refuses past the pending limit, read from the table and not from a clock', async () => {
+      const { service, requests } = make({ pending: ASSOCIATION_REQUEST_PENDING_LIMIT });
+      expect(await code(service.file('s', { name: 'X', type: 'association' }))).toBe(
+        'ASSOCIATION_REQUEST_TOO_MANY_PENDING'
+      );
+      expect(requests.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses a pending twin, and a twin that wins the race at the unique index', async () => {
+      expect(
+        await code(make({ twin: true }).service.file('s', { name: 'Club', type: 'association' }))
+      ).toBe('ASSOCIATION_REQUEST_DUPLICATE_PENDING');
+      const race = make({ saveError: { driverError: { code: '23505' } } });
+      expect(await code(race.service.file('s', { name: 'Club', type: 'association' }))).toBe(
+        'ASSOCIATION_REQUEST_DUPLICATE_PENDING'
+      );
+    });
+
+    it('still files when the notice fails: the request is saved', async () => {
+      const w = make();
+      w.notifications.createNotifications.mockRejectedValueOnce(new Error('bell down'));
+      await expect(
+        w.service.file('student-1', { name: 'X', type: 'association' })
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe('accepting', () => {
+    it('creates THROUGH AssociationsService.create: the BDE as parent, the requester as first admin', async () => {
+      const { service, associations, requests, notifications } = make({ mayAct: true });
+      await service.accept('mgr-1', false, REQ_ID);
+      expect(associations.mayAct).toHaveBeenCalledWith(
+        'mgr-1',
+        BDE,
+        AssociationPermissionFlag.MANAGE_ASSO,
+        {
+          isGlobalAdmin: false,
+        }
+      );
+      const [dto, creator, flag, placement, firstAdmin] = associations.create.mock
+        .calls[0] as unknown[];
+      expect(dto).toEqual(
+        expect.objectContaining({
+          name: 'Club Robots',
+          type: 'association',
+          parentAssociationId: BDE,
+        })
+      );
+      expect(creator).toBe('student-1');
+      expect(flag).toBe(true);
+      expect(placement).toBeUndefined();
+      expect(firstAdmin).toEqual({
+        userId: 'student-1',
+        permissions: expect.any(Number),
+      });
+      expect(
+        (firstAdmin as { permissions: number }).permissions &
+          AssociationPermissionFlag.MANAGE_MEMBERS
+      ).not.toBe(0);
+      expect(requests.update).toHaveBeenCalledWith(
+        { id: REQ_ID },
+        { createdAssociationId: 'new-asso' }
+      );
+      expect(notifications.createNotifications).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientIds: ['student-1'],
+          type: 'association_request_decided',
+          meta: { outcome: 'accepted', associationId: 'new-asso' },
+        })
+      );
+    });
+
+    it('lets a platform admin decide any request', async () => {
+      const { service, associations } = make({ mayAct: true });
+      await service.accept('admin-1', true, REQ_ID);
+      expect(associations.mayAct).toHaveBeenCalledWith(
+        'admin-1',
+        BDE,
+        AssociationPermissionFlag.MANAGE_ASSO,
+        {
+          isGlobalAdmin: true,
+        }
+      );
+      expect(associations.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses anyone who holds no MANAGE_ASSO in the request BDE, and creates nothing', async () => {
+      const { service, associations, requests } = make({ mayAct: false });
+      expect(await code(service.accept('other', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_DECIDE_FORBIDDEN'
+      );
+      expect(associations.create).not.toHaveBeenCalled();
+      expect(requests.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request already decided', async () => {
+      const { service, associations } = make({ mayAct: true, stored: row({ status: 'refused' }) });
+      expect(await code(service.accept('mgr-1', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_ALREADY_DECIDED'
+      );
+      expect(associations.create).not.toHaveBeenCalled();
+    });
+
+    it('creates one entity when two deciders race: the loser of the claim creates nothing', async () => {
+      const { service, associations } = make({ mayAct: true, updateAffected: 0 });
+      expect(await code(service.accept('mgr-1', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_ALREADY_DECIDED'
+      );
+      expect(associations.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the BDE no longer governs a space', async () => {
+      const { service, associations } = make({ mayAct: true, governs: false });
+      expect(await code(service.accept('mgr-1', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_BDE_GONE'
+      );
+      expect(associations.create).not.toHaveBeenCalled();
+    });
+
+    it('gives the claim back and rethrows when the creation is refused (a taken name, say)', async () => {
+      const { service, associations, requests, notifications } = make({ mayAct: true });
+      const refusal = new Error('ASSOCIATION_NAME_TAKEN_IN_SPACE');
+      associations.create.mockRejectedValueOnce(refusal);
+      await expect(service.accept('mgr-1', false, REQ_ID)).rejects.toBe(refusal);
+      expect(requests.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: REQ_ID, status: 'accepted' }),
+        { status: 'pending', decidedBy: null, decidedAt: null }
+      );
+      expect(notifications.createNotifications).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown request id', async () => {
+      const { service } = make({ mayAct: true, stored: null });
+      expect(await code(service.accept('mgr-1', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_NOT_FOUND'
+      );
+    });
+  });
+
+  describe('refusing and withdrawing', () => {
+    it('refuses with a reason and tells the requester', async () => {
+      const { service, notifications, associations } = make({ mayAct: true });
+      await service.refuse('mgr-1', false, REQ_ID, '  Already exists  ');
+      expect(associations.create).not.toHaveBeenCalled();
+      expect(notifications.createNotifications).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientIds: ['student-1'],
+          type: 'association_request_decided',
+          meta: { outcome: 'refused', reason: 'Already exists' },
+        })
+      );
+    });
+
+    it('refuses without a reason', async () => {
+      const { service, notifications } = make({ mayAct: true });
+      await service.refuse('mgr-1', false, REQ_ID);
+      expect(notifications.createNotifications).toHaveBeenCalledWith(
+        expect.objectContaining({ meta: { outcome: 'refused' } })
+      );
+    });
+
+    it('does not let a non-decider refuse', async () => {
+      const { service, notifications } = make({ mayAct: false });
+      expect(await code(service.refuse('other', false, REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_DECIDE_FORBIDDEN'
+      );
+      expect(notifications.createNotifications).not.toHaveBeenCalled();
+    });
+
+    it('lets the requester withdraw their own pending request, and nobody else', async () => {
+      const own = make();
+      await own.service.withdraw('student-1', REQ_ID);
+      expect(own.requests.update).toHaveBeenCalledWith(
+        { id: REQ_ID, status: 'pending' },
+        expect.objectContaining({ status: 'withdrawn', decidedBy: 'student-1' })
+      );
+      const other = make();
+      expect(await code(other.service.withdraw('someone-else', REQ_ID))).toBe(
+        'ASSOCIATION_REQUEST_NOT_FOUND'
+      );
+    });
+  });
+
+  describe('the queue', () => {
+    it('a platform admin reads every pending request, a BDE manager only their BDEs', async () => {
+      const admin = make();
+      await admin.service.pendingFor('adm', true);
+      expect(admin.query.mock.calls[0][0]).not.toContain('qm."userId"');
+      const manager = make();
+      await manager.service.pendingFor('mgr-1', false);
+      expect(manager.query.mock.calls[0][0]).toContain('qm."userId" = $1');
+      expect(manager.query.mock.calls[0][0]).toContain(
+        `& ${AssociationPermissionFlag.MANAGE_ASSO}`
+      );
+    });
+
+    it('opens the door only to a platform admin or a MANAGE_ASSO holder somewhere', async () => {
+      expect(await make({ mayAct: false }).service.mayDecideSomething('s', false)).toBe(false);
+      expect(await make({ mayAct: true }).service.mayDecideSomething('m', false)).toBe(true);
+      expect(await make({ mayAct: false }).service.mayDecideSomething('a', true)).toBe(true);
+    });
+  });
+});

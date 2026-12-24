@@ -251,6 +251,8 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   profile_correction_applied: 'reader',
   profile_correction_refused: 'reader',
   alumni_merge_done: 'reader',
+  // The answer to the reader's own association request (owner, 2026-12-24): told to who asked.
+  association_request_decided: 'reader',
   follow_request: 'reader',
   follow_accepted: 'reader',
   lydia_refund_issued: 'reader',
@@ -350,6 +352,14 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
         AND bell_child."paymentParentAssociationId" = ${target}
         AND bell_child."paymentDelegationStatus" = 'pending'
         AND bell_child."paymentDelegationRequestedAt" = (${meta}->>'requestedAt')::timestamptz))`,
+  // A student's association request, told to its BDE's MANAGE_ASSO holders (or the platform admins
+  // when that BDE has none): shown while the request (`postId`) still waits AND its reader may still
+  // decide it - a platform admin, or a holder of MANAGE_ASSO in the request's BDE.
+  association_request_pending: ({ reader, target }) => `EXISTS (SELECT 1
+      FROM association_creation_requests bell_acr
+      WHERE bell_acr.id = ${target} AND bell_acr.status = 'pending'
+        AND (${isGlobalAdminSql(reader)}
+          OR ${holdsFlagSql('bell_acr."bdeId"', reader, AssociationPermissionFlag.MANAGE_ASSO)}))`,
   // The cash answers waiting for a form's managers (owner, 2026-12-01): shown to the managers the
   // sweep chose (`formManagerRecipients`) while the row names the form's CURRENT notice
   // (`meta.toldAt`) and cash still waits (`cashWaitingSql`) - the queue emptied, the form deleted

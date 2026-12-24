@@ -492,6 +492,8 @@
                 notif.type === 'delegation_requested' ||
                 notif.type === 'form_cash_expiring' ||
                 notif.type === 'form_stale_open' ||
+                notif.type === 'association_request_pending' ||
+                notif.type === 'association_request_decided' ||
                 notif.type === 'lydia_payments_paused' ||
                 notif.type === 'delegation_revoked' ||
                 notif.type === 'delegation_receiver_not_ready'
@@ -596,6 +598,14 @@
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'association_request_pending'}
+        <UserPlus size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'association_request_decided'}
+        {#if notif.meta?.outcome === 'accepted'}
+          <UserCheck size={glyph} strokeWidth={2.75} />
+        {:else}
+          <UserX size={glyph} strokeWidth={2.75} />
+        {/if}
       {:else if notif.type === 'lydia_payments_active' || notif.type === 'delegation_resumed'}
         <CircleCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_payments_paused' || notif.type === 'delegation_revoked' || notif.type === 'delegation_receiver_not_ready'}
@@ -752,6 +762,22 @@
              form's title. The row opens the form's responses, where the three answers are. -->
         {m.notif_form_stale_open_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'association_request_pending'}
+        <!-- A student's request waits for the BDE managers: the requester is the actor, the entity's
+             name the row's text. The row opens the decision queue. -->
+        {m.notif_association_request_pending_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'association_request_decided'}
+        <!-- The answer to the reader's own request, built here from `meta.outcome` in their locale;
+             a refusal carries the BDE's optional reason in `meta.reason`. -->
+        {notif.meta?.outcome === 'accepted'
+          ? m.notif_association_request_accepted_text()
+          : m.notif_association_request_refused_text()}
+        <span class="italic">
+          <EmojiText text={bodyText} />
+        </span>{#if typeof notif.meta?.reason === 'string' && notif.meta.reason}&#32;- <EmojiText
+            text={notif.meta.reason}
+          />{/if}
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
