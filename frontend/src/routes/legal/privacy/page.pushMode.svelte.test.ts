@@ -61,3 +61,20 @@ describe('the privacy policy and push_mode', () => {
     );
   });
 });
+
+describe('the privacy policy and "Ce que voit le serveur"', () => {
+  it('links the plain-words page from the security section, and bears the new date', () => {
+    const target = render();
+    const link = target.querySelector<HTMLAnchorElement>(
+      '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
+    );
+    expect(link).not.toBeNull();
+    expect(target.textContent).toContain('24/12/2026');
+  });
+
+  it('no longer says a post attachment is simply encrypted before sending', () => {
+    const text = (render().querySelector('#collecte')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain("ce n'est pas un chiffrement de bout en bout");
+    expect(text).not.toContain("Les fichiers joints sont chiffrés avant l'envoi");
+  });
+});
