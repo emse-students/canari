@@ -98,6 +98,7 @@ describe('a frame parked behind a Welcome', () => {
     note = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     poke(svc, {
       userId: 'user-a',
+      getLocalGroups: () => ['group-a', 'group-b'],
       delivery: {
         ackMessages: vi.fn().mockResolvedValue(undefined),
         pullPendingMessagesJson: vi.fn().mockResolvedValue(undefined),
@@ -269,6 +270,7 @@ describe('the Welcome announcement to the conversation layer', () => {
       // What `handleDistributionWelcome` does first: classify the group as a seed carrier.
       messageCallback: vi.fn(async (_s: string, _c: Uint8Array, groupId?: string) => {
         if (groupId === 'key-group') known.add(groupId);
+        else if (groupId) svc.noteWelcomeInstalled(groupId);
         return true;
       }),
     });
@@ -300,6 +302,8 @@ describe('the Welcome announcement says whether the group was INSTALLED', () => 
         ackMessages: vi.fn().mockResolvedValue(undefined),
         pullPendingMessagesJson: vi.fn().mockResolvedValue(undefined),
       },
+      // The group is held once the first Welcome installed it: the redelivery is of a held group.
+      getLocalGroups: () => ['chat-group'],
       // What `handleWelcome` does: only the Welcome that installs the group says so.
       messageCallback: vi.fn(async (_s: string, _c: Uint8Array, groupId?: string) => {
         if (first && groupId) svc.noteWelcomeInstalled(groupId);
@@ -334,6 +338,7 @@ describe('the Welcome announcement says whether the group was INSTALLED', () => 
         ackMessages: vi.fn().mockResolvedValue(undefined),
         pullPendingMessagesJson: vi.fn().mockResolvedValue(undefined),
       },
+      getLocalGroups: () => ['chat-group'],
       messageCallback: vi.fn(async (_s: string, _c: Uint8Array, groupId?: string) => {
         if (first && groupId) {
           first = false;
@@ -351,6 +356,38 @@ describe('the Welcome announcement says whether the group was INSTALLED', () => 
     await inner(svc).processQueue();
 
     expect(announced).toEqual([['chat-group', false]]);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('a Welcome that installed nothing is not announced for a group this device does not hold', () => {
+  /**
+   * The handler ACKs a Welcome for a group deleted server-side (or refused `CannotDecryptOwnMessage`
+   * with nothing held) by returning `true`; the drain used to announce ANY non-throwing Welcome and
+   * the listener wrote an `active` row for a group that does not exist here.
+   */
+  it('stays silent when nothing was installed and nothing is held, announces a held redelivery', async () => {
+    const svc = makeService();
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const announced: Array<[string | undefined, boolean | undefined]> = [];
+    svc.onWelcomeProcessed((g, installed) => announced.push([g, installed]));
+    poke(svc, {
+      userId: 'user-a',
+      delivery: {
+        ackMessages: vi.fn().mockResolvedValue(undefined),
+        pullPendingMessagesJson: vi.fn().mockResolvedValue(undefined),
+      },
+      getLocalGroups: () => ['held-group'],
+      // Neither installs: `deleted-group` is the dead one, `held-group` a redelivery.
+      messageCallback: vi.fn().mockResolvedValue(true),
+    });
+    const scheduler = inner(svc).messageScheduler;
+
+    scheduler.enqueue(frame('deleted-group', 'bob', { isWelcome: true }));
+    scheduler.enqueue(frame('held-group', 'bob', { isWelcome: true }));
+    await inner(svc).processQueue();
+
+    expect(announced).toEqual([['held-group', false]]);
     vi.restoreAllMocks();
   });
 });

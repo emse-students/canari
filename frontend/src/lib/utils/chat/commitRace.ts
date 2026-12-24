@@ -71,7 +71,7 @@ export class AddAbortedError extends Error {
  * @param what - names the gesture in the log line.
  */
 export async function rebuildOnRace<T>(
-  mlsService: Pick<IMlsService, 'getEpoch'>,
+  mlsService: Pick<IMlsService, 'getEpoch'> & Partial<Pick<IMlsService, 'renewAddLock'>>,
   groupId: string,
   what: string,
   attempt: (index: number) => Promise<T>,
@@ -89,6 +89,18 @@ export async function rebuildOnRace<T>(
       log(
         `[COMMIT_RACE] ${groupId.slice(0, 8)}... ${what} was refused (${why}, now epoch ${caughtUpTo}) - rebuilding on the tree that won`
       );
+      // EACH REBUILD RENEWS THE ADD LOCK this device holds (a Remove holds none: `not-held`). A
+      // rebuild adds round trips, so a long chain could outlive the lock's lifetime and let a
+      // second Add take it while this one still stages; the renew is a fact sent per rebuild, never
+      // a clock. Never throws: a lost lock is logged by the renew, and the commit gate's epoch
+      // check stays the fence.
+      try {
+        await mlsService.renewAddLock?.(groupId);
+      } catch (error) {
+        log(
+          `[COMMIT_RACE] ${groupId.slice(0, 8)}... the add lock renew threw (${String(error).slice(0, 120)}) - rebuilding anyway`
+        );
+      }
     }
   }
 }

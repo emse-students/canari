@@ -1,8 +1,23 @@
-import { Controller, Post, Delete, Body, Headers, Inject, UseGuards, Logger } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Headers,
+  Inject,
+  UseGuards,
+  Logger,
+} from '@nestjs/common';
 import Redis from 'ioredis';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { sanitizeQueryValue } from '../utils/sanitize';
-import { acquireAddLock, releaseAddLock, type AddLockAcquisition } from '../utils/add-lock';
+import {
+  acquireAddLock,
+  releaseAddLock,
+  renewAddLock,
+  type AddLockAcquisition,
+} from '../utils/add-lock';
 import { MessagingService } from '../services/messaging.service';
 
 /**
@@ -44,6 +59,30 @@ export class LocksController {
     const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
     await this.messagingService.assertCallerActsOnGroup('ADD_LOCK', groupId, userId);
     return acquireAddLock(this.redis, this.logger, { groupId, userId, deviceId }, 'jwt');
+  }
+
+  @Patch('mls/add-lock')
+  /**
+   * Renews the group's add-lock to a full lifetime, if it is still the acquisition `token` names:
+   * `{renewed: true}`, or `{renewed: false}` when it expired or was retaken. Ownership-checked like
+   * the release, so no membership check: it can only extend the caller's own lock.
+   */
+  async renewAddLock(
+    @Body() body: { groupId: string; deviceId: string; token: string },
+    @Headers('x-user-id') userIdRaw?: string
+  ) {
+    const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');
+    const groupId = sanitizeQueryValue(body.groupId, 'groupId');
+    const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
+    const token = sanitizeQueryValue(body.token ?? '', 'token');
+    const renewed = await renewAddLock(
+      this.redis,
+      this.logger,
+      { groupId, userId, deviceId },
+      'jwt',
+      token
+    );
+    return { renewed };
   }
 
   @Delete('mls/add-lock')

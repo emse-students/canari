@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Delete,
   Body,
   Param,
@@ -38,7 +39,7 @@ import {
   sanitizeLogValue,
   sanitizeQueryValue,
 } from '../utils/sanitize';
-import { acquireAddLock, releaseAddLock } from '../utils/add-lock';
+import { acquireAddLock, releaseAddLock, renewAddLock } from '../utils/add-lock';
 import { parseVoipTokenField } from '../utils/voip-token';
 import { PAYLOAD_RELATION, materializeDeliveries } from '../utils/queued-payload';
 import { parseSessionId } from '../utils/session-id';
@@ -1287,6 +1288,31 @@ export class PushController {
     await this.messagingService.assertCallerActsOnGroup('ADD_LOCK_PUSH', groupId, userId);
 
     return acquireAddLock(this.redis, this.logger, { groupId, userId, deviceId }, 'push');
+  }
+
+  /**
+   * Renews the distributed add-lock for a group to a full lifetime, if the acquisition `token`
+   * names is still the one held (twin of the JWT door's `PATCH mls/add-lock`).
+   * Auth: PushSecret (no JWT).
+   */
+  @Patch('mls/push/renew-add-lock')
+  async renewAddLockPush(
+    @Headers('authorization') authHeader: string,
+    @Body() body: { userId: string; deviceId: string; groupId: string; token: string }
+  ) {
+    const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
+    const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
+    const groupId = sanitizeQueryValue(body.groupId ?? '', 'groupId');
+    const token = sanitizeQueryValue(body.token ?? '', 'token');
+    await this.verifyPushSecretAuth(authHeader, userId, deviceId);
+    const renewed = await renewAddLock(
+      this.redis,
+      this.logger,
+      { groupId, userId, deviceId },
+      'push',
+      token
+    );
+    return { renewed };
   }
 
   /**

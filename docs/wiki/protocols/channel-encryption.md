@@ -3609,7 +3609,9 @@ Welcome the device already took: installed, the group is held; failed and ACKed,
 follows is the truth. An add lock Redis could not read is served as unknown (`addInFlight` absent),
 never `false`.
 
-**`admittedAtEpoch` is not served in the seat, deliberately.** It is written in the epoch advance's
+**The add lock is renewed at each rebuild of a lost race** (2026-12-24). A holder's `rebuildOnRace` (`commitRace.ts`) sends `renewAddLock` before every rebuilt attempt - `PATCH mls/add-lock`, or `PATCH mls/push/renew-add-lock` for the background door - which resets the key to a full `ADD_LOCK_TTL_SEC` only if it still holds that acquisition's token (a Lua `GET` then `EXPIRE`; an expired or retaken lock is never recreated). A long rebuild chain therefore cannot outlive the lock a single Add was sized for. The renew is per rebuild, a fact, never a clock; `lost` is logged and the commit gate's epoch check stays the fence. The Android background service has the route but no caller yet (its Add is one pass, no rebuild loop).
+
+**`admittedAtEpoch` is not served in the seat, deliberately, deliberately.** It is written in the epoch advance's
 own transaction, so it would close the window without any read order. But nothing clears it when the
 Welcome's install fails and the Welcome is ACKed. A seat carrying it would then read as owed forever,
 and the device would wait for a Welcome already spent: the failed-install strand.
