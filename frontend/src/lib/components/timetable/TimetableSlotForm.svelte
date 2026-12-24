@@ -73,7 +73,7 @@
   }
 </script>
 
-<Modal {open} title={m.timetable_add_slot()} {onClose}>
+<Modal variant="form" {open} title={m.timetable_add_slot()} {onClose}>
   <form
     class="space-y-3 p-1"
     onsubmit={(e) => {

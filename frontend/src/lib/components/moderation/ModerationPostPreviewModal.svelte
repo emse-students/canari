@@ -51,6 +51,7 @@
 </script>
 
 <Modal
+  variant="form"
   {open}
   {onClose}
   title={m.moderation_reported_post_title()}

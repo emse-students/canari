@@ -344,7 +344,7 @@
   }
 </script>
 
-<Modal {open} title={m.chat_device_management_title()} {onClose} maxWidth="max-w-xl">
+<Modal variant="form" {open} title={m.chat_device_management_title()} {onClose} maxWidth="max-w-xl">
   <div class="px-1">
     {#if loading}
       <div class="text-text-muted flex flex-col items-center justify-center gap-4 py-12">

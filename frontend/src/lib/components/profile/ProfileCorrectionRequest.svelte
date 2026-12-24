@@ -81,7 +81,7 @@
 </div>
 
 {#if open}
-  <Modal open title={m.profile_correction_title()} onClose={() => (open = false)}>
+  <Modal variant="form" open title={m.profile_correction_title()} onClose={() => (open = false)}>
     <form
       class="space-y-4"
       onsubmit={(e) => {

@@ -28,7 +28,7 @@
   });
 </script>
 
-<Modal {open} {onClose} topAnchored title={m.sidebar_add_community_title()}>
+<Modal variant="form" {open} {onClose} title={m.sidebar_add_community_title()}>
   <div class="space-y-4 pt-2">
     <div>
       <label for="new-community-name" class="text-text-main mb-1 block text-sm font-medium">

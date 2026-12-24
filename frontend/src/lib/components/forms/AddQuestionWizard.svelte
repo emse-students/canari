@@ -137,6 +137,7 @@
 </script>
 
 <Modal
+  variant="form"
   {open}
   {title}
   showTitleBar={false}
