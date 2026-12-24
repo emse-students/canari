@@ -330,4 +330,47 @@ describe('the MLS add-lock - one policy, both doors', () => {
       await expect(releaseAddLock(store, logger, holder, 'jwt')).resolves.toBe(false);
     });
   });
+
+  /**
+   * A LONG REBUILD CHAIN MUST NOT OUTLIVE THE LOCK (review of #2416): a holder renews at each
+   * rebuild, to a full lifetime, and only an acquisition it still holds.
+   */
+  describe('the renew', () => {
+    const OWNER = addLockOwner(USER, DEVICE);
+
+    const renew = () =>
+      locks.renewAddLock({ groupId: GROUP, deviceId: DEVICE, token: 'tok-1' }, USER);
+
+    it('extends exactly the named acquisition to a FULL lifetime', async () => {
+      await expect(renew()).resolves.toEqual({ renewed: true });
+
+      const [script, keyCount, key, value, ttl] = redis.eval.mock.calls[0];
+      expect(script).toContain("redis.call('get', KEYS[1]) == ARGV[1]");
+      expect(script).toContain("redis.call('expire', KEYS[1], ARGV[2])");
+      expect(script).not.toContain("redis.call('set'");
+      expect(keyCount).toBe(1);
+      expect(key).toBe(addLockKey(GROUP));
+      expect(value).toBe(addLockValue(OWNER, 'tok-1'));
+      expect(ttl).toBe(String(ADD_LOCK_TTL_SEC));
+    });
+
+    it('renews nothing for a caller the group refuses - a removed member cannot keep a lock alive', async () => {
+      messaging.assertCallerActsOnGroup.mockRejectedValue(
+        new ForbiddenException({ code: 'NOT_A_MEMBER' })
+      );
+
+      await expect(renew()).rejects.toBeInstanceOf(ForbiddenException);
+      expect(messaging.assertCallerActsOnGroup).toHaveBeenCalledWith('ADD_LOCK', GROUP, USER);
+      expect(redis.eval).not.toHaveBeenCalled();
+    });
+
+    it('says renewed=false for a lock that expired or was retaken, and recreates nothing', async () => {
+      redis.eval.mockResolvedValue(0);
+
+      await expect(
+        locks.renewAddLock({ groupId: GROUP, deviceId: DEVICE, token: 'stale' }, USER)
+      ).resolves.toEqual({ renewed: false });
+      expect(redis.set).not.toHaveBeenCalled();
+    });
+  });
 });
