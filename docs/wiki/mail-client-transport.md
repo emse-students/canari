@@ -2729,29 +2729,23 @@ the stop between two slices, the stop while queued, a short source), `mailApi.te
 the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
 percentage).
 
-## The relay is ready when its upstream name resolves (2026-12-24)
+## The upstream name fails to resolve for minutes after a deploy (2026-12-24, open)
 
-**What was measured** (1.12.2 deploy, production, read-only): eight `connect to <upstream> FAILED:
-failed to lookup address information` lines and 502s from the container's start for about five
-minutes, then none. The relay resolves the name at EVERY connect (`TcpStream::connect((host, port))`,
-nothing cached), so it was never stale: the replica joined the `frontend:3000` rotation as soon as
-`/api/health` answered, and that route said nothing about the one dependency the relay needs, an
-EXTERNAL name. **The architectural cause is the missing readiness fact, not a slow resolver**:
-whatever delays the container's first answer (not named: it is the host or the network, outside this
-repository), the rotation must not depend on it being quick.
+**Measured** (1.12.2 deploy, production, read-only): the replica started and its first lookup
+failed 10 s later; eight connects failed, the last ~5 min after the start, then every connect
+succeeded. Every failure was `EAI_NONAME` ("Name or service not known"), never a timeout. The
+container uses Docker's embedded DNS (127.0.0.11) with a `search` domain and `ndots:0`. Queried
+directly from the host, every upstream resolver of the host answers the name with a record, so it is
+not split-horizon and not a dead resolver. The cause is NOT named; the suspect is the embedded
+resolver's first minutes.
 
-**The gate** (`MailRelay::upstream_ready`, read by `health_check` in `main.rs`): while the relay is ON
-and this process has never resolved `MAIL_RELAY_UPSTREAM`, `/api/health` answers 503 (one bounded
-lookup per check, the connect deadline, no loop: the healthcheck interval is the only repetition).
-Once the name has resolved the answer is latched `true`, so a school DNS outage later never takes chat
-out of rotation. Relay off (the default): unchanged, always 200. Compose needs no change: the
-healthcheck is still `/api/health`, and `replace-modes` already makes the old replica wait for the new
-one to be `healthy`.
+**What the relay does about it, and what it must not.** It resolves at every connect (nothing cached),
+so it is never stale. A first design gated `/api/health` on the lookup so the rotation would wait; it
+was refused: `wait_healthy` allows 180 s, the window is ~5 min, so it would roll back the next release,
+a stable included. **A mail relay detail must never be able to fail a release.**
 
-**What it costs, and the reading it owes.** `wait_healthy` (`infrastructure/lib/rolling.sh`) reads for
-at most 90 x 2 s: a name that does not resolve within that fails the deploy, which rolls back to the old
-replica and leaves `readiness: ... does not resolve yet: <error>` lines in the new replica's log - the
-evidence, with the resolver error, that the five minutes are the host's. Chosen over a degraded rotation
-(reversible: switching the relay off, or deleting `upstream_ready`'s call in `health_check`, removes it).
-Tests: `a_replica_is_not_ready_while_the_upstream_name_does_not_resolve` (mutation: returning `true` on a
-lookup error fails it) and `a_replica_is_ready_once_the_name_resolves_and_stays_ready_after`.
+**The report instead** (no gate, no retry): `report_startup_lookup` runs ONE lookup when the gateway
+starts with the relay ON (spawned, it delays nothing) and logs INFO on success or WARN with the error
+and its kind; `dial_upstream` separates the lookup from the connect (a `DialError`, a type, never read
+from text), and every lookup failure at a connect logs the seconds since the process started. The next
+deploy therefore yields the time to the first resolution. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_reports_and_never_fails`.

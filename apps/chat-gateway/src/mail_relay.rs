@@ -40,6 +40,57 @@ use crate::handlers::{SocketEnd, admit_origin, classify_socket_error, socket_tok
 use crate::models::{TokenRejection, decode_access_claims};
 use crate::state::AppState;
 
+/// When this process started, read once at [`report_startup_lookup`] (or the first failure).
+/// It dates every name-lookup failure, so a deploy yields the time to the first resolution.
+static PROCESS_START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+
+/// Whole seconds since the process started (the clock is forced at startup).
+pub fn seconds_since_start() -> u64 {
+    PROCESS_START.elapsed().as_secs()
+}
+
+/// Why dialling the upstream failed, classified at the call: the name lookup (getaddrinfo, e.g.
+/// "Name or service not known") or the TCP connect to a resolved address. Never read from text.
+#[derive(Debug)]
+pub enum DialError {
+    Lookup(std::io::Error),
+    Connect(std::io::Error),
+}
+
+/// Resolves the upstream, then connects to the first address that answers. Two steps so the
+/// failure kind is a type, not a message (production 1.12.2 deploy: lookups failed for ~5 min
+/// after the container started, backlog p2-mail-relay-dns-fails-at-boot).
+pub async fn dial_upstream(upstream: &Upstream) -> Result<TcpStream, DialError> {
+    let addrs: Vec<std::net::SocketAddr> =
+        tokio::net::lookup_host((upstream.host.as_str(), upstream.port))
+            .await
+            .map_err(DialError::Lookup)?
+            .collect();
+    TcpStream::connect(&addrs[..])
+        .await
+        .map_err(DialError::Connect)
+}
+
+/// ONE lookup of the upstream at gateway start, no loop: INFO with the count of addresses on
+/// success, WARN with the error on failure, both dated. It is a report, never a gate - a mail
+/// relay detail must not be able to fail a release.
+pub async fn report_startup_lookup(upstream: &Upstream) {
+    let _ = seconds_since_start();
+    tracing::debug!("[mail-relay] startup lookup of {upstream}");
+    match tokio::net::lookup_host((upstream.host.as_str(), upstream.port)).await {
+        Ok(addrs) => tracing::info!(
+            "[mail-relay] startup lookup: {upstream} resolves to {} address(es), {} s after start",
+            addrs.count(),
+            seconds_since_start()
+        ),
+        Err(e) => tracing::warn!(
+            "[mail-relay] startup lookup: {upstream} did NOT resolve, {} s after start: {e} (kind {:?})",
+            seconds_since_start(),
+            e.kind()
+        ),
+    }
+}
+
 // ── The caps, in one place ───────────────────────────────────────────────────────────────────────
 
 /// Concurrent relay connections one account may hold. Since mail lot 4 a web client holds TWO
@@ -515,9 +566,6 @@ pub struct MailRelay {
     /// test learns that a connection's task ENDED (a proof), instead of polling for a free place
     /// against a clock. `notify_one` keeps a permit when nobody waits yet, so no signal is lost.
     freed: tokio::sync::Notify,
-    /// Latched the first time the upstream's name resolved from THIS process: the readiness gate
-    /// ([`MailRelay::upstream_ready`]) is a statement about a replica's start, never a live probe.
-    upstream_resolved: std::sync::atomic::AtomicBool,
 }
 
 /// A held place: given back when dropped, whether the socket ran or was never upgraded.
@@ -563,60 +611,6 @@ impl MailRelay {
             accounts: Mutex::new(HashMap::new()),
             refusals: crate::log_repeat::RepeatCounter::new(4_096),
             freed: tokio::sync::Notify::new(),
-            upstream_resolved: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    /// The readiness gate behind `/api/health`: whether this replica can already RESOLVE the
-    /// upstream's name. A replica that answers health before its resolver can name the upstream
-    /// joins the rotation and hands every Mail open a 502 until it can (production, 1.12.2 deploy,
-    /// backlog p2-mail-relay-dns-fails-at-boot), so the rotation waits on this instead of the
-    /// client retrying against it. LATCHED: once the name resolved, later answers are `true`
-    /// without a lookup, so a school DNS outage after the start never takes chat out of rotation.
-    /// One bounded lookup per call (the connect deadline), no loop: the healthcheck's own interval
-    /// is the only repetition.
-    pub async fn upstream_ready(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        if self.upstream_resolved.load(Ordering::Acquire) {
-            return true;
-        }
-        let target = (self.upstream.host.as_str(), self.upstream.port);
-        tracing::debug!("[mail-relay] readiness: resolving {}", self.upstream);
-        let looked_up =
-            tokio::time::timeout(UPSTREAM_CONNECT_DEADLINE, tokio::net::lookup_host(target))
-                .await
-                .map(|r| r.map(|mut a| a.next().is_some()));
-        match looked_up {
-            Ok(Ok(true)) => {
-                tracing::info!(
-                    "[mail-relay] readiness: {} resolves, gate open",
-                    self.upstream
-                );
-                self.upstream_resolved.store(true, Ordering::Release);
-                true
-            }
-            Ok(Ok(false)) => {
-                tracing::warn!(
-                    "[mail-relay] readiness: {} resolved to no address",
-                    self.upstream
-                );
-                false
-            }
-            Ok(Err(e)) => {
-                tracing::warn!(
-                    "[mail-relay] readiness: {} does not resolve yet: {e}",
-                    self.upstream
-                );
-                false
-            }
-            Err(_) => {
-                tracing::warn!(
-                    "[mail-relay] readiness: resolving {} took over {} s",
-                    self.upstream,
-                    UPSTREAM_CONNECT_DEADLINE.as_secs()
-                );
-                false
-            }
         }
     }
 
@@ -884,14 +878,18 @@ pub async fn mail_relay_handler(
     // a status, never a socket that opens and dies. The stream travels in the upgrade callback, so
     // an upgrade that never completes closes it.
     let upstream = relay.upstream.clone();
-    let stream = match tokio::time::timeout(
-        UPSTREAM_CONNECT_DEADLINE,
-        TcpStream::connect((upstream.host.as_str(), upstream.port)),
-    )
-    .await
+    let stream = match tokio::time::timeout(UPSTREAM_CONNECT_DEADLINE, dial_upstream(&upstream))
+        .await
     {
         Ok(Ok(stream)) => stream,
-        Ok(Err(e)) => {
+        Ok(Err(DialError::Lookup(e))) => {
+            tracing::warn!(
+                "[mail-relay] {short}: the name of {upstream} did not resolve, {} s after the process started: {e} - 502",
+                seconds_since_start()
+            );
+            return (StatusCode::BAD_GATEWAY, "Upstream unreachable").into_response();
+        }
+        Ok(Err(DialError::Connect(e))) => {
             tracing::warn!("[mail-relay] {short}: connect to {upstream} FAILED: {e} - 502");
             return (StatusCode::BAD_GATEWAY, "Upstream unreachable").into_response();
         }

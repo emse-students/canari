@@ -230,29 +230,28 @@ fn records_are_counted_by_type_across_any_split() {
     assert!(not_tls.other >= 1);
 }
 
-// ── Readiness (the deploy's rotation waits on the upstream name) ─────────────────────────────────
+// ── Dialling: the failure kind is a type ─────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn a_replica_is_not_ready_while_the_upstream_name_does_not_resolve() {
+async fn a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure() {
     // `.invalid` is reserved (RFC 6761): it never resolves, on any resolver.
-    let relay = relay_to("mail.upstream.invalid:443", String::new());
-    assert!(!relay.upstream_ready().await);
-    assert!(
-        !relay.upstream_ready().await,
-        "still no, and still no latch"
-    );
+    let up = Upstream::parse("mail.upstream.invalid:443").unwrap();
+    assert!(matches!(
+        dial_upstream(&up).await,
+        Err(DialError::Lookup(_))
+    ));
+    // A resolved address that refuses is the other kind.
+    let up = Upstream::parse("127.0.0.1:1").unwrap();
+    assert!(matches!(
+        dial_upstream(&up).await,
+        Err(DialError::Connect(_))
+    ));
 }
 
 #[tokio::test]
-async fn a_replica_is_ready_once_the_name_resolves_and_stays_ready_after() {
-    let relay = relay_to("127.0.0.1:9", String::new());
-    assert!(relay.upstream_ready().await);
-    // Latched: a later outage of the name never takes the replica out of the rotation.
-    let relay = relay_to("mail.upstream.invalid:443", String::new());
-    relay
-        .upstream_resolved
-        .store(true, std::sync::atomic::Ordering::Release);
-    assert!(relay.upstream_ready().await);
+async fn the_startup_lookup_reports_and_never_fails() {
+    report_startup_lookup(&Upstream::parse("mail.upstream.invalid:443").unwrap()).await;
+    report_startup_lookup(&Upstream::parse("127.0.0.1:9").unwrap()).await;
 }
 
 // ── Places ───────────────────────────────────────────────────────────────────────────────────────
