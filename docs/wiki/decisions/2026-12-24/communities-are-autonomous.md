@@ -24,7 +24,7 @@ The guides that spoke of "the association's workspace" or sent a member to "the 
 to join a community (`docs/user-guide/index.md`, `membre.md`, `responsable-association.md`,
 `prise-en-main/quest-ce-que-canari.md`), the store texts (`store/listings/fr.json`, `en.json`: "find your
 class, your campus or your association" became "autonomous groups anyone can create"), the service README, the
-glossary, the communities page ([social-service-communities](../services/social-service-communities.md))
+glossary, the communities page ([social-service-communities](../../services/social-service-communities.md))
 and four strings (`assoc_list_subtitle`, `list_subtitle` said "la communaute" for the school, and the
 community-name placeholder suggested "BDE 2026").
 
@@ -32,9 +32,9 @@ community-name placeholder suggested "BDE 2026").
 
 - **The backdrop theme key `communities`** still colours `/associations` and `/institutions`
   (`frontend/src/lib/backdrop/`): a visual grouping, a code name only, noted in
-  [section-backdrops](../frontend/section-backdrops.md). Renaming it touches code and tutorial screenshots.
+  [section-backdrops](../../frontend/section-backdrops.md). Renaming it touches code and tutorial screenshots.
 - **The tutorial PDF** `docs/user-guide/tutoriels/communautes-et-salons/` is a binary export: it is regenerated
   from its source by the owner's tooling, not edited here.
 - **Dated decision records** (`docs/wiki/decisions/`) are history and are not rewritten.
 - **The owner's other remark** ("the server should not read community names in clear") is a separate
-  piece, the sealed community state ([the sealed state](2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)).
+  piece, the sealed community state ([the sealed state](../2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)).
