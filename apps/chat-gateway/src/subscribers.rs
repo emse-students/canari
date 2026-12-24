@@ -76,8 +76,8 @@ pub fn ends_guest_game(frame_type: Option<&str>, data: &serde_json::Value) -> bo
 }
 
 /// Drops the senders of every GUEST subject (`qg:<playerId>`) among `user_ids`, so each guest
-/// socket's send loop ends once its queued frames (the end frame included) are written. Members
-/// are never touched. Returns how many connection keys were released.
+/// socket's send loop ends once its queued frames are written (the end frame among them when the
+/// queue had room for it) and closes with a normal Close frame. Members are never touched. Returns how many connection keys were released.
 pub fn release_guest_sockets(
     connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
     user_ids: &[&str],
@@ -98,6 +98,105 @@ pub fn release_guest_sockets(
         released += before - map.len();
     }
     released
+}
+
+/// What one `chat:channel_events` payload did on this process.
+#[derive(Debug, PartialEq, Eq, Default)]
+pub struct ChannelDelivery {
+    /// Connections the frame was addressed to here.
+    pub targets: usize,
+    /// Guest connection keys released because the frame ended a game; `None` for any other frame.
+    pub released_guests: Option<usize>,
+    /// Guest connections whose queue was full, so the end frame was NOT queued for them (they
+    /// still close, without it: the client reads its own state again on a close).
+    pub guests_missed: usize,
+}
+
+/// Delivers one `chat:channel_events` payload (`{ userIds, type, data }`) to the connections of
+/// its recipients, and, when it ends a CanaQuiz game, releases the guests' sockets. Extracted from
+/// the subscriber loop so the whole dispatch is unit-testable. `None`: the payload names no
+/// recipients.
+pub fn distribute_channel_event(
+    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    json: &serde_json::Value,
+) -> Option<ChannelDelivery> {
+    let Some(arr) = json.get("userIds").and_then(|v| v.as_array()) else {
+        tracing::warn!("[Gateway] channel event without userIds, dropping");
+        return None;
+    };
+    let user_ids: Vec<&str> = arr.iter().filter_map(|v| v.as_str()).collect();
+    let null = serde_json::Value::Null;
+    let frame_type = json.get("type").and_then(|v| v.as_str());
+    let data = json.get("data").unwrap_or(&null);
+    let frame = serde_json::json!({
+        "type": json.get("type").unwrap_or(&null),
+        "data": data
+    })
+    .to_string();
+
+    // Find all map keys that start with the user ID.
+    let senders_to_notify: Vec<(String, ConnectedUser)> = {
+        let map = connected_users.lock().unwrap();
+        let mut temp = Vec::new();
+        for u_id in &user_ids {
+            let prefix = format!("{}:", u_id);
+            for (key, senders) in map.iter() {
+                if key.starts_with(&prefix) {
+                    for tx in senders.values() {
+                        temp.push((key.clone(), tx.clone()));
+                    }
+                }
+            }
+        }
+        temp
+    };
+
+    let mut delivery = ChannelDelivery {
+        targets: senders_to_notify.len(),
+        ..Default::default()
+    };
+    let mut to_remove = Vec::new();
+    for (key, tx) in senders_to_notify {
+        if let Err(e) = tx.try_send(frame.clone()) {
+            tracing::warn!(
+                "Backpressure: dropping channel event for slow client {}: {}",
+                key,
+                e
+            );
+            if key.starts_with(crate::models::GUEST_SUBJECT_PREFIX) {
+                delivery.guests_missed += 1;
+            }
+            to_remove.push(key);
+        }
+    }
+
+    // ONLY A CLOSED SENDER LEAVES THE MAP. A full channel is a live socket that is
+    // slow to read: it still holds its place (`AppState::admit` counts the
+    // map), so removing its key would let its account pass the limit.
+    for key in to_remove {
+        crate::state::prune_closed_senders(connected_users, &key);
+    }
+
+    tracing::info!(
+        "[Gateway] Channel event distributed to connected users (targets={}).",
+        delivery.targets
+    );
+
+    if ends_guest_game(frame_type, data) {
+        let released = release_guest_sockets(connected_users, &user_ids);
+        if delivery.guests_missed > 0 {
+            tracing::warn!(
+                "[quiz-ws] game finished - {} guest connection(s) had a full queue and close without the end frame",
+                delivery.guests_missed
+            );
+        }
+        tracing::info!(
+            "[quiz-ws] game finished - released {} guest connection keys",
+            released
+        );
+        delivery.released_guests = Some(released);
+    }
+    Some(delivery)
 }
 
 /// Spawns a Redis pub/sub subscriber that listens on `chat:messages` and
@@ -378,73 +477,7 @@ pub fn spawn_redis_subscriber(
                                 );
                             }
                         } else if channel_name == "chat:channel_events" {
-                            // Expected payload format:
-                            // { "userIds": ["user1", "user2"], "type": "channel_event", "data": { … } }
-                            let user_ids = match json.get("userIds").and_then(|v| v.as_array()) {
-                                Some(arr) => {
-                                    arr.iter().filter_map(|v| v.as_str()).collect::<Vec<&str>>()
-                                }
-                                None => continue,
-                            };
-
-                            let frame = serde_json::json!({
-                                "type": json.get("type").unwrap_or(&serde_json::Value::Null),
-                                "data": json.get("data").unwrap_or(&serde_json::Value::Null)
-                            })
-                            .to_string();
-
-                            // Find all map keys that start with the user ID.
-                            let senders_to_notify: Vec<(String, _)> = {
-                                let map = connected_users.lock().unwrap();
-                                let mut temp = Vec::new();
-                                for u_id in &user_ids {
-                                    let prefix = format!("{}:", u_id);
-                                    for (key, senders) in map.iter() {
-                                        if key.starts_with(&prefix) {
-                                            for tx in senders.values() {
-                                                temp.push((key.clone(), tx.clone()));
-                                            }
-                                        }
-                                    }
-                                }
-                                temp
-                            };
-
-                            let targets_count = senders_to_notify.len();
-                            let mut to_remove = Vec::new();
-                            for (key, tx) in senders_to_notify {
-                                if let Err(e) = tx.try_send(frame.clone()) {
-                                    tracing::warn!(
-                                        "Backpressure: dropping channel event for slow client {}: {}",
-                                        key,
-                                        e
-                                    );
-                                    to_remove.push(key);
-                                }
-                            }
-
-                            // ONLY A CLOSED SENDER LEAVES THE MAP. A full channel is a live socket that is
-                            // slow to read: it still holds its place (`AppState::admit` counts the
-                            // map), so removing its key would let its account pass the limit.
-                            for key in to_remove {
-                                crate::state::prune_closed_senders(&connected_users, &key);
-                            }
-
-                            tracing::info!(
-                                "[Gateway] Channel event distributed to connected users (targets={}).",
-                                targets_count
-                            );
-
-                            if ends_guest_game(
-                                json.get("type").and_then(|v| v.as_str()),
-                                json.get("data").unwrap_or(&serde_json::Value::Null),
-                            ) {
-                                let released = release_guest_sockets(&connected_users, &user_ids);
-                                tracing::info!(
-                                    "[quiz-ws] game finished - released {} guest connection keys",
-                                    released
-                                );
-                            }
+                            distribute_channel_event(&connected_users, &json);
                         }
                     } else {
                         tracing::warn!(
@@ -522,6 +555,58 @@ mod tests {
         assert!(!super::ends_guest_game(Some("canaquiz.game"), &mid));
         assert!(!super::ends_guest_game(Some("other"), &fin));
         assert!(!super::ends_guest_game(None, &fin));
+    }
+
+    /// The dispatch itself: a `game.finished` payload releases the guests' keys, spares members and
+    /// counts the guest whose queue was full. Removing the release call from the dispatch fails it.
+    #[tokio::test]
+    async fn a_game_finished_payload_releases_guests_and_names_the_full_queue() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        let (ok_tx, mut ok_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let (full_tx, _full_rx) = tokio::sync::mpsc::channel::<String>(1);
+        full_tx.try_send("filler".into()).unwrap();
+        let (member_tx, _member_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let mut map: HashMap<String, HashMap<u64, tokio::sync::mpsc::Sender<String>>> =
+            HashMap::new();
+        map.insert("qg:p1:d1".into(), HashMap::from([(1u64, ok_tx)]));
+        map.insert("qg:p2:d1".into(), HashMap::from([(2u64, full_tx)]));
+        map.insert("alice:d1".into(), HashMap::from([(3u64, member_tx)]));
+        let map = Mutex::new(map);
+        let payload = serde_json::json!({
+            "userIds": ["alice", "qg:p1", "qg:p2"],
+            "type": "canaquiz.game",
+            "data": { "gameId": "g", "event": "game.finished" }
+        });
+        let delivery = super::distribute_channel_event(&map, &payload).unwrap();
+        assert_eq!(delivery.targets, 3);
+        assert_eq!(delivery.guests_missed, 1);
+        assert_eq!(delivery.released_guests, Some(2));
+        let keys: Vec<String> = map.lock().unwrap().keys().cloned().collect();
+        assert_eq!(keys, vec!["alice:d1".to_string()]);
+        let text = ok_rx.recv().await.unwrap();
+        assert!(text.contains("game.finished"));
+        assert_eq!(ok_rx.recv().await, None);
+    }
+
+    #[test]
+    fn a_mid_game_payload_releases_nobody_and_one_without_recipients_is_dropped() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        let (tx, _rx) = tokio::sync::mpsc::channel::<String>(4);
+        let mut map: HashMap<String, HashMap<u64, tokio::sync::mpsc::Sender<String>>> =
+            HashMap::new();
+        map.insert("qg:p1:d1".into(), HashMap::from([(1u64, tx)]));
+        let map = Mutex::new(map);
+        let mid = serde_json::json!({
+            "userIds": ["qg:p1"],
+            "type": "canaquiz.game",
+            "data": { "gameId": "g", "event": "question.opened" }
+        });
+        let delivery = super::distribute_channel_event(&map, &mid).unwrap();
+        assert_eq!(delivery.released_guests, None);
+        assert!(map.lock().unwrap().contains_key("qg:p1:d1"));
+        assert!(super::distribute_channel_event(&map, &serde_json::json!({})).is_none());
     }
 
     #[tokio::test]
