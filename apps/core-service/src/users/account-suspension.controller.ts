@@ -19,6 +19,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { AccountSuspensionService, SUSPENSION_REASON_MAX } from './account-suspension.service';
+import { SuspendedSocketsService } from './suspended-sockets.service';
 
 /** Body of `POST /users/:id/suspension`: the text the suspended person is shown. */
 export class SuspendAccountDto {
@@ -45,7 +46,8 @@ export class AccountSuspensionController {
 
   constructor(
     private readonly suspensions: AccountSuspensionService,
-    private readonly sessions: AuthSessionsService
+    private readonly sessions: AuthSessionsService,
+    private readonly sockets: SuspendedSocketsService
   ) {}
 
   /** Whether `id` is suspended, since when and why: what the person page's Moderation tab shows. */
@@ -95,8 +97,11 @@ export class AccountSuspensionController {
     }
     const change = await this.suspensions.suspend(targetId, actorId, reason);
     const sessionsEnded = await this.sessions.revokeOthers(targetId, null);
+    // The third step, an event: the gateways close the sockets the account already holds. Run on a
+    // retry too, so a failure here is finished by asking again.
+    const gatewaysHeard = await this.sockets.announce(targetId);
     this.logger.log(
-      `[SUSPENSION] target=${targetId.slice(0, 8)} suspended (changed=${change.changed}) - ${sessionsEnded} session(s) ended`
+      `[SUSPENSION] target=${targetId.slice(0, 8)} suspended (changed=${change.changed}) - ${sessionsEnded} session(s) ended, ${gatewaysHeard} gateway(s) told`
     );
     return {
       ok: true,

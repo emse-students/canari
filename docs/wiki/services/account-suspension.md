@@ -96,7 +96,7 @@ of a page's store. Its flag stays off until the suspension crosses the port as a
 `mlsHost/sharedWorkerSuspension.test.ts` fails if the flag is flipped before the host names `AccountSuspendedError`.
 
 **What an already-open socket does** (the gateway holds no database and no suspension fact of its own, and a mirror in
-Redis would be a second truth to reconcile, so there is NO server-side close today):
+Redis would be a second truth to reconcile, so the close is an EVENT, never a poll and never a re-verify per socket):
 
 - The compliant client closes every socket the moment it learns of the suspension (`noteAccountSuspended` runs the
   stoppers registered with `onAccountSuspended`): the chat socket (`pauseSocket`, its timers and watchdogs stopped),
@@ -105,13 +105,29 @@ Redis would be a second truth to reconcile, so there is NO server-side close tod
   `resumeConnectionImpl`, the call's `connectSignalling`, the mail transport) and the chat loop stops BY TYPE on
   `AccountSuspendedError` (no log-out, no redirect, no wipe). The client learns of it from its first refused request
   or refresh, and the revocation of its sessions makes that quick: its next token renewal is refused.
-- **A modified client that keeps its socket open** keeps what the upgrade it already holds gives: it still receives
-  ciphertexts addressed to it (the server keeps them for the account anyway and hands them over at a lift), and the
-  gateway still routes its typing and presence signals and the call relay keeps its seat. It can send no message,
-  join nothing and reconnect nowhere: every HTTP request is a 403, its access token dies with its session, and a
-  dropped socket cannot be re-upgraded. So the residue is bounded to ONE already-open connection of a hostile client,
-  which can hear but not write. **Follow-up (not built here): the gateway re-verifying the credential on a frame it
-  already authenticates** would close it, at the price of a verify call per socket per interval; recorded in the backlog.
+- **The server closes the chat socket itself (2026-12-24).** `POST /api/users/:id/suspension` runs three steps: the
+  column and journal (one transaction), the end of every session, then `SuspendedSocketsService.announce`, which calls
+  chat-delivery-service `POST /api/internal/users/:userId/suspended`; that publishes `{ "userId" }` on the Redis channel
+  `chat:account_suspended`. Every chat-gateway subscribes (`subscribers.rs`, `ACCOUNT_SUSPENDED_CHANNEL`) and calls
+  `state::close_sockets_of_suspended`: each socket of that account on the process receives an in-band order
+  (`CLOSE_ACCOUNT_SUSPENDED`, a string no JSON frame can equal) that its send task answers with a Close frame, code
+  `4403`, reason `ACCOUNT_SUSPENDED`, then ends the socket (its `ConnectionGuard` leaves routing and presence as for any
+  end). The order is `send().await`, not `try_send`, so a slow reader's full channel still gets it. A client that
+  reconnects after the 4403 meets the 403 of the upgrade and, by design, the existing probe (`suspensionProbe.ts`), so the seat
+  of the 2026-12-22 reading should learn of the suspension without a request of its own (to read on dev).
+- **The failure rule.** The suspension is committed before the event: a failed call (chat-delivery down, Redis down) is
+  accused at ERROR and answered 503 to the admin, and asking again is idempotent and sends the event again, exactly like
+  the end of the sessions. `receivers: 0` (no gateway subscribed) is a WARN, not a refusal: no gateway then holds a
+  socket, or one is inside its five-second re-subscribe, which only a retry of the suspension covers.
+- **What is NOT closed.** The call service's signalling socket and the mail relay socket (`/api/mail/relay`) are not in
+  the chat gateway's `connected_users` map and are not reached by this event; both are authenticated at the upgrade
+  only, so a hostile client that kept either keeps that one connection until it drops. The chat socket was the one that
+  hears ciphertexts and routes presence, which is what the close removes. A gateway restarted after a missed event holds
+  no socket of the account (every socket died with it, and each upgrade is refused).
+- Tests: `chat-gateway` `handlers.rs` (`a_suspended_account_socket_is_closed_with_its_code_and_a_neighbour_is_not`, a real
+  socket; the mutation that drops the send-task arm fails it), `subscribers.rs` (`suspended_user_of`),
+  chat-delivery `internal.controller.suspension.spec.ts`, core `suspended-sockets.service.spec.ts` and the order and
+  retry cases of `account-suspension.controller.spec.ts`.
 
 ## Who may, and what is refused
 
@@ -157,7 +173,7 @@ suspension never touches. Decision and reasoning: [design page](../decisions/202
 
 ## Read on dev (2026-12-22, `1.12.2-alpha.4`)
 
-Two web seats on dev, a platform admin and a test account. The admin suspends the account from the person page (Moderation tab, a reason, one confirmation); the other seat, already open, kept its page and drew nothing until its next request - a reload then showed the one non-dismissible screen (the date, the reason, "Me deconnecter"), with the stored identity kept. The admin page then read "Ce compte est suspendu", and "Lever la suspension" (one confirmation) cleared it; the suspended seat's next load met the login page (a lift does not restore the sessions the suspension ended), and the ordinary password sign-in worked again, the PIN gate passing without a reset. The seat that is already open is the case the [open-socket entry](../backlog.d/gateway-closes-suspended-sockets.md) covers. Screenshots stay on the lead's machine.
+Two web seats on dev, a platform admin and a test account. The admin suspends the account from the person page (Moderation tab, a reason, one confirmation); the other seat, already open, kept its page and drew nothing until its next request - a reload then showed the one non-dismissible screen (the date, the reason, "Me deconnecter"), with the stored identity kept. The admin page then read "Ce compte est suspendu", and "Lever la suspension" (one confirmation) cleared it; the suspended seat's next load met the login page (a lift does not restore the sessions the suspension ended), and the ordinary password sign-in worked again, the PIN gate passing without a reset. The seat that is already open is the case the server-side socket close below now covers (built 2026-12-24, not yet read on dev). Screenshots stay on the lead's machine.
 
 ## Data and erasure
 

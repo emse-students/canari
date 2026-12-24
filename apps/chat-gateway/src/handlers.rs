@@ -1,7 +1,7 @@
 use axum::{
     extract::{
         Query, State,
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -755,6 +755,22 @@ async fn handle_socket(
             tokio::select! {
                 msg_opt = rx.recv() => {
                     match msg_opt {
+                        Some(msg) if msg == crate::state::CLOSE_ACCOUNT_SUSPENDED => {
+                            // The account was suspended while this socket was open: end it with
+                            // the code that says why. The compliant client already closed it; a
+                            // modified one that kept it hears nothing more.
+                            tracing::info!(
+                                "[suspension] closing {} - its account is suspended",
+                                conn_key_ping
+                            );
+                            let _ = ws_sender
+                                .send(Message::Close(Some(CloseFrame {
+                                    code: crate::state::SUSPENDED_CLOSE_CODE,
+                                    reason: crate::state::SUSPENDED_CLOSE_REASON.into(),
+                                })))
+                                .await;
+                            break;
+                        }
                         Some(msg) => {
                             if ws_sender.send(Message::Text(msg.into())).await.is_err() {
                                 break;
@@ -1710,6 +1726,51 @@ mod tests {
         assert!(
             socket.next().await.is_none(),
             "the socket must end after the closing handshake"
+        );
+    }
+
+    /// The suspension of an account closes the sockets it already holds (backlog entry of
+    /// 2026-12-22): the client reads a Close carrying 4403 and `ACCOUNT_SUSPENDED`, never the order
+    /// itself as a frame, and another account's socket is left alone.
+    #[tokio::test]
+    async fn a_suspended_account_socket_is_closed_with_its_code_and_a_neighbour_is_not() {
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = Arc::new(state());
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+
+        let ordered = crate::state::close_sockets_of_suspended(&state.connected_users, "user-1");
+        assert_eq!(ordered, 1, "only the suspended account's socket is ordered");
+
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+                assert_eq!(frame.reason.as_str(), crate::state::SUSPENDED_CLOSE_REASON);
+            }
+            other => panic!("a suspended account's socket must end on its Close, got {other:?}"),
+        }
+
+        // The neighbour is still routed: its entry is held and nothing was sent to it.
+        assert!(
+            state
+                .connected_users
+                .lock()
+                .unwrap()
+                .contains_key("user-2:device-1"),
+            "another account's socket left routing"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), neighbour.next())
+                .await
+                .is_err(),
+            "another account's socket was sent something"
         );
     }
 

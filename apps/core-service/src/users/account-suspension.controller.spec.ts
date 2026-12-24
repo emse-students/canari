@@ -18,8 +18,13 @@ function build(suspendedAt: Date | null = null) {
     refuseSessionsEndOfAdmin: jest.fn().mockResolvedValue(undefined),
   };
   const sessions = { revokeOthers: jest.fn().mockResolvedValue(3) };
-  const controller = new AccountSuspensionController(suspensions as never, sessions as never);
-  return { controller, suspensions, sessions };
+  const sockets = { announce: jest.fn().mockResolvedValue(1) };
+  const controller = new AccountSuspensionController(
+    suspensions as never,
+    sessions as never,
+    sockets as never
+  );
+  return { controller, suspensions, sessions, sockets };
 }
 
 describe('AccountSuspensionController', () => {
@@ -137,4 +142,43 @@ describe('AccountSuspensionController', () => {
       expect(guards).toEqual([NginxAuthGuard, GlobalAdminGuard]);
     }
   );
+});
+
+describe('AccountSuspensionController - the open sockets', () => {
+  it('tells the gateways after the sessions ended, on a retry as well', async () => {
+    const { controller, suspensions, sessions, sockets } = build();
+    const order: string[] = [];
+    sessions.revokeOthers.mockImplementation(async () => {
+      order.push('sessions');
+      return 1;
+    });
+    sockets.announce.mockImplementation(async () => {
+      order.push('sockets');
+      return 1;
+    });
+
+    await controller.suspend('target', 'actor', { reason: 'r' });
+    suspensions.suspend.mockResolvedValue({ changed: false, suspendedAt: new Date() });
+    await controller.suspend('target', 'actor', { reason: 'r' });
+
+    expect(sockets.announce).toHaveBeenCalledTimes(2);
+    expect(sockets.announce).toHaveBeenCalledWith('target');
+    expect(order).toEqual(['sessions', 'sockets', 'sessions', 'sockets']);
+  });
+
+  it('lets a failure to tell the gateways reach the admin, the suspension having committed', async () => {
+    const { controller, suspensions, sockets } = build();
+    sockets.announce.mockRejectedValue(new Error('503'));
+
+    await expect(controller.suspend('target', 'actor', { reason: 'r' })).rejects.toThrow('503');
+    expect(suspensions.suspend).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells nobody when the suspension is refused', async () => {
+    const { controller, sockets } = build();
+
+    await controller.suspend('Actor', ' actor ', { reason: 'r' }).catch(() => undefined);
+
+    expect(sockets.announce).not.toHaveBeenCalled();
+  });
 });
