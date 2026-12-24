@@ -132,6 +132,8 @@ aux membres.
 3. Cliquez pour payer : vous etes redirige vers la page de paiement Lydia ("Paiement Canari").
 4. Apres le paiement, votre statut de cotisant est enregistre automatiquement.
 
+Voir aussi [les cotisations expliquees](cotisations.md).
+
 Une cotisation peut etre **a vie** (payee une seule fois) ou **annuelle** (a renouveler chaque
 annee scolaire ; elle expire le 31 aout). Le type est indique par l'association.
 

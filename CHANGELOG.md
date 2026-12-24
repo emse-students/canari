@@ -3835,11 +3835,11 @@ The trend push dropped its `postId` (passed beside the fields `pushNotice` reads
 
 ### Fixed - a Cercle top-up parked for a member not yet signed in there is followed to its end
 
-Canari now re-sends a parked top-up every six hours until Le Cercle answers that it is credited, then records it delivered - and moves it to the failure list if Le Cercle answers an error instead; `/admin/cercle` lists the parked ones with their age, the weekly cleanup keeps them, a daily log line counts those waiting more than 7 days, and no status write can undo a delivery ([cotisations](docs/wiki/cotisations.md#outbound-canari---cercle-balance_topup-webhook)).
+Canari now re-sends a parked top-up every six hours until Le Cercle answers that it is credited, then records it delivered - and moves it to the failure list if Le Cercle answers an error instead; `/admin/cercle` lists the parked ones with their age, the weekly cleanup keeps them, a daily log line counts those waiting more than 7 days, and no status write can undo a delivery ([cotisations](docs/wiki/cotisations-cercle-topups.md#outbound-canari---cercle-balance_topup-webhook)).
 
 ### Fixed - a top-up paid for a member who has never signed in to Le Cercle is parked there and credited at first sign-in, instead of waiting for a retry
 
-Le Cercle answered `404` and Canari retried it on a backoff, so the credit landed minutes to hours after the first sign-in. Le Cercle now parks it and answers `202`, which Canari records as `parked`, off the failure ladder and re-sent every six hours until Le Cercle answers it credited; a `404` stays a failure ([cotisations](docs/wiki/cotisations.md#outbound-canari---cercle-balance_topup-webhook)).
+Le Cercle answered `404` and Canari retried it on a backoff, so the credit landed minutes to hours after the first sign-in. Le Cercle now parks it and answers `202`, which Canari records as `parked`, off the failure ladder and re-sent every six hours until Le Cercle answers it credited; a `404` stays a failure ([cotisations](docs/wiki/cotisations-cercle-topups.md#outbound-canari---cercle-balance_topup-webhook)).
 
 ### Fixed - the picker's merge-duplicate integration spec now runs in CI
 
@@ -4403,7 +4403,7 @@ The phone keeps its own list of the posts it displayed (nothing is sent to the s
 
 A tier granted or revoked in the same instant can no longer leave the recorded default one tier off;
 two comments that said a paid form is ranked like a settlement are corrected
-([cotisations](docs/wiki/cotisations.md#c-manual-grant-from-the-cotisations-tab-cash--retroactive)).
+([cotisations](docs/wiki/cotisations.md#how-a-user-becomes-a-cotisant)).
 
 ### Fixed - a catch-up lands in the open conversation in one render, and says it is running
 
@@ -7103,7 +7103,7 @@ no longer carries the dev-server pair, which the dev and local estates keep
 Clearing the cotisation mode is now refused (`409 COTISATION_MODE_IN_USE`) while a product or
 partnership card is reserved to cotisants, instead of leaving rows nobody can buy; the clear and the
 members-only saves are ordered on the association row
-([cotisations](docs/wiki/cotisations.md#product-member-gating--pricing)).
+([cotisations](docs/wiki/cotisations.md#gating-and-pricing-of-any-boutique-product)).
 
 ### Fixed - a crossed 1:1 pair can no longer lose both groups at boot
 
@@ -9116,7 +9116,7 @@ The caller now hears a soft canary phrase, looping, from the invite until the ot
 
 ### Fixed - the shop, the partnerships and the booking spaces follow the campus; the Cercle top-up may be reserved to cotisants
 
-/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31), [cotisations](docs/wiki/cotisations.md#outbound-canari---cercle-balance_topup-webhook)).
+/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31), [cotisations](docs/wiki/cotisations-cercle-topups.md#outbound-canari---cercle-balance_topup-webhook)).
 
 ### Added - a person seen in a conversation opens their profile
 
@@ -9497,7 +9497,7 @@ Every copy in the app now goes through one helper that confirms with a toast and
 
 ### Fixed - an unpriced base cotisation tier ranks lowest
 
-The base tier with no price used to be unrankable: its holder could not rise to a priced tier and the tier editor listed it last. It now ranks below every priced tier, on the server and in the editor, and no amount charged changes ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+The base tier with no price used to be unrankable: its holder could not rise to a priced tier and the tier editor listed it last. It now ranks below every priced tier, on the server and in the editor, and no amount charged changes ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Fixed - a locked iPhone on dev is rung: the dev compose forwards the APNs VoIP key to chat-delivery
 
@@ -9610,7 +9610,7 @@ The "already held - redelivered Welcome" seen on the rig's community rows was ne
 
 ### Changed - the cotisation tier editor reads as sentences, and no admin screen shows a technical key
 
-A rise between tiers is a fill-in sentence with a preview, tiers are listed cheapest first, and a new tier's key is derived from its label on the server and never shown or edited; the Achats tab names a Cercle top-up by its type and formats amounts in the reader's locale ([cotisations](docs/wiki/cotisations.md#the-tier-editor)).
+A rise between tiers is a fill-in sentence with a preview, tiers are listed cheapest first, and a new tier's key is derived from its label on the server and never shown or edited; the Achats tab names a Cercle top-up by its type and formats amounts in the reader's locale ([cotisations](docs/wiki/cotisations-tiers.md#the-tier-editor)).
 
 ### Fixed - on Android, the keyboard no longer covers the thread, and "+" opens its menu after the keyboard was put away
 
@@ -9706,7 +9706,7 @@ One writer for a call's record, fed a typed end reason (cancelled, declined, not
 
 ### Fixed - a cash sale records the preferential price when its beneficiary qualifies
 
-The Achats tab now shows the amount a cash sale will record, the member price when the beneficiary qualifies, and the cashier may type another; a free amount's bounds bind only a typed amount ([cotisations](docs/wiki/cotisations.md#c-manual-grant-from-the-cotisations-tab-cash--retroactive)).
+The Achats tab now shows the amount a cash sale will record, the member price when the beneficiary qualifies, and the cashier may type another; a free amount's bounds bind only a typed amount ([cotisations](docs/wiki/cotisations.md#how-a-user-becomes-a-cotisant)).
 
 ### Fixed - kicking a community member commits their removal at once, private salons included
 
@@ -9718,15 +9718,15 @@ The composer's text was one field for every conversation, so a draft or a shared
 
 ### Fixed - a paid form refuses a tier that is not a rise, and every undelivered payment is marked
 
-A form granting a cotisation tier now refuses a non-rise before any payment, like the shop; a form payment replayed or landing without a seat, and a payment for a product deleted meanwhile, are recorded paid and not granted ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+A form granting a cotisation tier now refuses a non-rise before any payment, like the shop; a form payment replayed or landing without a seat, and a payment for a product deleted meanwhile, are recorded paid and not granted ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Fixed - a tier rise is settled on what its checkout decided, and a payment not granted can be closed
 
-A cotisation rise is granted on the tier the buyer held when the checkout opened, so a price edited before the payment lands no longer leaves it ungranted; a payment paid for and not granted can be marked refunded, granted when it is a first tier or a rise, or recorded as delivered when the tier is already held as its own delivery, from the association's purchases, and the hourly report then stops counting it ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+A cotisation rise is granted on the tier the buyer held when the checkout opened, so a price edited before the payment lands no longer leaves it ungranted; a payment paid for and not granted can be marked refunded, granted when it is a first tier or a rise, or recorded as delivered when the tier is already held as its own delivery, from the association's purchases, and the hourly report then stops counting it ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Fixed - a cotisation tier is bought only as a rise over the one held
 
-A holder of a tier can no longer buy a cheaper, equally priced or unrankable sibling tier, which used to replace theirs, and the preferential price of a rise keeps applying across the academic-year rollover; the shop (`/shop`) now shows the price the checkout charges and no button for a tier it would refuse - the association page follows later - and a tier paid for but not granted is marked in the association's purchases and reported hourly ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+A holder of a tier can no longer buy a cheaper, equally priced or unrankable sibling tier, which used to replace theirs, and the preferential price of a rise keeps applying across the academic-year rollover; the shop (`/shop`) now shows the price the checkout charges and no button for a tier it would refuse - the association page follows later - and a tier paid for but not granted is marked in the association's purchases and reported hourly ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Fixed - a departed member's removal found by a roster diff is staged only on the published branch
 
@@ -9981,7 +9981,7 @@ A full-price viewer reads what holders of the linked tier pay; a product with no
 
 ### Fixed - the association page shows what the checkout charges, and a paid form's tier refusals say what happened
 
-The association page prints the preferential price and hides the button for a membership the checkout would refuse, as `/shop` does; both hide it when cotisations are disabled, and a holder of two tiers is no longer offered one the checkout refuses. A paid form naming a tier no longer sold, or the tier already held, now gets its own wording ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+The association page prints the preferential price and hides the button for a membership the checkout would refuse, as `/shop` does; both hide it when cotisations are disabled, and a holder of two tiers is no longer offered one the checkout refuses. A paid form naming a tier no longer sold, or the tier already held, now gets its own wording ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Fixed - a social-service refusal reached the app without its code
 
@@ -10001,19 +10001,19 @@ A raw tag grant accepts only one of the granting association's own tiers, a memb
 
 ### Fixed - a cotisation tier deleted while people still hold it no longer leaves them holding nothing
 
-Deleting a tier people hold is refused with their count, and a tag of a tier already gone ranks as a held tier with no price (a purchase of another tier is refused until a manager regrants) and only a manager's grant swaps it out ([cotisations](docs/wiki/cotisations.md#a-tier-deleted-while-people-still-hold-it)).
+Deleting a tier people hold is refused with their count, and a tag of a tier already gone ranks as a held tier with no price (a purchase of another tier is refused until a manager regrants) and only a manager's grant swaps it out ([cotisations](docs/wiki/cotisations-tiers.md#a-tier-deleted-while-people-still-hold-it)).
 
 ### Added - the server derives a new cotisation tier's key from its label
 
-`deriveVariantKey` on a membership product makes social-service build the tier key from the label, unique among the association's tiers, and `cotisation-options` says so with `tierKeyFromLabel`; an explicit key is still honoured for older clients ([cotisations](docs/wiki/cotisations.md#a-new-tiers-key-is-derived-from-its-label-server-2026-10-26)).
+`deriveVariantKey` on a membership product makes social-service build the tier key from the label, unique among the association's tiers, and `cotisation-options` says so with `tierKeyFromLabel`; an explicit key is still honoured for older clients ([cotisations](docs/wiki/cotisations-tiers.md#a-new-tiers-key-is-derived-from-its-label)).
 
 ### Fixed - a tier identifier shaped like an academic year is refused with a sentence that says why
 
-Creating or renaming a cotisation tier with an identifier such as `2024-2025` was refused with a generic error; the Cotisations tab now explains that such an identifier would be confused with the yearly membership tags, and suggests another ([cotisations](docs/wiki/cotisations.md#a-tier-deleted-while-people-still-hold-it)).
+Creating or renaming a cotisation tier with an identifier such as `2024-2025` was refused with a generic error; the Cotisations tab now explains that such an identifier would be confused with the yearly membership tags, and suggests another ([cotisations](docs/wiki/cotisations-tiers.md#a-tier-deleted-while-people-still-hold-it)).
 
 ### Fixed - a manager learns why a discounted tier price is refused, and a form granting a deleted tier says so
 
-The tier form explains a discounted price linked to no other tier of the association, and a paid form whose tier was deleted now says the membership no longer exists ([cotisations](docs/wiki/cotisations.md#rising-to-a-higher-tier)).
+The tier form explains a discounted price linked to no other tier of the association, and a paid form whose tier was deleted now says the membership no longer exists ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#rising-to-a-higher-tier)).
 
 ### Changed - an unseen device of a member is now asked about before it is added
 
@@ -11155,7 +11155,7 @@ core-service redacts `signature` in the Lydia call log like the two token fields
 
 ### Fixed - turning payments on platform-wide puts the withheld boutique products on sale
 
-Switching `payment_provider` away from `disabled` now tells social-service to release every product withheld by the payment gate (never one an admin deactivated, never an orphan of a deleted association), for each association whose payment target is ready; a partial release is answered by a typed code, and a global admin can retry it from the platform page. The canonical cotisation is now withheld like any other product. See [cotisations](docs/wiki/cotisations.md#a-product-withheld-for-want-of-a-payment-account-releases-itself).
+Switching `payment_provider` away from `disabled` now tells social-service to release every product withheld by the payment gate (never one an admin deactivated, never an orphan of a deleted association), for each association whose payment target is ready; a partial release is answered by a typed code, and a global admin can retry it from the platform page. The canonical cotisation is now withheld like any other product. See [cotisations](docs/wiki/cotisations-tiers.md#a-product-withheld-for-want-of-a-payment-account-releases-itself).
 
 ### Changed - commenting: a bigger box, identity choice, folded replies, errors beside the box
 
@@ -27576,7 +27576,7 @@ of each entry is in the git history (`git show 7262bd09f7:docs/changelog-archive
   the payment target rather than trusting the event, because readiness depends on the active
   provider. Migration `057` backfills the flag behind an `IF NOT EXISTS (column)` guard, so a CD
   replay cannot re-mark a withdrawn product.
-  ([cotisations](docs/wiki/cotisations.md#a-product-withheld-for-want-of-a-payment-account-releases-itself))
+  ([cotisations](docs/wiki/cotisations-tiers.md#a-product-withheld-for-want-of-a-payment-account-releases-itself))
 
 ### Added
 
@@ -27606,7 +27606,7 @@ of each entry is in the git history (`git show 7262bd09f7:docs/changelog-archive
   offering a press that always fails. Listings carry a server-resolved `viewerPrice` because only
   the server holds a viewer's promo and formation; profiles are fetched once per user across a whole
   page, and not at all when nothing on it prices on a profile.
-  ([cotisations](docs/wiki/cotisations.md#a-product-prices-on-the-same-grid-a-form-does))
+  ([cotisations](docs/wiki/cotisations-checkout-and-closing.md#a-product-prices-on-the-same-grid-a-form-does))
 
 ### Changed
 

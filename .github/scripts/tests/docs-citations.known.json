@@ -21,7 +21,6 @@
   "apps/core-service/src/version/version.service.ts -> docs/wiki/legacy-compatibility.md \"an event form newer than its server\" (no such heading)",
   "apps/core-service/src/version/version.service.ts -> docs/wiki/legacy-compatibility.md \"the presence ids in a URL\" (no such heading)",
   "apps/social-service/src/admin-queues/admin-queue-signal.service.ts -> docs/wiki/frontend/modules/admin.md \"The badges\" (no such heading)",
-  "apps/social-service/src/app.module.ts -> docs/wiki/cotisations.md \"One lock per buyer per association\" (no such heading)",
   "apps/social-service/src/associations/associations.service.may-act.spec.ts -> docs/wiki/permissions.md (no such page)",
   "apps/social-service/src/bookings/booking-notifications.service.ts -> docs/wiki/legacy-compatibility.md \"a notification TYPE the client does not know\" (no such heading)",
   "apps/social-service/src/bookings/slots.spec.ts -> docs/wiki/bookings-chantier.md \"a booking crosses the midnight between two open days\" (no such heading)",
