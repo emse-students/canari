@@ -1,7 +1,7 @@
 <script lang="ts">
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import { CornerDownRight, Building2, History, Phone } from '@lucide/svelte';
+  import { CornerDownRight, Building2, Forward, History, Phone } from '@lucide/svelte';
   import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import { MediaService } from '$lib/media';
@@ -54,6 +54,7 @@
   import type { MessagePickerOrigin } from '$lib/utils/chat/reactionPicker';
   import MessageInfoTooltip from './MessageInfoTooltip.svelte';
   import MessageReplyQuote from './MessageReplyQuote.svelte';
+  import { forwardedCaption } from '$lib/utils/chat/forwardedCaption';
   import type { QuotedVisual } from '$lib/utils/chat/quotedMedia';
   import MessageTextBody from './MessageTextBody.svelte';
   import MessageMetadata from './MessageMetadata.svelte';
@@ -124,6 +125,8 @@
     };
     /** The quoted photo or video when the thread holds the original (`quotedVisualMedia`). */
     replyToMedia?: QuotedVisual | null;
+    /** The quoted message is deleted now: the quote shows the placeholder, not its snapshot. */
+    replyToDeleted?: boolean;
     /** Emoji reactions attached to this message. */
     reactions?: MessageReaction[];
     /** User IDs who have read the message, shown in the info tooltip. */
@@ -243,6 +246,7 @@
     isSystem = false,
     replyTo,
     replyToMedia = null,
+    replyToDeleted = false,
     reactions = [],
     readBy = [],
     isLastOwn = false,
@@ -469,6 +473,12 @@
     replyTo ??
       (envelope.kind === 'text' || envelope.kind === 'media' ? envelope.replyTo : undefined)
   );
+  /** True for a message its author forwarded (`TextMsg.forwarded` / `MediaMsg.forwarded`). */
+  let isForwarded = $derived(
+    !isDeleted &&
+      (envelope.kind === 'text' || envelope.kind === 'media') &&
+      envelope.forwarded === true
+  );
   let mediaRef = $derived(envelope.kind === 'media' ? envelope.media : null);
   /**
    * A CanaReel sent in this conversation: a tile that fetches NOTHING until it is tapped (the
@@ -626,6 +636,9 @@
   /** The caption names people already on the page, so it carries given names (the profile's `firstName`), not "Nils FERAL". */
   const senderFirstName = $derived(
     getUserFirstNameSync(senderId, senderDisplayName, nicknameScope ?? undefined)
+  );
+  const forwardedLine = $derived(
+    forwardedCaption({ headerShown: senderHeaderShown, isOwn, senderName: senderFirstName })
   );
   const quotedFirstName = $derived(
     getUserFirstNameSync(
@@ -1378,6 +1391,16 @@
           : 'items-start'} {replyDragPx !== 0 ? 'message-swipe-reply-active' : ''}"
         style:transform={replyDragPx !== 0 ? `translate3d(${replyDragPx}px, 0, 0)` : undefined}
       >
+        {#if isForwarded}
+          <!-- Same line, icon and inset as the reply caption (`MessageReplyQuote`). -->
+          <div
+            data-forwarded-caption
+            class="text-text-muted mb-1 flex max-w-full items-center gap-1 px-3 text-xs"
+          >
+            <Forward size={13} class="shrink-0" aria-hidden="true" />
+            <span class="text-fade"><EmojiText text={forwardedLine} /></span>
+          </div>
+        {/if}
         {#if effectiveReplyTo}
           <MessageReplyQuote
             replyId={effectiveReplyTo.id}
@@ -1390,6 +1413,7 @@
             {currentUserId}
             headerShown={senderHeaderShown}
             quotedMedia={replyToMedia}
+            parentDeleted={replyToDeleted}
             {onNavigateToMessage}
           />
         {/if}
@@ -1445,7 +1469,8 @@
               : ''} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : getBubbleShapeClass(
-                  effectiveReplyTo && !isPictureQuote(effectiveReplyTo.content, !!replyToMedia)
+                  effectiveReplyTo &&
+                    (replyToDeleted || !isPictureQuote(effectiveReplyTo.content, !!replyToMedia))
                     ? stackedQuotePosition(groupPosition)
                     : groupPosition,
                   isOwn

@@ -216,11 +216,9 @@ body like any attachment, so nothing in the cryptography changes. Two things are
   never "class is chat-reel". A moderator is not the uploader, and the allowlist still holds because
   the OWNER named is the author the row proves.
 
-**To verify before the build (WP-RC-0, not asserted here):** who may `GET /api/media/:id` for a blob a
-salon message cites - the table says "owner or group member", and a salon has no MLS group in that
-sense. If any JWT may fetch it (a member who left keeps the CEK only if they cached the message, but
-the blob stays fetchable until it expires), say so in the page and accept it explicitly: it is
-consistent with every other salon attachment today.
+**Verified for RC-8 (2026-12-24, [section 23](#23-what-the-salon-package-rc-8-built-2026-12-24)):** any
+signed-in account may `GET /api/media/:id` for a blob a salon message cites - there is no membership
+check, accepted explicitly (the key travels in the sealed message), the same as every salon attachment.
 
 ### 2.4 What the recipient sees after expiry
 
@@ -1232,10 +1230,10 @@ filters, the cap, the mute and block reads are as written here.
 - **Search** filters, locally, on what the client already holds: the conversation name, the DM
   peer's display name, the salon and community names. No server search.
 - **Listed**: the DMs and groups the member belongs to (a group not ready to send queues like any
-  message); the salons where (a) RC-8 has shipped - before it no salon is listed, as the
-  in-conversation camera films in no salon today (`reelMessages = !isChannel`, section 13); (b) the member holds `SEND_MESSAGES` in that
-  channel's roles; (c) the member is not muted in the community; (d) the salon is not read-only
-  for them. **Not listed**: a DM with a person the member blocked, a pending invitation or message
+  message); the salons where (a) RC-8 has shipped (it has, section 23: the in-conversation
+  camera films in a salon too); (b) the member holds `SEND_MESSAGES` in that
+  channel's roles; (c) the member is not muted in the community - **a condition that does not exist in
+  the code, see section 23**; (d) the salon is not read-only for them. **Not listed**: a DM with a person the member blocked, a pending invitation or message
   request, a conversation the member left.
 - **The list is a courtesy, the server the authority**: a permission withdrawn between the sheet
   and the send is a failure of THAT send only (15.2).
@@ -1729,8 +1727,9 @@ each phone as the sender** unless it says otherwise; evidence in section 20's sh
 | 12 | **The lock screen** (B-reel) for a take sent to G, B's app killed | "CanaReel" in FR and EN, under G's title |
 | 13 | **No salon is offered** | no salon in the sheet; a salon's camera still takes photos only |
 
-**The salon rows (a salon target, a salon moderator's purge read as a tombstone in a DM) wait for
-RC-8** and are not preconditions of this flip (D-salons-later).
+**The salon rows (a salon target, a salon moderator's purge read as a tombstone in a DM) waited for
+RC-8**, which is built since 2026-12-24: their readings are in [section 23](#23-what-the-salon-package-rc-8-built-2026-12-24),
+no longer a precondition of anything.
 
 **Retaken on the screens of section 22 (2026-11-16).** The redesign moved the buttons and the list,
 not the outbox, the server or the push, so a row whose pass condition reads only those stands where
@@ -1800,7 +1799,7 @@ and its one file) is unchanged.
   `ForwardMessageModal` uses it with ONE untitled section and its own arrow; its behaviour is
   unchanged, and `ForwardMessageModal.svelte.test.ts` was run against the component before AND after
   the refactor (7 of 7 both times). The list can draw a salon row (the forward picker does); the reel
-  sheet lists none until RC-8 ([reels-in-salons](../../backlog.d/social-spaces-audience-and-communities.md#canareels-sent-to-community-salons-rc-8-the-salon-send-path-and-the-salon-rows-of-envoyer-), `1.7.1`).
+  sheet lists the salons where the member may post since RC-8, [section 23](#23-what-the-salon-package-rc-8-built-2026-12-24) ([reels-in-salons](../../backlog.d/social-spaces-audience-and-communities.md#canareels-sent-to-community-salons-rc-8-the-salon-send-path-and-the-salon-rows-of-envoyer-), `1.7.1`).
 - **Every rule of the sheet holds**: the cap (`chatReelTargetCap`; a pre-ticked conversation counts),
   the mute check on "Publier", the 60 s limit and the silenced take withholding the chats, the block
   read, one upload shared by every target, "Supprimer partout".
@@ -1818,3 +1817,73 @@ and its one file) is unchanged.
   `ForwardMessageModal.svelte.test.ts` (the factored list, behaviour unchanged).
 - **Readings**: rows 2, 3, 11 and 13 of [21.4](#214-the-bench-readings-before-the-flip) are taken on
   these screens; the others stand.
+
+## 23. What the salon package (RC-8) built (2026-12-24)
+
+A reel can be sent to a community salon, from the camera of the salon, the CanaReels tab and the
+"Envoyer à..." sheet. Charter: principle 1 (the message stays the member's, sealed like any salon
+message), 2 (the take is durable from the tap), 7 (the salon path reuses what a salon attachment is).
+It is behind the same switch as the rest (`CHAT_REEL_WRITER_ENABLED`).
+
+- **A salon has no MLS group, so no shared outbox take.** `sendChatReelTakeTo` splits its targets: DMs and
+  groups keep the one take and N sends of [section 17](#17-what-the-multi-target-outbox-rc-13-built-2026-11-01); each salon gets its own salon ATTACHMENT
+  (`sendReelToSalons` -> `startSalonAttachment`), drawn at the tap with a reel-tile placeholder,
+  and kept in the salon ledger with its raw file like any salon file, so a kill resumes it. A press to
+  3 salons is 3 uploads of the same prepared file, never one shared blob: a salon moderator's purge
+  therefore ends THAT salon's file only (15.4 still holds for a feed post, which keeps its own hold).
+  With "Publier" ticked too, the salons do not wait for the post's upload (they never adopt it).
+- **The raw take is encoded once for all the salons** (`salonReelPrepare.ts`): the chat profile under the
+  server's chat cap, through the DM outbox's own `prepareQueuedChatReel` and the shared encoder lease.
+  The encode is shared by identity of the raw `File`; one salon cancelling never stops the others', it
+  stops only when every waiter left. The salon attachment encodes BEFORE its first byte leaves
+  (`prepareReelStep`), then replaces the kept raw file and its ledger entry by the prepared ones, so a
+  kill after that resumes the upload session of the exact bytes; a kill DURING the encode resumes from the
+  raw take and encodes it again - and each of N resumed salons encodes it on its own (the shared encode is
+  keyed by the identity of the in-memory `File`, which a restart loses: every resumed row reads its own
+  copy of the kept raw bytes), so after a restart N salons cost N encodes, one at a time behind the lease
+  (the common press, no kill, still encodes once). The prepared file is written under a FRESH blob id
+  (`<messageId>:p`), the ledger entry is rewritten to point at it (`attachment.blobId`), and only then is the
+  raw blob dropped, so a kill or a refused write between the steps leaves the old entry resolving; a salon
+  whose shared encode was stopped by another salon's cancel parks for a Retry (and a salon asking after the last
+  waiter left starts a fresh encode), never stays 'preparing'. A refusal of the preparer is the preparer's own sentence; an encoder the
+  app leaving the view stopped parks the row for a Retry (the DM outbox re-prepares by itself on the
+  return, the salon path does not yet); a take with no preparer is parked, never uploaded raw.
+- **The file is a `chat-reel`** (swept by age, counted in the member's chat-reel budget, always
+  through a resumable session) and **the message declares it**: `reelMediaId` in clear beside the
+  ciphertext, on every post of the send (the first and each retry), which is what lets a moderator's
+  delete purge it (`chat-reel-purge`, 15.4, built in RC-14). The id travels `deliverSalonAttachment` ->
+  `SalonSend.reelMediaId` -> `sendEncryptedChannelMessage` -> `SalonPost.reelMediaId`.
+- **Who may fetch the file - verified, accepted** (the WP-RC-0 question of 2.3): `GET /api/media/:id` asks a
+  valid access token and nothing else (media-service knows no membership; it is never told who asks).
+  A non-member who learned the id gets opaque bytes: the key is inside the sealed salon message. Same
+  guarantee as every salon attachment. A membership check would put a social-service call in front of
+  every range request of a video. Pinned by `media.controller.download-access.spec.ts`; reversible
+  there.
+- **Which salons the sheet lists** (`sendableSalonIds`): those whose community the member sees, where the
+  server says the viewer may write (`canWrite`, the write policy applied to their roles: it covers a
+  read-only salon) and read (`hasAccess`); an absent verdict reads as allowed, as the composer reads it.
+  **"Not muted in the community" is NOT a condition**: the account mute sanctions posts and comments and
+  `ChannelService.sendMessage` does not read it, and there is no community-level mute in the code (only a
+  per-salon notification level). The wiki line of 15.8 named a rule that does not exist.
+- **The salon's own camera** (`ChatArea` passes `reelMessages` to the composer, whose composer only
+  exists where the member may write) films and sends in one tap to that salon, as in a DM.
+- **Tests**: `salonAttachmentSend.reel.test.ts` (prepare, keep the prepared file, declare, refusals),
+  `salonReelPrepare.test.ts` (one encode, cancels), `useMessaging.reelTakeTo.svelte.test.ts` (the split,
+  the salon camera), `channelCrypto.test.ts` (the declaration on the wire), `reelSendTargets.test.ts`
+  and `ReelSendSheet.svelte.test.ts` (the listing), `media.controller.download-access.spec.ts`.
+- **Left**: the salon readings, below; re-preparing a stopped encode on the return to the view; ONE file
+  shared between the salons, the DMs and the feed of one press (15.1, 15.5): a salon uploads and encodes its
+  own, so a press to a DM and a salon is two encodes and two files. The saving would be real (one upload of
+  a minute of video) but needs a salon send to adopt the outbox take's upload, which a salon, with no outbox
+  row, cannot yet do.
+
+**The readings (Mi 9T on a pre-release, and dev web), a salon target and a salon moderator's purge read
+as a tombstone in a DM:** on a build carrying this, with a rig community of two members and a salon each
+may write in, (1) film from the salon's own camera: the bubble draws at once as a reel tile with its ring,
+the other account's tile plays; (2) from the CanaReels tab tick the salon AND a DM AND a group: three
+bubbles, each plays, ONE encode in the log (`[reel-salon] encoding a take ... (once for every salon)`); (3) a
+read-only salon and a salon of another community are absent from the sheet; (4) kill the app during
+the preparation, relaunch: the salon bubble comes back and goes; (5) a salon moderator deletes the
+salon bubble: the other member's tile of THAT salon reads "CanaReel supprimé" on tap (`410`), and the
+copy of the same take sent in the same press to a DM still plays - the salon's file is its own, so the
+"purged everywhere" of 15.4 does not reach a DM here; read both and write the result in this section.

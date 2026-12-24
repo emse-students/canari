@@ -107,6 +107,44 @@ describe('form blocks', () => {
       );
     });
 
+    it('a section is a page break that may hold no text; a confirmation holds text and is unique (G-SECTIONS, G-CONFIRM)', () => {
+      const section = (over: Record<string, unknown> = {}) => ({
+        id: 'b_sec',
+        type: 'section_block',
+        label: 'Page 2',
+        required: false,
+        ...over,
+      });
+      const confirmation = (over: Record<string, unknown> = {}) => ({
+        id: 'b_conf',
+        type: 'confirmation_block',
+        label: '',
+        description: 'Merci, **a samedi**',
+        required: false,
+        ...over,
+      });
+      expect(isFormBlock(section())).toBe(true);
+      expect(isFormBlock(confirmation())).toBe(true);
+      expect(questionItemsOf([question(), section(), confirmation()])).toHaveLength(1);
+      expect(() =>
+        normaliseFormBlocks([
+          question(),
+          section({ label: '' }),
+          question({ id: 'q2' }),
+          confirmation(),
+        ])
+      ).not.toThrow();
+      expect(refusal(() => normaliseFormBlocks([confirmation({ description: '' })]))).toEqual(
+        expect.objectContaining({ code: FORM_BLOCK_INVALID, itemId: 'b_conf' })
+      );
+      expect(
+        refusal(() => normaliseFormBlocks([confirmation(), confirmation({ id: 'b_conf2' })]))
+      ).toEqual(expect.objectContaining({ code: FORM_BLOCK_INVALID, itemId: 'b_conf2' }));
+      expect(refusal(() => normaliseFormBlocks([section({ required: true })]))).toEqual(
+        expect.objectContaining({ code: FORM_BLOCK_INVALID, itemId: 'b_sec' })
+      );
+    });
+
     it('refuses a question whose condition names a block', () => {
       const dependent = question({
         id: 'q2',

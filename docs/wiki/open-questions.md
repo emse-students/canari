@@ -617,7 +617,7 @@ join REPLACES the first.** call-service already evicts a seated user's sibling d
 the group client treats the replaced device as gone. The alternative - keys per DEVICE
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
-[calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
+[calls](frontend/modules/calls-group-mesh.md#one-key-per-sender); the check that it holds end
 to end is [a reading, PASS on dev 2026-12-14](device-verification.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
@@ -814,7 +814,7 @@ own moderation leave a trace its co-moderators read?
 Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
 the phone's own unlock still required (option B, not B')
 ([decision 12](decisions/owner-decisions-of-2026-12-05.md); how it is built:
-[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+[calls](frontend/modules/calls-answer-without-app-lock.md#why-the-lock-is-not-cryptographic-on-a-phone)).
 
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 

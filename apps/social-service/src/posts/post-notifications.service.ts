@@ -1569,8 +1569,14 @@ export class PostNotificationsService {
    * Marks the named notification rows read for a user, under the same lock: a page that is their
    * target was seen (`postNotifStore.seeRoute`). Another account's id matches nothing.
    */
-  async markRowsRead(userId: string, ids: string[]) {
-    if (ids.length > 0) await markReadUnderLock(this.notifRepo.manager, userId, { ids });
+  async markRowsRead(userId: string, ids: string[], upTo?: Date) {
+    // A bound in the future names rows that cannot exist yet: clamped to now so it never reads a row
+    // that arrives after the request. No ids and no bound is a no-op.
+    const now = new Date();
+    const bound = upTo && upTo.getTime() > now.getTime() ? now : upTo;
+    if (ids.length > 0 || bound) {
+      await markReadUnderLock(this.notifRepo.manager, userId, { ids, upTo: bound });
+    }
     return { ok: true };
   }
 

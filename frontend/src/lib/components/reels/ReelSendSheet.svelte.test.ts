@@ -6,8 +6,8 @@ import type { Conversation } from '$lib/types';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
 /**
- * "Envoyer a..." (RC-12): the feed row first, DMs and groups after it in the list's order, never a
- * salon; ticks counted against the server's cap with a sentence; chats withheld from a silenced or a
+ * "Envoyer a..." (RC-12): the feed row first, DMs and groups after it in the list's order, a salon only
+ * where the member may post (RC-8); ticks counted against the server's cap with a sentence; chats withheld from a silenced or a
  * too-long take; a muted member cannot tick the feed. The sheet decides nothing - it reports the ticks.
  */
 afterAll(adoptTransitionAnimations());
@@ -84,7 +84,15 @@ const baseRows = () => [
   convo('d-1', 'Dana', 5, { conversationType: 'direct', directPeerId: 'peer-dana' }),
 ];
 const rows = new SvelteMap(baseRows());
-const host = { conversations: () => rows.entries(), userId: () => ME };
+/** The communities the salons belong to, with the server's verdict on the viewer's right to post. */
+const workspaces = vi.hoisted(() => ({
+  list: [] as Array<{ name: string; channels: Array<{ id: string; canWrite?: boolean }> }>,
+}));
+const host = {
+  conversations: () => rows.entries(),
+  userId: () => ME,
+  workspaces: () => workspaces.list,
+};
 const video = () => new Blob(['v'], { type: 'video/mp4' });
 
 const mounted: Record<string, unknown>[] = [];
@@ -94,6 +102,7 @@ let onclose = vi.fn();
 beforeEach(() => {
   mute.muted = false;
   mute.hang = false;
+  workspaces.list = [];
   blocked.ids = [];
   blocked.mode = 'ok';
   rows.clear();
@@ -153,10 +162,28 @@ const feed = () => document.querySelector<HTMLButtonElement>('[data-reel-send-fe
 const submit = () => document.querySelector<HTMLButtonElement>('[data-reel-send-submit]')!;
 
 describe('ReelSendSheet', () => {
-  it('puts "Publier" first, then the conversations by recency and no salon', async () => {
+  it('puts "Publier" first, then the conversations by recency and no salon while no community names one', async () => {
     await open();
     const focusables = [...document.querySelectorAll('[role="checkbox"]')];
     expect(focusables[0]).toBe(feed());
+    expect(rowKeys()).toEqual(['g-new', 'd-1', 'g-old']);
+  });
+
+  it('lists a salon the member may post in, under its community, and ticks it like any row (RC-8)', async () => {
+    workspaces.list = [{ name: 'BDE', channels: [{ id: 'channel_s', canWrite: true }] }];
+    await open();
+    // The salon is the most recent row; "Recents" keeps the list's own order.
+    expect(rowKeys()).toEqual(['channel_s', 'g-new', 'd-1', 'g-old']);
+    expect(row('channel_s').textContent).toContain('BDE');
+    row('channel_s').click();
+    await settle();
+    submit().click();
+    expect(onsend).toHaveBeenCalledWith({ feed: false, targetKeys: ['channel_s'] });
+  });
+
+  it('withholds a salon the viewer may not post in (read-only), however recent', async () => {
+    workspaces.list = [{ name: 'BDE', channels: [{ id: 'channel_s', canWrite: false }] }];
+    await open();
     expect(rowKeys()).toEqual(['g-new', 'd-1', 'g-old']);
   });
 

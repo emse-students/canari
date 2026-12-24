@@ -478,6 +478,8 @@ export async function sendEncryptedChannelMessage(
     resentByQueue?: boolean;
     /** The text calls every member (`@tous`) - see `SalonPost.mentionsEveryone`. */
     mentionsEveryone?: boolean;
+    /** The CanaReel the message carries - see `SalonPost.reelMediaId`. */
+    reelMediaId?: string;
   }
 ): Promise<ChannelRowAck | null> {
   const channel = rawChannelId(channelId);
@@ -487,6 +489,7 @@ export async function sendEncryptedChannelMessage(
     ...(mentionedUserIds && mentionedUserIds.length ? { mentionedUserIds } : {}),
     ...(options?.silent ? { silent: true } : {}),
     ...(options?.mentionsEveryone ? { mentionsEveryone: true } : {}),
+    ...(options?.reelMediaId ? { reelMediaId: options.reelMediaId } : {}),
   };
   const sealed = await sealChannelMessage(
     channel,

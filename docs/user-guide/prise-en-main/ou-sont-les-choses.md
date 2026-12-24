@@ -19,10 +19,10 @@
 
 ## Pour retrouver une fonction
 
-1. Cherchez son nom dans [la carte du wiki](../../wiki/index.md).
-2. La page décrit les fichiers à ouvrir. Sinon, cherchez la route ou le texte affiché dans le code.
+1. Cherche son nom dans [la carte du wiki](../../wiki/index.md).
+2. La page décrit les fichiers à ouvrir. Sinon, cherche la route ou le texte affiché dans le code.
 3. Les règles apprises à la dure sont dans [durable-rules](../../wiki/durable-rules.md), classées par
-   zone : lisez la section de la zone avant de la modifier.
+   zone : lis la section de la zone avant de la modifier.
 
 ## Vocabulaire
 

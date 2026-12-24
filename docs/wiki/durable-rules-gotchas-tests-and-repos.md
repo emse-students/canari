@@ -31,7 +31,7 @@ This page lists traps that make a build, a lint run, a push or a test report som
 
 ### Time, timezones and Windows
 
-- **A database timestamp is two hours behind the wall clock a test wrote down: convert, never change the server clock.** Because Postgres stores UTC and the production host runs `Europe/Paris`. See [testing-methodology](testing-methodology.md#environment-traps-that-read-as-application-bugs).
+- **A database timestamp is two hours behind the wall clock a test wrote down: convert, never change the server clock.** Because Postgres stores UTC and the production host runs `Europe/Paris`. See [testing-methodology](testing-methodology-environment-traps.md#environment-traps-that-read-as-application-bugs).
 - **Pass `newline='\n'` (or write bytes) when a Python script writes a file on Windows.** Because text mode rewrites every line ending and the diff hides it. See [development](development.md#editing-files-from-a-script-on-windows).
 - **Compile Android Rust from Windows as the only local check of `#[cfg(android)]` code, and read it as proof of compilation only.** See [development](development.md#compiling-android-rust-from-windows).
 - **Git Bash rewrites a leading-slash argument into a Windows path: pass `MSYS_NO_PATHCONV=1 bun ... --route /posts`, or run from PowerShell.** Because the program receives `C:/Program Files/Git/posts` and cannot tell; the malformed URL aborted a Rust WebView app. When a tool behaves impossibly under Git Bash, print the argument it actually received first. A boundary that cannot unwind owes a `Result`, not an `unwrap`.
@@ -99,7 +99,7 @@ This page lists traps that make a build, a lint run, a push or a test report som
 
 ## See also
 
-- [testing-methodology](testing-methodology.md#environment-traps-that-read-as-application-bugs)
+- [testing-methodology](testing-methodology-environment-traps.md#environment-traps-that-read-as-application-bugs)
 - [development](development.md)
 - [cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)
 - [ecosystem-convergence](ecosystem-convergence.md#11-the-cross-repo-convergence-plan-repo-by-repo)

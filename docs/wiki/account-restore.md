@@ -139,7 +139,7 @@ life, and the key's copy in the Google backup with it - clearing the key on the 
 reach a backup already taken. This is the SAME residual the refresh row already has (the session
 is alive, only this phone forgot it); the restore makes it reachable from a restored phone.
 
-**A durable sign-out closes the general "session row alive after sign-out" residual where the app carries its own credential (owner, 2026-12-21); the restore-key residual itself stays open, Android-only.** On a
+**A durable sign-out closes the general "session row alive after sign-out" residual where the app carries its own credential (owner, 2026-12-21); the Android half is built the same way (below).** On a
 runtime that carries the refresh credential itself (`usesBodyRefreshTransport`: iOS, a desktop
 `tauri://` build, a plain-HTTP estate), the sign-out MOVES the credential, in one save, from the
 live key into its own record in the same protected store file (`pending_revocations`, a list), and
@@ -155,12 +155,20 @@ proven-loaded store of #5095 (a store that cannot be proven to hold the file's c
 a file holding only parked tokens is proven through the last-event marker, since it has no live
 credential). Tests: `auth.durableSignOut.test.ts`, `nativeRefreshToken.test.ts`.
 
-**Still open: Android, where the credential is an HttpOnly cookie.** The restore key lives on
-Android, and Android keeps its session in the WebView's cookie jar, which the page cannot read, so
-there is no token to park and a retry from the page would present whatever cookie the jar holds
-THEN (possibly a new sign-in's). Closing it needs a native read of the cookie at sign-out or a
-server-side route that revokes by session id; it stays in the
-[backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p3---a-sign-out-that-never-reached-the-server-leaves-a-restore-key-alive-in-the-google-backup).
+**Android, where the credential is an HttpOnly cookie (built, lead, 2026-12-24; route (a) of the 2026-12-22 design, reversible).**
+At sign-out `read_webview_refresh_cookie` (`commands/cookies.rs`, `CookieManager.getCookie`) returns ONLY the
+`canari_refresh` value, and only for an estate's exact logout URL (allowlisted in Rust: not a general HttpOnly read). It is
+parked in the same protected file and list (`parkCarriedTokenForRevocation`), already excluded from every Android backup
+channel (`data_extraction_rules.xml`, `allowBackup=false`); only after the park is the jar cookie expired
+(`expire_webview_refresh_cookie`). The first request and each retry present the value in `X-Canari-Refresh`, a retry with
+`credentials: 'omit'` (the jar's cookie belongs to whoever signed in since). `/logout` reads that header from the app's
+origin and ONLY it (`logoutDecision`): one that does not verify revokes NOTHING and never falls back to the cookie, and
+the cookie is expired only when it names the same session. Server-side the header grants nothing the cookie did not; the
+CLIENT gains a script-visible copy of the credential for one sign-out, hence the allowlist. A session id alone still
+revokes nothing (route (b) stays rejected). A failed read or park leaves the jar cookie, so the sign-out goes as before.
+Tests: `auth.androidSignOut.test.ts`, `cookies.rs`, `auth.controller.spec.ts`. **Owed on the Mi 9T:** sign in, airplane
+mode, sign out, confirm the jar holds no `canari_refresh`, leave airplane mode, confirm `revocation retry (online):
+answered 200 - erased` and the session row gone. The JNI code compiles only for the Android target.
 
 **Server-side theft.** The tables hold public keys and session ids. A database leak yields nothing
 that signs in (unlike a refresh token, which is a bearer secret).

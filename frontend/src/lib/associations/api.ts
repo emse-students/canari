@@ -309,6 +309,11 @@ export interface Association {
   documentQuotaBytes: number;
   createdBy: string;
   memberCount?: number;
+  /**
+   * Its audience rules, served by the directory and "my associations" reads: what the shared label
+   * (`disambiguate.ts`) separates two homonyms by. Absent on a read that does not carry it.
+   */
+  reach?: AudienceRule[];
   role?: string;
   /** Bitmask of AssociationPermissionFlag (from `/api/associations/me/list`). */
   permissions?: number;
@@ -2391,7 +2396,7 @@ export interface CreateProductPayload {
   variantKey?: string;
   /**
    * Membership only: let the server derive a new named tier's `variantKey` from `name`. The admin
-   * screen sends this and never a key - the key is a technical id no person types (cotisations.md).
+   * screen sends this and never a key - the key is a technical id no person types (cotisations-tiers.md).
    */
   deriveVariantKey?: boolean;
   /** Ordinal rank of this tier for future "tier >= N" checks (WP-COT-8, unused today). */

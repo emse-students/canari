@@ -33,6 +33,15 @@ import {
   OWED_POST_VOTE,
 } from '$lib/posts/postSetWritesOwed';
 import { deliverPersonFollow, OWED_PERSON_FOLLOW } from '$lib/follows/followWritesOwed';
+import {
+  deliverAssociationFollow,
+  OWED_ASSOCIATION_FOLLOW,
+} from '$lib/follows/associationFollowWritesOwed';
+import { deliverBellRead, OWED_BELL_READ } from '$lib/notifications/bellReadWritesOwed';
+import {
+  deliverPreferences,
+  OWED_NOTIFICATION_PREFERENCES,
+} from '$lib/notifications/preferencesWritesOwed';
 import { deliverUserBlock, OWED_USER_BLOCK } from '$lib/users/blockWritesOwed';
 import {
   deliverCommentDelete,
@@ -229,6 +238,21 @@ const personFollow: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverPersonFollow(entry, userId);
 };
 
+const associationFollow: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverAssociationFollow(entry, userId);
+};
+
+const bellRead: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverBellRead(entry, userId);
+};
+
+const notificationPreferences: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverPreferences(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit, salonReady);
@@ -242,4 +266,7 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_COMMENT_DELETE, commentDelete);
   registerOwedHandler(OWED_USER_BLOCK, userBlock);
   registerOwedHandler(OWED_PERSON_FOLLOW, personFollow);
+  registerOwedHandler(OWED_ASSOCIATION_FOLLOW, associationFollow);
+  registerOwedHandler(OWED_BELL_READ, bellRead);
+  registerOwedHandler(OWED_NOTIFICATION_PREFERENCES, notificationPreferences);
 }

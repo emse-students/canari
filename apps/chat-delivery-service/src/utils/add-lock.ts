@@ -70,6 +70,14 @@ const RELEASE_IF_TOKEN =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 /**
+ * Pushes the key's expiry to ARGV[2] seconds from now only if it holds exactly ARGV[1] - this
+ * acquisition's value - atomically. A lock that expired (or was retaken) is NOT recreated: a renew
+ * extends what its holder still holds, it never takes anything.
+ */
+const RENEW_IF_TOKEN =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end";
+
+/**
  * LEGACY - a release that names no token (`legacy-compatibility.md`): deletes the key if this
  * device holds it under ANY acquisition - the bare owner a server before the token wrote (ARGV[1]),
  * or a token value of the same owner (prefix ARGV[2]). It keeps a client that predates the token
@@ -155,4 +163,42 @@ export async function releaseAddLock(
     `[RELEASE_LOCK] group=${holder.groupId} owner=${owner} released=${released} by=${token ? 'token' : 'owner-legacy'} via=${door}${owed === true ? ' owed=true' : ''}`
   );
   return released;
+}
+
+/**
+ * Renews the group's add-lock for the acquisition `token` names, to a FULL {@link ADD_LOCK_TTL_SEC}
+ * from now. Called by a holder at each rebuild of a lost commit race: every rebuild adds round
+ * trips, so a long chain could outlive the lifetime a single Add was sized for and let a second
+ * Add take the lock while the first still stages (review of #2416). The lifetime stays the
+ * server's number; the client only says "I am still working".
+ *
+ * A token is REQUIRED: a renew is newer than the token, so there is no legacy form, and an owner
+ * match alone could extend an acquisition this call does not name.
+ *
+ * `renewed=false` is an answer, not an error: the lock expired or was retaken, and the caller
+ * learns its Add no longer holds the lock (the commit path's epoch check is still the fence).
+ *
+ * @returns `true` if this call extended the key.
+ */
+export async function renewAddLock(
+  redis: Redis,
+  logger: Logger,
+  holder: AddLockHolder,
+  door: AddLockDoor,
+  token: string
+): Promise<boolean> {
+  const owner = addLockOwner(holder.userId, holder.deviceId);
+  const key = addLockKey(holder.groupId);
+  const extended = await redis.eval(
+    RENEW_IF_TOKEN,
+    1,
+    key,
+    addLockValue(owner, token),
+    String(ADD_LOCK_TTL_SEC)
+  );
+  const renewed = extended === 1;
+  logger.log(
+    `[ADD_LOCK] group=${holder.groupId} owner=${owner} renewed=${renewed} ttl=${ADD_LOCK_TTL_SEC}s via=${door}`
+  );
+  return renewed;
 }

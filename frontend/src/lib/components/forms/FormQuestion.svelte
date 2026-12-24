@@ -256,7 +256,9 @@
         ? { type: 'tel', inputmode: 'tel' as const, autocomplete: 'tel' as const }
         : item.format === 'email'
           ? { type: 'email', inputmode: 'email' as const, autocomplete: 'email' as const }
-          : { type: 'text', inputmode: undefined, autocomplete: undefined }
+          : item.format === 'date' || item.format === 'time'
+            ? { type: item.format, inputmode: undefined, autocomplete: 'off' as const }
+            : { type: 'text', inputmode: undefined, autocomplete: undefined }
   );
 
   /** The options as drawn: the "Autre" one always last, wherever the manager put it. */
@@ -399,7 +401,7 @@
     <!-- The server's bound, told before the send (D2): a cover letter past it was an English 400. -->
     <textarea
       rows="4"
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
+      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-placeholder w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       aria-describedby={`count-${formId}-${item.id}`}
@@ -644,7 +646,7 @@
   {#if item.allowComment && (item.type === 'single_choice' || item.type === 'multiple_choice' || item.type === 'dropdown')}
     <textarea
       rows="2"
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 mt-3 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
+      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-placeholder mt-3 w-full resize-y rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value={comment}
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       placeholder={m.form_fill_comment_label()}

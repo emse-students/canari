@@ -77,6 +77,8 @@ describe('channel order and free-format names', () => {
 
   function makeService() {
     const updates: Array<{ id: string; sortOrder: number }> = [];
+    // Every statement the reorder transaction ran, in order, with the writes interleaved.
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
     const saved: Array<Record<string, unknown>> = [];
     // The rename is ONE UPDATE ... RETURNING "plainRev" (sealed-names E1b): the builder records what
     // it was asked to set and answers the revision that write produced.
@@ -104,7 +106,12 @@ describe('channel order and free-format names', () => {
       manager: {
         transaction: jest.fn((fn: (m: unknown) => Promise<void>) =>
           fn({
+            query: (sql: string, params: unknown[]) => {
+              queries.push({ sql, params });
+              return Promise.resolve([{ id: 'a' }, { id: 'b' }]);
+            },
             update: (_e: unknown, where: { id: string }, set: { sortOrder: number }) => {
+              queries.push({ sql: 'UPDATE ' + where.id, params: [] });
               updates.push({ id: where.id, sortOrder: set.sortOrder });
               return Promise.resolve();
             },
@@ -136,7 +143,7 @@ describe('channel order and free-format names', () => {
       { findOne: jest.fn() } as unknown as Repository<WorkspaceInvite>,
       redis as unknown as RedisService
     );
-    return { service, updates, saved, redis, channelRepo, renameSets, builder };
+    return { service, updates, queries, saved, redis, channelRepo, renameSets, builder };
   }
 
   describe('reorderChannels', () => {
@@ -154,6 +161,17 @@ describe('channel order and free-format names', () => {
         { workspaceId: 'ws1', channelsReordered: true },
         expect.any(Array)
       );
+    });
+
+    it('locks every salon row of the community in id order BEFORE the first write', async () => {
+      // A departure locks salons `ORDER BY id`; a reorder writing in the client's order crossed it
+      // and PostgreSQL aborted one side (40P01). The lock first makes the writes safe.
+      const { service, queries } = makeService();
+      await service.reorderChannels('ws1', MANAGER, ['c', 'a', 'b']);
+      expect(queries[0].sql).toMatch(/ORDER BY id FOR UPDATE/);
+      expect(queries[0].params).toEqual(['ws1']);
+      expect(queries.slice(1).every((q) => q.sql.startsWith('UPDATE '))).toBe(true);
+      expect(queries).toHaveLength(5);
     });
 
     it('refuses a member who may not manage salons, and writes nothing', async () => {

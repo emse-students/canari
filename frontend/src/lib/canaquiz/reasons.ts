@@ -22,6 +22,8 @@ export const REASON_MESSAGES: Record<QuizReason, () => string> = {
   accepted_count: () => m.canaquiz_reason_accepted_count(),
   accepted_text: () => m.canaquiz_reason_accepted_text(),
   accepted_duplicate: () => m.canaquiz_reason_accepted_duplicate(),
+  items_count: () => m.canaquiz_reason_items_count(),
+  items_duplicate: () => m.canaquiz_reason_items_duplicate(),
   slide_body: () => m.canaquiz_reason_slide_body(),
   config_invalid: () => m.canaquiz_reason_config_invalid(),
   title_required: () => m.canaquiz_reason_title_required(),

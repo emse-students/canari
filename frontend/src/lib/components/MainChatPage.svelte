@@ -15,6 +15,7 @@
   import { resolveConversationListPresentation } from '$lib/utils/chat/conversations';
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
+  import { leadSelectedConversation } from '$lib/composables/session/leadSelectedConversation';
   import { foldForSearch } from '$lib/utils/textFold';
   import { isSearchHit } from '$lib/utils/chat/threadSearch';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
@@ -70,6 +71,7 @@
     loadControlRefusals,
     setControlRetryExecutor,
   } from '$lib/utils/chat/controlRefusals.svelte';
+  import { setDeletedParentLookup } from '$lib/utils/chat/deletedQuoteParents.svelte';
   import { setJoinRequestHandlers } from '$lib/utils/chat/joinRequests.svelte';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
   import { mayPinMessage } from '$lib/utils/chat/pinPermission';
@@ -369,6 +371,22 @@
 
   /** The conversation the panels describe: a channel's own id, or the selected group's. */
   const selectedConversationId = $derived(activeConversation?.id ?? '');
+
+  // THE OPENED CONVERSATION LEADS THE DRAIN: after a long background a catch-up applies every
+  // group's frames round-robin, and the one the member just tapped waited for the whole mailbox.
+  // Led, its frames come first and its rows draw when ITS queue is empty (chat-catch-up wiki).
+  // Re-run on the account too: a switch builds a new client, whose scheduler holds no lead.
+  const leadGroupId = $derived(
+    isSelectedChannel || !session.isLoggedIn ? '' : selectedConversationId
+  );
+  $effect(() => {
+    const groupId = leadGroupId;
+    void session.userId;
+    // `leadGroupId` reads `isLoggedIn`, the flag MLS readiness is written with: a selection made
+    // before the client exists (a cold start from a notification) leads once it does. The ready
+    // client is read, never `ensureMls()`, which would build one from inside an effect.
+    return untrack(() => leadSelectedConversation(groupId));
+  });
 
   /**
    * The active group's or salon's members for the @mention picker, each stamped with when they last
@@ -803,7 +821,13 @@
       const legacy = await messaging.resumeUnsentSends(msgCtx(), null);
       // Written before the ledger kept a payload's `sentAt`: put back, owned by this page life, for
       // the salon's own composer below.
-      for (const o of legacy) recordUnsentSalonText(userId, o);
+      for (const o of legacy) {
+        if (!recordUnsentSalonText(userId, o)) {
+          console.warn(
+            `[SEND] legacy salon text ${o.messageId.slice(0, 8)}... could not be put back in the ledger (the device refused the write): it is lost at the next restart`
+          );
+        }
+      }
     });
   });
 
@@ -821,7 +845,13 @@
         // The member left the salon while the owner check ran: the texts belong to ITS composer,
         // so they go back in the ledger, owned by this page life, for the next visit.
         log(`[SEND] ${orphans.length} restorable salon text(s) kept: the salon was left meanwhile`);
-        for (const o of orphans) recordUnsentSalonText(userId, o);
+        for (const o of orphans) {
+          if (!recordUnsentSalonText(userId, o)) {
+            console.warn(
+              `[SEND] salon text ${o.messageId.slice(0, 8)}... could not be kept in the ledger (the device refused the write): it is lost at the next restart`
+            );
+          }
+        }
         return;
       }
       for (const o of orphans) {
@@ -1152,7 +1182,18 @@
   });
   onMount(() => {
     setControlRetryExecutor((refusal) => messaging.retryRefusedControl(refusal, msgCtx()));
-    return () => setControlRetryExecutor(null);
+    // Quotes of parents this thread never loaded ask the store whether the parent is a tombstone.
+    setDeletedParentLookup(async (conversationId, ids) => {
+      const { storage, deviceKeyB64 } = msgCtx();
+      // Null = could not be asked: the quotes ask again once a store exists.
+      if (!storage) return null;
+      const { rows } = await storage.getMessagesByIds(conversationId, ids, deviceKeyB64);
+      return ids.filter((id) => rows.get(id)?.isDeleted === true);
+    });
+    return () => {
+      setControlRetryExecutor(null);
+      setDeletedParentLookup(null);
+    };
   });
   // A member's answer to a new person asking to join (`JoinRequestRow`), run with the context of
   // the tap: admitting is this device's own Add, declining removes the roster row.

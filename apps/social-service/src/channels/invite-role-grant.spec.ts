@@ -65,32 +65,59 @@ describe('the role an invitation grants', () => {
     { id: 'r-member', name: 'Membre', priority: 10, permissions: [] },
   ] as unknown as ChannelRole[];
 
+  const PUBLIC_SALON = {
+    id: CHANNEL,
+    workspaceId: WORKSPACE,
+    name: 'general',
+    isPrivate: false,
+    allowedUsers: [] as string[],
+    accessRevision: 0,
+  };
+
   /** A service whose actor holds `actorRoleId`, inviting a person who is not yet a member. */
-  function makeService(actorRoleId: string, roles: ChannelRole[] = ROLES) {
+  function makeService(
+    actorRoleId: string,
+    roles: ChannelRole[] = ROLES,
+    /** The salon row as each successive read sees it (the last repeats): a flip between two reads. */
+    channelReads: Record<string, unknown>[] = []
+  ) {
+    const reads = [...channelReads];
+    const redis = {
+      publishChannelEvent: jest.fn((..._args: unknown[]) => Promise.resolve()),
+    };
     const channelRepo = {
-      findOne: jest.fn().mockResolvedValue({
-        id: CHANNEL,
-        workspaceId: WORKSPACE,
-        isPrivate: false,
-        allowedUsers: [],
-      }),
+      findOne: jest.fn(() =>
+        Promise.resolve(reads.length > 1 ? reads.shift() : (reads[0] ?? PUBLIC_SALON))
+      ),
       find: jest.fn().mockResolvedValue([]),
       save: jest.fn((c: Record<string, unknown>) => Promise.resolve(c)),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
       // No block between the two people.
       manager: { query: jest.fn().mockResolvedValue([]) },
     };
     const workspaceRepo = { findOne: jest.fn().mockResolvedValue({ id: WORKSPACE, slug: 'ws' }) };
+    // The invitee's row, once the invitation wrote it (a later locked read finds it).
+    let savedTarget: Record<string, unknown> | null = null;
     const memberRepo = {
       findOne: jest.fn(({ where }: { where: { userId: string } }) =>
         Promise.resolve(
-          where.userId === TARGET
+          where.userId === TARGET && !savedTarget
             ? null
             : { workspaceId: WORKSPACE, userId: where.userId, roleIds: [actorRoleId] }
         )
       ),
-      find: jest.fn().mockResolvedValue([]),
+      // The community's rows, for the announcement's audience (the actor and, once written, the invitee).
+      find: jest.fn(() =>
+        Promise.resolve([
+          { workspaceId: WORKSPACE, userId: 'u-actor', roleIds: [actorRoleId] },
+          ...(savedTarget ? [{ workspaceId: WORKSPACE, userId: TARGET, roleIds: [] }] : []),
+        ])
+      ),
       create: jest.fn((x: Record<string, unknown>) => x),
-      save: jest.fn((x: Record<string, unknown>) => Promise.resolve(x)),
+      save: jest.fn((x: Record<string, unknown>) => {
+        if (x.userId === TARGET) savedTarget = x;
+        return Promise.resolve(x);
+      }),
       // An admission re-checks under the removal lock that the community still has members.
       count: jest.fn().mockResolvedValue(1),
       maximum: jest.fn().mockResolvedValue(null),
@@ -120,9 +147,9 @@ describe('the role an invitation grants', () => {
       memberRepo as unknown as Repository<ChannelMember>,
       noop as unknown as Repository<ChannelMessage>,
       noop as unknown as Repository<WorkspaceInvite>,
-      { publishChannelEvent: jest.fn(() => Promise.resolve()) } as unknown as RedisService
+      redis as unknown as RedisService
     );
-    return { service, memberRepo };
+    return { service, memberRepo, redis };
   }
 
   const invite = (actorRoleId: string, roleName?: string, roles: ChannelRole[] = ROLES) => {
@@ -252,6 +279,24 @@ describe('the role an invitation grants', () => {
     const { result, memberRepo } = invite('r-admin', 'Administrateur');
     expect(await result).toMatchObject({ success: true });
     expect(grantedRoleIds(memberRepo)).toEqual(['r-admin']);
+  });
+
+  it('announces a salon read public and made private meanwhile as private, and names the invitee', async () => {
+    // THE LOCKED ROW DECIDES. The top read saw a public salon; a flip committed before the grant,
+    // which used to be skipped for that stale read: the invitee was announced `public` and granted
+    // nothing, so the private salon opened to nobody they could reach.
+    const made = makeService('r-admin', ROLES, [
+      PUBLIC_SALON,
+      { ...PUBLIC_SALON, isPrivate: true, allowedUsers: ['u-actor'], accessRevision: 3 },
+    ]);
+    const result = await made.service
+      .inviteToChannel(CHANNEL, { targetUserId: TARGET, actorUserId: 'u-actor' })
+      .catch((e: unknown) => e);
+    expect(result).toMatchObject({ success: true });
+    const joined = made.redis.publishChannelEvent.mock.calls.find(
+      ([name]) => name === 'channel.joined' || String(name).includes('joined')
+    ) as unknown as [string, { visibility: string; accessRevision: number }] | undefined;
+    expect(joined?.[1]).toMatchObject({ visibility: 'private', accessRevision: 4 });
   });
 });
 

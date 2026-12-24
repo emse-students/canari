@@ -374,8 +374,8 @@ un jeu de donnees fictif (dix personnes `Fictif`, six associations fictives, leu
 evenements) et ce que les testeurs y creent. La banniere en haut de chaque page reste, pour qu'on ne
 confonde pas les deux a l'ecran. La remise a zero se fait **uniquement a la demande** : Actions ->
 `scheduled.yml` -> `job=dev-reset` (d'abord avec `dry_run=true`). C'est destructif pour dev et pour
-rien d'autre : tout ce qui a ete tape dans dev disparait, y compris votre droit d'administrateur,
-que vous vous redonnez ensuite par une requete SQL
+rien d'autre : tout ce qui a ete tape dans dev disparait, y compris ton droit d'administrateur,
+que tu te redonnes ensuite par une requete SQL
 ([dev-environment](../wiki/infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 **Dev partage les images backend de la production**, deliberement : une difference de comportement
@@ -452,4 +452,4 @@ Une release stable ne s'appuie plus sur `main` : elle livre le commit de la **de
 la meme version** (`vX.Y.Z-alpha.N`). On peut donc continuer a fusionner sur `main` pendant qu'elle
 tourne. Elle est construite sur la branche `release/vX.Y.Z`, son tag `vX.Y.Z` est deplace sur le
 commit livre, et le job `land` reporte son entree de CHANGELOG sur `main`. Sans pre-release de cette
-version, la stable est refusee : creez-en une d'abord.
+version, la stable est refusee : cree-en une d'abord.
