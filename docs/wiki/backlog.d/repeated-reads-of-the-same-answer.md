@@ -15,6 +15,30 @@ touched blind (the avatars item and `/api/version` are built, the latter in [aut
    ETag/304 on the delivery service's JSON (Express emits a weak one, nothing disables it) and
    `groups/:id` is read `no-store` only because its `Date` stands for the server clock. Reading owed:
    a dev HAR of one boot to count how many of these are already 304s before deciding.
+   **Read on dev, 2026-12-24 (1.12.2, web, one test account in 33 groups, request log of CDP `Network` events, HAR not kept; one cold
+   boot, then the same page left 5 min):** ZERO 304 in 239 requests: the answers carry a weak `ETag`
+   (`W/"..."`) but NO `Cache-Control`, and Chrome never sent `If-None-Match` (two identical `fetch` calls in a
+   row both answered 200 with no conditional header). So the "already 304s" premise is false: the validator
+   exists and nothing uses it. The lever is `Cache-Control: no-cache` on these routes (what `/api/version` and
+   the avatars carry, [auth](../frontend/modules/auth.md#how-many-get-apiversion-a-boot-and-a-return-cost-2026-12-20)), not a new ETag.
+
+   | Route family (one boot) | Requests | Distinct URLs | 200 / 304 | Identical-body repeats | Wire bytes (gzip, with headers) | Body bytes |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | `GET groups/:id/revoked-leaves` | 33 | 33 | 33 / 0 | 0 | 42 331 | 442 832 |
+   | `GET users/:id/groups` | 3 | 1 | 3 / 0 | 2 (same ETag) | 2 908 | 57 480 |
+   | `GET groups/:id/exclusions` (second boot only, another rig session was active) | 8 | 6 | 8 / 0 | 2 | 8 310 | 992 |
+   | `GET groups/:id`, `.../user-members`, `GET .../key-package` | 0 | 0 | none | none | 0 | 0 |
+   | `POST group-rows` (one) / `POST group-rosters` (one) | 1 / 1 | | 201 | | 16 453 / 722 806 | |
+
+   Five minutes idle after the boot added no read of any of these families (only `messages/ack` and `send`,
+   from a second rig session on the same account). VERDICTS: **`revoked-leaves`** - one read per group per boot, no
+   repeat within a boot, so the production 629-for-344 is repeats ACROSS boots and sweeps: keep as the
+   `no-cache` candidate (a boot that changed nothing would be 33 small 304s instead of 443 KB of bodies, 42 KB
+   on the wire). **`users/:id/groups`** - three identical reads in ONE boot after the 2026-12-22 fix: still
+   one too many; find the second and third caller before any HTTP work. **`groups/:id`, `user-members`,
+   `key-package`**: not exercised, a fully joined account has nothing to discover or admit; they need an
+   account with absent groups or pending rows, so the item stays for them and the numbers above say nothing
+   about them. `group-rows` is one POST per boot: not a repeat, delete from the list.
 2. **The `key-package` 200s (code read 2026-12-22).** The 200 half of the 344 is one claim per group, which is
    correct (a one-time package is spent per Add). WHAT THE CODE PROVES: `processPendingInvitations`
    (`utils/chat/actions.ts`) claims the device's package (`fetchDeviceKeyPackage`, a claim, not a peek)
@@ -35,8 +59,14 @@ touched blind (the avatars item and `/api/version` are built, the latter in [aut
 **The `unread-counts` item is BUILT (2026-12-22):** [chat-unread-counts](../frontend/modules/chat-unread-counts.md#a-salons-badge-the-server-counts-this-device-merges). A live event that names a
 salon re-reads that salon alone (`GET /api/channels/:channelId/unread-count`); the batch stays for a cold
 start, a stream-back, a refused clear and a clear naming several salons. Cross-device staleness is unchanged
-(a clear from another device is an event too), so no TTL. Reading owed: a dev HAR of one boot plus one message
-to an unopened salon, showing one `unread-counts` and one `unread-count`.
+(a clear from another device is an event too), so no TTL. **Read on dev, 2026-12-24 (web, two accounts): the
+premise of the reading was wrong in both halves.** A cold boot makes TWO `unread-counts` (the community load,
+then the stream coming back once the socket is up, 1 to 2.5 s apart, 2 018 bytes each), not one; a message
+from the peer into an unopened salon made NO `unread-count` and no batch in the 20 s after, because a frame
+that opens is counted locally (+1) and the per-salon read exists only for an arrival that cannot be opened
+and for a one-salon clear from another device. That second case (open the salon on a second device of the same account, W1 idle)
+was not read: the second owner device did not list the community. Owed: that one gesture, and a look at
+whether the stream-back batch right after the community load can join it.
 
 **Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
 browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and
