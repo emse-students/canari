@@ -1,6 +1,6 @@
 # VSS referents on a PC - the tests and the slices
 
-**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slices 0 to 3 are built (2026-12-23 and 2026-12-24)**, nothing else is. Slice 2's gate also owes a bench reading, below.
+**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slices 0 to 3 and 5 are built (2026-12-23 and 2026-12-24)**; slice 4 (the gesture and the web opening) is not. Slice 2's gate also owes a bench reading, below.
 
 ## The tests that would prove it
 
@@ -54,7 +54,7 @@
    [vss-referents-space](../vss-referents-space.md) (intro and "the door"), the "WEB version" bullet and the
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
    text. Gates: tests 2 and 6, the e2e round trip browser to phone through the mailbox, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
-5. **The nudge** (`1.12.4`): the single-phone (i) line on the team page. Gate: a component test.
+5. **BUILT 2026-12-24, `1.12.3`.** **The nudge**: the single-phone line and its (i) on the team page (`singlePhoneNudge` in `referent/wording.ts`: exactly one non-`web` device of the viewer's own account; a PC is never a spare). Gate: a component test (`page.fingerprint.svelte.test.ts`) and the unit test of the rule (`wording.test.ts`; mutation: count the PC as a device and the PC case fails). The wording is the recommended one (lead, 2026-12-24, reversible): "Vous n'avez qu'un seul téléphone dans cette équipe." and, behind the (i), "Si vous le perdez, un collègue devra vous ajouter de nouveau..."; it shows to every single-phone referent, root included, and hides at the second phone or tablet.
 
 ## Slice 1 built (2026-12-23)
 

@@ -150,7 +150,7 @@
   const inputClass = 'text-center font-mono text-lg tracking-[0.3em] placeholder:tracking-normal';
 </script>
 
-<Modal {open} {title} {onClose} footerEdge {gate}>
+<Modal variant="form" {open} {title} {onClose} footerEdge {gate}>
   <form id={FORM_ID} onsubmit={handleSubmit} class="space-y-5 p-1">
     <div class="border-accent/30 bg-accent/10 rounded-xl border px-4 py-3">
       {#if isReseal}

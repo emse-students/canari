@@ -106,6 +106,7 @@
 </script>
 
 <Modal
+  variant="form"
   {open}
   title={variant === 'share' ? m.share_modal_title() : m.chat_forward_modal_title()}
   {onClose}
