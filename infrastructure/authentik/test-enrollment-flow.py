@@ -338,44 +338,28 @@ for source in (OAuthSource.objects.get(slug="cas-emse"), SAMLSource.objects.get(
 for gone in ("miconnect-enrollment-cas", "miconnect-enrollment-alumni"):
     assert not Flow.objects.filter(slug=gone).exists(), f"{gone} still exists"
 
-class GridStub:
-    """Canari's `GET /api/public/campus-grid`, stubbed on the worker's loopback: the enrolment reads the
-    grid at run time (WP-D1b), here the six couples the owner kept."""
-
-    GRID = {
-        "campuses": [{"slug": "saint-etienne", "label": "Saint-Étienne"}, {"slug": "gardanne", "label": "Gardanne"}],
-        "formations": [
-            {"slug": "ICM", "label": "ICM", "campuses": ["saint-etienne"]},
-            {"slug": "ISMIN", "label": "ISMIN", "campuses": ["gardanne"]},
-            {"slug": "FISA", "label": "FISA", "campuses": ["saint-etienne"]},
-            {"slug": "PDIS", "label": "PDIS", "campuses": ["saint-etienne"]},
-            {"slug": "Autre", "label": "Autre", "campuses": ["saint-etienne", "gardanne"]},
-        ],
-    }
-
-    def __init__(self):
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                body = json.dumps(GridStub.GRID).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        os.environ["CANARI_CAMPUS_GRID_URL"] = f"http://127.0.0.1:{self.server.server_port}/api/public/campus-grid"
-
-    def close(self):
-        self.server.shutdown()
-        os.environ.pop("CANARI_CAMPUS_GRID_URL", None)
+GRID = {
+    "campuses": [{"slug": "saint-etienne", "label": "Saint-Étienne"}, {"slug": "gardanne", "label": "Gardanne"}],
+    "formations": [
+        {"slug": "ICM", "label": "ICM", "campuses": ["saint-etienne"]},
+        {"slug": "ISMIN", "label": "ISMIN", "campuses": ["gardanne"]},
+        {"slug": "FISA", "label": "FISA", "campuses": ["saint-etienne"]},
+        {"slug": "PDIS", "label": "PDIS", "campuses": ["saint-etienne"]},
+        {"slug": "Autre", "label": "Autre", "campuses": ["saint-etienne", "gardanne"]},
+    ],
+}
 
 
-grid_stub = GridStub()
+def publish_grid(grid):
+    """What Canari does on every admin change (WP-D1b): the grid becomes the `grid` attribute of the blueprint
+    group `canari-campus-grid`, which the enrolment's expressions read from authentik's own database. The write
+    path itself (the flow and its refusals) is proved by test-profile-editor.py; here the READ is."""
+    group = Group.objects.get(name="canari-campus-grid")
+    group.attributes = {} if grid is None else {"grid": grid}
+    group.save(update_fields=["attributes"])
+
+
+publish_grid(GRID)
 stub = None
 try:
     # A - a student: both pages, the legacy attributes still written for the old claims.
@@ -390,6 +374,13 @@ try:
     # attached to Saint-Etienne.
     said = refused("e2e-b2", "Eva LEROY", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ISMIN", "attributes.promo": 2025})
     assert any("n'existe pas sur ce campus" in text for text in said), said
+
+    # B3 - MiConnect holds NO grid (Canari has not published it): the page says so and writes nothing, and
+    # logs at error; an empty required radio would have blocked the page with no word (WP-D1b).
+    publish_grid(None)
+    said = refused("e2e-b3", "Lou PETIT", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ICM", "attributes.promo": 2025})
+    assert any("momentanément indisponibles" in text for text in said), said
+    publish_grid(GRID)
 
     # C - staff: one page only, one post per box ticked, no cursus.
     user = enrol("e2e-c", "Paul MARTIN", {"campus": "saint-etienne", "is_student": False, "post_emse": True, "post_me": True, "post_alumni": False})
@@ -738,7 +729,7 @@ try:
 finally:
     if stub is not None:
         stub.close()
-    grid_stub.close()
+    publish_grid(None)
     User.objects.filter(username__startswith="e2e-").delete()
     User.objects.filter(username__startswith="alumni-900").delete()
     User.objects.filter(username__startswith="alumni-e2e-").delete()

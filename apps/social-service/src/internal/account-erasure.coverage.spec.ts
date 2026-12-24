@@ -104,7 +104,7 @@ const RAW_TABLES = [
   'post_space_pins',
   // Migration 129's dependency journal: the platform admin who changed a parent or a governor.
   'dependency_journal',
-  // Migration 246's campus and formation grid (slugs and labels, no account) and its journal: the
+  // Migration 247's campus and formation grid (slugs and labels, no account) and its journal: the
   // platform admin who changed it (`grid_journal.actor`, anonymised).
   'campuses',
   'formations',

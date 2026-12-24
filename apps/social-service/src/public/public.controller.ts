@@ -21,7 +21,7 @@ import type { PublishedCarteCard, PublishedCarteUnit } from '../associations/pub
 import { CARTE_ERROR } from '../associations/poster-scope';
 import { parsePublicSpaceParam } from '../spaces/public-space';
 import { GridService } from '../grid/grid.service';
-import { publicGridPayload, type Grid } from '../grid/grid';
+import { GRID_CACHE_CONTROL, publicGridPayload, type Grid } from '../grid/grid';
 import { internalCoreRequestConfig } from '../internal/core-request';
 import { coreUrl } from '../internal/service-urls';
 import { PostPreviewService, type PostSharePreview } from '../posts/post-preview.service';
@@ -143,10 +143,12 @@ export class PublicController {
 
   /**
    * THE CAMPUS AND FORMATION GRID (WP-D1b): the campuses, the formations and the couples between
-   * them. Public and read-only: the app draws its pickers from it and MiConnect's enrolment reads it
-   * at run time, so what MiConnect offers can never drift from what Canari holds
-   * (`campus-grid-parity.test.mjs`). Nothing in it is personal.
+   * them. Public and read-only: the app draws its pickers from it, and it is the document Canari PUSHES
+   * into MiConnect (`GridPublisher`) - MiConnect's enrolment reads its stored copy and never calls this
+   * route; the daily drift report compares the two. Nothing in it is personal. Cached for a minute
+   * (`GRID_CACHE_CONTROL`): an admin's edit reaches every client within it.
    */
+  @Header('Cache-Control', GRID_CACHE_CONTROL)
   @Get('campus-grid')
   async campusGrid(): Promise<Grid> {
     this.logger.debug('public campus-grid');

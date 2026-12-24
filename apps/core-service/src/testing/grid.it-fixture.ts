@@ -2,7 +2,7 @@ import type { DataSource } from 'typeorm';
 
 /**
  * THE GRID IN A CORE INTEGRATION SPEC (WP-D1b): the campus and formation tables belong to
- * social-service's migrations (246), so a core spec that builds its own throwaway schema from core's
+ * social-service's migrations (247), so a core spec that builds its own throwaway schema from core's
  * entities has none, and every profile write reads them (`users/grid.ts`). This creates the same three
  * tables in the spec's schema and seeds the six couples the owner kept (saint-etienne: ICM, FISA, PDIS,
  * Autre; gardanne: ISMIN, Autre). Idempotent.

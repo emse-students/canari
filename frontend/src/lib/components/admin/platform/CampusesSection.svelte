@@ -11,6 +11,10 @@
   import { refreshCampusGrid } from '$lib/grid/campusGrid.svelte';
   import {
     attachCouple,
+    blockerCount,
+    GridApiError,
+    publishGrid,
+    pushReasonLabel,
     deleteCampus,
     deleteFormation,
     detachCouple,
@@ -74,9 +78,28 @@
     } catch (e) {
       Log.w('campusesSection', 'a grid write was refused', e);
       error = gridErrorMessage(e);
+      // A failed push to MiConnect leaves the change SAVED: read it again so the screen shows it.
+      if (e instanceof GridApiError && e.code === 'GRID_PUSH_FAILED') {
+        await load();
+        await refreshCampusGrid();
+      }
     } finally {
       busy = false;
     }
+  }
+
+  /** Pushes the grid into MiConnect again, after a push that failed. */
+  async function republish() {
+    await act(() => publishGrid(), m.admin_grid_published());
+  }
+
+  /** The one line saying whether MiConnect holds the current grid. */
+  function miconnectLine(): string {
+    const push = overview?.miconnect;
+    if (!push) return m.admin_grid_miconnect_none();
+    return push.ok
+      ? m.admin_grid_miconnect_ok({ date: exactDate(push.at) })
+      : m.admin_grid_miconnect_failed({ reason: pushReasonLabel(push.reason) });
   }
 
   async function addCampus() {
@@ -111,8 +134,15 @@
       error = gridErrorMessage(e);
       return;
     }
-    if (impact.posterMaps > 0) {
-      error = m.admin_grid_error_poster_map();
+    if (blockerCount(impact) > 0) {
+      // The server refuses the same removal (409): say it before the admin confirms anything.
+      Log.d('campusesSection', `detach ${formation}@${campus} blocked by content`);
+      error = m.admin_grid_error_has_content({
+        posterMaps: impact.posterMaps,
+        monthProjects: impact.monthProjectsLost,
+        pins: impact.pinsLost,
+        reach: impact.reachLost,
+      });
       return;
     }
     const ok = await showConfirm(
@@ -124,6 +154,8 @@
         governor: impact.governor ? 1 : 0,
         users: impact.users,
         kept: impact.rulesKept,
+        subscriptions: impact.subscriptions,
+        links: impact.monthLinks + impact.pins + impact.reachCleaned,
       }),
       { danger: true, confirmLabel: m.admin_grid_detach_button() }
     );
@@ -195,6 +227,19 @@
         </p>
         <p class="text-text-muted text-xs">{m.admin_grid_without_space_label()}</p>
       </div>
+    </div>
+
+    <div class="flex items-center gap-3" data-testid="grid-miconnect">
+      <p
+        class={overview.miconnect && !overview.miconnect.ok
+          ? 'text-red-err flex-1 text-sm'
+          : 'text-text-muted flex-1 text-sm'}
+      >
+        {miconnectLine()}
+      </p>
+      <Button variant="ghost" disabled={busy} onclick={republish}>
+        {m.admin_grid_publish_button()}
+      </Button>
     </div>
 
     {#if error}

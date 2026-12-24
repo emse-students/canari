@@ -4,6 +4,7 @@ import {
   cursusViewsOf,
   parseProfileClaims as parseWithGrid,
   PROFILE_CURSUS_BEHIND,
+  sameCursus,
 } from './miconnect-profile';
 import type { MiconnectClaims } from './miconnect-profile';
 import { TEST_GRID } from './grid.fixture';
@@ -279,5 +280,37 @@ describe('cursusViewsOf', () => {
       { promo: 2024, formation: 'ICM' },
       { promo: 2022, formation: 'ISMIN' },
     ]);
+  });
+});
+
+describe('sameCursus (WP-D1b, a legacy entry carries no campus key)', () => {
+  it('a stored entry with no campus key equals the incoming entry on the account campus: no change', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026 }],
+        [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        'saint-etienne'
+      )
+    ).toBe(true);
+  });
+
+  it('a stored entry with no campus key differs when the incoming campus is another one', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026 }],
+        [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }],
+        'saint-etienne'
+      )
+    ).toBe(false);
+  });
+
+  it('an entry carrying its own campus is compared on it, whatever the account campus', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }],
+        [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        'gardanne'
+      )
+    ).toBe(false);
   });
 });

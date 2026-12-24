@@ -708,11 +708,11 @@ local-stack-up:
 	@$(MAKE) --no-print-directory apply-local-migrations
 	@$(MAKE) --no-print-directory seed-local-spaces
 
-# LA GRILLE (campus, formations) ET SES ESPACES: les migrations 246 et 247 lues telles quelles (des fichiers
+# LA GRILLE (campus, formations) ET SES ESPACES: les migrations 247 et 248 lues telles quelles (des fichiers
 # de données que le rejeu saute). Idempotent. Voir infrastructure/local/spaces-seed-sql.mjs.
 seed-local-spaces:
 	@bun infrastructure/local/spaces-seed-sql.mjs | $(LOCAL_COMPOSE) exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U admin -d auth_db
-	@echo "local spaces: the grid (migrations 246 and 247) and its spaces seeded"
+	@echo "local spaces: the grid (migrations 247 and 248) and its spaces seeded"
 
 # LES FICHIERS DE MIGRATION, REJOUÉS SUR LA BASE LOCALE (2026-11-30). Le schéma local vient de
 # `synchronize` ; sans ceci, une table que SEULE une migration crée (090, 071) n'existait jamais ici.

@@ -1,4 +1,4 @@
--- Migration 246: campuses and formations become DATA (WP-D1b, docs/wiki/spaces-and-audiences-reform.md
+-- Migration 247: campuses and formations become DATA (WP-D1b, docs/wiki/spaces-and-audiences-reform.md
 -- "WP-D1b as designed", owner decisions of 2026-12-24).
 --
 -- WHAT IT DOES. Creates the grid - `campuses`, `formations`, `formation_campuses` (the couples) - and
@@ -14,9 +14,21 @@
 -- the owner chose ("Autoriser et nettoyer") is done by `GridService.detach`, in one transaction, before it.
 --
 -- WHAT IT DOES NOT DO. It removes no couple and rewrites no stored value: the removal of the four couples
--- the owner declared non-existent is migration 247 (HELD). Additive only, idempotent (the deploy ledger
+-- the owner declared non-existent is migration 248 (HELD). Additive only, idempotent (the deploy ledger
 -- replays a file whose predecessor failed).
 -- LOCKS: each ADD CONSTRAINT scans a small table (`spaces` 10 rows) while holding a lock; gives up after 5 s.
+--
+-- DOWN (a note, never run by the deploy): forward-only like every file here. To go back to the closed lists,
+-- on a database where migration 248 has NOT run (or after restoring its pre-deploy backup), in one transaction:
+--   ALTER TABLE spaces DROP CONSTRAINT "FK_spaces_couple";
+--   ALTER TABLE association_audiences DROP CONSTRAINT "FK_association_audiences_couple",
+--     DROP CONSTRAINT "FK_association_audiences_campus", DROP CONSTRAINT "FK_association_audiences_formation";
+--   ALTER TABLE read_grants DROP CONSTRAINT "FK_read_grants_couple",
+--     DROP CONSTRAINT "FK_read_grants_campus", DROP CONSTRAINT "FK_read_grants_formation";
+--   -- then re-add the CHECKs of 071/078 on the five formations and two campuses (a value outside them
+--   -- must be deleted or rewritten first, or the ADD CONSTRAINT fails), and drop grid_journal,
+--   -- formation_campuses, formations, campuses (in that order). The code of this release no longer reads
+--   -- the constants, so the rollback of the SCHEMA only makes sense with the rollback of the release.
 
 SET lock_timeout = '5s';
 
@@ -40,7 +52,7 @@ CREATE TABLE IF NOT EXISTS formation_campuses (
     PRIMARY KEY (formation, campus)
 );
 
--- One line per change of the grid: a platform admin's edit, or the held migration 247. `actor` is the user
+-- One line per change of the grid: a platform admin's edit, or the held migration 248. `actor` is the user
 -- id of the admin (anonymised by the account erasure like `dependency_journal`), NULL for a migration.
 CREATE TABLE IF NOT EXISTS grid_journal (
     id        BIGSERIAL PRIMARY KEY,

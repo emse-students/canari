@@ -19,6 +19,7 @@ release. Users, groups' members and client secrets are not in it.
 | `apply-blueprints.py` (`exact_instance_settings`) | the instance settings no blueprint may name (authentik refuses `SystemSettings`): impersonation OFF (owner, 2026-10-23), proven by `test-system-settings.py`; on 2026.11 the system-settings row, on 2026.8 the `public` tenant row; authentik caches the setting per process for about 30 s, so it bites that long after the commit; it takes effect on production at the 1.12.2 stable's apply |
 | `85-alumni-merge-push.yaml` | the notification rule and webhook transport that push an Alumni merge to Canari (`POST /api/hooks/miconnect/alumni-merge`); the body is only a hint, Canari re-reads MiConnect |
 | `80-profile-editor.yaml` | the profile editor's service account and write flow |
+| `85-campus-grid.yaml` | the group that holds the campus grid Canari pushes, and the write flow that is the only way to change it |
 | `apply-blueprints.sh` / `.py` | `dry-run`, `apply`, `snapshot`; sends the files on stdin, nothing is mounted on the host |
 
 | Who runs it | Mode | What it proves |
@@ -207,3 +208,14 @@ Open: the consent, MFA and recovery stages and a screenshot check that guards th
 [authentik](authentik.md) · [release-deploy](authentik-release-deploy.md) ·
 [applications](authentik-applications.md) · [alumni and gates](authentik-alumni-and-gates.md) ·
 [terms](authentik-terms-of-use.md) · [profiles-and-access](../profiles-and-access.md)
+
+## `85-campus-grid.yaml` (WP-D1b, 2026-12-24)
+
+The enrolment never calls Canari: Canari pushes the campus grid into the group `canari-campus-grid` (its
+`attributes.grid`) through the flow `miconnect-grid-write`, whose validation policy accepts only the exact payload
+shape (campuses `{slug, label}`, formations `{slug, label, campuses}`, slug pattern, bounded labels, unique slugs,
+non-empty, attached campuses exist) from the profile editors' group. The three expressions of `20-enrollment.yaml`
+(between the `canari-grid-read` markers) read the group locally; an empty group shows one disabled
+"momentanément indisponibles" choice and logs an error. `campus-grid-drift.sh` (daily, `scheduled.yml`) compares the
+stored copy with `GET /api/public/campus-grid`. Tests: `test-enrollment-flow.py`, `test-profile-editor.py`,
+`campus-grid-parity.test.mjs` ([design](../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).

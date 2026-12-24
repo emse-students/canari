@@ -21,7 +21,7 @@ export const TEST_GRID: Grid = {
 
 /**
  * Every pair, FIVE formations x TWO campuses: what an integration spec seeds when it wants the whole
- * old rectangle (the tables hold the ten pairs until migration 247 removes four).
+ * old rectangle (the tables hold the ten pairs until migration 248 removes four).
  */
 export const FULL_GRID: Grid = {
   ...TEST_GRID,

@@ -1,15 +1,20 @@
-## P2 - check MiConnect's enrolment against the campus grid on dev, then merge the two held migrations
+## P2 - approve the two held campus migrations right after review, then read MiConnect's enrolment on production
 
 target: 1.12.4
 
-WP-D1b is built: the parity test runs the blueprint's three expressions under python against a stubbed grid, and the
-dev flow test (`infrastructure/authentik/test-enrollment-flow.py`) drives the real enrolment against a stub of the
-public grid. What no test here reaches is authentik itself on dev evaluating them with the live public route. On dev
-(a fresh test identity): the campus choices are the platform settings' campuses, the formation choices are only those
-attached to the chosen campus, and a posted couple that is not attached is refused with a message. An empty choice
-list means the fetch failed closed (the worker log says `campus grid unreadable`).
+WP-D1b is built and its tests run the three enrolment expressions under python against the real grid payload, and the
+write policy and the daily drift job guard the copy MiConnect holds. What no test here reaches is production authentik
+evaluating them. Release plan, because of two facts: a HELD migration on `main` blocks every pre-release (gate 6) so
+it must not sit there, and dev signs in through PRODUCTION MiConnect, so there is no dev reading of an enrolment:
 
-Then the owner merges the two HELD migrations by hand: social 247 (removes ISMIN at Saint-Etienne and ICM, FISA, PDIS
-at Gardanne, with their exact-couple audience rules) and core 053 (writes each cursus entry's campus). Delete this
-entry when both are merged and the dev check passed
+1. Before approving social 248, the owner switches the one account still on ICM at Gardanne to ICM at Saint-Etienne
+   (admin profile edit). 248 RAISES while any account holds a couple it removes, so a forgotten account stops it.
+2. The approval lines of 248 and core 053 are merged right after the review (by the owner, or by the lead under the
+   2026-11-03 delegation), not left to wait.
+3. Right after the stable that ships them, one scripted probe on production (a fresh test identity through the
+   enrolment flow, then `infrastructure/authentik/campus-grid-drift.sh` against the public grid): the campus choices
+   are the settings' campuses, the formation choices only those attached to the chosen campus, an unattached couple
+   is refused, and the drift check prints `CAMPUS-GRID-OK`.
+
+Delete this entry when the probe passed
 ([design](../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).

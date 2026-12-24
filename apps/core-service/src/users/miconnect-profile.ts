@@ -202,16 +202,28 @@ export function parseProfileClaims(
  * `jsonb`, which hands its keys back in its own order (shorter first), so a stored entry and the
  * same entry freshly parsed from the claims stringify differently and every sign-in read as a
  * profile change - a log line and an `UPDATE` that changed nothing.
+ *
+ * A stored entry with NO `campus` key is a LEGACY one (stored before core-053, read as the account's
+ * campus: `legacy-compatibility.md`): it is compared by that effective campus (`storedCampus`), so
+ * the missing key alone is never a change - only the first sign-in whose campus really differs is.
  */
-export function sameCursus(a: CursusEntry[], b: CursusEntry[]): boolean {
+export function sameCursus(
+  a: CursusEntry[],
+  b: CursusEntry[],
+  storedCampus: string | null = null
+): boolean {
   return (
     a.length === b.length &&
-    a.every(
-      (e, i) =>
+    a.every((e, i) => {
+      // Neither side names a campus (a legacy row against a claim read before 053): nothing to compare.
+      const bothLegacy = !('campus' in e) && !('campus' in b[i]);
+      const effective = 'campus' in e ? (e.campus ?? null) : storedCampus;
+      return (
         e.formation === b[i].formation &&
         e.promo === b[i].promo &&
-        (e.campus ?? null) === (b[i].campus ?? null)
-    )
+        (bothLegacy || effective === (b[i].campus ?? null))
+      );
+    })
   );
 }
 
@@ -465,9 +477,10 @@ export interface ProfileChanges {
   lostCursus: boolean;
 }
 
-function sameValue(key: string, a: unknown, b: unknown): boolean {
-  if (key === 'cursus')
-    return sameCursus((a as CursusEntry[] | null) ?? [], (b as CursusEntry[]) ?? []);
+function sameValue(key: string, a: unknown, b: unknown, storedCampus: string | null): boolean {
+  if (key === 'cursus') {
+    return sameCursus((a as CursusEntry[] | null) ?? [], (b as CursusEntry[]) ?? [], storedCampus);
+  }
   if (key === 'posts') return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
   return (a ?? null) === (b ?? null);
 }
@@ -515,7 +528,9 @@ export function profileChanges(
     if (profile.mailClass !== undefined) wanted.mailClass = profile.mailClass;
     if (profile.schoolMailDigest !== undefined) wanted.schoolMailDigest = profile.schoolMailDigest;
     for (const key of Object.keys(wanted) as (keyof ProfileColumns)[]) {
-      if (!sameValue(key, row[key], wanted[key])) Object.assign(columns, { [key]: wanted[key] });
+      if (!sameValue(key, row[key], wanted[key], row.campus ?? null)) {
+        Object.assign(columns, { [key]: wanted[key] });
+      }
     }
     return {
       columns,
@@ -535,7 +550,7 @@ export function profileChanges(
   if (mailClass !== undefined) wanted.mailClass = mailClass;
   if (schoolMailDigest !== undefined) wanted.schoolMailDigest = schoolMailDigest;
   const profileDiffers = (Object.keys(wanted) as (keyof ProfileColumns)[]).some(
-    (k) => !sameValue(k, row[k], wanted[k])
+    (k) => !sameValue(k, row[k], wanted[k], row.campus ?? null)
   );
   let lostCampus = false;
   let lostCursus = false;
@@ -545,7 +560,7 @@ export function profileChanges(
     Object.assign(columns, wanted);
   }
   const changed = (Object.keys(columns) as (keyof ProfileColumns)[]).filter(
-    (k) => !sameValue(k, row[k], columns[k])
+    (k) => !sameValue(k, row[k], columns[k], row.campus ?? null)
   );
   return { columns, changed: changed as string[], lostCampus, lostCursus };
 }

@@ -831,7 +831,7 @@ the closure of 2026-12-13 is REVERSED, see [closures](decisions/2026-12-13/backl
 Campuses and formations are DATA in the platform settings (platform admin only, journaled); a formation attaches
 to one or more campuses; a space is still one formation x campus pair.
 
-**Tables** (social-service migration 246; core-service reads them through the shared database):
+**Tables** (social-service migration 247; core-service reads them through the shared database):
 `campuses(slug PK, label, position)`, `formations(slug PK, label, position)`, `formation_campuses(formation,
 campus)` (the couples), `grid_journal(at, actor, action, formation, campus, detail)`. The `CHECK` constraints of
 071 and 078 on `spaces`, `association_audiences`, `post_audiences` and `read_grants` are replaced by foreign keys:
@@ -839,7 +839,7 @@ formation to `formations`, campus to `campuses`, and the pair to `formation_camp
 a NULL formation or campus skips the pair key, which is exactly "a NULL rule is not an exact couple"). A slug is
 immutable (profiles and rules store it); a label is renameable.
 
-**Migrations.** 246 (not held, additive): tables, the TEN existing pairs, the foreign keys. 247 (HELD): the removal of
+**Migrations.** 247 (not held, additive): tables, the TEN existing pairs, the foreign keys. 248 (HELD): the removal of
 the four couples through the same cleanup the screen runs, journaled. core-service 053 (HELD): every `cursus` entry
 gains the `campus` of its account. The held ones rewrite or delete stored data, so the owner merges their approval.
 
@@ -862,17 +862,30 @@ The legacy column goes when nothing but the home campus needs it.
 `[OUTSIDE_GRID]`; it opens no space. The screen counts the accounts with at least one such entry and, separately,
 the students left with no space at all.
 
-**Parity mechanism.** MiConnect (authentik) reads the grid from Canari AT ENROLMENT TIME: the campus prompt, the
-formation prompt (filtered by the chosen campus) and a validation policy all fetch `GET /api/public/campus-grid` and
-refuse a couple it does not list; there is no copy of the list in the blueprint, so nothing can drift. A failed fetch
-fails the page closed (nobody enrols with a stale list). The reason it is not "generate the blueprint from the grid":
-the grid is edited at run time by an admin, a generated file would be stale the moment he saves. Canari's own profile
-edit (`validateProfileEdit`) refuses an unattached couple from the same tables. THE PARITY TEST
-(`.github/scripts/tests/campus-grid-parity.test.mjs`) extracts the three blueprint expressions, runs them under python
-with a stubbed `requests` answering Canari's own public payload (built by the same serializer as the endpoint), and
-asserts for every campus the offered formations equal the attached ones, every attached couple is accepted and every
-other couple refused; it also fails when the three expressions stop fetching the same path. Deferred to a dev reading:
-that the live authentik evaluates these expressions the same way (the file names it).
+**Parity mechanism (revised 2026-12-24 after review: Canari PUSHES, MiConnect never calls Canari).** An enrolment
+that fetched the grid from Canari at run time would make Canari a dependency of every sign-up: Canari down, and nobody
+enrols on Sky, MiGallery, Le Cercle or the wiki either. So the direction is reversed. On every grid write, inside the
+admin's request, Canari writes the grid JSON (the very body of `GET /api/public/campus-grid`, built once by
+`publicGridPayload`) into ONE blueprint-identified authentik object, the group `canari-campus-grid` (its
+`attributes.grid`), through the existing profile-editor service account: social-service `GridPublisher` ->
+core-service `PUT internal/miconnect/campus-grid` -> authentik flow `miconnect-grid-write`
+(`85-campus-grid.yaml`, strict validation policy: exact keys, slug pattern, bounded labels, unique slugs, non-empty,
+attached campuses exist). The three enrolment expressions read that object LOCALLY (no HTTP, no `requests`); an empty
+or missing object logs an accusing error and the campus page shows one disabled "momentanément indisponibles" choice,
+never an empty required radio. A failed push is a typed 502 `GRID_PUSH_FAILED` with a `reason`
+(`not_configured|refused|upstream|unreachable`): the change stays saved, the screen shows the MiConnect status and a
+"publish again" button (`POST associations/spaces/grid/publish`), the journal records `miconnect_pushed` /
+`miconnect_push_failed`. Canari also pushes once at startup (idempotent), so a deploy reconciles a push lost to an
+outage. The dev estate never writes (it shares production MiConnect): core answers `pushed:false, reason:dev_estate`.
+The daily MiConnect drift job (`campus-grid-drift.sh`, `scheduled.yml`) compares the stored object with the public
+endpoint and reports any difference. The reason it is not "generate the blueprint from the grid": the grid is edited at
+run time by an admin; a generated file is stale the moment he saves. Canari's own profile edit
+(`validateProfileEdit`) refuses an unattached couple from the same tables. THE PARITY TEST
+(`.github/scripts/tests/campus-grid-parity.test.mjs`) feeds the REAL output of `publicGridPayload` and the seed of
+migrations 247/248 through the write policy and the three expressions under python (authentik stubbed), asserting
+that every campus offers exactly its attached formations, every attached couple is accepted, every other refused, no
+expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven). Deferred to a
+reading: authentik evaluating them the same way on production (a scripted probe, see the backlog entry).
 
 **The screen.** `/admin/platform/campuses` ("Campus et formations"): campuses and formations as lists, each formation's
 attached campuses as toggles, the impact dialog before a detach, the outside-grid counters, the journal. Strings

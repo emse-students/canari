@@ -96,7 +96,10 @@ export function readerSpaces(user: ReaderProfile, spaces: readonly SpacePair[]):
   for (const entry of user.cursus as unknown[]) {
     const e = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
     if (typeof e.formation !== 'string') continue;
-    const campus = typeof e.campus === 'string' ? e.campus : user.campus;
+    // ONLY an ABSENT `campus` key is legacy. An entry that carries the key with null (or anything but a
+    // string) says "no campus": it opens no space, exactly as `isReaderSpaceSql`'s `!exists(@.campus)`
+    // reads it (the two used to disagree: a null took the account's campus here and nothing there).
+    const campus = 'campus' in e ? (typeof e.campus === 'string' ? e.campus : null) : user.campus;
     if (campus) couples.add(`${e.formation}|${campus}`);
   }
   return spaces.filter((s) => couples.has(`${s.formation}|${s.campus}`));
@@ -132,6 +135,23 @@ export function isReaderSpaceSql(space: string, user: string): string {
           AND jsonb_typeof(${user}.cursus) = 'array'
           AND jsonb_path_exists(${user}.cursus, '$[*] ? (@.formation == $f && !exists(@.campus))', jsonb_build_object('f', ${space}.formation))))
     AND NOT ${inReviewCohortSql(`${user}.id`)})`;
+}
+
+/**
+ * User row `user` HOLDS the couple (`formation`, `campus`) - SQL expressions - in the sense
+ * {@link isReaderSpaceSql} gives a space: a cursus entry naming the formation whose own `campus` is the
+ * campus, or, for a LEGACY entry with no `campus` key, the account's `campus`. An entry that carries
+ * `campus: null` holds nothing. The COLD-PATH twin of {@link isReaderSpaceSql} (`jsonb_array_elements`,
+ * fine for an admin's count, too heavy for a feed query): the grid's counters, the removal dialog and the
+ * held migration 248's gate all ask THIS, and `reader-spaces.integration.spec.ts` holds the two together
+ * on every shape a cursus can have. A cursus that is not an array holds nothing.
+ */
+export function holdsCoupleSql(user: string, formation: string, campus: string): string {
+  return `EXISTS (SELECT 1 FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(${user}.cursus) = 'array' THEN ${user}.cursus ELSE '[]'::jsonb END) hc_entry(value)
+    WHERE jsonb_typeof(hc_entry.value) = 'object'
+      AND hc_entry.value ->> 'formation' = ${formation}
+      AND CASE WHEN hc_entry.value ? 'campus' THEN hc_entry.value ->> 'campus' ELSE ${user}.campus END = ${campus})`;
 }
 
 /**

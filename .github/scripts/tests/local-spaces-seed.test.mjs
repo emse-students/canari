@@ -1,5 +1,5 @@
-// The local grid seed is the migrations' own text (never a copy): migration 246 builds and seeds the grid,
-// one `spaces` row per couple follows, migration 247 narrows it to the six couples the owner kept.
+// The local grid seed is the migrations' own text (never a copy): migration 247 builds and seeds the grid,
+// one `spaces` row per couple follows, migration 248 narrows it to the six couples the owner kept.
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +25,8 @@ const couples = readFileSync(join(ROOT, COUPLES_MIGRATION), 'utf8');
 const sql = spacesSeedSql(grid, couples);
 const at = (needle) => sql.indexOf(needle);
 
-check(at(grid.trimEnd()) === 0, 'the seed starts with migration 246, verbatim');
-check(sql.trimEnd().endsWith(couples.trimEnd()), 'the seed ends with migration 247, verbatim');
+check(at(grid.trimEnd()) === 0, 'the seed starts with migration 247, verbatim');
+check(sql.trimEnd().endsWith(couples.trimEnd()), 'the seed ends with migration 248, verbatim');
 check(
   at('INSERT INTO spaces') > at('CREATE TABLE IF NOT EXISTS formation_campuses') &&
     at('INSERT INTO spaces') < at(couples.trimEnd()),

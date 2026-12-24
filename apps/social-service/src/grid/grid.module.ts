@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { GridPublisher } from './grid-publisher';
 import { GridService } from './grid.service';
 
 /**
@@ -8,7 +9,7 @@ import { GridService } from './grid.service';
  */
 @Global()
 @Module({
-  providers: [GridService],
+  providers: [GridPublisher, GridService],
   exports: [GridService],
 })
 export class GridModule {}

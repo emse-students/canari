@@ -391,8 +391,8 @@ built their tables), then `infrastructure/local/apply-local-migrations.sh`.
   rows survive a replay and that a second replay is a no-op.
 - **What it cannot do, and what covers it.** The skipped files are the history: 071's `INSERT INTO spaces` is
   never replayed. `local-stack-up` therefore runs `make seed-local-spaces` after the replay:
-  `infrastructure/local/spaces-seed-sql.mjs` prints migrations 246 (the campus and formation grid, WP-D1b)
-  and 247 (the four couples that do not exist) verbatim, with one `spaces` row per couple between them,
+  `infrastructure/local/spaces-seed-sql.mjs` prints migrations 247 (the campus and formation grid, WP-D1b)
+  and 248 (the four couples that do not exist) verbatim, with one `spaces` row per couple between them,
   idempotently (`local-spaces-seed.test.mjs`). Other seeded data still needs `tools/dev-seed`.
 
 ## Local services (Docker Compose)

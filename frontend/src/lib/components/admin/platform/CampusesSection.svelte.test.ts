@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   attachCouple: vi.fn(),
   detachCouple: vi.fn(),
   fetchCoupleImpact: vi.fn(),
+  publishGrid: vi.fn(),
 }));
 const confirm = vi.hoisted(() => ({ answer: true, messages: [] as string[] }));
 
@@ -48,12 +49,13 @@ const overview = (): GridOverview => ({
   },
   outsideGrid: 4,
   withoutSpace: 2,
+  miconnect: { at: '2026-12-24T10:00:01Z', ok: true, reason: null },
   journal: [
     {
       id: '1',
       at: '2026-12-24T10:00:00Z',
       actor: null,
-      source: 'migration-247',
+      source: 'migration-248',
       action: 'couple_detached',
       formation: 'ISMIN',
       campus: 'saint-etienne',
@@ -114,6 +116,13 @@ describe('CampusesSection', () => {
       governor: 'assoc',
       users: 0,
       posterMaps: 0,
+      subscriptions: 0,
+      monthLinks: 0,
+      pins: 0,
+      reachCleaned: 0,
+      monthProjectsLost: 0,
+      pinsLost: 0,
+      reachLost: 0,
     });
     confirm.answer = false;
     box(t, 'ICM', 'saint-etienne').click();
@@ -128,7 +137,7 @@ describe('CampusesSection', () => {
     expect(api.detachCouple).toHaveBeenCalledWith('ICM', 'saint-etienne');
   });
 
-  it('a poster map blocks the detach without asking', async () => {
+  it('content that would lose its last space blocks the detach without asking', async () => {
     const t = await render();
     api.fetchCoupleImpact.mockResolvedValue({
       rules: 0,
@@ -137,12 +146,66 @@ describe('CampusesSection', () => {
       governor: null,
       users: 0,
       posterMaps: 1,
+      subscriptions: 0,
+      monthLinks: 0,
+      pins: 0,
+      reachCleaned: 0,
+      monthProjectsLost: 0,
+      pinsLost: 0,
+      reachLost: 0,
     });
     box(t, 'ICM', 'saint-etienne').click();
     await settleUntilStable(() => t.textContent);
     flushSync();
     expect(confirm.messages).toHaveLength(0);
     expect(api.detachCouple).not.toHaveBeenCalled();
+    expect(t.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('a month project left with no space blocks the detach too, with the count in the sentence', async () => {
+    const t = await render();
+    api.fetchCoupleImpact.mockResolvedValue({
+      rules: 0,
+      rulesKept: 0,
+      grants: 0,
+      governor: null,
+      users: 0,
+      posterMaps: 0,
+      subscriptions: 0,
+      monthLinks: 0,
+      pins: 0,
+      reachCleaned: 0,
+      monthProjectsLost: 3,
+      pinsLost: 0,
+      reachLost: 0,
+    });
+    box(t, 'ICM', 'saint-etienne').click();
+    await settleUntilStable(() => t.textContent);
+    flushSync();
+    expect(confirm.messages).toHaveLength(0);
+    expect(api.detachCouple).not.toHaveBeenCalled();
+    expect(t.querySelector('[role="alert"]')?.textContent).toContain('3');
+  });
+
+  it('shows whether MiConnect holds the grid, and publishes again on demand', async () => {
+    const t = await render();
+    expect(t.querySelector('[data-testid="grid-miconnect"]')?.textContent).toContain('MiConnect');
+    api.publishGrid.mockResolvedValue(undefined);
+    (t.querySelector('[data-testid="grid-miconnect"] button') as HTMLButtonElement).click();
+    await settleUntilStable(() => t.textContent);
+    expect(api.publishGrid).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed push leaves the change saved: the screen reads the grid again and says why', async () => {
+    const t = await render();
+    api.attachCouple.mockRejectedValue(
+      new GridApiError(502, 'GRID_PUSH_FAILED', { reason: 'unreachable' })
+    );
+    const reads = api.fetchGridOverview.mock.calls.length;
+    box(t, 'ICM', 'gardanne').click();
+    await settleUntilStable(() => t.textContent);
+    flushSync();
+    expect(api.fetchGridOverview.mock.calls.length).toBe(reads + 1);
     expect(t.querySelector('[role="alert"]')).not.toBeNull();
   });
 

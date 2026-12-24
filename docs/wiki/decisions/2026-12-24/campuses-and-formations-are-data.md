@@ -41,9 +41,20 @@ formation admin. Abandoned (owner): campus and formations stay code-managed",
 - **Slugs are immutable** (a slug is what profiles and rules store); a LABEL is renameable. Deleting a formation or a
   campus is refused while it is attached; detach first (with the cleanup), then delete. A cursus entry naming a
   deleted formation becomes an outside-grid profile, counted.
-- **A poster map attached to the space** (`poster_projects.spaceId`, `ON DELETE RESTRICT`) blocks a detach with a
-  typed 409 naming it: the admin detaches the map first. Nothing else blocks.
-- **Posts and events that reached a removed couple** (`reachSpaces` arrays) are left as they are: they match no
-  space any more, so they reach nobody through it.
-- **MiConnect reads the grid from Canari at enrolment time** (no copy of the list in the blueprint); see the
-  parity mechanism in the design.
+- **Content is never deleted silently.** A detach is REFUSED (typed 409 `GRID_COUPLE_HAS_CONTENT`, with the
+  counts) while a poster map, a calendar month project whose only space is this one, a post whose only pin is here,
+  or an institution event or post whose only reach is this space would lose its last audience (the hourly month
+  reconcile would otherwise delete such a project with its media). The admin moves or removes that content first.
+  What the detach DOES clean, journaled with its counts: exact-couple audience rules and read grants, the agenda
+  subscriptions of the couple, the other elements of a reach array, month links and pins another space still keeps,
+  the governor.
+- **Deleting a formation** is refused (typed 409 `GRID_FORMATION_IN_FORMS`) while a form or price grid condition
+  names it: the admin edits those forms, nothing is edited silently.
+- **MiConnect never calls Canari (owner, 2026-12-24, after the review).** Canari PUSHES the grid into one
+  blueprint-identified authentik object on every write, and reconciles at startup; the enrolment expressions read it
+  locally. Why: a run-time fetch makes Canari a dependency of every sign-up on Sky, MiGallery, Le Cercle and the wiki.
+  A failed push is a typed 502 the admin sees; a daily drift job compares both copies. See the parity mechanism in
+  the design.
+- **The one person on ICM at Gardanne** is switched by the owner by hand (admin profile edit) BEFORE he approves 248.
+  No user change is ever written by a migration; 248 RAISES while any account still holds a couple it removes,
+  under the legacy rule (`users.campus` plus the cursus formation) or the per-entry campus.

@@ -31,6 +31,8 @@ export interface GridOverview {
   /** Students none of whose entries is an attached couple: no space at all. */
   withoutSpace: number;
   journal: GridJournalLine[];
+  /** The last push of the grid into MiConnect, or null when none was ever recorded. */
+  miconnect: { at: string; ok: boolean; reason: string | null } | null;
 }
 
 /** What removing a couple touches (counted before, and answered after). */
@@ -41,6 +43,19 @@ export interface CoupleImpact {
   governor: string | null;
   users: number;
   posterMaps: number;
+  subscriptions: number;
+  monthLinks: number;
+  pins: number;
+  reachCleaned: number;
+  /** What REFUSES the removal: content that would be left with no space at all. */
+  monthProjectsLost: number;
+  pinsLost: number;
+  reachLost: number;
+}
+
+/** How many of each kind of content refuses a removal; zero when none does. */
+export function blockerCount(impact: CoupleImpact): number {
+  return impact.posterMaps + impact.monthProjectsLost + impact.pinsLost + impact.reachLost;
 }
 
 /** The refusal codes the grid routes answer with: classified at the throw, never read from a message. */
@@ -52,7 +67,9 @@ const GRID_ERROR_CODES = [
   'GRID_UNKNOWN_COUPLE',
   'GRID_COUPLE_EXISTS',
   'GRID_COUPLE_NOT_ATTACHED',
-  'GRID_COUPLE_HAS_POSTER_MAP',
+  'GRID_COUPLE_HAS_CONTENT',
+  'GRID_FORMATION_IN_FORMS',
+  'GRID_PUSH_FAILED',
   'GRID_STILL_ATTACHED',
 ] as const;
 export type GridErrorCode = (typeof GRID_ERROR_CODES)[number];
@@ -61,7 +78,9 @@ export type GridErrorCode = (typeof GRID_ERROR_CODES)[number];
 export class GridApiError extends Error {
   constructor(
     readonly status: number,
-    readonly code: GridErrorCode | null
+    readonly code: GridErrorCode | null,
+    /** The typed detail of the refusal: the blockers of a removal, the reason of a failed push, the forms count. */
+    readonly detail: Record<string, unknown> = {}
   ) {
     super(`grid call refused (${status}${code ? ` ${code}` : ''})`);
     this.name = 'GridApiError';
@@ -76,8 +95,26 @@ export function gridErrorMessage(err: unknown): string {
       return m.admin_grid_error_slug();
     case 'GRID_LABEL_INVALID':
       return m.admin_grid_error_label();
-    case 'GRID_COUPLE_HAS_POSTER_MAP':
-      return m.admin_grid_error_poster_map();
+    case 'GRID_COUPLE_HAS_CONTENT': {
+      const b = (err instanceof GridApiError ? err.detail.blockers : null) as Record<
+        string,
+        number
+      > | null;
+      return m.admin_grid_error_has_content({
+        posterMaps: b?.posterMaps ?? 0,
+        monthProjects: b?.monthProjects ?? 0,
+        pins: b?.pins ?? 0,
+        reach: b?.reach ?? 0,
+      });
+    }
+    case 'GRID_FORMATION_IN_FORMS':
+      return m.admin_grid_error_formation_in_forms({
+        forms: Number(err instanceof GridApiError ? err.detail.forms : 0) || 0,
+      });
+    case 'GRID_PUSH_FAILED':
+      return m.admin_grid_error_push_failed({
+        reason: pushReasonLabel(err instanceof GridApiError ? err.detail.reason : null),
+      });
     case 'GRID_STILL_ATTACHED':
       return m.admin_grid_error_still_attached();
     case 'GRID_COUPLE_EXISTS':
@@ -87,13 +124,27 @@ export function gridErrorMessage(err: unknown): string {
   }
 }
 
+/** The words of a push failure's `reason` (a typed value, never read from a message). */
+export function pushReasonLabel(reason: unknown): string {
+  switch (reason) {
+    case 'not_configured':
+      return m.admin_grid_push_reason_not_configured();
+    case 'refused':
+      return m.admin_grid_push_reason_refused();
+    case 'unreachable':
+      return m.admin_grid_push_reason_unreachable();
+    default:
+      return m.admin_grid_push_reason_upstream();
+  }
+}
+
 const BASE = () => `${socialUrl()}/api/associations/spaces/grid`;
 
 async function failed(res: Response, what: string): Promise<GridApiError> {
-  const body = await readJsonBody<{ code?: unknown }>(res, 'campusGridAdmin');
+  const body = await readJsonBody<Record<string, unknown>>(res, 'campusGridAdmin');
   const code = GRID_ERROR_CODES.find((c) => c === body?.code) ?? null;
   Log.w('campusGridAdmin', `${what} refused: ${res.status} ${code ?? ''}`);
-  return new GridApiError(res.status, code);
+  return new GridApiError(res.status, code, body ?? {});
 }
 
 const seg = encodeURIComponent;
@@ -107,7 +158,7 @@ export async function fetchGridOverview(): Promise<GridOverview> {
 }
 
 async function send(
-  method: 'PUT' | 'DELETE',
+  method: 'PUT' | 'DELETE' | 'POST',
   path: string,
   what: string,
   body?: unknown
@@ -163,4 +214,9 @@ export async function detachCouple(formation: string, campus: string): Promise<C
     `detach ${formation}@${campus}`
   );
   return (await res.json()) as CoupleImpact;
+}
+
+/** Pushes the grid into MiConnect again (after a failed push); a failure is the typed 502 of the writes. */
+export async function publishGrid(): Promise<void> {
+  await send('POST', 'publish', 'publish the grid');
 }

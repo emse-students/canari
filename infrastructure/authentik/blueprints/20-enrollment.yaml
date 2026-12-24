@@ -46,28 +46,30 @@ entries:
       type: "radio-button-group"
       # Only the formations attached to the campus chosen on the first page (WP-D1b).
       placeholder: |-
-        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
-        # check a campus or a formation carry this same text, the parity test holds them to it.
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
         import logging
-        import os
-        import requests
+        from authentik.core.models import Group
 
         def load_grid():
-            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
-            try:
-                answer = requests.get(url, timeout=3)
-                answer.raise_for_status()
-                return answer.json()
-            except Exception as error:
-                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
-                return {"campuses": [], "formations": []}
-        # canari-grid-fetch-end
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
 
         # `prompt_context` is the answers so far (a flat dict, `campus` among them, read live on authentik
         # 2026.11); the nested `prompt_data` form is read too, for a version that nests it.
         answered = prompt_context.get("prompt_data", prompt_context)
         campus = answered.get("campus")
-        return [{"label": f["label"], "value": f["slug"]} for f in load_grid()["formations"] if campus in f["campuses"]]
+        formations = [f for f in load_grid()["formations"] if campus in f["campuses"]]
+        if not formations:
+            return [{"label": "Les formations de ce campus sont momentanément indisponibles : reviens en arrière et réessaie dans quelques minutes.", "value": ""}]
+        return [{"label": f["label"], "value": f["slug"]} for f in formations]
       order: 2
       placeholder_expression: true
   - model: authentik_stages_prompt.prompt
@@ -90,26 +92,29 @@ entries:
       field_key: "campus"
       label: "Mon campus :"
       type: "radio-button-group"
-      # The choices are Canari's grid, read at run time (WP-D1b): nothing here to keep in step.
+      # The choices are Canari's grid, published into MiConnect on every admin change (WP-D1b): nothing here to keep in step.
       placeholder: |-
-        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
-        # check a campus or a formation carry this same text, the parity test holds them to it.
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
         import logging
-        import os
-        import requests
+        from authentik.core.models import Group
 
         def load_grid():
-            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
-            try:
-                answer = requests.get(url, timeout=3)
-                answer.raise_for_status()
-                return answer.json()
-            except Exception as error:
-                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
-                return {"campuses": [], "formations": []}
-        # canari-grid-fetch-end
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
 
-        return [{"label": c["label"], "value": c["slug"]} for c in load_grid()["campuses"]]
+        campuses = load_grid()["campuses"]
+        if not campuses:
+            # A required radio with no choice would block the page with no word: say what is wrong instead.
+            return [{"label": "Les campus sont momentanément indisponibles : réessaie dans quelques minutes.", "value": ""}]
+        return [{"label": c["label"], "value": c["slug"]} for c in campuses]
       order: 1
       placeholder_expression: true
       required: true
@@ -168,29 +173,32 @@ entries:
     attrs:
       execution_logging: true
       expression: |-
-        # canari-grid-fetch: the ONE read of Canari's grid (WP-D1b); the three expressions that offer or
-        # check a campus or a formation carry this same text, the parity test holds them to it.
+        # canari-grid-read: the ONE read of the grid (WP-D1b); the three expressions that offer or check a
+        # campus or a formation carry this same text, the parity test holds them to it. The grid is the
+        # `grid` attribute of the group `canari-campus-grid`, which CANARI WRITES here on every change an
+        # admin makes (85-campus-grid.yaml): authentik's own database, no call to anything outside.
         import logging
-        import os
-        import requests
+        from authentik.core.models import Group
 
         def load_grid():
-            url = os.environ.get("CANARI_CAMPUS_GRID_URL", "https://canari-emse.fr/api/public/campus-grid")
-            try:
-                answer = requests.get(url, timeout=3)
-                answer.raise_for_status()
-                return answer.json()
-            except Exception as error:
-                logging.getLogger("canari.campus-grid").error("campus grid unreadable, nothing is offered: %s", error)
-                return {"campuses": [], "formations": []}
-        # canari-grid-fetch-end
+            group = Group.objects.filter(name="canari-campus-grid").first()
+            grid = (group.attributes or {}).get("grid") if group else None
+            if isinstance(grid, dict) and grid.get("campuses") and grid.get("formations"):
+                return grid
+            logging.getLogger("canari.campus-grid").error("the campus grid is missing or empty in MiConnect: Canari has not published it, nothing is offered")
+            return {"campuses": [], "formations": []}
+        # canari-grid-read-end
 
         data = context.get("prompt_data", {})
         campus = data.get("campus")
         formation = data.get("attributes", {}).get("formation")
-        for item in load_grid()["formations"]:
+        grid = load_grid()
+        for item in grid["formations"]:
             if item["slug"] == formation and campus in item["campuses"]:
                 return True
+        if not grid["formations"]:
+            ak_message("Les formations sont momentanément indisponibles : réessaie dans quelques minutes.")
+            return False
         ak_message("Cette formation n'existe pas sur ce campus.")
         return False
   - model: authentik_policies_expression.expressionpolicy

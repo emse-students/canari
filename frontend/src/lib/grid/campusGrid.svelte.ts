@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { socialUrl } from '$lib/utils/apiUrl';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * THE CAMPUS AND FORMATION GRID, as data (WP-D1b, owner 2026-12-24). The campuses, the formations and
@@ -100,9 +101,15 @@ export function gridCampusLabel(campus: string): string {
   return held.grid.campuses.find((c) => c.slug === campus)?.label ?? campus;
 }
 
-/** The admin-set name of a formation; the slug itself while the grid does not know it. */
+/**
+ * The name of a formation in the reader's language: a KNOWN slug has a Paraglide message ("Autre" is
+ * "Other" in English), any other slug the admin-set label of the grid, and the slug itself while the grid
+ * does not know it. A message only ever translates a name the grid still holds.
+ */
 export function gridFormationLabel(formation: string): string {
-  return held.grid.formations.find((f) => f.slug === formation)?.label ?? formation;
+  const known = held.grid.formations.find((f) => f.slug === formation);
+  if (known && formation === 'Autre') return m.grid_formation_label_autre();
+  return known?.label ?? formation;
 }
 
 /** Applies the grid the device kept from the last answer, if it still reads as a grid. */

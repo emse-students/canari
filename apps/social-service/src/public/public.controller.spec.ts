@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { HEADERS_METADATA } from '@nestjs/common/constants';
 import { PublicController } from './public.controller';
 import { AssociationsService } from '../associations/associations.service';
 import { ProductsService } from '../associations/products.service';
@@ -519,5 +520,14 @@ describe('PublicController - shared post link previews', () => {
       .map((name) => Reflect.getMetadata(PATH_METADATA, proto[name]) as string | undefined)
       .filter((path): path is string => typeof path === 'string' && path.startsWith('posts'));
     expect(paths.sort()).toEqual(['posts/:postId/preview', 'posts/:postId/preview-image']);
+  });
+});
+describe('GET /api/public/campus-grid', () => {
+  it('is cached for a minute, so an admin edit reaches every client within it', () => {
+    const headers = Reflect.getMetadata(
+      HEADERS_METADATA,
+      (PublicController.prototype as unknown as Record<string, () => unknown>)['campusGrid']
+    ) as { name: string; value: string }[];
+    expect(headers).toEqual([{ name: 'Cache-Control', value: 'public, max-age=60' }]);
   });
 });

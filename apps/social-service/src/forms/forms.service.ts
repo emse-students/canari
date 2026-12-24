@@ -8566,9 +8566,21 @@ export class FormsService {
           'account fields): written in the default ones'
       );
     }
+    // The campus words default to the GRID's labels (WP-D1b): a build that sends no word for a campus
+    // (or no identity words at all) still gets the names an admin set, never a hard-coded list.
+    const gridCampusWords =
+      identityColumns.length > 0
+        ? Object.fromEntries(
+            (await loadGrid(this.formRepo.manager)).campuses.map((c) => [c.slug, c.label])
+          )
+        : {};
     const identityWords =
       identityColumns.length > 0
-        ? { ...LEGACY_IDENTITY_EXPORT_LABELS, ...labels.identity }
+        ? {
+            ...LEGACY_IDENTITY_EXPORT_LABELS,
+            ...labels.identity,
+            campuses: { ...gridCampusWords, ...labels.identity?.campuses },
+          }
         : undefined;
     // Certified and declared promos are never mixed silently (review, 2026-11-21): once an
     // answer's cursus came from the account, each row says which it is.

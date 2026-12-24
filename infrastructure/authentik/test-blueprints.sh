@@ -295,6 +295,43 @@ if ! run_ak_shell "$worker" <"$here/test-profile-editor.py" 2>&1 | tee >(cat >&2
 fi
 echo "the profile editor reads users and writes through its one flow, and nothing else"
 
+# THE CAMPUS GRID DRIFT CHECK, SEEN GREEN AND RED (WP-D1b, campus-grid-drift.sh): MiConnect holds no grid until
+# Canari pushes it (the group is empty here), holds the grid Canari publishes, or holds an older one. Each state
+# must give its own verdict, or the daily check would say nothing the day the enrolment offers a stale grid.
+echo "campus grid: the drift check against a public grid"
+grid_public="$work/campus-grid-public.json"
+cat >"$grid_public" <<'JSON'
+{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"},{"slug":"gardanne","label":"Gardanne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]},{"slug":"ISMIN","label":"ISMIN","campuses":["gardanne"]}]}
+JSON
+set_grid() { # <json or empty>: what MiConnect holds, as Canari's push leaves it
+  run_ak_shell "$worker" >/dev/null 2>&1 <<PY
+import json
+from authentik.core.models import Group
+group = Group.objects.get(name="canari-campus-grid")
+group.attributes = {"grid": json.loads('$1')} if '$1' else {}
+group.save(update_fields=["attributes"])
+PY
+}
+set_grid ''
+if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'holds NO grid' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
+  echo "::error::campus-grid-drift.sh did not report a MiConnect that holds no grid"
+  exit 1
+fi
+set_grid "$(tr -d '\n' <"$grid_public")"
+if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+  echo "::error::campus-grid-drift.sh is red on a MiConnect that holds exactly the grid Canari publishes"
+  exit 1
+fi
+set_grid '{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]}]}'
+if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'stale grid' <<<"$drift_output"; then
+  printf '%s\n' "$drift_output"
+  echo "::error::campus-grid-drift.sh did not report a MiConnect that holds an older grid"
+  exit 1
+fi
+set_grid ''
+echo "the drift check is red on a missing and on an older grid, green on the published one"
+
 # THE SCHOOL ADDRESS, EVALUATED. The mapping is code that decides who Canari's mail client is offered
 # to; it is run on accounts made for the test - CAS, Alumni, Alumni then CAS - and its bindings read
 # (infrastructure/authentik/test-school-mail-claim.py).

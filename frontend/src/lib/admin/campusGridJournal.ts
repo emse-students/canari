@@ -25,6 +25,16 @@ export function journalActionLabel(action: string): string {
       return m.admin_grid_journal_grant_revoked();
     case 'governor_cleared':
       return m.admin_grid_journal_governor_cleared();
+    case 'subscriptions_deleted':
+      return m.admin_grid_journal_subscriptions_deleted();
+    case 'links_unlinked':
+      return m.admin_grid_journal_links_unlinked();
+    case 'reach_cleaned':
+      return m.admin_grid_journal_reach_cleaned();
+    case 'miconnect_pushed':
+      return m.admin_grid_journal_miconnect_pushed();
+    case 'miconnect_push_failed':
+      return m.admin_grid_journal_miconnect_push_failed();
     default:
       return action;
   }

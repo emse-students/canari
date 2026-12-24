@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  Post,
   Put,
   UseGuards,
 } from '@nestjs/common';
@@ -69,6 +70,16 @@ export class GridController {
   @HttpCode(204)
   async deleteFormation(@Param('slug') slug: string, @Headers('x-user-id') userId: string) {
     await this.service.deleteFormation(slug, userId);
+  }
+
+  /**
+   * Pushes the grid into MiConnect again (the screen's "publish again", after a typed 502 on a write).
+   * Idempotent; answers the same typed 502 when MiConnect still does not take it.
+   */
+  @Post('publish')
+  @HttpCode(204)
+  async publish(@Headers('x-user-id') userId: string) {
+    await this.service.republish(userId);
   }
 
   /** What detaching the couple would delete (the confirmation dialog). */

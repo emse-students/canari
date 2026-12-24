@@ -4,11 +4,20 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
-import { cleanupCouple, type CoupleImpact, coupleImpact, returnedRows } from './grid-cleanup';
+import {
+  cleanupCouple,
+  type CoupleImpact,
+  coupleImpact,
+  formsNamingFormation,
+  removalBlockers,
+  returnedRows,
+} from './grid-cleanup';
+import { GridPublisher } from './grid-publisher';
 import { type Grid, hasCampus, hasCouple, hasFormation, loadGrid } from './grid';
 
 /** The typed codes a grid write answers with (a client reads `code`, never the message). */
@@ -20,8 +29,11 @@ export const GRID_ERROR = {
   UNKNOWN_COUPLE: 'GRID_UNKNOWN_COUPLE',
   COUPLE_EXISTS: 'GRID_COUPLE_EXISTS',
   COUPLE_NOT_ATTACHED: 'GRID_COUPLE_NOT_ATTACHED',
-  COUPLE_HAS_POSTER_MAP: 'GRID_COUPLE_HAS_POSTER_MAP',
+  /** A poster map, a month project, a post pin or an institution reach would lose its last space. */
+  COUPLE_HAS_CONTENT: 'GRID_COUPLE_HAS_CONTENT',
   STILL_ATTACHED: 'GRID_STILL_ATTACHED',
+  /** Forms still name the formation in a condition or a price grid: edit them first. */
+  FORMATION_IN_FORMS: 'GRID_FORMATION_IN_FORMS',
 } as const;
 
 const SLUG = /^[A-Za-z][A-Za-z0-9-]*$/;
@@ -41,6 +53,8 @@ export interface GridJournalLine {
 
 /** What the platform settings screen reads: the grid, the profiles outside it, the journal. */
 export interface GridOverview {
+  /** The last push of the grid into MiConnect (null: none journaled yet): the screen accuses a failure. */
+  miconnect: { at: string; ok: boolean; reason: string | null } | null;
   grid: Grid;
   /** Accounts with at least one cursus entry whose couple is not attached (they open no space for it). */
   outsideGrid: number;
@@ -61,13 +75,77 @@ function refusal(code: string, message: string, status: 400 | 404 | 409 = 400) {
  * same transaction as the change. Removing a couple is "Autoriser et nettoyer": see `grid-cleanup.ts`.
  */
 @Injectable()
-export class GridService {
+export class GridService implements OnApplicationBootstrap {
   private readonly logger = new Logger(GridService.name);
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly redis: RedisService
+    private readonly redis: RedisService,
+    private readonly publisher: GridPublisher
   ) {}
+
+  /**
+   * RECONCILES MICONNECT AT START-UP: pushes the current grid once, so a deploy, a MiConnect rebuilt from
+   * its blueprints or an earlier failed push never leaves the enrolment on a stale or empty grid. A failure
+   * is accused (error log, a journal line) and never stops the boot; the screen's republish button and the
+   * daily drift report are the other ways back. Skipped under test, where nothing answers.
+   */
+  onApplicationBootstrap(): void {
+    if (process.env.NODE_ENV === 'test') return;
+    this.logger.log('[grid] start-up: reconciling the grid into MiConnect');
+    this.pushToMiconnect(null, 'startup').catch((e: unknown) => {
+      this.logger.error(
+        `[grid] start-up reconcile failed - MiConnect may hold a stale grid: ${e instanceof Error ? e.message : String(e)}`
+      );
+    });
+  }
+
+  /** The admin's "publish again": pushes the current grid, answers the typed 502 when it fails again. */
+  async republish(actor: string): Promise<void> {
+    this.logger.log('[grid] republish asked by an admin');
+    await this.pushToMiconnect(actor, 'admin');
+  }
+
+  /**
+   * Pushes the grid as it stands into MiConnect and journals the outcome (`miconnect_pushed` /
+   * `miconnect_push_failed`, with the reason), so the settings screen can say whether MiConnect is
+   * current. Called AFTER a write has committed: the change is Canari's truth and stays saved when the
+   * push fails (the typed 502 says so, and the grid keeps its Canari value).
+   */
+  private async pushToMiconnect(actor: string | null, source: 'admin' | 'startup'): Promise<void> {
+    const grid = await this.read();
+    try {
+      const result = await this.publisher.publish(grid);
+      if (result.pushed) await this.journalPush(actor, source, 'miconnect_pushed', {});
+    } catch (e: unknown) {
+      const reason = (e as { getResponse?: () => { reason?: string } })?.getResponse?.().reason;
+      await this.journalPush(actor, source, 'miconnect_push_failed', {
+        reason: reason ?? 'unknown',
+      });
+      this.logger.error(
+        `[grid] push to MiConnect failed (${reason ?? 'unknown'}), source ${source}`
+      );
+      throw e;
+    }
+  }
+
+  private async journalPush(
+    actor: string | null,
+    source: string,
+    action: string,
+    detail: Record<string, unknown>
+  ): Promise<void> {
+    try {
+      await this.dataSource.query(
+        `INSERT INTO grid_journal (actor, source, action, detail) VALUES ($1, $2, $3, $4::jsonb)`,
+        [actor, source, action, JSON.stringify(detail)]
+      );
+    } catch (e: unknown) {
+      this.logger.error(
+        `[grid] the push outcome (${action}) could not be journaled: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
+  }
 
   /** The grid as it stands. */
   async read(): Promise<Grid> {
@@ -78,14 +156,17 @@ export class GridService {
   async overview(journalLimit = 100): Promise<GridOverview> {
     this.logger.debug('[grid] overview');
     const grid = await this.read();
+    // An entry's campus is its own key, or - for a LEGACY entry with no key - the account's (the same
+    // reading as `holdsCoupleSql` and the reader spaces): before core-053 every entry is legacy.
     const [counts] = (await this.dataSource.query(
       `WITH entries AS (
          SELECT u.id,
                 EXISTS (SELECT 1 FROM formation_campuses fc
                          WHERE fc.formation = e.value ->> 'formation'
-                           AND fc.campus = e.value ->> 'campus') AS attached
+                           AND fc.campus = CASE WHEN e.value ? 'campus' THEN e.value ->> 'campus' ELSE u.campus END) AS attached
            FROM users u, jsonb_array_elements(
                   CASE WHEN jsonb_typeof(u.cursus) = 'array' THEN u.cursus ELSE '[]'::jsonb END) AS e(value)
+          WHERE jsonb_typeof(e.value) = 'object'
        )
        SELECT count(DISTINCT id) FILTER (WHERE NOT attached) AS outside,
               count(DISTINCT id) - count(DISTINCT id) FILTER (WHERE attached) AS without_space
@@ -96,7 +177,18 @@ export class GridService {
          FROM grid_journal ORDER BY at DESC, id DESC LIMIT $1`,
       [journalLimit]
     )) as (Omit<GridJournalLine, 'id' | 'at'> & { id: string; at: Date })[];
+    const [push] = (await this.dataSource.query(
+      `SELECT at, action, detail FROM grid_journal
+        WHERE action IN ('miconnect_pushed', 'miconnect_push_failed') ORDER BY at DESC, id DESC LIMIT 1`
+    )) as { at: Date; action: string; detail: { reason?: string } }[];
     return {
+      miconnect: push
+        ? {
+            at: new Date(push.at).toISOString(),
+            ok: push.action === 'miconnect_pushed',
+            reason: push.detail?.reason ?? null,
+          }
+        : null,
       grid,
       outsideGrid: Number(counts?.outside ?? 0),
       withoutSpace: Number(counts?.without_space ?? 0),
@@ -122,11 +214,15 @@ export class GridService {
   async upsertCampus(slug: string, label: string, actor: string): Promise<void> {
     this.assertSlug(slug, 32);
     const clean = this.assertLabel(label);
+    let changed = true;
     await this.dataSource.transaction(async (m) => {
       const [before] = (await m.query(`SELECT label FROM campuses WHERE slug = $1`, [slug])) as {
         label: string;
       }[];
-      if (before?.label === clean) return;
+      if (before?.label === clean) {
+        changed = false;
+        return;
+      }
       await m.query(
         `INSERT INTO campuses (slug, label, position)
          VALUES ($1, $2, COALESCE((SELECT max(position) + 1 FROM campuses), 0))
@@ -139,17 +235,22 @@ export class GridService {
       });
     });
     this.logger.log(`[grid] campus ${slug} saved by an admin`);
+    if (changed) await this.pushToMiconnect(actor, 'admin');
   }
 
   /** Creates or renames a formation. */
   async upsertFormation(slug: string, label: string, actor: string): Promise<void> {
     this.assertSlug(slug, 16);
     const clean = this.assertLabel(label);
+    let changed = true;
     await this.dataSource.transaction(async (m) => {
       const [before] = (await m.query(`SELECT label FROM formations WHERE slug = $1`, [slug])) as {
         label: string;
       }[];
-      if (before?.label === clean) return;
+      if (before?.label === clean) {
+        changed = false;
+        return;
+      }
       await m.query(
         `INSERT INTO formations (slug, label, position)
          VALUES ($1, $2, COALESCE((SELECT max(position) + 1 FROM formations), 0))
@@ -162,6 +263,7 @@ export class GridService {
       });
     });
     this.logger.log(`[grid] formation ${slug} saved by an admin`);
+    if (changed) await this.pushToMiconnect(actor, 'admin');
   }
 
   /** Attaches a formation to a campus: the couple exists and its space is created, ungoverned. */
@@ -193,12 +295,15 @@ export class GridService {
     });
     this.logger.log(`[grid] couple ${formation}:${campus} attached by an admin`);
     await this.dropFeedCache();
+    await this.pushToMiconnect(actor, 'admin');
   }
 
   /**
    * Detaches a formation from a campus, cleaning what named exactly that couple (owner, 2026-12-24).
-   * A poster map attached to the space is the one thing that refuses (typed 409): the admin detaches
-   * the map first.
+   * CONTENT IS NEVER DELETED SILENTLY: while a poster map, a month project (the hourly reconcile deletes
+   * one left with no space, media included), a post pin or an institution's reach would lose its LAST
+   * space, the removal refuses with a typed 409 ({@link GRID_ERROR.COUPLE_HAS_CONTENT}) naming what
+   * blocks it. What a second space keeps is unlinked and counted in the journal.
    */
   async detach(formation: string, campus: string, actor: string): Promise<CoupleImpact> {
     const impact = await this.dataSource.transaction(async (m) => {
@@ -211,15 +316,17 @@ export class GridService {
         );
       }
       const before = await coupleImpact(m, formation, campus);
-      if (before.posterMaps > 0) {
+      const blockers = removalBlockers(before);
+      if (Object.keys(blockers).length > 0) {
         this.logger.log(
-          `[grid] detach ${formation}:${campus} refused: ${before.posterMaps} poster map(s) are attached to its space`
+          `[grid] detach ${formation}:${campus} refused: ${JSON.stringify(blockers)} would lose their last space`
         );
-        throw refusal(
-          GRID_ERROR.COUPLE_HAS_POSTER_MAP,
-          'A poster map is attached to this space: detach or delete it first',
-          409
-        );
+        throw new ConflictException({
+          statusCode: 409,
+          code: GRID_ERROR.COUPLE_HAS_CONTENT,
+          blockers,
+          message: 'Content would lose its last space: move or delete it first',
+        });
       }
       await cleanupCouple(m, formation, campus, actor, 'admin', this.logger);
       return before;
@@ -228,6 +335,7 @@ export class GridService {
       `[grid] couple ${formation}:${campus} detached by an admin: ${impact.rules} rule(s), ${impact.grants} grant(s), governor ${impact.governor ? 'cleared' : 'none'}, ${impact.users} account(s) left without it`
     );
     await this.dropFeedCache();
+    await this.pushToMiconnect(actor, 'admin');
     return impact;
   }
 
@@ -252,6 +360,7 @@ export class GridService {
     });
     this.logger.log(`[grid] campus ${slug} deleted by an admin`);
     await this.dropFeedCache();
+    await this.pushToMiconnect(actor, 'admin');
   }
 
   /** Deletes a formation once nothing is attached to it. */
@@ -268,12 +377,25 @@ export class GridService {
           409
         );
       }
+      const inForms = await formsNamingFormation(m, slug);
+      if (inForms > 0) {
+        this.logger.log(
+          `[grid] delete of formation ${slug} refused: ${inForms} form(s) name it in a condition or a price grid`
+        );
+        throw new ConflictException({
+          statusCode: 409,
+          code: GRID_ERROR.FORMATION_IN_FORMS,
+          forms: inForms,
+          message: 'Forms still name this formation: edit them first',
+        });
+      }
       await this.dropWholeSideRows(m, 'formation', slug, actor);
       await m.query(`DELETE FROM formations WHERE slug = $1`, [slug]);
       await this.journal(m, actor, 'formation_deleted', slug, null, {});
     });
     this.logger.log(`[grid] formation ${slug} deleted by an admin`);
     await this.dropFeedCache();
+    await this.pushToMiconnect(actor, 'admin');
   }
 
   /**

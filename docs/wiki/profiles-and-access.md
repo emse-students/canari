@@ -107,7 +107,7 @@ criterion, hard-coded three times, and every admin flag is local:
   others and nobody in it yet**. **THE LIST IS DATA SINCE 2026-12-24 (WP-D1b)**: campuses, formations and
   the campuses each formation is attached to are rows (`campuses`, `formations`, `formation_campuses`)
   the platform admin edits in the platform settings; no code names them any more, and MiConnect's
-  enrolment reads them from Canari at run time ([design](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).
+  Canari pushes them into MiConnect on every change, and the enrolment reads that copy ([design](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).
   The five names below are only what the tables were seeded with.
 - **D5 - Promo is the ENTRY year**, the School's and the alumni network's convention alike.
 - **D6 - a person's campus is their HOME campus (`users.campus`, staff included), and each cursus entry

@@ -26,6 +26,7 @@ import {
   associationRulesReachSpaceMatchingSql,
   associationVisibleToViewerSql,
   campusWideReaderCampus,
+  holdsCoupleSql,
   eventReachesSpaceMatchingSql,
   eventVisibleToViewerSql,
   isCampusStaffSql,
@@ -336,6 +337,13 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
         campus: 'gardanne',
         cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
         expected: ['ICM|saint-etienne'],
+      },
+      {
+        // campus: null holds nothing (only an ABSENT key is the legacy shape): SQL and pure agree.
+        id: 'nullCampusEntry',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024, campus: null }],
+        expected: [],
       },
     ];
     await client.query('BEGIN');
@@ -790,5 +798,56 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
       ['outsider']
     );
     expect(list.rows[0].n).toBe(0);
+  });
+
+  it('holdsCoupleSql (the cold-path twin) agrees with READER_SPACES_SQL on every cursus shape', async () => {
+    const all = (await client.query(`SELECT formation, campus FROM spaces`)).rows as SpacePair[];
+    const shapes: { id: string; campus: string | null; cursus: unknown }[] = [
+      { id: 'sh1', campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+      {
+        id: 'sh2',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+      },
+      {
+        id: 'sh3',
+        campus: 'gardanne',
+        cursus: [{ formation: 'ISMIN', promo: 2024, campus: null }],
+      },
+      { id: 'sh4', campus: null, cursus: [{ formation: 'ICM', promo: 2024 }] },
+      { id: 'sh5', campus: 'saint-etienne', cursus: { formation: 'ICM' } },
+      {
+        id: 'sh6',
+        campus: 'saint-etienne',
+        cursus: [{ formation: 'ICM', promo: 2024 }, 'junk', 7, null],
+      },
+    ];
+    await client.query('BEGIN');
+    try {
+      for (const sh of shapes) {
+        await client.query(
+          `INSERT INTO users (id, admin, campus, cursus, posts) VALUES ($1, false, $2, $3, '{}')`,
+          [sh.id, sh.campus, JSON.stringify(sh.cursus)]
+        );
+        const hot = new Set(
+          ((await client.query(READER_SPACES_SQL, [sh.id])).rows as SpacePair[]).map(
+            (r) => `${r.formation}|${r.campus}`
+          )
+        );
+        for (const sp of all) {
+          const { rows } = await client.query(
+            `SELECT ${holdsCoupleSql('u', '$2', '$3')} AS held FROM users u WHERE u.id = $1`,
+            [sh.id, sp.formation, sp.campus]
+          );
+          expect([sh.id, `${sp.formation}|${sp.campus}`, rows[0].held]).toEqual([
+            sh.id,
+            `${sp.formation}|${sp.campus}`,
+            hot.has(`${sp.formation}|${sp.campus}`),
+          ]);
+        }
+      }
+    } finally {
+      await client.query('ROLLBACK');
+    }
   });
 });

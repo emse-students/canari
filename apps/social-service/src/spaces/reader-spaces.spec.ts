@@ -93,6 +93,15 @@ describe('readerSpaces, several couples (D6 amended 2026-12-24)', () => {
     ).toEqual([{ formation: 'ISMIN', campus: 'gardanne' }]);
   });
 
+  it('an entry with campus null holds nothing, like the SQL twin (an ABSENT key is the only legacy shape)', () => {
+    expect(
+      readerSpaces(
+        { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2026, campus: null }] },
+        GRID_SPACES
+      )
+    ).toEqual([]);
+  });
+
   it('an outside-grid couple opens no space', () => {
     expect(
       readerSpaces(
