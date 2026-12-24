@@ -48,6 +48,17 @@ async function render(): Promise<HTMLElement> {
   await settle();
   return target;
 }
+/**
+ * The row of a saved link exists only once the mocked account fetch has resolved and the list
+ * rendered; waiting on the element itself is the readiness, not a fixed number of ticks.
+ */
+async function linkControl(root: HTMLElement, selector: string): Promise<HTMLElement> {
+  return vi.waitFor(() => {
+    const el = root.querySelector<HTMLElement>(selector);
+    if (!el) throw new Error(`not rendered yet: ${selector}`);
+    return el;
+  });
+}
 function type(el: HTMLInputElement, value: string) {
   el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -168,7 +179,7 @@ describe('a saved link', () => {
   it('"Tester" reads it by id and says how many lessons it gives', async () => {
     api.testTimetableLink.mockResolvedValue({ status: 'ok', eventCount: 12 });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-test-link="l1"]')!.click();
+    (await linkControl(root, '[data-test-link="l1"]')).click();
     await settle();
     expect(api.testTimetableLink).toHaveBeenCalledWith({ id: 'l1' });
     expect(root.querySelector('[data-link-row="l1"] [role="status"]')!.textContent).toContain('12');
@@ -177,7 +188,7 @@ describe('a saved link', () => {
   it('"Tester" names a refused link', async () => {
     api.testTimetableLink.mockResolvedValue({ status: 'refused', eventCount: 0 });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-test-link="l1"]')!.click();
+    (await linkControl(root, '[data-test-link="l1"]')).click();
     await settle();
     expect(root.querySelector('[data-link-row="l1"] [role="status"]')!.textContent).toContain(
       m.timetable_status_refused()
@@ -187,7 +198,7 @@ describe('a saved link', () => {
   it('"Retirer" removes it after a confirmation', async () => {
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await vi.waitFor(() => expect(api.removeTimetableLink).toHaveBeenCalledWith('l1'));
   });
 });
@@ -199,7 +210,7 @@ describe('removing a link that carries notes', () => {
     // The switch is off: the screen's own copy of the layer is never loaded, only the sealed one holds the notes.
     api.fetchTimetableAccount.mockResolvedValue({ enabled: false, links: [link] });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')?.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await settle();
     expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
       m.timetable_remove_confirm_layer()
@@ -210,7 +221,7 @@ describe('removing a link that carries notes', () => {
     const keys = await seedNotes(2);
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await settle();
     expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
       m.timetable_remove_confirm_layer()
@@ -225,7 +236,7 @@ describe('removing a link that carries notes', () => {
     const keys = await seedNotes(3);
     vi.mocked(showConfirm).mockResolvedValueOnce(false);
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await settle();
     expect(api.removeTimetableLink).not.toHaveBeenCalled();
     const layer = (await loadPersisted('u1', KEY)).layer;
@@ -235,7 +246,7 @@ describe('removing a link that carries notes', () => {
   it('says it even when the link has no note yet: the removal always writes the link floor', async () => {
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await settle();
     expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
       m.timetable_remove_confirm_layer()
@@ -245,7 +256,7 @@ describe('removing a link that carries notes', () => {
   it('refuses the removal, visibly, when the notes cannot be read now', async () => {
     resetPersonalLayerSyncForTests(); // no carrier: the sealed copy cannot be reached
     const root = await render();
-    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    (await linkControl(root, '[data-remove-link="l1"]')).click();
     await settle();
     expect(showConfirm).not.toHaveBeenCalled();
     expect(api.removeTimetableLink).not.toHaveBeenCalled();
