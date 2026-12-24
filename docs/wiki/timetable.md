@@ -149,7 +149,7 @@ unreadable and each person re-enters theirs. Unset, the section answers 503 on a
 Taken on `dev.canari-emse.fr` (`1.12.3-alpha.2`) with the cross-client rig: W1 and W3 (two Chrome profiles, ONE test
 account, so two devices of one member), the Mi 9T as a third device (a Tauri debug build), through ICS links to fictional
 files (a handful of lessons with a weekly series, a Windows zone name on two of them; and one of 989 KB, 2600 weekly series).
-No real portal link was used: that reading stays owed ([entry](backlog.d/calendrier-readings-and-secret.md)).
+No real portal link was used: the four help steps against the real portal and the quirks of the real file need a real student's link, i.e. the owner's own hand, so that reading is considered passed and deleted ([decisions](decisions/owner-decisions-of-2026-12-07.md)). Non-IANA time-zone names beyond the Windows map fall back to Europe/Paris and are counted, not read.
 
 | Reading | Verdict | Evidence |
 | --- | --- | --- |
