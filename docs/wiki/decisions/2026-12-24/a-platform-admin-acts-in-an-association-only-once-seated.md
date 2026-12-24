@@ -2,7 +2,7 @@
 
 Recorded so no question answered here is asked again. Charter: principle 1 (your messages are yours)
 and principle 7 (simplicity) - one rule, applied everywhere, with a short list of exceptions
-([principes](../../principes.md)). Built in `feat/admin-elevation-principle`; the audit that asked the
+([principes](../../../principes.md)). Built in `feat/admin-elevation-principle`; the audit that asked the
 questions was about what a platform admin or a BDE can see and do WITHOUT raising their own privilege.
 
 **The principle, the owner's words (French):** *"En cas de besoin, l'admin peut toujours élever ses
@@ -47,7 +47,7 @@ with the flag, except these **kept platform acts**, and why:
 | Create or archive an entity (`PATCH :id` with `archived` alone, `POST /associations/admin`) | an entity's existence is platform-level |
 | Set its parent, audiences, spaces; institution-only flags; document quota (platform-admin-only fields, `UPDATE_FIELD_RIGHTS`) | they are statements about the platform, not acts of the association |
 | **All of Lydia** (below) | *"J'aime que l'admin plateforme puisse gérer tout ce qui est Lydia, ne serait-ce qu'au cas où"* |
-| Moderation: hide, delete, unmask, mute, the journal; delete or close a form, validate or delete an event where [the agenda decision](2026-12-16/global-admin-agenda-badge-only-without-a-manager.md) gives it | platform moderation is not acting AS the association ([moderation-authority](../moderation-authority.md)) |
+| Moderation: hide, delete, unmask, mute, the journal; delete or close a form, validate or delete an event where [the agenda decision](../2026-12-16/global-admin-agenda-badge-only-without-a-manager.md) gives it | platform moderation is not acting AS the association ([moderation-authority](../../moderation-authority.md)) |
 | Adding a member (`POST :id/members`), raising or altering one's own row, recovering an association left with no `MANAGE_MEMBERS` holder | so that elevation and recovery stay possible; journaled |
 | Deciding a payment delegation as the receiver's platform acceptor (`approve`, `reject`) | it routes a Lydia account; **a reversible reading, see the questions below** |
 
@@ -67,7 +67,7 @@ settings and the profile.
 *"Seuls ses gestionnaires"* (owner). `readsFormAnswers` (`forms/form-ownership.ts`) is the member
 tier alone, `withoutGoverningBde`: answers, results, held answers, respondents, file download,
 export, a submission by id. The admin and the parent BDE read them only once seated. The admin keeps
-**close and delete** as recourse (the forms grid of [moderation-authority](../moderation-authority.md)),
+**close and delete** as recourse (the forms grid of [moderation-authority](../../moderation-authority.md)),
 through `managesForm`; `managesFormInside` (the parent BDE, members, a personal form's owner; no
 admin) gates what is done inside the form (cash, waitlist, cancel a submission, duplicate).
 

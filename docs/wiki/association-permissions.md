@@ -19,7 +19,7 @@ Three tiers, widest first:
 
 | Tier | Who | How it is known |
 | --- | --- | --- |
-| Platform administrator | Holds an association right **only for a platform act** (a call marked `platformAct`); everywhere else they seat themselves with the flag first (owner, 2026-12-24, [elevation](decisions/owner-decisions-of-2026-12-24-admin-powers.md)) | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
+| Platform administrator | Holds an association right **only for a platform act** (a call marked `platformAct`); everywhere else they seat themselves with the flag first (owner, 2026-12-24, [elevation](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)) | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
 | Cross-association super-admin | `MANAGE_ASSO` in THIS association's parent BDE (`parentAssociationId`, WP-D2, 2026-11-07; read from reach before it, WP6c step 2), or in itself when it is a BDE; never an institution (owner, 2026-11-02), never an entity with no parent | `isAssociationSuperAdminOf(user, association)` -> `holdsBdeFlagOver` -> `spaces/bde.ts` `holdsBdeFlagOverSql` |
 | The association's own member | Judged on their `permissions` bitmask alone | `callerHasFlag` |
 
@@ -38,7 +38,7 @@ purchases and their exports, and the form answers through `readsFormAnswers`). A
 the typed `PLATFORM_ADMIN_ELEVATION_REQUIRED`. A seat is journaled
 (`[MEMBER-AUDIT] platform admin ...`, `logPlatformAdminMemberWrite`). The full list of kept platform
 acts and the reasons are in the
-[decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md).
+[decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
 
 **Above all three tiers sits the KIND** (owner, 2026-11-02). `TYPE_EXCLUDED_FLAGS`, beside
 `SUPER_ADMIN_EXCLUDED_FLAGS` on the entity, names the flags an entity of a kind can never grant:
@@ -93,7 +93,7 @@ least one space") opened it. The owner's answer is *"Limiter à ses espaces"*: c
 (`POST /associations`) and the carte were already scoped in the service; the reviewer listing is now
 scoped to the associations the BDE governs, the reviewer grants are the platform admin's, and the
 categories have no server list to scope. Detail and options:
-[decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md#6-the-unscoped-bde-routes-become-scoped-closes-wp7s-open-question).
+[decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md#6-the-unscoped-bde-routes-become-scoped-closes-wp7s-open-question).
 `isUserBdeAdmin` ("a validator somewhere") still opens the pending queue and the greyed pending events
 on the agenda. `MODERATE` stays global (D23).
 

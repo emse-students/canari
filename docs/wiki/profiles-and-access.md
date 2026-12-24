@@ -207,7 +207,7 @@ application computed from the same profile, so no application keeps a hard-coded
   power** - read [D23 amended](#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02).
   **Since WP-D2/WP-R4 (2026-11-07) an association's content is moderated by its PARENT BDE**, not by
   the BDEs of the spaces it reaches.
-  **D23 amendment (owner, 2026-12-24): moderation stays platform-level, but a platform admin does not ACT inside an association without a seat** - hide, delete, unmask, mute and the journal stay the admin's; posting, members, products, forms, the vault and exports ask them to seat themselves with the flag, a journaled act ([decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md)).
+  **D23 amendment (owner, 2026-12-24): moderation stays platform-level, but a platform admin does not ACT inside an association without a seat** - hide, delete, unmask, mute and the journal stay the admin's; posting, members, products, forms, the vault and exports ask them to seat themselves with the flag, a journaled act ([decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)).
 - **D24 - Rules by population, plus nominative permissions that only ADD.** A nominative grant never
   removes what a population gives; removal is moderation's job. Grants are made by a global admin,
   or by a BDE for its own space; cross-space rights (widening, profiles, institutions) stay with

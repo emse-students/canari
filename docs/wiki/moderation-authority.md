@@ -346,7 +346,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 
 - (F1) `managesForm` (`SS/forms/form-ownership.ts`, the regulation tier): a global admin; `MANAGE_FORMS` through `mayAct`, which a parent super-admin passes (`MANAGE_FORMS` is not in `SUPER_ADMIN_EXCLUDED_FLAGS`); a personal form's owner.
 - (F2) `SS/channels/channel.service.ts`, the salon poll close.
-- (F3) `readsFormAnswers` (`SS/forms/form-ownership.ts`), owner 2026-12-24 (*"Seuls ses gestionnaires"*): the member tier alone, `withoutGoverningBde`. The admin and the parent BDE seat themselves first, a journaled act. Close and delete stay the admin's recourse through `managesForm`; what is done INSIDE a form (cash, waitlist, cancel, duplicate) is `managesFormInside`, no admin. [Decisions](decisions/owner-decisions-of-2026-12-24-admin-powers.md).
+- (F3) `readsFormAnswers` (`SS/forms/form-ownership.ts`), owner 2026-12-24 (*"Seuls ses gestionnaires"*): the member tier alone, `withoutGoverningBde`. The admin and the parent BDE seat themselves first, a journaled act. Close and delete stay the admin's recourse through `managesForm`; what is done INSIDE a form (cash, waitlist, cancel, duplicate) is `managesFormInside`, no admin. [Decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
 
 ### People: profile, mute, community nicknames
 
