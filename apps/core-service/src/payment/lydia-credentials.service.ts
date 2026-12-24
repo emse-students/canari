@@ -113,8 +113,8 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
 
   /**
    * First start: moves the env pair into the vault when the vault holds none (a row is never
-   * replaced), then starts the daily check. After the seed the env values are read by nothing: the
-   * lines are removed in the follow-up (docs/wiki/backlog.d/lydia-credentials-follow-up.md).
+   * replaced), then starts the daily check. The env read is kept, conditional and loud, until both
+   * estates show the pair as set (see {@link seedFromEnv}).
    */
   onApplicationBootstrap(): void {
     if (process.env.JEST_WORKER_ID !== undefined) return;
@@ -134,15 +134,44 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
   /**
    * The one-shot move of the env pair into an EMPTY vault: the pair goes in together or not at all,
    * and never beside a row an admin already pasted (the vault decides, under a lock). Never throws.
+   *
+   * THE ENV READ IS KEPT, AND SAYS SO, until both estates show the pair as "set" on the screen: what
+   * it does is decided by a fact the server knows - whether the vault holds a Provider public token
+   * - and each case is LOGGED, never silent. Vault holds one and the env still carries one: WARN,
+   * the env is read by nothing and its lines can go. Vault empty and env carries one: ERROR, this
+   * legacy seed is the only reason payments work. Vault empty and no env: ERROR, payments are off
+   * until an admin pastes the pair on Admin > Plateforme > Paiements > Identifiants.
    */
   async seedFromEnv(): Promise<void> {
     this.logger.log(`${TAG} seeding the vault from the environment pair if it holds none`);
     const publicToken = process.env.LYDIA_PROVIDER_TOKEN?.trim();
     const privateToken = process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || null;
-    if (!publicToken) {
-      this.logger.debug(`${TAG} no environment Provider token - nothing to seed`);
+    let held: boolean;
+    try {
+      held = !!(await this.payments.vault.providerPair()).providerToken;
+    } catch (err: unknown) {
+      this.logger.error(
+        `${TAG} the vault could not say whether it holds the Provider pair - nothing seeded (${describe(err)})`
+      );
       return;
     }
+    if (held) {
+      if (publicToken || privateToken) {
+        this.logger.warn(
+          `${TAG} the vault holds the Provider pair: the LYDIA_PROVIDER_* environment values are read by nothing - remove them (docs/wiki/backlog.d/lydia-credentials-follow-up.md)`
+        );
+      }
+      return;
+    }
+    if (!publicToken) {
+      this.logger.error(
+        `${TAG} the vault holds no Provider public token and the environment carries none - Lydia payments are OFF until an admin pastes the pair on Admin > Plateforme`
+      );
+      return;
+    }
+    this.logger.error(
+      `${TAG} the vault holds no Provider public token: seeding it from the legacy environment pair - paste it on Admin > Plateforme and remove the environment lines`
+    );
     try {
       const written = await this.payments.vault.seedProviderPair(publicToken, privateToken, 'seed');
       this.logger.log(

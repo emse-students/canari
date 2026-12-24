@@ -122,6 +122,7 @@ replay apps/core-service/src/migrations/048_canaquiz_characters.sql transaction 
 skip apps/core-service/src/migrations/049_platform_config_media_max_mb.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 skip apps/core-service/src/migrations/050_platform_config_admission_gate_mode.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 replay apps/core-service/src/migrations/051_account_suspension.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE INDEX
+replay apps/core-service/src/migrations/052_avatar_access_daily.sql SET timeout, transaction wrapper, CREATE TABLE
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS
@@ -355,3 +356,4 @@ replay apps/social-service/src/migrations/241_sealed_state_revisions_and_erasure
 replay apps/social-service/src/migrations/242_sealed_state_erased_status.sql SET timeout, transaction wrapper, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
 replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET timeout, transaction wrapper, CREATE TABLE
 replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

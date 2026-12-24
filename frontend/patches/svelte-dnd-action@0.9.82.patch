@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index 84e9c46c424c3b50c60c03de2e839952773d6d6f..cb4f9cd56803a3686a94b7e3e1eb35c186fd53b1 100644
+index 59e0613..e8362e9 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -1504,6 +1504,8 @@
+@@ -1524,6 +1524,8 @@
    var multiScroller;
    var touchDragHoldTimer;
    var touchHoldElapsed = false;
@@ -11,7 +11,7 @@ index 84e9c46c424c3b50c60c03de2e839952773d6d6f..cb4f9cd56803a3686a94b7e3e1eb35c1
    var useCursorForDetectionActive = false;
    var pendingDragOwner;
    var watchedDropZones = new Set();
-@@ -1992,7 +1994,7 @@
+@@ -2014,7 +2016,7 @@
        cancelPendingDrag();
  
        // dragging initiated by touch events prevents onclick from initially firing
@@ -20,7 +20,7 @@ index 84e9c46c424c3b50c60c03de2e839952773d6d6f..cb4f9cd56803a3686a94b7e3e1eb35c1
          var clickEvent = new (getWindowOf(e.target).Event)("click", {
            bubbles: true,
            cancelable: true
-@@ -2058,6 +2060,7 @@
+@@ -2080,6 +2082,7 @@
        if (!useDelay) {
          e.preventDefault();
        }
@@ -29,10 +29,10 @@ index 84e9c46c424c3b50c60c03de2e839952773d6d6f..cb4f9cd56803a3686a94b7e3e1eb35c1
        pendingDragOwner = node;
        var c = isTouchStart ? e.touches[0] : e;
 diff --git a/dist/index.mjs b/dist/index.mjs
-index bd96b61e21f973427bc5cb79a9da6140b3a6070e..ad549d0721c54193ec1fc59a96c4b14a35804368 100644
+index ccf3ab3..06733c3 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -1498,6 +1498,8 @@ var scheduledForRemovalAfterDrop = [];
+@@ -1518,6 +1518,8 @@ var scheduledForRemovalAfterDrop = [];
  var multiScroller;
  var touchDragHoldTimer;
  var touchHoldElapsed = false;
@@ -41,7 +41,7 @@ index bd96b61e21f973427bc5cb79a9da6140b3a6070e..ad549d0721c54193ec1fc59a96c4b14a
  var useCursorForDetectionActive = false;
  var pendingDragOwner;
  var watchedDropZones = new Set();
-@@ -1986,7 +1988,7 @@ function dndzone$2(node, options) {
+@@ -2008,7 +2010,7 @@ function dndzone$2(node, options) {
      cancelPendingDrag();
  
      // dragging initiated by touch events prevents onclick from initially firing
@@ -50,7 +50,7 @@ index bd96b61e21f973427bc5cb79a9da6140b3a6070e..ad549d0721c54193ec1fc59a96c4b14a
        var clickEvent = new (getWindowOf(e.target).Event)("click", {
          bubbles: true,
          cancelable: true
-@@ -2052,6 +2054,7 @@ function dndzone$2(node, options) {
+@@ -2074,6 +2076,7 @@ function dndzone$2(node, options) {
      if (!useDelay) {
        e.preventDefault();
      }
@@ -59,7 +59,7 @@ index bd96b61e21f973427bc5cb79a9da6140b3a6070e..ad549d0721c54193ec1fc59a96c4b14a
      pendingDragOwner = node;
      var c = isTouchStart ? e.touches[0] : e;
 diff --git a/src/pointerAction.js b/src/pointerAction.js
-index f38a75dcf719b41dca17366d5607827738ae2526..65cd3c9cb49edd88d6f75592231546e7f188cd4f 100644
+index c0a95d9..48639e6 100644
 --- a/src/pointerAction.js
 +++ b/src/pointerAction.js
 @@ -63,6 +63,10 @@ let scheduledForRemovalAfterDrop = [];
@@ -73,7 +73,7 @@ index f38a75dcf719b41dca17366d5607827738ae2526..65cd3c9cb49edd88d6f75592231546e7
  let useCursorForDetectionActive = false;
  let pendingDragOwner;
  let watchedDropZones = new Set();
-@@ -457,7 +461,7 @@ export function dndzone(node, options) {
+@@ -459,7 +463,7 @@ export function dndzone(node, options) {
          cancelPendingDrag();
  
          // dragging initiated by touch events prevents onclick from initially firing
@@ -82,7 +82,7 @@ index f38a75dcf719b41dca17366d5607827738ae2526..65cd3c9cb49edd88d6f75592231546e7
              const clickEvent = new (getWindowOf(e.target).Event)("click", {
                  bubbles: true,
                  cancelable: true
-@@ -520,6 +524,7 @@ export function dndzone(node, options) {
+@@ -522,6 +526,7 @@ export function dndzone(node, options) {
          if (!useDelay) {
              e.preventDefault();
          }

@@ -1,11 +1,10 @@
 ## P2 - Server hardening: WAF body leaves, id validators and standing readers
 
-target: 1.12.3
+target: 1.12.4
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### P2 - burn down the request bodies the WAF guard records as debts
-
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
 in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
@@ -18,19 +17,7 @@ or as `unknown`, which the guard cannot measure (give each a DTO): 69 in `chat-d
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
-
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
-
-_2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
-
-_2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 
 _2026-11-23: lines 1 and 4 are fixed (PushService puts the error and the budget it ran out of in ONE
 message; an association with no logo no longer warns, only `present but refused` does). Lines 2 and 3

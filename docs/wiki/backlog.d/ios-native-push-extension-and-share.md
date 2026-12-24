@@ -1,15 +1,10 @@
 ## P2 - iOS native: push registration, the notification extension, share and theme
 
-target: 1.12.3
+target: 1.12.4
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### iOS new-mail notices through the notification filter (path B), once Apple grants the entitlement
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 **Decided by the owner on 2026-11-29** ([decisions](../decisions/owner-decisions-of-2026-11-29.md)):
 the iPhone's periodic silent push (path A, [lot 4c](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a))
@@ -35,13 +30,6 @@ open. Only the Account Holder role can open that Apple form (an Admin gets "Unau
 blocked on Apple's answer.
 
 ### P2 - iOS: "mark as read" from a banner over an open app is refused, and its watermark erased
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 The twin of the quick reply that #2843 hands to the page. `CanariHandleMarkReadAction` clears the
 notification and calls `CanariSendReadWatermark`, which queues the watermark in
@@ -75,11 +63,6 @@ Reuse the quick reply's hand-off rather than build a second one ([mobile](../fro
 
 ### P3 - on iOS the launch's native push refresh races `/register`, which mints a new secret every call: 13 `[PUSH_SECRET] rejected reason=mismatch` a day (production sweep, 2026-11-13)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
 **What the sweep read.** 13 `[PUSH_SECRET] rejected ... reason=mismatch` a day, from 10 iOS devices
 and no Android one (`guards/push-secret.guard.ts`). Each is a native call made at launch with the
 secret the previous `/register` handed out, landing after a newer `/register` has replaced the stored
@@ -112,11 +95,6 @@ session gets a new one) or a native ordering spec, and one production reading af
 
 ### P3 - the iOS native push refresh re-sends an unchanged token 3-4 times per launch: 3 084 `[PUSH_REFRESH]` a day from 182 devices (production sweep, 2026-11-13)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
 **What the sweep read.** 3 084 `[PUSH_REFRESH] user= device= fcm= voip=` lines a day
 (`controllers/push.controller.ts`) from 182 devices - about 17 per device per day, 3-4 per launch.
 The token almost never changes; each line is a `POST /api/mls/push/refresh-token` carrying the token
@@ -145,23 +123,9 @@ count after the stable: `[PUSH_REFRESH]` per iOS device per day falls from ~17 t
 
 ### P3 - iOS: the notification extension takes an `EXC_GUARD` and about 47 sandbox denies at every wake (S17, 2026-11-20)
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
-
 Read on the iPhone 12, sitting S17 of 2026-11-20: the kernel logs `EXC_GUARD AST: type=0x1` for CanariNotifications at every wake, plus about 47 `Sandbox deny system-info vfs.disk-space`. **The push still decrypts**, so nothing is broken for the user, but a guard exception on every wake is the visible end of something upstream: find which descriptor or file the extension closes or reads that the guard protects, and which call asks for the disk space (a file-size or free-space query by a dependency). Explain it or remove the call. Context: [mobile](../frontend/mobile.md).
 
 ### P3 - the iOS callers of a PushSecret route are not shown to stop, or drop the secret, on the typed 403 `push_secret_rejected`
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
 
 The server answers a refused PushSecret with a typed 403 (`push_secret_rejected`), and the Android
 drain stops on it (`QueuedSendAnswer.kt`, `CREDENTIAL_REFUSED`). The other callers were read on
@@ -183,11 +147,6 @@ of production, the count of `reason=no_stored_secret session=live` lines by `bui
 device repeats.
 
 ### P3 - what the salon banner rule leaves to the server (2026-10-22)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 - **iOS extension timeout.** If the extension runs out of time while fetching or opening the seed, the system shows the push's original content, which carries the server's mention sound. The time-expiry handler should apply the blind-banner rule before it hands the content back.
 - **An opened banner's mention is the server's word alone.** The text is proven, but whether it names this reader is not checked against it. Accepted for now, because the mention level is decided by the server too.

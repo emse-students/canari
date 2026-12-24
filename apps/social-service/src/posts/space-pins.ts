@@ -123,6 +123,17 @@ export const PIN_SPACES_FOR_VIEWER_SQL = `WITH ps_governed AS MATERIALIZED (
 export const MAY_PIN_IN_SPACE_SQL = `SELECT true AS found, ($2::boolean OR ${bdePinsInSpaceSql('$1', 'mp_space')}) AS may
   FROM spaces mp_space WHERE mp_space.id = $3::uuid`;
 
+/**
+ * The spaces user `$1` (`$2`: platform admin) may pin in - every space for the admin, the spaces
+ * whose BDE they hold `MODERATE` in otherwise: the SAME predicate as {@link MAY_PIN_IN_SPACE_SQL}, so
+ * the picker of the pinned-posts list offers exactly the spaces its list then accepts. Answers `id`,
+ * `formation`, `campus`.
+ */
+export const PINNABLE_SPACES_SQL = `SELECT ps_space.id::text AS id, ps_space.formation, ps_space.campus
+  FROM spaces ps_space
+  WHERE $2::boolean OR ${bdePinsInSpaceSql('$1', 'ps_space')}
+  ORDER BY ps_space.campus, ps_space.formation`;
+
 /** Is post `$1` pinnable in space `$2`? Answers `pinnable`. */
 export const POST_PINNABLE_IN_SPACE_SQL = `SELECT EXISTS (SELECT 1 FROM posts pp_post
   JOIN spaces pp_space ON pp_space.id = $2::uuid

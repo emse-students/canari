@@ -485,6 +485,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun test tools/call-audio-fidelity
 	@bun test tools/video-av-sync
 	@bun test tools/sfu-e2ee-probe
+	@bun test tools/cas-pin-probe
 	@bun test tools/transcription-assets
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at

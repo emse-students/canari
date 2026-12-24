@@ -232,6 +232,55 @@ export function sealedBeforeAdmission(
   return frameEpoch <= seat.admittedByBaseEpoch;
 }
 
+/** What a seat records of its admission - the part {@link sealedBeforeAdmission} reads. */
+export type DeviceAdmissionFloor = {
+  admittedByBaseEpoch: number | null;
+  admissionInferred: boolean;
+};
+
+/**
+ * The history-stream rows a reader's DEVICE can ever open: a row sealed BEFORE its seat's admission
+ * is dropped, the page's other rows pass untouched.
+ *
+ * **THE FLOOR OF A DEVICE IS NOT THE FLOOR OF ITS PERSON.** The windows the stream is filtered on
+ * (`withheldWindows`) are per PERSON: a member's new device, a device revoked and wiped, or any
+ * 1:1 or key group (which withhold no arrival span) reads the whole stream since the person's
+ * arrival. Every frame of it sealed before THIS device was admitted is unreadable by construction
+ * (a Welcome and an external join both start with no secret of an earlier epoch), so the device
+ * acknowledged each as `past-epoch-application`, called it a loss, and escalated a reconciliation
+ * for ciphertext nobody can ever give it (HEAL-REVOKE-5, dev 2026-12-23: 238 elections over 28
+ * groups, never settled). The server records the admission ({@link sealedBeforeAdmission}) and the
+ * frame's epoch is in its clear header, so the decision is made here, where both are known, and the
+ * device is never handed the frame. The CONTENT of those messages still reaches it, from a member's
+ * store, by the ordinary state comparison.
+ *
+ * DROPPED, NEVER MARKED, for the reason `withholdExcludedHistoryRows` states. A row whose epoch
+ * cannot be read, or that names another group than the stream's, is KEPT: a drop is only ever for a
+ * frame proven unreadable by THIS seat.
+ *
+ * @returns the rows kept, and how many were dropped (for the caller's log line).
+ */
+export function withholdSealedBeforeAdmissionRows(
+  rows: Record<string, unknown>[],
+  seat: DeviceAdmissionFloor | undefined,
+  groupId: string
+): { rows: Record<string, unknown>[]; withheld: number } {
+  if (!seat || seat.admittedByBaseEpoch === null || seat.admissionInferred) {
+    return { rows, withheld: 0 };
+  }
+  const kept = rows.filter((row) => {
+    const content = row['content'];
+    if (typeof content !== 'string') return true;
+    const bytes = Buffer.from(content, 'base64');
+    const header = framedWireFormat(bytes) === null ? null : readFramedHeader(bytes);
+    // A frame whose header names ANOTHER group is no proof about this stream's seat: kept.
+    return (
+      header === null || header.groupId !== groupId || !sealedBeforeAdmission(header.epoch, seat)
+    );
+  });
+  return { rows: kept, withheld: rows.length - kept.length };
+}
+
 /**
  * The admission recorded for a key group's PUBLISHER, which holds `heldEpoch` and was admitted by
  * no commit this server saw (the creator, or a member whose seat carries no admission yet).

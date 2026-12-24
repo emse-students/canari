@@ -6,9 +6,12 @@ import {
   GROUP_REDIS_KEY_PREFIXES,
   deleteGroupOwnedRows,
   deleteGroupRedisKeys,
+  scanGroupRedisKeyOwners,
+  sealedSkipKey,
   tombstoneGroups,
   totalGroupOwnedRows,
 } from './group-purge';
+import { memoryRedis } from '../testing/memoryRedis';
 import { Group } from '../entities/group.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
@@ -216,6 +219,35 @@ describe('deleteGroupRedisKeys', () => {
     await deleteGroupRedisKeys(redis, []);
 
     expect(calls).toEqual([]);
+  });
+});
+
+describe('the sealed-before-admission skip keys and the group sweep', () => {
+  const G = '68227a77-0515-43d7-b7ee-2943bfa78f1f';
+
+  it('a skip key is no group-owned key: scanning finds no owner for it', async () => {
+    const mem = memoryRedis();
+    await mem.sadd(sealedSkipKey(G, 'dev-1'), 'x');
+    await mem.sadd(`history:${G}`, 'x');
+    const warn = jest.fn();
+
+    const owners = await scanGroupRedisKeyOwners(mem as unknown as Redis, warn);
+
+    expect([...owners]).toEqual([G]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('never yields a non-uuid owner (it would abort the SQL sweep), and says so once with the count', async () => {
+    const mem = memoryRedis();
+    await mem.sadd(`history:skip:${G}:dev-1`, 'x');
+    await mem.sadd('group:members:not-a-group', 'x');
+    const warn = jest.fn();
+
+    const owners = await scanGroupRedisKeyOwners(mem as unknown as Redis, warn);
+
+    expect(owners.size).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('2 Redis key(s)');
   });
 });
 

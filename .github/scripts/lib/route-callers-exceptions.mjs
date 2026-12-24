@@ -9,7 +9,7 @@
  *   line reason say who calls it instead (or until when it stays).
  * - `ORPHANS_TO_DECIDE` - the route is NOT decided: nobody calls it and nobody has said it may
  *   stay. It is listed so the gate lands green, dated, with what was found and a recommendation,
- *   and `docs/wiki/backlog.d/route-callers-orphans.md` is the entry that empties it. NEVER add a
+ *   and a backlog entry empties it (the list is empty today). NEVER add a
  *   new orphan here to get past the gate: a new route needs its caller (or an exception) in the
  *   pull request that adds it.
  *
@@ -28,6 +28,10 @@
  * - `built-indirectly` - a caller exists but assembles the path across statements or files, which
  *   a text scan cannot join; `evidence: { file, includes }` names it and the test re-reads it, so
  *   an entry whose caller is deleted fails.
+ * - `built-ahead` - a route built before the screen that will call it, in a named slice of a decided
+ *   plan: `callerSlice` names that slice, `evidence` is a docs/wiki/backlog.d entry with a `target:` line whose
+ *   text names the route in backticks, re-read by the test: deleting that entry when the slice ships (or the caller
+ *   landing, which the redundant-entry check catches) fails the declaration, so it never outlives its slice.
  */
 export const CATEGORIES = {
   'external-callback': [],
@@ -37,6 +41,7 @@ export const CATEGORIES = {
   'public-api': ['callerRepo'],
   'edge-alias': [],
   'built-indirectly': ['evidence'],
+  'built-ahead': ['callerSlice', 'evidence'],
 };
 
 export const EXCEPTIONS = [
@@ -194,6 +199,20 @@ export const EXCEPTIONS = [
     reason:
       'builds up to the release before #5222 open a community by slug; the client now asks by id',
   },
+  // --- built ahead of the screen that will call it (VSS referents on a PC, slice 4) ---
+  ...[
+    'POST /api/vss/pairing/:address/claim',
+    'POST /api/vss/pairing/:address',
+    'GET /api/vss/pairing/:address',
+    'POST /api/vss/pairing/:address/ack',
+  ].map((route) => ({
+    route,
+    category: 'built-ahead',
+    callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
+    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc.md', includes: `\`${route}\`` },
+    reason:
+      'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
+  })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'PUT /api/media/upload/session/:id/parts/:index',
@@ -289,13 +308,6 @@ export const ORPHANS_DECIDED_ON = '2026-12-23';
  * `GET posts/me/suggested-posts`, `GET posts/my-reels`, `GET users/canaquiz-characters`,
  * `GET posts/health`, `POST mls/kick-stale-user`, `POST channels/roles`,
  * `POST media/internal/promote-public`, `GET forms/:id/submission` and
- * `GET associations/categories`. What stays is the one the lead keeps for a screen.
+ * `GET associations/categories`. `GET posts/space-pins/:spaceId` got its screen (the moderation "Epingles" tab) and left the list on 2026-12-23. Nothing is left to decide.
  */
-export const ORPHANS_TO_DECIDE = [
-  {
-    route: 'GET /api/posts/space-pins/:spaceId',
-    found:
-      "the governor's list of a space's pins; the pin and unpin routes have a screen (#2984, #3115), the list never had a caller in the app",
-    recommendation: 'add the list to the space moderation screen (a missing interface) or remove',
-  },
-];
+export const ORPHANS_TO_DECIDE = [];

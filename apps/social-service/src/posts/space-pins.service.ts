@@ -13,6 +13,7 @@ import { invalidatePostListCache } from './post-list-cache';
 import {
   MAY_PIN_IN_SPACE_SQL,
   PIN_SPACES_FOR_VIEWER_SQL,
+  PINNABLE_SPACES_SQL,
   PIN_STANDING_IN_SPACE_SQL,
   POST_NOT_FOUND,
   POST_NOT_IN_SPACE,
@@ -43,6 +44,13 @@ export interface PinResult {
   pinned: boolean;
   spaceId: string;
   state: PinState;
+}
+
+/** A space the caller may pin in, as the pinned-posts list's picker names it. */
+export interface PinnableSpace {
+  id: string;
+  formation: string;
+  campus: string;
 }
 
 /** One row of a governor's pin list for a space. */
@@ -176,6 +184,21 @@ export class SpacePinsService {
     });
     await this.invalidateFeeds();
     return { ok: true, pinned: false, spaceId: target, state: null };
+  }
+
+  /**
+   * The spaces `actor` may pin in (the picker of the pinned-posts list): all of them for the platform
+   * admin, those whose BDE they hold `MODERATE` in otherwise. Empty for anyone else - never a refusal,
+   * the list is a question about the caller's own reach.
+   */
+  async listPinnableSpaces(actor: PinActor): Promise<PinnableSpace[]> {
+    this.logger.debug(`[PIN] list pinnable spaces admin=${actor.isGlobalAdmin}`);
+    const rows = (await this.postRepo.manager.query(PINNABLE_SPACES_SQL, [
+      actor.userId,
+      actor.isGlobalAdmin,
+    ])) as PinnableSpace[];
+    this.logger.debug(`[PIN] ${rows.length} pinnable spaces for ${actor.userId}`);
+    return rows;
   }
 
   /** The governor's list of a space: its visible pins, the 3 shown first, then the "en attente". */

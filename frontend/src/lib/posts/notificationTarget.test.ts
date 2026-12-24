@@ -150,7 +150,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(65);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(66);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).
@@ -217,6 +217,10 @@ describe('notificationHref', () => {
     expect(notificationHref({ type: 'community_nickname_report', postId: 'rep-2' })).toBeNull();
     expect(notificationHref({ type: 'admin_alumni_duplicate', postId: 'dup-1' })).toBe(
       '/admin/alumni-duplicates'
+    );
+    // A stored Lydia credential Lydia refuses (2026-12-23): the credentials screen.
+    expect(notificationHref({ type: 'admin_lydia_credential_refused', postId: 'asso-1' })).toBe(
+      '/admin/platform/payments/credentials'
     );
   });
 

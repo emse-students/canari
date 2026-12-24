@@ -22,7 +22,9 @@ const SIGNATURE_BYTES: usize = 64;
 /// visible to every referent, so a card says which app minted it. A name, not a rule: any byte parses.
 pub const PLATFORM_ANDROID: u8 = 1;
 pub const PLATFORM_IOS: u8 = 2;
-/// A browser on a PC: a device that reads and works and never governs (docs/wiki/protocols/vss-referent-pc.md).
+/// A browser on a PC (`docs/wiki/protocols/vss-referent-pc.md`). Unlike the two above it is a RULE and not
+/// only a name: a `web` device is admitted by wire type 12 alone ([`ChainAction::AddOwnWebDevice`]) and
+/// every entry it signs is void, so a page served by the server can read and work but never govern.
 pub const PLATFORM_WEB: u8 = 3;
 /// The longest name of a dispositif.
 const MAX_NAME_BYTES: usize = 200;
@@ -205,6 +207,13 @@ pub enum ChainAction {
     PublishForm {
         hash: Bytes32,
     },
+    /// Wire type 12: a PC (platform `web`) for the signer's OWN account, the only road a `web` device
+    /// takes into the chain. Judged as [`ChainAction::AddOwnDevice`] is, with the platform rule inverted.
+    /// An older core answers `UpdateRequired` on the type, so an old phone stops at the admission and
+    /// never seals a key to the PC.
+    AddOwnWebDevice {
+        device: DeviceCard,
+    },
     Propose(StrongAction),
     Approve {
         proposal: Bytes32,
@@ -217,7 +226,7 @@ pub enum ChainAction {
 }
 
 impl ChainAction {
-    fn wire_type(&self) -> u8 {
+    pub(super) fn wire_type(&self) -> u8 {
         match self {
             Self::Genesis { .. } => 1,
             Self::AddReferent { .. } => 2,
@@ -230,6 +239,7 @@ impl ChainAction {
             Self::Approve { .. } => 9,
             Self::WithdrawProposal { .. } => 10,
             Self::Strong(_) => 11,
+            Self::AddOwnWebDevice { .. } => 12,
         }
     }
 
@@ -254,7 +264,9 @@ impl ChainAction {
                 out.extend_from_slice(&device.to_bytes());
             }
             Self::ConfirmReferent { account } => put_lp(&mut out, account.as_bytes()),
-            Self::AddOwnDevice { device } => out.extend_from_slice(&device.to_bytes()),
+            Self::AddOwnDevice { device } | Self::AddOwnWebDevice { device } => {
+                out.extend_from_slice(&device.to_bytes());
+            }
             Self::RemoveOwnDevice { id: hash }
             | Self::PublishForm { hash }
             | Self::Approve { proposal: hash }
@@ -309,6 +321,9 @@ impl ChainAction {
                 proposal: r.array()?,
             },
             11 => Self::Strong(StrongAction::read(&mut r)?),
+            12 => Self::AddOwnWebDevice {
+                device: DeviceCard::read(&mut r)?,
+            },
             _ => return Err(VssError::UpdateRequired),
         };
         r.finish()?;
@@ -453,7 +468,7 @@ impl Chain {
         Ok(chain)
     }
 
-    fn empty(dispositif: DispositifId) -> Self {
+    pub(super) fn empty(dispositif: DispositifId) -> Self {
         Self {
             dispositif,
             name: String::new(),
@@ -562,7 +577,7 @@ impl Chain {
             if device.id != *author {
                 return Err(VoidReason::Author);
             }
-            self.check_new_device(&root, &device)?;
+            self.check_new_device(&root, &device, false)?;
             self.open_tenure(&root, Some(seq));
             self.admit(device, 0, Vec::new(), true);
             self.name = name;
@@ -576,6 +591,11 @@ impl Chain {
         let account = self.tenures[tenure].account.clone();
         let is_root = self.root_at(seq) == Some(account.as_str());
         let me = Voucher { device, seq };
+        // A PC reads and works, and never governs: whatever it signs in the chain is void, so a trapped page
+        // on an open PC cannot add a device or remove the referent's phone (dossier logs are judged elsewhere).
+        if self.devices[device].card.platform == PLATFORM_WEB {
+            return Err(VoidReason::Authority);
+        }
         match action {
             ChainAction::Genesis { .. } => unreachable!("handled above"),
             ChainAction::AddReferent {
@@ -585,7 +605,7 @@ impl Chain {
                 if self.tenure_at(&new, seq).is_some() {
                     return Err(VoidReason::Subject);
                 }
-                self.check_new_device(&new, &device)?;
+                self.check_new_device(&new, &device, false)?;
                 let tenure = self.open_tenure(&new, is_root.then_some(seq));
                 self.admit(device, tenure, vec![me], true);
             }
@@ -597,8 +617,14 @@ impl Chain {
                 self.confirm(tenure, me);
             }
             ChainAction::AddOwnDevice { device: card } => {
-                self.check_new_device(&account, &card)?;
+                self.check_new_device(&account, &card, false)?;
                 // A phone others planted in this name passes its stain on.
+                let own = self.devices[device].own;
+                self.admit(card, tenure, vec![me], own);
+            }
+            ChainAction::AddOwnWebDevice { device: card } => {
+                self.check_new_device(&account, &card, true)?;
+                // The same stain rule as a phone: a PC added by a planted phone is as planted.
                 let own = self.devices[device].own;
                 self.admit(card, tenure, vec![me], own);
             }
@@ -606,6 +632,14 @@ impl Chain {
                 let target = self.active_device(&id, seq).ok_or(VoidReason::Subject)?;
                 if self.devices[target].tenure != tenure {
                     return Err(VoidReason::Authority);
+                }
+                // A PC is no spare: it cannot govern, so a referent whose last PHONE goes is locked out.
+                let phones = self
+                    .active_devices_of(tenure, seq)
+                    .filter(|d| d.card.platform != PLATFORM_WEB)
+                    .count();
+                if phones < 2 && self.devices[target].card.platform != PLATFORM_WEB {
+                    return Err(VoidReason::Subject);
                 }
                 if self.active_devices_of(tenure, seq).count() < 2 {
                     return Err(VoidReason::Subject);
@@ -683,7 +717,7 @@ impl Chain {
         match action {
             StrongAction::AddDevice { account, device } => {
                 let tenure = self.tenure_at(&account, seq).ok_or(VoidReason::Subject)?;
-                self.check_new_device(&account, &device)?;
+                self.check_new_device(&account, &device, false)?;
                 self.admit(device, tenure, vouchers, false);
             }
             StrongAction::RemoveReferents { accounts } => {
@@ -716,9 +750,16 @@ impl Chain {
     }
 
     /// A device joins only with its own consent, under an id never seen in this chain, and with a key
-    /// something can be sealed to.
-    fn check_new_device(&self, account: &str, device: &DeviceCard) -> Result<(), VoidReason> {
-        if self.by_id.contains_key(&device.id)
+    /// something can be sealed to. `web` says which road it comes by: a PC (platform `web`) enters by
+    /// wire type 12 alone, and type 12 admits nothing else, so every other road refuses a `web` card.
+    fn check_new_device(
+        &self,
+        account: &str,
+        device: &DeviceCard,
+        web: bool,
+    ) -> Result<(), VoidReason> {
+        if (device.platform == PLATFORM_WEB) != web
+            || self.by_id.contains_key(&device.id)
             || is_dead(&device.hpke)
             || !device.consents(&self.dispositif, account)
         {

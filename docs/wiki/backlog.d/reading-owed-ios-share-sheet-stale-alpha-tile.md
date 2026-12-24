@@ -1,6 +1,8 @@
-## P2 - Reading owed - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
+## P2 - iOS reading, deferred: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
 
-target: 1.12.3
+target: 1.12.4
+
+Deferred from 1.12.3 (owner, 2026-12-23): the bench iPhone was not reachable over USB; not a regression.
 
 _2026-12-21: retargeted from `1.12.1` by the owner: the bench iPhone was off that evening and the stable shipped read on the Mi 9T and dev ([decision](../decisions/2026-12-21/stable-1-12-1-without-the-iphone.md)). Not a regression._
 

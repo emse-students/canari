@@ -1,6 +1,6 @@
 ## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
 
-target: 1.12.3
+target: 1.12.4
 
 Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Readings that carry the `Reading owed - ` title stay separate entries.
 
@@ -92,7 +92,6 @@ Charter: principles 4 and 7.
    per-account limits in place, `limit_conn` per address deleted; then the first announced production live.
 
 **Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
-
 
 ### P3 - a saved replay is indexed at about 2 s by the Gallery
 

@@ -14,6 +14,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { stubQueryBuilder } from '../testing/queryBuilder';
+import { mlsFrame } from '../testing/mlsFrameFixture';
 
 /**
  * A HISTORY WALK IS BOUNDED BY THE STREAM HEAD IT WAS GIVEN AT ITS START.
@@ -34,7 +35,11 @@ describe('MessagingService history - the walk is bounded by the head', () => {
     xrange: jest.Mock;
     xrevrange: jest.Mock;
     del: jest.Mock;
+    get: jest.Mock;
+    set: jest.Mock;
   };
+  /** The device-seat repository, so a case can give the reader's device an admission. */
+  let deviceSeats: ReturnType<typeof emptyRepo> & { createQueryBuilder: () => unknown };
   /** Held so a case can say which groups exist - the orphan purge answers first when they do not. */
   let groupRepo: ReturnType<typeof emptyRepo> & { find: jest.Mock; manager: { find: jest.Mock } };
 
@@ -62,6 +67,8 @@ describe('MessagingService history - the walk is bounded by the head', () => {
       xrange: jest.fn().mockResolvedValue([]),
       xrevrange: jest.fn().mockResolvedValue([]),
       del: jest.fn(),
+      get: jest.fn().mockResolvedValue(null),
+      set: jest.fn().mockResolvedValue('OK'),
     };
 
     groupRepo = {
@@ -85,6 +92,7 @@ describe('MessagingService history - the walk is bounded by the head', () => {
         ),
     };
 
+    deviceSeats = { ...emptyRepo(), createQueryBuilder: () => stubQueryBuilder() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         MessagingService,
@@ -96,7 +104,7 @@ describe('MessagingService history - the walk is bounded by the head', () => {
         {
           provide: getRepositoryToken(DeviceGroupMembership),
           // The reader's earliest device row per group, read once per request: none here.
-          useValue: { ...emptyRepo(), createQueryBuilder: () => stubQueryBuilder() },
+          useValue: deviceSeats,
         },
         { provide: getRepositoryToken(PushToken), useValue: emptyRepo() },
         { provide: getRepositoryToken(MlsCommitLog), useValue: emptyRepo() },
@@ -199,5 +207,160 @@ describe('MessagingService history - the walk is bounded by the head', () => {
     await expect(service.getHistoryBatch(groups, MEMBER)).rejects.toThrow(
       'At most 50 groups per batch'
     );
+  });
+
+  /**
+   * A DEVICE IS NOT HANDED THE FRAMES SEALED BEFORE ITS OWN ADMISSION (HEAL-REVOKE-5, dev 2026-12-23).
+   * The person's windows are empty for a 1:1 and a key group, so a fresh device after a revocation
+   * wipe was served the whole stream, called each frame a loss and re-elected a responder for ever.
+   */
+  describe('a device reads nothing sealed before its admission', () => {
+    const framed = (id: string, epoch: bigint): [string, string[]] => [
+      id,
+      ['content', mlsFrame(2, GROUP, epoch), 'timestamp', '2026-12-23T10:00:00.000Z'],
+    ];
+    const admittedAt = (base: number | null, inferred = false) =>
+      deviceSeats.find.mockImplementation(
+        async (opts: { where: { userId: string; deviceId: string } }) =>
+          // The seat read names the caller AND the device: another person's seat is never read.
+          opts.where.userId === MEMBER && opts.where.deviceId === 'dev-1'
+            ? [{ groupId: GROUP, admittedByBaseEpoch: base, admissionInferred: inferred }]
+            : []
+      );
+
+    beforeEach(() => {
+      redis.xrange.mockResolvedValue([framed('1-0', 3n), framed('2-0', 5n), framed('3-0', 6n)]);
+    });
+
+    it('serves only the frames of the epochs its admission created, on the single read', async () => {
+      admittedAt(5);
+
+      const { rows } = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+
+      expect(rows.map((r) => r['id'])).toEqual(['3-0']);
+    });
+
+    it('and on the batch read', async () => {
+      admittedAt(5);
+
+      const { histories } = await service.getHistoryBatch([{ groupId: GROUP }], MEMBER, 'dev-1');
+
+      expect(histories[GROUP].map((r) => r['id'])).toEqual(['3-0']);
+    });
+
+    it('serves everything when the device records no admission, or an inferred one', async () => {
+      admittedAt(null);
+      const none = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+      admittedAt(5, true);
+      const inferred = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+
+      expect(none.rows).toHaveLength(3);
+      expect(inferred.rows).toHaveLength(3);
+    });
+
+    it('serves the page unfiltered, and says so, when the seat cannot be read', async () => {
+      deviceSeats.find.mockRejectedValue(new Error('db down'));
+
+      const { rows } = await service.getHistory(
+        GROUP,
+        undefined,
+        MEMBER,
+        undefined,
+        undefined,
+        'dev-1'
+      );
+
+      expect(rows).toHaveLength(3);
+    });
+
+    /** A whole chunk of dropped rows must not end the walk: the kept row is in the NEXT chunk. */
+    it('keeps reading past a full chunk of dropped rows', async () => {
+      admittedAt(5);
+      const dropped = Array.from({ length: 1000 }, (_, i) => framed(`${i + 1}-0`, 3n));
+      const all = [...dropped, framed('5000-0', 6n)];
+      redis.xrange.mockImplementation(
+        async (_k: string, start: string, _e: string, _c: string, count: number) => {
+          const from = start === '-' ? 0 : all.findIndex(([id]) => id === start.slice(1)) + 1;
+          return all.slice(from, from + count);
+        }
+      );
+
+      const { rows } = await service.getHistory(GROUP, undefined, MEMBER, 1, undefined, 'dev-1');
+
+      expect(rows.map((r) => r['id'])).toEqual(['5000-0']);
+    });
+
+    /**
+     * A QUIET GROUP ADMITTED AFTER ITS LAST MESSAGE hands the device no row, so its cursor never
+     * moves: the second read must cost one read of nothing, not the whole stream, and log nothing.
+     */
+    it('records how far a quiet stream is sealed, and the next read starts there', async () => {
+      admittedAt(5);
+      const all = [framed('1-0', 3n), framed('2-0', 5n)];
+      let skip: string | null = null;
+      redis.set.mockImplementation(async (_k: string, v: string) => {
+        skip = v;
+        return 'OK';
+      });
+      redis.get.mockImplementation(async () => skip);
+      redis.xrevrange.mockResolvedValue([all[1]]);
+      redis.xrange.mockImplementation(async (_k: string, start: string) =>
+        start === '-' ? all : []
+      );
+      const log = jest.spyOn(service['logger'], 'log');
+
+      await service.getHistoryBatch([{ groupId: GROUP }], MEMBER, 'dev-1');
+      expect(skip).toBe('5|2-0');
+      expect(log.mock.calls.some(([m]) => String(m).includes('sealedBeforeAdmission=2'))).toBe(
+        true
+      );
+      log.mockClear();
+      redis.xrange.mockClear();
+      const { histories } = await service.getHistoryBatch([{ groupId: GROUP }], MEMBER, 'dev-1');
+
+      expect(histories[GROUP]).toEqual([]);
+      expect(redis.xrange.mock.calls).toHaveLength(1);
+      expect(redis.xrange.mock.calls[0][1]).toBe('(2-0');
+      expect(log.mock.calls.some(([m]) => String(m).includes('[HISTORY] '))).toBe(false);
+    });
+
+    it('ignores a skip recorded under another floor', async () => {
+      admittedAt(5);
+      redis.get.mockResolvedValue('3|2-0');
+      redis.xrange.mockResolvedValue([]);
+
+      await service.getHistory(GROUP, undefined, MEMBER, undefined, undefined, 'dev-1');
+
+      expect(redis.xrange.mock.calls[0][1]).toBe('-');
+    });
+
+    it('serves everything to a caller naming no device', async () => {
+      admittedAt(5);
+
+      const { rows } = await service.getHistory(GROUP, undefined, MEMBER);
+
+      expect(rows).toHaveLength(3);
+    });
   });
 });

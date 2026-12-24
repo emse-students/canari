@@ -99,6 +99,7 @@ const SEEN_ON_PAGE = [
   'admin_profile_correction',
   'admin_report',
   'admin_alumni_duplicate',
+  'admin_lydia_credential_refused',
 ] as const;
 
 /** Kinds with no page (their row is their content, or their page is reached by slug): seen when the list opens. */

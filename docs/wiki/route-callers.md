@@ -72,7 +72,7 @@ HTTP path.
 
 Category is one of `external-callback`, `internal-service`, `operations-tool`, `legacy-shim` (carries
 its removal condition from [legacy compatibility](legacy-compatibility.md)), `public-api` (carries
-`callerRepo`), `edge-alias`, `built-indirectly` (carries `evidence`). The list is
+`callerRepo`), `edge-alias`, `built-indirectly` (carries `evidence`), `built-ahead` (a route built ahead of its caller: carries `callerSlice` and `evidence`, which must be a `docs/wiki/backlog.d/` entry (never its README) whose first line under its title is `target: <version>` and which names the route in backticks, exactly, so the declaration fails when that entry is deleted at ship; removed when the caller lands). The list is
 `.github/scripts/lib/route-callers-exceptions.mjs`; an entry may carry `evidence: { file, includes }`, which
 the test re-reads. The public-api entries cite what this repository holds of the caller (the `createRemoteJWKSet` call in `libs/handoff`, the wiki page of the showcase or of the Cercle link), and the edge alias cites the nginx `location /api/call`; the sibling repositories themselves are not scanned.
 
@@ -114,13 +114,9 @@ deleted in the pull request that added this gate, with its service code, its tes
 
 ## Orphans to decide (owner, 2026-12-23)
 
-One route stays in `ORPHANS_TO_DECIDE`: the lead keeps it because it gets a screen (the space moderation list); the backlog entry
-[route-callers-orphans](backlog.d/route-callers-orphans.md) is the screen or the removal. **Never add a new one:** a new
-route needs its caller, or an exception with a reason, in the pull request that adds it.
-
-| Route                                | Service | What was found                                                                                    | Recommendation                                   |
-| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `GET /api/posts/space-pins/:spaceId` | social  | the governor's list of a space's pins; the pin and unpin routes have a screen, the list never did | add it to the space moderation screen, or remove |
+`ORPHANS_TO_DECIDE` is EMPTY since 2026-12-23: the last one, `GET /api/posts/space-pins/:spaceId`, got its screen (the
+moderation "Epingles" tab, [admin](frontend/modules/admin.md#moderation)). **Never add one:** a new route needs its
+caller, or an exception with a reason, in the pull request that adds it.
 
 ## Adding a route
 

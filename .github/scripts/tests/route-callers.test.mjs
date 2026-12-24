@@ -213,6 +213,69 @@ expect(
   }).some((f) => f.includes('evidence'))
 );
 expect(
+  'a built-ahead entry without its slice fails',
+  checkRouteCallers({
+    ...lonely,
+    exceptions: [{ route: 'GET /api/lonely', category: 'built-ahead', reason: 'r' }],
+  }).some((f) => f.includes("needs 'callerSlice'"))
+);
+// The fixture paths are built from parts: written whole they would read as citations of pages that do not exist.
+const WIKI = ['docs', 'wiki'].join('/');
+const PLAN = `${WIKI}/backlog.d/p.md`;
+const NOT_A_PLAN = `${WIKI}/x.md`;
+const README = `${WIKI}/backlog.d/README.md`;
+const R = '`GET /api/lonely`';
+const ahead = (over = {}) => ({
+  route: 'GET /api/lonely',
+  category: 'built-ahead',
+  callerSlice: 's',
+  reason: 'r',
+  evidence: { file: PLAN, includes: R },
+  ...over,
+});
+const withPlan = (text, entry = ahead()) => ({
+  ...lonely,
+  exceptions: [entry],
+  readFile: (f) => (f === entry.evidence.file ? text : null),
+});
+const GOOD = `## P2 - x\n\ntarget: 1.12.4\n\n${R}\n`;
+expect(
+  'a built-ahead entry backed by a planned backlog entry naming the route passes',
+  checkRouteCallers(withPlan(GOOD)).length === 0
+);
+expect(
+  'a built-ahead entry whose backlog entry is gone (shipped, deleted) fails',
+  checkRouteCallers(withPlan(null)).some((f) => f.includes("'target: <version>'"))
+);
+expect(
+  'a built-ahead entry whose backlog entry has no target fails',
+  checkRouteCallers(withPlan(`## P2 - x\n\n${R}\n`)).some((f) => f.includes("'target: <version>'"))
+);
+expect(
+  'a target that is not the first line under the title does not count',
+  checkRouteCallers(withPlan(`## P2 - x\n\nsome prose\n\ntarget: 1.12.4\n${R}\n`)).some((f) =>
+    f.includes("'target: <version>'")
+  )
+);
+expect(
+  'a built-ahead entry whose evidence is not a backlog entry fails',
+  checkRouteCallers(
+    withPlan(GOOD, ahead({ evidence: { file: NOT_A_PLAN, includes: R } }))
+  ).some((f) => f.includes('backlog.d'))
+);
+expect(
+  'the backlog README is never valid evidence',
+  checkRouteCallers(
+    withPlan(GOOD, ahead({ evidence: { file: README, includes: R } }))
+  ).some((f) => f.includes('not the README'))
+);
+expect(
+  'an evidence string that is not exactly the backticked route fails (a prefix of another route would match)',
+  checkRouteCallers(
+    withPlan(GOOD + 'GET /api/lonely/more\n', ahead({ evidence: { file: PLAN, includes: 'GET /api/lonely' } }))
+  ).some((f) => f.includes('in backticks, exactly'))
+);
+expect(
   'an orphan with nothing found fails',
   checkRouteCallers({ ...lonely, orphans: [{ route: 'GET /api/lonely' }] }).some((f) =>
     f.includes('recommendation')

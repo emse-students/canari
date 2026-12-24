@@ -194,7 +194,7 @@ On iPhone a reaction showed the plain app icon and a purple "?" disc: the extens
 
 ### Changed - the readings of `1.12.2-alpha.4` taken on dev and the Mi 9T are written down
 
-Account suspension, the ended-groups banner, the quoted media reply, the profile medals, the backdrop glyphs, the 48 kb/s voice notes and the video trim were read on dev and the bench phone; one defect is entered (the two chips of a video thumbnail overlap, [entry](docs/wiki/backlog.d/p3-composer-thumbnail-chips-overlap.md)) and ADM-11/12 are recorded PASS-DIRTY again.
+Account suspension, the ended-groups banner, the quoted media reply, the profile medals, the backdrop glyphs, the 48 kb/s voice notes and the video trim were read on dev and the bench phone; one defect is entered (the two chips of a video thumbnail overlap, fixed in 1.12.3) and ADM-11/12 are recorded PASS-DIRTY again.
 
 ### Fixed - a quoted photo, video or GIF no longer sits in an own-colour frame
 
@@ -4984,7 +4984,7 @@ A chunk the server never answered used to abandon the whole sweep, so a phone ho
 
 ### Changed - Test rig: TAB-3b no longer blames the product for a cookie jar a hard kill lost
 
-TAB-3b now waits out the cookie commit window before each kill, reads the jar file and the storage after it, and records only a rig casualty as INVALID (blocked on the rig); a signed-out seat with the jar intact stays a FAIL, sharing the KILL rows' helpers ([cookiejar.mjs](tools/cross-client-harness/cookiejar.mjs), [backlog](docs/wiki/backlog.d/auth-refresh-sign-out-and-sessions.md#p2---an-unclean-kill-of-a-browser-inside-30-s-of-a-rotation-signs-the-user-out-kill-2-2026-10-25-design-after-the-stable)).
+TAB-3b now waits out the cookie commit window before each kill, reads the jar file and the storage after it, and records only a rig casualty as INVALID (blocked on the rig); a signed-out seat with the jar intact stays a FAIL, sharing the KILL rows' helpers ([cookiejar.mjs](tools/cross-client-harness/cookiejar.mjs), [backlog](docs/wiki/cross-client-campaign-1-4-1.md#kill-2-read-on-dev-after-the-rotation-floor-2026-12-23)).
 
 ### Fixed - CI: the image scan no longer fails when its advisory feed forgets a suppressed CVE
 
@@ -11932,7 +11932,7 @@ Typing and read frames (about 90 lines in two hours of one web console) and the 
 
 ### Changed - the read-access admin page is two tabs drawn by one template
 
-Named readers become cards with their campuses as chips, edited in a sheet; every change saves at once with an undo toast, a reviewer's removal asks first, and both journals fold under their list ([admin](docs/wiki/frontend/modules/admin.md#read-access-adminread-access)).
+Named readers become cards with their campuses as chips, edited in a sheet; every change saves at once with an undo toast, a reviewer's removal asks first, and both journals fold under their list ([admin](docs/wiki/frontend/modules/admin-read-access.md)).
 
 ### Fixed - on Android, a reply swipe on your own message no longer closes the conversation
 

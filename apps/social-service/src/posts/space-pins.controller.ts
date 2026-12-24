@@ -17,6 +17,19 @@ export class SpacePinsController {
   constructor(private readonly pins: SpacePinsService) {}
 
   /**
+   * The spaces the caller may pin in, for the picker of the pinned-posts list. Declared BEFORE
+   * `space-pins/:spaceId` so the literal segment wins. No refusal: a caller with no pin right gets [].
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('space-pins/spaces')
+  listPinnableSpaces(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin: string | undefined
+  ) {
+    return this.pins.listPinnableSpaces(actorOf(xUserId, xGlobalAdmin));
+  }
+
+  /**
    * The governor's list of one space: its visible pins, the 3 readers are shown first, then those
    * "en attente" (kept, not shown). The platform admin, or a `MODERATE` holder of that space's BDE.
    */

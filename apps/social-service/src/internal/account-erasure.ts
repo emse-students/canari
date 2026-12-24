@@ -273,6 +273,24 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // entry. Both are read until that entry exists, then the signed chain says them.
   'vss_dispositifs.rootUserId': { action: 'anonymise' },
   'vss_dispositifs.createdBy': { action: 'anonymise' },
+  // Migration 245: the pairing mailbox of a referent's PC. SHORT-LIVED rows (expiry in minutes); the account
+  // column goes with its row on the PC's acknowledgement or at expiry, and here with the account.
+  'vss_pairing_owners.userId': { action: 'delete' },
+  'vss_pairing_owners.address': NO_ACCOUNT(
+    'an address derived from a secret only the two devices hold: it names no account, deleted with its row'
+  ),
+  'vss_pairing_messages.address': NO_ACCOUNT(
+    'the address of its owner row, deleted with that row (ON DELETE CASCADE)'
+  ),
+  'vss_pairing_messages.body': NO_ACCOUNT(
+    'an opaque ciphertext sealed under that secret, which the server cannot open, deleted with its row'
+  ),
+  'vss_pairing_owners.expiresAt': NO_ACCOUNT(
+    'the date the pairing ends, truncated to the minute, deleted with its row'
+  ),
+  'vss_pairing_messages.seq': NO_ACCOUNT(
+    'the rank of a message inside its address, deleted with its row'
+  ),
   'vss_chain_entries.entry': {
     action: 'kept',
     reason:
@@ -901,6 +919,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'external_notice_outbox',
     sql: `DELETE FROM external_notice_outbox WHERE "userId" = $1`,
+  },
+  {
+    // The messages go with their owner row (ON DELETE CASCADE).
+    label: 'vss_pairing_owners',
+    sql: `DELETE FROM vss_pairing_owners WHERE "userId" = $1`,
   },
   {
     label: 'gallery_notice_invitations',

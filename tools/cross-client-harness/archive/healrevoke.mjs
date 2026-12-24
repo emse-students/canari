@@ -141,6 +141,7 @@ import { reloadAndWait } from "../cdp.mjs";
 import { psql } from "../estate.mjs";
 import { deviceResidue } from "./footprint.mjs";
 import { createGroup, deleteGroup } from "../groupnav.mjs";
+import { bystanderNames } from "../mlsrow.mjs";
 import { isUp, killBrowser, startBrowser } from "../launch.mjs";
 import { armCut, awaitReachable, awaitSevered, cutHard, link } from "./net.mjs";
 import { PORTS } from "../names.mjs";
@@ -1053,7 +1054,7 @@ const actorObserver = await watch(actorCx, ACTOR);
 await ensureChat(actorCx);
 const doomed = debrisName();
 note(`${ACTOR} creates ${doomed} - the group that will be deleted while the victim is away`);
-await createGroup(actorCx, doomed, { label: "healrevoke" });
+await createGroup(actorCx, doomed, { label: "healrevoke", members: bystanderNames() });
 
 // The victim must actually HOLD it, or "it did not come back" proves nothing.
 let heldTheDoomedGroup = false;
@@ -1491,7 +1492,7 @@ if (row.stopsAtTheWipe) {
 // ---------------------------------------------------------------------------------------------
 const born = debrisName();
 note(`${ACTOR} creates ${born} while the victim is revoked`);
-await createGroup(actorCx, born, { label: "healrevoke" });
+await createGroup(actorCx, born, { label: "healrevoke", members: bystanderNames() });
 // THE ID, NOT THE NAME, BECAUSE THE CONSOLE ONLY EVER CARRIES THE ID. Every log line truncates a
 // group to eight hex characters, so a trail cannot be filtered to this group without it - and the
 // name never appears in one. Read from the table rather than scraped, and cut to the same eight so

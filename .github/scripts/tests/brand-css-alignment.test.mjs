@@ -28,6 +28,10 @@ const RULES = [
     'the source buttons wrap their label instead of clipping it',
     /\.pf-c-button\.source-button \{[^}]*max-width: 100%;[^}]*white-space: normal;/,
   ],
+  [
+    'the description under the title is centred like the title',
+    /\.pf-c-login__main-header, \.pf-c-login__main-header-desc, \.pf-c-login__main-header-desc p \{ text-align: center !important;/,
+  ],
 ];
 
 let failures = 0;

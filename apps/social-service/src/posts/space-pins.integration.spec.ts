@@ -27,6 +27,7 @@ import type { RedisService } from '../common/redis/redis.service';
 import { postReachesSpaceSql, postVisibleToUserSql } from '../spaces/reader-spaces';
 import type { Post } from './entities/post.entity';
 import {
+  MAY_PIN_IN_SPACE_SQL,
   PINNED_FOR_VIEWER_IDS_SQL,
   PIN_STANDING_IN_SPACE_SQL,
   POST_NOT_FOUND,
@@ -288,6 +289,30 @@ maybe('pins per space against PostgreSQL', () => {
     );
     expect(await outcome(service.pin(P.inst, asUser('icmMod'), icmSe))).toBe('accepted');
     expect(await outcome(service.pin(P.inst, GRANT, isminSe))).toBe('accepted');
+  });
+
+  it('lists the spaces the caller may pin in: all for the admin, their BDE spaces for a MODERATE holder, none otherwise - and exactly where MAY_PIN_IN_SPACE_SQL says may', async () => {
+    const all = (await q<{ id: string }>(`SELECT id FROM spaces`)).map((r) => r.id).sort();
+    const idsOf = async (actor: PinActor) =>
+      (await service.listPinnableSpaces(actor)).map((r) => r.id).sort();
+    expect(all.length).toBeGreaterThan(2);
+    expect(await idsOf(GRANT)).toEqual(all);
+    expect(await idsOf(asUser('icmMod'))).toEqual([icmSe]);
+    expect(await idsOf(asUser('isminMod'))).toEqual([isminSe]);
+    expect(await idsOf(asUser('icmVal'))).toEqual([]);
+    expect(await idsOf(asUser('isminReader'))).toEqual([]);
+    for (const actor of [GRANT, asUser('icmMod'), asUser('isminMod'), asUser('isminReader')]) {
+      const may: string[] = [];
+      for (const id of all) {
+        const rows = await q<{ may: boolean }>(MAY_PIN_IN_SPACE_SQL, [
+          actor.userId,
+          actor.isGlobalAdmin,
+          id,
+        ]);
+        if (rows[0]?.may) may.push(id);
+      }
+      expect(await idsOf(actor)).toEqual(may.sort());
+    }
   });
 
   it('an institution governing a space is no BDE there: its MODERATE pins nothing (owner, 2026-11-15, decision 3)', async () => {

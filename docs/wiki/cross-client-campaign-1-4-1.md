@@ -397,3 +397,69 @@ alpha; a P2 or P3 goes to [backlog](backlog.md) and does not stop the session.
   - It gets its own campaign, with its own release.
   - The one row that depends on it, **GAP-4**, is not played on this build.
   - BIG-3 runs on the per-seat path that 1.4.1 actually uses.
+
+## 7. Readings taken on dev after the campaign (`1.12.3-alpha.2`, 2026-12-23)
+
+Taken by the lead with the web seats W1 to W3 (no phone: the Mi 9T was held by another session, the iPhone
+was unreachable), against `dev.canari-emse.fr` build `dev.f5e577a`. Production was never named.
+
+### KILL-2 read on dev after the rotation floor (2026-12-23)
+
+**PASS, both ways.** (1) `bun archive/kill.mjs --row KILL-2`: ten runs, assertions PASS (every run `merged`, the
+revived seat signed in and the next message each way arrived). That row waits for the newest refresh cookie to
+reach disk before every kill (`cookieCommitWaitMs`), so by itself it does not enter the window the floor
+protects. (2) The window itself, by a probe built on the rig's own `killSeat` / `reviveSeat`: 75 s after the last
+rotation, two refreshes 5 s apart, the browser hard-killed 5 s later and relaunched. Server lines of that run:
+`Refresh answered without rotating ... protocol=clock rotatedAgo=5s` for the second refresh (the floor held), then
+`Refresh answered from the previous token ... rotatedAgo=15s` at the relaunch, which presented the token the
+profile's cookie file still held (`refreshAtKill=older-on-disk`). Before the floor that second refresh rotated
+again, so the relaunch presented a token two generations old and signed out (reproduced 2026-10-25). The seat
+reopened on `/chat`, no sign-out. Neither unexplained case of the old entry ((a) a cookie of another session, (b) an
+empty `Cookie` header) occurred in 11 relaunches.
+
+**Rig defect found and fixed on the way:** `REFRESH_COOKIE_TTL_S` was 7 days while the server sets the cookie for
+`SESSION_TTL_SECONDS` = 30 days, so `cookieCommitWaitMs` computed a 23-day wait and the row hung on its first kill.
+It now reads 30 days, and `kill-selftest.mjs` compares it with the server's constant read from the source.
+
+### GRP-8 (2026-12-23): PASS on its assertions, PASS-DIRTY on the classifier
+
+Add and remove the same member twice in a row: both rounds `afterAdd = 4`, `afterRemove = 3`, final roster 3, the
+removed account received nothing sent after. The entitlement floor was seen working on the answering side:
+`[HISTORY_ENTITLEMENT] ... filtered on the reader's 1 window(s): withheld 1 ... kept 1`, then the re-added device's
+reconciliation ended `forgetting ...: asked=true ... unrepaired=none` and its next state exchange read
+`same state ... - nothing to do`. The verdict is PASS-DIRTY only on W1's `[overlayStack]` debug lines and W2's
+startup lines (the classifier gap of the ADM-11 entry in the rig backlog). **Rig defect fixed:** the GRP rows called
+`createGroup` with no members, refused since the panel needs two chosen people (#3793); GRP-8 now makes its group
+from the two standing bystanders (the roster counts shift by two). GRP-1 to GRP-7, GRP-9 and GRP-10 still call it
+without members and would fail the same way (not run here).
+
+### HEAL-REVOKE-5 (2026-12-23): FAIL, and the failure is not only the instrument's
+
+`bun archive/healrevoke.mjs --row 5`, run 3 of 3 (the first two died on the same `createGroup` call, now given the
+bystanders). The wipe, the revocation and the world change were read right (`wipe.storesSurvived: false`, the
+left-behind store empty, `equalityGap: []`: the returned device and the fresh reference device end with the same
+groups and both saw the message sent while away). Two assertions are unmet: `theVictimHeldTheWorldFirst` and
+`bothSettled`: the seed, the returned device and the reference never reported settled in 600 s although 47/48
+groups were `ready` and `syncing: 0`. What kept them from settling is the reading's subject: the fresh devices keep
+reconciling. In the row's log, 238 lines `[HISTORY_RECONCILE] ... still holds frames it cannot read while ... answers
+nothing - electing somebody else`, 69 `holds nothing X lacks while this device holds frames it cannot read`, across 28
+distinct groups, and no line `predate this device's entitlement` (the excusal of the entitlement floor). The device
+is new, so those frames are not its own: the floor (a frame inside the device's own withheld windows is no loss, no
+reconciliation) is not holding on dev for a fresh device after a revocation wipe. The frame kind of each
+reconciliation is not in the row's trail (the console is not kept), so which unreadable kind raises it is the first
+thing to read; see the entry `backlog.d/fresh-device-reconciles-for-unentitled-frames.md`.
+
+### G-QUOTA (2026-12-23): PASS on dev
+
+A free single-choice form made by W1 with option "Matin" at `quota: 1`: the save kept the quota (`quota: 1` on
+the stored option); W2 answered it (201); a second answer on it from W1 was refused `400 OPTION_FULL` naming the
+question; the fill page of a person who has not answered shows `Matin` with the badge "Complet" and its radio
+`disabled`, `Soir` open; the editor, once the question is opened, offers the "Places" field
+(`data-testid="option-quota-input"`). The form was deleted afterwards (200, then 404), ledger lines in the rig's
+`WRITTEN-IDS.txt`.
+
+### MULTI-11 (2026-12-23): web half PASS, the phone half still owed
+
+`dev.f5e577a` carries `window.__canariMlsEpochs`. `readEpochForks` on W1 (48 groups), W2 (50) and W3 (48):
+every device observable and clean, `behind`, `ahead` and `unknown` empty. The row as written pairs W1 with A1 (the
+Mi 9T), which was not available.
