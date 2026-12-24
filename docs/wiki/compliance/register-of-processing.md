@@ -9,7 +9,7 @@ to one is a change to the other.** The rows are split over several pages (a page
 words); row ids (C1..C44, M1..) never change, so a code comment or a migration citing "C31" is found
 through the map below.
 
-Plain-language page (French): [vos données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
+Plain-language page (French): [tes données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
 [data-subject-requests](data-subject-requests.md), [`SECURITY.md`](../../../SECURITY.md#what-the-server-knows)
 (what the Canari server holds in clear, and why).
 
@@ -112,5 +112,5 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 9. Le Cercle: controller, privacy page, leaderboard visibility.
 10. Portail-etu: legal notice fields.
 11. Which Cloudflare data processing addendum covers Realtime/TURN (calls, C21) - the owner.
-12. Unclassified media (before the classes, or from older clients): a classification pass is built, to run on production (C6).
+12. Unclassified media (before the classes, or from older clients): a classification pass is built, to run on production (C6); and the Art. 18 restriction flag, which does not exist in code ([data-subject-requests](data-subject-requests.md)).
 13. A record of each data-subject request ([data-subject-requests](data-subject-requests.md#4-the-request-log)) and of each breach ([breach-procedure](breach-procedure.md#7-the-breach-register-art-335)), kept off the repository.

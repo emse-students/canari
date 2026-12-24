@@ -73,7 +73,7 @@ receives). Source: [identity-sources](../infrastructure/identity-sources.md).
   and the names of the account's direct MiConnect groups
   ([authentik](../infrastructure/authentik-applications.md#jeu-bde),
   `50-providers.yaml` `miconnect-jeu-bde`); only those who sign in are sent anything; what the game
-  keeps is its operator's (the student office) to state, an open item (n) of
+  keeps is its operator's (the student office) to state, an open item of
   [the register entry](../backlog.d/backups-retention-and-gdpr.md#p2---gdpr-compliance-the-open-items-of-the-register-2026-10-16).
 - **Disclosures read, never stored**: Canari's admin page of Alumni duplicates (D48) shows Canari admins,
   for a duplicate and the one account it matches, the e-mail MiConnect holds for each and its last
