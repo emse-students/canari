@@ -44,8 +44,8 @@ pub const MAX_PRESENCE_USERS: usize = 999;
 // The shared host's WAF refuses a JSON body of more than 1000 leaves before a service sees it
 // (docs/wiki/infrastructure/request-body-ceiling.md). The audience question this service sends to
 // chat-delivery and social-service is `{"viewerId": ..., "userIds": [...]}`: 1 + N leaves, so N
-// must stay at 999 or under. (The client's own `{"users": [...]}` body is N leaves.)
-const _: () = assert!(MAX_PRESENCE_USERS + 1 <= 1000);
+// must stay at 999 or under, i.e. below 1000. (The client's own `{"users": [...]}` body is N leaves.)
+const _: () = assert!(MAX_PRESENCE_USERS < 1000);
 
 /// The caller nginx identified - a non-empty `X-User-Id`, trimmed and lowercased (the spelling
 /// every Nest guard stores ids under) - or `None` for an anonymous caller.
