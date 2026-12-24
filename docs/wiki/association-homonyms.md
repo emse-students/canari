@@ -3,7 +3,7 @@
 Two associations may share a name (the BDA of Saint-Etienne and the BDA of Gardanne). The server
 refuses only two ACTIVE entities that nothing could tell apart; the clients tell the allowed
 homonyms apart with one small secondary line and campus sections. The owner's words are in
-[the decisions](decisions/owner-decisions-of-2026-12-24-association-homonyms.md).
+[the decisions](decisions/2026-12-24/association-homonyms-the-label-and-the-rule.md).
 
 ## The server rule: no two indistinguishable entities
 
