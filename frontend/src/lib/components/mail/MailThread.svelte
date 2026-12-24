@@ -48,7 +48,7 @@
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
   import { replyMessage } from '$lib/mail/mailCompose';
-  import { unsubscribeTarget } from '$lib/mail/mailUnsubscribe';
+  import { unsubscribeOffer } from '$lib/mail/mailUnsubscribe';
   import { openExternal } from '$lib/utils/openExternal';
   import { splitQuotedHtml, splitQuotedText } from '$lib/mail/mailQuote';
   import {
@@ -270,7 +270,7 @@
 
   /** The sender's own "unsubscribe" (`List-Unsubscribe`): a prefilled mail to send, or its https page. */
   function unsubscribe(message: MailMessage) {
-    const target = unsubscribeTarget(message.listUnsubscribe);
+    const target = unsubscribeOffer(message);
     if (target === null) return;
     Log.d('MAIL-UI', `unsubscribe pressed (${target.kind})`);
     if (target.kind === 'mailto') onComposeMessage(target.message);
@@ -639,7 +639,7 @@
                   </div>
                 </div>
 
-                {#if unsubscribeTarget(message.listUnsubscribe) !== null}
+                {#if unsubscribeOffer(message) !== null}
                   <Button
                     variant="link"
                     class="self-start"
