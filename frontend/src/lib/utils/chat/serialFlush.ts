@@ -13,10 +13,19 @@ export function serialFlush(hasOwed: () => boolean, write: () => Promise<void>) 
   /** Runs `task` once nothing else is in flight, holding the gate until it settles. */
   const run = async (task: () => Promise<void>): Promise<void> => {
     while (inFlight) await inFlight;
-    inFlight = task().finally(() => {
-      inFlight = null;
-    });
-    await inFlight;
+    const mine = task();
+    // The gate itself never rejects: a task that failed is ACCUSED here once and the waiters behind
+    // it go on; only the task's own caller sees the rejection (it awaits `mine` below).
+    inFlight = mine
+      .catch((e: unknown) => {
+        console.error(
+          `[SERIAL_FLUSH] a task failed - the gate goes on: ${String(e).slice(0, 160)}`
+        );
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+    await mine;
   };
   const flush = async (): Promise<void> => {
     while (inFlight) await inFlight;

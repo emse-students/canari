@@ -45,14 +45,25 @@ describe('serialFlush', () => {
     expect(calls).toBe(1);
   });
 
-  it('keeps going after a task that rejected into its own handler', async () => {
+  it('a task that REJECTS is accused once, its caller sees the error, and the gate goes on', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const gate = serialFlush(
       () => true,
       async () => {}
     );
-    await gate.run(async () => {});
+    let fail: (e: Error) => void = () => {};
+    const failing = gate.run(() => new Promise<void>((_, rej) => (fail = rej)));
+    const waiter = gate.run(async () => {});
+    const flushed = gate.flush();
+    fail(new Error('boom'));
+    await expect(failing).rejects.toThrow('boom');
+    await waiter;
+    await flushed;
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[SERIAL_FLUSH]'));
     const after = vi.fn(async () => {});
     await gate.run(after);
     expect(after).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

@@ -210,6 +210,55 @@ fn open_raw(key: &CacheKey, purpose: Purpose, sealed: &[u8]) -> Result<Vec<u8>, 
         .map_err(|_| SealError::Unopenable)
 }
 
+/// What a mirror's leftover scratch file says about whose it is: the owner it names in the clear.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ScratchOwner {
+    /// The file names this owner.
+    Named(String),
+    /// The file is unreadable or names no owner (a write killed halfway): it holds sealed names of
+    /// this device's one account at most, and nothing can prove it another's.
+    Unreadable,
+}
+
+/// Reads the clear `userId` of a mirror file ([`ScratchOwner`]).
+pub(crate) fn scratch_owner(path: &std::path::Path) -> ScratchOwner {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("userId")?.as_str().map(str::to_string))
+        .map_or(ScratchOwner::Unreadable, ScratchOwner::Named)
+}
+
+/// Removes the leftover scratch file `path` of a mirror at `owner`'s sign-out: when it names `owner`,
+/// or when it names nobody readable (a killed write). A scratch naming ANOTHER account is left
+/// alone. Returns whether one was removed. `label` prefixes the log lines.
+pub(crate) fn remove_scratch_of(
+    path: &std::path::Path,
+    owner: &str,
+    label: &str,
+) -> Result<bool, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("read {}: {e}", path.display())),
+        Ok(_) => {}
+    }
+    match scratch_owner(path) {
+        ScratchOwner::Named(named) if named != owner => {
+            log::info!("[{label}] a leftover scratch file is another account's - left alone");
+            return Ok(false);
+        }
+        ScratchOwner::Unreadable => {
+            log::warn!(
+                "[{label}] a leftover scratch file names no owner - removed (a killed write)"
+            );
+        }
+        ScratchOwner::Named(_) => {}
+    }
+    std::fs::remove_file(path).map_err(|e| format!("remove {}: {e}", path.display()))?;
+    log::info!("[{label}] a leftover scratch file removed");
+    Ok(true)
+}
+
 /// Writes `bytes` to `path` and flushes them to the disk before returning, so a rename of `path`
 /// over a live file never publishes a file a power cut can leave empty (the mirrors write a temporary
 /// file with this, then rename it).

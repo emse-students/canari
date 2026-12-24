@@ -30,7 +30,10 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use crate::native_cache::{open_file, seal_file, write_synced, CacheKey, Opened, Purpose};
+use crate::native_cache::{
+    open_file, remove_scratch_of, scratch_owner, seal_file, write_synced, CacheKey, Opened,
+    Purpose, ScratchOwner,
+};
 
 /// The file every native reader opens, in the app's data directory.
 pub(crate) const CHANNEL_NAMES_FILE: &str = "channel_names.json";
@@ -152,16 +155,6 @@ pub(crate) fn replace_channel_names(
     Ok(kept.len())
 }
 
-/// The owner a mirror file names in the clear, or `None` when it is absent or unreadable.
-fn clear_owner(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice::<serde_json::Value>(&bytes)
-        .ok()?
-        .get("userId")?
-        .as_str()
-        .map(str::to_string)
-}
-
 /// Removes `{dir}/channel_names.json` ONLY when it names `owner`: an unknown or other owner is never a
 /// licence to delete. A leftover scratch file (a killed write) goes on the same proof, by its own
 /// clear owner. Returns whether a file was removed.
@@ -170,7 +163,7 @@ pub(crate) fn remove_channel_names_of(dir: &Path, owner: &str) -> Result<bool, S
     let owner = owner.trim().to_lowercase();
     let path = dir.join(CHANNEL_NAMES_FILE);
     match std::fs::metadata(&path) {
-        Ok(_) if clear_owner(&path).as_deref() == Some(owner.as_str()) => {
+        Ok(_) if scratch_owner(&path) == ScratchOwner::Named(owner.clone()) => {
             std::fs::remove_file(&path).map_err(|e| format!("remove {CHANNEL_NAMES_FILE}: {e}"))?;
             remove_scratch(dir, &owner)?;
             log::info!("[CHANNEL_NAME_MIRROR] {CHANNEL_NAMES_FILE} of the account removed");
@@ -187,21 +180,13 @@ pub(crate) fn remove_channel_names_of(dir: &Path, owner: &str) -> Result<bool, S
     }
 }
 
-/// Removes a leftover scratch file when its clear owner is `owner`; whether one was removed.
+/// Removes a leftover scratch file at `owner`'s sign-out ([`remove_scratch_of`]); whether one was removed.
 fn remove_scratch(dir: &Path, owner: &str) -> Result<bool, String> {
-    let path = dir.join(CHANNEL_NAMES_TMP_FILE);
-    match std::fs::metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(format!("read {CHANNEL_NAMES_TMP_FILE}: {e}")),
-        Ok(_) => {}
-    }
-    if clear_owner(&path).as_deref() != Some(owner) {
-        log::info!("[CHANNEL_NAME_MIRROR] a leftover {CHANNEL_NAMES_TMP_FILE} is not this account's - left alone");
-        return Ok(false);
-    }
-    std::fs::remove_file(&path).map_err(|e| format!("remove {CHANNEL_NAMES_TMP_FILE}: {e}"))?;
-    log::info!("[CHANNEL_NAME_MIRROR] a leftover {CHANNEL_NAMES_TMP_FILE} removed");
-    Ok(true)
+    remove_scratch_of(
+        &dir.join(CHANNEL_NAMES_TMP_FILE),
+        owner,
+        "CHANNEL_NAME_MIRROR",
+    )
 }
 
 /// Why the copy could not title a salon, for the native caller's line.
@@ -513,6 +498,10 @@ mod tests {
         assert!(dir.join(CHANNEL_NAMES_TMP_FILE).exists());
         std::fs::write(dir.join(CHANNEL_NAMES_TMP_FILE), r#"{"userId":"ab"}"#).unwrap();
         assert_eq!(remove_channel_names_of(&dir, OWNER), Ok(true));
+        // A killed write leaves a half file that names nobody: the sign-out removes it.
+        std::fs::write(dir.join(CHANNEL_NAMES_TMP_FILE), r#"{"userId":"a"#).unwrap();
+        assert_eq!(remove_channel_names_of(&dir, OWNER), Ok(true));
+        assert!(!dir.join(CHANNEL_NAMES_TMP_FILE).exists());
         assert_eq!(remove_channel_names_of(&dir, OWNER), Ok(false));
     }
 }

@@ -231,4 +231,21 @@ describe('a sign-out racing a write (the shared skeleton, nativeMirror.ts)', () 
     ]);
     expect(invoke).toHaveBeenLastCalledWith('store_channel_names', { userId: me, salons });
   });
+
+  it('the SAME account signing out and back in before its write landed has its identical set rewritten', async () => {
+    const g = gated();
+    const write = mirrorChannelNames(me, salons);
+    const forgotten = forgetChannelNameMirror(me);
+    openChannelNameMirror(me);
+    g.release(STORED);
+    await Promise.all([write, forgotten]);
+    // The landed write is not remembered, and the removal ran after it: the new session's identical
+    // restatement must NOT be skipped as unchanged.
+    await mirrorChannelNames(me, salons);
+    expect(commands()).toEqual([
+      'store_channel_names',
+      'forget_channel_names',
+      'store_channel_names',
+    ]);
+  });
 });

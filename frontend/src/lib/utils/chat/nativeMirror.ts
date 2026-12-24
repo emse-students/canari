@@ -10,9 +10,12 @@ import { serialFlush } from './serialFlush';
  * unchanged, one write in flight, a failed or keyless write kept owed, hiding the app flushes, no
  * timer, and a sign-out that removes the account's copy and retires it until its next session.
  *
- * THE RETIRED RULE LIVES HERE ONCE: a batch of a retired account is never owed again (a write in
- * flight when the sign-out ran may fail or find no key afterwards), and a flush drops one it finds,
- * so a signed-out or deleted account's names are never written back.
+ * THE RETIRED RULE LIVES HERE ONCE, as a per-account GENERATION bumped by the sign-out and by the next
+ * session's open: a batch noted under an older generation is never owed again (a write in flight
+ * when the sign-out ran may fail or find no key afterwards), never recorded as written (its
+ * removal runs behind it, so the same account signing back in before it landed must still
+ * rewrite an identical set), and a flush drops one it finds - a signed-out or deleted account's
+ * names are never written back, and a new session's copy is never skipped as "unchanged".
  */
 
 /** What a store command answers (Rust `*Stored`). */
@@ -50,9 +53,15 @@ export interface NativeMirror<P> {
 export function createNativeMirror<P extends Record<string, unknown>>(
   cfg: NativeMirrorConfig<P>
 ): NativeMirror<P> {
-  let owed: { owner: string; payload: P; signature: string } | null = null;
+  let owed: { owner: string; payload: P; signature: string; generation: number } | null = null;
   let written: { owner: string; signature: string } | null = null;
   const retired = new Set<string>();
+  /** Per account, bumped by every sign-out and every open: what a batch is judged against. */
+  const generations = new Map<string, number>();
+  const generationOf = (owner: string): number => generations.get(owner) ?? 0;
+  const bump = (owner: string): void => void generations.set(owner, generationOf(owner) + 1);
+  const isStale = (batch: { owner: string; generation: number }): boolean =>
+    batch.generation !== generationOf(batch.owner);
   let keyMissing = false;
 
   const ownerOf = (account: string | null | undefined): string | null => {
@@ -60,9 +69,9 @@ export function createNativeMirror<P extends Record<string, unknown>>(
     return id && isMobileTauriRuntime() ? id : null;
   };
 
-  /** Keeps `batch` owed for the next write, unless its account signed out meanwhile. */
+  /** Keeps `batch` owed for the next write, unless its account's session ended meanwhile. */
   const reowe = (batch: NonNullable<typeof owed>): void => {
-    if (retired.has(batch.owner)) {
+    if (isStale(batch)) {
       Log.d(cfg.tag, 'the account signed out - its failed write is dropped, not owed again');
       return;
     }
@@ -74,7 +83,7 @@ export function createNativeMirror<P extends Record<string, unknown>>(
     const batch = owed;
     if (!batch) return;
     owed = null;
-    if (retired.has(batch.owner)) {
+    if (isStale(batch)) {
       Log.d(cfg.tag, 'the account signed out - its owed set is dropped');
       return;
     }
@@ -99,9 +108,9 @@ export function createNativeMirror<P extends Record<string, unknown>>(
         keyMissing = false;
         Log.i(cfg.tag, 'the native cache key is readable again - the set is written');
       }
-      // A write that landed for an account retired meanwhile is NOT remembered as written: its
-      // removal runs behind it through the same gate.
-      if (!retired.has(batch.owner)) {
+      // A write that landed for a session that ended meanwhile is NOT remembered as written: its
+      // removal runs behind it through the same gate, and the next session restates its set.
+      if (!isStale(batch)) {
         written = { owner: batch.owner, signature: batch.signature };
       }
       Log.d(
@@ -132,7 +141,7 @@ export function createNativeMirror<P extends Record<string, unknown>>(
       owed = null;
       return;
     }
-    owed = { owner: who, payload, signature };
+    owed = { owner: who, payload, signature, generation: generationOf(who) };
     await gate.flush();
   };
 
@@ -141,6 +150,7 @@ export function createNativeMirror<P extends Record<string, unknown>>(
     if (!who || !isMobileTauriRuntime()) return;
     // RETIRED FIRST, synchronously: no write for this account is noted from here on.
     retired.add(who);
+    bump(who);
     if (owed?.owner === who) owed = null;
     if (written?.owner === who) written = null;
     // THE REMOVAL RUNS THROUGH THE WRITE GATE: a write in flight lands before it, and a write of a
@@ -159,7 +169,9 @@ export function createNativeMirror<P extends Record<string, unknown>>(
 
   const open = (account: string): void => {
     const who = ownerOf(account);
-    if (who) retired.delete(who);
+    if (!who) return;
+    retired.delete(who);
+    bump(who);
   };
 
   // Hiding the app is the last chance before a killed app's pushes read the copy.
