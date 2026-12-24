@@ -72,6 +72,10 @@ pub(crate) enum Purpose {
     /// The `groups` of `group_names.json` (`commands/group_names.rs`): the names this account's
     /// groups carry on the device, which the server is never told (sealed names, slice B).
     GroupNames,
+    /// The `salons` of `channel_names.json` (`commands/channel_names.rs`): the community and salon
+    /// names this account shows, which the native salon push title is composed from (sealed community
+    /// state, slice E2c).
+    ChannelNames,
     /// `mail_watch/mail_faces_<account>.bin`, sealed whole (`commands/mail_faces.rs`): which school
     /// addresses of a reader's correspondents are Canari members, for the Android native mail
     /// watcher's notice (D13).
@@ -95,6 +99,7 @@ impl Purpose {
             #[cfg(any(target_os = "ios", test))]
             Purpose::AnnouncedLedger => b"canari/native-cache/v1/announced-ledger",
             Purpose::GroupNames => b"canari/native-cache/v1/group-names",
+            Purpose::ChannelNames => b"canari/native-cache/v1/channel-names",
             Purpose::MailFaces => b"canari/native-cache/v1/mail-faces",
             #[cfg(any(target_os = "ios", test))]
             Purpose::MailFaceName => b"canari/native-cache/v1/mail-face-name",
