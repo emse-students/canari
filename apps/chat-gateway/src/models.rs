@@ -1,29 +1,10 @@
+use crate::access_token::AccessKeys;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 // ── JWT / REST serde types ────────────────────────────────────────────────────
 
-/// JWT payload claims.  `sub` is the user ID; `exp` is the Unix expiry timestamp.
-///
-/// `kind` is the `type` claim. core-service signs its ACCESS token without one and its REFRESH
-/// token with `"refresh"`, both with the same secret, so the signature alone does not say which of
-/// the two a client presented. Only an access token opens a socket ([`decode_access_claims`]).
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Claims {
-    pub sub: String,
-    pub exp: usize,
-    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-}
-
-/// Why a WebSocket upgrade token was refused.
-#[derive(Debug)]
-pub enum TokenRejection {
-    /// Bad signature, wrong algorithm, expired or malformed.
-    Invalid(jsonwebtoken::errors::Error),
-    /// A valid token of another kind (the refresh token), carrying the kind it declared.
-    NotAnAccessToken(String),
-}
+pub use crate::access_token::{Claims, TokenRejection};
 
 /// The `type` claim of a CanaQuiz guest game token and the prefix of its subject. One contract with
 /// social-service, which mints the token (`libs/contracts/canaquiz-guest-token.json`, asserted equal
@@ -51,13 +32,19 @@ pub enum SocketIdentity {
     Guest(Claims),
 }
 
-/// Verifies an HS256 token for `/api/ws`: an ACCESS token (signed with `JWT_SECRET`) opens the member
-/// socket, a guest game token (signed with the DERIVED guest key) the receive-only one, anything else
-/// is refused. The two keys never overlap, so which verifier accepts a token IS its kind; the `type`
-/// claim and the subject shape are checked on top, never instead.
-/// [`decode_access_claims`] stays the check of every route that is for accounts alone.
-pub fn decode_socket_claims(token: &str, secret: &[u8]) -> Result<SocketIdentity, TokenRejection> {
-    match decode_claims(token, secret) {
+/// Verifies a token for `/api/ws`: an ACCESS token (ES256 from core-service, or HS256 inside the
+/// rolling window, [`AccessKeys`]) opens the member socket, a guest game token (HS256, signed with
+/// the key DERIVED from `secret`) the receive-only one, anything else is refused. The two kinds never
+/// share a key, so which verifier accepts a token IS its kind; the `type` claim and the subject shape
+/// are checked on top, never instead. [`decode_access_claims`] stays the check of every route that
+/// is for accounts alone.
+pub fn decode_socket_claims(
+    token: &str,
+    keys: &AccessKeys,
+    secret: &[u8],
+    now: u64,
+) -> Result<SocketIdentity, TokenRejection> {
+    match keys.decode_account(token, now) {
         Ok(claims) => match claims.kind.as_deref() {
             None | Some("access") => Ok(SocketIdentity::Member(claims)),
             // Includes a `quiz_guest` body signed with the root secret: a forgery of the kind, not
@@ -65,7 +52,7 @@ pub fn decode_socket_claims(token: &str, secret: &[u8]) -> Result<SocketIdentity
             Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
         },
         Err(root_refusal) => {
-            let claims = match decode_claims(token, &guest_key(secret)) {
+            let claims = match decode_guest_claims(token, &guest_key(secret)) {
                 Ok(claims) => claims,
                 // Neither key verifies it: the refusal is the account verifier's.
                 Err(_) => return Err(root_refusal),
@@ -83,26 +70,22 @@ pub fn decode_socket_claims(token: &str, secret: &[u8]) -> Result<SocketIdentity
     }
 }
 
-fn decode_claims(token: &str, secret: &[u8]) -> Result<Claims, TokenRejection> {
+fn decode_guest_claims(token: &str, key: &[u8]) -> Result<Claims, TokenRejection> {
     let validation = Validation::new(Algorithm::HS256);
-    // jsonwebtoken 12 refuses an empty HMAC key here; `main` refuses to start without JWT_SECRET.
-    let key = DecodingKey::from_secret(secret).map_err(TokenRejection::Invalid)?;
+    // jsonwebtoken 12 refuses an empty HMAC key here; the derived key is never empty.
+    let key = DecodingKey::from_secret(key).map_err(TokenRejection::Invalid)?;
     Ok(decode::<Claims>(token, &key, &validation)
         .map_err(TokenRejection::Invalid)?
         .claims)
 }
 
-/// Verifies an HS256 token and accepts it only as an ACCESS token: no `type` claim, or `"access"`.
-///
-/// The same check core-service makes on its own routes (`auth.controller.ts`), so a refresh token,
-/// which lives for days and is bound to a server-side session, never stands in for the short-lived
-/// access token at the socket.
-pub fn decode_access_claims(token: &str, secret: &[u8]) -> Result<Claims, TokenRejection> {
-    let claims = decode_claims(token, secret)?;
-    match claims.kind.as_deref() {
-        None | Some("access") => Ok(claims),
-        Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
-    }
+/// Verifies an account's token and accepts it only as an ACCESS token ([`AccessKeys::decode_access`]).
+pub fn decode_access_claims(
+    token: &str,
+    keys: &AccessKeys,
+    now: u64,
+) -> Result<Claims, TokenRejection> {
+    keys.decode_access(token, now)
 }
 
 #[cfg(test)]
@@ -111,6 +94,12 @@ mod tests {
     use jsonwebtoken::{EncodingKey, Header, encode};
 
     const SECRET: &[u8] = b"test-secret";
+    /// Inside the lifetime of every token these tests sign (`exp` 4_000_000_000).
+    const NOW: u64 = 1_800_000_000;
+
+    fn keys() -> AccessKeys {
+        AccessKeys::legacy_for_tests("test-secret")
+    }
 
     fn token(kind: Option<&str>, secret: &[u8], alg: Algorithm) -> String {
         let claims = Claims {
@@ -188,7 +177,7 @@ mod tests {
         let guest = guest_token("qg:player-1");
         // Not under the root secret: every account verifier (here the account-only decode) refuses it.
         assert!(matches!(
-            decode_access_claims(&guest, SECRET),
+            decode_access_claims(&guest, &keys(), NOW),
             Err(TokenRejection::Invalid(_))
         ));
         // The reverse: an account's access token and refresh token are no guest pass, and a
@@ -200,7 +189,7 @@ mod tests {
             forged,
         ] {
             assert!(!matches!(
-                decode_socket_claims(&token, SECRET),
+                decode_socket_claims(&token, &keys(), SECRET, NOW),
                 Ok(SocketIdentity::Guest(_))
             ));
         }
@@ -209,7 +198,7 @@ mod tests {
             signed_with(&guest_key(SECRET), "qg:p", None),
             signed_with(&guest_key(SECRET), "user-1", Some(GUEST_TOKEN_KIND)),
         ] {
-            assert!(decode_socket_claims(&token, SECRET).is_err());
+            assert!(decode_socket_claims(&token, &keys(), SECRET, NOW).is_err());
         }
     }
 
@@ -217,12 +206,12 @@ mod tests {
     fn a_guest_token_opens_the_guest_socket_and_only_there() {
         let signed = guest_token("qg:player-1");
         assert!(matches!(
-            decode_socket_claims(&signed, SECRET),
+            decode_socket_claims(&signed, &keys(), SECRET, NOW),
             Ok(SocketIdentity::Guest(_))
         ));
         // Every route that is for accounts alone refuses it: its signature is not the account key's.
         assert!(matches!(
-            decode_access_claims(&signed, SECRET),
+            decode_access_claims(&signed, &keys(), NOW),
             Err(TokenRejection::Invalid(_))
         ));
     }
@@ -232,7 +221,7 @@ mod tests {
         // The kind alone is not the pass: the subject must be a guest's, so no account id can be
         // spoofed into the routing key space of another account.
         assert!(matches!(
-            decode_socket_claims(&guest_token("user-1"), SECRET),
+            decode_socket_claims(&guest_token("user-1"), &keys(), SECRET, NOW),
             Err(TokenRejection::NotAnAccessToken(_))
         ));
     }
@@ -240,40 +229,48 @@ mod tests {
     #[test]
     fn the_socket_still_takes_access_tokens_and_refuses_the_refresh_token() {
         assert!(matches!(
-            decode_socket_claims(&token_for("user-1", None), SECRET),
+            decode_socket_claims(&token_for("user-1", None), &keys(), SECRET, NOW),
             Ok(SocketIdentity::Member(_))
         ));
         assert!(matches!(
-            decode_socket_claims(&token_for("user-1", Some("refresh")), SECRET),
+            decode_socket_claims(&token_for("user-1", Some("refresh")), &keys(), SECRET, NOW),
             Err(TokenRejection::NotAnAccessToken(_))
         ));
         assert!(matches!(
-            decode_socket_claims(&guest_token("qg:p"), b"another"),
+            decode_socket_claims(&guest_token("qg:p"), &keys(), b"another", NOW),
             Err(TokenRejection::Invalid(_))
         ));
     }
 
     #[test]
     fn an_empty_secret_accepts_nothing() {
-        let signed = token(None, SECRET, Algorithm::HS256);
-        assert!(matches!(
-            decode_access_claims(&signed, b""),
-            Err(TokenRejection::Invalid(_))
-        ));
+        // No secret means no legacy half, and no public key means nothing else: the verifier is
+        // refused at boot rather than built to refuse every member.
+        assert!(AccessKeys::parse(None, "", Some("4000000000"), NOW).is_err());
     }
 
     #[test]
     fn an_access_token_is_accepted() {
-        let claims = decode_access_claims(&token(None, SECRET, Algorithm::HS256), SECRET).unwrap();
+        let claims =
+            decode_access_claims(&token(None, SECRET, Algorithm::HS256), &keys(), NOW).unwrap();
         assert_eq!(claims.sub, "user-1");
         assert!(
-            decode_access_claims(&token(Some("access"), SECRET, Algorithm::HS256), SECRET).is_ok()
+            decode_access_claims(
+                &token(Some("access"), SECRET, Algorithm::HS256),
+                &keys(),
+                NOW
+            )
+            .is_ok()
         );
     }
 
     #[test]
     fn a_refresh_token_is_refused() {
-        match decode_access_claims(&token(Some("refresh"), SECRET, Algorithm::HS256), SECRET) {
+        match decode_access_claims(
+            &token(Some("refresh"), SECRET, Algorithm::HS256),
+            &keys(),
+            NOW,
+        ) {
             Err(TokenRejection::NotAnAccessToken(kind)) => assert_eq!(kind, "refresh"),
             other => panic!("expected NotAnAccessToken, got {:?}", other.map(|c| c.sub)),
         }
@@ -282,11 +279,11 @@ mod tests {
     #[test]
     fn another_secret_or_algorithm_is_refused() {
         assert!(matches!(
-            decode_access_claims(&token(None, b"other", Algorithm::HS256), SECRET),
+            decode_access_claims(&token(None, b"other", Algorithm::HS256), &keys(), NOW),
             Err(TokenRejection::Invalid(_))
         ));
         assert!(matches!(
-            decode_access_claims(&token(None, SECRET, Algorithm::HS512), SECRET),
+            decode_access_claims(&token(None, SECRET, Algorithm::HS512), &keys(), NOW),
             Err(TokenRejection::Invalid(_))
         ));
     }

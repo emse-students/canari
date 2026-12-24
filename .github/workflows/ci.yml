@@ -452,6 +452,9 @@ jobs:
           GARAGE_ACCESS_KEY_ID: GKb007b007b007b007b007b007
           GARAGE_SECRET_ACCESS_KEY: b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007
           JWT_SECRET: boot-probe-jwt-secret
+          # core-service and media-service refuse to start with no way to verify an access token
+          # (no public key and no open HS256 window); the probe signs none, so it holds the window open.
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: '4102444800'
           INTERNAL_SECRET: boot-probe-internal-secret
           INTERNAL_SHARED_SECRET: boot-probe-internal-shared-secret
         run: node --run test:boot

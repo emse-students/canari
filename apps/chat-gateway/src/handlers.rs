@@ -311,7 +311,12 @@ pub async fn ws_handler(
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
 
-    match decode_socket_claims(&token, state.jwt_secret.as_bytes()) {
+    match decode_socket_claims(
+        &token,
+        &state.access_keys,
+        state.jwt_secret.as_bytes(),
+        crate::access_token::now_secs(),
+    ) {
         Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
         Ok(SocketIdentity::Member(claims)) => {
             let device_id = device_id_of(&params);
@@ -384,6 +389,10 @@ pub async fn ws_handler(
         }
         Err(TokenRejection::NotAnAccessToken(kind)) => {
             tracing::warn!("[ws] upgrade refused: a '{}' token opens no socket", kind);
+            (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
+        }
+        Err(TokenRejection::LegacyWindowClosed) => {
+            tracing::warn!("[ws] upgrade refused: an HS256 access token after the rolling window");
             (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
         }
         Err(TokenRejection::Invalid(e)) => {
@@ -1301,6 +1310,7 @@ mod tests {
         AppState::new(
             redis::Client::open("redis://127.0.0.1:1/").unwrap(),
             SECRET.to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests(SECRET),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )
     }

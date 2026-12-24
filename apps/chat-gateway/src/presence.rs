@@ -530,7 +530,12 @@ mod tests {
         let base = spawn_fake_services(services.clone()).await;
         let client = redis::Client::open("redis://127.0.0.1:1/").expect("client construction");
         let audience = PresenceAudience::new(base.clone(), base, SECRET.to_string());
-        let state = Arc::new(AppState::new(client, "test-secret".to_string(), audience));
+        let state = Arc::new(AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        ));
         let router = Router::new()
             .route("/api/presence", get(get_presence).post(post_presence))
             .with_state(state);
@@ -885,7 +890,12 @@ mod tests {
         // disturb it, and that the two refusals stay distinguishable (403 there, 401 here).
         let client = redis::Client::open("redis://127.0.0.1:1/").expect("client construction");
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
-        let state = Arc::new(AppState::new(client, "test-secret".to_string(), audience));
+        let state = Arc::new(AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        ));
         let app = Router::new()
             .route("/api/admin/presence", get(get_admin_presence))
             .with_state(state);
@@ -906,7 +916,12 @@ mod tests {
     async fn admin_history_refuses_a_non_admin() {
         let client = redis::Client::open("redis://127.0.0.1:1/").expect("client construction");
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
-        let state = Arc::new(AppState::new(client, "test-secret".to_string(), audience));
+        let state = Arc::new(AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        ));
         let app = Router::new()
             .route(
                 "/api/admin/presence/history",
@@ -929,7 +944,12 @@ mod tests {
     async fn an_unknown_history_window_is_a_400() {
         let client = redis::Client::open("redis://127.0.0.1:1/").expect("client construction");
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
-        let state = Arc::new(AppState::new(client, "test-secret".to_string(), audience));
+        let state = Arc::new(AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        ));
         let app = Router::new()
             .route(
                 "/api/admin/presence/history",
@@ -956,7 +976,12 @@ mod tests {
     async fn an_unreadable_store_is_a_503_never_an_empty_census() {
         let client = redis::Client::open("redis://127.0.0.1:1/").expect("client construction");
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
-        let state = Arc::new(AppState::new(client, "test-secret".to_string(), audience));
+        let state = Arc::new(AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        ));
         let app = Router::new()
             .route("/api/admin/presence", get(get_admin_presence))
             .with_state(state);
@@ -1017,7 +1042,12 @@ mod tests {
             .unwrap();
 
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
-        let mut state = AppState::new(client, "test-secret".to_string(), audience);
+        let mut state = AppState::new(
+            client,
+            "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
+            audience,
+        );
         state.census_key = census_key;
         state.census_coarse_key = coarse_key;
         let state = Arc::new(state);

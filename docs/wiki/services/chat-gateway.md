@@ -48,7 +48,7 @@ The token is read from the `canari_ws_token` cookie, else from `?token=` (a nati
 forward the WebView's cookies) in `socket_token`. A missing or invalid token is a `401`.
 `decode_socket_claims` accepts two kinds:
 
-- an ACCESS token (HS256 with `JWT_SECRET`, `type` claim absent or `access`): the member socket.
+- an ACCESS token (ES256 under core-service's public key, or HS256 with `JWT_SECRET` only inside the rolling window, [access tokens](../access-token-keys.md); `type` claim absent or `access`): the member socket.
   A refresh token is refused with a WARN naming its kind.
 - a CanaQuiz guest game token (`type: quiz_guest`, subject `qg:<playerId>`, signed with a key
   derived from `JWT_SECRET`): a receive-only socket with no presence, census, usage or MLS dispatch,
@@ -192,7 +192,9 @@ answers 200 either way: the proof is the absent header, never a status).
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `JWT_SECRET` | yes | HS256 secret shared with core-service; the gateway stops without it |
+| `JWT_SECRET` | yes | the root of the derived keys (CanaQuiz guest token, usage dashboard) and of the legacy HS256 window; the gateway stops without it |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the gateway stops ([access tokens](../access-token-keys.md)) |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | unix seconds until which an HS256 access token is still verified |
 | `REDIS_URL` | no, `redis://127.0.0.1/` | Redis connection |
 | `ALLOW_ORIGIN` | yes under compose | CORS list and upgrade origins; the binary's `*` default logs a WARN |
 | `DELIVERY_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `INTERNAL_SECRET` | yes | the presence audience questions; unset means every presence read is a 503, logged at boot |

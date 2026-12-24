@@ -117,6 +117,10 @@ TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED
 # person straight in (docs/wiki/sessions.md, "The sign-in handoff"): a laptop holding it could forge a
 # token for anybody. Not REGENERATE either: a regenerated hex string is no EC key, and core-service
 # would say so at error on every boot. Empty, the local stack mints nothing and opens sites plainly.
+# ACCESS_TOKEN_SIGNING_KEY because it is the PRIVATE half that signs every access token of production
+# (docs/wiki/sessions.md, "Access tokens are signed with a private key"): a laptop holding it could sign in as
+# anybody. Its public half and the rolling-window deadline go blank with it: the local stack then signs and
+# verifies HS256 under its own regenerated JWT_SECRET (the compose file's own far deadline).
 # MIGALLERY_NOTICE_KEY because it is the credential MiGallery presents to PRODUCTION's notice route: a local
 # stack answers 404 there (unset), so a local mistake can never be told of a real person's photos.
 # MICONNECT_READER_TOKEN because it reads every MiConnect account: read-only, still personal data.
@@ -129,6 +133,7 @@ TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED
 BLANK="LYDIA_PROVIDER_PRIVATE_TOKEN LYDIA_PROVIDER_TOKEN MICONNECT_EDITOR_TOKEN
 MEDIA_ORPHAN_RECLAIM_APPLY MEDIA_CLASSIFY_APPLY MEDIA_DELETE_OUTBOX_APPLY MEDIA_RECLAIM_APPLY
 LYDIA_RECONCILE_ENABLED MAIL_RELAY_ENABLED ANDROID_APP_LINK_SHA256 HANDOFF_SIGNING_KEY MICONNECT_READER_TOKEN MIGALLERY_NOTICE_KEY
+ACCESS_TOKEN_SIGNING_KEY ACCESS_TOKEN_PUBLIC_KEY ACCESS_TOKEN_LEGACY_HS256_UNTIL
 CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"
 
 # Regenerated per local stack: these mint or verify credentials.

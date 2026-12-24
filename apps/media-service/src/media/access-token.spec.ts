@@ -2,10 +2,19 @@
 
 import * as crypto from 'crypto';
 import { UnauthorizedException } from '@nestjs/common';
-import { subjectOfAccessToken } from './access-token';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { datingAccessToken, subjectOfAccessToken } from './access-token';
+import { loadAccessKeys } from './access-keys';
 
 const SECRET = 'test-secret';
 const NOW = 1_800_000_000;
+/** The window the legacy HS256 specs below run inside: an hour ahead of the injected clock. */
+const UNTIL = NOW + 3600;
+const KEYS = loadAccessKeys(
+  { JWT_SECRET: SECRET, ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(UNTIL) },
+  NOW
+);
 
 function sign(payload: unknown, secret = SECRET): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -17,7 +26,7 @@ function sign(payload: unknown, secret = SECRET): string {
 
 const refusal = (token: string) => {
   try {
-    subjectOfAccessToken(token, SECRET, NOW);
+    subjectOfAccessToken(token, KEYS, NOW);
   } catch (e) {
     expect(e).toBeInstanceOf(UnauthorizedException);
     return (e as UnauthorizedException).message;
@@ -28,12 +37,12 @@ const refusal = (token: string) => {
 describe('subjectOfAccessToken', () => {
   it('names the account of an access token', () => {
     expect(
-      subjectOfAccessToken(sign({ sub: 'alice', exp: NOW + 60, type: 'access' }), SECRET, NOW)
+      subjectOfAccessToken(sign({ sub: 'alice', exp: NOW + 60, type: 'access' }), KEYS, NOW)
     ).toBe('alice');
   });
 
   it('accepts a token that names no type, as the gateway does', () => {
-    expect(subjectOfAccessToken(sign({ sub: 'alice', exp: NOW + 60 }), SECRET, NOW)).toBe('alice');
+    expect(subjectOfAccessToken(sign({ sub: 'alice', exp: NOW + 60 }), KEYS, NOW)).toBe('alice');
   });
 
   it('refuses a refresh token', () => {
@@ -79,5 +88,97 @@ describe('subjectOfAccessToken', () => {
 
     expect(refusal(`${head}.${body}.${sig}`)).toBe('Malformed JWT');
     expect(refusal(sign('text'))).toBe('Malformed JWT');
+  });
+});
+
+describe('ES256 access tokens (core-service signs, this service holds the public key only)', () => {
+  const issuer = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const stranger = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const publicB64 = (k: crypto.KeyObject) =>
+    k.export({ type: 'spki', format: 'der' }).toString('base64');
+  const signEs = (payload: unknown, key: crypto.KeyObject): string => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const head = b64({ alg: 'ES256', typ: 'JWT' });
+    const body = b64(payload);
+    const sig = crypto
+      .sign('sha256', Buffer.from(`${head}.${body}`), { key, dsaEncoding: 'ieee-p1363' })
+      .toString('base64url');
+    return `${head}.${body}.${sig}`;
+  };
+  const verifierKeys = (until?: number) =>
+    loadAccessKeys(
+      {
+        JWT_SECRET: SECRET,
+        ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey),
+        ...(until === undefined ? {} : { ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(until) }),
+      },
+      NOW
+    );
+  const claims = { sub: 'alice', exp: NOW + 60, type: 'access', iat: NOW - 5 };
+
+  it('accepts a token of the issuer and dates it', () => {
+    const keys = verifierKeys();
+    const token = signEs(claims, issuer.privateKey);
+    expect(subjectOfAccessToken(token, keys, NOW)).toBe('alice');
+    expect(datingAccessToken(token, keys, NOW).issuedAt).toBe((NOW - 5) * 1000);
+  });
+
+  it('refuses a token signed by a non-issuer', () => {
+    expect(() =>
+      subjectOfAccessToken(signEs(claims, stranger.privateKey), verifierKeys(), NOW)
+    ).toThrow('Invalid JWT signature');
+  });
+
+  it('accepts a legacy token inside the window and refuses it at its end, by the injected clock', () => {
+    const keys = verifierKeys(UNTIL);
+    const legacy = sign({ sub: 'alice', exp: UNTIL + 600, type: 'access' });
+    expect(subjectOfAccessToken(legacy, keys, NOW)).toBe('alice');
+    expect(subjectOfAccessToken(legacy, keys, UNTIL - 1)).toBe('alice');
+    expect(() => subjectOfAccessToken(legacy, keys, UNTIL)).toThrow(UnauthorizedException);
+    expect(() => subjectOfAccessToken(legacy, keys, UNTIL + 100)).toThrow(UnauthorizedException);
+    // The issuer's tokens carry on after it.
+    const fresh = signEs({ ...claims, exp: UNTIL + 600 }, issuer.privateKey);
+    expect(subjectOfAccessToken(fresh, keys, UNTIL + 100)).toBe('alice');
+  });
+
+  it('refuses a legacy token where no window was opened, and an algorithm it does not know', () => {
+    const keys = verifierKeys();
+    expect(() => subjectOfAccessToken(sign(claims), keys, NOW)).toThrow(UnauthorizedException);
+    const none = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.`;
+    expect(() => subjectOfAccessToken(none, keys, NOW)).toThrow('Unsupported JWT algorithm');
+  });
+
+  it('does not take the public key as an HMAC secret (no algorithm confusion)', () => {
+    const keys = verifierKeys(UNTIL);
+    const confused = sign(claims, publicB64(issuer.publicKey));
+    expect(() => subjectOfAccessToken(confused, keys, NOW)).toThrow('Invalid JWT signature');
+  });
+
+  it('refuses to be built when it could verify nothing', () => {
+    expect(() => loadAccessKeys({ JWT_SECRET: SECRET }, NOW)).toThrow(/no way to verify/);
+    expect(() =>
+      loadAccessKeys({ JWT_SECRET: SECRET, ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW) }, NOW)
+    ).toThrow(/no way to verify/);
+    expect(() =>
+      loadAccessKeys({ JWT_SECRET: SECRET, ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'soon' }, NOW)
+    ).toThrow(/not unix seconds/);
+  });
+
+  it('agrees with the vectors core-service, chat-gateway and call-service verify', () => {
+    const vectors = JSON.parse(
+      readFileSync(join(__dirname, '../../../../libs/contracts/access-token-es256.json'), 'utf8')
+    );
+    const keys = loadAccessKeys(
+      { JWT_SECRET: SECRET, ACCESS_TOKEN_PUBLIC_KEY: vectors.publicKeySpkiDerBase64 },
+      NOW
+    );
+    expect(subjectOfAccessToken(vectors.tokens.valid, keys, NOW)).toBe(vectors.subject);
+    expect(subjectOfAccessToken(vectors.tokens.noType, keys, NOW)).toBe(vectors.subject);
+    expect(() => subjectOfAccessToken(vectors.tokens.nonIssuer, keys, NOW)).toThrow(
+      'Invalid JWT signature'
+    );
+    expect(() => subjectOfAccessToken(vectors.tokens.refreshKind, keys, NOW)).toThrow(
+      'Not an access token'
+    );
   });
 });

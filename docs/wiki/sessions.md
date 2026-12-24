@@ -1150,6 +1150,17 @@ attempt per entry, a sign-in builds a new controller. A 5xx still climbs the bac
 `auth.test.ts`, `tokenIdentity.svelte.test.ts`, `mlsDeliveryApi.forbidden.test.ts`,
 `outbox.test.ts`. HOW the split is produced is open: [backlog](backlog.md).
 
+## Access tokens are signed with a private key (2026-12-24)
+
+Owner, 2026-12-24: *"Cle publique / privee"*. The access token is ES256: **core-service alone holds the private key
+and signs**, and media-service, chat-gateway and call-service (and core-service's own routes) verify with the public
+key, so a break-in at a verifier can read a token and never mint one. The refresh token stays HS256 and core-service's
+alone. Nothing changes for a person: an access token lives one hour, and during the rolling window (until
+`ACCESS_TOKEN_LEGACY_HS256_UNTIL`) every verifier still accepts a token signed the old way, so nobody is signed out.
+The enumeration of every verifier, the three-step rollout, the one-off key generation for the lead and the proof are in
+[access token keys](access-token-keys.md); the dated shim in
+[legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07).
+
 ## The avatar token
 
 **A user's photo (`GET /api/users/:id/avatar`) is asked for by an `<img>` or a cache `fetch`, and

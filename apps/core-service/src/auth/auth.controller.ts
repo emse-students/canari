@@ -55,6 +55,13 @@ import {
   usesBodyRefreshTransport,
 } from './refresh-transport';
 import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
+import {
+  AccessTokenRefusal,
+  accessTokenKeys,
+  signAccessJwt,
+  verifyAccessJwt,
+  type AccessTokenKeys,
+} from './access-token-keys';
 import { mintAvatarToken } from './avatar-token';
 import { assertMintableUserId } from '../users/user-id';
 import {
@@ -316,6 +323,8 @@ function maintenanceRefusal(platformConfig: { maintenanceMessage?: string | null
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
   private readonly jwtSecret: string;
+  /** The access-token keys: signs (ES256) and verifies ([`AccessTokenKeys`]). */
+  private readonly accessKeys: AccessTokenKeys;
   private readonly authentikBaseUrl: string;
   private readonly authentikClientId: string;
   private readonly authentikClientSecret: string;
@@ -363,6 +372,8 @@ export class AuthController {
       );
     }
     this.jwtSecret = secret;
+    // Refused at boot when this estate could verify or sign nothing (`access-token-keys.ts`).
+    this.accessKeys = accessTokenKeys();
     this.isProduction = process.env.NODE_ENV === 'production';
 
     // THE COOKIE'S SECURITY ATTRIBUTES COME FROM CONFIGURATION, AND THAT IS A REPAIR (2026-09-01).
@@ -468,11 +479,36 @@ export class AuthController {
     sessionId: string,
     refreshTokenId: string
   ): string {
-    return jwt.sign(
+    return signAccessJwt(
+      this.accessKeys,
       { sub: userId, admin, type: 'access', sid: sessionId, rti: refreshTokenId },
       this.jwtSecret,
-      { expiresIn: ACCESS_TOKEN_TTL_SECONDS }
+      ACCESS_TOKEN_TTL_SECONDS
     );
+  }
+
+  /**
+   * Verifies an ACCESS token (ES256 under the public key; HS256 only inside the rolling window,
+   * `access-token-keys.ts`), logging the cause of a refusal. Never used for a refresh token.
+   *
+   * @throws AccessTokenRefusal
+   */
+  private verifyAccessToken<T extends object>(
+    token: string,
+    options: { ignoreExpiration?: boolean } = {}
+  ): T {
+    try {
+      return verifyAccessJwt<T>(this.accessKeys, token, Math.floor(Date.now() / 1000), options);
+    } catch (e) {
+      if (e instanceof AccessTokenRefusal && e.reason === 'legacy-window-closed') {
+        this.logger.warn(`[auth] access token refused: ${e.message}`);
+      } else {
+        this.logger.debug(
+          `[auth] access token refused: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+      throw e;
+    }
   }
 
   /**
@@ -517,9 +553,7 @@ export class AuthController {
 
     let payload: { sub?: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
@@ -1708,9 +1742,7 @@ export class AuthController {
 
     let payload: { sub: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       // Invalid/expired token - pass through as anonymous; the service decides
       // whether to reject the request.
@@ -1788,10 +1820,7 @@ export class AuthController {
       // EXPIRY IS NOT CHECKED: this only names the subject to REFUSE, and the socket services accept a
       // token for 60 s past its expiry (their JWT leeway), so refusing an expired token of a suspended
       // account closes that window and harms nothing.
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-        ignoreExpiration: true,
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token, { ignoreExpiration: true });
     } catch {
       this.logger.debug(
         '[SUSPENSION] socket credential does not verify - left to the socket service'

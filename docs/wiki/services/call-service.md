@@ -36,8 +36,8 @@ Routes: `GET /ws` (the socket) and `GET /api/health` (`200 ok`).
    the upgrade is `403`; no `Origin` is accepted. `*` or an unset variable is no list and admits no
    page. A refusal is logged with the origin, once per distinct value and then at each power of ten
    (`[ws] upgrade REFUSED: origin "..."`).
-2. **Token.** Cookie `canari_ws_token`, else the `?token=` query parameter (Tauri mobile). HS256 against
-   `JWT_SECRET`; only an access token passes (`decode_access_claims` refuses a `type` of `refresh`).
+2. **Token.** Cookie `canari_ws_token`, else the `?token=` query parameter (Tauri mobile). ES256 against
+   core-service's public key (`ACCESS_TOKEN_PUBLIC_KEY`; HS256 under `JWT_SECRET` only inside the rolling window, [access tokens](../access-token-keys.md)); only an access token passes (`decode_access_claims` refuses a `type` of `refresh`).
    The user id is the `sub`.
 3. **Limits.** 64 KiB per message and per frame (`MAX_SIGNAL_MESSAGE_BYTES`; either over ends the
    socket); more than 50 text frames in a one-second window ends the socket `rate-limited`.
@@ -200,7 +200,9 @@ Not covered: video and the PLI relay, Cloudflare's TURN, a phone ([realtime-medi
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `JWT_SECRET` | yes | - | HS256 secret of the access token (shared). Unset, every upgrade is `500` |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | - | core-service's ES256 public key (SPKI DER, base64). With no key and no open window the service REFUSES TO START ([access tokens](../access-token-keys.md)) |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | - | unix seconds until which an HS256 access token is still verified with `JWT_SECRET` (the rolling migration) |
+| `JWT_SECRET` | while the window is open | - | HS256 secret of the legacy access tokens only |
 | `CALL_ROOM_SECRET` | yes | - | Signs and checks room tokens and resume tokens; unset or empty, the service refuses to start |
 | `ALLOW_ORIGIN` | yes | - | Comma-separated origins a socket upgrade may name (the value chat-gateway reads); unset or `*`, every upgrade naming an origin is refused, logged at ERROR |
 | `PORT` | no | `3004` | Listen port (`0` for the tests) |

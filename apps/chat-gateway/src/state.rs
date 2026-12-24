@@ -187,8 +187,12 @@ pub struct AppState {
     /// This process's identity in the shared sessions hash, so two gateway processes - which both
     /// number their connections from 0 - never write the same session field.
     pub instance_id: String,
-    /// HS256 secret used to validate the `canari_ws_token` JWT on upgrade.
+    /// The platform secret the derived keys (CanaQuiz guest token, usage dashboard) come from; it no
+    /// longer verifies an account token outside the rolling window.
     pub jwt_secret: String,
+    /// What an ACCESS token is verified with: core-service's public key, and the HS256 secret only
+    /// while the rolling window is open ([`crate::access_token`]).
+    pub access_keys: crate::access_token::AccessKeys,
     /// The usage dashboard's element key, derived from `jwt_secret` ([`crate::usage::UsageKey`]).
     pub usage_key: crate::usage::UsageKey,
     /// Who may see whose presence: asked of chat-delivery and social-service on every
@@ -211,11 +215,13 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Create a new `AppState` from an open Redis client, a JWT secret string and the client that
+    /// Create a new `AppState` from an open Redis client, a JWT secret string (the root of the
+    /// derived guest and usage keys), the access-token verification keys and the client that
     /// establishes the presence audience.
     pub fn new(
         redis_client: RedisClient,
         jwt_secret: String,
+        access_keys: crate::access_token::AccessKeys,
         presence_audience: PresenceAudience,
     ) -> Self {
         AppState {
@@ -235,6 +241,7 @@ impl AppState {
             instance_id: uuid::Uuid::new_v4().to_string(),
             usage_key: crate::usage::UsageKey::derive(jwt_secret.as_bytes()),
             jwt_secret,
+            access_keys,
             presence_audience,
             legacy_presence_gets: crate::presence::LegacyGetTally::new(std::time::Instant::now()),
             census_key: crate::census::SAMPLES_KEY.to_string(),
@@ -371,6 +378,7 @@ mod tests {
         AppState::new(
             RedisClient::open("redis://127.0.0.1/").unwrap(),
             "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )
     }

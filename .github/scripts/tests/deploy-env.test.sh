@@ -50,6 +50,7 @@ trap 'rm -rf "$TMP"' EXIT
 dev_env() {
   printf '%s\n' \
     DEV_JWT_SECRET=devjwt \
+    DEV_ACCESS_TOKEN_PUBLIC_KEY=devpub \
     DEV_AUTHENTIK_URL=https://auth.dev \
     DEV_AUTHENTIK_CLIENT_ID=devcid \
     DEV_AUTHENTIK_CLIENT_SECRET=devcsec \
@@ -75,6 +76,7 @@ dev_env() {
 prod_env() {
   printf '%s\n' \
     JWT_SECRET=prodjwt \
+    ACCESS_TOKEN_PUBLIC_KEY=prodpub \
     AUTHENTIK_URL=https://auth.prod \
     AUTHENTIK_CLIENT_ID=prodcid \
     AUTHENTIK_CLIENT_SECRET=prodcsec \
@@ -501,6 +503,18 @@ elif grep -q 'JWT_SECRET is not set' "$TMP/prod-nojwt.log"; then
 else
   fail "production refused without naming JWT_SECRET"
   cat "$TMP/prod-nojwt.log"
+fi
+
+out="$TMP/prod-nopub.env"
+# shellcheck disable=SC2046
+render prod "$out" $(prod_env | grep -v '^ACCESS_TOKEN_PUBLIC_KEY=') >"$TMP/prod-nopub.log"
+if [ -f "$out" ]; then
+  fail "production rendered a .env with no ACCESS_TOKEN_PUBLIC_KEY"
+elif grep -q 'ACCESS_TOKEN_PUBLIC_KEY is not set' "$TMP/prod-nopub.log"; then
+  pass "a missing ACCESS_TOKEN_PUBLIC_KEY fails production and writes nothing"
+else
+  fail "production refused without naming ACCESS_TOKEN_PUBLIC_KEY"
+  cat "$TMP/prod-nopub.log"
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════

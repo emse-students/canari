@@ -33,7 +33,7 @@ the ciphertext, and sends the key inside the MLS message (or the post/ref it tra
 stores bytes and returns a `mediaId`. Two blob formats exist and the REF says which
 ([segmented format](media-segmented-format.md)): a single AES-GCM block, or `segmented-v1`.
 
-**Authentication.** Member routes take a bearer access token: HS256 signature, an `exp` that is present
+**Authentication.** Member routes take a bearer access token: ES256 signature under core-service's public key (HS256 only inside the rolling window, [access tokens](../access-token-keys.md)), an `exp` that is present
 and ahead, `type` absent or `access`, a non-empty `sub` (`subjectOfAccessToken`, the same checks
 chat-gateway makes on a socket). A refusal is a 401 logged once by the controller
 (`[auth] request refused, 401: <check>`), never with the token. `internal/*` routes take
@@ -96,7 +96,9 @@ because the account is already being destroyed. Both are declared before the cat
 
 | Variable | Meaning |
 | --- | --- |
-| `JWT_SECRET` (required) | verifies tokens; the erased-owner and ledger keys derive from it; unset refuses the boot |
+| `JWT_SECRET` (required) | the erased-owner and ledger keys derive from it, and it verifies legacy HS256 tokens inside the window; unset refuses the boot |
+| `ACCESS_TOKEN_PUBLIC_KEY` | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the boot is refused |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | unix seconds until which an HS256 access token is still verified |
 | `INTERNAL_SECRET` | the `internal/*` secret |
 | `GARAGE_ENDPOINT`, `GARAGE_PORT`, `GARAGE_REGION`, `GARAGE_USE_SSL`, `GARAGE_ACCESS_KEY_ID`, `GARAGE_SECRET_ACCESS_KEY`, `GARAGE_BUCKET` | the media store; `GARAGE_REGION` must match the store's `s3_region`, an absent one is a crash loop |
 | `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET` | the live segment node (defaults `localhost`, `3900`, `canari-live`) |

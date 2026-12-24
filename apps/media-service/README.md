@@ -81,7 +81,9 @@ Requires running PostgreSQL, Garage (S3 store), and configured credentials.
 
 | Variable | Required | Description |
 |---|---|---|
-| `JWT_SECRET` | yes | HS256 secret (shared with all services) |
+| `JWT_SECRET` | yes | root of the erased-owner and ledger keys; verifies legacy HS256 tokens inside the window |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | core-service's ES256 public key (SPKI DER base64); the boot is refused with no key and no open window |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | unix seconds until which an HS256 access token is still verified |
 | `GARAGE_ENDPOINT` | yes | Garage host (`garage` in Compose) |
 | `GARAGE_PORT` | yes | Garage S3 API port (`3900`) |
 | `GARAGE_REGION` | yes | Must match `s3_region` in `garage.toml`; without it every request is refused |

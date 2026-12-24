@@ -174,6 +174,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       REDIS_URL: redis://redis:6379
       # EVERY CALL TO ANOTHER OF OUR SERVICES GOES THROUGH `mesh` (below), on the peer's own port, never
       # to the peer's name: a release takes a retiring replica out of the mesh before it stops, and
@@ -228,6 +231,9 @@ services:
       # as chat-gateway's, because the same pages open both sockets.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:?ALLOW_ORIGIN must be set in infrastructure/.env - see .env.example; CD writes it in the deploy job}
       JWT_SECRET: ${JWT_SECRET}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       CLOUDFLARE_CALLS_API_TOKEN: ${CLOUDFLARE_CALLS_API_TOKEN:-}
       CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
       CLOUDFLARE_TURN_TTL_SECONDS: ${CLOUDFLARE_TURN_TTL_SECONDS:-7200}
@@ -448,6 +454,9 @@ services:
       # Orphan reconciler: off (dry-run report only) until the report has been read.
       MEDIA_ORPHAN_RECLAIM_APPLY: ${MEDIA_ORPHAN_RECLAIM_APPLY:-}
       JWT_SECRET: ${JWT_SECRET}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       # Shared secret gating server-to-server DELETE /media/:id (social-service cleanup).
       INTERNAL_SECRET: ${INTERNAL_SECRET:-}
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
@@ -531,6 +540,11 @@ services:
       TZ: UTC
       NODE_ENV: ${NODE_ENV:-production}
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
+      # The auth issuer: the only holder of the private half (docs/wiki/sessions.md, "Access tokens are signed
+      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, only while the window is open.
+      ACCESS_TOKEN_SIGNING_KEY: ${ACCESS_TOKEN_SIGNING_KEY:-}
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token").
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-}

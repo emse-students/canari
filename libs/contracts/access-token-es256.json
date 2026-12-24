@@ -1,0 +1,14 @@
+{
+  "note": "Throwaway ES256 vectors for the access-token verifiers. The private halves were discarded the moment these were written: nothing here can sign, and no estate trusts this key.",
+  "algorithm": "ES256",
+  "publicKeySpkiDerBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE79vwbOgAa7PNE5AsuB/BZRHAMAbirp1XVNKFEJgJmD7/hjXCBdpeeDWI6mSYM3+uOM+SgHs8/WCxBx4kUilhqg==",
+  "otherPublicKeySpkiDerBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwGNml4QTF2T3ymNiHqUO+ArSN+4YLUVoJNzgb11NjbfEP921C+HLG8Jyplc++xN/uWSLXFSgm+y306epHClGpw==",
+  "subject": "user-1",
+  "expiresAt": 4102444800,
+  "tokens": {
+    "valid": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJhZG1pbiI6ZmFsc2UsInNpZCI6InMxIiwicnRpIjoicjEiLCJpYXQiOjE3NjYwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwidHlwZSI6ImFjY2VzcyJ9.ybI76DbR2P7niygchuY6YUjgImdJuY-yCkSd7aKEBGSHT_KZvlXG_39XA_yQcwSM_fcvOFbGbgDqqNxUwaH6DQ",
+    "noType": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJhZG1pbiI6ZmFsc2UsInNpZCI6InMxIiwicnRpIjoicjEiLCJpYXQiOjE3NjYwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.CBny62JmD_vPyfW7K3MGXwvmD54-EtTcK2FAjnLIeWCc42Uog1MJ6mBuBVGmoG4r1mPR171T0pJyCJrpbwWixQ",
+    "refreshKind": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJhZG1pbiI6ZmFsc2UsInNpZCI6InMxIiwicnRpIjoicjEiLCJpYXQiOjE3NjYwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwidHlwZSI6InJlZnJlc2gifQ.XMdpCw6H-g3nnjhZeVG3O-HQrRa07ZGE7XUtLFKC5w3MYbmhdqN-ibNGFabrxHtP8xjZhPTrgTltFoRVtFyzrQ",
+    "nonIssuer": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEiLCJhZG1pbiI6ZmFsc2UsInNpZCI6InMxIiwicnRpIjoicjEiLCJpYXQiOjE3NjYwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMCwidHlwZSI6ImFjY2VzcyJ9.3Q-tEBS-JUQOQVB3mPGfw2xktfNcYrEYv0A_aR_1ZSAsA7sAPI9NHsujQeiBtYV_CnKO-rEXYgF1KYWZ8Hr7RA"
+  }
+}

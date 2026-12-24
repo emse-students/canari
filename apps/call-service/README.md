@@ -72,7 +72,9 @@ user id as each forwarded track's stream id, and the `mode` claim are described 
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `JWT_SECRET` | yes | - | HS256 secret (shared with all services) |
+| `JWT_SECRET` | while the HS256 window is open | - | HS256 secret of the rolling window of legacy access tokens (the room tokens use `CALL_ROOM_SECRET`) |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | - | core-service's ES256 public key (SPKI DER, base64): how an access token is verified |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | - | unix seconds until which an HS256 access token is still verified with `JWT_SECRET` |
 | `CALL_ROOM_SECRET` | **yes** | - | Secret for room access tokens. Unset or empty, the service REFUSES TO START (it used to disable room access control; no dev flag exists, the local compose supplies a dev value) |
 | `PORT` | no | `3004` | Listen port |
 | `CLOUDFLARE_CALLS_API_TOKEN` | no | - | Cloudflare API token for TURN credentials |
