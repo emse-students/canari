@@ -256,7 +256,9 @@
         ? { type: 'tel', inputmode: 'tel' as const, autocomplete: 'tel' as const }
         : item.format === 'email'
           ? { type: 'email', inputmode: 'email' as const, autocomplete: 'email' as const }
-          : { type: 'text', inputmode: undefined, autocomplete: undefined }
+          : item.format === 'date' || item.format === 'time'
+            ? { type: item.format, inputmode: undefined, autocomplete: 'off' as const }
+            : { type: 'text', inputmode: undefined, autocomplete: undefined }
   );
 
   /** The options as drawn: the "Autre" one always last, wherever the manager put it. */

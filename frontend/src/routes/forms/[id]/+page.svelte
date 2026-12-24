@@ -8,7 +8,7 @@
   import { Log } from '$lib/utils/Log';
   import { describeApiRefusal, refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
   import { page } from '$app/state';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { getToken } from '$lib/stores/auth';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -88,7 +88,9 @@
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
+  import FormPager from '$lib/components/forms/FormPager.svelte';
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
+  import { clampPage, confirmationOf, pageIndexOf, pagesOf } from '$lib/forms/formPages';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
   import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
@@ -1045,9 +1047,15 @@
     const missing = firstMissingAnswer(visibleItems, selections);
     missingAnswer = missing;
     if (missing) {
-      // Said on the question's own card, which is brought into view: the bar is far from it.
+      // Said on the question's own card, which is brought into view: the bar is far from it. The
+      // card's page is shown first - a hidden card cannot be scrolled to.
       error = '';
       Log.d('FormView', `submit held: required question ${missing.itemId} (${missing.kind})`);
+      const holder = pageIndexOf(pages, missing.itemId);
+      if (holder >= 0 && holder !== pageNow) {
+        pageIndex = holder;
+        await tick();
+      }
       document
         .getElementById(`q-${missing.itemId}`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1689,6 +1697,41 @@
   /** What `reachedEnd` waits on: `handleSubmit`'s own validation as a yes/no - every visible
    * REQUIRED question answered - a required grid one unit of its own. */
   const allRequiredAnswered = $derived(allRequiredAnsweredOf(visibleItems, selections));
+
+  /**
+   * THE PAGES (G-SECTIONS, `formPages.ts`): the visible items cut at each section; one page, drawn
+   * as ever, when the form has none. Every item stays mounted - a page not shown is `hidden` - so
+   * the answers, the prices and the send read the whole form regardless of the page.
+   */
+  const pages = $derived(pagesOf(visibleItems));
+  let pageIndex = $state(0);
+  const pageNow = $derived(clampPage(pageIndex, pages.length));
+  const onLastPage = $derived(pageNow === pages.length - 1);
+  /** The organiser's message for after the send (G-CONFIRM); never in the body. */
+  const confirmation = $derived(confirmationOf(form?.items));
+
+  /** Moves to page `index` and brings the form's top into view. */
+  async function showPage(index: number) {
+    Log.d('FormView', `page ${pageNow} -> ${index} of ${pages.length}`);
+    pageIndex = clampPage(index, pages.length);
+    await tick();
+    document.getElementById('form-pages')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  /** "Next page": the page's own required questions are judged first, said on their cards. */
+  async function nextPage() {
+    const missing = firstMissingAnswer(pages[pageNow]?.items ?? [], selections);
+    missingAnswer = missing;
+    if (missing) {
+      Log.d('FormView', `next page held: required question ${missing.itemId} (${missing.kind})`);
+      error = '';
+      document
+        .getElementById(`q-${missing.itemId}`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    await showPage(pageNow + 1);
+  }
   const progressPct = $derived(totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0);
 
   $effect(() => {
@@ -2237,54 +2280,75 @@
     <!-- ── Questions ── (an input here is the person's own edit: it takes the seat hold) -->
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
-      class="space-y-3 sm:space-y-4"
+      id="form-pages"
       oninput={onAnswerEdited}
       onchange={onAnswerEdited}
       onclick={onAnswerEdited}
     >
-      {#each visibleItems as item (item.id)}
-        <!-- A text or image block: what the organiser says between the questions, no answer. -->
-        {#if isFormBlock(item)}
-          <FormBlock {item} formTitle={form.title} />
-          <!-- A priced grid draws its own card: the product photo spans it, the price sits by the title. -->
-        {:else if isProductGrid(item) && item.productGrid}
-          <ProductGridQuestion
-            {item}
-            grid={item.productGrid}
-            bind:value={selections[item.id]}
-            disabled={readOnly || isNotOpenYet || isClosed || lockedItems.has(item.id)}
-            prices={price.productGridPrices[item.id]}
-            currency={form.currency}
-            error={questionError(item)}
-          />
-        {:else}
-          <FormQuestion
-            {item}
-            index={(numbers.get(item.id) ?? 1) - 1}
-            bind:value={selections[item.id]}
-            bind:other={selections[otherKey(item.id)]}
-            bind:comment={selections[commentKey(item.id)]}
-            disabled={readOnly || isNotOpenYet || isClosed || lockedItems.has(item.id)}
-            formId={form.id}
-            currency={form.currency}
-            fileRetentionDays={form.fileRetentionDays}
-            {optionModifier}
-            {optionClosed}
-            optionFull={(opt) => optionFull(opt, item.id)}
-            error={questionError(item)}
-            onUploadingChange={(busy) =>
-              setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
-          />
-        {/if}
-        <!-- A question that set the price stays as answered: no top-up, no partial refund - said
+      {#each pages as formPage, pageNo (formPage.key)}
+        <!-- One page: all of it when the form has no section. A page not shown is hidden, never unmounted. -->
+        <div class="space-y-3 sm:space-y-4" hidden={pageNo !== pageNow}>
+          {#if formPage.section}
+            <FormBlock item={formPage.section} formTitle={form.title} />
+          {/if}
+          {#each formPage.items as item (item.id)}
+            <!-- A text or image block: what the organiser says between the questions, no answer. -->
+            {#if isFormBlock(item)}
+              <FormBlock {item} formTitle={form.title} />
+              <!-- A priced grid draws its own card: the product photo spans it, the price sits by the title. -->
+            {:else if isProductGrid(item) && item.productGrid}
+              <ProductGridQuestion
+                {item}
+                grid={item.productGrid}
+                bind:value={selections[item.id]}
+                disabled={readOnly || isNotOpenYet || isClosed || lockedItems.has(item.id)}
+                prices={price.productGridPrices[item.id]}
+                currency={form.currency}
+                error={questionError(item)}
+              />
+            {:else}
+              <FormQuestion
+                {item}
+                index={(numbers.get(item.id) ?? 1) - 1}
+                bind:value={selections[item.id]}
+                bind:other={selections[otherKey(item.id)]}
+                bind:comment={selections[commentKey(item.id)]}
+                disabled={readOnly || isNotOpenYet || isClosed || lockedItems.has(item.id)}
+                formId={form.id}
+                currency={form.currency}
+                fileRetentionDays={form.fileRetentionDays}
+                {optionModifier}
+                {optionClosed}
+                optionFull={(opt) => optionFull(opt, item.id)}
+                error={questionError(item)}
+                onUploadingChange={(busy) =>
+                  setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
+              />
+            {/if}
+            <!-- A question that set the price stays as answered: no top-up, no partial refund - said
              while it is changed and while it is read. -->
-        {#if lockedItems.has(item.id)}
-          <p class="text-text-muted -mt-1 flex items-center gap-1.5 px-1 text-xs">
-            <Lock size={12} />{m.form_view_edit_locked_note()}
-          </p>
-        {/if}
+            {#if lockedItems.has(item.id)}
+              <p class="text-text-muted -mt-1 flex items-center gap-1.5 px-1 text-xs">
+                <Lock size={12} />{m.form_view_edit_locked_note()}
+              </p>
+            {/if}
+          {/each}
+        </div>
       {/each}
+      <FormPager
+        index={pageNow}
+        count={pages.length}
+        onPrevious={() => void showPage(pageNow - 1)}
+        onNext={() => void nextPage()}
+      />
     </div>
+
+    <!-- The organiser's confirmation message (G-CONFIRM): once the answer is sent, never before. -->
+    {#if submitted && !editing && confirmation}
+      <div class="mt-4" data-testid="form-confirmation">
+        <FormBlock item={confirmation} formTitle={form.title} />
+      </div>
+    {/if}
 
     <!-- ── Online payment paused: the organiser has no account to receive it right now ── -->
     {#if onlinePaymentPaused && !readOnly && !editing}
@@ -2332,7 +2396,7 @@
 
 <!-- ── Submit bar: sits at the end by default, sticks for good once earned ── -->
 <!-- Hidden while one of several answers is READ: nothing is sent from there, "Fermer" goes back. -->
-{#if form && !loading && !(shownAnswer && !submitted)}
+{#if form && !loading && !(shownAnswer && !submitted) && (onLastPage || (submitted && !editing))}
   <!-- `position: sticky`, never `fixed`: .page-scroll-wrap (the ancestor this bar renders
        inside) has `will-change: transform` (app.css, for swipe-nav-between-tabs), which makes
        it the containing block for `position: fixed` descendants - and on real mobile browsers,

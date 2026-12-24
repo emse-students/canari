@@ -5,7 +5,7 @@
   import { Log } from '$lib/utils/Log';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Ban, Banknote, Check, CreditCard, RotateCcw } from '@lucide/svelte';
   import { currentUserId } from '$lib/stores/user';
   import {
@@ -48,6 +48,8 @@
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import { isFormBlock, questionNumbers } from '$lib/forms/formBlocks';
+  import FormPager from '$lib/components/forms/FormPager.svelte';
+  import { clampPage, confirmationOf, pageIndexOf, pagesOf } from '$lib/forms/formPages';
   import FormViewerTier from '$lib/components/forms/FormViewerTier.svelte';
   import ProductGridQuestion from '$lib/components/forms/ProductGridQuestion.svelte';
   import ProductGridOrderBar from '$lib/components/forms/ProductGridOrderBar.svelte';
@@ -167,6 +169,36 @@
   const visibleItems = $derived(form ? visibleItemsOf(form.items, selections) : []);
   /** Each visible question's number, counting questions only: a block is not numbered. */
   const numbers = $derived(questionNumbers(visibleItems));
+  /** The pages (G-SECTIONS, `formPages.ts`): one, drawn as ever, when the form has no section. */
+  const pages = $derived(pagesOf(visibleItems));
+  let pageIndex = $state(0);
+  const pageNow = $derived(clampPage(pageIndex, pages.length));
+  const onLastPage = $derived(pageNow === pages.length - 1);
+  /** The organiser's message for after the send (G-CONFIRM); never in the body. */
+  const confirmation = $derived(confirmationOf(form?.items));
+
+  /** Moves to page `index` and brings the form's top into view. */
+  async function showPage(index: number) {
+    Log.d('PublicForm', `page ${pageNow} -> ${index} of ${pages.length}`);
+    pageIndex = clampPage(index, pages.length);
+    await tick();
+    document.getElementById('form-pages')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  /** "Next page": the page's own required questions are judged first, said on their cards. */
+  async function nextPage() {
+    const missing = firstMissingAnswer(pages[pageNow]?.items ?? [], selections);
+    missingAnswer = missing;
+    if (missing) {
+      Log.d('PublicForm', `next page held: required question ${missing.itemId} (${missing.kind})`);
+      error = '';
+      document
+        .getElementById(`q-${missing.itemId}`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    await showPage(pageNow + 1);
+  }
   /** The slices the server sent: a guest has no cursus, so one (its "everyone else" row). */
   const slices = $derived(form ? cursusSlicesOf(form) : NO_PRICING_SLICE);
   /** What the answers cost so far, from the slice the server sent (a guest's is the whole grid). */
@@ -246,6 +278,12 @@
       // Said on the question's own card, brought into view.
       error = '';
       Log.d('PublicForm', `submit held: required question ${missing.itemId} (${missing.kind})`);
+      // The card's page is shown first - a hidden card cannot be scrolled to.
+      const holder = pageIndexOf(pages, missing.itemId);
+      if (holder >= 0 && holder !== pageNow) {
+        pageIndex = holder;
+        await tick();
+      }
       document
         .getElementById(`q-${missing.itemId}`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -419,6 +457,12 @@
         {:else}
           <p class="text-text-main font-bold">{m.form_guest_sent_title()}</p>
         {/if}
+        <!-- The organiser's confirmation message (G-CONFIRM). -->
+        {#if confirmation}
+          <div class="text-left" data-testid="form-confirmation">
+            <FormBlock item={confirmation} formTitle={form.title} />
+          </div>
+        {/if}
         <Button variant="secondary" onclick={answerAgain}>
           <RotateCcw size={16} class="mr-1.5" />{m.form_guest_answer_again()}
         </Button>
@@ -441,131 +485,150 @@
         </p>
       {/if}
 
-      <div class="space-y-3 sm:space-y-4">
-        {#each visibleItems as item (item.id)}
-          <!-- A text or image block: what the organiser says between the questions, no answer. -->
-          {#if isFormBlock(item)}
-            <FormBlock {item} formTitle={form.title} />
-            <!-- A priced grid draws its own card: the product photo spans it, the price sits by the title. -->
-          {:else if isProductGrid(item) && item.productGrid}
-            <ProductGridQuestion
-              {item}
-              grid={item.productGrid}
-              bind:value={selections[item.id]}
-              disabled={isNotOpenYet || isClosed || form.formFull || submitting}
-              prices={price.productGridPrices[item.id]}
-              currency={form.currency}
-              error={questionError(item)}
-            />
-          {:else}
-            <FormQuestion
-              {item}
-              index={(numbers.get(item.id) ?? 1) - 1}
-              bind:value={selections[item.id]}
-              bind:other={selections[otherKey(item.id)]}
-              bind:comment={selections[commentKey(item.id)]}
-              disabled={isNotOpenYet || isClosed || form.formFull || submitting}
-              formId={form.id}
-              currency={form.currency}
-              optionModifier={(question, option) => optionModifierOf(price, question, option)}
-              optionClosed={(option) => !!option.id && price.unavailableOptionIds.has(option.id)}
-              optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
-              error={questionError(item)}
-              fileRetentionDays={form.fileRetentionDays}
-              fileMaxBytes={GUEST_FILE_MAX_BYTES}
-              uploadFile={uploadGuestFile}
-              fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
-              fileTooManyError={m.form_file_error_guest_limit()}
-              onUploadingChange={(busy) =>
-                setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
-            />
-          {/if}
+      <div id="form-pages">
+        {#each pages as formPage, pageNo (formPage.key)}
+          <!-- One page: all of it when the form has no section. A page not shown is hidden, never unmounted. -->
+          <div class="space-y-3 sm:space-y-4" hidden={pageNo !== pageNow}>
+            {#if formPage.section}
+              <FormBlock item={formPage.section} formTitle={form.title} />
+            {/if}
+            {#each formPage.items as item (item.id)}
+              <!-- A text or image block: what the organiser says between the questions, no answer. -->
+              {#if isFormBlock(item)}
+                <FormBlock {item} formTitle={form.title} />
+                <!-- A priced grid draws its own card: the product photo spans it, the price sits by the title. -->
+              {:else if isProductGrid(item) && item.productGrid}
+                <ProductGridQuestion
+                  {item}
+                  grid={item.productGrid}
+                  bind:value={selections[item.id]}
+                  disabled={isNotOpenYet || isClosed || form.formFull || submitting}
+                  prices={price.productGridPrices[item.id]}
+                  currency={form.currency}
+                  error={questionError(item)}
+                />
+              {:else}
+                <FormQuestion
+                  {item}
+                  index={(numbers.get(item.id) ?? 1) - 1}
+                  bind:value={selections[item.id]}
+                  bind:other={selections[otherKey(item.id)]}
+                  bind:comment={selections[commentKey(item.id)]}
+                  disabled={isNotOpenYet || isClosed || form.formFull || submitting}
+                  formId={form.id}
+                  currency={form.currency}
+                  optionModifier={(question, option) => optionModifierOf(price, question, option)}
+                  optionClosed={(option) =>
+                    !!option.id && price.unavailableOptionIds.has(option.id)}
+                  optionFull={(option) => isOptionFull(form?.fullOptions, item.id, option.id)}
+                  error={questionError(item)}
+                  fileRetentionDays={form.fileRetentionDays}
+                  fileMaxBytes={GUEST_FILE_MAX_BYTES}
+                  uploadFile={uploadGuestFile}
+                  fileHint={m.form_file_hint_guest({ days: form.fileRetentionDays ?? 7 })}
+                  fileTooManyError={m.form_file_error_guest_limit()}
+                  onUploadingChange={(busy) =>
+                    setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
+                />
+              {/if}
+            {/each}
+          </div>
         {/each}
       </div>
+      <FormPager
+        index={pageNow}
+        count={pages.length}
+        onPrevious={() => void showPage(pageNow - 1)}
+        onNext={() => void nextPage()}
+      />
 
-      <!-- The combination answered into does not exist: theirs to undo, said where they look. -->
-      {#if price.priceUnavailable}
-        <div
-          class="border-cn-border bg-cn-border/10 mt-4 flex items-start gap-3 rounded-2xl border px-5 py-4"
-        >
-          <div class="text-text-muted shrink-0 pt-0.5"><Ban size={18} /></div>
-          <div class="min-w-0">
-            <p class="text-text-main text-sm font-bold">{m.form_view_combination_closed_title()}</p>
-            <p class="text-text-muted mt-1 text-xs">
-              {m.form_guest_view_combination_closed_desc()}
-            </p>
+      {#if onLastPage}
+        <!-- The combination answered into does not exist: theirs to undo, said where they look. -->
+        {#if price.priceUnavailable}
+          <div
+            class="border-cn-border bg-cn-border/10 mt-4 flex items-start gap-3 rounded-2xl border px-5 py-4"
+          >
+            <div class="text-text-muted shrink-0 pt-0.5"><Ban size={18} /></div>
+            <div class="min-w-0">
+              <p class="text-text-main text-sm font-bold">
+                {m.form_view_combination_closed_title()}
+              </p>
+              <p class="text-text-muted mt-1 text-xs">
+                {m.form_guest_view_combination_closed_desc()}
+              </p>
+            </div>
           </div>
-        </div>
-      {/if}
+        {/if}
 
-      <!-- Only what the creator asked, after the questions and before how to pay: the e-mail here is
+        <!-- Only what the creator asked, after the questions and before how to pay: the e-mail here is
            the one Lydia uses, never asked twice. -->
-      <GuestIdentityFields
-        asked={askedFields}
-        bind:values={guestIdentity}
-        showErrors={guestIdentityChecked}
-        emailPaysLydia={paysOnline}
-        disabled={isNotOpenYet || isClosed || form.formFull || submitting}
-      />
-      <DeclaredIdentityFields
-        asked={askedDeclared}
-        bind:values={declared}
-        showErrors={declaredChecked}
-        anonymous={form.anonymous ?? false}
-        disabled={isNotOpenYet || isClosed || form.formFull || submitting}
-      />
+        <GuestIdentityFields
+          asked={askedFields}
+          bind:values={guestIdentity}
+          showErrors={guestIdentityChecked}
+          emailPaysLydia={paysOnline}
+          disabled={isNotOpenYet || isClosed || form.formFull || submitting}
+        />
+        <DeclaredIdentityFields
+          asked={askedDeclared}
+          bind:values={declared}
+          showErrors={declaredChecked}
+          anonymous={form.anonymous ?? false}
+          disabled={isNotOpenYet || isClosed || form.formFull || submitting}
+        />
 
-      {#if total > 0 && form.allowCashPayment && !cashOnly}
-        <PaymentMethodChoice bind:method={paymentMethodChoice} />
-      {/if}
+        {#if total > 0 && form.allowCashPayment && !cashOnly}
+          <PaymentMethodChoice bind:method={paymentMethodChoice} />
+        {/if}
 
-      <!-- THE HONEYPOT. Off-screen and out of the tab order, so a person never meets it; a bot that
+        <!-- THE HONEYPOT. Off-screen and out of the tab order, so a person never meets it; a bot that
            fills every field it finds fills this one too, and the server drops that answer. -->
-      <div class="absolute -left-[9999px] h-px w-px overflow-hidden" aria-hidden="true">
-        <label>
-          {m.form_guest_honeypot_label()}
-          <Input name="website" tabindex="-1" autocomplete="off" bind:value={honeypot} />
-        </label>
-      </div>
-
-      {#if shownError}
-        <p class="text-red-err mt-4 text-center text-sm font-medium">{shownError}</p>
-      {/if}
-
-      {#if hasProductGrid && !price.priceUnavailable}
-        <!-- An order is totalled where it is paid, stuck to the bottom from the first item. -->
-        <div
-          data-order-bar-wrap
-          class="sticky bottom-0 z-50 mt-6 pb-[max(0.75rem,var(--safe-area-inset-bottom,0px))]"
-        >
-          <ProductGridOrderBar
-            lines={price.gridLines}
-            totalCents={total}
-            currency={form.currency}
-            items={form.items}
-            action={guestPayButton}
-          />
-          {#if paysOnline}
-            <p class="text-text-muted mt-2 text-center text-xs">{paymentNote}</p>
-          {/if}
+        <div class="absolute -left-[9999px] h-px w-px overflow-hidden" aria-hidden="true">
+          <label>
+            {m.form_guest_honeypot_label()}
+            <Input name="website" tabindex="-1" autocomplete="off" bind:value={honeypot} />
+          </label>
         </div>
-      {:else}
-        <div class="mt-6 flex flex-col items-center gap-2">
-          {#if total > 0}
-            <p class="text-text-muted text-xs font-medium">
-              {m.form_view_total_to_pay()}{price.appliedLabel}
-              <span class="text-cn-dark text-base font-bold">
-                {formatAmount(total, form.currency)}
-              </span>
-            </p>
-          {/if}
-          {@render guestPayButton()}
-          {#if paysOnline}
-            <p class="text-text-muted max-w-sm text-center text-xs">
-              {paymentNote}
-            </p>
-          {/if}
-        </div>
+
+        {#if shownError}
+          <p class="text-red-err mt-4 text-center text-sm font-medium">{shownError}</p>
+        {/if}
+
+        {#if hasProductGrid && !price.priceUnavailable}
+          <!-- An order is totalled where it is paid, stuck to the bottom from the first item. -->
+          <div
+            data-order-bar-wrap
+            class="sticky bottom-0 z-50 mt-6 pb-[max(0.75rem,var(--safe-area-inset-bottom,0px))]"
+          >
+            <ProductGridOrderBar
+              lines={price.gridLines}
+              totalCents={total}
+              currency={form.currency}
+              items={form.items}
+              action={guestPayButton}
+            />
+            {#if paysOnline}
+              <p class="text-text-muted mt-2 text-center text-xs">{paymentNote}</p>
+            {/if}
+          </div>
+        {:else}
+          <div class="mt-6 flex flex-col items-center gap-2">
+            {#if total > 0}
+              <p class="text-text-muted text-xs font-medium">
+                {m.form_view_total_to_pay()}{price.appliedLabel}
+                <span class="text-cn-dark text-base font-bold">
+                  {formatAmount(total, form.currency)}
+                </span>
+              </p>
+            {/if}
+            {@render guestPayButton()}
+            {#if paysOnline}
+              <p class="text-text-muted max-w-sm text-center text-xs">
+                {paymentNote}
+              </p>
+            {/if}
+          </div>
+        {/if}
       {/if}
     {/if}
 
