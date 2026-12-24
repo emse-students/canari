@@ -63,11 +63,11 @@ export function planOccurrenceChange(
   const index = all.findIndex((o) => o.originalStart.getTime() === original.getTime());
   if (index < 0) throw new SeriesWriteError('OCCURRENCE_NOT_FOUND');
 
-  const shift = input.shiftMinutes ?? null;
+  let shift = input.shiftMinutes ?? null;
   if (shift !== null && Math.abs(shift) > MAX_SHIFT_MINUTES) {
     throw new SeriesWriteError('OCCURRENCE_SHIFT_TOO_FAR');
   }
-  const duration = input.durationMinutes ?? null;
+  let duration = input.durationMinutes ?? null;
   if (duration !== null && (duration < 1 || duration > MAX_SHIFT_MINUTES)) {
     throw new SeriesWriteError('OCCURRENCE_DURATION_INVALID');
   }
@@ -85,6 +85,19 @@ export function planOccurrenceChange(
     };
   }
 
+  // A MOVE STILL WAITING FOR THE BDE IS NOT DROPPED BY A CHANGE THAT CARRIES NO DATE: the organiser's
+  // reader shows the session at its original time until the answer, so its form resends no shift, and
+  // replacing the row would silently withdraw the ask. "Rétablir" (the DELETE) is how a move is withdrawn.
+  const waiting = exceptions.find(
+    (e) =>
+      e.scope === input.scope &&
+      e.originalStart.getTime() === original.getTime() &&
+      e.moveStatus === 'pending'
+  );
+  if (waiting && shift === null && duration === null) {
+    shift = waiting.shiftMinutes;
+    duration = waiting.durationMinutes;
+  }
   const title = input.title?.trim() ? input.title.trim() : null;
   const description = input.description?.trim() ? input.description.trim() : null;
   const cancelled = input.cancelled === true;

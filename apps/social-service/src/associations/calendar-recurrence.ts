@@ -176,6 +176,12 @@ export function parisTimeExists(epochDay: number, minutesOfDay: number): boolean
   return w.epochDay * 1440 + w.hour * 60 + w.minute === epochDay * 1440 + minutesOfDay;
 }
 
+/** `DD/MM` of an instant in Paris: a session named in a notice. */
+export function parisDayMonth(instant: Date): string {
+  const w = parisWall(instant);
+  return `${String(w.day).padStart(2, '0')}/${String(w.month).padStart(2, '0')}`;
+}
+
 /** `YYYY-MM-DD` of an epoch day. */
 export function epochDayToDate(epochDay: number): string {
   return new Date(epochDay * DAY_MS).toISOString().slice(0, 10);

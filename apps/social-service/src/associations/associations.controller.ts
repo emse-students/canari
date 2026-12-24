@@ -77,6 +77,7 @@ import { UserTagService } from '../users/user-tag.service';
 import { UserProfileService } from './user-profile.service';
 import { CreateRoleHistoryDto, UpdateRoleHistoryDto } from './dto/user-profile.dto';
 import { buildAggregatedCalendarIcs } from './calendar-ics.util';
+import { occurrenceScopeOf } from './occurrence-scope';
 import { seriesModeOf } from './calendar-series-read';
 import { sanitizeLog } from '../common/log.utils';
 import {
@@ -1357,13 +1358,10 @@ export class AssociationsController {
     @Query('scope') scope?: string
   ) {
     const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId);
-    return this.service.clearCalendarOccurrence(
-      id,
-      eventId,
-      key,
-      scope === 'following' ? 'following' : 'one',
-      { isGlobalAdmin, isBde }
-    );
+    return this.service.clearCalendarOccurrence(id, eventId, key, occurrenceScopeOf(scope), {
+      isGlobalAdmin,
+      isBde,
+    });
   }
 
   /**
@@ -1457,7 +1455,7 @@ export class AssociationsController {
       id,
       eventId,
       key,
-      scope === 'following' ? 'following' : 'one',
+      occurrenceScopeOf(scope),
       'validate',
       userId
     );
@@ -1480,7 +1478,7 @@ export class AssociationsController {
       id,
       eventId,
       key,
-      scope === 'following' ? 'following' : 'one',
+      occurrenceScopeOf(scope),
       'reject',
       userId,
       dto.reason

@@ -9786,5 +9786,7 @@
   "admin_agenda_move_line": "Séance du {from}, déplacée au {to}",
   "admin_agenda_move_following": "(et les suivantes)",
   "admin_agenda_move_reject_title": "Refuser le déplacement de « {title} » ?",
-  "admin_agenda_move_reject_desc": "La séance reste à son horaire d'origine. L'association lit ton motif."
+  "admin_agenda_move_reject_desc": "La séance reste à son horaire d'origine. L'association lit ton motif.",
+  "notif_event_move_validated_text": "a validé le déplacement de la séance du {date} de ton événement",
+  "notif_event_move_rejected_text": "a refusé le déplacement de la séance du {date} de ton événement"
 }

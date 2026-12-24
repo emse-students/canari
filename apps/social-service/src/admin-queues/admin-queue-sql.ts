@@ -73,7 +73,8 @@ export function reportPendingSql(r: string): string {
  */
 export function calendarEventPendingSql(e: string): string {
   return `(${e}.status = 'pending' OR EXISTS (SELECT 1 FROM association_calendar_event_exceptions aq_x
-      WHERE aq_x.event_id = ${e}.id AND aq_x.move_status = 'pending'))`;
+      WHERE aq_x.event_id = ${e}.id AND aq_x.move_status = 'pending'
+        AND ${e}.status = 'validated'))`;
 }
 
 /** Report row `r` names the same SUBJECT as report row `s`: one content type, one content id. */

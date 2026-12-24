@@ -150,6 +150,7 @@ import { AssociationCalendarEventException } from './entities/association-calend
 import {
   normaliseRecurrence,
   parseOccurrenceKey,
+  parisDayMonth,
   readStoredRule,
   RecurrenceError,
   type RecurrenceRule,
@@ -4244,7 +4245,7 @@ export class AssociationsService {
       .createQueryBuilder('e')
       .innerJoin(Association, 'a', 'a.id = e.associationId')
       .where(
-        `(e.status = :pending OR (e.recurrence IS NOT NULL AND EXISTS (
+        `(e.status = :pending OR (e.recurrence IS NOT NULL AND e.status = 'validated' AND EXISTS (
           SELECT 1 FROM association_calendar_event_exceptions x
           WHERE x.event_id = e.id AND x.move_status = 'pending')))`,
         { pending: AssociationCalendarEventStatus.Pending }
@@ -4776,7 +4777,9 @@ export class AssociationsService {
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
     rejectionReason?: string,
-    eventId?: string
+    eventId?: string,
+    /** Set when the answer is about ONE moved session of a series: the session's original instant. */
+    occurrence?: Date
   ): Promise<void> {
     // NEVER REJECTS: every caller fires it with `void` after the write it reports has committed, and
     // a rejection nobody awaits is an unhandled one - which ends the process under bun. A failure is
@@ -4789,7 +4792,8 @@ export class AssociationsService {
         eventTitle,
         action,
         rejectionReason,
-        eventId
+        eventId,
+        occurrence
       );
     } catch (err) {
       this.logger.warn(
@@ -4806,7 +4810,8 @@ export class AssociationsService {
     eventTitle: string,
     action: 'validated' | 'updated' | 'deleted' | 'rejected',
     rejectionReason?: string,
-    eventId?: string
+    eventId?: string,
+    occurrence?: Date
   ): Promise<void> {
     const members = await this.memberRepo.find({
       where: { associationId },
@@ -4824,16 +4829,29 @@ export class AssociationsService {
       actorId,
       // The rejection reason is the one thing a reader cannot reconstruct from the title, so it
       // travels with it rather than being dropped for the sake of a tidy column.
-      text:
-        action === 'rejected' && rejectionReason
-          ? `${eventTitle}
+      text: (() => {
+        // A moved session's answer names the session (data, not a sentence): "Theatre - 26/10"; the
+        // bell row words it from `meta.occurrenceStart` in the reader's own locale.
+        const title = occurrence ? `${eventTitle} - ${parisDayMonth(occurrence)}` : eventTitle;
+        return action === 'rejected' && rejectionReason
+          ? `${title}
 ${rejectionReason}`
-          : eventTitle,
+          : title;
+      })(),
       // A validated or updated event still exists: the row and the push name it so the tap opens it
       // (`meta.eventId`, `socialDeepLink`). A refused or deleted one has no detail: the agenda.
-      ...(eventId && (action === 'validated' || action === 'updated')
-        ? { meta: { eventId }, pushData: { associationId, action, eventId } }
-        : { pushData: { associationId, action } }),
+      ...(occurrence
+        ? {
+            meta: {
+              ...(eventId ? { eventId } : {}),
+              occurrenceStart: occurrence.toISOString(),
+              eventTitle,
+            },
+            pushData: { associationId, action, ...(eventId ? { eventId } : {}) },
+          }
+        : eventId && (action === 'validated' || action === 'updated')
+          ? { meta: { eventId }, pushData: { associationId, action, eventId } }
+          : { pushData: { associationId, action } }),
     });
   }
 
@@ -5474,7 +5492,7 @@ ${rejectionReason}`
       return ev;
     });
     if (pendingMove) {
-      void this.tellAdminQueues({ queue: 'agenda', associationId: saved.associationId });
+      // The validators' notice also recounts the agenda badges (its `finally`): no second tell here.
       void this.notifyEventValidatorsOfProposal(
         saved.associationId,
         callerOpts?.callerUserId ?? '',
@@ -5976,7 +5994,12 @@ ${rejectionReason}`
       await exceptionRepo.save(row);
       return { ev, changed: true };
     });
-    if (!outcome.changed) return { ok: true, changed: false };
+    if (!outcome.changed) {
+      this.logger.debug(
+        `[AGENDA] move of ${sanitizeLog(key)} in ${sanitizeLog(eventId.slice(0, 8))} already ${verdict}d: nothing to do`
+      );
+      return { ok: true, changed: false };
+    }
     void this.tellAdminQueues({ queue: 'agenda', associationId: outcome.ev.associationId });
     void this.notifyAssocAdminsOfEventAction(
       outcome.ev.associationId,
@@ -5984,7 +6007,8 @@ ${rejectionReason}`
       outcome.ev.title,
       verdict === 'validate' ? 'validated' : 'rejected',
       verdict === 'reject' ? reason : undefined,
-      outcome.ev.id
+      outcome.ev.id,
+      original
     );
     return { ok: true, changed: true };
   }

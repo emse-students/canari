@@ -9786,5 +9786,7 @@
   "admin_agenda_move_line": "Session of {from}, moved to {to}",
   "admin_agenda_move_following": "(and the following)",
   "admin_agenda_move_reject_title": "Refuse the move of \"{title}\"?",
-  "admin_agenda_move_reject_desc": "The session stays at its original time. The association reads your reason."
+  "admin_agenda_move_reject_desc": "The session stays at its original time. The association reads your reason.",
+  "notif_event_move_validated_text": "approved the move of the {date} session of your event",
+  "notif_event_move_rejected_text": "refused the move of the {date} session of your event"
 }

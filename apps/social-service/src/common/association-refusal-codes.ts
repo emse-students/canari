@@ -56,6 +56,7 @@ export const ASSOCIATION_REFUSALS = {
   OCCURRENCE_SHIFT_TOO_FAR: [400, 'A session moves by at most one week'],
   OCCURRENCE_DURATION_INVALID: [400, 'A session lasts between 1 minute and 7 days'],
   OCCURRENCE_MOVE_NOT_PENDING: [400, 'That move is not waiting for a validator'],
+  OCCURRENCE_SCOPE_INVALID: [400, 'The scope is one or following'],
   OCCURRENCE_CANCEL_ALL: [400, 'Cancelling every session is deleting the event'],
   CASHIER_ACTOR_USER_PHONE_REQUIRED: [400, 'actorId, userId and an E.164 phone are required'],
   CASHIER_ADD_FIELDS_REQUIRED: [

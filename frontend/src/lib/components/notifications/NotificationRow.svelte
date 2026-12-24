@@ -54,6 +54,7 @@
   } from '$lib/posts/notificationTarget';
   import { formatNoticeSlot, readBookingNoticeMeta, reminderWhen } from '$lib/bookings/noticeText';
   import { Log } from '$lib/utils/Log';
+  import { intlLocale } from '$lib/utils/intlLocale';
   import { m } from '$lib/paraglide/messages';
   import type { ReportReason } from '$lib/moderation/reasons';
 
@@ -465,7 +466,25 @@
    * the title. Split here so the title can stay italic and the reason can read as prose.
    */
   const eventLines = $derived(bodyText.split(/\r?\n/));
-  const eventTitle = $derived(eventLines[0]);
+  /**
+   * The answer on ONE moved session of a series (owner, 2026-12-24): `meta.occurrenceStart` is the
+   * session's original instant and `meta.eventTitle` the event's own title (the row's `text` also
+   * carries the date, for the push). The sentence is built here, in the reader's locale.
+   */
+  const moveStart = $derived.by(() => {
+    const raw = notif.meta?.occurrenceStart;
+    if (typeof raw !== 'string') return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  });
+  const moveDate = $derived(
+    moveStart
+      ? new Intl.DateTimeFormat(intlLocale(), { day: 'numeric', month: 'long' }).format(moveStart)
+      : ''
+  );
+  const eventTitle = $derived(
+    moveStart && typeof notif.meta?.eventTitle === 'string' ? notif.meta.eventTitle : eventLines[0]
+  );
   const eventReason = $derived(eventLines.slice(1).join(' ').trim());
 
   /**
@@ -761,21 +780,25 @@
              from a sentence the server composed. That is the whole repair. -->
         {notif.type === 'event_proposed'
           ? m.notif_event_proposed_text()
-          : notif.type === 'event_validated'
-            ? m.notif_event_validated_text()
-            : notif.type === 'event_rejected'
-              ? m.notif_event_rejected_text()
-              : notif.type === 'event_updated'
-                ? m.notif_event_updated_text()
-                : notif.type === 'event_pending'
-                  ? m.notif_event_pending_text()
-                  : notif.type === 'event_pending_coorganiser'
-                    ? notif.meta?.audience === 'validators'
-                      ? m.notif_event_pending_coorganiser_validators_text()
-                      : m.notif_event_pending_coorganiser_text()
-                    : notif.type === 'event_coorganiser_accepted'
-                      ? m.notif_event_coorganiser_accepted_text()
-                      : m.notif_event_deleted_text()}
+          : moveStart && notif.type === 'event_validated'
+            ? m.notif_event_move_validated_text({ date: moveDate })
+            : moveStart && notif.type === 'event_rejected'
+              ? m.notif_event_move_rejected_text({ date: moveDate })
+              : notif.type === 'event_validated'
+                ? m.notif_event_validated_text()
+                : notif.type === 'event_rejected'
+                  ? m.notif_event_rejected_text()
+                  : notif.type === 'event_updated'
+                    ? m.notif_event_updated_text()
+                    : notif.type === 'event_pending'
+                      ? m.notif_event_pending_text()
+                      : notif.type === 'event_pending_coorganiser'
+                        ? notif.meta?.audience === 'validators'
+                          ? m.notif_event_pending_coorganiser_validators_text()
+                          : m.notif_event_pending_coorganiser_text()
+                        : notif.type === 'event_coorganiser_accepted'
+                          ? m.notif_event_coorganiser_accepted_text()
+                          : m.notif_event_deleted_text()}
         <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}

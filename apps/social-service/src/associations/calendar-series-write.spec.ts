@@ -115,3 +115,41 @@ describe('planOccurrenceChange: never cancel the last live session', () => {
     ).toMatchObject({ kind: 'upsert' });
   });
 });
+
+describe('planOccurrenceChange: a pending move survives a change that carries no date', () => {
+  const waiting: SeriesException = {
+    originalStart: new Date('2026-10-26T17:00:00Z'),
+    scope: 'one',
+    cancelled: false,
+    title: null,
+    description: null,
+    shiftMinutes: 90,
+    durationMinutes: null,
+    moveStatus: 'pending',
+  };
+
+  it('a reword keeps the waiting shift, still pending', () => {
+    const plan = planOccurrenceChange(
+      BASE,
+      RULE,
+      [waiting],
+      SECOND,
+      { scope: 'one', title: 'Sketch' },
+      true
+    );
+    expect(plan).toMatchObject({
+      kind: 'upsert',
+      row: { title: 'Sketch', shiftMinutes: 90, moveStatus: 'pending' },
+    });
+  });
+
+  it('an explicit new shift replaces it; a rejected move is not carried', () => {
+    expect(
+      planOccurrenceChange(BASE, RULE, [waiting], SECOND, { scope: 'one', shiftMinutes: 30 }, true)
+    ).toMatchObject({ row: { shiftMinutes: 30, moveStatus: 'pending' } });
+    const refused = { ...waiting, moveStatus: 'rejected' as const };
+    expect(
+      planOccurrenceChange(BASE, RULE, [refused], SECOND, { scope: 'one', title: 'Sketch' }, true)
+    ).toMatchObject({ row: { shiftMinutes: null, moveStatus: null } });
+  });
+});
