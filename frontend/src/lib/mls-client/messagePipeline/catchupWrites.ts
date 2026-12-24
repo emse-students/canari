@@ -79,6 +79,31 @@ export interface CatchupWritesDeps {
   log: (msg: string) => void;
 }
 
+/**
+ * The side effects of a read mark a frame stated: the tab sync, the native banner decision and the
+ * UI's receipt update. Each is a function of the MARK ALONE and monotone in it, so applying only the
+ * greatest mark of a window gives the state applying all of them in order gives
+ * ({@link CatchupWrites.deferReadMarkEffects}).
+ */
+export interface DeferredReadMarkEffects {
+  /** What the effects are for: one conversation, one reader, one clock. */
+  conversationKey: string;
+  senderId: string;
+  clock: string;
+  /** The mark's instant: the one with the greatest survives. */
+  at: number;
+  /** Whether THIS frame changed the conversation row (the tab sync is owed for it). */
+  changed: boolean;
+  /** Whether THIS frame advanced the reader's mark (the UI receipt is owed for it). */
+  advanced: boolean;
+  /**
+   * Runs the effects of the greatest mark. `changed` and `advanced` are the OR over every frame
+   * the entry stands for - a later frame stating the same mark changes nothing itself, and must not
+   * hide that an earlier one did. Never throws into the flush (a throw is logged).
+   */
+  apply: (seen: { changed: boolean; advanced: boolean }) => void;
+}
+
 /** The ledger: a bulk-ingest observer (open/close/hold/ledger of unstored frames) plus its intake. */
 export interface CatchupWrites extends Required<BulkIngestObserver> {
   /** Whether a write handed over now is held for the window's close (a window is open, no hold). */
@@ -87,6 +112,14 @@ export interface CatchupWrites extends Required<BulkIngestObserver> {
   deferReaction(entry: DeferredReaction): void;
   /** Holds the save of a conversation row whose in-memory state a frame just changed. */
   deferConversationSave(convoKey: string, frameId?: string): void;
+  /**
+   * Holds the side effects of a read mark for the window's close, KEEPING ONLY THE GREATEST MARK per
+   * (conversation, reader, clock): a return after hours drained 401 read-mark frames in one catch-up,
+   * and each paid a tab broadcast, a native bridge call and a UI receipt update, where the last mark
+   * of a pair says all the earlier ones did. The state itself (the row's marks) is still updated per
+   * frame by the handler; only what is derived from it is collapsed.
+   */
+  deferReadMarkEffects(entry: DeferredReadMarkEffects): void;
 }
 
 /**
@@ -103,6 +136,11 @@ export function createCatchupWrites(deps: CatchupWritesDeps): CatchupWrites {
   const reactions: DeferredReaction[] = [];
   /** Conversations whose save is owed, with the frames behind each. Insertion order = first mark. */
   const saves = new Map<string, Set<string>>();
+  /** The greatest read mark per (conversation, reader, clock) of the open windows, and how many frames stated one. */
+  const readMarks = new Map<
+    string,
+    { entry: DeferredReadMarkEffects; frames: number; changed: boolean; advanced: boolean }
+  >();
   /** Frames of the writes a flush took and has not landed yet. */
   const inFlight = new Map<string, number>();
   let chain: Promise<void> = Promise.resolve();
@@ -329,8 +367,48 @@ export function createCatchupWrites(deps: CatchupWritesDeps): CatchupWrites {
     return chain;
   }
 
+  /**
+   * Applies the held read-mark effects once each - the greatest mark of every (conversation, reader,
+   * clock) - and says how many frames that stood for. Synchronous and isolated per entry: one that
+   * throws costs its own receipt update, never another's.
+   */
+  const applyReadMarkEffects = (origin: string) => {
+    if (readMarks.size === 0) return;
+    const taken = [...readMarks.values()];
+    readMarks.clear();
+    const frames = taken.reduce((sum, t) => sum + t.frames, 0);
+    log(
+      `[CATCHUP_WRITES] ${origin}: ${frames} read mark frame(s) collapsed into ${taken.length} (the greatest per reader and conversation)`
+    );
+    for (const { entry, changed, advanced } of taken) {
+      try {
+        entry.apply({ changed, advanced });
+      } catch (e) {
+        console.error(
+          `[CATCHUP_WRITES] the read mark effects of ${entry.conversationKey.slice(0, 8)}... threw:`,
+          e
+        );
+      }
+    }
+  };
+
   return {
     deferring: () => openWindows > 0 && holds === 0,
+    deferReadMarkEffects(entry) {
+      noteDeferredOutsideWindow('a read mark');
+      const key = `${entry.conversationKey}\u0000${entry.senderId}\u0000${entry.clock}`;
+      const held = readMarks.get(key);
+      const changed = (held?.changed ?? false) || entry.changed;
+      const advanced = (held?.advanced ?? false) || entry.advanced;
+      // A LATER FRAME WITH A LOWER MARK ADDS NOTHING (a mark never lowers): counted, not kept.
+      if (held && held.entry.at > entry.at) {
+        held.frames += 1;
+        held.changed = changed;
+        held.advanced = advanced;
+        return;
+      }
+      readMarks.set(key, { entry, frames: (held?.frames ?? 0) + 1, changed, advanced });
+    },
     deferReaction(entry) {
       noteDeferredOutsideWindow('a reaction');
       reactions.push(entry);
@@ -347,11 +425,23 @@ export function createCatchupWrites(deps: CatchupWritesDeps): CatchupWrites {
     async onBulkIngestEnd(phase: BulkIngestPhase) {
       if (!phase.bufferUi) return;
       if (openWindows > 0) openWindows -= 1;
+      applyReadMarkEffects('close');
       // Written at EVERY close, not only the last: what an earlier window held waits for no one.
       await flush('close');
     },
     async holdRowsForCheckpoint() {
       holds += 1;
+      // THE DERIVED READ-MARK EFFECTS RUN AT A HOLD TOO: the checkpoint that follows makes the frames
+      // they stand for durable (and marks them seen), and a kill after it could never replay them -
+      // the native banner decision of a mark (`recordNativeReadElsewhere`) would be lost for good.
+      // ORDER: what is applied here is the greatest mark held so far; frames of the same
+      // (conversation, reader, clock) arriving after the hold are held again and applied at the close
+      // (or the next hold), even when older than what was applied here. That is safe because the
+      // effects are monotone in the mark: the tab sync and the receipt are owed only to a frame that
+      // moved the row (`changed` / `advanced`, false for an older mark), and the native decision of
+      // an older mark covers fewer banner lines than the newer one already applied, so it cancels
+      // nothing more and nothing less.
+      applyReadMarkEffects('hold');
       await flush('hold');
       const left = reactions.length + saves.size;
       if (left > 0) {
@@ -370,6 +460,9 @@ export function createCatchupWrites(deps: CatchupWritesDeps): CatchupWrites {
         holds -= 1;
       };
     },
+    // Held writes are the window's, not one group's: a leading group's drained edge changes nothing
+    // here (its read-mark effects and saves land at the close with everybody's).
+    onGroupDrained() {},
     framesLeftUnstored() {
       const frames = new Set<string>(inFlight.keys());
       for (const r of reactions) if (r.frameId) frames.add(r.frameId);

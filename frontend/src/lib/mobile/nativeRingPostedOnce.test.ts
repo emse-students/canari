@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  *
  * Android's RingtonePlayer stops the looping sound of a notification the moment the same id is
  * posted again: drawing the caller's photo by a second `notify` 20 ms after the first made the
- * phone ring for under a second (measured on a Mi 9T, calls.md "The caller's photo"). The photo is
+ * phone ring for under a second (measured on a Mi 9T, calls-native-ring.md "The caller's photo"). The photo is
  * decided before the post (`RingPhoto`), so the ring path may call `notify` and build the
  * notification exactly once. A source scan, because nothing in the JVM tests can post a notification.
  */

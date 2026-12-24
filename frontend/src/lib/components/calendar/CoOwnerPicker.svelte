@@ -41,7 +41,7 @@
     type Association,
     type CalendarEventCoOrganiserState,
   } from '$lib/associations/api';
-  import { associationSelectGroups, listOptionLabel } from '$lib/associations/selectGroups';
+  import { associationDescriptions, associationSelectGroups } from '$lib/associations/selectGroups';
   import { MAX_CO_ORGANISERS, MAX_ORGANISING_ASSOCIATIONS } from '$lib/calendar/coOrganiserCap';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -118,10 +118,11 @@
 
   const selected = $derived(allAssociations.filter((a) => selectedIds.includes(a.id)));
 
-  /** The promo year rides on a list's label because two promos of one list share a name. */
-  function optionLabel(asso: Association): string {
-    return asso.type === 'list' ? listOptionLabel(asso) : asso.name;
-  }
+  /**
+   * The small line that tells homonyms apart (campus, formation, promo year of a logo-less list),
+   * from the shared util: computed over what is on screen, the offered rows AND the chosen ones.
+   */
+  const descriptions = $derived(associationDescriptions([...candidates, ...selected]));
 
   function add(id: string) {
     if (!selectedIds.includes(id)) selectedIds = [...selectedIds, id];
@@ -156,7 +157,10 @@
             <span class="inline-block h-2 w-2 shrink-0 rounded-full" style="background:{asso.color}"
             ></span>
           {/if}
-          {optionLabel(asso)}
+          {asso.name}
+          {#if descriptions.get(asso.id)}
+            <span class="text-text-muted text-xs">{descriptions.get(asso.id)}</span>
+          {/if}
           <span
             class="text-text-muted font-normal"
             data-co-owner-status={statusById.get(asso.id) ?? 'new'}
@@ -228,7 +232,10 @@
                         style="background:{asso.color}"
                       ></span>
                     {/if}
-                    {optionLabel(asso)}
+                    {asso.name}
+                    {#if descriptions.get(asso.id)}
+                      <span class="text-text-muted text-xs">{descriptions.get(asso.id)}</span>
+                    {/if}
                   </Button>
                 </li>
               {/each}

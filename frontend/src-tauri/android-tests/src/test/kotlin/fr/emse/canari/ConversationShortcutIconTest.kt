@@ -41,6 +41,17 @@ class ConversationShortcutIconTest {
     }
 
     @Test
+    fun theSourceOfThePictureIsNamedForTheRecordedLine() {
+        assertEquals(ConversationShortcutIcon.Source.GROUP_PICTURE, plan(true, group).source)
+        assertEquals(ConversationShortcutIcon.Source.INITIALS, plan(true, null).source)
+        assertEquals(ConversationShortcutIcon.Source.SENDER_FACE, plan(false, group).source)
+        assertEquals(
+            listOf("group-picture", "initials", "sender-face", "large-icon"),
+            ConversationShortcutIcon.Source.entries.map { it.token },
+        )
+    }
+
+    @Test
     fun aDirectMessageNeverAsksForAGroupPicture() {
         var asked = false
         ConversationShortcutIcon.plan(false, sender, senderPerson, { asked = true; group }, { placeholder })

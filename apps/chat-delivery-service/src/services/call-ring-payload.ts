@@ -10,7 +10,7 @@
  * `ringUntil` is the server's own answer deadline (`call:room:<id>:answer_by`, epoch ms): the phone
  * ends its CallKit ring there instead of at a constant of its own, and a push that arrives after it
  * (APNs held it while the phone was off) is reported and ended at once - Apple requires the report
- * either way (`docs/wiki/frontend/modules/calls.md`, "The native ring on the iPhone").
+ * either way (`docs/wiki/frontend/modules/calls-native-ring.md`, "The native ring on the iPhone").
  *
  * Every value is a string: the ObjC reader (`canari_push.mm`, `didReceiveIncomingPushWithPayload`)
  * reads each one as `NSString`, the same convention as the FCM data payload.
