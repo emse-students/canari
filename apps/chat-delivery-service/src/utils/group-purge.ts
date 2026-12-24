@@ -334,6 +334,12 @@ async function tombstoneInTransaction(
  * sweep. Permanent, silently.
  *
  * `pending_welcome_notify:` is NOT here: it is keyed by USER, not by group.
+ *
+ * `historyskip:` ({@link SEALED_SKIP_PREFIX}) is NOT here ON PURPOSE: it is owned by a (group, device)
+ * pair, so its key is not `prefix + groupId` and scanning it as a group owner would read
+ * `<group>:<device>` as a group id. Its own prefix sits OUTSIDE every shape above (it was
+ * `history:skip:...`, which `history:*` swept in as a fake group and aborted the orphan sweep on a
+ * uuid column). It dies with its group in {@link deleteGroupRedisKeys}, and with its TTL otherwise.
  */
 export const GROUP_REDIS_KEY_PREFIXES = [
   'history:',
@@ -341,6 +347,20 @@ export const GROUP_REDIS_KEY_PREFIXES = [
   'pending_welcome:',
   'group:parting:',
 ] as const;
+
+/**
+ * The prefix of a device's remembered sealed-before-admission skip point in one group's history stream
+ * (`historyskip:{group}:{device}`, see `MessagingService.readSealedSkip`). Deliberately outside
+ * {@link GROUP_REDIS_KEY_PREFIXES}.
+ */
+export const SEALED_SKIP_PREFIX = 'historyskip:';
+
+/** The key of one device's skip point in one group. */
+export const sealedSkipKey = (groupId: string, deviceId: string): string =>
+  `${SEALED_SKIP_PREFIX}${groupId}:${deviceId}`;
+
+/** What a group id is: the shape SQL's uuid column accepts. */
+const GROUP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Every Redis key the given group owns, one per shape in {@link GROUP_REDIS_KEY_PREFIXES}. */
 export function groupRedisKeys(groupId: string): string[] {
@@ -368,6 +388,28 @@ export async function deleteGroupRedisKeys(redis: Redis, groupIds: string[]): Pr
   for (let i = 0; i < keys.length; i += REDIS_DEL_CHUNK) {
     await redis.del(...keys.slice(i, i + REDIS_DEL_CHUNK));
   }
+
+  // The skip points of every device in these groups, found by their group (one SCAN each): not
+  // left to the TTL, a deleted group's records name nothing.
+  for (const groupId of groupIds) {
+    // Collected first and deleted after the scan completes, never while its cursor is live.
+    const found: string[] = [];
+    let cursor = '0';
+    do {
+      const [next, page] = await redis.scan(
+        cursor,
+        'MATCH',
+        `${SEALED_SKIP_PREFIX}${groupId}:*`,
+        'COUNT',
+        REDIS_SCAN_COUNT
+      );
+      cursor = next;
+      found.push(...page);
+    } while (cursor !== '0');
+    for (let i = 0; i < found.length; i += REDIS_DEL_CHUNK) {
+      await redis.del(...found.slice(i, i + REDIS_DEL_CHUNK));
+    }
+  }
 }
 
 /**
@@ -381,8 +423,14 @@ export async function deleteGroupRedisKeys(redis: Redis, groupIds: string[]): Pr
  * `SCAN` rather than `KEYS`, so a large keyspace is walked without blocking Redis, and a key seen
  * twice across two rounds costs nothing because the result is a set.
  */
-export async function scanGroupRedisKeyOwners(redis: Redis): Promise<Set<string>> {
+export async function scanGroupRedisKeyOwners(
+  redis: Redis,
+  warn: (line: string) => void = console.warn
+): Promise<Set<string>> {
   const owners = new Set<string>();
+  // A key whose remainder is not a group id is NEVER handed to SQL: the owners go to `IN (...)` on a
+  // uuid column, where one stray string aborts the whole sweep. Counted and said once per sweep.
+  let foreign = 0;
 
   for (const prefix of GROUP_REDIS_KEY_PREFIXES) {
     let cursor = '0';
@@ -395,8 +443,17 @@ export async function scanGroupRedisKeyOwners(redis: Redis): Promise<Set<string>
         REDIS_SCAN_COUNT
       );
       cursor = next;
-      for (const key of keys) owners.add(key.slice(prefix.length));
+      for (const key of keys) {
+        const owner = key.slice(prefix.length);
+        if (GROUP_ID_RE.test(owner)) owners.add(owner);
+        else foreign++;
+      }
     } while (cursor !== '0');
+  }
+  if (foreign > 0) {
+    warn(
+      `[GROUP_PURGE] ${foreign} Redis key(s) under a group-owned prefix name no group id - skipped, never sent to the database`
+    );
   }
 
   return owners;

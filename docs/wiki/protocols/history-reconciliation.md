@@ -1505,12 +1505,14 @@ against the member's store, exactly as before; the dropped frames are the ones n
 cursor only past rows it was handed and never stores the server's head, so a device admitted after the last message of a
 QUIET group gets `rows: []` and its cursor never moves: every launch would XRANGE the whole stream (up to 8000 rows) and log a
 line per group. The server therefore remembers, per (group, device), the id up to which the stream is known to be dropped by this
-rule from its very start (`history:skip:{group}:{device}`, value `floor|id`, expiring with the stream's retention) and starts the
+rule from its very start (`historyskip:{group}:{device}`, value `floor|id`, expiring with the stream's retention) and starts the
 next read after it: one XRANGE, and a caught-up read logs nothing. The skip is DERIVED state, not a clock, and it is safe
 precisely where the #1878 refusal of `skipTo` was not: that one jumped over rows a repaired window could make entitled again;
 here a clear-header epoch under a recorded admission never becomes readable later, the floor only rises while a seat stands, a
 kick nulls it (a skip recorded under another floor is ignored), and an inferred floor filters nothing. A row dropped by a WINDOW
 ends the recorded run, so the skip never crosses one. A failed read or write of the record is logged and costs only a rescan.
+
+The key sits OUTSIDE every group-owned prefix on purpose: as `history:skip:...` the orphan sweep read `skip:<g>:<d>` as a group id and aborted on a uuid column. The sweep now yields only uuid owners (a stray key is counted and warned once, never sent to SQL), catches per chunk, and group deletion and DM erasure delete the group's skip keys (`deleteGroupRedisKeys`).
 
 **A known edge.** A cron-demoted seat that is re-Added raises its floor to the new base B. If it then catches up on its old leaf
 instead of the Welcome, it loses the history frames in (last read, B]; their content still reaches it by the state comparison.

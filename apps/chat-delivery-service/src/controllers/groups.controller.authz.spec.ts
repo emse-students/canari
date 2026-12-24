@@ -127,11 +127,16 @@ function makeTables() {
 describe('the group routes enforce membership', () => {
   let t: ReturnType<typeof makeTables>;
   let groups: GroupsController;
-  let redis: { del: jest.Mock; srem: jest.Mock; smembers: jest.Mock };
+  let redis: { del: jest.Mock; srem: jest.Mock; smembers: jest.Mock; scan: jest.Mock };
 
   beforeEach(() => {
     t = makeTables();
-    redis = { del: jest.fn(), srem: jest.fn(), smembers: jest.fn().mockResolvedValue([]) };
+    redis = {
+      del: jest.fn(),
+      srem: jest.fn(),
+      smembers: jest.fn().mockResolvedValue([]),
+      scan: jest.fn().mockResolvedValue(['0', []]),
+    };
     groups = new GroupsController(
       t.groupRepo as never,
       t.deviceRepo as never,

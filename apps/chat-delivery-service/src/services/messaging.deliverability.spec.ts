@@ -86,6 +86,7 @@ describe('MessagingService - a tombstone is not a destination', () => {
     exists: jest.fn().mockResolvedValue(0),
     publish: jest.fn(),
     del: jest.fn().mockResolvedValue(1),
+    scan: jest.fn().mockResolvedValue(['0', []]),
     keys: jest.fn().mockResolvedValue([]),
   };
 

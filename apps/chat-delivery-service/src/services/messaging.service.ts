@@ -177,6 +177,7 @@ import {
 import {
   deleteGroupOwnedRows,
   deleteGroupRedisKeys,
+  sealedSkipKey,
   totalGroupOwnedRows,
 } from '../utils/group-purge';
 import {
@@ -1138,10 +1139,6 @@ const HISTORY_FULL_PAGE_LIMIT = 1000;
 
 /** A reader's device seat: its recorded admission floor, and the device that owns the skip record. */
 type ReaderSeat = DeviceAdmissionFloor & { deviceId: string };
-
-/** The Redis key of a device's sealed-before-admission skip point in one group's history stream. */
-const sealedSkipKey = (groupId: string, deviceId: string): string =>
-  `history:skip:${groupId}:${deviceId}`;
 
 /** Orders two Redis stream ids (`ms-seq`) numerically; negative when `a` is the older. */
 function compareStreamIds(a: string, b: string): number {
