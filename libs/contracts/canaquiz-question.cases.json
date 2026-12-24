@@ -29,6 +29,14 @@
     { "name": "typed answer longer than 20", "question": { "kind": "typed_answer", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "accepted": ["<x*21>"] } }, "reason": "accepted_text" },
     { "name": "typed answer that is only punctuation", "question": { "kind": "typed_answer", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "accepted": ["?!"] } }, "reason": "accepted_text" },
     { "name": "two accepted answers that match the same way", "question": { "kind": "typed_answer", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "accepted": ["Paris", "  PARIS! "] } }, "reason": "accepted_duplicate" },
+    { "name": "an ordering of three items", "question": { "kind": "ordering", "prompt": "Oldest first", "points": 1000, "timeLimitSec": null, "config": { "items": ["Antiquity", "Middle Ages", "Modern times"] } }, "reason": null },
+    { "name": "an ordering of four items", "question": { "kind": "ordering", "prompt": "Oldest first", "points": 2000, "timeLimitSec": 30, "config": { "items": ["a", "b", "c", "d"] } }, "reason": null },
+    { "name": "an ordering with items that are not a list", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": "a,b,c" } }, "reason": "config_invalid" },
+    { "name": "an ordering of two items", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", "b"] } }, "reason": "items_count" },
+    { "name": "an ordering of five items", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", "b", "c", "d", "e"] } }, "reason": "items_count" },
+    { "name": "an ordering with an empty item", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", " ", "c"] } }, "reason": "choice_text" },
+    { "name": "an ordering with an item over the limit", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", "<x*101>", "c"] } }, "reason": "choice_text" },
+    { "name": "an ordering with two items alike", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["Paris", "lyon", " PARIS "] } }, "reason": "items_duplicate" },
     { "name": "no config at all", "question": { "kind": "true_false", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": null }, "reason": "config_invalid" }
   ]
 }

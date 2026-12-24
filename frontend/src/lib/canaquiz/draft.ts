@@ -35,6 +35,8 @@ export function blankQuestion(kind: QuestionKind): QuestionDraft {
       return { ...base, config: { correct: true } };
     case 'typed_answer':
       return { ...base, config: { accepted: [''] } };
+    case 'ordering':
+      return { ...base, config: { items: ['', '', ''] } };
     case 'slide':
       return { ...base, points: 0, config: { body: '' } };
   }

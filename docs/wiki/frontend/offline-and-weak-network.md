@@ -684,7 +684,7 @@ body of an attachment goes through `XMLHttpRequest` when the caller passes a `tr
 WKWebView, Android WebView), a real `Response` back, so the 401 renew-and-retry of `fetchUpload` is
 the one path for both. It reports `{loaded, total}`, honours an `AbortSignal` (a typed
 `UploadAbortedError`), and **gives up on silence, never on a total**: 45 s without one byte moving
-(`DEFAULT_UPLOAD_IDLE_MS`) raises `UploadStalledError`, a `RequestDeadlineError`, so `isTransportFailure`
+(`DEFAULT_UPLOAD_IDLE_MS`) raises `UploadStalledError` (carrying `movedBytes`, logged as `after N of M`; bound kept after the throttled-reload reading, 2026-12-24), a `RequestDeadlineError`, so `isTransportFailure`
 reads it by type and it can never log anyone out. **The guard stops when the body has left**
 (`upload.onload`): a chunked `complete` streams up to 100 MB to storage with nothing on the wire, and
 abandoning it at 45 s made the client restart while the server finished. The wait for the answer has its

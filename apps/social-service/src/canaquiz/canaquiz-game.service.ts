@@ -65,6 +65,7 @@ import {
   type RankedPlayer,
 } from './canaquiz-ranking';
 import { buildResults, type GameResults } from './canaquiz-results';
+import { withShownOrders } from './canaquiz-ordering';
 import { isScoredKind, judgeAnswer, scoreAnswer } from './canaquiz-scoring';
 import { type GameQuestion, QuizGame } from './entities/quiz-game.entity';
 import { QuizAnswer } from './entities/quiz-answer.entity';
@@ -277,13 +278,15 @@ export class CanaquizGameService {
       this.logger.log(`[CANAQUIZ] createGame refused: quiz ${quizId.slice(0, 8)} has no question`);
       throw refusal(CANAQUIZ_EMPTY_QUIZ, 'A quiz without questions cannot be played.');
     }
-    const questions: GameQuestion[] = rows.map((r) => ({
+    const snapshot: GameQuestion[] = rows.map((r) => ({
       kind: r.kind as GameQuestion['kind'],
       prompt: r.prompt,
       points: r.points,
       timeLimitSec: r.kind === 'slide' ? null : (r.timeLimitSec ?? quiz.defaultTimeLimitSec),
       config: r.config,
     }));
+    // Each ordering question gets its display order drawn here, once, and kept with the game.
+    const questions = withShownOrders(snapshot);
     const now = this.now();
     for (let attempt = 1; attempt <= CANAQUIZ_CODE_ATTEMPTS; attempt++) {
       const code = this.drawCode();

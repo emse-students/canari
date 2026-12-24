@@ -2658,7 +2658,7 @@ refusals through `forms.service.matrix.spec.ts` (an incomplete grid, a double-co
 condition with no criterion), `forms/visibility.spec.ts` (memoisation, cycles, the legacy pair
 ANDed with `showIf`) and `frontend/src/lib/pricing/priceMatrix.test.ts` (the cross product and the
 payload). What the boutique does with the same grid is covered by `products.service.spec.ts` - see
-[cotisations](../../cotisations.md#a-product-prices-on-the-same-grid-a-form-does).
+[cotisations](../../cotisations-checkout-and-closing.md#a-product-prices-on-the-same-grid-a-form-does).
 
 **The reading of a stored answer is a DECLARED DUPLICATE**, and the two suites over it are why.
 `frontend/src/lib/forms/answerText.ts` and `apps/social-service/src/forms/answer-text.ts` are the
