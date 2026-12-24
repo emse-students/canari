@@ -42,7 +42,7 @@ Owner log `1.8.3`: 14 loads and 141 `GET /api/channels/workspaces/<id>/distribut
 
 ### P3 - the thread's render window only grows while the reader is above the bottom
 
-_Built 2026-12-24: the window gives its rows back when the reader returns to the live end (`returnedWindowStart`, [chat-thread-scroll](../frontend/modules/chat-thread-scroll.md#the-render-window)). Left: a reader who STAYS far up a very long thread still holds every row paginated through, at ~0.13 MB and 4 listeners per bubble (measured on dev 2026-11-14, linear to 1732 bubbles = 251 MB). Dropping the NEWEST end is refused by design (the end anchor), and dropping the oldest rows while reading above needs the scroll compensation that only a browser and a phone can judge._
+_Built 2026-12-24: the window gives its rows back when the reader returns to the live end (`returnedWindowStart`, [chat-thread-render-window](../frontend/modules/chat-thread-render-window.md#the-render-window)). Left: a reader who STAYS far up a very long thread still holds every row paginated through, at ~0.13 MB and 4 listeners per bubble (measured on dev 2026-11-14, linear to 1732 bubbles = 251 MB). Dropping the NEWEST end is refused by design (the end anchor), and dropping the oldest rows while reading above needs the scroll compensation that only a browser and a phone can judge._
 
 **Build:** while the reader is above the bottom, release rows far BELOW the viewport only if the end anchor is given up for a measured bound, or virtualize. **Check:** a DOM-node and listener count on a seeded 5k thread read upward then back, on a phone, that stays bounded.
 
