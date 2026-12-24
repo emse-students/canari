@@ -3,11 +3,13 @@ import {
   MAX_ACCEPTED_ANSWERS,
   MAX_ANSWER_TEXT_LENGTH,
   MAX_CHOICES,
+  MAX_ORDER_ITEMS,
   MAX_PROMPT_LENGTH,
   MAX_SLIDE_BODY_LENGTH,
   MAX_TIME_LIMIT_SEC,
   MAX_TYPED_ANSWER_LENGTH,
   MIN_CHOICES,
+  MIN_ORDER_ITEMS,
   MIN_TIME_LIMIT_SEC,
   POINTS_STEPS,
   SCORED_KINDS,
@@ -110,6 +112,18 @@ export function questionReason(input: {
       return new Set(texts.map(normalizeTypedAnswer)).size === texts.length
         ? null
         : 'accepted_duplicate';
+    }
+    case 'ordering': {
+      if (!Array.isArray(config.items)) return 'config_invalid';
+      const items = config.items as unknown[];
+      if (items.length < MIN_ORDER_ITEMS || items.length > MAX_ORDER_ITEMS) return 'items_count';
+      const texts: string[] = [];
+      for (const it of items) {
+        const text = textOf(it);
+        if (!text || text.length > MAX_ANSWER_TEXT_LENGTH) return 'choice_text';
+        texts.push(text.toLowerCase());
+      }
+      return new Set(texts).size === texts.length ? null : 'items_duplicate';
     }
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);

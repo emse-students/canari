@@ -1,4 +1,5 @@
 import { normalizeTypedAnswer, type ValidQuestion } from './canaquiz-question';
+import { judgeOrder } from './canaquiz-ordering';
 import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
 import { CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
 
@@ -6,7 +7,8 @@ import { CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
 export type PlayerAnswer =
   | { choices: number[] } // multiple_choice, poll
   | { value: boolean } // true_false
-  | { text: string }; // typed_answer
+  | { text: string } // typed_answer
+  | { order: number[] }; // ordering: display positions, first rank first
 
 /** Whether a question is scored (a poll and a slide are not), and so can build or break a streak. */
 export function isScoredKind(kind: string): boolean {
@@ -67,6 +69,10 @@ export function judgeAnswer(
         answer: { text: input.text.trim() },
         correct: typed !== '' && accepted.includes(typed),
       };
+    }
+    case 'ordering': {
+      const judged = judgeOrder(config.items as string[], input.order);
+      return judged ? { answer: { order: judged.order }, correct: judged.correct } : null;
     }
     default:
       return null;

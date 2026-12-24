@@ -46,6 +46,12 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
     if (r.kind === 'typed_answer') {
       for (const t of r.typed ?? []) lines.push({ text: `${t.text} (${t.count})` });
       if (r.typedHidden) lines.push({ text: labels.typedHidden(r.typedHidden) });
+    } else if (r.kind === 'ordering') {
+      // The right order, each rank with how many players put the right item there.
+      const items = q.question.items ?? [];
+      (r.correct as number[] | null)?.forEach((pos, rank) =>
+        lines.push({ text: `${rank + 1}. ${items[pos] ?? ''}: ${r.counts?.[rank] ?? 0}` })
+      );
     } else if (r.counts && q.question.choices) {
       q.question.choices.forEach((c, i) => lines.push({ text: `${c}: ${r.counts?.[i] ?? 0}` }));
     }

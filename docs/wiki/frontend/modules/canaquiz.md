@@ -192,6 +192,18 @@ with no unexpected warning. Not covered: poll and slide questions, guests, real 
 
 The screen hold, the offline notice, the guest socket close and the host stop: [canaquiz-reliability](canaquiz-reliability.md).
 
+## The other question types (slice 4, third part): ordering
+
+Built: `ordering` (3 or 4 items, scored like a choice question: all or nothing, half flat and half decaying with the server's clock). The next families (slider, word cloud, open answer, scale, pin, brainstorm) are in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
+
+- **Authoring.** `config: { items: string[] }`, stored in the RIGHT order (3 to 4 items, 100 characters each, no two alike ignoring case; reasons `items_count`, `choice_text`, `items_duplicate`). The kind column is a plain varchar, so there is no migration.
+- **Shown shuffled, with no state.** `shownOrder` (`canaquiz-ordering.ts`) is a seeded shuffle of the items themselves, so phone, projector, a reload and the scorer agree; it is never the identity. `publicQuestion` sends `items` in that order and nothing else.
+- **The answer** is `{ order: number[] }`: display positions, first rank first, a permutation of all of them (anything else is `CANAQUIZ_ANSWER_INVALID`). Positions, never stored indexes, because a stored index IS the rank and would hand over the answer. `judgeOrder` marks only the exact order right; a late or missing answer is the generic 0 of every kind.
+- **Reveal.** `correct` is the display positions in the right order; `counts[rank]` is how many players put the right item at that rank (the PDF prints both).
+- **Phones.** Tap the items in order (a shape per item, text shown in phones mode), the answer leaves at the last tap (`orderPick.ts`), "Undo the last one" takes a pick back. The projector shows the items, then the right order with its counts.
+- **Tests.** `canaquiz-ordering.spec.ts` (never the answer, every malformed order, ties and late, reveal with no answer), the contract cases, `orderPick.test.ts`, `PhoneScreen.ordering.svelte.test.ts`, `resultsSummary.test.ts`.
+- **Charter.** Principle 3: nothing is added that pulls a player back; the question is answered once and the order is not kept beyond the game's 30 days.
+
 ## Settled design choices (reversible)
 
 - MANAGE_FORMS is reused, no new permission flag.
