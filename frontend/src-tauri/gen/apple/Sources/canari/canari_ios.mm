@@ -908,15 +908,15 @@ static void CanariObserveTheme(void) {
 static void CanariPushDeviceVolume(NSString *why) {
   float volume = [AVAudioSession sharedInstance].outputVolume;
   if (!isfinite(volume) || volume < 0.0f || volume > 1.0f) {
-    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);
+    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
     return;
   }
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
-    NSLog(@"[CanariIOS] device volume %f on %@ with no WebView - dropped", volume, why);
+    NSLog(@"[CanariIOS] device volume %f on %@ with no WebView - dropped", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
     return;
   }
-  NSLog(@"[CanariIOS] device volume %f sent (%@)", volume, why);
+  NSLog(@"[CanariIOS] device volume %f sent (%@)", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
   NSString *js = [NSString
       stringWithFormat:@"window.dispatchEvent(new CustomEvent('canari-device-volume',{detail:{volume:%f}}));",
                        volume];
