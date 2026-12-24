@@ -26,6 +26,9 @@ interface MediaVolumeBridge {
 /** The iOS shell's `WKScriptMessageHandler` name; posting to it makes the shell push one event. */
 const IOS_PULL_HANDLER = 'canariDeviceVolume';
 
+/** The absent-handler warning is logged once per attach, not once per re-pull. */
+let iosHandlerAbsentSaid = false;
+
 /**
  * iOS has no synchronous bridge, so the pull is a message: the shell answers by dispatching one
  * `canari-device-volume` event with the current `AVAudioSession.outputVolume`, which the listener
@@ -39,9 +42,13 @@ function requestIosDeviceVolume(): boolean {
     }
   ).webkit?.messageHandlers?.[IOS_PULL_HANDLER];
   if (typeof handler?.postMessage !== 'function') {
-    console.warn(
-      `[VIDEO] webkit.messageHandlers.${IOS_PULL_HANDLER} is absent - the device volume is not read`
-    );
+    // Said ONCE per attach: the re-pulls on play and on return would otherwise repeat it.
+    if (!iosHandlerAbsentSaid) {
+      iosHandlerAbsentSaid = true;
+      console.warn(
+        `[VIDEO] webkit.messageHandlers.${IOS_PULL_HANDLER} is absent - the device volume is not read yet (re-pulled on play and on return)`
+      );
+    }
     return false;
   }
   try {
@@ -105,8 +112,30 @@ export function attachDeviceVolumeBridge(): () => void {
     videoSound.setDeviceVolume(volume);
   };
   window.addEventListener(DEVICE_VOLUME_EVENT, listener);
+  iosHandlerAbsentSaid = false;
   pullDeviceVolume();
+  // iOS only: the shell may register its handler AFTER this first pull (a cold launch whose WebView
+  // is not found yet), and `outputVolume` is reliably delivered only while the audio session is
+  // active (WebKit activates it for playback). So the page asks again where it matters: when a video
+  // starts to play (`play` does not bubble, hence the capture) and when the app returns to view.
+  const repull = (why: string) => () => {
+    Log.d('VIDEO', `device volume re-pull on ${why}`);
+    pullDeviceVolume();
+  };
+  const onPlay = repull('play');
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') repull('visibility')();
+  };
+  const ios = isIosTauriRuntime();
+  if (ios) {
+    document.addEventListener('play', onPlay, true);
+    document.addEventListener('visibilitychange', onVisible);
+  }
   return () => {
+    if (ios) {
+      document.removeEventListener('play', onPlay, true);
+      document.removeEventListener('visibilitychange', onVisible);
+    }
     window.removeEventListener(DEVICE_VOLUME_EVENT, listener);
     Log.d('VIDEO', 'device volume bridge detached');
   };

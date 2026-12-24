@@ -122,4 +122,23 @@ describe('iOS pull is a message the shell answers with an event', () => {
     expect(videoSound.deviceVolume).toBeNull();
     expect(warn).toHaveBeenCalledTimes(2);
   });
+
+  it('re-pulls on a video play and on return to view, and says an absent handler once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { attachDeviceVolumeBridge } = await import('./deviceVolumeBridge');
+    const detach = attachDeviceVolumeBridge();
+    // The handler appears only after the first pull (a cold launch): the later pulls reach it.
+    const post = iosShell(() => {});
+    const video = document.createElement('video');
+    document.body.appendChild(video);
+    video.dispatchEvent(new Event('play'));
+    expect(post).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(post).toHaveBeenCalledTimes(2);
+    detach();
+    video.dispatchEvent(new Event('play'));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    video.remove();
+  });
 });

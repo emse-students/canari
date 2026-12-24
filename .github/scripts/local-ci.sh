@@ -65,7 +65,7 @@ boot-nest-apps                     ci-only   boots each service on PostgreSQL, R
 test-social-integration            ci-only   integration specs on PostgreSQL and Redis
 test-chat-delivery-integration     ci-only   integration specs on PostgreSQL
 test-typescript-backend            split     tsc --noEmit (typecheck, specs included) per service at push; lint, build and the jest suites in CI only
-test-frontend                      split     frontend-lint-changed (the files of the range) at push; the whole-tree lint, svelte-check, vitest, dead-code and frontend-build in CI only
+test-frontend                      split     frontend-lint-changed (the files of the range) at push; the whole-tree lint, svelte-check, vitest, av-sync (one run in the full plan, three in CI), dead-code and frontend-build in CI only
 test-frontend-shards               ci-only   the whole vitest suite in shards (no local run: the push no longer reaches vitest)
 test-android                       ci-only   android-unit-tests.sh: a Gradle run
 compile-android-app                ci-only   needs the Android SDK and NDK
@@ -384,6 +384,7 @@ push_plan() {
   elif [ "$(scope frontend)" = "true" ]; then
     echo "frontend-generated|bash .github/scripts/local-ci.sh generated"
     echo "frontend-lint|bash .github/scripts/checks.sh frontend-lint"
+    echo "av-sync|AV_SYNC_RUNS=1 bash .github/scripts/checks.sh av-sync"
     if [ -n "$base" ]; then
       echo "frontend-test|bash .github/scripts/checks.sh frontend-test-related $base"
     else

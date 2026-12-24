@@ -4123,7 +4123,7 @@ Four scripts, and nothing else names a check's command:
 | --- | --- | --- |
 | `.github/scripts/ci-base.sh` | WHICH commit the range is measured against (a push: the nearest green ancestor, [why](#a-green-on-main-covers-everything-since-the-last-green-2026-12-18)) | the `changes` job of `ci.yml` |
 | `.github/scripts/ci-scopes.sh` | WHICH areas a range touches (`frontend=true`, the rust matrix...) | the `changes` job of `ci.yml`, and the pre-push |
-| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
+| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `av-sync`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
 | `.github/scripts/local-ci.sh` | WHEN a check runs locally: `commit`, `push`, `all` (`make run-ci`), and `JOB_TIERS`, the tier of every `ci.yml` job | `.husky/pre-commit`, `.husky/pre-push`, the Makefile |
 
 `local-ci.test.sh` (in `make test-ci-scripts`) fails when a job of `ci.yml` has no tier in `JOB_TIERS`, when `JOB_TIERS` names a job that is gone, and when this section does not name every job.

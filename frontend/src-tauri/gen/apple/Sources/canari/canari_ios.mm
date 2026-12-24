@@ -940,7 +940,10 @@ static void CanariPushDeviceVolume(NSString *why) {
                         change:(NSDictionary *)change
                        context:(void *)context {
   if ([keyPath isEqualToString:@"outputVolume"]) {
-    CanariPushDeviceVolume(@"volume changed");
+    // KVO fires on whatever thread changed the value; WKWebView wants the main queue.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CanariPushDeviceVolume(@"volume changed");
+    });
   }
 }
 @end
@@ -952,6 +955,11 @@ static void CanariPushDeviceVolume(NSString *why) {
 static CanariDeviceVolumeHandler *g_canariVolumeHandler = nil;
 static BOOL g_canariVolumeObserving = NO;
 
+/// KVO on `outputVolume` is reliably delivered only while the audio session is active, which WebKit
+/// does for playback; this code NEVER calls `setActive` (it would fight the call category). So the
+/// page re-pulls on a video `play`, and `NSKeyValueObservingOptionInitial` pushes the value once at
+/// registration. A video paused with no playback since launch may show a stale glyph: documented in
+/// video-player.md.
 static void CanariObserveDeviceVolume(void) {
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
@@ -968,7 +976,7 @@ static void CanariObserveDeviceVolume(void) {
   }
   [[AVAudioSession sharedInstance] addObserver:g_canariVolumeHandler
                                     forKeyPath:@"outputVolume"
-                                       options:NSKeyValueObservingOptionNew
+                                       options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial
                                        context:NULL];
   g_canariVolumeObserving = YES;
   NSLog(@"[CanariIOS] listening for the device volume");
@@ -1692,6 +1700,9 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
                        context:(void *)context {
   if ([keyPath isEqualToString:@"loading"] && ![(WKWebView *)object isLoading]) {
     CanariRegisterCallPageHandlers(@"page load");
+    // A cold launch may not have found the WebView at didBecomeActive: the page that just loaded
+    // pulls right away, so its handler must exist now.
+    CanariObserveDeviceVolume();
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
     CanariPublishForeground(nil);

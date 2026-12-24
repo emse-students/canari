@@ -496,11 +496,19 @@ like the theme: not per account, not wiped by a sign-out.
   tap still answers, but never promises a sound the phone cannot make. The device half
   (`deviceSilent`) is what a local-scope video's speaker reads; `effectiveMuted` adds the app-wide
   answer. **iOS** (`canari_ios.mm`, `CanariObserveDeviceVolume`): KVO on
-  `AVAudioSession.outputVolume` pushes the same event, and the page's pull there is a message
+  `AVAudioSession.outputVolume` (with `NSKeyValueObservingOptionInitial`, hopped to the main queue)
+  pushes the same event, and the page's pull there is a message
   (`webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`) the shell answers with one event,
   because WKWebView has no synchronous bridge (`pullDeviceVolume`, `deviceVolumeBridge.pull.test.ts`).
-  The Objective-C half is compiled only by the iOS build; the reading on the iPhone 12 is in the
-  backlog entry `video-sound-sync-and-playback`.
+  The handler is registered at `didBecomeActive` AND when the page finishes loading (a cold launch
+  may not have a WebView at the first), and the page re-pulls on every video `play` and on
+  `visibilitychange` to visible, so a pull that found no handler is repeated.
+  **The limit**: `outputVolume` is reliably delivered only while the audio session is active, which
+  WebKit does for playback; native code NEVER calls `setActive` (it would fight the call category).
+  A video that is paused with no playback since launch may therefore show a glyph of the last value
+  it knew until the first `play` re-pull. The Objective-C half is compiled only by the iOS build
+  (`iosDeviceVolume.test.ts` pins its shape); the reading on the iPhone 12 is in the backlog entry
+  `video-sound-sync-and-playback`.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for

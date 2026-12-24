@@ -34,4 +34,17 @@ describe('iOS device volume observer (anti-regression)', () => {
     const active = iosMm.slice(iosMm.indexOf('static void CanariOnDidBecomeActive'));
     expect(active.slice(0, active.indexOf('\n}\n'))).toContain('CanariObserveDeviceVolume();');
   });
+
+  it('pushes the initial value, hops to the main queue, and registers at page load too', () => {
+    expect(iosMm).toMatch(/NSKeyValueObservingOptionNew \| NSKeyValueObservingOptionInitial/);
+    expect(iosMm).toMatch(
+      /isEqualToString:@"outputVolume"\]\) \{\s*[^\n]*\n\s*dispatch_async\(dispatch_get_main_queue\(\), \^\{\s*CanariPushDeviceVolume/
+    );
+    const load = iosMm.slice(iosMm.indexOf('@implementation CanariLoadObserver'));
+    expect(load.slice(0, load.indexOf('\n@end'))).toContain('CanariObserveDeviceVolume();');
+  });
+
+  it('never activates the audio session itself', () => {
+    expect(iosMm).not.toMatch(/AVAudioSession[^\n]*setActive/);
+  });
 });
