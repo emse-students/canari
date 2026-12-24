@@ -135,9 +135,25 @@ safe-area inset as its `padding-top` (height `3.5rem + inset`) and the shell giv
 - **Solid** is `--surface-elevated`, the header's colour in both themes.
 - **Contrast** (`backdropContrast.test.ts`): main and muted icons on the glass over the worst phone ground (two blob
   peaks, no pattern, the blur's `saturate(180%)` applied) are at least 5.3:1 in light and dark, every section (measured floor 5.32, asserted as 5.3).
-- **Not done: content scrolling UNDER the header.** The header stays in the flow, so only the backdrop is blurred.
-  Overlaying it needs `top` offsets on the ~16 `sticky top-0` sites and a padded chat shell
-  ([backlog](../backlog.d/top-bar-scroll-under.md)).
+- **Content scrolls UNDER a glass bar (1.12.4).** `MobileHeader` sets `data-top-bar-overlay` on the root only while its
+  surface is glass (a solid bar has nothing to blur and stays in the flow). Under `@media (width < 48rem)` and with no
+  banner up, `app.css` then takes `.phone-header` out of the column (`position: absolute`, the column is `relative`) and
+  defines ONE token, `--phone-top-bar-inset` (the bar's height, `--phone-top-bar-height`, defined once: `3.5rem` plus the safe-area inset; `0px` everywhere else:
+  website, desktop, a banner up, a conversation open). `.page-scroll-wrap` pads and scroll-pads by it, so the first row
+  starts below the bar, a focused field or anchor clears it, and the chat shell (`.app-layout` is `height: 100%`)
+  shrinks by it instead of running under. The sticky sites inside a page read the same token
+  (`top-(--phone-top-bar-inset)`: `AgendaPhone`, `CalendarScheduleList`, the posts tab pill); the
+  `lg:` and `md:` sticky asides and the sticky headers of inner scrollers (mail list, chat sidebar, emoji grid, the
+  booking `SpaceGrid` hour axis, whose scrollport is its own `max-h-[75dvh] overflow-auto` box) are
+  untouched and keep `top-0`, since the bar never overlays them. A new sticky header in a page uses the token, never `top-0`
+  (`MobileHeader.topBar.svelte.test.ts`). Reduced transparency makes the bar solid through the shared fallback block;
+  WebKit does not expose that query, so `prefers-contrast: more` also turns the glass bar solid, the layout unchanged.
+  A `fixed` layer inside a page is laid out against the wrapper (it carries `will-change: transform`), whose box now
+  starts at the top of the screen. Audit (2026-12-24) of `fixed` and `absolute inset-0` in the phone pages: the
+  only `fixed` layers left inside a page are bottom-anchored (the calendar FAB, the `.fail` toasts of `q` and
+  `canaquiz/play`), the agenda drawer and the modals are portalled, and the `absolute inset-0` hits are inside their own
+  boxes, so nothing lands under the bar. The phone reading
+  is [the entry](../backlog.d/top-bar-scroll-under.md).
 - **Scroll cost of the glass (Chrome 4x CPU, demo build, 390 px phone, headless software raster, 2026-12-20).** Four
   alternated passes each of 599 frames (Feed scrolled up and down, bar `solid` versus `glass`, light and dark, the
   header's own class toggled on the same page): frames over 33 ms, solid 0, 5, 11, 0 (16) versus glass 3, 6, 6, 6 (21);

@@ -5658,7 +5658,7 @@ describe('the call report (port of #2011, 2026-10-21)', () => {
 });
 
 /**
- * AN ANSWER ON THE NATIVE RING JOINS WITH NO INVITE (calls.md, "An answer from the ring joins on the
+ * AN ANSWER ON THE NATIVE RING JOINS WITH NO INVITE (calls-answer-from-ring.md, "An answer from the ring joins on the
  * ring's facts", "The answer joins on its own group"). Driven through the real `pendingCallAccept`
  * gate and the real `acceptCall`: the screen at once, the room token / ICE / microphone once MLS is
  * up, and the keys and the "answered" notice once the call's own group is at the server's epoch.

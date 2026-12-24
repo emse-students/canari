@@ -15,6 +15,13 @@ describe('platform journal labels', () => {
     expect(journalValueLabel('paymentProvider', 'lydia')).toBe('Lydia');
   });
 
+  it('names a retired setting in plain words, so its past changes stay readable', () => {
+    expect(journalFieldLabel('liveReplaysMode')).toBe(
+      m.admin_platform_retired_live_replays_mode_label()
+    );
+    expect(journalValueLabel('liveReplaysMode', 'on')).toBe('on');
+  });
+
   it('leaves an unknown field, an unknown value, a free value and null as they are', () => {
     expect(journalFieldLabel('futureSetting')).toBe('futureSetting');
     expect(journalValueLabel('futureSetting', 'x')).toBe('x');

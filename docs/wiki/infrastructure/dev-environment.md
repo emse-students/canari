@@ -220,6 +220,10 @@ production has that refusal retired only by a row recording the rehearsal.
   `0.18.3` = 1800399 outranks `0.18.3-alpha.1` = 1800301 and Play restores it as an update with data
   intact); leaving the tester programme forces an uninstall that wipes the state being measured.
 
+### The held-departure fault seam
+
+social-service can hold a community kick open between its begin and its roster write (`?devHoldDepartureMs=N`, capped at 60 s), so the rig reads the `departure in progress` refusal (harness row RM-5 `--order held-departure`). `docker-compose.dev.yml` pins `DEV_FAULT_HOLD_DEPARTURE: "true"`; the service refuses to boot with it unless every `FRONTEND_URL` origin is `dev.canari-emse.fr`, and production's compose never names it (`dev-fault-hold-departure.spec.ts`).
+
 ### Explicit dev avatars: the only face dev has
 
 Dev has no MiGallery, so accounts showed initials. `DEV_AVATAR_OVERRIDE_DIR` makes core-service's

@@ -127,6 +127,17 @@ describe('xhrUpload', () => {
     expect(xhr.aborted).toBe(true);
   });
 
+  it('a stall names how far the request got, so a log tells a dead link from one that never carried it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const p = xhrUpload('https://x.test/api/media/upload', { body: 'abcd' }, { idleMs: 1_000 });
+    FakeXhr.last.progress(3, 4);
+    vi.advanceTimersByTime(1_001);
+    const err = (await p.catch((e: unknown) => e)) as UploadStalledError;
+    expect(err.movedBytes).toBe(3);
+    expect(warn.mock.calls.flat().join(' ')).toContain('after 3 of 4');
+    warn.mockRestore();
+  });
+
   it('server processing after the body is out is NOT silence: a slow answer outlives the idle window', async () => {
     const p = xhrUpload('https://x.test/u', { body: 'abc' }, { idleMs: 1_000, answerMs: 60_000 });
     const xhr = FakeXhr.last;

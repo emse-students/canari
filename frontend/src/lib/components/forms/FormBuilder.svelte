@@ -53,7 +53,10 @@
   import {
     formBlockProblem,
     isFormBlockType,
+    isTextLikeBlockType,
+    CONFIRMATION_BLOCK_TYPE,
     IMAGE_BLOCK_TYPE,
+    SECTION_BLOCK_TYPE,
     TEXT_BLOCK_TYPE,
   } from '$lib/forms/formBlocks';
   import { m } from '$lib/paraglide/messages';
@@ -217,14 +220,18 @@
   /** The description affordance is a question's help text; a text block's paragraph is its own field. */
   const offersDescription = $derived(!isBlock);
   /** An image: on any question, and as an image block's whole content - never on a text block. */
-  const offersImage = $derived(imageUploadFn !== undefined && item.type !== TEXT_BLOCK_TYPE);
+  const offersImage = $derived(imageUploadFn !== undefined && !isTextLikeBlockType(item.type));
   /** The title field of a block: an optional heading, or an optional caption. Null on a question. */
   const blockTitleLabel = $derived(
     item.type === TEXT_BLOCK_TYPE
       ? m.form_block_text_heading_placeholder()
-      : item.type === IMAGE_BLOCK_TYPE
-        ? m.form_block_image_caption_placeholder()
-        : null
+      : item.type === SECTION_BLOCK_TYPE
+        ? m.form_block_section_title_placeholder()
+        : item.type === CONFIRMATION_BLOCK_TYPE
+          ? m.form_block_confirmation_title_placeholder()
+          : item.type === IMAGE_BLOCK_TYPE
+            ? m.form_block_image_caption_placeholder()
+            : null
   );
   /** What a folded block's row reads: its heading or caption, else the start of its paragraph. */
   const rowTitle = $derived(
@@ -564,8 +571,8 @@
       {#if imageDropActive}
         <DropOverlay label={m.drop_overlay_image()} />
       {/if}
-      {#if item.type === TEXT_BLOCK_TYPE}
-        <!-- A text block's paragraph: the form description's Markdown (bold, lists, links). -->
+      {#if isTextLikeBlockType(item.type)}
+        <!-- A text, section or confirmation block's paragraph: the form description's Markdown (bold, lists, links). -->
         <Textarea
           bind:value={item.description}
           rows={4}
@@ -573,6 +580,9 @@
           placeholder={m.form_block_text_paragraph_placeholder()}
         />
         <p class="text-text-muted text-xs">{m.form_block_text_markdown_hint()}</p>
+        {#if item.type === CONFIRMATION_BLOCK_TYPE}
+          <p class="text-text-muted text-xs">{m.form_block_confirmation_hint()}</p>
+        {/if}
       {:else if offersDescription && item.description !== undefined}
         <div class="relative">
           <Textarea

@@ -13,7 +13,6 @@ import type {
   CheckpointSkipMode,
   GroupCallsMode,
   LivesMode,
-  LiveReplaysMode,
   MailMode,
 } from '$lib/utils/appVersion';
 import type { PushMode } from '$lib/admin/pushMode';
@@ -32,7 +31,6 @@ export type PlatformConfig = {
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
-  liveReplaysMode: LiveReplaysMode;
   mailMode: MailMode;
   groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
@@ -50,7 +48,6 @@ export const PLATFORM_OWNED_FIELDS = {
     'groupCallsMode',
     'callRelay',
     'livesMode',
-    'liveReplaysMode',
     'mailMode',
     'checkpointSkipMode',
     'callAnswerUnlockMode',

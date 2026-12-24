@@ -414,6 +414,16 @@ try:
     step(client)
     first = step(client, {"alumni_route": "create"})
     check(field_keys(first) == PAGE_ONE, f"'I have none' goes on to page one ({field_keys(first)})")
+
+    def student_box(challenge):
+        """The `is_student` field of a page-one challenge: how the form would draw it."""
+        return next(field for field in challenge["fields"] if field["field_key"] == "is_student")
+
+    ticked = student_box(first).get("initial_value")
+    check(ticked not in (None, "", False, "False", "false") and "getattr" not in str(ticked), f"an Alumni arrival finds 'Je suis ou j'ai ete eleve' already ticked ({ticked!r})")
+    cas_first = step(start("e2e-box", "Zoe PETIT"))
+    unticked = student_box(cas_first).get("initial_value")
+    check(unticked in (None, "", False, "False", "false"), f"a CAS arrival finds it unticked ({unticked!r})")
     step(client, {"campus": "saint-etienne", "is_student": True, **BOXES_OFF})
     step(client, {"attributes.formation": "ICM", "attributes.promo": 2012})
     user = User.objects.filter(username="alumni-90002").first()

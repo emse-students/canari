@@ -4,7 +4,7 @@
 > Pour le reste de la gestion, voir le [guide responsable d'association](responsable-association.md).
 
 Dans Canari, un membre d'association n'a pas un "role" avec des droits predefinis. Il a une **liste
-de droits que vous cochez un par un**. Le libelle affiche a cote de son nom ("Presidente",
+de droits que tu coches un par un**. Le libelle affiche a cote de son nom ("Presidente",
 "Tresorier", "Membre") est purement decoratif : il ne donne aucun droit. Seules les cases cochees
 comptent.
 
@@ -29,43 +29,43 @@ comptent.
 | **Moderer** | *BDE uniquement.* Traiter les signalements, supprimer des contenus, rendre un utilisateur muet |
 
 Les trois derniers droits n'ont **aucun effet** en dehors d'une association marquee BDE : les cocher
-ailleurs ne fait rien. C'est pourquoi ils n'apparaissent pas dans la liste si votre association n'est
+ailleurs ne fait rien. C'est pourquoi ils n'apparaissent pas dans la liste si ton association n'est
 pas le BDE.
 
 ---
 
 ## 2. Cocher les droits d'un membre
 
-1. Sur la fiche de votre association, cliquez sur **"Gerer"** (visible si vous avez le droit
+1. Sur la fiche de ton association, clique sur **"Gerer"** (visible si tu as le droit
    *Gerer les membres*).
-2. Ouvrez l'onglet **Membres**.
-3. Sur la ligne du membre, cliquez sur le bouton qui affiche le nombre de droits.
-4. Cochez ou decochez. **Chaque clic est enregistre immediatement** : il n'y a pas de bouton
+2. Ouvre l'onglet **Membres**.
+3. Sur la ligne du membre, clique sur le bouton qui affiche le nombre de droits.
+4. Coche ou decoche. **Chaque clic est enregistre immediatement** : il n'y a pas de bouton
    "Enregistrer".
 
 Le champ texte a cote sert a changer le libelle du role ("Tresoriere"). Il ne change aucun droit.
 
 Trois garde-fous :
 
-- Vous ne pouvez **accorder ni retirer** que les droits que vous possedez vous-meme : une case que
-  vous n'avez pas n'est pas affichee (elle est masquee, pas grisee). Pour la meme raison, vous ne pouvez pas retirer de l'association un
-  membre qui a un droit que vous n'avez pas. Seuls l'administrateur de la plateforme et le BDE
+- Tu ne peux **accorder ni retirer** que les droits que tu possedes toi-meme : une case que
+  tu n'as pas n'est pas affichee (elle est masquee, pas grisee). Pour la meme raison, tu ne peux pas retirer de l'association un
+  membre qui a un droit que tu n'as pas. Seuls l'administrateur de la plateforme et le BDE
   (section 3) echappent a cette limite.
 - **Tout membre peut quitter l'association lui-meme**, sans rien demander a personne : bouton
   **"Quitter"** sur la page de l'association. Seule exception : le **dernier** membre qui possede
   *Gerer les membres* ne peut pas partir, l'application lui demande de donner d'abord ce droit a un
   autre membre.
-- Vous ne pouvez pas retirer *Gerer les membres* au **dernier** membre qui le possede : l'association
-  se retrouverait sans personne pour gerer ses membres. Nommez d'abord son remplacant.
+- Tu ne peux pas retirer *Gerer les membres* au **dernier** membre qui le possede : l'association
+  se retrouverait sans personne pour gerer ses membres. Nomme d'abord son remplacant.
 - A l'ajout d'un membre, le bouton **"Administrateur"** coche d'un coup tous les droits non-BDE,
-  gestion du compte bancaire incluse. Si ce n'est pas ce que vous voulez, ajoutez la personne en simple membre
-  puis cochez ses droits un par un.
+  gestion du compte bancaire incluse. Si ce n'est pas ce que tu veux, ajoute la personne en simple membre
+  puis coche ses droits un par un.
 
 ---
 
-## 3. Les deux niveaux au-dessus de vous
+## 3. Les deux niveaux au-dessus de toi
 
-Deux categories d'utilisateurs peuvent agir sur votre association sans y avoir de droits coches :
+Deux categories d'utilisateurs peuvent agir sur ton association sans y avoir de droits coches :
 
 **L'administrateur de la plateforme** possede **tous** les droits sur **toutes** les associations,
 qu'il en soit membre ou non. C'est le seul a pouvoir marquer une association comme BDE ou changer
@@ -74,12 +74,12 @@ son quota de documents.
 **Un membre du BDE ayant le droit *Gerer les associations*** peut administrer n'importe quelle
 association : membres, documents, formulaires, boutique. Deux exceptions, volontaires :
 
-- il ne peut **pas** toucher a **Gerer le compte bancaire** : le compte bancaire reste entre vos mains
+- il ne peut **pas** toucher a **Gerer le compte bancaire** : le compte bancaire reste entre tes mains
   et celles de l'administrateur de la plateforme ;
-- il ne peut **pas** publier au nom de votre association : parler en votre nom n'est pas administrer.
+- il ne peut **pas** publier au nom de ton association : parler en ton nom n'est pas administrer.
 
 Ces deux droits ne lui viennent pas de son role au BDE. Il peut en revanche **nommer un membre**
-(lui-meme compris, s'il preside aussi votre association) avec ces droits : c'est alors la ligne de
+(lui-meme compris, s'il preside aussi ton association) avec ces droits : c'est alors la ligne de
 membre qui les porte, et chaque attribution de ce genre est journalisee.
 
 Une **institution** (l'Ecole, la ME...) gere ses membres elle-meme, comme une association : ceux de
@@ -93,10 +93,10 @@ ni l'archiver, ni toucher a ses membres ou a son profil. En revanche l'agenda re
 evenement d'une institution est valide par le BDE des formations qu'il vise (ou par l'administrateur
 de la plateforme), comme n'importe quel autre evenement.
 
-**Attention avant de donner *Gerer les membres*** (institution comme association) : si vous le
-donnez a quelqu'un avec tous les droits que vous avez vous-meme, c'est une passation complete. Cette
-personne peut alors modifier vos droits ou vous retirer, et vous ne pourrez pas revenir en arriere
-seul. Ne donnez que les droits dont elle a besoin. Un droit reserve aux BDE, sur une institution, ne
+**Attention avant de donner *Gerer les membres*** (institution comme association) : si tu le
+donne a quelqu'un avec tous les droits que tu as toi-meme, c'est une passation complete. Cette
+personne peut alors modifier tes droits ou te retirer, et tu ne pourras pas revenir en arriere
+seul. Ne donne que les droits dont elle a besoin. Un droit reserve aux BDE, sur une institution, ne
 se rend qu'en quittant l'institution ou en demandant a l'administrateur de la plateforme.
 
 Depuis le 10 septembre 2026, il peut aussi **supprimer** une association, comme il pouvait deja en
@@ -104,7 +104,7 @@ creer une. Archiver et supprimer ne sont pas la meme chose et se trouvent dans l
 "Danger" de la page de modification :
 
 - **Archiver** retire l'association des listes et se defait. Toute personne ayant *Gerer les
-  membres* peut le faire, y compris vos propres responsables.
+  membres* peut le faire, y compris tes propres responsables.
 - **Supprimer** efface l'association, ses membres et son agenda, et **rien ne les ramene**. Reserve
   a l'administrateur de la plateforme et au BDE *Gerer les associations*.
 
@@ -112,7 +112,7 @@ creer une. Archiver et supprimer ne sont pas la meme chose et se trouvent dans l
 
 ## 4. Ce que les onglets de gestion demandent
 
-L'onglet n'apparait que si vous avez le droit correspondant.
+L'onglet n'apparait que si tu as le droit correspondant.
 
 | Onglet | Droit necessaire |
 |---|---|
@@ -167,4 +167,4 @@ des autres - elle ne peut donc pas la deviner, et le bouton reste desactive.
 
 **Puis-je creer un nouveau droit ?**
 Non, la liste des onze droits est fixee dans le code. Si un besoin n'est couvert par aucun,
-signalez-le : c'est une evolution, pas un reglage.
+signale-le : c'est une evolution, pas un reglage.

@@ -16,6 +16,14 @@ import {
 } from '../associations/associations.service';
 import { ProductsService } from '../associations/products.service';
 import { LYDIA_ENROLMENT_PENDING } from '../associations/lydia-readiness';
+import { VendorTokenBodyDto } from './internal-bodies.dto';
+import {
+  ClaimTokenBodyDto,
+  EnrolmentReleaseBodyDto,
+  LydiaReadinessBodyDto,
+  ResponsableClaimBodyDto,
+  ResponsableRecordBodyDto,
+} from './internal-lydia-bodies.dto';
 import { assertInternalSecret } from './internal-secret.util';
 import { claimTokenOf } from '../associations/lydia-cashier-claim';
 import { RouteParams } from '../common/route-params';
@@ -60,7 +68,7 @@ export class InternalLydiaEnrolmentController {
   @Header('Cache-Control', 'no-store')
   async lydiaReadiness(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { vendorToken?: unknown; ready?: unknown; cause?: unknown }
+    @Body() body: LydiaReadinessBodyDto
   ): Promise<{
     outcome: 'transitioned' | 'switched' | 'replay' | 'held-by-lydia' | 'no-holder';
     associationId: string | null;
@@ -122,7 +130,7 @@ export class InternalLydiaEnrolmentController {
   async releaseEnrolment(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { why?: unknown }
+    @Body() body: EnrolmentReleaseBodyDto
   ): Promise<{ ok: true }> {
     assertInternalSecret(headerSecret);
     if (body?.why !== 'refused' && body?.why !== 'admin') {
@@ -143,8 +151,7 @@ export class InternalLydiaEnrolmentController {
   async responsableClaim(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body()
-    body: { userId?: unknown; phone?: unknown; mode?: unknown; allowNumberChange?: unknown }
+    @Body() body: ResponsableClaimBodyDto
   ): Promise<{
     vendorToken: string | null;
     member: boolean;
@@ -172,7 +179,7 @@ export class InternalLydiaEnrolmentController {
   async responsableRelease(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { claimToken?: unknown }
+    @Body() body: ClaimTokenBodyDto
   ): Promise<{ ok: true; released: boolean }> {
     assertInternalSecret(headerSecret);
     const claimToken = claimTokenOf(body?.claimToken);
@@ -200,7 +207,7 @@ export class InternalLydiaEnrolmentController {
   async enrolmentVendorToken(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { vendorToken?: unknown }
+    @Body() body: VendorTokenBodyDto
   ): Promise<{ recorded: boolean }> {
     assertInternalSecret(headerSecret);
     const vendorToken = typeof body?.vendorToken === 'string' ? body.vendorToken : '';
@@ -225,14 +232,7 @@ export class InternalLydiaEnrolmentController {
   async recordResponsable(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: {
-      vendorToken?: unknown;
-      userId?: unknown;
-      phone?: unknown;
-      addedByUserId?: unknown;
-      confirmed?: unknown;
-      claimToken?: unknown;
-    }
+    @Body() body: ResponsableRecordBodyDto
   ): Promise<{
     responsable: LydiaResponsableView;
     cashierId: string;

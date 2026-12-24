@@ -82,7 +82,6 @@ describe('platform sections', () => {
       callsMode: 'off',
       groupCallsMode: 'off',
       livesMode: 'on',
-      liveReplaysMode: 'on',
       mailMode: 'on',
       mediaMaxMb: 200,
       minClientVersion: '1.2.7',

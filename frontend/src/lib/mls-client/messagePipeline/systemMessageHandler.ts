@@ -25,6 +25,7 @@ import {
 } from '$lib/utils/chat/visibleNotices';
 import { editSupersedes } from '$lib/utils/chat/editPrecedence';
 import { clearMessageControlRefusals } from '$lib/utils/chat/controlRefusals.svelte';
+import { markQuoteParentDeleted } from '$lib/utils/chat/deletedQuoteParents.svelte';
 import { purgeConversation, retireConversation } from '$lib/utils/chat/conversations';
 import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { recordEviction } from '$lib/utils/chat/eviction';
@@ -86,7 +87,6 @@ import {
   parseReadWatermarks,
   boundedServerMarks,
   receivedReadWatermarkMark,
-  watermarkAfterReading,
   withOwnReadAdvanced,
   withReadMark,
 } from '$lib/utils/chat/readState';
@@ -110,7 +110,6 @@ import type {
 import { keepPendingMutation, settlePendingFor } from '$lib/utils/chat/pendingMutationStore';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
 import { isPushPreview } from '$lib/utils/chat/messageMerge';
-import { applyReactionFrame } from './reactionFrame';
 import { publishConversationRead, publishReadState } from '$lib/mls-client/tabMessageSync';
 import {
   DISCUSSIONS_CLEARED_EVENT,
@@ -243,6 +242,8 @@ async function applyDeletion(targetId: string, ctx: SystemEventContext): Promise
   const tombstoneBody = m.chat_system_message_deleted();
 
   if (target) {
+    // Keyed by id, so a reply quoting a parent this thread never loaded shows the placeholder too.
+    markQuoteParentDeleted(convoKey, targetId);
     if (held && c) {
       conversations.set(convoKey, {
         ...c,
@@ -1773,33 +1774,18 @@ export async function handleSystemEvent(
     return true;
   }
 
-  if (event === 'read_watermark' || event === 'read_receipt') {
+  if (event === 'read_watermark') {
     const c = conversations.get(convoKey);
     if (c) {
-      // `read_receipt` is the shape senders used before the watermark, and it names message ids
-      // instead of an instant. Translated rather than dropped: the ids we hold give the instant
-      // directly, and ids we do not hold say nothing we could act on anyway.
       // A `read_watermark` says which clock it is on (`serverAt` from this build, a bare `at` from an
-      // older one); ids translate through the rows we hold, whose key is the server's clock.
-      const received =
-        event === 'read_watermark'
-          ? receivedReadWatermarkMark(data, deliveryMeta?.queuedCreatedAt)
-          : null;
-      if (received?.refused) {
+      // older one).
+      const received = receivedReadWatermarkMark(data, deliveryMeta?.queuedCreatedAt);
+      if (received.refused) {
         console.error(
           `[READ] REFUSED a read mark from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}…: ${received.refused}`
         );
       }
-      const mark =
-        event === 'read_watermark'
-          ? (received?.mark ?? null)
-          : {
-              at: watermarkAfterReading(
-                c.messages.filter((m) => (data.messageIds ?? []).includes(m.id)),
-                0
-              ),
-              clock: 'server' as const,
-            };
+      const mark = received.mark ?? null;
       const at = mark?.at ?? 0;
       const merged = mark ? withReadMark(c, senderNorm, mark.at, mark.clock) : null;
       // Read by OURSELVES on another device: clear the badge here too, which is the whole point of
@@ -1808,11 +1794,36 @@ export async function handleSystemEvent(
       const selfRead = senderNorm === userId;
       const next =
         selfRead && mark ? withOwnReadAdvanced(c, senderNorm, mark.at, mark.clock) : (merged ?? c);
+      // INSIDE A CATCH-UP WINDOW the effects DERIVED from the mark (tab sync, native banner decision,
+      // UI receipt) are held and applied once per reader and conversation at the close, with the
+      // greatest mark ({@link CatchupWrites.deferReadMarkEffects}); the row's own marks above are
+      // still updated per frame. Decided ONCE and with no await before the hand-over below.
+      const collapseEffects = mark !== null && ctx.catchupWrites?.deferring() === true;
+      const publishEffect = () => {
+        if (mark) publishReadState(convoKey, senderNorm, mark.at, mark.clock);
+      };
+      const advancedEffects = (advanced = merged !== null) => {
+        // READ ELSEWHERE, LEARNED OVER THE SOCKET: the server pushes only an un-ACKed frame, so the
+        // push that used to be the Android cancel's only trigger never comes for a receipt this
+        // WebView took (owner's report, 2026-11-20). OUTSIDE `next !== c`: a mark this row already
+        // held (learned on a reconnect) moves nothing here, and its banner still has to go. The
+        // native side decides the cancel against the lines of its shade, not this row, which can lag
+        // behind it - a newer message keeps its banner there.
+        if (selfRead && mark) {
+          void recordNativeReadElsewhere(convoKey, 'read_watermark', mark.at, mark.clock);
+        }
+        if (advanced) {
+          log(
+            `[READ] ${senderNorm} has read up to ${new Date(at).toISOString()} (${mark?.clock} clock)`
+          );
+          onReadStateAdvanced?.({ conversationKey: convoKey, senderId: senderNorm, at });
+        }
+      };
       if (next !== c) {
         conversations.set(convoKey, next);
         // Only this tab has the socket: a follower tab of the same browser learns the receipt, and
         // this account's read on another device, from here or not at all (`read_state`).
-        if (mark) publishReadState(convoKey, senderNorm, mark.at, mark.clock);
+        if (!collapseEffects) publishEffect();
         // The read state lives on the conversation row, so this save is what persists it - for a
         // peer's watermark as much as for our own.
         // NO AWAIT between this check and the hand-over (`catchupWrites.ts`): a hold beginning in
@@ -1830,20 +1841,23 @@ export async function handleSystemEvent(
           });
         }
       }
-      // READ ELSEWHERE, LEARNED OVER THE SOCKET: the server pushes only an un-ACKed frame, so the
-      // push that used to be the Android cancel's only trigger never comes for a receipt this
-      // WebView took (owner's report, 2026-11-20). OUTSIDE `next !== c`: a mark this row already
-      // held (learned on a reconnect) moves nothing here, and its banner still has to go. The
-      // native side decides the cancel against the lines of its shade, not this row, which can lag
-      // behind it - a newer message keeps its banner there.
-      if (selfRead && mark) {
-        void recordNativeReadElsewhere(convoKey, 'read_watermark', mark.at, mark.clock);
-      }
-      if (merged) {
-        log(
-          `[READ] ${senderNorm} has read up to ${new Date(at).toISOString()} (${mark?.clock} clock)`
-        );
-        onReadStateAdvanced?.({ conversationKey: convoKey, senderId: senderNorm, at });
+      if (collapseEffects && mark && ctx.catchupWrites) {
+        // NO AWAIT between the `deferring()` read above and this hand-over (`catchupWrites.ts`): the
+        // save branch above awaits only when NOT deferring.
+        ctx.catchupWrites.deferReadMarkEffects({
+          conversationKey: convoKey,
+          senderId: senderNorm,
+          clock: mark.clock,
+          at: mark.at,
+          changed: next !== c,
+          advanced: merged !== null,
+          apply: (seen) => {
+            if (seen.changed) publishEffect();
+            advancedEffects(seen.advanced);
+          },
+        });
+      } else {
+        advancedEffects();
       }
     }
     return true;
@@ -2576,32 +2590,27 @@ export async function handleSystemEvent(
     return true;
   }
 
-  // LEGACY FRAME. Taking a reaction back now travels as a `ReactionMsg` with `removed` set, the
-  // same frame that placed it. This branch only ever sees entries written to the shared log before
-  // that change; no client sends one any more. Removal condition in
-  // `docs/wiki/legacy-compatibility.md`.
-  if (event === 'remove_reaction' && data.messageId && data.emoji) {
-    // Dated with the delivery time, which is the only clock this frame shape carries. It is
-    // therefore ordered after every placement that preceded it in the log, which is what it meant.
-    // Through the ONE reaction path, so a removal whose message is not here yet is kept for it.
-    const at = deliveryMeta?.queuedCreatedAt ?? Date.now();
-    await applyReactionFrame(
-      ctx,
-      convoKey,
-      senderNorm,
-      { messageId: String(data.messageId), emoji: String(data.emoji), at, removed: true },
-      undefined,
-      deliveryMeta?.queuedCreatedAt,
-      deliveryMeta?.queuedMessageId
+  // Retired live shapes (floor 1.12.0, docs/wiki/legacy-compatibility.md): only a client below the
+  // floor still sends them, so the drop ACCUSES rather than passing silently. The replay of the
+  // archive still reads them until 2027-02-14.
+  if (event === 'remove_reaction' || event === 'read_receipt') {
+    console.error(
+      `[LEGACY] DROPPED a live ${event} frame from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: a client below the floor sent a retired frame shape`
     );
     return true;
   }
 
   if ((event === 'pin' || event === 'unpin') && data.messageId) {
-    // `at` is the sender's clock, and the merge needs it. A frame from a client too old to send one
-    // is dated on receipt: later than anything we hold, which is the right answer for a frame
-    // arriving live, and the only one available. See `docs/wiki/legacy-compatibility.md`.
-    applyPin(convoKey, String(data.messageId), event === 'pin', Number(data.at) || Date.now());
+    // `at` is the sender's clock, and the merge needs it: every client above the floor sends it. A
+    // frame without one is refused, never dated on receipt (this device's clock is no sender's).
+    const at = Number(data.at);
+    if (!(at > 0)) {
+      console.error(
+        `[PINS] REFUSED a ${event} frame from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: it carries no \`at\``
+      );
+      return true;
+    }
+    applyPin(convoKey, String(data.messageId), event === 'pin', at);
     return true;
   }
 

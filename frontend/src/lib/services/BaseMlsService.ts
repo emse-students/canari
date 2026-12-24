@@ -1175,6 +1175,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private readonly openBulkIngests = new Map<BulkIngestHandle, BulkIngestPhase>();
   private nextBulkIngestHandle: BulkIngestHandle = 1;
+  /**
+   * Frames the running queue drain has taken in so far (reset when a drain starts). A drain that
+   * STARTED with one live frame and was then fed hundreds by a pull is a catch-up too: the edge's
+   * "real catch-up" test reads this count, never the start count alone.
+   */
+  private drainFramesTaken = 0;
 
   constructor(
     platform: 'web' | 'tauri',
@@ -3552,7 +3558,42 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   leadGroup(groupId: string): () => void {
-    return this.messageScheduler.leadGroup(groupId);
+    const release = this.messageScheduler.leadGroup(groupId);
+    // A GROUP THAT HAS NOTHING QUEUED WHEN ITS READER OPENS IT gets no "drained" edge from the loop
+    // (no frame of it will be applied), yet the rows an earlier turn of the round-robin left in an
+    // open window's buffer are its own: shown now, by the same proof.
+    if (this.messageScheduler.draining && this.messageScheduler.isGroupIdle(groupId)) {
+      this.announceGroupDrained(groupId);
+    }
+    return release;
+  }
+
+  /**
+   * Hands a leading group's drained edge (inside a real catch-up window only) to every observer holding rows ({@link BulkIngestObserver.onGroupDrained}),
+   * each isolated like the window's close: one refusing must not stop the next. Not awaited - the
+   * drain must not wait on a store - and every rejection is logged.
+   */
+  protected announceGroupDrained(groupId: string): void {
+    // ONLY INSIDE A REAL CATCH-UP: a drain that started with several frames (the overlay flag) OR
+    // has taken in more than one frame so far (a drain begun by one live frame and then fed by the
+    // pull). A live single-frame drain closes at once on its own, and announcing an edge for every
+    // ordinary message of the open conversation would be a store and a log line each for nothing.
+    const inCatchUp =
+      this.drainFramesTaken > 1 ||
+      [...this.openBulkIngests.values()].some((p) => p.bufferUi && p.showOverlay);
+    const windowOpen = [...this.openBulkIngests.values()].some((p) => p.bufferUi);
+    if (!windowOpen) return;
+    if (!inCatchUp) return;
+    for (const observer of this.bulkIngestObservers.slice()) {
+      if (!observer.onGroupDrained) continue;
+      try {
+        void Promise.resolve(observer.onGroupDrained(groupId)).catch((e: unknown) => {
+          console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+        });
+      } catch (e) {
+        console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+      }
+    }
   }
 
   /** @inheritdoc */
@@ -4345,6 +4386,7 @@ export abstract class BaseMlsService implements IMlsService {
       async (msg) => {
         const groupId = msg.groupId;
         recordQueueDrainMessage(groupId);
+        this.drainFramesTaken += 1;
 
         // group_reset control messages: ACK and ignore on both platforms.
         // The WebSocket reconnect is sufficient to re-sync state.
@@ -4428,6 +4470,15 @@ export abstract class BaseMlsService implements IMlsService {
               console.log(
                 `[QUEUE] Welcome for key group ${groupId.slice(0, 8)}... - not announced to the conversation layer`
               );
+            } else if (!installed && !this.getLocalGroups().includes(groupId)) {
+              // THE HANDLER RETURNED `true` (ACK) WITHOUT INSTALLING A GROUP THIS DEVICE DOES NOT
+              // HOLD: a Welcome for a group deleted server-side, or refused `CannotDecryptOwnMessage`
+              // with nothing held. The listener writes an `active` row for any group it is told of,
+              // which here would be a row for a group that does not exist on this device - so the
+              // verdict the handler already gave (`installed`, read ONCE above) is what decides.
+              console.log(
+                `[QUEUE] Welcome for ${groupId.slice(0, 8)}... installed nothing and the group is not held - ACKed, not announced to the conversation layer`
+              );
             } else {
               this.welcomeProcessedCallback?.(groupId, installed);
               // A re-admission's Welcome is what makes a `pending` conversation active again: a
@@ -4497,10 +4548,14 @@ export abstract class BaseMlsService implements IMlsService {
       {
         onDrainStart: (pendingCount) => {
           beginQueueDrainBench(pendingCount);
+          this.drainFramesTaken = 0;
           // Live drain: buffer decrypted messages for one grouped UI flush; show the overlay
           // only for a multi-message catch-up. endBulkIngest replays this exact phase.
           drainIngest = this.beginBulkIngest({ bufferUi: true, showOverlay: pendingCount > 1 });
         },
+        // THE CONVERSATION THE READER LEADS draws as soon as its own queue is proven empty, while
+        // the window stays open for everybody else's (`leadGroup`, the chat catch-up page).
+        onLeadGroupDrained: (groupId) => this.announceGroupDrained(groupId),
         onDrainEnd: async () => {
           // THE DRAIN'S CHECKPOINT, asked only by an id that needs it and only once the window has
           // closed (the `finally` below), so it coalesces with the flush `endBulkIngest` started.
@@ -4796,7 +4851,14 @@ export abstract class BaseMlsService implements IMlsService {
       // only for a row the SOCKET took in (`PULL_CROSSED_A_LIVE_ACK`); a lower bound for a later
       // page, which may leave after more acks - never claimed as more.
       const listedAfterAck = this.ackSerial;
-      await flush.catch(() => {});
+      await flush.catch(
+        swallowed(
+          '[PENDING]',
+          'ack flush ahead of a pull (the rows stay owed)',
+          'w',
+          routineFailure
+        )
+      );
       try {
         // The per-page silence deadline is the delivery API's own (`PENDING_PAGE_STALL_MS`): it is a
         // property of that request, and a second copy here is a second number to keep true.
@@ -6570,6 +6632,30 @@ export abstract class BaseMlsService implements IMlsService {
         this.replanOwedInvitations('add lock released');
       }
     }
+  }
+
+  /**
+   * Renews this device's add lock on `groupId` (see {@link IMlsService.renewAddLock}). A lock taken
+   * with no token (a server that predates it) cannot be renewed: said `not-held`, and it ends by its
+   * lifetime as it always did.
+   */
+  async renewAddLock(groupId: string): Promise<'renewed' | 'not-held' | 'lost' | 'unanswered'> {
+    const short = groupId.slice(0, 8);
+    const token = this.addLocksHeld.get(groupId);
+    if (!token) {
+      console.log(`[ADD_LOCK] ${short}... renew skipped - this device holds no renewable lock`);
+      return 'not-held';
+    }
+    const answer = await this.delivery.renewAddLock(groupId, token);
+    if (answer === undefined) return 'unanswered';
+    if (!answer) {
+      console.warn(
+        `[ADD_LOCK] ${short}... the lock this Add held is gone (expired or retaken) - the commit gate's epoch check is the fence now`
+      );
+      return 'lost';
+    }
+    console.log(`[ADD_LOCK] ${short}... lock renewed for a rebuild`);
+    return 'renewed';
   }
 
   /**

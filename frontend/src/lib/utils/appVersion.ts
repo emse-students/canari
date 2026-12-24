@@ -88,21 +88,6 @@ export type CallAnswerUnlockMode = 'off' | 'on';
  */
 export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
 
-/**
- * The server's switch for live replays (`platform_config.live_replays_mode`, published by
- * `/api/version` as `liveReplays.mode`): `off` - a live is deleted at its end; `on` - a live started
- * now is kept three days as a replay. Enforced by social-service at the START of a live, which fixes
- * it on the live row; this client names it for the admin page (docs/wiki/live-replays.md).
- */
-export type LiveReplaysMode = 'off' | 'on';
-
-/**
- * Every value of {@link LiveReplaysMode}. FIVE COPIES of these two strings exist (the SQL CHECK,
- * core's entity, social-service's reader, this, the admin page through this) and
- * `liveReplaysModesAgree.test.ts` fails the day one of them drifts.
- */
-export const LIVE_REPLAYS_MODES: readonly LiveReplaysMode[] = ['off', 'on'];
-
 export { MAIL_MODES, type MailMode };
 
 /**
@@ -144,7 +129,6 @@ export type ServerVersionInfo = {
   groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
   livesMode: LivesMode;
-  liveReplaysMode: LiveReplaysMode;
   mailMode: MailMode;
   /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
   pushMode: PushMode;
@@ -176,8 +160,6 @@ export type AppVersionCheckResult = {
   callRelay: CallRelay;
   /** Whether the server lets lives answer; `off` until a server has said otherwise. */
   livesMode: LivesMode;
-  /** Whether lives are kept as replays (the client asks for them only then); `off` until a server has said otherwise. */
-  liveReplaysMode: LiveReplaysMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
   /**
@@ -272,16 +254,6 @@ function normalizeLivesMode(raw: unknown): LivesMode {
 }
 
 /**
- * The live-replays mode a `/api/version` body carries (`liveReplays.mode`). ABSENT OR UNKNOWN READS
- * AS `off`: a server that does not publish the switch has no replay, and the client then never asks
- * for one (`withReplays` is sent only when this reads `on`).
- */
-function normalizeLiveReplaysMode(raw: unknown): LiveReplaysMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return LIVE_REPLAYS_MODES.find((known) => known === mode) ?? 'off';
-}
-
-/**
  * The mail mode a `/api/version` body carries (`mail.mode`). ABSENT OR UNKNOWN READS AS `off`: a
  * server that does not publish the switch has no Mail tab to offer, so the tab stays hidden.
  */
@@ -328,7 +300,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     minClientVersion?: unknown;
     maintenance?: unknown;
     calls?: unknown;
-    liveReplays?: unknown;
     mail?: unknown;
     push?: unknown;
     lives?: unknown;
@@ -350,7 +321,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     groupCallsMode: normalizeGroupCallsMode(obj.calls),
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
-    liveReplaysMode: normalizeLiveReplaysMode(obj.liveReplays),
     mailMode: normalizeMailMode(obj.mail),
     pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
@@ -374,7 +344,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   maintenance: PlatformMaintenanceInfo;
   calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
-  liveReplays: { mode: LiveReplaysMode };
   mail: { mode: MailMode };
   push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
@@ -390,7 +359,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     maintenance: info.maintenance,
     calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
-    liveReplays: { mode: info.liveReplaysMode },
     mail: { mode: info.mailMode },
     push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
@@ -484,16 +452,12 @@ export async function fetchServerAppVersionOnce(
 
 /**
  * Retries `/api/version` with per-attempt timeout (mobile cold start / slow networks).
- * `onFirstAttempt` is told when the FIRST rung settled, answer or not, so a reader that must not sit
- * through the whole ladder (a feed read) can stop waiting on the fact, not on a clock.
  */
 export async function fetchServerAppVersionReliable(
-  fetchFn: typeof fetch = fetch,
-  onFirstAttempt?: () => void
+  fetchFn: typeof fetch = fetch
 ): Promise<ServerVersionInfo | null> {
   for (let attempt = 0; attempt < VERSION_FETCH_RETRIES; attempt++) {
     const info = await fetchServerAppVersionOnce(fetchFn);
-    if (attempt === 0) onFirstAttempt?.();
     if (info) return info;
     if (attempt < VERSION_FETCH_RETRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, VERSION_RETRY_DELAY_MS));
@@ -524,7 +488,6 @@ export function buildAppVersionCheckResult(
     groupCallsMode: serverInfo?.groupCallsMode ?? 'off',
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
-    liveReplaysMode: serverInfo?.liveReplaysMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
     pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',

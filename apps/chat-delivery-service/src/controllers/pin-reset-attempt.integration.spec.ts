@@ -227,36 +227,53 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     };
   };
   /**
-   * Polls until `predicate` holds on the database - the fact itself ends the wait, never a delay -
-   * and fails the case after {@link MAX_POLLS} reads rather than spinning for the suite's timeout.
+   * Reads until `sql` returns a row - the fact itself ends the wait, never a delay and never a read
+   * COUNT (a count is a clock: on a loaded box the waiter had not reached its lock yet when the old
+   * bound ran out). The wait ends by a proof instead: `waiter` is the operation expected to block;
+   * once it has settled it can no longer become blocked, so one last read decides, and an unobserved
+   * block is then a real failure of the case. The suite's own timeout is only the safety net.
    */
-  const MAX_POLLS = 5_000;
-  const pollUntil = async (what: string, sql: string, params: unknown[]) => {
-    for (let polls = 0; polls < MAX_POLLS; polls++) {
+  const pollUntil = async (
+    what: string,
+    sql: string,
+    params: unknown[],
+    waiter: Promise<unknown>
+  ) => {
+    let settled = false;
+    void waiter.then(
+      () => (settled = true),
+      () => (settled = true)
+    );
+    for (;;) {
+      const settledBefore = settled;
       if (((await q(sql, params)) as unknown[]).length > 0) return;
+      if (settledBefore) {
+        throw new Error(`${what}: not observed, and the waiting operation already settled`);
+      }
     }
-    throw new Error(`${what}: not observed after ${MAX_POLLS} reads`);
   };
-  /** Until some backend waits on `pid`'s locks. */
-  const waitUntilBlockedBy = (pid: number) =>
+  /** Until some backend waits on `pid`'s locks; `waiter` is the operation that should be blocked. */
+  const waitUntilBlockedBy = (pid: number, waiter: Promise<unknown>) =>
     pollUntil(
       `a backend blocked by ${pid}`,
       `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-      [pid]
+      [pid],
+      waiter
     );
   /**
    * Until some backend waits for `userId`'s enrolment lock (`takeEnrolmentLock`): the advisory lock
    * on `hashtextextended('enrolment:<userId>', 0)`, a bigint key Postgres shows split into its high
    * (`classid`) and low (`objid`) 32 bits.
    */
-  const waitUntilWaitingForEnrolment = (userId: string) =>
+  const waitUntilWaitingForEnrolment = (userId: string, waiter: Promise<unknown>) =>
     pollUntil(
       `a backend waiting for the enrolment lock of ${userId}`,
       `SELECT 1 FROM pg_locks, (SELECT hashtextextended($1, 0) AS v) k
         WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
           AND classid::bigint = ((k.v >> 32) & 4294967295)
           AND objid::bigint = (k.v & 4294967295)`,
-      [`enrolment:${userId}`]
+      [`enrolment:${userId}`],
+      waiter
     );
   const countOf = async (table: string, userId: string) =>
     (
@@ -561,7 +578,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         return held.size;
       });
       const resetting = reset(user, attemptFor(salt));
-      await waitUntilBlockedBy(await gate.pid);
+      await waitUntilBlockedBy(await gate.pid, resetting);
       gate.release();
       const [answer, seated] = await Promise.all([resetting, admit]);
       expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
@@ -594,7 +611,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     });
     const attempt = attemptFor(salt);
     const resetting = reset(user, attempt).catch((e: unknown) => e);
-    await waitUntilBlockedBy(await atHome.pid);
+    await waitUntilBlockedBy(await atHome.pid, resetting);
     // While the reset waits: d1 seated in a new group, committed; then a send holds that group.
     await q(
       `INSERT INTO dm_device_group_memberships ("userId", "deviceId", "groupId", status) VALUES ($1, 'd1', $2, 'active')`,
@@ -644,7 +661,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       await atHome.hold(m);
     });
     const resetting = reset(user, attemptFor(salt));
-    await waitUntilBlockedBy(await atHome.pid);
+    await waitUntilBlockedBy(await atHome.pid, resetting);
     // THE CONTROLLER ITSELF, not a copy of what it does: a registration that wrote its key package
     // outside the enrolment lock would never be seen waiting below, and the case would fail there.
     const registration = devices.registerDevice(
@@ -653,7 +670,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       user
     );
     // The registration waits on the reset, which holds the account's enrolment lock.
-    await waitUntilWaitingForEnrolment(user);
+    await waitUntilWaitingForEnrolment(user, registration);
     atHome.release();
     await holder;
     await expect(resetting).resolves.toEqual({ ok: true, devicesPurged: 1, outcome: 'applied' });
@@ -803,13 +820,19 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       return (await forShare(m, 'd1')).length;
     });
     const resetting = reset(user, attemptFor(salt));
-    await waitUntilBlockedBy(await gate.pid);
+    await waitUntilBlockedBy(await gate.pid, resetting);
     gate.release();
     const [answer, d1Held] = await Promise.all([resetting, other]);
     expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
     // The reset had touched no key package while it waited: d1 was still there to read.
     expect(d1Held).toBe(1);
     expect(await footprintOf(user)).toEqual(NOTHING_LEFT);
+  });
+
+  it('a wait for a block that never comes fails once its operation settled, not after a read count', async () => {
+    await expect(
+      pollUntil('nothing', `SELECT 1 WHERE false`, [], Promise.resolve())
+    ).rejects.toThrow('already settled');
   });
 
   it('the retention prune deletes only attempts past the window', async () => {

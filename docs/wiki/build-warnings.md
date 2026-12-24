@@ -43,19 +43,27 @@ platform check), so importing the module costs nothing there.
 
 ## Chunk size
 
-The ">500 kB after minification" warning, measured on 2026-12-08:
+The ">500 kB after minification" warning, measured on 2026-12-24 (a sourcemapped build, composition
+read from the map's `sourcesContent`; the chunk had been 1,058.59 kB on 2026-12-08 and the limit of
+1060 had silently been overrun):
 
 | Chunk | Size | What it is |
 | --- | --- | --- |
-| shared app chunk | 1,058.59 kB (324 kB gzip) | the application code every route shares: stores, MLS client, services, Tauri glue |
-| `mediabunny` chunk | 763.69 kB (195 kB gzip) | the video encoder, already a lazy `import()` (loaded when a video is prepared) |
+| shared app chunk | 1,173.35 kB (358 kB gzip) | the session core every signed-in route shares |
+| `mediabunny` chunk | 769.91 kB (197 kB gzip) | the video encoder, already a lazy `import()` (loaded when a video is prepared) |
 
-The encoder is split as far as it can be. The shared chunk is the app itself and would need a
-route-level re-architecture, not a configuration trick. `build.chunkSizeWarningLimit` in
-`vite.config.js` is therefore set to 1060 (the measured size, rounded up): the warning returns the
-day the shared chunk grows past it, which is the signal to split again. Re-measure and move the
-number with a reason here, never to a round figure. The split that removes the raise is planned
-for 1.10.0: [backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-1-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
+What the shared chunk holds, by source size: `utils/chat` ~1.1 MB of source (messaging helpers),
+`BaseMlsService` 615 kB, `composables/session` 396 kB, `mls-client/messagePipeline` 330 kB,
+`CallService` 317 kB, `utils/graine` 310 kB, `useMessaging` 299 kB, the Paraglide messages 280 kB,
+`useConversations` 197 kB, `useChannelWorkspaces` 168 kB. These are the boot path of a signed-in
+account, not route code: `useChatSession` builds the `CallService` synchronously at login, and an
+incoming ring arrives through it, so a lazy call service would put a dynamic import on the ring's
+critical path (frontend/modules/calls.md). Nothing here splits without a behaviour change that only a built app on a
+phone proves. `build.chunkSizeWarningLimit` in `vite.config.js` is therefore set to 1180 (the
+measured size, rounded up): the warning returns the day the shared chunk grows past it, which is
+the signal to split again. Re-measure and move the number with a reason here, never to a round
+figure. The split that removes the raise:
+[backlog entry](backlog.d/boot-render-and-load-performance.md#p3---split-the-shared-12-mb-app-chunk-then-drop-the-raised-chunk-size-limit).
 
 ## Why every line printed twice
 

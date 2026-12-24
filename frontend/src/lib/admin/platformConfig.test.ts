@@ -21,7 +21,6 @@ const CONFIG: PlatformConfig = {
   pushMode: 'full',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
-  liveReplaysMode: 'on',
   mailMode: 'on',
   groupCallsMode: 'off',
   callRelay: 'none',
@@ -94,9 +93,6 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ groupCallsMode: 'off' }, CONFIG)).toBe(
       m.admin_platform_confirm_group_calls()
     );
-    expect(platformConfirmation({ liveReplaysMode: 'off' }, CONFIG)).toBe(
-      m.admin_platform_confirm_live_replays()
-    );
     expect(platformConfirmation({ mailMode: 'off' }, CONFIG)).toBe(m.admin_platform_confirm_mail());
     expect(platformConfirmation({ retentionReelDays: 30 }, CONFIG)).toBe(
       m.admin_platform_confirm_retention()
@@ -116,8 +112,6 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ callsMode: 'audio_video' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ retentionReelDays: 400 }, CONFIG)).toBeNull();
     expect(platformConfirmation({ mailMode: 'on', pushMode: 'wake' }, CONFIG)).toBeNull();
-    expect(
-      platformConfirmation({ groupCallsMode: 'mesh', liveReplaysMode: 'on' }, CONFIG)
-    ).toBeNull();
+    expect(platformConfirmation({ groupCallsMode: 'mesh' }, CONFIG)).toBeNull();
   });
 });

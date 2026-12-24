@@ -169,6 +169,24 @@ export async function awaitUserRouting(channelId, userId, wanted, timeoutMs = 60
 }
 
 /**
+ * Whether `userId` has a key-group departure in progress in `groupId` (`dm_seat_evictions`.`owedDeparture`
+ * set): the FACT a held departure row waits on, never a clock. Read-only.
+ *
+ * @param {string} groupId the key group
+ * @param {string} userId matched case-insensitively
+ * @returns {boolean}
+ */
+export function departureOwed(groupId, userId) {
+  if (!groupId || !userId) throw new Error('departureOwed needs a group and a user');
+  const found = rows(
+    psql(
+      `SELECT 1 FROM dm_seat_evictions WHERE "groupId" = '${groupId}' AND lower("userId") = lower('${userId}') AND "owedDeparture" IS NOT NULL`
+    )
+  );
+  return found.length > 0;
+}
+
+/**
  * The community's own distribution group and its delivery roster, for the comparison that gives a
  * salon result its meaning.
  *

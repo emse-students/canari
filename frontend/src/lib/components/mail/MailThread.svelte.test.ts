@@ -11,6 +11,8 @@ vi.mock('./MailSenderAvatar.svelte', async () => ({
 }));
 
 const downloadDecryptedFile = vi.hoisted(() => vi.fn(async () => {}));
+const openExternal = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('$lib/utils/openExternal', () => ({ openExternal }));
 vi.mock('$lib/utils/fileDownload', () => ({ downloadDecryptedFile }));
 vi.mock('./MailAttachmentViewer.svelte', async () => ({
   default: (await import('./MailAttachmentViewer.test-helper.svelte')).default,
@@ -92,6 +94,7 @@ async function render(
     warmUp: vi.fn(),
   };
   const onCompose = vi.fn();
+  const onComposeMessage = vi.fn();
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailThread, {
@@ -106,7 +109,7 @@ async function render(
       onAction: vi.fn(),
       onMore: vi.fn(),
       onCompose,
-      onComposeMessage: vi.fn(),
+      onComposeMessage,
       onReact,
     },
   });
@@ -124,6 +127,7 @@ async function render(
   return {
     target,
     onCompose,
+    onComposeMessage,
     onReact,
     client,
     unsubscribeOutbox,
@@ -466,5 +470,46 @@ describe('MailThread after a send is accepted', () => {
     sendAnswered(null);
     flushSync();
     expect(client.api.conversation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MailThread unsubscribe (List-Unsubscribe, client side only)', () => {
+  it('opens the composer prefilled when the header names a mailto', async () => {
+    const mail = { ...message('1', 1), listUnsubscribe: '<mailto:leave@x.example>' };
+    const { target, onComposeMessage } = await render([mail]);
+    const button = target.querySelector<HTMLButtonElement>('[data-mail-unsubscribe]')!;
+    expect(button.textContent).toContain('Se désabonner');
+    button.click();
+    expect(onComposeMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: 'unsubscribe' })
+    );
+  });
+
+  it('is absent without a usable header', async () => {
+    const plain = await render([message('1', 1)]);
+    expect(plain.target.querySelector('[data-mail-unsubscribe]')).toBeNull();
+    const http = await render([{ ...message('2', 1), listUnsubscribe: '<http://x.example/u>' }]);
+    expect(http.target.querySelector('[data-mail-unsubscribe]')).toBeNull();
+  });
+});
+
+describe('MailThread unsubscribe: https click and the Junk folder', () => {
+  it('opens an https entry through openExternal without a site handoff', async () => {
+    openExternal.mockClear();
+    const mail = { ...message('1', 1), listUnsubscribe: '<https://x.example/u?id=1>' };
+    const { target, onComposeMessage } = await render([mail]);
+    target.querySelector<HTMLButtonElement>('[data-mail-unsubscribe]')!.click();
+    expect(openExternal).toHaveBeenCalledWith('https://x.example/u?id=1', { siteHandoff: false });
+    expect(onComposeMessage).not.toHaveBeenCalled();
+  });
+
+  it('shows no link for a Junk copy of a thread (the thread already leaves Junk out; unsubscribeOffer holds the rule)', async () => {
+    const spam = {
+      ...message('1', 1),
+      folderId: '4',
+      listUnsubscribe: '<https://x.example/u>',
+    };
+    const { target } = await render([{ ...message('2', 1), date: 1 }, spam]);
+    expect(target.querySelector('[data-mail-unsubscribe]')).toBeNull();
   });
 });

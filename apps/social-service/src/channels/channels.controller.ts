@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   Param,
   Patch,
@@ -16,32 +17,42 @@ import {
 } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
+import { REVALIDATE_CACHE_CONTROL } from '../common/revalidate';
 import { Throttle } from '@nestjs/throttler';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { COMMUNITY_BOOT_READS_MAX, ChannelService, roleLabelOfBody } from './channel.service';
 import {
-  type AcceptWorkspaceInviteDto,
-  type ChannelInviteDto,
-  type ChannelLeaveDto,
-  type ChannelUpdateRoleDto,
-  type CreateChannelDto,
-  type CreateWorkspaceDto,
-  type CreateWorkspaceInviteDto,
+  AcceptWorkspaceInviteDto,
+  ChannelInviteDto,
+  ChannelLeaveDto,
+  ChannelUpdateRoleDto,
+  CreateChannelDto,
+  CreateWorkspaceDto,
+  CreateWorkspaceInviteDto,
   type GetChannelMessagesQuery,
-  type PublishDistributionGroupInfoDto,
-  type RenameChannelDto,
-  type ReorderChannelsDto,
-  type ReorderWorkspacesDto,
-  type SendChannelMessageDto,
-  type SetChannelNotificationLevelDto,
-  type UpdateChannelImageDto,
-  type UpdateChannelAccessDto,
-  type UpdateWorkspaceHistoryVisibilityDto,
-  type UpdateWorkspaceMemberRoleDto,
+  PublishDistributionGroupInfoDto,
+  RenameChannelDto,
+  ReorderChannelsDto,
+  ReorderWorkspacesDto,
+  SendChannelMessageDto,
+  SetChannelNotificationLevelDto,
+  UpdateChannelImageDto,
+  UpdateChannelAccessDto,
+  UpdateWorkspaceHistoryVisibilityDto,
+  UpdateWorkspaceMemberRoleDto,
   CHANNEL_NOTIFICATION_LEVELS,
   CHANNEL_WRITE_POLICIES,
 } from './dto/channel.dto';
-import { type SetRoleLabelDto, type SetRolePermissionDto } from './dto/channel-permission.dto';
+import { SetRoleLabelDto, SetRolePermissionDto } from './dto/channel-permission.dto';
+import {
+  AdvanceReadMarkBodyDto,
+  ChannelVoteBodyDto,
+  ClearWorkspaceUnreadBodyDto,
+  DeleteWorkspaceBodyDto,
+  MarkChannelReadBodyDto,
+  PinMessageBodyDto,
+  TypingBodyDto,
+} from './dto/channel-bodies.dto';
 import { LiveGraineSessionsDto } from './dto/live-graine-sessions.dto';
 import { ConfirmSealedStateRecordDto, PutSealedStateRecordDto } from './dto/sealed-state-write.dto';
 import { SealedStateService } from './sealed-state.service';
@@ -194,7 +205,7 @@ export class ChannelsController {
   clearWorkspaceUnread(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() body: { upTo?: unknown }
+    @Body() body: ClearWorkspaceUnreadBodyDto
   ) {
     return this.service.clearWorkspaceUnread(
       workspaceId,
@@ -223,6 +234,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/distribution-group')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   getDistributionGroup(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
@@ -284,6 +296,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/distribution-group')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   getChannelDistributionGroup(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
@@ -540,6 +553,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/members')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   listChannelMembers(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
@@ -576,7 +590,7 @@ export class ChannelsController {
   deleteWorkspace(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
-    @Body() body?: { confirmationName?: string }
+    @Body() body?: DeleteWorkspaceBodyDto
   ) {
     return this.service.deleteWorkspace(
       workspaceId,
@@ -662,6 +676,7 @@ export class ChannelsController {
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspaces/:workspaceId/members')
+  @Header('Cache-Control', REVALIDATE_CACHE_CONTROL)
   listWorkspaceMembers(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string,
@@ -781,7 +796,7 @@ export class ChannelsController {
   async typing(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
-    @Body() body: { typing?: boolean }
+    @Body() body: TypingBodyDto
   ) {
     await this.service.publishTyping(
       channelId,
@@ -825,7 +840,7 @@ export class ChannelsController {
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
     @Param('messageId') messageId: string,
-    @Body() body: { pinned?: boolean }
+    @Body() body: PinMessageBodyDto
   ) {
     await this.service.setMessagePinned(
       channelId,
@@ -854,7 +869,7 @@ export class ChannelsController {
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
     @Param('messageId') messageId: string,
-    @Body() body: { optionIds?: string[] }
+    @Body() body: ChannelVoteBodyDto
   ) {
     return this.service.votePoll(
       channelId,
@@ -891,7 +906,7 @@ export class ChannelsController {
   async markRead(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
-    @Body() body?: { at?: unknown }
+    @Body() body?: MarkChannelReadBodyDto
   ) {
     const at = typeof body?.at === 'number' ? body.at : undefined;
     await this.service.markChannelRead(channelId, xUserId.trim().toLowerCase(), at);
@@ -907,7 +922,7 @@ export class ChannelsController {
   async advanceReadMark(
     @Headers('x-user-id') xUserId: string,
     @Param('channelId') channelId: string,
-    @Body() body: { at?: unknown; serverAt?: unknown }
+    @Body() body: AdvanceReadMarkBodyDto
   ) {
     const moved = await this.service.advanceChannelReadMark(
       channelId,

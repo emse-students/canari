@@ -95,9 +95,11 @@ maybe('association slug derivation against PostgreSQL', () => {
   });
 
   it("seeded 'club' and 'club-2', 'Club' becomes 'club-3' with exactly ONE audience row", async () => {
+    // Three NAMES that fold to one slug: the same name with the same audience would now be refused
+    // (association-name-space.ts), and the slug walk is what this test is about.
     await create('Club');
-    await create('Club');
-    const third = await create('Club');
+    await create('Club!');
+    const third = await create('Club?');
 
     expect(third.slug).toBe('club-3');
     expect(await slugsNamed('club')).toEqual(['club', 'club-2', 'club-3']);
@@ -115,7 +117,7 @@ maybe('association slug derivation against PostgreSQL', () => {
   });
 
   it('two concurrent creates of one name both succeed with distinct slugs', async () => {
-    const [a, b] = await Promise.all([create('Photo'), create('Photo')]);
+    const [a, b] = await Promise.all([create('Photo'), create('Photo!')]);
 
     expect(a.slug).not.toBe(b.slug);
     expect(await slugsNamed('photo')).toEqual(['photo', 'photo-2']);
@@ -178,7 +180,7 @@ maybe('association slug derivation against PostgreSQL', () => {
     );
     try {
       await create('Renamed');
-      const second = await create('Renamed');
+      const second = await create('Renamed!');
 
       expect(second.slug).toBe('renamed-2');
     } finally {

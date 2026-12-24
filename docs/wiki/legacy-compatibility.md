@@ -38,7 +38,14 @@ reads `1.12.0` (both do).
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
 | A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
 | The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
-| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
+| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the live half of the four dated shims 2026-12-24, their replays on 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); the `DEVICE_REVOKED` wording waits for 2026-12-31 |
+
+### The live replays field of `/api/version`, published as a constant (2026-12-24)
+
+The platform switch `live_replays_mode` is gone ([live-replays](live-replays.md#the-platform-switch-is-removed-2026-12-24)),
+but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionService`), because every build from
+`1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
+**Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
@@ -294,7 +301,7 @@ build sends, so it deploys only to an estate whose floor already reads `1.6.6`.*
 | An institution's republication request accepted by a build that never showed its audience (nothing to remove) | #2965, `v1.6.3` | **CLOSED**: no floor build can meet the stuck case |
 | A creator managing two BDEs reading an old build's generic creation error (nothing to remove) | #2986, `v1.6.3` | **CLOSED** |
 | A post whose comments are withheld (`canSeeComments`), a live chat withheld (`withheld`), a moderation tombstone (`removedByModeration`) drawn by a build that knows none of them (nothing to remove) | #2998, #3014, #2999, `v1.6.5` | **CLOSED**: three dead controls no floor build draws |
-| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired), `readers: []` on `GET /api/associations/read-grants`, and the tolerant `canSeeComments === false` / live `chatWithheld` branches of the client | the admin sheet of builds before 2026-12-23, and any client of a post served before it | **OPEN**: removed once the floor passes the stable that carries the retirement ([backlog](backlog.d/withheld-client-branches-removal.md)) |
+| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired), `readers: []` on `GET /api/associations/read-grants`, and the tolerant `canSeeComments === false` / live `chatWithheld` branches of the client | the admin sheet of builds before 2026-12-23, and any client of a post served before it | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT ([backlog](backlog.d/withheld-client-branches-removal.md)) |
 | The CanaReels modes `singlePhotos`, `singleMedia` and the link kept out without `withLinks` (`full-screen-post-sql.ts`) | #3056, #3062, #3074, `v1.6.6` | **REMOVED** (2026-11-11, five entries): one clause, `FULL_SCREEN_POST_SQL`, read by `multiMedia` alone, links allowed; the three DTO fields are gone (the whitelisting pipe strips them, so a floor client that still sends them gets the same list); the cache key keeps `+carousel-links`, the one every floor client already used. A stale web tab of a pre-`1.6.6` bundle degrades rather than breaks: a `v1.6.5` bundle receives the link posts and drops them, and a tab older than `multiMedia` gets the reels only. The floor does not reach a web tab left open, so this is the tolerated cost; `list-posts-query.dto.spec.ts` pins the strip (never a `400`) |
 | The client sending `singlePhotos`, `singleMedia` and `withLinks` beside `multiMedia` (`buildListPostsSearchParams`) | server version, not a floor | **REMOVED** in the same pull request: the client sends `multiMedia=true` alone |
 | `kind=reel` on `feed=all` read as `feed=reels` | #2990, `v1.6.3` (server) | **kept**: the client switch to `feed=reels` is not made, so the floor that retires it is the stable that will carry it, then a week of `[LEGACY]` silence |
@@ -404,7 +411,7 @@ REST: those rows need a count, then a migration.
 | Post `images` field (in and out, `posts.service.ts`; had no entry here) | clients sending `media` | not established | `posts.images` is the column itself | DTO + normaliser | NOT removed: the client switch is undated; find it before judging |
 | Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | `else` arm + migration | owed: log read + count + migration |
 | Graine v1 reader | 0 unsigned rows | NO | 373 rows (2026-10-14; re-read 2026-11-14: unchanged, newest 2026-10-09, 0 unsigned rows written since) | - | revisit 2027-10-13 |
-| `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id`, no `message_id` | live peers (met) AND archive retention | live half YES, archive NO | Redis history streams | per entry | dates 2026-11-13 to 2026-12-15 stand |
+| `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | live YES (floor `1.12.0`); archive NO until 2027-02-14 (the trim runs per write, a quiet key lives up to 90 days past its last write) | Redis history streams | per entry | live branches REMOVED 2026-12-24, replay branches re-dated 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); `message_id` stays, premise refuted |
 | Refresh cookie on `tauri://localhost` | floor AND a desktop measurement | floor YES, measurement NO | none | - | unchanged |
 | MiConnect `formation`/`promo` claims | WP9 | NO (not a version) | Authentik attributes | - | unchanged |
 | `GET /history` bare array | replacement shipped, then floored | NO (never shipped) | none | - | unchanged |
@@ -448,6 +455,18 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 ---
 
 ## The diary
+
+### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
+
+**What:** a form may carry `section_block` and `confirmation_block` items and a short question the `date` or `time` format
+([forms](frontend/modules/forms.md#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)).
+**What an old app does:** it draws a section or a confirmation block as a text-like block in the body (never
+required, so nothing blocks; the form is one long page, the confirmation read before the send). A `date` or `time` question is a
+plain text field with no format check on the page; the SERVER judges it, and a wrong value comes back as the
+coded 400 `FORM_ANSWER_FORMAT_INVALID`, which the old app words from the CODE alone (the generic "une de tes
+reponses n'a pas le format demande", never the `not_a_date` / `not_a_time` problem the new page words per question).
+**Removal:** none to write - there is no branch to delete; the note stays until `minClientVersion` is at or above
+the first build carrying the pages (floor rule above), when the sentence about old apps goes.
 
 ### The referents' push left the opt-in set (2026-12-23, removal at floor `1.12.3`)
 
@@ -1917,62 +1936,6 @@ log when they take that arm, so the traffic is measurable before the date rather
 halves are sent, a key missing from a native table is invisible, because the phone silently shows
 the server's wording and it looks deliberate. `nativeStrings.test.ts` is what closes that.
 
-### 2026-11-13 - history rows with no `sender_device_id`
-
-**Site:** `historyTypes.ts` (`HistoryStreamRow.sender_device_id?`) and the `kind === 'own-message'`
-arm of the replay's catch in `frontend/src/lib/utils/chat/history.ts`.
-**Shim:** the replay skips a row whose `sender_device_id` is this device before offering it to MLS. A
-row written before 2026-08-15 has no such field, so it still reaches MLS and is still recognised by
-its refusal - `CannotDecryptOwnMessage`, classified at the throw in `mls-core`. That arm is the shim;
-the skip is the mechanism.
-**Why the field and not `sender_id`:** the archive is ONE stream per group and must hold this
-device's own frames, because every other member reads it. The user cannot discriminate - the same
-account's other device wrote frames that are both decryptable and wanted. Only the device can.
-**On removal:** delete the `ownFramesSkipped++` line in the catch, keep the classification itself,
-and make `sender_device_id` non-optional in `HistoryStreamRow`.
-**Cost of keeping it:** none in traffic. The old rows are still handed to MLS to be refused, which is
-what happened before the field existed; the fix only stopped that from being the design.
-
-### 2026-11-15 - `remove_reaction` as a system event
-
-**Site:** `systemMessageHandler.ts` (live) and `historySystemEvents.ts` (replay), the
-`remove_reaction` branches.
-**Shim:** both branches translate the old frame into `applyReaction(..., removed = true)`, dated with
-the entry's own delivery time because that frame shape carries no timestamp of its own.
-**Replacement:** taking a reaction back is the SAME `ReactionMsg` that placed it, with `removed` set -
-so both legs of one operation have one shape and both carry the `at` the merge orders on.
-**On removal:** delete both branches, and drop `remove_reaction` from the silent-event list in
-`proto_fields.rs`.
-**Cost of keeping it:** a removal replayed from an old stream entry is ordered by its delivery time
-rather than by the sender's clock. Only distinguishable if a placement and its removal were sent
-within the same delivery, which cannot happen - the outbox serialises them.
-
-### 2026-11-15 - `pin`/`unpin` with no `at`, and a pinned set stored as a bare array
-
-**Site:** `systemMessageHandler.ts` (live) and `historySystemEvents.ts` (replay), the `pin`/`unpin`
-branches; `mergePinEntries` and `parseStored` in `pinStore.svelte.ts`.
-**Shim:** three readings of the same missing clock. An undated frame arriving LIVE is dated on
-receipt - later than anything held, the right answer for a frame arriving now and the only one
-available. An undated frame REPLAYED is dated by its position in the shared log
-(`parseServerTimestampMs`), the best clock a replay has. A `pins` array of bare id strings - the shape
-shipped for one commit on 2026-08-16, and the shape of every `canari_pins_*` entry written before it -
-is read at `at: 0`, so any dated statement about the same message beats it.
-**Replacement:** the frame carries `at` on both legs, exactly as a reaction's two legs do, and the
-register is a last-write-wins entry per message with dated tombstones for the unpins.
-**On removal:** delete the three `Number(data.at) ||` fallbacks, the `typeof raw === 'string'` arm of
-`mergePinEntries`, and the `Array.isArray(parsed)` arm of `parseStored`.
-**This one has a SECOND store behind it, and the date does not cover it.** The stored register
-(`canari_pins_*`, per account since 2026-11-12 as `canari_pins:v1:<account>:<conversation>` - see
-[the entry below](#2027-02-12---the-pin-register-stored-under-the-conversation-alone-canari_pins_conversation),
-which moves the old copies without rewriting their shape) is `localStorage` on each device, which nothing on the server can reach and no retention window bounds.
-The `Array.isArray` arm may only go once every device has rewritten its own entry - which happens on
-the first pin change in each conversation - so on the date, delete the two frame-shape fallbacks and
-re-read that arm as its own question.
-**Cost of keeping it:** an undated pin loses every tie against a dated one, so a device that pinned on
-an old client and a device that unpinned on a new one converge on unpinned even if the pin came
-second. The user can always pin again; the reverse - a resurrected pin nobody can explain - is the
-outcome the dating exists to prevent.
-
 ### 2027-02-12 - the pin register stored under the conversation alone (`canari_pins_<conversation>`)
 
 **Site:** `takeLegacyRegister` and `legacyKey` in `pinStore.svelte.ts`.
@@ -1992,21 +1955,28 @@ conversation nobody opened in three months), then delete both functions. Three m
 change, so that a device opened even rarely has moved what it holds.
 **Cost of keeping it:** one `getItem` on the first read of a conversation that has no register yet.
 
-### 2026-11-15 - `read_receipt` naming message ids
+### 2026-12-24 - the LIVE branches of four shims removed; the replay branches stand until 2027-02-14
 
-**Site:** `systemMessageHandler.ts` (live) and `historySystemEvents.ts` (replay), the `read_receipt`
-branches; and the per-message `readBy` / `readAt` still sitting inside encrypted rows written before
-the change.
-**Shim:** a receipt is translated into a watermark - the latest instant among the named messages THIS
-DEVICE HOLDS. An id it does not hold contributes nothing, which is the only honest reading: the frame
-names messages, and without one there is no instant to compare against.
-**Replacement:** `read_watermark`, one monotone instant per participant merged as `max`. See
-[history-reconciliation](protocols/history-reconciliation.md#read-state-becomes-a-watermark).
-**On removal:** delete both branches and the `event === 'read_receipt'` half of their conditions.
-Nothing else has to move - the stored `readBy`/`readAt` are already ignored on read, and the watermark
-column is additive (SQLite v6).
-**Cost of keeping it:** a receipt for messages this device never had reads as no read state at all,
-where the sender did read something. It corrects itself on the next watermark that peer sends.
+The dated live paths are gone: a live `remove_reaction`, a live `read_receipt` naming message ids and a
+live `pin`/`unpin` with no `at` have no sender any more (floor `1.12.0` on both estates, every client
+at or above it sends the replacements). A live pin frame with no positive `at` is now REFUSED with a
+`[PINS] REFUSED` error line instead of being dated on receipt. Removed with their tests:
+the live `remove_reaction` branch, the `read_receipt` arm of the live read-state branch, the live pin
+fallback.
+
+**The REPLAY branches stay, re-dated to 2027-02-14.** The history stream's age trim (`XTRIM MINID` at
+`RETENTION_WINDOW_MS`, 90 days) runs on the WRITE path only, and the key's 90-day expiry is reset on
+each write. A quiet group therefore keeps its rows up to about 180 days after its last write: rows from
+before 2026-08-17 can survive in groups last written between about 2026-09-25 and 2026-11-13, until
+about 2027-02-13. Until then the replay still reads `remove_reaction` (`historySystemEvents.ts`), a
+`read_receipt` naming ids (and its entry in `REPLAY_EVENTS_UNDER_THE_MARK`), a `pin`/`unpin` dated by its
+log position when it has no `at`, and a row with no `sender_device_id` (the `own-message` catch arm and
+its `ownFramesSkipped` count). On 2027-02-14 delete those, make `sender_device_id` non-optional and
+re-run the count of undated rows.
+
+**Kept, each for its own reason.** The `Array.isArray(parsed)` arm of `parseStored` and the bare-id arm
+of `mergePinEntries` read a `localStorage` register no date bounds. `proto_fields.rs` still lists
+`read_receipt` and `remove_reaction` as silent push events: native code verified only by compiling.
 
 ---
 
@@ -2095,7 +2065,7 @@ sealed under one key PER DIRECTION, `exportSecret(groupId, 'mls-webrtc-media-v2'
 role>', 32)` (`frontend/src/lib/utils/callKeys.ts`), and every frame's AES-GCM additional data starts
 with `canari-call-v2|<audio|video>` (`frontend/src/lib/utils/callFrameAad.ts`). Before it, both
 directions shared one `mls-webrtc-media` key and audio carried no additional data
-([calls](frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+([calls](frontend/modules/calls-p2p-flow.md#the-flow)).
 
 - **Who is affected:** a call between a build carrying this change and one older than it - only dev
   builds and tester pre-releases, since `CALLS_COMPILED` is still `false` on production. Neither end

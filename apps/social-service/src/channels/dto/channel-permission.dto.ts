@@ -1,11 +1,15 @@
+import { IsOptional } from 'class-validator';
+
 /**
  * Body of the single-permission endpoint: ONE key, granted or revoked.
  *
  * This is the shape a grid cell actually has. The whole-list form it replaced is what made two
  * administrators' compatible edits erase one another - see `setRoleBasePermission`.
  */
-export interface SetRolePermissionDto {
+export class SetRolePermissionDto {
+  @IsOptional()
   key: string;
+  @IsOptional()
   granted: boolean;
 }
 
@@ -20,6 +24,7 @@ export interface RolePermissionsResponseDto {
  * Body of the role-rename endpoint: the community's own display name for the role, or null / blank
  * to reset it to the localized default. Validated by `validateRoleLabel`.
  */
-export interface SetRoleLabelDto {
+export class SetRoleLabelDto {
+  @IsOptional()
   label: string | null;
 }

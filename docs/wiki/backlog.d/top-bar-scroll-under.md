@@ -1,8 +1,7 @@
-## P3 - the phone top bar glass: let content scroll under it
+## P3 - the phone top bar glass: content scrolls under it, the phone reading is left
 
 target: 1.12.4
 
-The top bar is one glass surface ([section-backdrops](../frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid))
-but stays in the layout flow, so only the backdrop is blurred behind it. To blur scrolled content, overlay the header,
-pad `.page-scroll-wrap` by its height, give the ~16 `sticky top-0` sites a matching `top`, and pad the chat shell.
-Decide after the bench readings: if Android flips to solid there is nothing to blur and this entry is deleted.
+The reading, the lead's, on the first alpha that carries it (not titled `Reading owed - `, so [gate 9](../cicd.md#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11) does not hold `1.12.3` for it): On the Mi 9T (then the iPhone 12, light and dark), on Feed, Agenda (week strip and month headings), Mail, a booking space grid and Discussions: (1) scroll the Feed up and the posts pass UNDER the bar, blurred and tinted, with no seam at the clock; the first post starts just below the bar at the top, and the floating tab pill sits 8 px under it. (2) Agenda: the week strip and the month headings stick directly BELOW the bar, never under it. (3) Discussions: the list and the chat shell start below the bar exactly as before. (4) Focus a field near the top of a form: it scrolls clear of the bar. (5) With a banner up (airplane mode) the bar is a plain bar in the flow and the page is not padded twice. (6) iPhone: Settings > Accessibility > Display > Reduce Transparency (and Increase Contrast) on: the bar is solid and nothing shows through. (7) Booking space grid: scroll the grid's own box; the hour-axis header sticks at the grid's top edge, not 100 px below it. (8) Android: `adb shell dumpsys gfxinfo <package> framestats` reset before and read after 20 swipes up and down on the Feed; frames over 33 ms must not rise noticeably against `1.12.3`. PASS is all eight; a seam, a row hidden under the bar or a dropped-frame rise fails it (the frame rise flips Android to `solid` in `topBarSurface.ts`, which also turns the overlay off).
+
+Built in [section-backdrops](../frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid): while the bar is glass, `MobileHeader` sets `data-top-bar-overlay`, the bar leaves the flow, `.page-scroll-wrap` pads and scroll-pads by `--phone-top-bar-inset`, and the three `sticky top-0` sites that live in a page read the same token. Delete this entry when the reading passes.

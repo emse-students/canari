@@ -1,7 +1,7 @@
 /**
  * The admin cotisation tier editor's reasoning, kept out of the component so it can be tested: the
  * order tiers are read in, and the sentence that says what a holder of one tier pays to rise to
- * another (docs/wiki/cotisations.md "The tier editor").
+ * another (docs/wiki/cotisations-tiers.md "The tier editor").
  *
  * Nothing here decides money. The checkout prices a rise from the stored pair
  * `memberPriceTag` + `amountCentsMember` alone; this module only words that pair for a person.

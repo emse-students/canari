@@ -131,7 +131,8 @@ off-peak. Nginx routes no `/api/internal`: run it inside the social-service cont
 - A reference check and a delete never share a database transaction; the reservation token is the ordering
   point, because no transaction can span the HTTP call.
 - `internal/owned` and `internal/owned-public` always clear a delete reservation, because a writer that cites
-  after the reservation must win.
+  after the reservation must win. An asking-only caller would cancel a drain's delete, so the callers are
+  listed in `citation-consumers.spec.ts` and a new one fails it.
 - The tombstone is written before the store delete in every reclaim path, because anything arriving during the
   delete must meet it.
 - An erased owner's record keys a pseudonym under its own label and refuses only what dates from before the

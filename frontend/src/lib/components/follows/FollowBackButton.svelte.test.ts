@@ -54,6 +54,15 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('$lib/stores/toast.svelte', () => toast);
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'me' }));
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
+  whenSalonSendable: vi.fn(),
+}));
 
 import FollowBackButton from './FollowBackButton.svelte';
 import { resetFollowState } from '$lib/follows/followState.svelte';
@@ -78,6 +87,10 @@ const btn = () => document.querySelector<HTMLButtonElement>('[data-follow-back]'
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setCurrentUserId('me');
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
   resetFollowState();
   blocks.listBlockedUsers.mockResolvedValue([]);
   vi.spyOn(console, 'warn').mockImplementation(() => {});

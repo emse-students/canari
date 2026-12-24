@@ -54,12 +54,22 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('$lib/stores/toast.svelte', () => toast);
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'me' }));
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
+  whenSalonSendable: vi.fn(),
+}));
 
 import FollowChip from './FollowChip.svelte';
 import { resetFollowState } from '$lib/follows/followState.svelte';
 import { forgetReaderCaches } from '$lib/utils/sharedCache';
 import { FOLLOW_BLOCKED } from '$lib/follows/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { m } from '$lib/paraglide/messages';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -81,6 +91,10 @@ const chip = () => document.querySelector<HTMLButtonElement>('[data-follow-chip]
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setCurrentUserId('me');
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
   resetFollowState();
   blocks.listBlockedUsers.mockResolvedValue([]);
   asso.listMyFollowedAssociations.mockResolvedValue([]);
@@ -135,7 +149,7 @@ describe('a person', () => {
     chip()!.click();
     await settle();
     expect(toast.showToast).toHaveBeenCalledTimes(1);
-    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked());
+    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked(), 'error');
     expect(onFollowed).not.toHaveBeenCalled();
   });
 
@@ -210,7 +224,7 @@ describe('a person', () => {
     chip()!.click();
     await settle();
     expect(chip()?.dataset.followChipState).toBe('ask');
-    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked());
+    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked(), 'error');
   });
 
   it('reads each person once however many chips name them', async () => {
@@ -325,6 +339,7 @@ describe('a tap that outlives its reader', () => {
     chip()!.click();
     await settle();
     forgetReaderCaches(); // B signs in
+    setCurrentUserId('other');
     api.getFollowStatuses.mockResolvedValue({});
     answer('pending');
     await settle();
@@ -341,6 +356,7 @@ describe('a tap that outlives its reader', () => {
     chip()!.click();
     await settle();
     forgetReaderCaches();
+    setCurrentUserId('other'); // B signs in
     fail(new ApiRefusalError(403, FOLLOW_BLOCKED, 'x'));
     await settle();
     expect(toast.showToast).not.toHaveBeenCalled();
@@ -451,7 +467,7 @@ describe('an association', () => {
     asso.unfollowAssociation.mockResolvedValue({ ok: true });
     const led = await import('$lib/follows/followState.svelte');
     await render('association', 'a1');
-    await led.unfollowAssociationLedgered('a1'); // a write settles "not followed"
+    await led.oweAssociationFollow('a1', 'unfollow'); // a write settles "not followed"
     list([{ id: 'a1' }]); // the older read says followed
     await settle();
     expect(chip()?.dataset.followChipState).toBe('ask');
@@ -478,12 +494,23 @@ describe('an association', () => {
     expect(chip()).toBeNull();
   });
 
-  it('comes back with a toast when the follow fails', async () => {
-    asso.followAssociation.mockRejectedValue(new Error('down'));
+  it('comes back with a toast when the server refuses the follow', async () => {
+    asso.followAssociation.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
     await render('association', 'a1');
     chip()!.click();
     await settle();
     expect(chip()).not.toBeNull();
     expect(toast.showToast).toHaveBeenCalled();
+  });
+
+  it('with no network the follow is kept: the chip shows it followed and says so', async () => {
+    asso.followAssociation.mockRejectedValue(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    await render('association', 'a1');
+    chip()!.click();
+    await settle();
+    expect(chip()).toBeNull();
+    expect(toast.showToast).toHaveBeenCalledWith(m.follow_owed_toast());
   });
 });

@@ -1,11 +1,11 @@
 # Le chiffrement de bout en bout, en mots simples
 
 Version courte pour un nouveau venu. La version pour les utilisateurs est
-[Comprendre le chiffrement de vos messages](../chiffrement-et-historique.md).
+[Comprendre le chiffrement de tes messages](../chiffrement-et-historique.md).
 
 ## L'image
 
-Un message est une lettre. Avant de partir, votre appareil la met dans un coffre fermé à clé. La clé
+Un message est une lettre. Avant de partir, ton appareil la met dans un coffre fermé à clé. La clé
 n'existe que sur les appareils des personnes de la conversation. Le serveur est le facteur : il voit
 l'enveloppe (qui, quand, quelle taille), jamais la lettre.
 

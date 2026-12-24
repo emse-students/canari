@@ -159,6 +159,11 @@ message CallMsg {
 
 message TextMsg {
   string content = 1;
+  // True when this text is a message the sender FORWARDED from another conversation, so a reader
+  // draws a "forwarded" label above the bubble. Inside the encrypted payload like every other field:
+  // the server never sees it. Absent (and on every message written before it) is an ordinary text; a
+  // reader that does not know the field shows the text without the label - softer, never broken.
+  bool forwarded = 2;
 }
 
 // ── Reply (quote) ────────────────────────────────────────────────────────
@@ -422,6 +427,9 @@ message MediaMsg {
   // before every member has arrived. 0 = not declared; a reader treats a batch of fewer than 2 as a
   // media sent alone.
   uint32 batch_count = 20;
+  // True when this attachment is a message the sender FORWARDED from another conversation (same
+  // meaning and same back-compat as `TextMsg.forwarded`).
+  bool forwarded = 21;
 }
 
 // What a video's sound measured, at send (see `MediaMsg.loudness`).

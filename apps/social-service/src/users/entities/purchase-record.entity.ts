@@ -12,7 +12,7 @@ export type PurchasePaymentMethod = 'online' | 'stripe' | 'cash';
 /**
  * Where a purchase stands. `paid_not_granted` is money taken for something NOT delivered: a
  * boutique cotisation tier the settlement did not grant (no longer a rise over the tier held, or
- * held under another issuer - docs/wiki/cotisations.md "Rising to a higher tier"), a product
+ * held under another issuer - docs/wiki/cotisations-checkout-and-closing.md "Rising to a higher tier"), a product
  * deleted or a buyer account erased before the payment landed, or a paid form that grants a tier
  * and did not grant it (refused as not a rise, paid with no seat, or not held when recorded). A
  * form that grants no tier is recorded `paid` even when it was paid with no seat. A refund or a

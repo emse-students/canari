@@ -12,6 +12,7 @@ import type {
 } from '$lib/mls-client/deviceTrust';
 import { getClientAppVersion } from '$lib/utils/appVersion';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
+import { noteSuspensionFromCloseCode } from '$lib/stores/accountSuspension';
 import type { GatewaySocketOpen } from '$lib/mls-client/gatewaySocketOpen';
 import { createMlsCryptoWorkerSession } from '$lib/mls-client/mlsCryptoWorkerSession';
 import { sealWebMlsState } from '$lib/mls-client/mlsEncryptWorkerSession';
@@ -576,6 +577,14 @@ export class WebMlsService extends BaseMlsService {
           this.clearHeartbeat();
           // A new close is a new need: the next proof that the page is here may ask for it.
           this.stayReconnectAsked = false;
+          // THE GATEWAY SAYS WHY: 4403 is "this account was suspended while the socket was open".
+          // The suspension path runs now, and no reconnect is dialled to be refused with a 403.
+          if (noteSuspensionFromCloseCode(event.code)) {
+            // The bare note carries no date and no reason: one authenticated read gets the typed 403
+            // the overlay draws them from (the request seam notes it with its details).
+            this.environment.accountSuspendedByGateway();
+            return;
+          }
           // A close while the page may be leaving is the browser tearing this document down -
           // or a drop the page will want back if it stays. Nothing to warn about now, and it is
           // REMEMBERED: the proof the page stayed reconnects it ({@link reconnectAfterStaying}), and a

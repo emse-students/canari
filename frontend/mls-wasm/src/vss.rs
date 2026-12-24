@@ -12,6 +12,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mls_core::vss::chain::{Chain, Exclusions, Head, Pin, PLATFORM_WEB};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
 use mls_core::vss::keys::{DepositorSecrets, FollowUpCode, VssKeys};
+use mls_core::vss::pcstore::{Context, PcKey, PC_PRF_INPUT};
 use mls_core::vss::referent::{card_bytes, device_keys, state_view};
 use mls_core::vss::{work, VssError};
 use serde_json::{json, Value};
@@ -505,5 +506,76 @@ impl VssDevice {
             &self.0,
             PLATFORM_WEB,
         ))
+    }
+}
+
+/// The input the browser hands the authenticator's PRF extension for the wrap: ONE copy, the core's.
+#[wasm_bindgen]
+pub fn vss_pc_prf_input() -> Vec<u8> {
+    PC_PRF_INPUT.to_vec()
+}
+
+/// A PC's device secret while its space is open (docs/wiki/protocols/vss-referent-pc.md, "The device
+/// key on a PC"). The secret is drawn, wrapped, opened and used INSIDE the core: JavaScript only ever
+/// holds the PRF output it passes in (and zero-fills at once), the wrapped blob it stores, and keys
+/// derived on demand. [`VssPcKey::close`] zeroes the secret; every later call is refused as `closed`.
+///
+/// What is and is NOT zeroed, as for [`VssDevice`]: the PRF output and the context cross by value into
+/// buffers Rust owns and zeroes; the CALLER zero-fills its own arrays. A `VssDevice` made by
+/// [`VssPcKey::device`] is an independent copy of the derived keys: the caller frees it with the space.
+#[wasm_bindgen]
+pub struct VssPcKey(PcKey);
+
+#[wasm_bindgen]
+impl VssPcKey {
+    /// A new device secret, wrapped under `prf` (the 32 bytes the passkey computed) and bound to
+    /// the passkey's `credential` id and the `account`.
+    pub fn create(prf: Vec<u8>, credential: Vec<u8>, account: &str) -> Result<VssPcKey, JsValue> {
+        let prf = Zeroizing::new(prf);
+        let context = Context {
+            credential: &credential,
+            account,
+        };
+        PcKey::create(&prf, &context).map(Self).map_err(refused)
+    }
+
+    /// Opens a stored blob. `refused` when the passkey, the context or a byte is not the one it was
+    /// wrapped with.
+    pub fn open(
+        prf: Vec<u8>,
+        credential: Vec<u8>,
+        account: &str,
+        blob: Vec<u8>,
+    ) -> Result<VssPcKey, JsValue> {
+        let prf = Zeroizing::new(prf);
+        let context = Context {
+            credential: &credential,
+            account,
+        };
+        PcKey::open(&prf, &context, &blob)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The wrapped secret, to store: noise without the authenticator.
+    pub fn blob(&self) -> Vec<u8> {
+        self.0.blob().to_vec()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+
+    /// The device this secret is, or the text `closed`.
+    pub fn device(&self) -> Result<VssDevice, JsValue> {
+        match self.0.keys() {
+            Some(keys) => keys.map(VssDevice).map_err(refused),
+            None => Err(JsValue::from_str("closed")),
+        }
+    }
+
+    /// Zeroes the secret. Idempotent.
+    pub fn close(&mut self) {
+        self.0.close();
     }
 }

@@ -294,7 +294,13 @@ closing with 4004, a refused connect 502.
 
 ### The relay token is asked at every open (2026-12-19)
 
-*(Production web log, 1.11.1: 112 `could not open wss://.../api/mail/relay (close code 1006)` with `not_sent (unreachable)`.)* The relay answers 401 BEFORE the upgrade when no valid ACCESS token reaches it (cookie `canari_ws_token`, else `?token=`), and a browser reads any refused upgrade as a bare 1006. The cookie is written only when the session refreshes (`setWsSessionCookie`), and `getToken()` refreshes on demand, so a tab that only watched mail refreshed nothing: its watcher retried against a lapsed cookie, at the ladder's 5 minute cap, until some other request in the browser refreshed it. `platformTransport` (`connect.ts`) now asks `getToken()` at EVERY open and puts the result in the query, as the chat socket does; no token (a dead session) is a typed `unreachable` raised before any socket exists. Tests: `connect.test.ts`. A closed relay socket's `ended` line now carries `aliveMs`, so a cut at a hop's idle bound is told from a reset (and `quietMs` (data frames only)/`edgeKind`/`edgeAgoMs`/`visible` tell a live cut from a socket that died while the tab slept and was only discovered at the wake) ([entry](backlog.d/p2-web-mail-relay-cut-mid-session.md)). Several tabs each running a wait is by design: the live list takes no Web Lock. Every socket also carries a `cid` tag (query, web `ended` line, and the relay's log name `<prefix>/<cid>`), so the two ends of one cut join exactly.
+*(Production web log, 1.11.1: 112 `could not open wss://.../api/mail/relay (close code 1006)` with `not_sent (unreachable)`.)* The relay answers 401 BEFORE the upgrade when no valid ACCESS token reaches it (cookie `canari_ws_token`, else `?token=`), and a browser reads any refused upgrade as a bare 1006. The cookie is written only when the session refreshes (`setWsSessionCookie`), and `getToken()` refreshes on demand, so a tab that only watched mail refreshed nothing: its watcher retried against a lapsed cookie, at the ladder's 5 minute cap, until some other request in the browser refreshed it. `platformTransport` (`connect.ts`) now asks `getToken()` at EVERY open and puts the result in the query, as the chat socket does; no token (a dead session) is a typed `unreachable` raised before any socket exists. Tests: `connect.test.ts`. A closed relay socket's `ended` line now carries `aliveMs`, so a cut at a hop's idle bound is told from a reset (and `quietMs` (data frames only)/`edgeKind`/`edgeAgoMs`/`visible` tell a live cut from a socket that died while the tab slept and was only discovered at the wake) ([the cut, named](#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)). Several tabs each running a wait is by design: the live list takes no Web Lock. Every socket also carries a `cid` tag (query, web `ended` line, and the relay's log name `<prefix>/<cid>`), so the two ends of one cut join exactly.
+
+### The web relay cut is the school server's reset (2026-12-24)
+
+*(Production web logs 1.11.1 and 1.12.0: `[MAIL-RELAY] ended {"kind":"failed"}` paired with `HTTP ended: inside a line`; read-only production relay lines, 1.12.2.)* `HTTP ended: inside a line` is only a symptom: the page's HTTP reader saw its byte stream end, in the same millisecond the relay socket ended. The relay's own end lines name the hop. Across about 15 h of 1.12.2, 66 relay ends held ZERO `ClientVanished` (so nothing between the browser and the relay: not nginx, not the edge) and two `UpstreamFault`, both `upstream read: ConnectionReset` on one account's Watch sockets: one after 12 s with the TLS done and a few application records exchanged, one after 32 s with only the ClientHello sent and nothing back (the school server never answered the handshake, then reset). So the cut is the school mail server resetting the TCP leg (close 4002); that server is not ours to change. The client recovers without loss and shows nothing: the 4002 reads as `transport`, the watcher reopens from its stored cursor (a wait that blocked 10 s or more at once, a shorter one on the 2 s doubling ladder) and reads the delta again (`mailWatcher.test.ts`). Nothing on our side opens too many sockets: on that account, in the half hour around the second reset, five Watch sockets lived (one of 3.2 h ended `Idle`, then four short ones), at most two alive at once and never more than one new open a minute. The old `1006` ends of 1.11.1 and 1.12.0 have not recurred.
+
+**Known cosmetic label, not fixed:** a reset during the TLS handshake that took 10 s or more (the 32 s case) is logged as "the wait was cut by the path after N ms - normal cycle", because `waitingSince` is set before the connect, so the handshake time counts as a blocked wait. The reopen is at once, bounded by the server's own 32 s per attempt and the relay's 20 opens a minute per account; there is no evidence the label matters. The diagnostic fields (`cid`, `aliveMs`, `quietMs`, `edgeKind`, `edgeAgoMs`, `visible`) and the relay's cause-named end lines stay, to read any future cut.
 
 ### The bound chain
 
@@ -1578,7 +1584,7 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 - **Android: `MailWatchService`**, a foreground service, the K-9 model, held for the NATIVE watcher.
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
-  - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
+  - It holds a persistent, MINIMUM-importance, silent notification (channel `canari_mail_watch_min`; see [the quiet notification](#the-watch-notification-is-minimum-importance-2026-12-24)).
     **It carries a title only, "Réception des mails" / "Receiving mail"** (owner, 2026-11-30, on
     1.8.4-alpha.7: no explanatory text). The title is what a foreground-service notification owes:
     Android requires a notification so the reader can tell the service runs, and Play's `specialUse`
@@ -2722,3 +2728,33 @@ slice": the next slice is read only after the previous write settled - mutating 
 the stop between two slices, the stop while queued, a short source), `mailApi.test.ts` (a `File` in 256 KiB slices,
 the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
 percentage).
+
+### The watch notification is minimum importance (2026-12-24)
+
+A user asked to hide the "Receiving mail" notification, always in the shade. **New mail cannot be
+learned without the service**: the school mailbox is read over a connection the client itself keeps
+open through the relay, there is no server-side push wake for it (the relay has no way to reach a
+sleeping phone, and FCM carries Canari messages only), and a process with nothing in the foreground
+loses its network. So the service stays, and the notification Android requires for it is made as quiet
+as the OS allows, on its own channel:
+
+- `MAIL_WATCH_CHANNEL_ID = canari_mail_watch_min`, `IMPORTANCE_MIN` and `PRIORITY_MIN`: no status-bar
+  icon, collapsed at the bottom of the shade, silent. A channel's importance cannot be raised or
+  lowered by the app once created, hence a NEW id; the former LOW `canari_mail_watch` is deleted at
+  the first start (`SUPERSEDED_MAIL_WATCH_CHANNEL_IDS`). The reader's own choices on the old channel
+  were only the default LOW, so none is lost.
+- Settings, under the "Notifications de nouveaux mails" switch on Android: a button "Régler cette
+  notification" sends the `watch-settings` bridge op, which opens the channel's system settings
+  (`ACTION_CHANNEL_NOTIFICATION_SETTINGS`), where the reader can switch the channel off.
+- **What hiding the channel costs: nothing.** The foreground service, its type (`specialUse`) and the
+  watcher run exactly the same; only the notification is not drawn. Android 14+ also lets the reader
+  swipe it away with the same result. No trick is used: the notification is still posted, as the OS
+  requires.
+
+**Mi 9T reading (the lead, on the first alpha holding this change; not a gate on a stable).** Install
+the alpha over the existing app, data kept. Turn the new-mail switch on (password remembered), lock the
+phone and open the shade: the "Réception des mails" row is at the bottom with NO icon in the status
+bar, and `adb shell dumpsys notification` shows channel `canari_mail_watch_min` with importance 1 and
+no `canari_mail_watch`. Tap "Régler cette notification": the system page of that channel opens. Switch
+the channel off, send the test account a mail, and confirm the new-mail notification still arrives and
+`dumpsys activity services fr.emse.canari` still lists `MailWatchService`.

@@ -58,7 +58,7 @@ from the replay; the replay's purge leaves no chat row.
 
 ### Live replays - a finished live is kept three days and shown as a CanaReel (owner, 2026-11-07; designed and decided 2026-11-09; built, on since 2026-11-19, the readings owed)
 
-Built, `live_replays_mode` on since 2026-11-19; the mechanism is in [live-replays](../live-replays.md).
+Built, always on (the platform switch was removed 2026-12-24, after being on since 2026-11-19); the mechanism is in [live-replays](../live-replays.md).
 
 **Left:** reading 9, on production, read-only. Production has 0 `lives` rows and no replay post (read
 2026-12-11), so there is nothing to measure until a live is broadcast.

@@ -3,6 +3,7 @@ import { assertAnsweredByApi } from '$lib/utils/apiJson';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { channelService } from '$lib/services/ChannelService';
 import { Log } from '$lib/utils/Log';
+import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import type { NotificationCategory } from './categories';
 import type { ConversationNotificationLevel } from './conversationLevel';
@@ -71,7 +72,7 @@ export async function saveGroupNotificationLevel(
  * cannot name, so neither side alone has to be right. `pushEnabled` (the opt-in categories whose
  * push is on) is ALWAYS sent: its presence is how this build declares it knows the opt-in reading -
  * the server never lets a save without it turn a push on. Throws on any non-2xx answer, and
- * `NotFromApiError` on a 2xx that is not the API's JSON.
+ * `NotFromApiError` on a 2xx that is not the API's JSON. A non-2xx is an `ApiRefusalError`.
  */
 export async function saveDisabledCategories(
   disabled: readonly NotificationCategory[],
@@ -87,7 +88,8 @@ export async function saveDisabledCategories(
       enabled: [...pushEnabled],
     }),
   });
-  if (!res.ok) throw new Error(`notification-preferences ${res.status}`);
+  // Typed at the throw: the owed write (`preferencesWritesOwed.ts`) tells a final 4xx from a retry by it.
+  if (!res.ok) throw await refusalFromResponse(res, 'notification-preferences');
   assertAnsweredByApi(res, `PUT ${PATH}`);
 }
 

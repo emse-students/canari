@@ -86,3 +86,21 @@ export const subsetArrivedAndSettled = (ids) => (x) => {
   const ready = new Set(inTheSubset.filter((t) => t.ready).map((t) => t.id));
   return ready.size === ids.size;
 };
+
+/**
+ * THE OWED IDS A DEVICE SHOWS NO READY TILE FOR - exactly what {@link subsetArrivedAndSettled} is
+ * waiting on when it stays false.
+ *
+ * That predicate is met only when EVERY id of the target is a ready, non-removed tile, so a device
+ * whose rows are all `ready` with `syncing: 0` stays "unsettled" while the target holds an id that has
+ * no tile at all - which no count of ready rows can show. HEAL-REVOKE-5 (2026-12-24): 47 group tiles
+ * and `self` against 48 owed ids, the missing one being the account's own "Mes notes" group.
+ *
+ * @param {Set<string>} ids the target set (what the subject is owed and the world serves)
+ * @param {{tiles?: {id?: string, ready?: boolean, removed?: boolean}[]}} x a sidebar readout
+ * @returns {string[]} target ids with no ready tile, ids cut to 8 characters
+ */
+export const missingFromTheTarget = (ids, x) => {
+  const ready = new Set((x?.tiles ?? []).filter((t) => t.ready && !t.removed).map((t) => t.id));
+  return [...ids].filter((id) => !ready.has(id)).map((id) => String(id).slice(0, 8));
+};

@@ -90,6 +90,7 @@ import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
 import { flushMacrotask } from '../../test/flush';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
+import { Log } from '$lib/utils/Log';
 
 const BG = 'the app went to the background';
 
@@ -208,6 +209,55 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
     // No direct sendWelcomeRequest (onGroupMissing is provided)
     expect(mls.sendWelcomeRequest).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('Connected to network!'));
+  });
+
+  it('logs a recovery that throws for an absent group and still sweeps the next one', async () => {
+    const mls = {
+      connect: vi.fn().mockResolvedValue(undefined),
+      gatewaySocketSettled: vi.fn().mockResolvedValue(undefined),
+      socketFence: () => 0,
+      settleUnresolvedCommits: vi.fn().mockResolvedValue(undefined),
+      isDestroyed: () => false,
+      fetchPendingMessages: vi.fn().mockResolvedValue(undefined),
+      onDisconnect: vi.fn(),
+      sendDisconnect: vi.fn(),
+      generateKeyPackage: vi.fn().mockResolvedValue(undefined),
+      reconcilePublishedKeyPackages: vi.fn().mockResolvedValue(undefined),
+      getLocalGroups: vi.fn().mockReturnValue([]),
+      isDistributionGroup: vi.fn().mockReturnValue(false),
+      getUserGroups: vi.fn().mockResolvedValue([
+        { groupId: 'g-first-absent', name: 'A', isGroup: true },
+        { groupId: 'g-second-absent', name: 'B', isGroup: true },
+      ]),
+      getDeviceId: vi.fn().mockReturnValue('dev-1'),
+      waitForMessageQueueIdle: vi.fn().mockResolvedValue(undefined),
+    };
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const onGroupMissing = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('recovery boom'))
+      .mockResolvedValue(undefined);
+    await initializeConnection({
+      mlsService: mls as any,
+      userId: 'u1',
+      deviceKeyB64: 'pin1',
+      scheduleReconnect: vi.fn(),
+      setIsWsConnected: vi.fn(),
+      onCaughtUp: vi.fn(),
+      setReconnectAttempts: vi.fn(),
+      processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
+      log: vi.fn(),
+      onGroupMissing,
+      onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+    });
+    expect(onGroupMissing).toHaveBeenCalledWith('g-first-absent');
+    expect(onGroupMissing).toHaveBeenCalledWith('g-second-absent');
+    expect(warn).toHaveBeenCalledWith(
+      '[SYNC]',
+      expect.stringContaining('recovery of the group'),
+      expect.stringContaining('recovery boom')
+    );
+    warn.mockRestore();
   });
 
   it('announces departure only when the page actually goes away, and only once', async () => {

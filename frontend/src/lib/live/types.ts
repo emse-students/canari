@@ -38,7 +38,7 @@ export interface LiveView {
   title?: string | null;
   /**
    * Whether this live becomes a replay at its end, fixed by the server at its START from
-   * `live_replays_mode` (docs/wiki/live-replays.md). Absent (an older server) reads as false.
+   * the organiser's switch (docs/wiki/live-replays.md). Absent (an older server) reads as false.
    */
   keepsReplay?: boolean;
   /**

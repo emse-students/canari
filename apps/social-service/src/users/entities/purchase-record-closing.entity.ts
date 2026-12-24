@@ -16,8 +16,8 @@ export const CLOSING_UNIQUE_INDEX = 'purchase_record_closings_one_per_record';
  * ONE closing of a purchase record marked `paid_not_granted` (migration 113): which outcome a
  * manager recorded, who, and when by the server's own clock. Written once per purchase record (the
  * unique index), never updated; the purchase record keeps its mark as history, and the hourly report
- * counts only the marked records that have no row here (docs/wiki/cotisations.md "Rising to a
- * higher tier").
+ * counts only the marked records that have no row here (docs/wiki/cotisations-paid-not-granted.md "Paid and not
+ * granted").
  */
 @Entity('purchase_record_closings')
 @Index(CLOSING_UNIQUE_INDEX, ['purchaseRecordId'], { unique: true })

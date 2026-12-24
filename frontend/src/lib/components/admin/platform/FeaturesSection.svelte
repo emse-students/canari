@@ -9,7 +9,6 @@
     callsModeOptions,
     checkpointSkipModeOptions,
     groupCallsModeOptions,
-    liveReplaysModeOptions,
     livesModeOptions,
     mailModeOptions,
   } from '$lib/admin/platformOptions';
@@ -51,14 +50,6 @@
       value={d.livesMode}
       options={livesModeOptions()}
       onchange={(v) => setDraftValue(d, 'livesMode', v)}
-    />
-    <PlatformSwitch
-      id="live-replays-mode"
-      label={m.admin_platform_live_replays_mode_label()}
-      hint={m.admin_platform_live_replays_mode_hint()}
-      value={d.liveReplaysMode}
-      options={liveReplaysModeOptions()}
-      onchange={(v) => setDraftValue(d, 'liveReplaysMode', v)}
     />
     <PlatformSwitch
       id="mail-mode"

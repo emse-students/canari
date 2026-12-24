@@ -16,9 +16,7 @@ const requests = vi.hoisted(() => ({ list: [] as Array<{ method?: string; url: s
 
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   isVersionVerdictSettled: () => true,
-  awaitVersionFirstAttempt: vi.fn(async () => undefined),
   refreshAppVersionCheck: vi.fn(),
-  serverLiveReplaysMode: () => 'off',
   serverRankedFeeds: () => false,
 }));
 

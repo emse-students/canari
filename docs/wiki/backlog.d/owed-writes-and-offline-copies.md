@@ -19,32 +19,6 @@ permission and co-organiser checks answering at replay; an association create or
 server's permission and uniqueness answers, so it keeps the draft and says "needs a connection".
 An avatar upload is a file and rides the resumable blob store.
 
-### P2 - a follow, a block, a preference or a join tapped offline is discarded; it must be an owed write that survives a kill (2026-11-30)
-
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 18, 19, 21 (like), 22, 25, 41,
-44, 55 and the join of 36). Today each is attempted at once; on a transport failure the optimistic row
-is ROLLED BACK ("could not reach the server") and the tap is thrown away. The owner's rule says these
-are queued, not refused.
-
-**One mechanism fixes them all**: they are SET writes (state per account and target: a post like or
-reaction, a poll vote, a follow or follow request, a comment like, a block or mute, the notification
-preferences, joining an association, marking a bell row read). Make `salonOwed.ts` (latest-wins per
-`<kind>:<target>`, fired by `connectivity.onReconnect`) DURABLE and generic - an IndexedDB table
-beside the outbox, per account, wiped by `accountLocalWipe` - instead of a queue per feature. The
-sibling pull request of the same date builds that base for the salon's edit, reaction and
-attachment, the moderation report and the agenda delete; this entry moves the SET writes of the
-other screens onto it.
-
-**What a fix has to say**: the screen keeps the optimistic state and shows it as pending; a replay the
-server refuses (the poll closed meanwhile, the post is gone) says so ("your vote was not applied"),
-the server's answer winning. A block that cannot reach the server is told, never silent: it is a safety
-act. This reverses "no offline queue is added" of 2026-10-15 in [posts](../frontend/modules/posts.md),
-superseded by decision 12 of [owner-decisions-of-2026-11-30](../decisions/owner-decisions-of-2026-11-30.md).
-
-#### Done and what remains (2026-12-17)
-
-The durable base exists (`owedWrites.ts`, #4334). **Shipped on it:** the post reaction (rows 18, 25 for the reel double tap) and the poll vote (row 19), kinds `post-reaction` and `post-vote` in `posts/postSetWritesOwed.ts` ([offline-and-weak-network](../frontend/offline-and-weak-network.md#post-reactions-and-poll-votes-are-owed-2026-12-08)); and the comment like, edit and delete (row 21), kinds `comment-like`, `comment-edit`, `comment-delete` in `posts/commentWritesOwed.ts`; and the block and unblock of a person on their profile (row 55), kind `user-block` in `users/blockWritesOwed.ts`, told as "not in force yet" while owed ([offline](../offline-comment-writes-and-saved-copies.md)). **Remains, one kind and one handler each:** follow, unfollow and follow request (22), notification preferences (41), joining an association (36), bell mark-read (44).
-
 ### P3 - the reaction notice to the author is dropped when the reaction is made offline (2026-11-30)
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) row 7). `notifyReaction` is
@@ -110,3 +84,5 @@ are still true on `main`. The fourth, WP-HOLD-NOTHING, shipped (#2027); its benc
   on the reconnect (`online`, or any answered request) or on the return to the foreground. If the one
   spell refresh failed while the server was down, and the server comes back with no `online` event
   and no foreground, every later refresh is refused until one of the two happens.
+
+Reading owed (prose, on the first alpha holding it): on the Mi 9T in airplane mode, (1) follow an association and kill the app, (2) open the bell and read its rows, (3) switch two notification categories off in the settings; reconnect each time and see the server hold the follow, the read rows (badge gone on the web too) and the latest set of categories, with "Tes choix seront enregistrés dès que la connexion revient" shown while owed.

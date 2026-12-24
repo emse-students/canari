@@ -10,6 +10,7 @@ import {
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { AlumniDuplicatesFoundBodyDto } from './internal-bodies.dto';
 
 /** A MiConnect uuid, the identity of an Alumni duplicate. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,7 +41,7 @@ export class InternalAlumniDuplicatesController {
   @HttpCode(200)
   async found(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { duplicateUuids?: unknown }
+    @Body() body: AlumniDuplicatesFoundBodyDto
   ): Promise<{ told: number; claimed: number; skipped: number; noAdmin: boolean }> {
     assertInternalSecret(secret);
     const list = body?.duplicateUuids;

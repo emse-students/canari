@@ -101,6 +101,7 @@
   --color-subject-8: var(--subject-8);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
+  --color-text-placeholder: var(--text-placeholder);
   --color-green-ok: var(--green-ok);
   --color-red-err: var(--red-err);
   --color-red-solid: var(--red-solid);
@@ -789,6 +790,12 @@
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
   --text-muted: #63666a; /* measured #65686c, one step darker: 4.5:1 on the input fill #e4e6eb (4.48 before) */
+  /* THE FIELD HINT: the one strength every BOXED field's placeholder takes (`placeholder:text-text-placeholder`,
+     and the `::placeholder` rules below). The exception is the BORDERLESS fields (`Input quiet`, the mail body):
+     with no box to frame them their hint keeps full `text-muted`, 4.5:1, pinned by `quietContrast.test.ts`. 80% of muted is 3.18:1 on the faintest field fill in light and 5.2:1 in dark
+     (`darkContrast.test.ts` holds both); the 50-60% it replaced was 2.3-2.4:1 in light. Resolved on the root,
+     so the dark block's own `--text-muted` is what it mixes. */
+  --text-placeholder: color-mix(in srgb, var(--text-muted) 80%, transparent);
   --subject-1: #3b82f6;
   --subject-2: #10b981;
   --subject-3: #f97316;
@@ -1754,7 +1761,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 }
 
 .ui-textarea::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+  color: var(--text-placeholder);
 }
 
 .ui-textarea:disabled {
@@ -2809,8 +2816,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
    the page ground again and the header is its plain 3.5rem. From 48rem the header is not drawn and the
    rule above (strip painted by the shell) still applies. `--cn-surface` is the SOLID colour here: on a
    translucent-surface page it is redefined translucent, which would stack two transparencies. */
+/* ONE definition of the bar's height: the bar, and the room it covers when it floats, read it. */
+:root {
+  --phone-top-bar-height: 3.5rem;
+}
 .phone-header {
-  height: 3.5rem;
+  height: var(--phone-top-bar-height);
   background: var(--surface-elevated);
   --cn-surface: var(--cn-surface-solid);
 }
@@ -2822,9 +2833,38 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     padding-top: 0;
     background: none;
   }
+  :root[data-phone-header]:not([data-banner-up]) {
+    --phone-top-bar-height: calc(3.5rem + var(--safe-area-inset-top, 0px));
+  }
   :root[data-phone-header]:not([data-banner-up]) .phone-header {
-    height: calc(3.5rem + var(--safe-area-inset-top, 0px));
     padding-top: var(--safe-area-inset-top, 0px);
+  }
+}
+
+/* PAGES SCROLL UNDER THE GLASS BAR (backlog top-bar-scroll-under; docs/wiki/frontend/section-backdrops.md).
+   `MobileHeader` sets `data-top-bar-overlay` only while it is glass: a solid bar has nothing to blur, so
+   it stays in the flow. The bar is then taken out of the column (absolute, the column is `relative`)
+   and the one token `--phone-top-bar-inset` is the room it covers: the page wrapper pads by it (so the
+   first row starts below the bar and the chat shell, whose `.app-layout` is `height: 100%`, shrinks by
+   it instead of running under), `scroll-padding-top` keeps a focused field or an anchor clear of it, and
+   every `sticky top-0` inside a page reads the same token. Everything is 0 outside this rule: a banner
+   up (the bar is a plain 3.5rem in the flow again), the website, the desktop, a conversation open (no bar).
+   The token is the bar's own height expression, so the safe-area inset is counted once, here. */
+:root {
+  --phone-top-bar-inset: 0px;
+}
+@media (width < 48rem) {
+  :root[data-top-bar-overlay]:not([data-banner-up]) {
+    --phone-top-bar-inset: var(--phone-top-bar-height);
+  }
+  :root[data-top-bar-overlay]:not([data-banner-up]) .phone-header {
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+  }
+  :root[data-top-bar-overlay]:not([data-banner-up]) .page-scroll-wrap {
+    padding-top: var(--phone-top-bar-inset);
+    scroll-padding-top: var(--phone-top-bar-inset);
   }
 }
 @media (width >= 48rem) {
@@ -3369,7 +3409,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
    because utilities live in a layer. So the placeholder rendered in the SAME colour as typed text.
    Same recipe as the real field's `::placeholder` just below, deliberately: one look, one value. */
 .chat-composer-panel .mention-composer-placeholder {
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-placeholder);
 }
 
 .chat-composer-panel .mention-composer {
@@ -3413,7 +3453,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 .chat-composer-textarea::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-placeholder);
 }
 
 /* THE SEND'S OWN LINE, IN THE COMPOSER STACK (ChatArea's sendNotice). It used to float over the
@@ -3496,7 +3536,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 .chat-search-input::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  color: var(--text-placeholder);
 }
 
 .chat-search-nav {
@@ -4146,6 +4186,19 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     --glass-video-fill-blur: var(--glass-video-fill-solid);
     --glass-video-blur: none;
     --glass-video-sheen: none;
+  }
+}
+
+/* (Placed AFTER the video fake-glass `prefers-contrast` block above: videoGlass.test.ts reads the FIRST
+   such block in the file.) */
+/* `prefers-reduced-transparency` is handled by the shared fallback block (the bar's tokens go opaque).
+   WebKit does not expose it, so `prefers-contrast: more` is the query that reaches an iPhone reader who
+   asked for legibility: the bar goes solid, and what scrolls under it is hidden, not shown unblurred. */
+@media (prefers-contrast: more) {
+  .phone-header.glass-surface {
+    background: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

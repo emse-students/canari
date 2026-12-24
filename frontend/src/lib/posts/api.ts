@@ -9,11 +9,7 @@ import type { FormItem } from '$lib/forms/api';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { nextPostSequence, stampServed } from '$lib/posts/postCardSync';
 import { actReasonBody, type ModerationActReason } from '$lib/moderation/reasons';
-import {
-  awaitVersionFirstAttempt,
-  isVersionVerdictSettled,
-  serverLiveReplaysMode,
-} from '$lib/stores/appVersionCheck.svelte';
+import { replaysAvailable } from '$lib/live/replayAvailability';
 import { Log } from '$lib/utils/Log';
 import { noteServedFollows } from '$lib/follows/servedFollows';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
@@ -531,9 +527,8 @@ export interface ListPostsOptions {
   multiMedia?: boolean;
   /**
    * The feed and the CanaReels list carry the live replays too (`kind = 'replay'`, docs/wiki/live-replays.md).
-   * Left undefined, `listPosts` sends it exactly when the server's switch reads `on`
-   * (`serverLiveReplaysMode`): with the switch off the question is never asked, and an older server
-   * ignores it. A list that cannot draw a replay (search, a profile) passes `false`.
+   * Left undefined, `listPosts` sends it whenever lives are compiled in
+   * (`replaysAvailable`); an older server ignores it. A list that cannot draw a replay (search, a profile) passes `false`.
    */
   withReplays?: boolean;
 }
@@ -683,29 +678,6 @@ export async function searchComments(
 }
 
 /**
- * Whether a read of posts asks for live replays: the server switch reads `on`, AFTER the version check
- * has settled or ITS FIRST ATTEMPT has. `serverLiveReplaysMode()` answers `off` until `/api/version`
- * has answered, so a COLD page load (the first read leaves before the answer) asked without
- * `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. The
- * wait is on the FACT, never on a clock, and never on the whole retry ladder (~26 s with the server
- * unanswered, a captive portal for one): a first attempt that failed leaves the switch `off`, and
- * the read goes WITHOUT replays; the next read, once the verdict has settled, asks again.
- */
-async function liveReplaysWanted(): Promise<boolean> {
-  if (!isVersionVerdictSettled()) {
-    Log.d(
-      'POSTS',
-      'the live-replays switch is not known yet - the version check first attempt is awaited'
-    );
-    await awaitVersionFirstAttempt();
-    if (!isVersionVerdictSettled() && serverLiveReplaysMode() !== 'on') {
-      Log.d('POSTS', 'the version check is still retrying - this read goes without replays');
-    }
-  }
-  return serverLiveReplaysMode() === 'on';
-}
-
-/**
  * One page of a publisher's posts, for its profile (`GET /api/posts/published-by`, `publishedBy.ts`):
  * the rows are stamped like every read of posts, and `nextCursor` is null on the last page.
  */
@@ -714,11 +686,10 @@ export async function listPublishedBy(
   cursor: string | null,
   limit?: number
 ): Promise<{ posts: PostEntity[]; nextCursor: string | null }> {
-  // The switch is awaited BEFORE the point is issued: the stamp must be the read's, not the wait's.
   const q = publishedByQuery(publisher, {
     cursor,
     limit,
-    withReplays: await liveReplaysWanted(),
+    withReplays: replaysAvailable(),
   });
   const issuedAt = nextPostSequence();
   const page = await request<{ posts: PostEntity[]; nextCursor: string | null }>(
@@ -741,7 +712,7 @@ async function readPosts<T extends PostEntity | PostEntity[]>(path: string): Pro
 
 export async function getPost(postId: string): Promise<PostEntity> {
   // A replay opened by its link (a notification, a share) is served only to a client that says it can draw one.
-  const q = (await liveReplaysWanted()) ? '?withReplays=true' : '';
+  const q = replaysAvailable() ? '?withReplays=true' : '';
   return readPosts<PostEntity>(`/api/posts/${postId}${q}`);
 }
 
@@ -777,7 +748,7 @@ export async function getPostsByIds(ids: string[]): Promise<Record<string, PostB
   if (postsByIdsRouteMissing) return null;
   const unique = [...new Set(ids)];
   Log.d('POSTS', `reading ${unique.length} posts in one request`);
-  const withReplays = await liveReplaysWanted();
+  const withReplays = replaysAvailable();
   const out: Record<string, PostByIdResult> = {};
   for (let i = 0; i < unique.length; i += POSTS_BY_IDS_MAX) {
     const chunk = unique.slice(i, i + POSTS_BY_IDS_MAX);
@@ -874,7 +845,7 @@ export async function listPosts(
   const reader = signedInUserId();
   const opts: ListPostsOptions =
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
-  const withReplays = opts.withReplays ?? (await liveReplaysWanted());
+  const withReplays = opts.withReplays ?? replaysAvailable();
   const q = buildListPostsSearchParams({ ...opts, withReplays });
   const rows = await readPosts<PostEntity[]>(`/api/posts${q}`);
   noteServedFollows(rows, reader);
@@ -1347,18 +1318,18 @@ export async function getPostNotifications(limit = 30): Promise<PostNotification
   });
 }
 
-export async function markPostNotificationsRead(): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>('/api/posts/notifications/read-all', { method: 'POST' });
-}
-
 /**
  * Marks the named notification rows as read (the reader's own only; the server ignores any other id).
  * The one call every "the target was seen" event ends in, whatever the kind (`postNotifStore.seeRoute`).
  */
-export async function markPostNotificationsReadByIds(ids: string[]): Promise<{ ok: boolean }> {
+export async function markPostNotificationsReadByIds(
+  ids: string[],
+  upTo?: string
+): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>('/api/posts/notifications/read', {
     method: 'POST',
-    body: JSON.stringify({ ids }),
+    // `upTo`: the newest row seen when the list was opened; the server reads every row at or before it.
+    body: JSON.stringify(upTo ? { ids, upTo } : { ids }),
   });
 }
 

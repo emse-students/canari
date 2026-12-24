@@ -1,5 +1,5 @@
 -- Migration 050: which GROUP call this device's binary can take part in (WP-GC2, 2026-11-13;
--- docs/wiki/frontend/modules/calls.md#group-calls-the-mesh-wp-gc2-2026-11-13).
+-- docs/wiki/frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode).
 --
 -- `push_token."groupCallVersion"`: 0 none, 1 the peer-to-peer mesh (one connection and one key per
 -- other participant, addressed signalling). Written on EVERY `POST /mls/push/register`, 0 unless the

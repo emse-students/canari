@@ -30,7 +30,7 @@ survive the split.
 | 6 | Group calls (off / mesh) | group calls, peer to peer | rollout switch | rare | same |
 | 7 | Group call relay (none / our server / Cloudflare) | where group media goes | rollout switch | rare | same |
 | 8 | Lives (off / on) | opens lives | rollout switch / kill switch | rare | same |
-| 9 | Live replays (off / on) | keeps a live as a replay | rollout switch | rare | same |
+| 9 | Live replays (off / on) - REMOVED 2026-12-24 | keeps a live as a replay | rollout switch | rare | same |
 | 10 | Push mode (full / wake) | what Google and Apple see in a notification | privacy setting | rare | same |
 | 11 | Checkpoint skip (off / on) | defers the encryption-state save on phones | rollout switch | rare | same |
 | 12 | Answer a call without the app lock | phones only | rollout switch | rare | same |
@@ -60,7 +60,7 @@ Save button: a maintenance toggle and a retention duration share a button.
 
 **Obsolete or soon obsolete.** Each of these is a switch whose feature shipped; its value must be
 read from `GET /api/version` and the admin journal BEFORE removal, never inferred from this page:
-- Live replays (9): turned `on` in production on 2026-11-19 ([live-replays](../live-replays.md));
+- Live replays (9): REMOVED 2026-12-24; it was turned `on` in production on 2026-11-19 ([live-replays](../live-replays.md));
   nothing else depends on `off` except the kill-switch value.
 - Lives (8) and Calls (5): shipped, but a live or a call can pour load on the host, so they stay as
   KILL switches (see 2.3), no longer as rollout switches.
@@ -147,7 +147,7 @@ build, written on the first draft through Paraglide.
 | Retention shortened | yes | new content only, but irreversible for it |
 | Announcement replace or retire | yes (exists) | seen-rows are keyed by announcement |
 | Create a VSS scheme | yes (exists) | the referent cannot be changed after |
-| Group calls, live replays or mail turned off | yes (added by review) | a user-facing outage like calls off |
+| Group calls or mail turned off (live replays: switch removed 2026-12-24) | yes (added by review) | a user-facing outage like calls off |
 | Everything else | no | the journal is the undo |
 
 ### 2.3 Alternatives

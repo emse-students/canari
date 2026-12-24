@@ -144,7 +144,7 @@ describe('whenGroupDrained', () => {
   });
 
   it("resolves when the listing lands, not when OTHER groups' frames are all applied", async () => {
-    // A call answered on the ring waits for its own group (calls.md, "The answer joins on its own
+    // A call answered on the ring waits for its own group (calls-answer-group-current.md, "The answer joins on its own
     // group"): another conversation's frame still queued - here never drained - holds the pull's
     // settle, and must not hold the group whose listing already proved it has nothing queued.
     const svc = liveService();
@@ -163,7 +163,7 @@ describe('whenGroupDrained', () => {
   });
 
   it("pullForGroup ends at the listing, never at the drain of OTHER groups' frames", async () => {
-    // The answer on the call ring asks this pull (calls.md, "The answer joins on its own group"):
+    // The answer on the call ring asks this pull (calls-answer-group-current.md, "The answer joins on its own group"):
     // another conversation's frame queued and never applied holds the whole pull's end, and the
     // call's own ask must be answered the moment its listing landed.
     const svc = liveService();
