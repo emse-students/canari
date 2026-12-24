@@ -22,7 +22,11 @@ describe('PushController - getCommitsPush (PushSecret commit catch-up)', () => {
 
   const pushTokenRepo = { findOne: jest.fn(), update: jest.fn() };
   const getCommitsSince = jest.fn();
-  const messagingService = { getCommitsSince } as unknown as MessagingService;
+  const queuedFrameEpochsOf = jest.fn();
+  const messagingService = {
+    getCommitsSince,
+    queuedFrameEpochsOf,
+  } as unknown as MessagingService;
 
   const emptyRepo = () => ({
     findOne: jest.fn(),
@@ -73,11 +77,16 @@ describe('PushController - getCommitsPush (PushSecret commit catch-up)', () => {
       pushSecret: 'bb757689c39373a6cac9ef6ba55616c6249d7500ca4d443f1130c4766453a412',
     });
     getCommitsSince.mockResolvedValue(canned);
+    const queued = { count: 2, epochs: [3, 4], unreadable: 0 };
+    queuedFrameEpochsOf.mockResolvedValue(queued);
 
     const res = await controller.getCommitsPush('PushSecret sekret', body);
 
-    expect(res).toBe(canned);
+    // The log's answer, and the epochs of the frames still queued for THIS device: the background
+    // Add's bound is derived from them.
+    expect(res).toEqual({ ...canned, queuedFrames: queued });
     expect(getCommitsSince).toHaveBeenCalledWith('g1', 3, 'u1');
+    expect(queuedFrameEpochsOf).toHaveBeenCalledWith('g1', 'u1', 'd1');
   });
 
   it('rejects a wrong PushSecret and never reads the commit log', async () => {
@@ -89,6 +98,7 @@ describe('PushController - getCommitsPush (PushSecret commit catch-up)', () => {
       ForbiddenException
     );
     expect(getCommitsSince).not.toHaveBeenCalled();
+    expect(queuedFrameEpochsOf).not.toHaveBeenCalled();
   });
 
   it('rejects a missing PushSecret header', async () => {

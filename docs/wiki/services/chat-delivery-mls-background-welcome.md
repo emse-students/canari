@@ -55,9 +55,10 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
   the newcomer also re-asks every 60 s while its app is open (`requestReAdd`);
 - the KeyPackage is bound to the requester the push named; a package naming another device or an
   unpinned key is refused before anything is staged (`identity-mismatch`, `signature-key-changed`);
-- the background never catches a stale group up: an `epoch_mismatch` with the server ahead of the base
-  is memoised (`welcome_request_stale.json`, keyed by the digest of `mls.bin`), and so is a refused
-  target; any write to `mls.bin` lifts the memo.
+- **the background catches a stale group up only within the past-epoch window** ([below](#a-stale-base-is-caught-up-in-memory-within-the-past-epoch-window-2026-12-24));
+  an `epoch_mismatch` the catch-up did not prevent, with the server ahead of the base, is memoised
+  (`welcome_request_stale.json`, keyed by the digest of `mls.bin`), and so is a refused target; any
+  write to `mls.bin` lifts the memo.
 
 A group holding an unsettled stage is not answered again (`commit-pending`), and the native send
 refuses it typed, so the foreground settles first.
@@ -100,8 +101,9 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
   lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only
   (`WakeAnswer.carriesEnvelopeId`); a full push has no envelope and nothing to keep (said at WARN).
 
-Not built, still the entry's: the stale base (`epoch_mismatch` from a state the group left) and the pace of
-a burst of 42 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
+### A stale base is caught up in memory, where no queued frame is stranded (2026-12-24)
+
+A cold phone behind its group applies the missed commits in memory before the Add, only where no frame still queued for the app would be stranded, the bound read from the server's queue: [the catch-up page](chat-delivery-mls-background-admission-catch-up.md#a-stale-base-is-caught-up-in-memory-where-no-queued-frame-is-stranded-2026-12-24).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,
