@@ -9659,6 +9659,7 @@
   "refusal_suspension_self": "Tu ne peux pas suspendre ton propre compte : un autre administrateur doit le faire.",
   "refusal_suspension_of_admin": "Ce compte est administrateur : retire d'abord ses droits avant de le suspendre.",
   "refusal_sessions_end_of_admin": "Ce compte est administrateur : retire d'abord ses droits avant de terminer ses sessions.",
+  "refusal_account_not_suspended": "Ce compte n'est pas suspendu : ses connexions ouvertes ne sont pas fermées d'ici.",
   "refusal_admin_of_suspended": "Ce compte est suspendu : lève la suspension avant de lui donner les droits d'administrateur.",
   "admin_suspension_state_suspended": "Ce compte est suspendu.",
   "admin_suspension_state_since": "Suspendu le {date}",

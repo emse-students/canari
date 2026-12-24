@@ -201,7 +201,10 @@ async fn main() {
         );
         "*".to_string()
     });
-    // Who is suspended, asked of core-service whenever the suspension channel is (re)subscribed.
+    // Who is suspended, asked of core-service whenever the suspension channel is (re)subscribed, and
+    // again at the next admission or message after a failed question. Missing wiring is accused AT
+    // BOOT, like DELIVERY_SERVICE_URL and INTERNAL_SECRET above (the gateway keeps serving
+    // messages): the sockets of an account suspended while cut off from Redis would then stay open.
     let core_suspensions = match (
         std::env::var("CORE_SERVICE_URL")
             .ok()
@@ -210,11 +213,19 @@ async fn main() {
             .ok()
             .filter(|v| !v.is_empty()),
     ) {
-        (Some(url), Some(secret)) => Some(Arc::new(suspended::CoreSuspensions::new(url, secret))),
-        _ => None,
+        (Some(url), Some(secret)) => Some(Arc::new(suspended::CatchUp::new(
+            suspended::CoreSuspensions::new(url, secret),
+        ))),
+        _ => {
+            tracing::error!(
+                "CORE_SERVICE_URL or INTERNAL_SECRET is not set - an account suspended while this gateway is cut off from Redis will keep its open sockets"
+            );
+            None
+        }
     };
     let mut app_state = AppState::new(redis_client.clone(), jwt_secret, audience);
     app_state.upgrade_origins = origin::UpgradeOrigins::parse(&allow_origin);
+    app_state.catchup = core_suspensions.clone();
     if app_state.upgrade_origins == origin::UpgradeOrigins::Wildcard {
         tracing::error!(
             "ALLOW_ORIGIN is '*': there is no list to match a page against, so every socket \

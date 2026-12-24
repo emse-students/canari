@@ -119,8 +119,8 @@ Redis would be a second truth to reconcile, so the close is an EVENT, never a po
   200 with `socketsClosed`: `false` only when core-service could not tell chat-delivery (ERROR in its log). The person
   page then shows an error toast and the suspended person's block offers "Fermer ses connexions ouvertes", which calls
   `POST /api/users/:id/sockets/close`: global admin only, 409 for an account that is not suspended, idempotent, and it
-  writes NOTHING (no second journal row, no second end of sessions, the suspension untouched); a failure of that explicit
-  retry is the 503. `receivers: 0` (no gateway subscribed) is a WARN, not a refusal.
+  writes NOTHING (no second journal row, no second end of sessions, the suspension untouched); the 409 carries the typed
+  code `ACCOUNT_NOT_SUSPENDED` (Paraglide `refusal_account_not_suspended`); a failure of that explicit retry is the 503. `receivers: 0` (no gateway subscribed) is a WARN, not a refusal.
 - **What covers what.** (1) Every gateway that is subscribed when the event is published closes the account's sockets at once.
   (2) A gateway that was alive but cut off from Redis misses the event while PUBLISH still counts the other gateways and the
   admin sees success: so each time a gateway (re)subscribes to `chat:account_suspended` it asks core-service
@@ -128,8 +128,14 @@ Redis would be a second truth to reconcile, so the close is an EVENT, never a po
   accounts it holds sockets for are suspended and closes those with 4403 (`suspended.rs`, `close_suspended_held`).
   Subscribe comes first and the question after, so a suspension falls on one side or the other, never between. Event-driven,
   no clock. (3) A gateway restarted after a missed event holds no socket of the account (they died with it and each upgrade
-  is refused). What is NOT covered: a failed catch-up question (ERROR in the gateway log, retried at the next
-  re-subscription; the admin's "close their open connections" is the manual answer), and the two sockets below.
+  is refused). (4) A catch-up question that FAILED (core-service
+  down) sets a `pending` flag (ERROR in the gateway log); the next socket admission or the next pub/sub message claims the
+  flag and asks once more, and a retry that fails arms the next one (`suspended.rs`, `CatchUp`; no timer). What is NOT
+  covered: a gateway that sees no admission and no message at all after a failed question (the admin's "close their open
+  connections" is the manual answer), and the two sockets below. The gateway needs `CORE_SERVICE_URL` and
+  `INTERNAL_SECRET` (both compose files and both estates carry them); like `DELIVERY_SERVICE_URL` and `INTERNAL_SECRET` for
+  presence, a missing one is accused at ERROR at BOOT and the gateway keeps serving messages (the relay's config, by contrast,
+  stops the gateway because an open relay is a door; a missing catch-up is a hole of one rare case).
 - **A lift followed at once by a re-login can race a late event**: an event delayed past the lift (Redis delivers in
   milliseconds, so the window is that long) would close the person's fresh socket with 4403, and the client would note a
   suspension that no longer holds; the note is cleared by the next sign-in or sign-out (`auth.ts`, `clearAccountSuspension`),

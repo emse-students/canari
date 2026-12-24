@@ -89,7 +89,7 @@ pub fn spawn_redis_subscriber(
     redis_client: redis::Client,
     connected_users: ConnectedUsers,
     session_caps: Arc<Mutex<HashMap<u64, crate::addressing::SessionCaps>>>,
-    core: Option<Arc<crate::suspended::CoreSuspensions>>,
+    catchup: Option<Arc<crate::suspended::CatchUp>>,
 ) {
     tokio::spawn(async move {
         loop {
@@ -146,22 +146,21 @@ pub fn spawn_redis_subscriber(
             // core-service now, and its sockets closed. Subscribe FIRST, ask AFTER: no suspension
             // can fall between the two. A task, so the stream below is read meanwhile (Redis holds
             // what arrives).
-            match &core {
-                Some(core) => {
-                    let core = core.clone();
-                    let connected_users = connected_users.clone();
-                    tokio::spawn(async move {
-                        crate::suspended::close_suspended_held(&connected_users, &core).await;
-                    });
-                }
-                None => tracing::error!(
-                    "[suspension] CORE_SERVICE_URL or INTERNAL_SECRET is not set - a suspension missed while cut off from Redis will NOT be caught up"
-                ),
+            if let Some(catchup) = &catchup {
+                let catchup = catchup.clone();
+                let connected_users = connected_users.clone();
+                tokio::spawn(async move {
+                    catchup.run(&connected_users).await;
+                });
             }
 
             // Listen for direct messages from backend services or other gateway instances.
             let mut stream = pubsub.on_message();
             while let Some(msg) = stream.next().await {
+                // A message is an event: it retries a catch-up whose question failed.
+                if let Some(catchup) = &catchup {
+                    catchup.spawn_retry(connected_users.clone());
+                }
                 let channel_name = msg.get_channel_name();
                 if let Ok(payload_str) = msg.get_payload::<String>() {
                     let payload_len = payload_str.len();

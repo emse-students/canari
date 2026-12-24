@@ -51,6 +51,7 @@ const REFUSAL_WORDING: Readonly<Record<WordedRefusalCode, () => string>> = {
   SUSPENSION_SELF: m.refusal_suspension_self,
   SUSPENSION_OF_ADMIN: m.refusal_suspension_of_admin,
   SESSIONS_END_OF_ADMIN: m.refusal_sessions_end_of_admin,
+  ACCOUNT_NOT_SUSPENDED: m.refusal_account_not_suspended,
   ADMIN_OF_SUSPENDED: m.refusal_admin_of_suspended,
   USER_SEARCH_FILTER_REQUIRED: m.refusal_user_search_filter_required,
   USER_SEARCH_TOO_LONG: m.refusal_user_search_too_long,

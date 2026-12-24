@@ -390,6 +390,8 @@ internal secret. Deploy media-service and social-service together; every switch 
 Unset (the state of both estates), the gateway uses 4096 and 240; a value under 256 or 60 is refused
 ([chat-gateway](../docs/wiki/services/chat-gateway.md#frame-size-and-rate)).
 
+**chat-gateway also reads `CORE_SERVICE_URL` and `INTERNAL_SECRET` for the suspension catch-up** (the compose files of both estates and the local one set `CORE_SERVICE_URL`; `INTERNAL_SECRET` is the shared one): when it re-subscribes to `chat:account_suspended` it asks core-service which held accounts are suspended; a missing one is logged at ERROR at boot ([account-suspension](../docs/wiki/services/account-suspension.md)).
+
 **Two more read by chat-gateway, for the mail relay:** `MAIL_RELAY_ENABLED` (unset means OFF and
 `/api/mail/relay` answers 404; `1` switches it on; the deploy computes `true` on both estates) and `MAIL_RELAY_UPSTREAM`
 (the relay's one destination, `partage.emse.fr:443` by default in the compose files). ON, the gateway

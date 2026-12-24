@@ -355,6 +355,10 @@ pub async fn ws_handler(
                 ),
                 Err(refusal) => return refuse_admission(&state, &claims.sub, &refusal),
             }
+            // AN ADMISSION IS AN EVENT: it retries a suspension catch-up whose question failed.
+            if let Some(catchup) = &state.catchup {
+                catchup.spawn_retry(state.connected_users.clone());
+            }
             // The guard travels INSIDE the upgrade callback: an upgrade that never completes drops
             // the callback unrun, and the place with it.
             let admitted = Admitted {
@@ -1818,8 +1822,9 @@ mod tests {
             format!("http://{core_addr}"),
             "core-secret".to_string(),
         );
-        let closed = crate::suspended::close_suspended_held(&state.connected_users, &client).await;
-        assert_eq!(closed, 1);
+        let outcome = crate::suspended::close_suspended_held(&state.connected_users, &client).await;
+        assert_eq!(outcome.closed, 1);
+        assert!(outcome.complete);
 
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked.len(), 1);
@@ -1839,6 +1844,82 @@ mod tests {
                 .is_err(),
             "a live account's socket was sent something"
         );
+    }
+
+    /// A FAILED CATCH-UP IS RETRIED BY THE NEXT EVENT, not by a clock: core-service fails the first
+    /// question, the flag is set, and the next socket ADMISSION asks once more and closes the
+    /// suspended account's socket; a third admission asks nothing (the flag was cleared on success).
+    #[tokio::test]
+    async fn a_failed_catch_up_is_retried_at_the_next_admission_and_only_once() {
+        use axum::{Json, http::StatusCode, response::IntoResponse, routing::post};
+        use futures::StreamExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let core = Router::new().route(
+            "/api/internal/users/suspended-among",
+            post(move |Json(_): Json<serde_json::Value>| {
+                let counted = counted.clone();
+                async move {
+                    if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                    } else {
+                        Json(serde_json::json!({ "suspendedIds": ["user-1"] })).into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, core).await.unwrap() });
+
+        let mut app_state = state();
+        app_state.catchup = Some(Arc::new(crate::suspended::CatchUp::new(
+            crate::suspended::CoreSuspensions::new(
+                format!("http://{core_addr}"),
+                "core-secret".to_string(),
+            ),
+        )));
+        let state = Arc::new(app_state);
+        let catchup = state.catchup.clone().unwrap();
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+
+        // The re-subscription's pass: the question fails, nothing closes, the retry is armed.
+        let outcome = catchup.run(&state.connected_users).await;
+        assert!(!outcome.complete);
+        assert!(catchup.is_pending());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), suspended.next())
+                .await
+                .is_err(),
+            "a failed question closed a socket"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // The next admission is the event that retries it.
+        let (_other, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+            }
+            other => panic!("the retry at the next admission must close it, got {other:?}"),
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(!catchup.is_pending());
+
+        // Cleared on success: another admission asks nothing.
+        let (_third, _) = tokio_tungstenite::connect_async(url("user-3", "device-1"))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     /// A client that sends a frame after its `disconnect` did not leave (a `beforeunload` the page

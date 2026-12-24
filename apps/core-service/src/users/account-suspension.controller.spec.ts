@@ -195,9 +195,12 @@ describe('AccountSuspensionController - the open sockets', () => {
   it('refuses (409) to close the sockets of an account that is not suspended', async () => {
     const { controller, sockets } = build();
 
-    await expect(controller.closeSockets('target', 'actor')).rejects.toBeInstanceOf(
-      ConflictException
-    );
+    const error = await controller.closeSockets('target', 'actor').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({
+      code: 'ACCOUNT_NOT_SUSPENDED',
+    });
     expect(sockets.announce).not.toHaveBeenCalled();
   });
 

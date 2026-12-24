@@ -205,6 +205,9 @@ pub struct AppState {
     pub census_coarse_key: String,
     /// The blind mail relay (`crate::mail_relay`), `None` while `MAIL_RELAY_ENABLED` is off.
     pub mail_relay: Option<Arc<crate::mail_relay::MailRelay>>,
+    /// The suspension catch-up and its retry flag (`crate::suspended`); `None` when core-service is
+    /// not configured (refused loudly at boot).
+    pub catchup: Option<Arc<crate::suspended::CatchUp>>,
 }
 
 impl AppState {
@@ -237,6 +240,7 @@ impl AppState {
             census_key: crate::census::SAMPLES_KEY.to_string(),
             census_coarse_key: crate::census::COARSE_KEY.to_string(),
             mail_relay: None,
+            catchup: None,
         }
     }
 

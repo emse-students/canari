@@ -9659,6 +9659,7 @@
   "refusal_suspension_self": "You cannot suspend your own account: another administrator must do it.",
   "refusal_suspension_of_admin": "This account is an administrator: remove their rights first before suspending it.",
   "refusal_sessions_end_of_admin": "This account is an administrator: remove their rights first before ending their sessions.",
+  "refusal_account_not_suspended": "This account is not suspended: its open connections are not closed from here.",
   "refusal_admin_of_suspended": "This account is suspended: lift the suspension before granting administrator rights.",
   "admin_suspension_state_suspended": "This account is suspended.",
   "admin_suspension_state_since": "Suspended on {date}",

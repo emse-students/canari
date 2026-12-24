@@ -10,11 +10,18 @@
 //
 //   core-service  POST /api/internal/users/suspended-among   { userIds } -> { suspendedIds }
 //
-// What this does NOT cover: a failed question (logged at ERROR; the next re-subscription asks again)
-// and the sockets of services that are not this map (docs/wiki/services/account-suspension.md).
+// A FAILED QUESTION IS RETRIED BY THE NEXT EVENT, never by a clock: [`CatchUp`] keeps a
+// `pending` flag, set when a question failed and claimed (cleared) by whoever retries first - the
+// next socket admission (`handlers::ws_handler`) or the next pub/sub message
+// (`subscribers.rs`). A retry that fails sets it again, so the next event asks once more. A gateway
+// that sees no admission and no message at all holds no changing set of sockets worth the question.
+//
+// What this does NOT cover: the sockets of services that are not this map
+// (docs/wiki/services/account-suspension.md).
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::state::{ConnectedUser, close_sockets_of_suspended};
@@ -99,19 +106,30 @@ pub fn accounts_held(
     ids.into_iter().collect()
 }
 
+/// What one catch-up pass did: how many sockets it ordered closed, and whether EVERY question was
+/// answered (a failed one leaves `complete` false, which the caller turns into a retry).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CatchUpOutcome {
+    pub closed: usize,
+    pub complete: bool,
+}
+
 /// Close the sockets of every held account core-service says is suspended: what a (re)subscription to
-/// the suspension channel runs once the subscription stands. Returns how many sockets were ordered
-/// closed; a failed question is logged at ERROR and answers 0 (nothing is guessed).
+/// the suspension channel runs once the subscription stands, and what a retry runs again. A failed
+/// question is logged at ERROR and makes the outcome incomplete (nothing is guessed).
 pub async fn close_suspended_held(
     connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
     core: &CoreSuspensions,
-) -> usize {
+) -> CatchUpOutcome {
     let held = accounts_held(connected_users);
     tracing::info!(
-        "[suspension] re-subscribed: asking core-service about {} account(s) held here",
+        "[suspension] catch-up: asking core-service about {} account(s) held here",
         held.len()
     );
-    let mut closed = 0;
+    let mut outcome = CatchUpOutcome {
+        closed: 0,
+        complete: true,
+    };
     for chunk in held.chunks(ASK_CHUNK) {
         match core.suspended_among(chunk).await {
             Ok(suspended) => {
@@ -120,17 +138,80 @@ pub async fn close_suspended_held(
                         "[suspension] account {} was suspended while this gateway missed events - closing its sockets",
                         user_id.get(..8).unwrap_or(&user_id)
                     );
-                    closed += close_sockets_of_suspended(connected_users, &user_id);
+                    outcome.closed += close_sockets_of_suspended(connected_users, &user_id);
                 }
             }
-            Err(why) => tracing::error!(
-                "[suspension] could not ask which of {} held account(s) are suspended: {} - a suspension missed while cut off stays open until the next re-subscription",
-                chunk.len(),
-                why
-            ),
+            Err(why) => {
+                outcome.complete = false;
+                tracing::error!(
+                    "[suspension] could not ask which of {} held account(s) are suspended: {} - retried at the next socket admission or pub/sub message",
+                    chunk.len(),
+                    why
+                );
+            }
         }
     }
-    closed
+    outcome
+}
+
+/// The catch-up and its retry state: one per process, shared by the subscriber and the admission
+/// path. `pending` is true while a question failed and nobody has retried it yet.
+pub struct CatchUp {
+    core: CoreSuspensions,
+    pending: AtomicBool,
+}
+
+impl CatchUp {
+    pub fn new(core: CoreSuspensions) -> Self {
+        CatchUp {
+            core,
+            pending: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a failed question still waits for its retry.
+    pub fn is_pending(&self) -> bool {
+        self.pending.load(Ordering::SeqCst)
+    }
+
+    /// The pass a (re)subscription runs; an incomplete one arms the retry.
+    pub async fn run(
+        &self,
+        connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    ) -> CatchUpOutcome {
+        let outcome = close_suspended_held(connected_users, &self.core).await;
+        self.pending.store(!outcome.complete, Ordering::SeqCst);
+        outcome
+    }
+
+    /// Retry once if a question failed: the flag is CLAIMED (swapped to false) before the question, so
+    /// two events arriving together ask once; a failed retry sets it again. Returns whether it asked.
+    pub async fn retry_if_pending(
+        &self,
+        connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    ) -> bool {
+        if !self.pending.swap(false, Ordering::SeqCst) {
+            return false;
+        }
+        tracing::info!("[suspension] retrying the catch-up a failed question left pending");
+        self.run(connected_users).await;
+        true
+    }
+
+    /// Fire-and-forget {@link retry_if_pending} for a caller that must not wait (an admission, a
+    /// message): a no-op, and no task, while nothing is pending.
+    pub fn spawn_retry(
+        self: &Arc<Self>,
+        connected_users: Arc<Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>>,
+    ) {
+        if !self.is_pending() {
+            return;
+        }
+        let catchup = self.clone();
+        tokio::spawn(async move {
+            catchup.retry_if_pending(&connected_users).await;
+        });
+    }
 }
 
 #[cfg(test)]
@@ -182,7 +263,14 @@ mod tests {
         let mut rx = register(&map, "u-1:d-1", 1);
         // Nothing listens on port 1.
         let core = CoreSuspensions::new("http://127.0.0.1:1".to_string(), "s".to_string());
-        assert_eq!(close_suspended_held(&map, &core).await, 0);
+        let outcome = close_suspended_held(&map, &core).await;
+        assert_eq!(
+            outcome,
+            CatchUpOutcome {
+                closed: 0,
+                complete: false
+            }
+        );
         assert!(
             rx.try_recv().is_err(),
             "a socket was ordered closed on a failed question"

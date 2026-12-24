@@ -142,7 +142,12 @@ export class AccountSuspensionController {
       this.logger.warn(
         `[SUSPENSION] sockets close refused: target=${targetId.slice(0, 8)} is not suspended`
       );
-      throw new ConflictException('The account is not suspended: its sockets are not closed.');
+      throw new ConflictException(
+        refusalBody(
+          RefusalCode.ACCOUNT_NOT_SUSPENDED,
+          'The account is not suspended: its sockets are not closed.'
+        )
+      );
     }
     const gatewaysHeard = await this.sockets.announce(targetId);
     this.logger.log(

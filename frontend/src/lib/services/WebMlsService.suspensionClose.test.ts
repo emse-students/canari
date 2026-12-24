@@ -10,6 +10,9 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
 
+const probe = vi.hoisted(() => ({ probeSuspensionOnce: vi.fn(async () => {}) }));
+vi.mock('$lib/utils/suspensionProbe', () => probe);
+
 import { WebMlsService } from './WebMlsService';
 import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
@@ -49,6 +52,7 @@ describe('WebMlsService and the suspension close code', () => {
     resetPageLeavingForTests();
     clearAccountSuspension();
     FakeSocket.last = null;
+    probe.probeSuspensionOnce.mockClear();
     vi.stubGlobal('WebSocket', FakeSocket);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -71,6 +75,15 @@ describe('WebMlsService and the suspension close code', () => {
     expect(reconnect).not.toHaveBeenCalled();
   });
 
+  it('triggers the suspension probe, so the overlay gets the date and the reason a bare note lacks', async () => {
+    const { socket } = await connected();
+
+    socket.readyState = 3;
+    socket.onclose!({ code: ACCOUNT_SUSPENDED_CLOSE_CODE, reason: 'ACCOUNT_SUSPENDED' });
+
+    expect(probe.probeSuspensionOnce).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps any other close a lost connection, with no suspension noted', async () => {
     const { reconnect, socket } = await connected();
 
@@ -78,6 +91,7 @@ describe('WebMlsService and the suspension close code', () => {
     socket.onclose!({ code: 1006, reason: '' });
 
     expect(isAccountSuspended()).toBe(false);
+    expect(probe.probeSuspensionOnce).not.toHaveBeenCalled();
     expect(reconnect).toHaveBeenCalledTimes(1);
   });
 });
