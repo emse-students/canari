@@ -157,7 +157,9 @@ export function appMsgToEnvelope(
 
   if (msg.text) {
     return {
-      content: serializeEnvelope(mkTextEnvelope(msg.text.content ?? '')),
+      content: serializeEnvelope(
+        mkTextEnvelope(msg.text.content ?? '', undefined, msg.text.forwarded === true)
+      ),
       options: { messageId: msg.messageId || undefined, timestamp },
     };
   }
@@ -214,7 +216,8 @@ export function appMsgToEnvelope(
             ...mediaBatchFromProto(msg.media),
           },
           msg.media.caption || undefined,
-          mediaReplyTo
+          mediaReplyTo,
+          msg.media.forwarded === true
         )
       ),
       options: { messageId: msg.messageId || undefined, replyTo: mediaReplyTo, timestamp },

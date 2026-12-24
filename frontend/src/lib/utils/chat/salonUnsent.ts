@@ -78,6 +78,8 @@ export interface UnsentSalonText {
   sentAt?: number;
   /** The quoted message, as the payload carried it - the preview is the cut the composer made. */
   replyTo?: { id: string; senderId: string; preview: string };
+  /** True for a text the author forwarded from another conversation (`TextMsg.forwarded`). */
+  forwarded?: true;
   /** The page life that wrote it; absent on an entry written before owners existed. */
   owner?: string;
   /**

@@ -896,10 +896,10 @@ type QueuedSalonText = UnsentSalonText & { sentAt: number };
  * author clock are sealed inside, so a repeat is the same message for every reader.
  */
 function salonTextPayload(entry: QueuedSalonText): Uint8Array {
-  const { messageId, sentAt, text, replyTo } = entry;
+  const { messageId, sentAt, text, replyTo, forwarded } = entry;
   return replyTo
     ? encodeAppMessage({ ...mkReply(text, replyTo), messageId, sentAt })
-    : encodeAppMessage({ ...mkText(text), messageId, sentAt });
+    : encodeAppMessage({ ...mkText(text, forwarded === true), messageId, sentAt });
 }
 
 /**
@@ -938,7 +938,7 @@ async function queueSalonSend(
   try {
     await deps.addMessageToChat(
       deps.userId,
-      serializeEnvelope(mkTextEnvelope(text, echoReply)),
+      serializeEnvelope(mkTextEnvelope(text, echoReply, entry.forwarded === true)),
       conversationKey,
       {
         messageId,
@@ -1213,7 +1213,7 @@ export async function sendChatMessage(
   contactName: string,
   replyingTo: ChatMessage | null,
   deps: SendMessageDeps,
-  opts?: { messageId?: string }
+  opts?: { messageId?: string; forwarded?: boolean }
 ): Promise<{ success: boolean; error?: string; echoed?: boolean; messageId?: string }> {
   const { userId, conversation, addMessageToChat } = deps;
 
@@ -1248,6 +1248,7 @@ export async function sendChatMessage(
         conversationKey: contactName,
         text,
         sentAt,
+        ...(opts?.forwarded ? { forwarded: true as const } : {}),
         ...(replyToData
           ? {
               replyTo: {
@@ -1295,6 +1296,7 @@ export async function sendChatMessage(
     sentAt,
     kind: replyingTo ? 'reply' : 'text',
     text,
+    ...(opts?.forwarded ? { forwarded: true as const } : {}),
     ...(replyToData
       ? {
           replyTo: {
@@ -1308,7 +1310,7 @@ export async function sendChatMessage(
     attempts: 0,
     createdAt: sentAt,
   };
-  const envelope = serializeEnvelope(mkTextEnvelope(text, replyToData));
+  const envelope = serializeEnvelope(mkTextEnvelope(text, replyToData, opts?.forwarded === true));
   let pairWritten = false;
   try {
     await addMessageToChat(userId, envelope, contactName, {

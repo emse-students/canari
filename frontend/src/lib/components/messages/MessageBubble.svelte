@@ -1,7 +1,7 @@
 <script lang="ts">
   import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import { CornerDownRight, Building2, History, Phone } from '@lucide/svelte';
+  import { CornerDownRight, Building2, Forward, History, Phone } from '@lucide/svelte';
   import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import { MediaService } from '$lib/media';
@@ -54,6 +54,7 @@
   import type { MessagePickerOrigin } from '$lib/utils/chat/reactionPicker';
   import MessageInfoTooltip from './MessageInfoTooltip.svelte';
   import MessageReplyQuote from './MessageReplyQuote.svelte';
+  import { forwardedCaption } from '$lib/utils/chat/forwardedCaption';
   import type { QuotedVisual } from '$lib/utils/chat/quotedMedia';
   import MessageTextBody from './MessageTextBody.svelte';
   import MessageMetadata from './MessageMetadata.svelte';
@@ -471,6 +472,15 @@
   let effectiveReplyTo = $derived(
     replyTo ??
       (envelope.kind === 'text' || envelope.kind === 'media' ? envelope.replyTo : undefined)
+  );
+  /** True for a message its author forwarded (`TextMsg.forwarded` / `MediaMsg.forwarded`). */
+  let isForwarded = $derived(
+    !isDeleted &&
+      (envelope.kind === 'text' || envelope.kind === 'media') &&
+      envelope.forwarded === true
+  );
+  const forwardedLine = $derived(
+    forwardedCaption({ headerShown: senderHeaderShown, isOwn, senderName: senderFirstName })
   );
   let mediaRef = $derived(envelope.kind === 'media' ? envelope.media : null);
   /**
@@ -1381,6 +1391,16 @@
           : 'items-start'} {replyDragPx !== 0 ? 'message-swipe-reply-active' : ''}"
         style:transform={replyDragPx !== 0 ? `translate3d(${replyDragPx}px, 0, 0)` : undefined}
       >
+        {#if isForwarded}
+          <!-- Same line, icon and inset as the reply caption (`MessageReplyQuote`). -->
+          <div
+            data-forwarded-caption
+            class="text-text-muted mb-1 flex max-w-full items-center gap-1 px-3 text-xs"
+          >
+            <Forward size={13} class="shrink-0" aria-hidden="true" />
+            <span class="text-fade"><EmojiText text={forwardedLine} /></span>
+          </div>
+        {/if}
         {#if effectiveReplyTo}
           <MessageReplyQuote
             replyId={effectiveReplyTo.id}
