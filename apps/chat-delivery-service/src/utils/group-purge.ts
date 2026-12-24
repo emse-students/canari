@@ -339,7 +339,8 @@ async function tombstoneInTransaction(
  * pair, so its key is not `prefix + groupId` and scanning it as a group owner would read
  * `<group>:<device>` as a group id. Its own prefix sits OUTSIDE every shape above (it was
  * `history:skip:...`, which `history:*` swept in as a fake group and aborted the orphan sweep on a
- * uuid column). It dies with its group in {@link deleteGroupRedisKeys}, and with its TTL otherwise.
+ * uuid column). It is left to its TTL (the stream's retention), like the MLS locks: a SCAN MATCH walks the whole keyspace, so
+ * deleting it per group would cost one full scan per group of a sweep.
  */
 export const GROUP_REDIS_KEY_PREFIXES = [
   'history:',
@@ -387,28 +388,6 @@ export async function deleteGroupRedisKeys(redis: Redis, groupIds: string[]): Pr
 
   for (let i = 0; i < keys.length; i += REDIS_DEL_CHUNK) {
     await redis.del(...keys.slice(i, i + REDIS_DEL_CHUNK));
-  }
-
-  // The skip points of every device in these groups, found by their group (one SCAN each): not
-  // left to the TTL, a deleted group's records name nothing.
-  for (const groupId of groupIds) {
-    // Collected first and deleted after the scan completes, never while its cursor is live.
-    const found: string[] = [];
-    let cursor = '0';
-    do {
-      const [next, page] = await redis.scan(
-        cursor,
-        'MATCH',
-        `${SEALED_SKIP_PREFIX}${groupId}:*`,
-        'COUNT',
-        REDIS_SCAN_COUNT
-      );
-      cursor = next;
-      found.push(...page);
-    } while (cursor !== '0');
-    for (let i = 0; i < found.length; i += REDIS_DEL_CHUNK) {
-      await redis.del(...found.slice(i, i + REDIS_DEL_CHUNK));
-    }
   }
 }
 

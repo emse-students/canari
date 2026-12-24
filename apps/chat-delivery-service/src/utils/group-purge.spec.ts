@@ -178,8 +178,6 @@ describe('deleteGroupRedisKeys', () => {
         calls.push(keys);
         return Promise.resolve(keys.length);
       }),
-      // No skip key exists here: the per-group sweep for them finds nothing.
-      scan: jest.fn(() => Promise.resolve(['0', []])),
     } as unknown as Redis;
     return { redis, calls };
   };
@@ -250,18 +248,6 @@ describe('the sealed-before-admission skip keys and the group sweep', () => {
     expect(owners.size).toBe(0);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('2 Redis key(s)');
-  });
-
-  it('deleting a group deletes its devices skip keys, and only its own', async () => {
-    const mem = memoryRedis();
-    const other = '11111111-1111-4111-8111-111111111111';
-    await mem.sadd(sealedSkipKey(G, 'dev-1'), 'x');
-    await mem.sadd(sealedSkipKey(G, 'dev-2'), 'x');
-    await mem.sadd(sealedSkipKey(other, 'dev-1'), 'x');
-
-    await deleteGroupRedisKeys(mem as unknown as Redis, [G]);
-
-    expect([...mem.sets.keys()]).toEqual([sealedSkipKey(other, 'dev-1')]);
   });
 });
 

@@ -60,7 +60,7 @@ describe('InternalController - the community distribution group', () => {
   let groupMemberRepo: { save: jest.Mock };
   let deviceGroupRepo: { save: jest.Mock; upsert: jest.Mock; delete: jest.Mock };
   let queuedMessageRepo: { delete: jest.Mock };
-  let redis: { smembers: jest.Mock; srem: jest.Mock; del: jest.Mock; scan: jest.Mock };
+  let redis: { smembers: jest.Mock; srem: jest.Mock; del: jest.Mock };
   let messagingService: {
     readGroupInfo: jest.Mock;
     storeRefreshedGroupInfo: jest.Mock;
@@ -119,7 +119,6 @@ describe('InternalController - the community distribution group', () => {
       smembers: jest.fn().mockResolvedValue([]),
       srem: jest.fn().mockResolvedValue(1),
       del: jest.fn().mockResolvedValue(1),
-      scan: jest.fn().mockResolvedValue(['0', []]),
     };
     messagingService = {
       readGroupInfo: jest.fn().mockResolvedValue(null),

@@ -81,7 +81,7 @@ describe('AppController - cleanupSoftDeletedGroups', () => {
 
   const redis = {
     del: jest.fn().mockResolvedValue(1),
-    scan: jest.fn().mockResolvedValue(['0', []]),
+    scan: jest.fn(),
     srem: jest.fn(),
   };
 

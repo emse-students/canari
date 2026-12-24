@@ -1512,7 +1512,7 @@ here a clear-header epoch under a recorded admission never becomes readable late
 kick nulls it (a skip recorded under another floor is ignored), and an inferred floor filters nothing. A row dropped by a WINDOW
 ends the recorded run, so the skip never crosses one. A failed read or write of the record is logged and costs only a rescan.
 
-The key sits OUTSIDE every group-owned prefix on purpose: as `history:skip:...` the orphan sweep read `skip:<g>:<d>` as a group id and aborted on a uuid column. The sweep now yields only uuid owners (a stray key is counted and warned once, never sent to SQL), catches per chunk, and group deletion and DM erasure delete the group's skip keys (`deleteGroupRedisKeys`).
+The key sits OUTSIDE every group-owned prefix on purpose: as `history:skip:...` the orphan sweep read `skip:<g>:<d>` as a group id and aborted on a uuid column. The sweep now yields only uuid owners (a stray key is counted and warned once, never sent to SQL), catches per chunk. The skip keys are NOT deleted with their group: that would be a `SCAN MATCH` per group, and a scan walks the whole keyspace (500 groups in a sweep = 500 full scans on the shared Redis). They expire with the stream's retention, like the MLS locks.
 
 **A known edge.** A cron-demoted seat that is re-Added raises its floor to the new base B. If it then catches up on its old leaf
 instead of the Welcome, it loses the history frames in (last read, B]; their content still reaches it by the state comparison.
