@@ -394,7 +394,7 @@ export class InternalController {
   /**
    * Tells the chat gateways that `userId` was suspended, so each closes the sockets of that account it
    * already holds - called by core-service right after a suspension committed
-   * (docs/wiki/services/account-suspension.md, "What an already-open socket does"). One publish on
+   * (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices"). One publish on
    * {@link ACCOUNT_SUSPENDED_CHANNEL}, an EVENT: nothing polls and no second copy of the fact is kept.
    *
    * Answers how many subscribers heard it. Zero is returned, not refused: no gateway listening means

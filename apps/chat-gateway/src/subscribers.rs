@@ -58,7 +58,7 @@ fn live_mls_frame(json: &serde_json::Value, proto_b64: &str) -> serde_json::Valu
 
 /// The Redis channel chat-delivery-service publishes `{ "userId": "..." }` on when core-service says
 /// an account was suspended: every socket of that account on this process is closed
-/// (docs/wiki/services/account-suspension.md, "What an already-open socket does").
+/// (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices").
 pub const ACCOUNT_SUSPENDED_CHANNEL: &str = "chat:account_suspended";
 
 /// The account a suspension event names, or `None` for a payload without a non-empty `userId`

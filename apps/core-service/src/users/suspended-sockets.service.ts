@@ -8,7 +8,7 @@ const CALL_TIMEOUT_MS = 10_000;
 
 /**
  * TELLS THE CHAT GATEWAYS THAT AN ACCOUNT WAS SUSPENDED, so each closes the sockets of that account
- * it already holds (docs/wiki/services/account-suspension.md, "What an already-open socket does").
+ * it already holds (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices").
  *
  * An EVENT, sent once the suspension committed: nothing polls, and no second copy of the suspension
  * is kept. chat-delivery-service owns the Redis the gateways listen on, so it publishes
