@@ -144,6 +144,32 @@ render refuses a deploy without it or under 32 characters), the serve workflows,
 `.env.example`, and regenerated (never kept) by `env-from-prod.sh`. Rotated, every stored link becomes
 unreadable and each person re-enters theirs. Unset, the section answers 503 on a write.
 
+## Readings taken on dev (2026-12-24)
+
+Taken on `dev.canari-emse.fr` (`1.12.3-alpha.2`) with the cross-client rig: W1 and W3 (two Chrome profiles, ONE test
+account, so two devices of one member), the Mi 9T as a third device (a Tauri debug build), through ICS links to fictional
+files (a handful of lessons with a weekly series, a Windows zone name on two of them; and one of 989 KB, 2600 weekly series).
+No real portal link was used: that reading stays owed ([entry](backlog.d/calendrier-readings-and-secret.md)).
+
+| Reading | Verdict | Evidence |
+| --- | --- | --- |
+| A note, a hide and an own slot made on W1 reach W3 | PASS | the three show on W3 after one opening, the note text identical |
+| A note made on W3 reaches W1 | PASS | the note reads back on W1 after a reload |
+| The same layer reaches the Mi 9T, with the "Cours masques" list and the note in the bottom sheet | PASS | own slot present, the hidden lesson absent from the day, the list row and the W3 note in the sheet |
+| A device added afterwards (W3 wiped by `newdevice.mjs`) receives the layer from its first opening | PASS, with a delay | the first openings in the minutes after the enrolment logged `no self thread yet, the change stays owed` (the design: the device holds no "Mes notes" until another device's Welcome lands); the first opening after the thread was held (a browser restart and the PIN) logged `snapshot ... received merged=true` at once and showed the hide and the own slot. The Welcome took longer than three minutes to land |
+| A note on a session the school removed disappears silently after the next read | PASS, after TWO different reads | one read of a file without the lesson kept the note (the two-identity proof of the [decision](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md) holds); a second read of a file without it, with another lesson added around, erased it: the file put back, the lesson drew with an empty note and no message |
+| Day view swipe, both directions | PASS on the Mi 9T | a swipe on the grid moves one day each way; on an EMPTY day the swipe surface is only the height of the empty-state block (a swipe below it does nothing), as the code says |
+| Bottom sheet, settings screen | PASS on the Mi 9T | the sheet carries the lesson, the note field and the two actions; the settings screen lists the link, the colours and the form |
+| A large file parses without a visible stall | PASS on the Mi 9T | 989 KB, 2600 weekly series: the parse ran in the worker (`parsing 2 file(s) in a worker`, 475 ms), the page logged three main-thread tasks of 233-277 ms in the whole opening, none longer; the read is `truncated` by the work budget (87 398 units), as designed, and the 1.3 MB of two reads is over the snapshot cap, so no offline copy is kept (said in the log) |
+| Non-IANA zone names | PASS for the two names tried | `W. Europe Standard Time` and `Romance Standard Time` both land on Paris time (a 14:00 lesson drew at 14:00) |
+
+**Found and fixed in the same pull request.** Opening `/settings/timetable` as the FIRST page of a session showed
+"Tu n'as masque aucun cours" and no subject colour although a lesson was hidden: the screen asked for the layer before the
+device key existed, its early return was silent, and the reload the carrier's arrival tells followed `ownerId` (still null)
+instead of the account asked for. `personalLayerStore.svelte.ts` now remembers who was asked for (`wantedFor`), and both early
+returns log. Test: `personalLayerStore.svelte.test.ts`, "a screen opened before the device key exists" (it fails with the
+old listener condition).
+
 ## Tests
 
 Server: `ssrf-guard.spec.ts`, `ics-url.spec.ts`, `ics-fetch.spec.ts`, `host-limiter.spec.ts`,
