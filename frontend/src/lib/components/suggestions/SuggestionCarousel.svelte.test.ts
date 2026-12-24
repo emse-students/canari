@@ -46,6 +46,15 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('$lib/stores/toast.svelte', () => toast);
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'me' }));
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
+  whenSalonSendable: vi.fn(),
+}));
 vi.mock('$lib/utils/users/displayName', () => ({
   peekUserDisplayName: (id: string) => `Name ${id}`,
   resolveUserDisplayName: async (id: string) => `Name ${id}`,
@@ -107,6 +116,11 @@ beforeEach(() => {
   }));
   forgetReaderCaches();
   vi.clearAllMocks();
+  // A tap on a person is an owed write now: the handler must be bound, and the account signed in.
+  setCurrentUserId('me');
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
   faces.avatars.length = 0;
   api.getFollowStatuses.mockResolvedValue({});
   asso.listMyFollowedAssociations.mockResolvedValue([]);
@@ -242,7 +256,7 @@ describe('SuggestionCarousel', () => {
     expect(cardIds()).toEqual(['ann', ENTITY, 'bob']);
     expect(document.querySelector('[data-suggestion-id="ann"] [data-follow-chip]')).not.toBeNull();
     expect(toast.showToast).toHaveBeenCalledTimes(1);
-    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked());
+    expect(toast.showToast).toHaveBeenCalledWith(m.refusal_follow_blocked(), 'error');
   });
 
   it('a follow removes its card, soft button and all; a followed entity leaves too; then the row hides', async () => {

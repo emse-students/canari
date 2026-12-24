@@ -3,7 +3,7 @@
  * THE FOLLOW REQUEST INBOX (WP-F4): an answer takes the row off the list on the server's word, and a
  * request already answered or withdrawn (404) re-reads the list and says so - never a silent no-op.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
@@ -30,6 +30,15 @@ vi.mock('$lib/users/blocks', () => ({
   onBlocksChanged: () => () => {},
 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'me' }));
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
+  ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
+  whenSalonSendable: vi.fn(),
+}));
 vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
   peekUserDisplayName: (id: string) => `Name ${id}`,
@@ -40,6 +49,13 @@ vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
 import Page from './+page.svelte';
 
 const mounted: (() => void)[] = [];
+beforeEach(() => {
+  // A tap on a person is an owed write now: the handler must be bound, and the account signed in.
+  setCurrentUserId('me');
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
+});
 afterEach(() => {
   mounted.splice(0).forEach((f) => f());
   document.body.innerHTML = '';
