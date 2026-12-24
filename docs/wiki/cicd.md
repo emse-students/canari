@@ -2359,6 +2359,42 @@ a companion object, a plugin command missing from its ACL: none of these are vis
 build (`:app:compileUniversalReleaseKotlin`) is the first real Kotlin compile - a debug build does
 not exercise it.
 
+### The macOS jobs GitHub never started are rerun (2026-12-25)
+
+Hosted macOS capacity runs out in bursts: a job on the `xcode-27` label sits queued, then GitHub
+cancels it with NO runner name and ZERO steps ("not acquired by Runner of type hosted even after
+multiple attempts"; community discussions 211885 and 215089, actions/runner#4833). It cancelled the
+iOS release build of `v1.12.3-alpha.4` and `-alpha.5` and pull-request `Compile iOS app` jobs.
+
+**The mechanism**: job `macos-rerun` of `scheduled.yml`, on the 15-minute slot it shares with
+`upstream` (a late or dropped slot is a late rerun, never a wrong outcome), runs
+`.github/scripts/macos-never-started-rerun.mjs`. **Why there**: a run cannot rerun itself once it
+completed, a step at the end of `release.yml` would die with the run it rescues, and a fifth visible
+workflow is refused. It needs `GITHUB_TOKEN` with `actions: write` (job permissions, plus
+`contents: read`); no App token.
+
+**What it reruns**: for the newest 30 failed runs of `release.yml` and `ci.yml` (a COUNT, never a
+time span), a job named `App Store / Build iOS IPA` or `Compile iOS app` that is `cancelled`, has no
+runner (`runner_name` empty, `runner_id` 0 or null) and no step, read from the jobs API and never
+from log text. The run must be `failure`: a run `cancelled` (a human, a concurrency group) is left
+alone, because a queued job of it looks identical. A job that started, or was cancelled with a
+runner, or is not one of the two, is a real failure and is never touched. Only that job is rerun
+(`POST /actions/jobs/<id>/rerun`), not the run's other failures.
+
+**The cap is durable state**: the run's `run_attempt`. A run is rerun only while it is below 3, so
+three attempts in all. **Every rerun is a `::warning::`** naming run, job and attempt, and the sweep
+ends with a counted summary line; a refused API call is an `::error::` and a red run. By hand:
+dispatch `scheduled.yml` with `job: macos-rerun` (`dry_run` lists without rerunning). A rerun of a
+release run re-reads the SAME tag, so `release-preflight.sh` still refuses it once a newer
+pre-release shipped.
+
+**Does the PR iOS compile run only for iOS code?** Yes: `compile-ios-app` is gated on
+`run-ios-app`, set by `ci-scopes.sh` only for `gen/apple`, Swift/ObjC sources, plugin/patch `ios`
+trees, `src-tauri` Cargo.toml/build.rs/tauri conf, `ios.yml`, the ios scripts, the toolchain pin, or
+a changed `src-tauri/src` file holding iOS-only Rust. Docs, frontend and other Rust never request
+macOS (`Cargo.lock` is excluded on purpose); only the no-base fallback (`run_all`) runs it.
+Self-test: `.github/scripts/tests/macos-never-started-rerun.test.mjs`.
+
 ### A pull request compiles the iOS app, unsigned (`compile-ios-app`, 2026-11-04)
 
 Dispatching `ios.yml` by hand per branch was a human queue, and a Swift error in `gen/apple` or a
