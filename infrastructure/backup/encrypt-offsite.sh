@@ -16,16 +16,23 @@
 # gpg RUNS IN A CONTAINER built from Dockerfile.gpg (alpine + gnupg): nothing is installed on the
 # host. The caller defines log() and fail() beforehand (backup.sh and restore.sh both do).
 
-BACKUP_GPG_IMAGE="${BACKUP_GPG_IMAGE:-canari-backup-gpg:1}"
+# The image tag IS a hash of Dockerfile.gpg: a changed Dockerfile (a digest bump by Dependabot) gives
+# a new tag, so the build below runs on the host instead of an old image being reused for ever.
+# BACKUP_GPG_IMAGE overrides it (tests only).
+gpg_image_tag() {
+  printf 'canari-backup-gpg:%s' "$(sha256sum "$SCRIPT_DIR/Dockerfile.gpg" | cut -c1-12)"
+}
 
-# Builds the gpg image when this host has not got it yet. One-off, idempotent.
+# Sets BACKUP_GPG_IMAGE and builds the image when this host has not got that tag yet. Idempotent.
+# Built from STDIN: no build context, so the script directory is never sent to the daemon.
 ensure_gpg_image() {
+  BACKUP_GPG_IMAGE="${BACKUP_GPG_IMAGE:-$(gpg_image_tag)}"
   log "ensure_gpg_image: $BACKUP_GPG_IMAGE"
   if docker image inspect "$BACKUP_GPG_IMAGE" >/dev/null 2>&1; then
     return 0
   fi
   log "image $BACKUP_GPG_IMAGE absente, construction depuis Dockerfile.gpg"
-  docker build -q -t "$BACKUP_GPG_IMAGE" -f "$SCRIPT_DIR/Dockerfile.gpg" "$SCRIPT_DIR" >/dev/null || {
+  docker build -q -t "$BACKUP_GPG_IMAGE" - < "$SCRIPT_DIR/Dockerfile.gpg" >/dev/null || {
     log "ERROR construction de $BACKUP_GPG_IMAGE impossible"
     return 1
   }

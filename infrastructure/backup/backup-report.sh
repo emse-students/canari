@@ -20,7 +20,7 @@
 #   | no crontab line for the script                   | nothing schedules it                     |
 #   | newest archive older than the last scheduled run | the run failed, or never happened        |
 #   | a member missing, or a dump without its trailer  | an archive a restore would find partial  |
-#   | offsite copy absent or a different size          | one disk holds the only copy             |
+#   | offsite copy absent or smaller                 | one disk holds the only copy             |
 #   | newest snapshot older than the last run          | the media run failed, or never happened  |
 #   | a snapshot with no garage_data file              | it backed up the wrong volumes (09-24)   |
 #   | a snapshot without node_key                      | Garage would restore as another node     |

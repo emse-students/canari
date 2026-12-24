@@ -54,7 +54,8 @@ cat >"$TMP/bin/docker" <<'EOF2'
 #!/usr/bin/env bash
 case "$1" in
   compose) exit 0 ;;
-  image) exit 0 ;;
+  image) [ -z "${NO_IMAGE:-}" ] || exit 1; exit 0 ;;
+  build) printf '%s\n' "$*" >>"$BUILD_LOG"; cat >"$BUILD_STDIN"; [ -z "${BUILD_FAIL:-}" ] || exit 1; exit 0 ;;
   exec) printf 'a readable SQL dump line\n'; exit 0 ;;
 esac
 [ "$1" = run ] || exit 0
@@ -69,7 +70,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 image="$1"; shift
-if [ "$image" != "canari-backup-gpg:1" ]; then
+if [[ "$image" != canari-backup-gpg:* ]]; then
   for m in "${mounts[@]}"; do
     case "$m" in *:/out) printf 'x' >"${m%:/out}/media_meta.tar.gz" ;; esac
   done
@@ -206,6 +207,56 @@ if [ -z "$(find "$TMP/backups" -maxdepth 1 -name '*.gpg*' | sed -n 1p)" ]; then
   pass "no encrypted temporary file is left in the backup directory after a refusal"
 else
   fail "a .gpg file was left behind"
+fi
+
+printf '\nfirst use: the image is built from stdin, tagged by the Dockerfile hash\n'
+export BUILD_LOG="$TMP/build.log" BUILD_STDIN="$TMP/build.stdin"
+rm -f "$BUILD_LOG" "$BUILD_STDIN"
+NO_IMAGE=1 run "$TMP/recipient.pub"
+WANT="canari-backup-gpg:$(sha256sum "$SRC/Dockerfile.gpg" | cut -c1-12)"
+if [ "$STATUS" -eq 0 ] && grep -q -- "-t $WANT -" "$BUILD_LOG" && cmp -s "$BUILD_STDIN" "$SRC/Dockerfile.gpg" \
+  && [ -n "$(offsite_files)" ]; then
+  pass "no image: it is built from stdin (no context), tagged $WANT, and the copy goes on"
+else
+  fail "build path: status $STATUS, log '$(cat "$BUILD_LOG" 2>/dev/null)'"
+fi
+rm -f "$BUILD_LOG" "$BUILD_STDIN"
+NO_IMAGE=1 BUILD_FAIL=1 run "$TMP/recipient.pub"
+if [ "$STATUS" -ne 0 ] && [ -z "$(offsite_files)" ] && [ ! -s "$TMP/rsync.log" ] && grep -q 'REFUSEE' "$TMP/run.log"; then
+  pass "a failed build refuses the offsite copy (REFUSEE) and sends nothing"
+else
+  fail "failed build: status $STATUS, offsite '$(offsite_files)'"
+fi
+
+printf '\nthe other refusals of the run\n'
+run "relative/key.pub"
+if [ "$STATUS" -ne 0 ] && [ -z "$(offsite_files)" ] && grep -q 'chemin absolu' "$TMP/run.log"; then
+  pass "a relative BACKUP_GPG_RECIPIENT_FILE fails early"
+else
+  fail "relative key path: status $STATUS"
+fi
+# a failing rsync makes the run red and skips the offsite purge
+mv "$TMP/bin/rsync" "$TMP/bin/rsync.real"; printf '#!/bin/sh\nexit 23\n' >"$TMP/bin/rsync"; chmod +x "$TMP/bin/rsync"
+run "$TMP/recipient.pub"
+if [ "$STATUS" -ne 0 ] && ! grep -q -- '-mtime' "$TMP/ssh.log" && grep -q 'rsync offsite echoue' "$TMP/run.log"; then
+  pass "a failing rsync fails the run and skips the offsite purge"
+else
+  fail "rsync failure: status $STATUS"
+fi
+mv "$TMP/bin/rsync.real" "$TMP/bin/rsync"
+# a stale half-written encrypted copy is purged locally
+mkdir -p "$TMP/backups"
+run "$TMP/recipient.pub"
+touch -d '3 days ago' "$TMP/backups/canari-backup-old.tar.gz.gpg.partial"
+(
+  export BACKUP_SSH_HOST=offsite-stub BACKUP_GPG_RECIPIENT_FILE="$TMP/recipient.pub" SSH_LOG="$TMP/ssh.log" \
+    RSYNC_LOG="$TMP/rsync.log" OFFSITE_DIR="$TMP/offsite" PATH="$TMP/bin:$PATH" TMPDIR="$TMP"
+  bash "$TMP/repo/infrastructure/backup/backup.sh" >"$TMP/run.log" 2>&1
+)
+if [ ! -e "$TMP/backups/canari-backup-old.tar.gz.gpg.partial" ]; then
+  pass "a stale .gpg.partial is removed by the local purge"
+else
+  fail "a stale .gpg.partial survived"
 fi
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"

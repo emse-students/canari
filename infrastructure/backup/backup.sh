@@ -82,6 +82,14 @@ for v in BACKUP_RETENTION_DAYS LOCAL_RETENTION_DAYS; do
 done
 [ "$LOCAL_RETENTION_DAYS" -ge 1 ] || fail "LOCAL_RETENTION_DAYS doit valoir au moins 1"
 
+# The key path is mounted into a container: a relative one would silently resolve elsewhere.
+if [ -n "$BACKUP_SSH_HOST" ]; then
+  case "$BACKUP_GPG_RECIPIENT_FILE" in
+    /*) ;;
+    *) fail "BACKUP_GPG_RECIPIENT_FILE doit etre un chemin absolu (recu : '${BACKUP_GPG_RECIPIENT_FILE}')" ;;
+  esac
+fi
+
 if docker compose version >/dev/null 2>&1; then
   DC=(docker compose -f "$COMPOSE_FILE")
 elif command -v docker-compose >/dev/null 2>&1; then
@@ -214,6 +222,9 @@ log "Archive locale ecrite ($ARCHIVE_SIZE)"
 log "Purge des sauvegardes locales > ${LOCAL_RETENTION_DAYS} jours…"
 find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f \
   -mtime "+${LOCAL_RETENTION_DAYS}" -print -delete || true
+# A killed run leaves its half-written encrypted copy behind (the trap does not run on SIGKILL).
+find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz.gpg.partial' -type f \
+  -mmin +1440 -print -delete || true
 
 # ── 6. Copie offsite via SSH/rsync (serveur LAN offsite) ─────────────────────────
 # CHIFFREE AVANT DE PARTIR (proprietaire, 2026-12-24), avec une cle PUBLIQUE : l hote chiffre et ne
@@ -228,8 +239,9 @@ if [ -n "$BACKUP_SSH_HOST" ]; then
   log "Envoi offsite vers ${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}…"
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BACKUP_SSH_HOST" "mkdir -p '$BACKUP_SSH_PATH'"
   rsync -az --partial -e "ssh -o BatchMode=yes -o ConnectTimeout=10" \
-    "$ENCRYPTED_PATH" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/" \
-    && log "Copie offsite reussie (${ARCHIVE_NAME}.gpg)"
+    "$ENCRYPTED_PATH" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/" ||
+    fail "rsync offsite echoue (copie non envoyee, purge offsite sautee)"
+  log "Copie offsite reussie (${ARCHIVE_NAME}.gpg)"
   rm -f "$ENCRYPTED_PATH"
 
   # Retention offsite : BACKUP_RETENTION_DAYS, distincte de la locale (en-tete). Les deux noms :
