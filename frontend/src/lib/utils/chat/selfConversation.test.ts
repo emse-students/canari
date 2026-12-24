@@ -133,12 +133,22 @@ describe('discovery of a self group the server lists', () => {
     expect(conversations.get(SELF_GROUP)).not.toHaveProperty('directPeerId');
   });
 
-  it('draws no "Mes notes" row for a label alone: a group not held yet, or whose tree holds anyone else', async () => {
+  it('draws no "Mes notes" row for a label alone: a held group whose tree holds anyone else, or a roster that does', async () => {
     for (const mls of [
-      { getLocalGroups: () => [] as string[] },
       {
         getLocalGroups: () => [SELF_GROUP],
         getGroupMemberIdentities: async () => [`${ME}:dev-1`, 'someone-else:phone'],
+        getGroupUserMembers: vi.fn(async () => [{ userId: ME }]),
+      },
+      {
+        getLocalGroups: () => [] as string[],
+        getGroupUserMembers: vi.fn(async () => [{ userId: ME }, { userId: 'x' }]),
+      },
+      {
+        getLocalGroups: () => [] as string[],
+        getGroupUserMembers: vi.fn(async () => {
+          throw new Error('offline');
+        }),
       },
     ]) {
       const conversations = new Map<string, Conversation>();
@@ -147,7 +157,6 @@ describe('discovery of a self group the server lists', () => {
         {
           mlsService: {
             ...mls,
-            getGroupUserMembers: vi.fn(async () => [{ userId: ME }]),
             notifyConversationAvailable: vi.fn(),
           } as unknown as IMlsService,
           userId: ME,
@@ -160,6 +169,31 @@ describe('discovery of a self group the server lists', () => {
       expect(outcome).toBe('peer-unresolved');
       expect(conversations.size).toBe(0);
     }
+  });
+
+  it('a NEW DEVICE draws a pending "Mes notes" row for an unheld self group whose roster is this account alone (HEAL-REVOKE-5: the row the join waits for)', async () => {
+    const conversations = new Map<string, Conversation>();
+    const outcome = await ensureConversationForServerGroup(
+      { groupId: SELF_GROUP, name: null, isGroup: false, kind: 'self' },
+      {
+        mlsService: {
+          getLocalGroups: () => [] as string[],
+          getGroupUserMembers: vi.fn(async () => [{ userId: ME }]),
+          notifyConversationAvailable: vi.fn(),
+        } as unknown as IMlsService,
+        userId: ME,
+        conversations,
+        saveConversation: vi.fn(async () => {}),
+        owedExits: new Set<string>(),
+        log: vi.fn(),
+      }
+    );
+    // 'created' is what lets `recovery.ts` go on to its join and ask the account's other device.
+    expect(outcome).toBe('created');
+    expect(conversations.get(SELF_GROUP)).toMatchObject({
+      conversationType: 'self',
+      lifecycle: 'pending',
+    });
   });
 
   it("does not re-type a row held as a group from the server label when its tree is not the account's alone", async () => {

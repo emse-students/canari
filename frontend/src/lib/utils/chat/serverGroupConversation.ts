@@ -907,11 +907,30 @@ export async function ensureConversationForServerGroup(
   // `isGroup: false` with only this account on the roster, which the peer resolution below would
   // read as a 1:1 still waiting for its peer and skip on every sweep.
   if (group.kind === 'self') {
-    // No typed-self row from a label alone: a placeholder is drawn (and kept by a later Welcome) as
-    // "Mes notes" only for a group this device holds whose tree is this account's alone. An unheld one
-    // gets its row from its Welcome, which makes the same check.
+    // No typed-self row from a label alone. A group this device holds is confirmed by its own tree. A
+    // group it does NOT hold yet has no tree to read, and refusing it a row here was a cycle (HEAL-REVOKE-5,
+    // 2026-12-24): the join of `recovery.ts` waits for this answer to be `created`, so a new device
+    // never asked its account's other device for its own "Mes notes". The fact it holds instead is the
+    // server's roster of the group: the label AND a roster of this account alone. A pending row is drawn;
+    // the join and its Welcome still make the tree check before anything is sent on it.
     const state = await selfTreeState(mlsService, groupId, userId);
-    if (state !== 'mine') {
+    if (state === 'not_held') {
+      const roster = await mlsService.getGroupUserMembers(groupId).catch((e: unknown) => {
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} self roster unreadable (${String(e).slice(0, 80)}) - no row yet`
+        );
+        return null;
+      });
+      if (roster === null || roster.length === 0 || roster.some((m) => m.userId !== userId)) {
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (not_held, roster ${roster === null ? 'unread' : 'not this account alone'}) - no row yet`
+        );
+        return 'peer-unresolved';
+      }
+      log(
+        `[DISCOVERY] ${groupIdShort(groupId)} is labelled self and its roster is this account alone - a pending row, its tree is read once joined`
+      );
+    } else if (state !== 'mine') {
       log(
         `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (${state}) - no row yet`
       );
