@@ -57,6 +57,11 @@ describe('leadSelectedConversation', () => {
     );
     expect(effect).toContain('leadSelectedConversation(groupId)');
     expect(effect).toContain('session.isLoggedIn');
-    expect(effect).not.toMatch(/ensureMls\(\)\)/);
+    // Code only: the effect's own comment names `ensureMls` to explain why it is absent.
+    const code = effect
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n');
+    expect(code).not.toContain('ensureMls');
   });
 });

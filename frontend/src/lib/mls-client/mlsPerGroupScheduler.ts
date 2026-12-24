@@ -1248,31 +1248,21 @@ export class MlsPerGroupScheduler {
     const tiers: Array<keyof GroupBuckets> =
       this.mode === 'tauri' ? ['control', 'welcome', 'messages'] : ['messages'];
 
-    // A LEADING GROUP FIRST ({@link leadGroup}) - BUT ONLY AMONG THE APPLICATION FRAMES. Tier by tier,
-    // a leading group's frames of that tier are served before the round-robin's, so a lead reorders
-    // nothing across tiers: every group's commits and Welcomes stay ahead of the lead's messages
-    // (a standing lead, the opened conversation, must not starve another group's epoch change - its
-    // messages need it). A commit rides the messages tier (and a Welcome too in `web` mode), so the
-    // lead also waits while another group's next frame there is a Welcome or a commit. The round-robin index is not
-    // advanced by a lead, and `pruneEmptyKeys` keeps it on the same bucket when the lead's bucket
-    // empties ahead of it, so the other groups resume their turns where they were.
-    for (const tier of tiers) {
-      if (tier === 'messages') {
-        const structural = this.pickOtherGroupsStructuralHead();
-        if (structural) {
-          this.pruneEmptyKeys();
-          return structural;
-        }
-      }
-      for (const key of this.leadGroups.keys()) {
-        const bucket = this.buckets.get(key);
-        if (!bucket || bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) {
-          continue;
-        }
+    // A LEADING GROUP FIRST ({@link leadGroup}), in its own tier order. The round-robin index is not
+    // advanced by it, and `pruneEmptyKeys` keeps it on the same bucket when the lead's bucket empties
+    // ahead of it, so the other groups resume their turns where they were.
+    for (const key of this.leadGroups.keys()) {
+      const bucket = this.buckets.get(key);
+      if (!bucket) continue;
+      for (const tier of tiers) {
+        if (bucket[tier].length === 0 || this.isHeldBackByCommit(key, bucket, tier)) continue;
         const msg = bucket[tier].shift()!;
         this.pruneEmptyKeys();
         return { key, tier, msg };
       }
+    }
+
+    for (const tier of tiers) {
       const picked = this.pickFromTier(tier);
       if (picked) {
         this.pruneEmptyKeys();
@@ -1281,29 +1271,6 @@ export class MlsPerGroupScheduler {
     }
 
     this.pruneEmptyKeys();
-    return null;
-  }
-
-  /**
-   * Takes the next frame of a group that does not lead when it is a Welcome or a commit: the
-   * structural work a lead must not overtake. A commit always rides the messages tier, and so does
-   * a Welcome in `web` mode (in `tauri` mode the welcome tier was tried before this one). Round-robin
-   * order among such groups; `null` when none holds one (or the commit holds it back).
-   */
-  private pickOtherGroupsStructuralHead(): PickedFrame | null {
-    const n = this.rrKeys.length;
-    for (let offset = 0; offset < n; offset++) {
-      const idx = (this.rrIndex + offset) % n;
-      const key = this.rrKeys[idx];
-      if (this.leadGroups.has(key)) continue;
-      const bucket = this.buckets.get(key);
-      const head = bucket?.messages[0];
-      if (!bucket || !head || (head.isWelcome !== true && head.isCommit !== true)) continue;
-      if (this.isHeldBackByCommit(key, bucket, 'messages')) continue;
-      const msg = bucket.messages.shift()!;
-      this.rrIndex = (idx + 1) % this.rrKeys.length;
-      return { key, tier: 'messages', msg };
-    }
     return null;
   }
 
