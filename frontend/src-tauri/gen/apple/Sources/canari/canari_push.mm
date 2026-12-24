@@ -4517,7 +4517,7 @@ static void CanariRefreshTokenOnBackend(CanariPushContext *ctx, NSString *secret
 // {type:"call_ring", groupId, callId, callerId, hasVideo, ringUntil} - ids and the server's answer
 // deadline, never a name (decision 6; the name is resolved here from the phone's copy). The server
 // sends it only while the ring is live, to a member whose call permission allows it, across no
-// block, with calls_mode open (calls.md, "The native ring on the iPhone"). PushKit launches this app
+// block, with calls_mode open (calls-native-ring.md, "The native ring on the iPhone"). PushKit launches this app
 // even from a killed state and Apple REQUIRES every VoIP push to immediately report a call to
 // CallKit - the full-screen system ring UI. Answering cannot start audio directly (the MLS/WebRTC
 // stack lives in the webview behind the PIN lock), so an answer records a pending accept
@@ -4658,7 +4658,7 @@ static void CanariCancelPendingCallAccept(NSString *callId) {
 /// on the iPhone 12 (1.5.2-alpha.2, K7 and K8) the page went `0 -> 1` at the launch and never
 /// changed when the answer brought the app to the front, so no `visibilitychange` drained the file
 /// and the call was never joined. The deep link of 1.5.2-alpha.1 was the trigger that hid this; a
-/// link no longer answers (calls.md, "An answer from the ring joins on the ring's facts").
+/// link no longer answers (calls-answer-from-ring.md, "An answer from the ring joins on the ring's facts").
 ///
 /// CALLED AT THE HANDOVER, NEVER AT THE ANSWER: until the app is active a CallKit End may still
 /// cancel the answer (`CanariCancelPendingCallAccept` removes the file), and the page must not
@@ -4776,7 +4776,7 @@ static void CanariHandOverCallsToPage(NSString *why) {
 
   // THE PENDING ACCEPT IS THE WHOLE ANSWER: every fact the join needs, from the ring. The webview
   // joins on it without waiting for the caller's MLS invite, a transport frame the server skipped
-  // while this phone was closed (calls.md, "An answer from the ring joins on the ring's facts").
+  // while this phone was closed (calls-answer-from-ring.md, "An answer from the ring joins on the ring's facts").
   NSString *dir = CanariTauriDataDir();
   if (dir != nil && groupId.length > 0) {
     NSDictionary *pending = @{

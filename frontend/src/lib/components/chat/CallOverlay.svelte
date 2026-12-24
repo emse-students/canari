@@ -333,7 +333,7 @@
   /**
    * Routes remote audio to speaker or earpiece on iOS, by output-device LABEL. Best-effort and
    * unverified on hardware: a WebView may list no labelled outputs at all, and the real route is a
-   * native call (`AVAudioSession`, WP-C-BG-I) - calls.md, "the call in the background". On Android
+   * native call (`AVAudioSession`, WP-C-BG-I) - calls-background.md, "the call in the background". On Android
    * the route is the ongoing-call service's (`AudioManager.setCommunicationDevice`, below).
    */
   const routeSpeaker = createSpeakerRouter({
@@ -552,7 +552,7 @@
 
   /**
    * The screen stays on while a picture is on it - a video call is watched, not held to the ear
-   * (calls.md: an audio call takes no lock). Taken again when the app comes back: the system
+   * (calls-video.md: an audio call takes no lock). Taken again when the app comes back: the system
    * releases it on every hide. The iOS app holds it natively (`idleTimerDisabled`): WKWebView
    * refuses the Screen Wake Lock, so the platform picks the holder, not a refusal.
    */

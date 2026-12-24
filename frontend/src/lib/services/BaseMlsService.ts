@@ -1175,6 +1175,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private readonly openBulkIngests = new Map<BulkIngestHandle, BulkIngestPhase>();
   private nextBulkIngestHandle: BulkIngestHandle = 1;
+  /**
+   * Frames the running queue drain has taken in so far (reset when a drain starts). A drain that
+   * STARTED with one live frame and was then fed hundreds by a pull is a catch-up too: the edge's
+   * "real catch-up" test reads this count, never the start count alone.
+   */
+  private drainFramesTaken = 0;
 
   constructor(
     platform: 'web' | 'tauri',
@@ -3552,7 +3558,42 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   leadGroup(groupId: string): () => void {
-    return this.messageScheduler.leadGroup(groupId);
+    const release = this.messageScheduler.leadGroup(groupId);
+    // A GROUP THAT HAS NOTHING QUEUED WHEN ITS READER OPENS IT gets no "drained" edge from the loop
+    // (no frame of it will be applied), yet the rows an earlier turn of the round-robin left in an
+    // open window's buffer are its own: shown now, by the same proof.
+    if (this.messageScheduler.draining && this.messageScheduler.isGroupIdle(groupId)) {
+      this.announceGroupDrained(groupId);
+    }
+    return release;
+  }
+
+  /**
+   * Hands a leading group's drained edge (inside a real catch-up window only) to every observer holding rows ({@link BulkIngestObserver.onGroupDrained}),
+   * each isolated like the window's close: one refusing must not stop the next. Not awaited - the
+   * drain must not wait on a store - and every rejection is logged.
+   */
+  protected announceGroupDrained(groupId: string): void {
+    // ONLY INSIDE A REAL CATCH-UP: a drain that started with several frames (the overlay flag) OR
+    // has taken in more than one frame so far (a drain begun by one live frame and then fed by the
+    // pull). A live single-frame drain closes at once on its own, and announcing an edge for every
+    // ordinary message of the open conversation would be a store and a log line each for nothing.
+    const inCatchUp =
+      this.drainFramesTaken > 1 ||
+      [...this.openBulkIngests.values()].some((p) => p.bufferUi && p.showOverlay);
+    const windowOpen = [...this.openBulkIngests.values()].some((p) => p.bufferUi);
+    if (!windowOpen) return;
+    if (!inCatchUp) return;
+    for (const observer of this.bulkIngestObservers.slice()) {
+      if (!observer.onGroupDrained) continue;
+      try {
+        void Promise.resolve(observer.onGroupDrained(groupId)).catch((e: unknown) => {
+          console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+        });
+      } catch (e) {
+        console.error('[QUEUE] bulk-ingest observer failed on a drained group:', e);
+      }
+    }
   }
 
   /** @inheritdoc */
@@ -4345,6 +4386,7 @@ export abstract class BaseMlsService implements IMlsService {
       async (msg) => {
         const groupId = msg.groupId;
         recordQueueDrainMessage(groupId);
+        this.drainFramesTaken += 1;
 
         // group_reset control messages: ACK and ignore on both platforms.
         // The WebSocket reconnect is sufficient to re-sync state.
@@ -4506,10 +4548,14 @@ export abstract class BaseMlsService implements IMlsService {
       {
         onDrainStart: (pendingCount) => {
           beginQueueDrainBench(pendingCount);
+          this.drainFramesTaken = 0;
           // Live drain: buffer decrypted messages for one grouped UI flush; show the overlay
           // only for a multi-message catch-up. endBulkIngest replays this exact phase.
           drainIngest = this.beginBulkIngest({ bufferUi: true, showOverlay: pendingCount > 1 });
         },
+        // THE CONVERSATION THE READER LEADS draws as soon as its own queue is proven empty, while
+        // the window stays open for everybody else's (`leadGroup`, the chat catch-up page).
+        onLeadGroupDrained: (groupId) => this.announceGroupDrained(groupId),
         onDrainEnd: async () => {
           // THE DRAIN'S CHECKPOINT, asked only by an id that needs it and only once the window has
           // closed (the `finally` below), so it coalesces with the flush `endBulkIngest` started.

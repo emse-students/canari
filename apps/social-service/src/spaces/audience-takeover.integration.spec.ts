@@ -130,7 +130,7 @@ maybe('one campus with two BDEs, against PostgreSQL', () => {
     await client.query(`
       CREATE TABLE associations (id uuid PRIMARY KEY, name varchar NOT NULL,
         "isBDE" boolean NOT NULL DEFAULT false, type varchar NOT NULL DEFAULT 'association',
-        "parentAssociationId" uuid);
+        "parentAssociationId" uuid, promo integer, archived boolean NOT NULL DEFAULT false);
       CREATE TABLE posts (id uuid PRIMARY KEY);
       CREATE TABLE association_members (id serial PRIMARY KEY, "associationId" uuid NOT NULL,
         "userId" varchar(255) NOT NULL, permissions integer NOT NULL DEFAULT 0);

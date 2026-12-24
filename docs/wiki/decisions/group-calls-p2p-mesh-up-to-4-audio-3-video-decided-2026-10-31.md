@@ -27,7 +27,7 @@ A mesh costs each SENDER one encode and one upload PER RECEIVER:
   bench's oldest phone. So video stops at 3 participants (2 receivers each).
 - Audio is cheap by comparison: the app caps Opus at **48 kbit/s** a sender
   (`AUDIO_BITRATE_VOICE`, `utils/callAudio.ts`; the audio rig reads ~50 kbit/s on the wire,
-  [calls](../frontend/modules/calls.md#audio-quality-measured-2026-10-19)), so a 4-way audio mesh
+  [calls](../frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it)), so a 4-way audio mesh
   uploads **~3 x 48 = ~150 kbit/s** per participant and encodes Opus three times - within any
   phone's budget. 4 is where the uplink on a weak cellular link and the per-peer ICE/TURN cost
   start to matter more than the CPU.
@@ -68,10 +68,10 @@ pense que ce serait bien que call-service puisse fonctionner, au cas où on l'a 
    byte-identical; [calls-revival-plan](../frontend/modules/calls-revival-plan.md#14-probes-of-2026-10-16-clients)).
 3. ~~**Keys in a mesh.**~~ **Built (WP-GC1, 2026-11-13)**: one key per sender, label
    `mls-webrtc-media-group-v1`, context `<callId>|<userId>`; the 1:1 call keeps its v2 per-direction
-   keys, so no shim ([calls](../frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+   keys, so no shim ([calls](../frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 4. **TURN volume.** A relayed mesh pays Cloudflare TURN per pair, so a 4-way mesh with every leg
    relayed is 12 streams of egress: read against the B7 budget
-   ([calls](../frontend/modules/calls.md#the-turn-budget-reads-cloudflares-meter-b7)).
+   ([calls](../frontend/modules/calls-kill-switch-and-turn-budget.md#the-turn-budget-reads-cloudflares-meter)).
 
 ### The next work packages, in order (not started)
 
@@ -79,20 +79,20 @@ Each is one pull request or more; none is built by the D3 change.
 
 1. **WP-GC1 - per-sender media keys** (open point 3): **built 2026-11-13** - the derivation and the
    worker's per-participant receive keys
-   ([calls](../frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+   ([calls](../frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 2. **WP-GC2 - the mesh**: `call-service`'s peer-to-peer room grows from two seats to the cap (4 in
    audio, 3 in video) with addressed signalling (`to`/`from` per frame), and the client holds one
    peer connection per other participant, each armed as the 1:1 one is. **Server half BUILT
    2026-11-13** (the seats, the addressing, the signed cap, `group_calls_mode` OFF in production,
    the client-version gate, WP-C11's block and ring-end rules:
-   [calls](../frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13));
+   [calls](../frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode));
    **past the cap is REFUSED (`room-full`) as an interim decision, superseded by D1 when WP-GC3
    lands.** **The 3-party CI call is BUILT** (`run.mjs --scenario mesh`, every directed leg proven
    under its sender's key, [call-service](../services/call-service.md#the-mesh-scenario)).
    **Client half BUILT 2026-11-13** (one leg per participant in the one call service, the
    `group_call` invite kind an old build drops, per-leg keys and transforms, WP-C11's decline and
    last-leave rules, the tile grid and the start control behind `group_calls_mode = mesh`:
-   [calls](../frontend/modules/calls.md#group-calls---the-mesh-client-half-wp-gc2-2026-11-13)).
+   [calls](../frontend/modules/calls-group-mesh.md#the-client-half)).
    Owed: the bench readings - 3-way audio and 3-way video on the Mi 9T and the iPhone 12, WebKit's
    receiver transforms per peer, CPU and fps with two receivers
    ([readings owed](../plan.md#readings-owed)).
@@ -105,7 +105,7 @@ Each is one pull request or more; none is built by the D3 change.
    2026-11-13 from a new dev app that replaced the first - until the secret-name unification, [MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets)). **The
    backend proxy BUILT 2026-11-16** (`/api/calls/sfu/*`, `call_relay = cloudflare`, core migration
    026, the pair's rows `warn`:
-   [calls](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)). Left:
+   [calls](../frontend/modules/calls-group-relay.md#the-cloudflare-relay-the-server-proxy-wp-gc3)). Left:
    the client's SFU leg on it (WP-GC4), the scheduled probe run through the proxy, and a five-way
    call on dev with `call_relay = cloudflare`.
 4. **WP-GC4 - the relay setting (D2)**: **server half BUILT 2026-11-13** -
@@ -114,12 +114,12 @@ Each is one pull request or more; none is built by the D3 change.
    `call-service`, a caller that declares `groupCallVersion >= 3` goes through the SFU FROM THE START (`mode: sfu` signed into the tokens - interim until WP-GC5); the
    SFU's atomic seat cap (2..=8), the sender's user id as each forwarded track's stream id, and the
    late joiner's renegotiation; a 5-party encrypted call through the SFU in CI
-   ([calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13),
+   ([calls](../frontend/modules/calls-group-relay.md#the-call-service-sfu-leg-client),
    [call-service](../services/call-service.md#a-relayed-group-call-sfu-mode)).
    `cloudflare` joined the setting with WP-GC3 (2026-11-16). **Client leg BUILT as a module 2026-11-16**
    (`services/callSfuLeg.ts`, `roomTokenMode` - a signed `cloudflare` mode is refused as
    `RoomTokenModeUnsupportedError`; the SFU `Joined { others }`; the CI's relayed call now runs through
-   it - [calls](../frontend/modules/calls.md#the-apps-sfu-leg-wp-gc4-client-2026-11-16)).
+   it - [calls](../frontend/modules/calls-group-relay.md#the-call-service-sfu-leg-client)).
    Owed: its `CallService` wiring once WP-GC6 merges, then `groupCallVersion` 3 (the mesh with epoch-keyed media is 2). A renegotiation scheduled while the peer holds a remote offer is retried
    once it is stable again (#3497); a reading under joins faster than a round trip is still owed.
 5. **WP-GC5 - the switch (D1)**: on the participant past the cap, everyone opens the SFU leg,
@@ -129,7 +129,7 @@ Each is one pull request or more; none is built by the D3 change.
 
 **And one decision WP-C11 owed** (moved here 2026-11-11 from the review of #1997): **decided
 2026-11-13 (reversible) - one block drops that member, never the call**
-([calls](../frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13)).
+([calls](../frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode)).
 
 Delete this entry when WP-C11 ships; its rule goes to `durable-rules.md`, the mechanism to
 [calls](../frontend/modules/calls.md).

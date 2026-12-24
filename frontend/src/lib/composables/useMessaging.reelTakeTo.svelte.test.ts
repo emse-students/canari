@@ -34,6 +34,31 @@ vi.mock('$lib/utils/chat/outbox', async (importOriginal) => {
 });
 vi.mock('$lib/reels/capturePoster', () => ({ capturePosterOf: () => null }));
 
+// A salon takes the take as an ATTACHMENT (RC-8): the machinery under it is its own tests', so the
+// start and the post are captured here, and so are the upload's class and the preparer it is given.
+const startSalonMock = vi.fn();
+vi.mock('$lib/utils/chat/salonAttachmentSend', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/chat/salonAttachmentSend')>()),
+  startSalonAttachment: (...args: unknown[]) => startSalonMock(...args),
+}));
+const deliverSalonMock = vi.fn();
+vi.mock('$lib/utils/chat/messaging', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/chat/messaging')>()),
+  deliverSalonAttachment: (...args: unknown[]) => deliverSalonMock(...args),
+}));
+const uploadQueuedMock = vi.fn();
+vi.mock('$lib/media', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/media')>();
+  class MediaService extends actual.MediaService {
+    override uploadQueuedAttachment(
+      ...args: Parameters<InstanceType<typeof actual.MediaService>['uploadQueuedAttachment']>
+    ) {
+      return uploadQueuedMock(...args);
+    }
+  }
+  return { ...actual, MediaService };
+});
+
 import type { Conversation } from '$lib/types';
 import type { OutboxEntry } from '$lib/db';
 import { OutboxEnqueueError } from '$lib/utils/chat/outbox';
@@ -82,6 +107,9 @@ async function freshMessaging() {
 
 beforeEach(() => {
   signOut.count = 0;
+  startSalonMock.mockReset();
+  deliverSalonMock.mockReset().mockResolvedValue(null);
+  uploadQueuedMock.mockReset().mockResolvedValue({ mediaId: 'm1' });
   enqueueTakeMock.mockReset();
   enqueueTakeMock.mockResolvedValue(undefined);
 });
@@ -178,5 +206,153 @@ describe('sendChatReelTakeTo', () => {
     const out = await messaging.sendChatReelTakeTo(take(), ['key-g-1', 'key-g-2'], ctx);
     expect(out?.queued).toBe(2);
     expect(enqueueTakeMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sendChatReelTakeTo into salons (RC-8)', () => {
+  function salonContext() {
+    const ctx = makeContext();
+    for (const id of ['channel_s1', 'channel_s2']) {
+      ctx.conversations.set(id, {
+        id,
+        name: id,
+        messages: [],
+        unreadCount: 0,
+        lastMessageAt: 0,
+        lifecycle: 'active',
+        conversationType: 'channel',
+      } as never);
+    }
+    return ctx;
+  }
+  const started = () =>
+    startSalonMock.mock.calls.map(
+      ([input]) =>
+        input as {
+          messageId: string;
+          conversationKey: string;
+          file: File;
+          media: Record<string, unknown>;
+          deps: import('$lib/utils/chat/salonAttachmentSend').SalonAttachmentDeps;
+        }
+    );
+
+  it('hands the RAW take to each salon as its own attachment, drawn at the tap, and writes no outbox take', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    const file = take();
+    const out = await messaging.sendChatReelTakeTo(file, ['channel_s1', 'channel_s2'], ctx);
+    expect(out?.queued).toBe(2);
+    expect(enqueueTakeMock).not.toHaveBeenCalled();
+    const items = started();
+    expect(items.map((i) => i.conversationKey)).toEqual(['channel_s1', 'channel_s2']);
+    // The same raw file for both (encoded once for all of them), declared as a reel, still to prepare.
+    expect(items.every((i) => i.file === file)).toBe(true);
+    expect(items[0].media).toMatchObject({
+      intent: 'reel-message',
+      prepare: 'chat-reel',
+      mimeType: 'video/mp4',
+    });
+    expect(typeof items[0].media.expiresAtMs).toBe('number');
+    // Each salon has its own message id, and its echo is drawn at the tap.
+    expect(new Set(items.map((i) => i.messageId)).size).toBe(2);
+    expect(ctx.conversations.get('channel_s1')!.messages.map((x) => x.id)).toEqual([
+      items[0].messageId,
+    ]);
+    expect(ctx.conversations.get('channel_s2')!.messages.map((x) => x.id)).toEqual([
+      items[1].messageId,
+    ]);
+    // The echo is drawn as a reel tile from the tap (its declaration is in the placeholder), as a DM's.
+    expect(ctx.conversations.get('channel_s1')!.messages[0].content).toContain('reel-message');
+    expect(ctx.playSendTone).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives each salon a preparer, uploads as chat-reel, and declares the uploaded file on the post', async () => {
+    const messaging = await freshMessaging();
+    await messaging.sendChatReelTakeTo(take(), ['channel_s1'], salonContext());
+    const { deps, messageId } = started()[0];
+    expect(typeof deps.prepareReel).toBe('function');
+
+    const resume = { persist: vi.fn() };
+    const prepared = new File([new Uint8Array(4)], 'p.mp4', { type: 'video/mp4' });
+    await deps.upload(prepared, {}, resume);
+    expect(uploadQueuedMock).toHaveBeenCalledTimes(1);
+    // The class (5th argument) is the reel's: swept by age, counted against the chat-reel budget.
+    expect(uploadQueuedMock.mock.calls[0][4]).toBe('chat-reel');
+
+    await deps.deliver(new Uint8Array([1]), 'media-9');
+    expect(deliverSalonMock.mock.calls[0][0]).toBe(messageId);
+    expect(deliverSalonMock.mock.calls[0][4]).toBe('media-9');
+  });
+
+  it('one take to a group AND salons: the outbox take is the one of the group, the salons are attachments, one count', async () => {
+    const messaging = await freshMessaging();
+    const out = await messaging.sendChatReelTakeTo(
+      take(),
+      ['key-g-1', 'channel_s1', 'channel_s2'],
+      salonContext(),
+      { takeId: 'take-x', awaitsPublish: true }
+    );
+    expect(enqueueTakeMock).toHaveBeenCalledTimes(1);
+    const [takeRow, sends] = enqueueTakeMock.mock.calls[0] as [OutboxEntry, unknown[]];
+    expect(takeRow.id).toBe('take-x');
+    expect(sends).toHaveLength(1);
+    expect(startSalonMock).toHaveBeenCalledTimes(2);
+    expect(out).toEqual({ takeId: 'take-x', queued: 3 });
+  });
+
+  it('skips a salon this device does not hold, and writes nothing when none is', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    expect(await messaging.sendChatReelTakeTo(take(), ['channel_gone'], ctx)).toBeNull();
+    expect(startSalonMock).not.toHaveBeenCalled();
+    const out = await messaging.sendChatReelTakeTo(take(), ['channel_gone', 'channel_s2'], ctx);
+    expect(out?.queued).toBe(1);
+  });
+
+  it('a salon whose echo cannot be drawn is its own failure: said, and the others still go', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    // The first salon leaves the map right after the check, so its echo is never found.
+    const real = ctx.conversations.get.bind(ctx.conversations);
+    let reads = 0;
+    ctx.conversations.get = ((key: string) => {
+      if (key === 'channel_s1') reads += 1;
+      return reads > 1 && key === 'channel_s1' ? undefined : real(key);
+    }) as typeof ctx.conversations.get;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const out = await messaging.sendChatReelTakeTo(take(), ['channel_s1', 'channel_s2'], ctx);
+    expect(out?.queued).toBe(1);
+    expect(started().map((i) => i.conversationKey)).toEqual(['channel_s2']);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('reel take NOT queued in salon'),
+      expect.anything()
+    );
+    error.mockRestore();
+  });
+
+  it('a take filmed from the camera of a salon is sent at once to that salon, never staged', async () => {
+    const messaging = await freshMessaging();
+    // After the fresh modules: the mark lives in the instance the composable reads.
+    const { markChatReelTake } = await import('$lib/reels/chatReelWriter');
+    const ctx = salonContext();
+    (ctx as { selectedContact: string }).selectedContact = 'channel_s2';
+    const file = take();
+    markChatReelTake(file);
+    await messaging.handleFilesSelected([file], ctx);
+    expect(started().map((i) => i.conversationKey)).toEqual(['channel_s2']);
+    expect(messaging.pendingMediaFilesFor('channel_s2')).toEqual([]);
+  });
+
+  it('starts nothing for an account that signed out since the tap', async () => {
+    const messaging = await freshMessaging();
+    const ctx = salonContext();
+    const real = ctx.conversations.get.bind(ctx.conversations);
+    ctx.conversations.get = ((key: string) => {
+      signOut.count += 1;
+      return real(key);
+    }) as typeof ctx.conversations.get;
+    expect(await messaging.sendChatReelTakeTo(take(), ['channel_s1'], ctx)).toBeNull();
+    expect(startSalonMock).not.toHaveBeenCalled();
   });
 });
