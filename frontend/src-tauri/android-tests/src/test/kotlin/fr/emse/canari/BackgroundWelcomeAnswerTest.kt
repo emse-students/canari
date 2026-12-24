@@ -152,10 +152,10 @@ class BackgroundWelcomeAnswerTest {
     /** The ordinary refusals of the native prepare are said quietly; anything else accuses. */
     @Test
     fun onlyAnUnexpectedPrepareRefusalIsAWarning() {
-        listOf("newcomer", "foreground-active", "warm-process", "commit-pending").forEach { token ->
+        listOf("newcomer", "foreground-active", "warm-process", "commit-pending", "catch-up-too-far").forEach { token ->
             assertEquals(token, Level.DEBUG, BackgroundWelcomeAnswer.prepareRefusalLevel(token))
         }
-        listOf("identity-mismatch", "state-unreadable", "add-failed", "something-new", null).forEach { token ->
+        listOf("identity-mismatch", "state-unreadable", "add-failed", "catch-up-failed", "something-new", null).forEach { token ->
             assertEquals("$token", Level.WARN, BackgroundWelcomeAnswer.prepareRefusalLevel(token))
         }
     }

@@ -55,9 +55,10 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
   the newcomer also re-asks every 60 s while its app is open (`requestReAdd`);
 - the KeyPackage is bound to the requester the push named; a package naming another device or an
   unpinned key is refused before anything is staged (`identity-mismatch`, `signature-key-changed`);
-- the background never catches a stale group up: an `epoch_mismatch` with the server ahead of the base
-  is memoised (`welcome_request_stale.json`, keyed by the digest of `mls.bin`), and so is a refused
-  target; any write to `mls.bin` lifts the memo.
+- **the background catches a stale group up only within the past-epoch window** ([below](#a-stale-base-is-caught-up-in-memory-within-the-past-epoch-window-2026-12-24));
+  an `epoch_mismatch` the catch-up did not prevent, with the server ahead of the base, is memoised
+  (`welcome_request_stale.json`, keyed by the digest of `mls.bin`), and so is a refused target; any
+  write to `mls.bin` lifts the memo.
 
 A group holding an unsettled stage is not answered again (`commit-pending`), and the native send
 refuses it typed, so the foreground settles first.
@@ -100,8 +101,37 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
   lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only
   (`WakeAnswer.carriesEnvelopeId`); a full push has no envelope and nothing to keep (said at WARN).
 
-Not built, still the entry's: the stale base (`epoch_mismatch` from a state the group left) and the pace of
-a burst of 42 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
+### A stale base is caught up in memory, within the past-epoch window (2026-12-24)
+
+**Cause.** A cold phone's `mls.bin` stays at the epoch of its last foreground write while the group moves
+(other members commit, nobody opens the app). The prepare built the Add on that epoch, the gate answered
+`409 epoch_mismatch` ("built on base N, the group is at N+4"), the stage was cleared and memoised, and the
+request was left to an app that may not be opened for days (Mi 9T, 42 groups: 6 admitted).
+
+**Fix.** Before the prepare, the service reads the phone's epoch for the group (`nativeGroupEpochWithKey`),
+fetches the group's commits since it (`fetchCommitsFromBackend`, the PushSecret route the message catch-up
+uses; an unreachable server keeps the request, `AdmissionHold.afterCatchUpFetch`) and hands them to
+`nativePrepareWelcomeBackground` (`commitsJson`). `catch_up_within_window` applies them to the loaded
+manager in memory, BEFORE the leaf verdict and the epoch the Add is built on, so the Add is built on the
+group's current epoch and the stage written by the same compare-and-swap carries the caught-up state.
+
+**The bound is the key schedule's, not a timer.** At most `CATCH_UP_WINDOW` (2) commits. The written state
+keeps the message secrets of its last two epochs (`max_past_epochs(2)`), so a jump of two or fewer still
+reads every frame sealed at the epochs it skipped; one more and the oldest skipped epoch's frames, still
+queued for the app, would be unreadable for good (principle 2). Beyond the window the prepare refuses
+`catch-up-too-far` (debug, expected) and writes nothing: the foreground's commit replay drains its queue in
+order and owns that gap. A list that does not apply (a hole, a commit of this device's own, the device
+removed) is `catch-up-failed` (warn), nothing written. `one_commit_past_the_window_loses_the_frame_that_the_window_keeps`
+pins the constant against openmls, so it cannot drift silently.
+
+**Side effects.** The manager-level records of a merged commit (departures, member sightings, device
+events, pins) live in the sealed state and travel with the write. The commit frames still queued for the
+app are handshakes of a past epoch, which the frame layer already answers `Ok(None)`.
+
+**What it does not do.** A gap past the window (the case of "N+4") still waits for the app; the pre-lock
+`newcomer` verdict is read on the loaded (possibly stale) tree and may refuse a user a missed commit added
+(lifted by the next write to `mls.bin`); the pace of a burst of 42 is untouched
+([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,

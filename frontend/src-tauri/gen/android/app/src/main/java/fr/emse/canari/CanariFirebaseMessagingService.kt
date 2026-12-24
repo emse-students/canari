@@ -5329,6 +5329,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         groupId: String,
         requester: String,
         keyPackageB64: String,
+        commitsJson: String,
     ): String
 
     // --- A key group joined from a salon push (channel-encryption section 26) ------------------
@@ -6892,6 +6893,31 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val keyPackage = fetched.body
             Log.d(TAG, "processWelcomeRequestBackground: keyPackage fetched (${keyPackage.length} chars)")
 
+            // 2b. THE STALE BASE: a phone behind its group would build the Add on an epoch the gate
+            //     refuses (`epoch_mismatch`). Read this phone's epoch and the group's commits since it
+            //     (HTTP, outside MlsStateLock); the prepare applies them in memory within the
+            //     past-epoch window and refuses (`catch-up-too-far`) past it. A phone that cannot read
+            //     its epoch fetches nothing and prepares as before.
+            val epoch = withMlsStateLock(5) {
+                val stateBytes = MlsContextLoader.loadMlsState(this) ?: return@withMlsStateLock -1L
+                nativeGroupEpochWithKey(stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId, groupId)
+            } ?: return AdmissionHold.afterStateLockBusy(ctx.userId).also {
+                Log.w(TAG, "processWelcomeRequestBackground: MlsStateLock not acquired for the epoch read -> kept for a replay")
+            }
+            val commitsJson = if (epoch < 0) {
+                Log.d(TAG, "processWelcomeRequestBackground: epoch unknown for group=${ConversationRef.of(groupId)} -> prepared without a catch-up") // log-safe: a conversation reference
+                "[]"
+            } else {
+                when (val step = AdmissionHold.afterCatchUpFetch(fetchCommitsFromBackend(groupId, epoch, ctx, secret), ctx.userId)) {
+                    is AdmissionHold.CatchUpStep.Unreachable -> {
+                        Log.w(TAG, "processWelcomeRequestBackground: commit fetch could not reach the server epoch=$epoch group=${ConversationRef.of(groupId)} -> kept for a replay") // log-safe: an epoch number and a conversation reference
+                        return step.end
+                    }
+                    is AdmissionHold.CatchUpStep.Commits -> step.json
+                    AdmissionHold.CatchUpStep.None -> "[]"
+                }
+            }
+
             // 3. Stage the Add in mls.bin via Rust JNI (compare-and-swap) - MlsStateLock only here.
             // tryLock may throw InterruptedException if the FCM thread is interrupted by Android.
             val result = withMlsStateLock(10) {
@@ -6899,7 +6925,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     ?: return@withMlsStateLock JSONObject().put("ok", false).put("reason", BackgroundWelcomeAnswer.STATE_ABSENT)
                 JSONObject(nativePrepareWelcomeBackground(
                     filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
-                    groupId, "$requesterUserId:$requesterDeviceId", keyPackage,
+                    groupId, "$requesterUserId:$requesterDeviceId", keyPackage, commitsJson,
                 ))
             }
             if (result == null) {

@@ -815,6 +815,65 @@ pub struct WelcomeRequest<'a> {
     /// The device the Welcome is for - the identity the KeyPackage's credential must name.
     pub requester: &'a str,
     pub key_package_b64: &'a str,
+    /// The group's commits from this phone's base epoch on, ordered by ascending base epoch, as the
+    /// delivery service lists them (empty: the phone is current, or the log could not be read).
+    /// Applied IN MEMORY before the Add by [`catch_up_within_window`]; see that function for why only
+    /// a short run of them is ever applied.
+    pub commits: &'a [Vec<u8>],
+}
+
+/// How many epochs a phone may be behind its group and still be caught up LOSSLESSLY: openmls keeps
+/// the message secrets of the last `max_past_epochs(2)` epochs (`mls-core/src/group.rs`), so a state
+/// jumped by this many commits or fewer still reads every frame sealed at the epochs it skipped. One
+/// more and the oldest skipped epoch's secrets are gone - and the frames still queued for the app
+/// at that epoch with them, for good. A jump is WRITTEN (the Add's stage rides on it), so past this
+/// the background refuses and leaves the catch-up to the foreground, which drains the queue in order.
+/// A test pins this number against openmls itself.
+pub const CATCH_UP_WINDOW: usize = 2;
+
+/// Brings `manager`'s `group_id` up to the group's current epoch by applying `commits` in memory,
+/// and answers the refusal token when that must not be done.
+///
+/// **THE BOUND IS A FACT ABOUT THE KEY SCHEDULE, NOT A TIMER OR A GUESS**: at most
+/// [`CATCH_UP_WINDOW`] commits (`catch-up-too-far` beyond), so the written state still holds the
+/// secrets of every epoch it skipped. A commit that does not apply (a gap in the list, a commit of
+/// this device's own, the device removed) is `catch-up-failed`: nothing is written on a refusal, the
+/// manager is dropped by the caller. Nothing here reads a clock or the server's epoch: the list the
+/// caller fetched since the phone's base IS the group's tail.
+fn catch_up_within_window(
+    manager: &mut MlsManager,
+    group_id: &str,
+    commits: &[Vec<u8>],
+) -> Result<usize, &'static str> {
+    let short: String = group_id.chars().take(8).collect();
+    if commits.is_empty() {
+        return Ok(0);
+    }
+    log::debug!(
+        "[BG_WELCOME] group={short} is {} commit(s) behind its group (window {CATCH_UP_WINDOW})",
+        commits.len()
+    );
+    if commits.len() > CATCH_UP_WINDOW {
+        log::debug!(
+            "[BG_WELCOME] group={short} too far behind to be caught up here without losing a queued frame - left to the foreground"
+        );
+        return Err("catch-up-too-far");
+    }
+    for (i, commit) in commits.iter().enumerate() {
+        if let Err(e) = manager.process_incoming_message(group_id, commit) {
+            log::warn!(
+                "[BG_WELCOME] group={short} catch-up commit {} of {} did not apply: {e}",
+                i + 1,
+                commits.len()
+            );
+            return Err("catch-up-failed");
+        }
+    }
+    log::info!(
+        "[BG_WELCOME] group={short} caught up by {} commit(s) before the Add",
+        commits.len()
+    );
+    Ok(commits.len())
 }
 
 /// Builds the Welcome and the commit that add the request's KeyPackage to its group, and writes
@@ -855,10 +914,13 @@ pub struct WelcomeRequest<'a> {
 /// **ONE STAGED COMMIT PER GROUP**: a group whose state already holds one is refused
 /// (`commit-pending`) - a second stage would replace the first, whose outcome nobody knows yet.
 ///
-/// **IT DOES NOT CATCH UP FIRST, ON PURPOSE.** The background never applies the group's commits to
-/// `mls.bin` (the catch-up in [`decrypt_push_message_with_commits_with_key`] is read-only): the
-/// foreground's commit replay owns that, with everything it does around a commit. A stale phone's
-/// answer is refused by the gate, cleared, and recorded so the same bytes are not offered again.
+/// **IT CATCHES UP FIRST, BUT ONLY WITHIN THE PAST-EPOCH WINDOW** ([`catch_up_within_window`]): the
+/// commits the caller fetched since this phone's base are applied in memory, and the Add is built on
+/// the group's CURRENT epoch - so it is not refused `epoch_mismatch`. The caught-up state is written
+/// with the stage, by the same compare-and-swap. Beyond [`CATCH_UP_WINDOW`] commits the write would
+/// strand a queued frame, so the prepare refuses (`catch-up-too-far`) and the foreground's commit
+/// replay, which drains the queue in order, owns that gap. A stale base the caller could not close
+/// is still refused by the gate, cleared, and recorded so the same bytes are not offered again.
 pub fn prepare_welcome_background_with_key(
     files_dir: &Path,
     state_bytes: &[u8],
@@ -871,6 +933,7 @@ pub fn prepare_welcome_background_with_key(
         group_id,
         requester,
         key_package_b64,
+        commits,
     } = *request;
     let short: String = group_id.chars().take(8).collect();
     log::info!("[BG_WELCOME] prepare group={short} for {requester}");
@@ -905,13 +968,10 @@ pub fn prepare_welcome_background_with_key(
     };
     // The events already waiting in the state are not this Add's; only those after them are.
     let events_before = manager.pending_device_events().len();
-    let base_epoch = match manager.get_epoch(group_id) {
-        Ok(e) => e,
-        Err(e) => {
-            log::warn!("[BG_WELCOME] group={short} not held: {e}");
-            return welcome_refused("group-not-held");
-        }
-    };
+    if let Err(e) = manager.get_epoch(group_id) {
+        log::warn!("[BG_WELCOME] group={short} not held: {e}");
+        return welcome_refused("group-not-held");
+    }
     if matches!(manager.has_pending_commit(group_id), Ok(true)) {
         // Ordinary while a stage awaits its settlement: said quietly (`welcome_refused`).
         log::debug!(
@@ -919,6 +979,19 @@ pub fn prepare_welcome_background_with_key(
         );
         return welcome_refused("commit-pending");
     }
+    // CAUGHT UP BEFORE ANY VERDICT: the tree the leaf check below reads, and the epoch the Add is
+    // built on, are the group's current ones. A staged commit was refused above, so nothing here
+    // is applied over one.
+    if let Err(reason) = catch_up_within_window(&mut manager, group_id, commits) {
+        return welcome_refused(reason);
+    }
+    let base_epoch = match manager.get_epoch(group_id) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("[BG_WELCOME] group={short} not held after the catch-up: {e}");
+            return welcome_refused("group-not-held");
+        }
+    };
     // THE USER-LEVEL VERDICT, the foreground's `automaticAdmission` (`actions.ts`): a device of a
     // user holding a leaf in this tree is added, whatever the device; a new person is not added from
     // a push. Everything that brought this request here - the roster row, the relayed request, the
@@ -3805,6 +3878,7 @@ mod tests {
                 group_id: gid,
                 requester: &format!("{tag}-bob:dev-c"),
                 key_package_b64: kp,
+                commits: &[],
             },
         )
     }
@@ -4740,6 +4814,7 @@ mod tests {
                 group_id: &gid,
                 requester: "member-bob:dev-b",
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["reason"], "already-member", "{out}");
@@ -4789,6 +4864,7 @@ mod tests {
                 group_id: &gid,
                 requester: "stranger-carol:dev-c",
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["ok"], false, "{out}");
@@ -4917,6 +4993,7 @@ mod tests {
                 group_id: &gid,
                 requester: "unseen-bob:dev-x",
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["ok"], true, "{out}");
@@ -4964,6 +5041,7 @@ mod tests {
                 group_id: &gid,
                 requester: "pinned-carol:dev-x",
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["reason"], "newcomer", "{out}");
@@ -5004,6 +5082,7 @@ mod tests {
                 group_id: &gid,
                 requester: "rekey-bob:dev-b",
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["reason"], "signature-key-changed", "{out}");
@@ -5126,6 +5205,7 @@ mod tests {
                 group_id: &gid,
                 requester: &format!("{tag}-alice:dev-laptop"),
                 key_package_b64: &kp,
+                commits: &[],
             },
         );
         assert_eq!(out["ok"], true, "{out}");
@@ -5209,5 +5289,179 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(left, vec!["waiting".to_string(), "young".to_string()]);
+    }
+
+    // ---- the stale base: a phone behind its group catches up in memory before it adds ----
+
+    /// Alice's sealed state at epoch 1, then `behind` commits by bob (each adds a new member, so each
+    /// moves the group one epoch). Returns the stale state, the commits in order, a frame bob sealed at
+    /// epoch 1 before the first of them, the new device's key package and the group id.
+    fn shut_phone_behind_by(
+        tag: &str,
+        key_seed: u8,
+        behind: usize,
+    ) -> (Vec<u8>, Vec<Vec<u8>>, Vec<u8>, String, String) {
+        let (alice, mut bob, gid) = joined_pair(tag);
+        let carol = MlsManager::load_or_create(&format!("{tag}-bob"), "dev-c", None).unwrap();
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(key_seed)).expect("key");
+        let stale = alice.save_encrypted_with_key(&key).expect("seal alice");
+        let queued = bob.send_message(&gid, b"sealed at epoch 1").unwrap();
+        let mut commits = Vec::new();
+        for i in 0..behind {
+            let joiner = MlsManager::load_or_create(&format!("{tag}-j{i}"), "dev-j", None).unwrap();
+            let (commit, _) = bob
+                .add_member(&gid, &joiner.generate_key_package().unwrap())
+                .expect("bob adds a member");
+            bob.merge_pending_commit_for(&gid).expect("bob merges");
+            commits.push(commit);
+        }
+        let kp = STANDARD.encode(carol.generate_key_package().unwrap());
+        (stale, commits, queued, kp, gid)
+    }
+
+    fn prepare_with(
+        dir: &Path,
+        state: &[u8],
+        seed: u8,
+        tag: &str,
+        gid: &str,
+        kp: &str,
+        commits: &[Vec<u8>],
+    ) -> serde_json::Value {
+        prepare_welcome_background_with_key(
+            dir,
+            state,
+            &key_b64(seed),
+            &format!("{tag}-alice"),
+            "dev-a",
+            &WelcomeRequest {
+                group_id: gid,
+                requester: &format!("{tag}-bob:dev-c"),
+                key_package_b64: kp,
+                commits,
+            },
+        )
+    }
+
+    /// THE FIX: a phone one epoch behind builds its Add on the group's CURRENT epoch, so the gate has
+    /// nothing to refuse as `epoch_mismatch`. Mutation: without the catch-up the base is 1.
+    #[test]
+    fn a_phone_behind_by_one_commit_adds_on_the_current_epoch() {
+        let _s = quiet_foreground();
+        let (stale, commits, _queued, kp, gid) = shut_phone_behind_by("cu1", 61, 1);
+        let dir = dir_holding("cu1", &stale);
+        let prepared = prepare_with(&dir, &stale, 61, "cu1", &gid, &kp, &commits);
+        assert_eq!(prepared["ok"], true, "prepared: {prepared}");
+        assert_eq!(
+            prepared["baseEpoch"], 2,
+            "built on the group's epoch, not the stale 1"
+        );
+        let back = on_disk(&dir, "cu1", 61);
+        assert_eq!(
+            back.groups_with_pending_commit(),
+            vec![gid.clone()],
+            "the Add is staged on the caught-up state"
+        );
+    }
+
+    /// The window is the whole of what is safe to write: a frame sealed at the epoch the phone left is
+    /// still readable from the state the prepare wrote, for a jump of [`CATCH_UP_WINDOW`] commits.
+    #[test]
+    fn a_catch_up_within_the_window_keeps_the_frames_of_the_epochs_it_skipped() {
+        let _s = quiet_foreground();
+        let (stale, commits, queued, kp, gid) = shut_phone_behind_by("cu2", 62, CATCH_UP_WINDOW);
+        let dir = dir_holding("cu2", &stale);
+        let prepared = prepare_with(&dir, &stale, 62, "cu2", &gid, &kp, &commits);
+        assert_eq!(prepared["ok"], true, "prepared: {prepared}");
+        assert_eq!(prepared["baseEpoch"], 1 + CATCH_UP_WINDOW as u64);
+        let mut back = on_disk(&dir, "cu2", 62);
+        assert_eq!(
+            back.process_incoming_message(&gid, &queued)
+                .expect("the frame sealed at the skipped epoch still reads"),
+            Some(b"sealed at epoch 1".to_vec())
+        );
+    }
+
+    /// Pins [`CATCH_UP_WINDOW`] against openmls itself: ONE more commit and the same frame is gone.
+    /// If openmls's `max_past_epochs` ever moves, this fails and the constant moves with it.
+    #[test]
+    fn one_commit_past_the_window_loses_the_frame_that_the_window_keeps() {
+        let _s = quiet_foreground();
+        let (stale, commits, queued, _kp, gid) =
+            shut_phone_behind_by("cu3", 63, CATCH_UP_WINDOW + 1);
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(63)).unwrap();
+        let mut alice = MlsManager::load_with_key("cu3-alice", "dev-a", Some(stale), &key).unwrap();
+        for commit in &commits {
+            alice
+                .process_incoming_message(&gid, commit)
+                .expect("applies");
+        }
+        assert!(
+            alice.process_incoming_message(&gid, &queued).is_err(),
+            "{} commits skip the epoch of the frame past the two retained",
+            CATCH_UP_WINDOW + 1
+        );
+    }
+
+    /// BEYOND THE WINDOW nothing is applied and nothing is written: the foreground drains the queue in
+    /// order. The token is typed, and `mls.bin` is byte for byte what it was.
+    #[test]
+    fn a_phone_too_far_behind_refuses_and_writes_nothing() {
+        let _s = quiet_foreground();
+        let (stale, commits, _queued, kp, gid) =
+            shut_phone_behind_by("cu4", 64, CATCH_UP_WINDOW + 1);
+        let dir = dir_holding("cu4", &stale);
+        let prepared = prepare_with(&dir, &stale, 64, "cu4", &gid, &kp, &commits);
+        assert_eq!(prepared["ok"], false);
+        assert_eq!(prepared["reason"], "catch-up-too-far");
+        assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), stale);
+    }
+
+    /// A list that does not apply (a hole, bytes that are no commit) is refused typed, writing nothing:
+    /// the loaded manager is dropped, never persisted half-applied.
+    #[test]
+    fn a_catch_up_that_does_not_apply_refuses_and_writes_nothing() {
+        let _s = quiet_foreground();
+        let (stale, commits, _queued, kp, gid) = shut_phone_behind_by("cu5", 65, 2);
+        let dir = dir_holding("cu5", &stale);
+        // The SECOND commit alone: the first one is missing, so it cannot apply.
+        let hole = vec![commits[1].clone()];
+        let prepared = prepare_with(&dir, &stale, 65, "cu5", &gid, &kp, &hole);
+        assert_eq!(
+            prepared["reason"], "catch-up-failed",
+            "prepared: {prepared}"
+        );
+        assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), stale);
+        let garbage = vec![b"not a commit".to_vec()];
+        let prepared = prepare_with(&dir, &stale, 65, "cu5", &gid, &kp, &garbage);
+        assert_eq!(
+            prepared["reason"], "catch-up-failed",
+            "prepared: {prepared}"
+        );
+    }
+
+    /// A current phone has no commit to apply: the answer is the one it always was.
+    #[test]
+    fn a_current_phone_is_unchanged_by_the_catch_up() {
+        let _s = quiet_foreground();
+        let (dir, state, _carol, kp, gid) = holder_and_newcomer("cu6", 66);
+        let prepared = prepare_with(&dir, &state, 66, "cu6", &gid, &kp, &[]);
+        assert_eq!(prepared["ok"], true, "prepared: {prepared}");
+        assert_eq!(prepared["baseEpoch"], 1);
+    }
+
+    /// The decode the JNI uses keeps the server's order, and a malformed entry is dropped (so a hole
+    /// shows up as `catch-up-failed` above, never as a silent skip).
+    #[test]
+    fn the_commit_list_the_service_passes_decodes_in_order() {
+        let json = format!(
+            r#"["{}","!!not base64!!","{}"]"#,
+            STANDARD.encode(b"one"),
+            STANDARD.encode(b"two")
+        );
+        assert_eq!(
+            decode_commits_b64_json(&json),
+            vec![b"one".to_vec(), b"two".to_vec()]
+        );
     }
 }

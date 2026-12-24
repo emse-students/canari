@@ -106,6 +106,26 @@ object AdmissionHold {
     fun afterKeyPackageFetch(fetch: ServerFetch, userId: String): End =
         if (fetch is ServerFetch.Unreachable) End.Hold(Why.UNREACHABLE, userId) else End.Done
 
+    /**
+     * What the commit fetch that precedes the prepare gave: the group's commits since this phone's
+     * epoch ([Commits], handed to the prepare, which applies them within the past-epoch window), none
+     * ([None]: the phone is current, or the log gave nothing usable - the prepare is then what it was,
+     * and the gate stays the judge of a stale base), or a server that could not be reached ([Unreachable]:
+     * the request is kept, as at the key-package fetch).
+     */
+    sealed interface CatchUpStep {
+        data object None : CatchUpStep
+        data class Commits(val json: String) : CatchUpStep
+        data class Unreachable(val end: End) : CatchUpStep
+    }
+
+    /** Reads the commit fetch's answer; the JSON is the `["b64",...]` array of [ServerFetch.Got]. */
+    fun afterCatchUpFetch(fetch: ServerFetch, userId: String): CatchUpStep = when (fetch) {
+        is ServerFetch.Got -> if (fetch.body == "[]" || fetch.body.isBlank()) CatchUpStep.None else CatchUpStep.Commits(fetch.body)
+        is ServerFetch.Unreachable -> CatchUpStep.Unreachable(End.Hold(Why.UNREACHABLE, userId))
+        is ServerFetch.Answered, is ServerFetch.Unreadable -> CatchUpStep.None
+    }
+
     /** The identity of one admission request: its group and the device asking. */
     fun admissionKey(groupId: String, requesterUserId: String, requesterDeviceId: String): String =
         "$groupId|$requesterUserId:$requesterDeviceId"

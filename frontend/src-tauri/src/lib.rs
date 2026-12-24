@@ -1020,6 +1020,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
     group_id: jni::objects::JString<'a>,
     requester: jni::objects::JString<'a>,
     key_package_b64: jni::objects::JString<'a>,
+    commits_json: jni::objects::JString<'a>,
 ) -> jni::objects::JString<'a> {
     let result = (|| -> Result<serde_json::Value, String> {
         let files_dir_str: String = env
@@ -1044,6 +1045,11 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
             .get_string(&key_package_b64)
             .map_err(|e| e.to_string())?
             .into();
+        let commits_str: String = env
+            .get_string(&commits_json)
+            .map_err(|e| e.to_string())?
+            .into();
+        let commits = mobile::background::decode_commits_b64_json(&commits_str);
 
         Ok(mobile::background::prepare_welcome_background_with_key(
             std::path::Path::new(&files_dir_str),
@@ -1055,6 +1061,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
                 group_id: &group_id_str,
                 requester: &requester_str,
                 key_package_b64: &kp_b64,
+                commits: &commits,
             },
         ))
     })();
