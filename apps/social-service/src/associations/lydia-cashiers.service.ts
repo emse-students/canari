@@ -414,7 +414,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
    * Whether association `id`'s claim still carries `claimToken`: core-service asks it right BEFORE
    * it sends Lydia a removal on a departure's or an erasure's behalf, so a removal that outlived
    * social's wait (`ERASURE_REVOKE_TIMEOUT_MS`, the claim then released and possibly re-taken by a
-   * re-add of the same number) is never SENT. Read only.
+   * re-add of the same number) is not sent (the fence narrows that window, it does not close it). Read only.
    */
   async claimIsHeld(id: string, claimToken: string): Promise<boolean> {
     const rows: unknown[] = await this.assoRepo.query(

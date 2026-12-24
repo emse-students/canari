@@ -1122,15 +1122,15 @@ the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEM
 
 **Four residuals of the cashier steps, settled (2026-12-24).**
 
-- **A removal never outlives its claim.** social releases the claim after `ERASURE_REVOKE_TIMEOUT_MS`
+- **The fence narrows the window of a removal outliving its claim; it does not close it.** social releases the claim after `ERASURE_REVOKE_TIMEOUT_MS`
   (30 s) whether core answered or not, and a re-add of the same number could then be hit by a late
   `removecashier`. The fence is at core: the departure's and the erasure's calls to
   `internal/lydia-cashiers/revoke` carry the claim token, and `LydiaPaymentProvider.removeCashier`
   awaits `beforeRemoval` after the preconditions and BEFORE it sends `removecashier`
   (`LydiaCashierOps.assertClaimHeld` asks social's read-only `lydia-cashier-claim-check`). A token no
   longer held is the typed 409 `LYDIA_CASHIER_CLAIM_LOST`, social-service unreachable is a 503: nothing
-  sent either way. The token is REQUIRED: a body with none, or a malformed one, is the typed 400 `LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED` (a fenceless path would be a fallback; both callers are social-service, shipped with core). **Timing, fails closed:** the fence step may add up to 10 s (`SOCIAL_STEP_TIMEOUT_MS`) after Lydia calls of up to ~24 s, about 34 s against social's 30 s wait, so a slow but successful removal can be refused and recorded "not confirmed"; the row stays live and flagged, never the other way round. What stays
-  open is a Lydia that takes the request and acts after social gave up - the three calls are bounded to
+  sent either way. The token is REQUIRED: a body with none, or a malformed one, is the typed 400 `LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED` (a fenceless path would be a fallback; both callers are social-service, shipped with core). **Timing, fails closed:** the fence step may add up to 10 s (`SOCIAL_STEP_TIMEOUT_MS`) after Lydia calls of up to ~24 s, about 34 s against social's 30 s wait, so a slow but successful removal can be refused and recorded "not confirmed"; the row stays live and flagged, never the other way round. **The admin and cashier route is not fenced:** `LydiaCashierOps.revoke` (`lydia-cashier-ops.ts`) removes without a pre-send re-check, because it takes the claim in the same request and the record is checked under it (`lockForRecord`). What stays
+  open is a removal that STARTS after the check and still outlives social's 30 s wait, and a Lydia that takes the request and acts after social gave up - the three calls are bounded to
   fit in the wait, so it needs Lydia itself to stall past the socket timeouts.
 - **A platform admin may delete past owed numbers Lydia can never confirm.** `DELETE
   /api/associations/:id?overrideCashiers=true` (global admin only, ignored and said at WARN for anyone

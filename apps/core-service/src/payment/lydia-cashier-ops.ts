@@ -79,7 +79,8 @@ export class LydiaCashierOps {
    * THE FENCE of a removal social-service asked for (a departure's or an erasure's): throws the typed
    * 409 `LYDIA_CASHIER_CLAIM_LOST` unless the association's claim still carries `claimToken`. Asked
    * right before Lydia is sent the removal, so a removal that outlived social's wait (which then
-   * released the claim, and a re-add of the same number may have taken it) is never sent. A
+   * released the claim, and a re-add of the same number may have taken it) is not sent. This NARROWS the window, it does not
+   * close it: a removal that starts after the check can still outlive social's wait. A
    * social-service that cannot be reached is the 503 of `socialStep`: also nothing sent, fail closed.
    * TIMING: this step may add up to `SOCIAL_STEP_TIMEOUT_MS` (10 s) after Lydia calls of up to ~24 s,
    * about 34 s in all, against social's 30 s wait; a slow but successful removal can therefore be

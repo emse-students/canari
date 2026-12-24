@@ -984,7 +984,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
    *
    * `beforeRemoval` is the FENCE: awaited after the preconditions and right before `removecashier`
    * is sent; a throw is a refusal before any change at Lydia (the claim token no longer held at
-   * social-service, so a removal that outlived its caller's wait is never sent).
+   * social-service, so a removal that already outlived its caller's wait at the check is not sent; one starting after it still can).
    */
   async removeCashier(
     associationId: string,
