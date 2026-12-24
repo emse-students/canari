@@ -19,7 +19,7 @@ const EDGE_INVALID =
 
 /** Everything that depends on neither validity nor density. */
 const BASE =
-  'ui-control text-text-main placeholder:text-text-muted/50 disabled:bg-cn-border/20 w-full ' +
+  'ui-control text-text-main placeholder:text-text-placeholder disabled:bg-cn-border/20 w-full ' +
   'bg-(--cn-surface) transition-colors outline-none disabled:opacity-50';
 
 /**
