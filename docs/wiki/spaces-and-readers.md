@@ -20,10 +20,11 @@ social-service `src/spaces/`: `reader-spaces.ts` (every visibility fragment), `b
   campus NULL)`: one row per rule, NULL means "any": (ICM, saint-etienne) one space, (NULL, saint-etienne)
   the whole campus, (NULL, NULL) everyone; an association has zero or more rows (an empty set reaches nobody).
   Rules are resolved against the spaces AT READ TIME, so a space needs no per-association link.
-- **BDE.** `isBdeAssociationSql` (`spaces/bde.ts`) is the ONE definition: an association is a BDE exactly
+- **BDE (D35: `isBDE` is gone).** `isBdeAssociationSql` (`spaces/bde.ts`) is the ONE definition: an association is a BDE exactly
   when it is the BDE of at least one space; the entity's `isBDE` is a read-only `VirtualColumn` derived from
   it. Governance predicate `holdsBdeFlagOverSql(user, association, flag)`: the user holds `flag` in the
   PARENT BDE of the association (D22 as amended); VALIDATE_EVENTS follows the spaces an event reaches.
+  The super-admin tier EXERCISES every right on the associations it governs except `SUPER_ADMIN_EXCLUDED_FLAGS` (`POST_AS_ASSO`, `MANAGE_PAYOUT_ACCOUNT`) but may WRITE any flag into a membership row, its own included; every write granting an excluded flag or `MANAGE_PRODUCTS` is logged at info; an ordinary `MANAGE_MEMBERS` holder is capped at its own flags and the last holder cannot leave (`ASSOCIATION_LAST_MEMBER_MANAGER`, [association-permissions](association-permissions.md#the-grant-ceiling-who-may-write-which-bits-2026-11-02)).
   `GET /api/associations/me/bde-reach` and the queue's per-row `canValidate` draw the client's controls. An
   association is judged on its OWN row, never the URL's. Left unscoped on purpose (no association to scope
   to): creating an association, categories, carte, document reviewers.
@@ -144,7 +145,7 @@ mechanism. **Created and deleted by a global admin only** (`POST` with `type: 'i
 deleting the associations and lists it governs); the UI is `/institutions/new`. Members are added nominatively
 ([D20](profiles-and-access-model.md)); publishing in its name needs `POST_AS_ASSO`; events are proposed with
 `PROPOSE_EVENT`. Republishing admits association and institution (a list does not); co-organisation takes any
-association row. `/institutions` is its own page (same directory API, narrowed by type; "Mes institutions"
+association row. `/institutions` is its own page (same directory API, narrowed by type, `noindex` like `/lists` in `resolveSeoForPath`; "Mes institutions"
 on top); `/associations` no longer lists institutions. A person with no space publishes AS an institution
 through institutions they are a MEMBER of (D31); no way to pick one they do not belong to.
 

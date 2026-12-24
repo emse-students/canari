@@ -38,7 +38,7 @@ holds an account under the duplicate's subject transfers or erases it. Not cover
    the person INTO the duplicate). A mark that does not hold changes nothing, keeps the mark, logs at error
    `[ALUMNI_MERGE]` and shows a deny page; an ORPHAN mark (target deleted) is cleared under the lock, logged
    at warning, and the sign-in is an ordinary one.
-4. **The push completes it.** A Notification Rule passes the `custom_alumni_merge` Event and nothing else
+4. **The push completes it (D54).** A Notification Rule passes the `custom_alumni_merge` Event and nothing else
    (`send_once`) to `POST /api/hooks/miconnect/alumni-merge` with `{duplicateUuid, targetUuid, mergeId}` and
    a shared secret (`MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET`, compared in constant time, read from the
    WORKER's `os.environ` and raising when unset). Canari re-reads MiConnect and runs the SAME idempotent
@@ -48,12 +48,12 @@ holds an account under the duplicate's subject transfers or erases it. Not cover
    `200 {already: true}`. The edge routes it as its own `location =`, 4k body, `limit_req` zone
    `miconnect_hook`, trust headers stripped, no `auth_request`; the secret is checked before the body is
    read and an unset secret refuses everything.
-5. **The reconciler.** `GET /users/admin/alumni-merges` (the open merges) still calls `complete`; a row it
+5. **The reconciler (D54).** `GET /users/admin/alumni-merges` (the open merges) still calls `complete`; a row it
    completes logs `[ALUMNI_MERGE] completed by the reconciler, not the push`, so a dead push is seen the
    first time an admin opens the page. It is a GET that may request an erasure, kept because every write is
    idempotent and gated on MiConnect's state. The target's Canari sign-in does NOT run it (it would race
    the push).
-6. **The sites.** `complete` writes, in the transaction that closes the row, one job per site
+6. **The sites (D54).** `complete` writes, in the transaction that closes the row, one job per site
    (`sky`, `migallery`, `le-cercle`, derived from `ECOSYSTEM_SITES`) in `alumni_merge_site_jobs`. The
    worker is the account-erasure queue's runner, `src/common/durable-queue.ts` (`FOR UPDATE SKIP LOCKED`,
    backoff, daily report). Each call is a 60-second ES256 token Canari signs with its handoff key
@@ -98,7 +98,7 @@ holds an account under the duplicate's subject transfers or erases it. Not cover
    row's captured one, else the push's, else read from MiConnect; one unknown throws and leaves the row open.
    Social echoes the successor it applied and core fails the job at error when none is read back. Only the
    recipient changes; a `delivered` row is anonymised as before.
-9. **The subjects** are captured at the mark (the duplicate's `uid` is gone once its pk is deleted):
+9. **The subjects (D54)** are captured at the mark (the duplicate's `uid` is gone once its pk is deleted):
    `merge` reads both `uid` while they exist and stores `duplicateSubject`, `targetSubject`; `listOpenMerges`
    backfills an open row with none; the push names both and the row's own wins (a differing push is said at
    error); with neither, an invariant broke: ERROR, no job written. The subject is the same on every site
@@ -171,17 +171,18 @@ holds an account under the duplicate's subject transfers or erases it. Not cover
   `mode`, `merge_id`, and it is saved ONCE, run by `transaction.on_commit`, because saving the Event is what
   dispatches the push, which must never announce a merge that rolls back. `gdpr_compliance` stays on. A
   refusal's Event keeps `from_http` (nothing is deleted).
+- **The hook is edge-constrained** (`Dockerfile.frontend`): `POST /api/hooks/miconnect/alumni-merge` and `/alumni-account-created` are each their own `location =` with `client_max_body_size 4k`, `limit_req` zone `miconnect_hook` (1 r/s, burst 20 per client address), every trust header stripped and no `auth_request`, because the caller is MiConnect with a shared secret, never a session.
 - **D58 What would make it wrong is reported**, each naming the merge id and the site, never a name: a push
   Canari refuses (error), a completion by the reconciler (warning), a job pending over 24 h or blocked (daily
   report, error), a homonym pair with nothing to tell apart (warning).
-- **The trace** (migrations 028, 029): a row is OPEN while `completedAt` is null (028's partial unique
+- **The trace (D54)** (migrations 028, 029): a row is OPEN while `completedAt` is null (028's partial unique
   index); a cancel sets `cancelledAt` AND `completedAt`, so the four states (REQUESTED, MARKED, COMPLETED,
   CANCELLED) live under one predicate and 029 only ADDS columns (`markedAt`, `cancelledAt`, `cancelledBy`)
   and an index on `targetUuid`, so old code and new schema coexist during a rolling deploy. A person's
   erasure deletes the CLOSED merges made INTO their account (found by Canari id or MiConnect uuid) and keeps
   an OPEN one with the target blanked (`[deleted]`); the acting admin's erasure blanks `actorId`
   (`CORE_ERASURE_STATEMENTS`, [register](compliance/register-of-processing.md) M1).
-- **The target erased before its sites answered**: NOTHING CASCADES to a job. Each job carries the subjects
+- **The target erased before its sites answered (D54)**: NOTHING CASCADES to a job. Each job carries the subjects
   it needs and never reads its merge row; the target's erasure deletes the jobs a site already settled and
   turns every job still owed into an `erase` of the duplicate's account (target subject blanked) before it
   deletes the merge row (foreign key `ON DELETE SET NULL`). The erasure first LOCKS the target's merge rows

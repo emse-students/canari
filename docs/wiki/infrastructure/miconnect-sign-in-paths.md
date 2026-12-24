@@ -5,7 +5,7 @@ asks, and the security boundary of the Alumni link. Goal: nobody signs in twice 
 
 The blueprints are in `infrastructure/authentik/blueprints/` and the mechanisms are on
 [authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built). The decisions
-they implement (D42-D51) are on [profiles-and-access](../profiles-and-access.md).
+they implement (D42-D51) are on [profiles-and-access](../miconnect-alumni-link.md).
 
 ## The diagram
 
@@ -230,4 +230,4 @@ and the parked identity, step M the merge through the shared comparison.
 
 ## See also
 
-[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built), [profiles-and-access](../profiles-and-access.md).
+[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built), [alumni link](../miconnect-alumni-link.md).

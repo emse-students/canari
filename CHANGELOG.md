@@ -3423,7 +3423,7 @@ A `user` report in the moderation queue now offers "Effacer la bio" beside the m
 
 ### Fixed - after an administrator corrected a profile, the person's feed kept the pages of the old campus or cursus for up to 30 seconds
 
-The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/profiles-and-access.md)).
+The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Fixed - a reply to a reply showed `text@[64 hex]` instead of a mention
 
@@ -3455,7 +3455,7 @@ Slice 3 of the admission fix-forward: in a group conversation, a device whose se
 
 ### Fixed - an Alumni merge no longer strands a Le Cercle top-up the duplicate paid
 
-The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/alumni-merge.md) (D52).
+The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/alumni-merge.md#how-it-works-today) (D52).
 
 ### Fixed - the phones no longer read the keystore every five seconds
 
@@ -4467,7 +4467,7 @@ make it by a dismissible banner; global admins see the accounts an Alumni sign-i
 an existing one, and "Rattacher" marks the duplicate after naming what it holds in Canari, MiConnect
 moving its Alumni link onto the real account at its next Alumni sign-in - only if that account holds
 a CAS link and the name the Alumni SSO asserts - before the duplicate's Canari account is erased
-([profiles-and-access](docs/wiki/profiles-and-access.md)).
+([profiles-and-access](docs/wiki/alumni-merge.md#rules-in-force)).
 
 ### Added - MiConnect: the Alumni SSO on the login page, the link due mid second year, the cotisant gate
 

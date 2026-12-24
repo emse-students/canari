@@ -611,7 +611,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
   /**
    * The pull path's "a post one's association already sees": the actor is in its audience as an
    * ORDINARY READER - a platform admin included: the admin's by-id widening is the moderation read,
-   * and a republication is participation, never moderation (2026-11-14, post-access-rules.md).
+   * and a republication is participation, never moderation (2026-11-14, republication-and-proposals.md).
    *
    * GRANT-FREE (`readGrants: false`): a nominative read grant opens a post to READ, never to
    * republish it - publishing goes through an institution (user, 2026-10-07).
