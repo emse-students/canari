@@ -33,6 +33,10 @@ import {
   OWED_POST_VOTE,
 } from '$lib/posts/postSetWritesOwed';
 import { deliverPersonFollow, OWED_PERSON_FOLLOW } from '$lib/follows/followWritesOwed';
+import {
+  deliverAssociationFollow,
+  OWED_ASSOCIATION_FOLLOW,
+} from '$lib/follows/associationFollowWritesOwed';
 import { deliverUserBlock, OWED_USER_BLOCK } from '$lib/users/blockWritesOwed';
 import {
   deliverCommentDelete,
@@ -229,6 +233,11 @@ const personFollow: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverPersonFollow(entry, userId);
 };
 
+const associationFollow: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverAssociationFollow(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit, salonReady);
@@ -242,4 +251,5 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_COMMENT_DELETE, commentDelete);
   registerOwedHandler(OWED_USER_BLOCK, userBlock);
   registerOwedHandler(OWED_PERSON_FOLLOW, personFollow);
+  registerOwedHandler(OWED_ASSOCIATION_FOLLOW, associationFollow);
 }
