@@ -62,6 +62,7 @@
   import { isReelMessage, reelMessageAsPost, reelTombstoneOf } from '$lib/reels/chatReel';
   import { dropGoneReelCopy } from '$lib/reels/chatReelCache';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
+  import type { TextLinkSegment } from '$lib/utils/chat/messageDisplay';
 
   interface Props {
     /** The conversation's nickname scope ("Modifier les pseudos"): names drawn here are read in it. */
@@ -99,7 +100,7 @@
      * between them go through {@link MessageInlineText}, which is what resolves a mention to a
      * name. Printing `segment.value` here is what showed a raw `@[64-hex]` under a photo.
      */
-    textSegments?: Array<{ type: 'text' | 'link'; value: string }>;
+    textSegments?: TextLinkSegment[];
     /**
      * The stack this message leads (`collapseMediaBatches`): the photos and videos of one send,
      * drawn as sheets behind this one with a count, a tap opening the viewer on THEM. Absent = an
