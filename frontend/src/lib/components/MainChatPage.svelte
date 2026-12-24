@@ -804,7 +804,13 @@
       const legacy = await messaging.resumeUnsentSends(msgCtx(), null);
       // Written before the ledger kept a payload's `sentAt`: put back, owned by this page life, for
       // the salon's own composer below.
-      for (const o of legacy) recordUnsentSalonText(userId, o);
+      for (const o of legacy) {
+        if (!recordUnsentSalonText(userId, o)) {
+          console.warn(
+            `[SEND] legacy salon text ${o.messageId.slice(0, 8)}... could not be put back in the ledger (the device refused the write): it is lost at the next restart`
+          );
+        }
+      }
     });
   });
 
@@ -822,7 +828,13 @@
         // The member left the salon while the owner check ran: the texts belong to ITS composer,
         // so they go back in the ledger, owned by this page life, for the next visit.
         log(`[SEND] ${orphans.length} restorable salon text(s) kept: the salon was left meanwhile`);
-        for (const o of orphans) recordUnsentSalonText(userId, o);
+        for (const o of orphans) {
+          if (!recordUnsentSalonText(userId, o)) {
+            console.warn(
+              `[SEND] salon text ${o.messageId.slice(0, 8)}... could not be kept in the ledger (the device refused the write): it is lost at the next restart`
+            );
+          }
+        }
         return;
       }
       for (const o of orphans) {
