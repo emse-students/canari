@@ -1,3 +1,3 @@
-### Changed - the retired `queued_message.content` column is dropped
+### Changed - the retired `queued_message.content` column is unmapped, and a drop of a still-mapped column now fails a test
 
-Production holds no row in it and the log shows no read of it, so the two fallback reads and the column go (migration 243, held for the owner's approval). See [legacy-compatibility](docs/wiki/legacy-compatibility.md).
+The two fallback reads and the entity field are gone (production holds no row in it); the column drop is its own later release ([backlog](docs/wiki/backlog.d/drop-queued-message-content-column.md)), and `migration-drop-column.test.mjs` enforces the unmap-then-drop rule ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).

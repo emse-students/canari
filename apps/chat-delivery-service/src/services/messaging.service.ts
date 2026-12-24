@@ -2455,7 +2455,8 @@ export class MessagingService {
   /**
    * Persists and delivers an MLS application message to all group members.
    * Handles the proto path - every live client, plus the two PushSecret routes and the commit
-   * fan-out - and a legacy plaintext-`content` path no shipped client has taken since MLS.
+   * fan-out. A send with no `proto` is refused (`proto_required`); the plaintext-`content` path
+   * is gone.
    * For online recipients, publishes via Redis pub/sub and schedules a deferred FCM fallback.
    * For offline recipients, schedules an immediate FCM push (non-blocking).
    */
