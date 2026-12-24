@@ -2827,7 +2827,7 @@ guarantees at the one step that can do harm.
 re-fetched. That re-fetch pulls every row the server still holds for the group, including a frame
 live delivery read a moment earlier and has not acknowledged yet - a second read the client gives
 itself, which is a defect of its own, open in
-[backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---the-fcm-decrypt-of-a-spent-generation-over-states-a-duplicate-dup-2-2026-10-25).
+the backlog (the Android push log for a spent generation now says duplicate, 2026-12-24).
 What is fixed is what that second read was CALLED. MLS refuses it with `SecretReuseError`, which it
 can only reach after opening the frame's sender data under this device's copy of the epoch - so the
 frame is neither from a fork nor damaged. `messaging.rs` classifies it from the error's TYPE
