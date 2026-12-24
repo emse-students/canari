@@ -95,11 +95,6 @@ export function associationDescriptions(associations: Association[]): Map<string
   return disambiguationLabels(associations);
 }
 
-/** Display label for a list option, appending the promo year when present. */
-export function listOptionLabel(list: Association): string {
-  return list.promo ? `${list.name} (${list.promo})` : list.name;
-}
-
 /**
  * The groups as options for the in-app `Picker` - so every picker offering associations reads in
  * the same order under the same headings.

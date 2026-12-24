@@ -73,7 +73,7 @@ function fullText(e: Distinguishable): string {
 }
 
 /** Whether the entity wears a logo: the year only labels a list WITHOUT one (the logo tells it apart). */
-export function hasLogo(e: Distinguishable): boolean {
+function hasLogo(e: Distinguishable): boolean {
   return Boolean(e.logoUrl || e.logoMediaId);
 }
 
