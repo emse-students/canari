@@ -9714,5 +9714,12 @@
   "moderation_pins_load_error": "Impossible de charger les posts épinglés.",
   "moderation_pins_unpin_error": "Impossible de désépingler ce post.",
   "moderation_pins_no_space": "Tu ne gères aucun espace où épingler un post.",
-  "moderation_pins_retry": "Réessayer"
+  "moderation_pins_retry": "Réessayer",
+  "vss_pc_passkey_name": "Canari - espace des référents ({account})",
+  "vss_pc_no_prf": "Ce navigateur ne peut pas protéger vos clés : utilisez Chrome, Edge ou Safari récent, ou votre téléphone.",
+  "vss_pc_cancelled": "La confirmation a été annulée. Rien n'a changé : recommencez quand vous voulez.",
+  "vss_pc_no_key": "Cet ordinateur n'est pas encore ajouté à votre équipe. Ajoutez-le avec votre téléphone.",
+  "vss_pc_wrong_passkey": "Cette empreinte n'ouvre pas cet ordinateur. Essayez la bonne, ou retirez cet ordinateur depuis votre téléphone et ajoutez-le de nouveau.",
+  "vss_pc_already_held": "Cet ordinateur est déjà ajouté. Ouvrez l'espace avec votre empreinte.",
+  "vss_pc_unverified": "Votre identité n'a pas été vérifiée (empreinte, visage ou code). Recommencez."
 }

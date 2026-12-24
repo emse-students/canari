@@ -139,6 +139,8 @@ describe('the per-account key list is the one list', () => {
       '`CanariDBTabCommit_` + id, a database name - deleted by accountIndexedDbNames',
     'lib/forms/draftCopies.ts:DB_PREFIX + userId':
       '`CanariDBFormDrafts_` + id, a database name - deleted by accountIndexedDbNames and at sign-out',
+    'lib/vss/referent/pcDbName.ts:DB_PREFIX + userId':
+      '`CanariDBVssPc_` + id, a database name - deleted by accountIndexedDbNames',
   };
 
   it('rule 4 - nor does a string concatenation (a literal or a CONSTANT, then + a user id)', () => {
