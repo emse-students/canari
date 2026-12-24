@@ -44,7 +44,8 @@ Conversation state lives in a `SvelteMap<string, Conversation>` local to the com
 | Ordering and loading of the conversation list | [conversation list](chat-conversation-list.md) |
 | Unread counts and badges | [unread counts](chat-unread-counts.md) |
 | Read points moving between devices | [read state](chat-read-state.md) |
-| Scrolling, anchoring, the keyboard, the render window | [thread scroll](chat-thread-scroll.md) |
+| Scrolling, anchoring, the keyboard | [thread scroll](chat-thread-scroll.md) |
+| The render window: entry, widen, return, short-thread fill | [render window](chat-thread-render-window.md) |
 | Chrome, swipes, taps, typing row, day pill, jump, media viewer | [thread gestures](chat-thread-gestures.md) |
 | The composer, edit, mentions, emoji, quotes, photo resize, drafts | [composer](chat-composer.md) |
 | The attachment menu, the GIF panel and the GIF relay | [GIF](chat-gif.md) |
