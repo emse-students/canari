@@ -19,6 +19,7 @@ import { claimTokenOf } from '../associations/lydia-cashier-claim';
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { ClaimTokenBodyDto } from './internal-bodies.dto';
 
 /** The text of a body field, trimmed; '' when absent or not a string. */
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -143,7 +144,7 @@ export class InternalLydiaCashiersController {
   async claimCheck(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { claimToken?: unknown }
+    @Body() body: ClaimTokenBodyDto
   ): Promise<{ held: boolean }> {
     assertInternalSecret(headerSecret);
     return { held: await this.cashiers.claimIsHeld(id, claimTokenOrThrow(body)) };

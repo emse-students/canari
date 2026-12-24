@@ -324,7 +324,13 @@ describe('InternalLydiaCashiersController - the erasure removal is internal only
     await expect(
       controller.revokeForErasure('it-secret', { ...body, reason: 'departure' })
     ).resolves.toEqual({ verified: true, held: 0 });
-    expect(removeLydiaCashier).toHaveBeenCalledWith(ASSO, 'vendor-1', CONTEXT_PHONE, PHONE);
+    expect(removeLydiaCashier).toHaveBeenCalledWith(
+      ASSO,
+      'vendor-1',
+      CONTEXT_PHONE,
+      PHONE,
+      undefined
+    );
     removeLydiaCashier.mockClear();
     await expect(
       controller.revokeForErasure('it-secret', { ...body, reason: 'other' })
