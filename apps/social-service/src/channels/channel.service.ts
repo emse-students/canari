@@ -1230,6 +1230,17 @@ export class ChannelService implements OnApplicationBootstrap {
   }
 
   /**
+   * Asks chat-delivery for a salon's own distribution group (idempotent: the same salon gets the
+   * same group back) and logs it. The ONE mint call, shared by a salon created private and by a flip
+   * to private, which makes it under the salon's row lock.
+   */
+  private async mintSalonGroup(channelId: string): Promise<string> {
+    const groupId = await createDistributionGroup(this.internalSecret, channelScope(channelId));
+    this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channelId} group=${groupId}`);
+    return groupId;
+  }
+
+  /**
    * Gives a PRIVATE salon its own distribution group, or returns the one it already has.
    *
    * FOR A SALON CREATED PRIVATE, AND ALLOWED TO ABORT THE CREATION (`createChannel` is the only
@@ -1251,14 +1262,13 @@ export class ChannelService implements OnApplicationBootstrap {
     if (!willBePrivate) {
       throw new Error(`ensureChannelDistributionGroup called for public channel ${channel.id}`);
     }
-    const groupId = await createDistributionGroup(this.internalSecret, channelScope(channel.id));
+    const groupId = await this.mintSalonGroup(channel.id);
     if (channel.distributionGroupId !== groupId) {
       channel.distributionGroupId = groupId;
       // THE ONE COLUMN, never `save(channel)`: the copy was read outside any lock, and a save writes
       // back every column it differs on - a concurrent flip's `isPrivate` and allowlist included.
       await this.channelRepo.update({ id: channel.id }, { distributionGroupId: groupId });
     }
-    this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channel.id} group=${groupId}`);
     return groupId;
   }
 
@@ -4470,14 +4480,10 @@ export class ChannelService implements OnApplicationBootstrap {
             this.refuseStaleAccessRewrite(locked, actorUserId, channel.accessRevision);
           }
           if (mintedGroup) {
-            const groupId = await createDistributionGroup(
-              this.internalSecret,
-              channelScope(channelId)
-            );
+            const groupId = await this.mintSalonGroup(channelId);
             mintedGroupId = groupId;
             locked.distributionGroupId = groupId;
             channel.distributionGroupId = groupId;
-            this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channelId} group=${groupId}`);
           }
           // WHO GAINS SIGHT OF THE SALON'S PAST, read from the locked row: a private salon's new
           // names, or, when it goes public, every member it did not name. Their unread count starts
