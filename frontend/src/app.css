@@ -2854,16 +2854,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     scroll-padding-top: var(--phone-top-bar-inset);
   }
 }
-/* `prefers-reduced-transparency` is handled by the shared fallback block (the bar's tokens go opaque).
-   WebKit does not expose it, so `prefers-contrast: more` is the query that reaches an iPhone reader who
-   asked for legibility: the bar goes solid, and what scrolls under it is hidden, not shown unblurred. */
-@media (prefers-contrast: more) {
-  .phone-header.glass-surface {
-    background: var(--surface-elevated);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
 @media (width >= 48rem) {
   /* No bottom bar here, so no reserve - but the scroller sits in a `--radius-panel` card, and its last
      row (8px corner) needs the card's 8px of padding to stay concentric with it. */
@@ -4183,6 +4173,19 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     --glass-video-fill-blur: var(--glass-video-fill-solid);
     --glass-video-blur: none;
     --glass-video-sheen: none;
+  }
+}
+
+/* (Placed AFTER the video fake-glass `prefers-contrast` block above: videoGlass.test.ts reads the FIRST
+   such block in the file.) */
+/* `prefers-reduced-transparency` is handled by the shared fallback block (the bar's tokens go opaque).
+   WebKit does not expose it, so `prefers-contrast: more` is the query that reaches an iPhone reader who
+   asked for legibility: the bar goes solid, and what scrolls under it is hidden, not shown unblurred. */
+@media (prefers-contrast: more) {
+  .phone-header.glass-surface {
+    background: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
