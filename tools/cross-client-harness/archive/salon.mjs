@@ -43,7 +43,7 @@ import { awaitUserRouting, channelIdOf, communityChannels, communityMemberIds, c
 import { COMMIT_POST, closeSeats, deviceIdOf, displayNameOf, observersOf, openSeats, userOf } from '../mlsrow.mjs';
 import { errorDetail, finishObserved, record } from '../results.mjs';
 import { composeVerdict, invariantDetail, rowGroupName } from '../rowkit.mjs';
-import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceOrderOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
 import { PRIVACY_REFUSED_EXCEEDS_ACTOR_NARRATION, atLevels, consoleEntries, consoleLines } from '../watch.mjs';
 
 const argv = process.argv.slice(2);
@@ -60,7 +60,7 @@ if (!['together', 'kick-first', 'between', 'held-departure'].includes(order)) {
   process.exit(2);
 }
 /** How long the dev-only seam holds the kick's departure open (the server caps it at 60 s). */
-const HOLD_DEPARTURE_MS = 45_000;
+const HOLD_DEPARTURE_MS = HELD_DEPARTURE_HOLD_MS;
 const since = new Date().toISOString();
 let seats = null;
 let community = null;
@@ -296,24 +296,36 @@ const ACTIONS = {
       const consoleFrom = consoleEntries(G).length;
       const gk = outcome(removeCommunityMember(K, c.name(S)));
       let departureOwedSeen = null;
-      let gg;
-      if (order === 'held-departure') {
-        // The kick runs first; the grant is sent only once the SERVER says the departure is begun
-        // (the fact, not a sleep), so the Add reaches the gate inside the held window.
-        const groupId = salonDistribution(c.channelId)?.groupId;
-        departureOwedSeen = (await pollFact(() => departureOwed(groupId, u), { timeoutMs: 45_000, everyMs: 1000 })).ok;
-        gg = outcome(grantChannelAccess(G, c.name(S)));
-      } else {
-        gg = outcome(grantChannelAccess(G, c.name(S)));
-      }
-      let held = order === 'held-departure' ? departureOwedSeen === true && (await outcome(fg.awaitHeld(1, 60_000))).ok : (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
+      let owedAtRelease = null;
+      let gg = null;
+      let held;
       let commitHeld = null;
       if (order === 'held-departure') {
-        // The Add is BUILT (its commit POST is held) while the departure is owed: submit it now.
-        commitHeld = held;
-        await fg.release();
+        // The kick runs first; the flow (salonrows.mjs `heldDepartureFlow`) sends the grant only once the
+        // SERVER says the departure is begun, waits for the Add's COMMIT POST (not the access PATCH),
+        // and re-reads that the departure is still owed right before releasing it.
+        const groupId = salonDistribution(c.channelId)?.groupId;
+        const flow = await heldDepartureFlow({
+          awaitOwed: async (ms) => (await pollFact(() => departureOwed(groupId, u), { timeoutMs: ms, everyMs: 1000 })).ok,
+          startGrant: () => {
+            gg = outcome(grantChannelAccess(G, c.name(S)));
+          },
+          awaitHeld: async (ms) => (await outcome(fg.awaitHeld(1, ms))).ok,
+          releaseHeld: () => fg.release(),
+          owedNow: () => departureOwed(groupId, u),
+        });
+        departureOwedSeen = flow.departureOwedSeen;
+        owedAtRelease = flow.owedAtRelease;
+        commitHeld = flow.commitHeld;
+        held = flow.departureOwedSeen && flow.patchHeld;
         await gg;
         await gk;
+      } else {
+        gg = outcome(grantChannelAccess(G, c.name(S)));
+        held = (await outcome(fk.awaitHeld(1, 45_000))).ok && (await outcome(fg.awaitHeld(1, 45_000))).ok;
+      }
+      if (order === 'held-departure') {
+        // done above
       } else if (order === 'together') {
         await Promise.all([fk.release(), fg.release()]);
       } else if (order === 'kick-first') {
@@ -345,7 +357,7 @@ const ACTIONS = {
       const seated = routed.dist.devices.some((d) => d.userId.toLowerCase() === u.toLowerCase() && d.status === 'active');
       const gate = gateNarrationOf(consoleEntries(G).slice(consoleFrom));
       console.log(`[RM-5] cycle ${i} (${order}): kick ${kick} grant ${grant} commitHeld ${commitHeld} gate ${JSON.stringify(gate)}`);
-      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures, order, commitHeld, gate, departureOwedSeen });
+      cycles.push({ i, held, kick, grant, member, allowed, seated, supersededNamed, gestures, order, commitHeld, gate, departureOwedSeen, owedAtRelease });
     }
 
     // THE CLOSING UNCONTESTED GRANT (#2552): the subject back in, granted with no kick beside it, and

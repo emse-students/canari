@@ -17,6 +17,7 @@ describe('the dev-only hold-departure seam', () => {
   it.each([
     ['https://canari-emse.fr'],
     ['https://canari-emse.fr,https://dev.canari-emse.fr'],
+    ['https://dev.canari-emse.fr,https://canari-emse.fr'],
     ['https://dev.canari-emse.fr.evil.example'],
     [''],
     [undefined],
@@ -78,6 +79,32 @@ describe('the dev-only hold-departure seam', () => {
     }
   });
 
+  it('works through a real Express chain: armed by the parameter, held, then answered; unarmed otherwise', async () => {
+    const express = (await import('express')).default;
+    const app = express();
+    app.use(express.json());
+    app.use(devFaultMiddleware);
+    app.delete('/kick', async (_req, res) => {
+      const t0 = Date.now();
+      await holdDepartureIfArmed('chain');
+      res.json({ heldMs: Date.now() - t0 });
+    });
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const plain = (await (
+        await fetch(`http://127.0.0.1:${port}/kick`, { method: 'DELETE' })
+      ).json()) as { heldMs: number };
+      const armedRes = (await (
+        await fetch(`http://127.0.0.1:${port}/kick?devHoldDepartureMs=300`, { method: 'DELETE' })
+      ).json()) as { heldMs: number };
+      expect(plain.heldMs).toBeLessThan(150);
+      expect(armedRes.heldMs).toBeGreaterThanOrEqual(250);
+    } finally {
+      server.close();
+    }
+  });
+
   it('a request without the parameter passes straight through unarmed', async () => {
     const next = jest.fn();
     devFaultMiddleware({ query: {}, method: 'DELETE', path: '/x' } as never, {} as never, next);
@@ -86,6 +113,9 @@ describe('the dev-only hold-departure seam', () => {
 
   it('is wired in main.ts behind the guard, and production compose never names the switch', () => {
     const main = readFileSync(join(__dirname, '..', 'main.ts'), 'utf8');
+    expect(main.indexOf('bodyParser.urlencoded')).toBeLessThan(
+      main.indexOf('app.use(devFaultMiddleware)')
+    );
     expect(main).toMatch(
       /if \(devFaultEnabled\(process\.env\)\)\s*{\s*app\.use\(devFaultMiddleware\)/
     );

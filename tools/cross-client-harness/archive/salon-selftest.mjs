@@ -7,7 +7,7 @@
  *
  *   bun archive/salon-selftest.mjs
  */
-import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { HELD_DEPARTURE_BUDGETS, HELD_DEPARTURE_HOLD_MS, NAMED, SALON_ROWS, heldDepartureFlow, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
 
 let failures = 0;
 const ok = (label, cond) => {
@@ -133,10 +133,33 @@ ok('RM-5 order: between, never said fails', failing(kickRaceOrderOwn(1, { order:
 ok('RM-5 order: between, a NOT admitted line fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: { ...refusedAt('log'), notAdmitted: 1 } })) === 1);
 ok('RM-5 order: between, the Add never held means the window was not built', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: false, gate: refusedAt('log') })) === 1);
 const heldAt = (level, text = 'the gate refused to admit them (admit_refused, departure in progress ... may still be cancelled)') => ({ refused: [{ level, text }], notAdmitted: 0, loud: 0 });
-const held = { order: 'held-departure', grant: 200, commitHeld: true, departureOwedSeen: true };
+const held = { order: 'held-departure', grant: 200, commitHeld: true, departureOwedSeen: true, owedAtRelease: true };
 ok('RM-5 order: held-departure, owed, built, refused once at log with the cause passes', allOk(kickRaceOrderOwn(1, { ...held, gate: heldAt('log') })));
 ok('RM-5 order: held-departure, a refusal naming another cause fails', failing(kickRaceOrderOwn(1, { ...held, gate: heldAt('log', 'the gate refused to admit them (not entitled)') })) >= 1);
 ok('RM-5 order: held-departure, the departure never seen owed fails', failing(kickRaceOrderOwn(1, { ...held, departureOwedSeen: false, gate: heldAt('log') })) >= 1);
+ok('RM-5 order: held-departure, owed not re-read at the release fails', failing(kickRaceOrderOwn(1, { ...held, owedAtRelease: false, gate: heldAt('log') })) >= 1);
+ok('held-departure: the hold outlasts the sum of the flow budgets', Object.values(HELD_DEPARTURE_BUDGETS).reduce((a, b) => a + b, 0) < HELD_DEPARTURE_HOLD_MS);
+{
+  // A fake granter: `held` lists, per awaitHeld call, whether something was held; `owed` is the departure's state at each read.
+  const run = async (heldSeq, owedAtRead) => {
+    const calls = [];
+    let h = 0;
+    const flow = await heldDepartureFlow({
+      awaitOwed: async () => true,
+      startGrant: () => calls.push('grant'),
+      awaitHeld: async () => { calls.push('awaitHeld'); return heldSeq[h++] ?? false; },
+      releaseHeld: async () => { calls.push('release'); },
+      owedNow: () => { calls.push('owedNow'); return owedAtRead; },
+    });
+    return { flow, calls };
+  };
+  const good = await run([true, true], true);
+  ok('held-departure flow: owed is re-read AFTER the commit POST is held and BEFORE its release', good.flow.owedAtRelease === true && good.calls.join() === 'grant,awaitHeld,release,awaitHeld,owedNow,release');
+  const patchOnly = await run([true, false], true);
+  ok('held-departure flow: a PATCH held with no commit POST is not an Add built (commitHeld false, owed not claimed)', patchOnly.flow.commitHeld === false && patchOnly.flow.owedAtRelease === false);
+  const lapsed = await run([true, true], false);
+  ok('held-departure flow: owed true when the commit POST is released, else the flow says so', lapsed.flow.owedAtRelease === false);
+}
 ok('RM-5 order: held-departure, the refusal as a warning fails', failing(kickRaceOrderOwn(1, { ...held, gate: { ...heldAt('warning'), loud: 1 } })) >= 1);
 ok('RM-5 order: kick-first, grant refused 409 with no admit passes', allOk(kickRaceOrderOwn(1, { order: 'kick-first', grant: 409, commitHeld: null, gate: quiet })));
 ok('RM-5 order: kick-first, a grant that landed fails', failing(kickRaceOrderOwn(1, { order: 'kick-first', grant: 200, commitHeld: null, gate: quiet })) === 1);

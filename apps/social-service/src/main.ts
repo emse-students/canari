@@ -45,14 +45,16 @@ async function bootstrap() {
 
   app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_PIPE_OPTIONS));
 
-  if (devFaultEnabled(process.env)) {
-    app.use(devFaultMiddleware);
-  }
   app.use(bodyParser.json({ limit: '15mb' }));
   // A body the client packed as one text leaf to pass the edge WAF's 1000-leaf wall is unpacked here,
   // before any validation (packed-body.ts).
   app.use(createUnpackJsonBody(PACKED_ROUTES));
   app.use(bodyParser.urlencoded({ limit: '15mb', extended: true }));
+  // The dev-only hold-departure seam, registered only on the dev estate and AFTER the parsers, so it
+  // sees the same request the controllers do (dev-fault/dev-fault-hold-departure.ts).
+  if (devFaultEnabled(process.env)) {
+    app.use(devFaultMiddleware);
+  }
 
   await app.listen(Number(process.env.PORT || 3014));
   // A release retires this replica with SIGTERM once its successor is healthy; see the module.

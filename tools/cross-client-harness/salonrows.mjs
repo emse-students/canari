@@ -336,6 +336,38 @@ export function kickRaceCycleOwn(
   return out;
 }
 
+/** How long the seam holds the kick's departure: the server's cap, outlasting every budget of {@link heldDepartureFlow}. */
+export const HELD_DEPARTURE_HOLD_MS = 60_000;
+/** The budgets of {@link heldDepartureFlow}, in ms; their SUM must stay under {@link HELD_DEPARTURE_HOLD_MS}. */
+export const HELD_DEPARTURE_BUDGETS = { owed: 10_000, patch: 15_000, commit: 25_000 };
+
+/**
+ * RM-5 `held-departure`'s sequence of facts, over injected effects so a self-test can drive it:
+ * the departure is seen owed; the grant is started; the access PATCH is held and RELEASED; the Add's
+ * COMMIT POST is then held (a PATCH held is not an Add built); the departure is read owed AGAIN right
+ * before that POST is released. The commit POST is always released, so no request stays held.
+ *
+ * @param {object} io
+ * @param {(ms: number) => Promise<boolean>} io.awaitOwed polls the departure owed, within ms
+ * @param {() => void} io.startGrant sends the grant
+ * @param {(ms: number) => Promise<boolean>} io.awaitHeld a request is held at the granter, within ms
+ * @param {() => Promise<unknown>} io.releaseHeld releases what is held at the granter
+ * @param {() => boolean} io.owedNow reads the departure owed once, now
+ * @returns {Promise<{departureOwedSeen: boolean, patchHeld: boolean|null, commitHeld: boolean|null, owedAtRelease: boolean|null}>}
+ */
+export async function heldDepartureFlow(io) {
+  const out = { departureOwedSeen: false, patchHeld: null, commitHeld: null, owedAtRelease: null };
+  out.departureOwedSeen = await io.awaitOwed(HELD_DEPARTURE_BUDGETS.owed);
+  if (!out.departureOwedSeen) return out;
+  io.startGrant();
+  out.patchHeld = await io.awaitHeld(HELD_DEPARTURE_BUDGETS.patch);
+  await io.releaseHeld();
+  out.commitHeld = await io.awaitHeld(HELD_DEPARTURE_BUDGETS.commit);
+  out.owedAtRelease = out.commitHeld ? io.owedNow() === true : false;
+  await io.releaseHeld();
+  return out;
+}
+
 /**
  * RM-5 with a CHOSEN ORDER (`--order`), one cycle - the key-group reading owed since 2026-12-22.
  *
@@ -352,7 +384,7 @@ export function kickRaceCycleOwn(
  * @param {boolean|null} c.commitHeld `between`: the granter's commit POST was held after the PATCH
  * @param {{refused: {level: string}[], notAdmitted: number, loud: number}} c.gate the granter's admit narration
  */
-export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate, departureOwedSeen }) {
+export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate, departureOwedSeen, owedAtRelease }) {
   const refused = gate?.refused ?? [];
   const out = [];
   if (order === 'kick-first') {
@@ -372,6 +404,10 @@ export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate, departureO
     out.push({
       what: `cycle ${i} (held-departure): the Add was built and held while the departure was open (${commitHeld === true ? 'held' : 'NOT held'})`,
       ok: commitHeld === true,
+    });
+    out.push({
+      what: `cycle ${i} (held-departure): the departure was STILL owed when the commit POST was released (${owedAtRelease === true ? 'owed' : 'NOT owed, or never read'})`,
+      ok: owedAtRelease === true,
     });
     out.push({
       what: `cycle ${i} (held-departure): the gate refused it once, at LOG, with cause "departure in progress" (${refused.map((x) => x.level).join(', ') || 'never said'})`,

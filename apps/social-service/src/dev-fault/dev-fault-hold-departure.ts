@@ -14,12 +14,18 @@ export const MAX_HOLD_MS = 60_000;
 const log = new Logger('DevFault');
 const armed = new AsyncLocalStorage<{ holdMs: number }>();
 
-/** True when `frontendUrl`'s first origin is the dev estate's canonical host. */
+/**
+ * True when EVERY `FRONTEND_URL` origin is the dev estate's canonical host: a list that also names
+ * another origin (dev first, production second, say) is not the dev estate alone.
+ */
 export function isDevFaultEstate(frontendUrl: string | undefined): boolean {
-  const first = (frontendUrl ?? '').split(',')[0]?.trim();
-  if (!first) return false;
+  const origins = (frontendUrl ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (origins.length === 0) return false;
   try {
-    return new URL(first).hostname === DEV_FAULT_ESTATE_HOST;
+    return origins.every((o) => new URL(o).hostname === DEV_FAULT_ESTATE_HOST);
   } catch {
     return false;
   }
