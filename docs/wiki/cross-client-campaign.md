@@ -34,10 +34,7 @@ and a damaged store meet. The iPhone version of the ladder is [cross-client-ios]
 4. **A row names a mechanism that can be pointed at in the code or a log line**; a row that cannot be
    is rewritten before it runs, never automated as written and never "checked by hand", because a
    `PASS` on a check measuring nothing is the one outcome the campaign has no defence against.
-5. Mechanisms that do not exist are not given rows (no delete-for-me, no edit window or history, no
-   disappearing messages, no drafts, no global search, no per-recipient delivered ACK; no screen share,
-   camera flip, busy signal or ICE restart; no join requests, bans, channel descriptions or revocable
-   invite links). Check the code before adding a row for a feature that "should" exist.
+5. Mechanisms confirmed absent in the code (2026-12-24) get no row: delete-for-me, an edit window or history, disappearing messages, drafts, global search, a per-recipient delivered ACK, a read-receipt toggle, screen share, camera flip, busy signal, ICE restart, Android ConnectionService (the call service is a microphone foreground service), a call-history screen (the system bubbles are the history), join requests, bans, a community rename or description, a channel description, a community-level mute (only per-salon). Re-check the code before adding a row for a feature that "should" exist: a channel message edit, channel reorder, call participant cap and invite revocation now exist.
 
 ## The ladder
 
@@ -96,8 +93,9 @@ identity.mjs` (which account each client SHOWS and ACTS AS); a push row adds `fc
   a deploy and is where a Tauri capability, a Kotlin path or a native store fails alone. The phone
   runs the assets bundled in its APK: state which build each A1 row read (`a1Build`).
 - **Reconcile after every phase** with `recon.mjs`, the only instrument that sees the loss class; a
-  diff taken only at the end cannot say which phase opened it. Observation is part of every check: a
-  verdict is `PASS` only if the assertions hold AND the run is clean on every client and on the server.
+  diff taken only at the end cannot say which phase opened it. A
+  verdict is `PASS` only if the assertions hold AND the run is clean on every client and the server.
+- **The destructive phases (PIN, CORRUPT) proceed unattended**, because the floor under them is SETUP-8's archive and a full re-enrolment is always possible (it costs the 2FA). **The bench phone is otherwise free**: reboots, radio cycles, forced doze and `install -r` need no warning.
 - **A killed run can destroy a measurement seconds from being recorded**, and losing a
   `chrome-w1`/`chrome-w2` profile costs a DEVICE (the profiles are the devices).
 - **Nothing navigates the phone.** `goto` refuses A1 unless the caller passes `{ relaunch: 'why' }`,
@@ -108,16 +106,16 @@ identity.mjs` (which account each client SHOWS and ACTS AS); a push row adds `fc
   (`ALLOW_INSECURE_COOKIES`), a row about cross-site cookie behaviour or the `X-Canari-Refresh` header
   measures something else: it carries the reservation in its own cell, never `SKIPPED` and never
   silently believed ("a column is only evidence for the question it was written to answer").
-- **Every test message goes in the owner-peer DM**; anything needing a channel uses the
+- **Test messages go in the owner-peer DM**; a channel needs the
   `Canari Test Venue` community, never a real association's.
 - **No PIN, login, display name, device id or group id in a committed file** (this repository is
   public); `idcheck.mjs` reads the staged index and refuses the commit, run it before every commit
-  touching the rig. No credential on a command line (`accounts.mjs` is the only reader); ids are cut
+  touching the rig. No credential on a command line (`accounts.mjs` is the only reader); ids cut
   to 8 characters.
 - **`recon.mjs` W1 vs W2 starts from a known baseline**: `LOSS` on that pair is expected until the
   number of message ids that exist on W1 only changes; do not clear them, the divergence is the
   evidence.
-- **Pushing is owed but is not what makes a fix measurable**: what invalidates the bundle under a run
+- **A merged fix is not what makes it measurable**: what invalidates the bundle under a run
   is a rebuild, a redeploy of the target or a `bun run dev` save, and `bundle.mjs` measures which
   build the clients hold. Do not edit the frontend during a run.
 - **Another contributor's commit** that lands in a measured surface owes a WEB pass and a MOBILE pass
@@ -221,14 +219,14 @@ whatever it closes is deleted.
 
 ## Not covered yet
 
-A second campaign for everything that is not chat (posts, forms, communities as a management surface,
-profiles, media, calendar, payments) is its own dashboard, manifest and phase files, not more sections
+A second campaign for everything that is not chat (posts, forms, community management,
+profiles, calendar, payments) is its own dashboard and manifest, not more sections
 here. Three things come first: a venue whose test post notifies no real member (no social check runs
 on a shared estate until then), an observer that classifies the posts and forms services' log lines,
 and absence assertions (the people who should NOT get a notification did not) over a window sized from
 a measured latency ([testing-methodology](testing-methodology.md), rule 13). The twelve emoji rows
 belong to it: [emoji](frontend/emoji.md#what-a-future-campaign-owes---the-twelve-rows-moved-from-the-backlog-2026-10-08).
-`CALL` (WebRTC media), `CORRUPT` and `PIN` have no runner; LIFE-5 is a human check by design and
+`CALL`, `CORRUPT` and `PIN` have no runner; LIFE-5 is a human check by design and
 belongs to [device-verification](device-verification.md).
 
 ## How to verify
