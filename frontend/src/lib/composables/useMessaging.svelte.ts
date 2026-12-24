@@ -177,6 +177,7 @@ import {
   type ControlAct,
   type ControlRefusal,
 } from '$lib/utils/chat/controlRefusals.svelte';
+import { markQuoteParentDeleted } from '$lib/utils/chat/deletedQuoteParents.svelte';
 import {
   isChannelConversationId,
   sendEncryptedChannelMessage,
@@ -5764,6 +5765,7 @@ export function useMessaging() {
     }
     const msgs = [...convo.messages];
     const idx = msgs.findIndex((m) => m.id === messageId);
+    markQuoteParentDeleted(key, messageId);
     if (idx !== -1) {
       msgs[idx] = { ...msgs[idx], isDeleted: true, content: chat_system_message_deleted() };
       ctx.conversations.set(key, { ...convo, messages: msgs });

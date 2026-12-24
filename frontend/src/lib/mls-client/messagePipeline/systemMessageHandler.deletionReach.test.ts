@@ -1,6 +1,10 @@
 import { handleSystemEvent } from './systemMessageHandler';
 import { m } from '$lib/paraglide/messages';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import {
+  isQuoteParentDeleted,
+  resetDeletedQuoteParents,
+} from '$lib/utils/chat/deletedQuoteParents.svelte';
 
 /**
  * A deletion reaches its target wherever the target is - shown, stored but not shown, or not here
@@ -151,5 +155,26 @@ describe('handleSystemEvent - a delete_message that arrives before its target', 
 
     expect(storage.putPendingMutation).not.toHaveBeenCalled();
     expect(storage.mergeMessages).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleSystemEvent - a delete_message reaches the quotes of its target', () => {
+  beforeEach(() => resetDeletedQuoteParents());
+
+  it('marks a STORED, never-loaded parent so a reply quoting it shows the placeholder live', async () => {
+    const { ctx } = makeCtx({ m1: stored() });
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
+
+    await handleSystemEvent('delete_message', { messageId: 'm1' }, ctx as any);
+
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(true);
+  });
+
+  it('does not mark a deletion refused for a non-author', async () => {
+    const { ctx } = makeCtx({ m1: stored('someone-else') });
+
+    await handleSystemEvent('delete_message', { messageId: 'm1' }, ctx as any);
+
+    expect(isQuoteParentDeleted('g1', 'm1', undefined)).toBe(false);
   });
 });

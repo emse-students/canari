@@ -28,6 +28,10 @@
   import { mayPinMessage, type PinStanding } from '$lib/utils/chat/pinPermission';
   import { salonEchoSettleable } from '$lib/utils/chat/salonEcho';
   import { quotedIdOf, quotedVisualMedia } from '$lib/utils/chat/quotedMedia';
+  import {
+    isQuoteParentDeleted,
+    resolveDeletedQuoteParents,
+  } from '$lib/utils/chat/deletedQuoteParents.svelte';
   import { textWaitOf } from '$lib/utils/chat/uploadProgress.svelte';
   import { activeReactions } from '$lib/utils/chat/messageReactions';
   import {
@@ -176,6 +180,19 @@
   const heldMessages = $derived(
     new Map(visibleMessageGroups.filter(isMessageGroupRow).map((g) => [g.message.id, g.message]))
   );
+
+  // A quoted parent the thread does not hold may still be deleted at rest (a reload, a deletion
+  // that landed while closed): ask the store once per parent, and the quote follows the answer.
+  $effect(() => {
+    if (!conversationId) return;
+    const unheld = new SvelteSet<string>();
+    for (const g of visibleMessageGroups) {
+      if (!isMessageGroupRow(g)) continue;
+      const qid = quotedIdOf(g.message);
+      if (qid && !heldMessages.has(qid)) unheld.add(qid);
+    }
+    if (unheld.size > 0) void resolveDeletedQuoteParents(conversationId, [...unheld]);
+  });
 
   /**
    * The thread as it is drawn: the messages of one multi-media send collapse into ONE row (the lead,
@@ -417,6 +434,11 @@
               isSystem={msg.isSystem}
               replyTo={msg.replyTo}
               replyToMedia={quotedVisualMedia(heldMessages, quotedIdOf(msg) ?? '')}
+              replyToDeleted={isQuoteParentDeleted(
+                conversationId,
+                quotedIdOf(msg),
+                heldMessages.get(quotedIdOf(msg) ?? '')
+              )}
               {reactions}
               readBy={readersOfMessage(msg)}
               isLastOwn={msg.id === rowIdOf(lastOwnMessageId)}

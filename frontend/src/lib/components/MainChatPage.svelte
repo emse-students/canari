@@ -70,6 +70,7 @@
     loadControlRefusals,
     setControlRetryExecutor,
   } from '$lib/utils/chat/controlRefusals.svelte';
+  import { setDeletedParentLookup } from '$lib/utils/chat/deletedQuoteParents.svelte';
   import { setJoinRequestHandlers } from '$lib/utils/chat/joinRequests.svelte';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
   import { mayPinMessage } from '$lib/utils/chat/pinPermission';
@@ -1152,7 +1153,17 @@
   });
   onMount(() => {
     setControlRetryExecutor((refusal) => messaging.retryRefusedControl(refusal, msgCtx()));
-    return () => setControlRetryExecutor(null);
+    // Quotes of parents this thread never loaded ask the store whether the parent is a tombstone.
+    setDeletedParentLookup(async (conversationId, ids) => {
+      const { storage, deviceKeyB64 } = msgCtx();
+      if (!storage) return [];
+      const { rows } = await storage.getMessagesByIds(conversationId, ids, deviceKeyB64);
+      return ids.filter((id) => rows.get(id)?.isDeleted === true);
+    });
+    return () => {
+      setControlRetryExecutor(null);
+      setDeletedParentLookup(null);
+    };
   });
   // A member's answer to a new person asking to join (`JoinRequestRow`), run with the context of
   // the tap: admitting is this device's own Add, declining removes the roster row.
