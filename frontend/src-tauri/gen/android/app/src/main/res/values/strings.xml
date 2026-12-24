@@ -29,7 +29,7 @@
     <string name="notif_channel_mail_name">Nouveaux mails</string>
     <string name="notif_channel_mail_desc">Un nouveau mail dans la boîte de l\'école</string>
     <string name="notif_channel_mail_watch_name">Réception des mails</string>
-    <string name="notif_channel_mail_watch_desc">Notification discrète, sans icône en haut de l'écran, affichée tant que Canari attend les nouveaux mails. Tu peux la masquer : la réception continue.</string>
+    <string name="notif_channel_mail_watch_desc">Notification discrète, sans icône en haut de l\'écran, affichée tant que Canari attend les nouveaux mails. Tu peux la masquer : la réception continue.</string>
     <!-- The native watcher's words (lot 4b): the same as the page's Paraglide `mail_*` messages, except `mail_notif_subtext`, which only the native notice shows. -->
     <string name="mail_watch_ongoing_title">Réception des mails</string>
     <string name="mail_notif_subtext">Mail</string>

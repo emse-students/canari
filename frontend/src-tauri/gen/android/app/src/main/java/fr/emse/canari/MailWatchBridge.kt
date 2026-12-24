@@ -512,6 +512,8 @@ object MailWatchBridge {
      */
     private fun openWatchChannelSettings(context: Context) {
         Log.i(TAG, "opening the watch channel settings")
+        // The channel may not exist yet (the service never started): a settings page for a missing one is empty.
+        MailWatchService.ensureWatchChannel(context)
         val intent = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
             .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, MAIL_WATCH_CHANNEL_ID)

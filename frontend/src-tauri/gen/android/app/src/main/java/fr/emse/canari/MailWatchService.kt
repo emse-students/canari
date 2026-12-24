@@ -124,6 +124,39 @@ class MailWatchService : Service() {
         }
 
         /**
+         * Created on the first start (or when the reader opens the channel's settings), so a phone that
+         * never turns the switch on never shows the channel. Also deletes the superseded LOW channel; a
+         * refused delete is logged and never stops the service before it enters the foreground.
+         */
+        fun ensureWatchChannel(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            for (old in SUPERSEDED_MAIL_WATCH_CHANNEL_IDS) {
+                if (manager.getNotificationChannel(old) == null) continue
+                try {
+                    manager.deleteNotificationChannel(old)
+                    Log.i(TAG, "deleted the superseded watch channel $old (LOW importance, replaced by $CHANNEL_ID)")
+                } catch (e: SecurityException) {
+                    Log.e(TAG, "could not delete the superseded watch channel $old: ${e.javaClass.simpleName}") // log-safe: a class name
+                }
+            }
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            // The language chosen in the app, not the phone's - the rule every native string follows.
+            val res = appLocaleContext(context)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                res.getString(R.string.notif_channel_mail_watch_name),
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = res.getString(R.string.notif_channel_mail_watch_desc)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+            Log.d(TAG, "created channel $CHANNEL_ID at importance MIN")
+        }
+
+        /**
          * The classified code of a refused foreground start ([classifyStartRefusal]): the ONE spelling
          * every refusal line of this service logs and the page is told.
          */
@@ -334,7 +367,7 @@ class MailWatchService : Service() {
 
     /** Holds the foreground with [spec]; `false` (said to the page, the service stopped) when refused. */
     private fun enterForegroundOnly(spec: MailWatchSpec, startId: Int): Boolean {
-        ensureChannel()
+        ensureWatchChannel(this)
         // The new-mail channel too, so its move to the heads-up id happens when the watch starts,
         // not under the reader's eyes at a mail.
         MailWatchBridge.ensureChannel(this)
@@ -408,30 +441,5 @@ class MailWatchService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (open != null) builder.setContentIntent(open)
         return builder.build()
-    }
-
-    /** Created on the first start, so a phone that never turns the switch on never shows the channel. */
-    private fun ensureChannel() {
-        val manager = notificationManager()
-        for (old in SUPERSEDED_MAIL_WATCH_CHANNEL_IDS) {
-            if (manager.getNotificationChannel(old) == null) continue
-            manager.deleteNotificationChannel(old)
-            Log.i(TAG, "deleted the superseded watch channel $old (LOW importance, replaced by $CHANNEL_ID)")
-        }
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        // The language chosen in the app, not the phone's - the rule every native string follows.
-        val res = appLocaleContext(this)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            res.getString(R.string.notif_channel_mail_watch_name),
-            NotificationManager.IMPORTANCE_MIN,
-        ).apply {
-            description = res.getString(R.string.notif_channel_mail_watch_desc)
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-        Log.d(TAG, "created channel $CHANNEL_ID at importance MIN")
     }
 }
