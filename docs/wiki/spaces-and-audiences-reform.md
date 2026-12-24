@@ -901,7 +901,7 @@ land out of order: each one takes a Postgres advisory lock, reads the grid under
 the last push to run carries the newest committed grid (no version field in the payload, which stays exactly the public
 document). Canari enforces what MiConnect and core enforce before pushing: at most 12 campuses and 24 formations
 (`GRID_LIMIT_REACHED`), and a label with no tab, control character or U+2028/2029 (`GRID_LABEL_INVALID`); core's 400
-`GRID_PUSH_INVALID` surfaces as its own reason `invalid`. A campus with no attached formation shows "Aucune formation
+`GRID_PUSH_INVALID` surfaces as its own reason `invalid`. The couple policy reads the campus from the flow plan the session holds (a validation policy is handed only the current page's answers; measured in the CI blueprint job); the formation radio already refuses an unattached couple first. A campus with no attached formation shows "Aucune formation
 n'est proposée sur ce campus", not "indisponibles". The dev seed lists only the six kept couples.
 
 **The screen.** `/admin/platform/campuses` ("Campus et formations"): campuses and formations as lists, each formation's

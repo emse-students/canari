@@ -233,7 +233,9 @@ def enrol(username, name, page_one, page_two=None):
         assert second.get("component") != "ak-stage-prompt", (username, "a person with no cursus was asked for one", field_keys(second))
     else:
         assert second.get("component") == "ak-stage-prompt" and sorted(field_keys(second)) == sorted(PAGE_TWO), (username, "page 2", field_keys(second))
-        step(client, page_two)
+        done = step(client, page_two)
+        # The page-two answer says WHY nobody was created (a refused answer stays on the prompt, with its errors).
+        assert done.get("component") != "ak-stage-prompt", (username, "page 2 was refused", messages(done), done.get("fields"))
     user = User.objects.filter(username=username).first()
     assert user is not None, (username, "no user was created")
     return user
@@ -373,13 +375,22 @@ try:
     # B2 - a couple Canari does not hold is refused WITH a message, never written (WP-D1b): ISMIN is not
     # attached to Saint-Etienne.
     said = refused("e2e-b2", "Eva LEROY", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ISMIN", "attributes.promo": 2025})
-    assert any("n'existe pas sur ce campus" in text for text in said), said
+    # The formation radio refuses it first ("is not a valid choice": its choices are only what the grid attaches
+    # to the chosen campus); the policy `validate-couple` is the second lock, proved by campus-grid-parity.test.mjs.
+    assert any("n'existe pas sur ce campus" in text or "is not a valid choice" in text for text in said), said
 
     # B3 - MiConnect holds NO grid (Canari has not published it): the page says so and writes nothing, and
     # logs at error; an empty required radio would have blocked the page with no word (WP-D1b).
     publish_grid(None)
-    said = refused("e2e-b3", "Lou PETIT", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ICM", "attributes.promo": 2025})
-    assert any("momentanément indisponibles" in text for text in said), said
+    User.objects.filter(username="e2e-b3").delete()
+    client = start("e2e-b3", "Lou PETIT")
+    first = step(client)
+    # The campus page SAYS the campuses are unavailable (its one disabled choice), whatever shape authentik gives choices.
+    assert "momentanément indisponibles" in json.dumps(first, ensure_ascii=False), ("the empty-grid page does not say so", field_keys(first))
+    # And nobody gets through it: the campus answered is no choice of the page, so page one stays and nothing is written.
+    after = step(client, {"campus": "saint-etienne", "is_student": True, **BOXES_OFF})
+    assert field_keys(after) == PAGE_ONE and messages(after), ("an empty grid let a person past page one, or gave no reason", after.get("component"), field_keys(after), messages(after))
+    assert not User.objects.filter(username="e2e-b3").exists(), "an empty grid created an account"
     publish_grid(GRID)
 
     # C - staff: one page only, one post per box ticked, no cursus.

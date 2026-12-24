@@ -7,9 +7,6 @@ import { getSavedUserId, noteReaderSpaces } from '$lib/stores/user';
 import { m } from '$lib/paraglide/messages';
 import type { Campus, CursusEntry, Post } from './miconnectProfile';
 
-/** The formations a cursus may name: the grid's own list (WP-D1b), re-exported where the profile code reads it. */
-export { FORMATIONS, type Formation } from './miconnectProfile';
-
 /** The longest message a person may write to the admins. Mirrors `CORRECTION_MESSAGE_MAX`. */
 export const CORRECTION_MESSAGE_MAX = 1000;
 /** The longest note an admin may attach to a refusal. Mirrors `CORRECTION_NOTE_MAX`. */

@@ -416,6 +416,8 @@ jobs:
       # idempotent. The same two commands are the repair after a MiConnect rebuilt from its blueprints
       # (the admin's "publish again", and the morning drift report that names the gap).
       # infrastructure/deploy/publish-campus-grid.sh; docs/wiki/infrastructure/authentik-blueprints.md.
+      # IF MICONNECT IS SLOW OR RESTARTING and this step fails: RERUN THE DEPLOY. The push is idempotent, so a rerun
+      # is the whole remedy and no step has to retry.
       - name: Push the campus grid into MiConnect and check it landed
         if: ${{ steps.miconnect-version.outputs.outcome != 'kept-newer' }}
         working-directory: ${{ env.DEPLOY_PATH }}

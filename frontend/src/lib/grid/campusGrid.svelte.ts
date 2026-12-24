@@ -16,13 +16,13 @@ import { m } from '$lib/paraglide/messages';
  */
 
 /** One campus as the public route serves it. */
-export interface GridCampus {
+interface GridCampus {
   slug: string;
   label: string;
 }
 
 /** One formation, with the campuses it is attached to (it may span several). */
-export interface GridFormation {
+interface GridFormation {
   slug: string;
   label: string;
   campuses: string[];

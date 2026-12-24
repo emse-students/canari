@@ -204,8 +204,13 @@ entries:
             return {"campuses": [], "formations": []}
         # canari-grid-read-end
 
+        # A validation policy is handed only the CURRENT page's answers (`context.prompt_data`: the formation and
+        # the year): the campus was answered on the FIRST page and lives in the flow plan the session holds
+        # (measured on authentik 2026.11: the page-two policy saw no `campus` and refused every couple).
         data = context.get("prompt_data", {})
-        campus = data.get("campus")
+        plan = request.http_request.session.get("authentik/flows/plan") if request.http_request is not None else None
+        earlier = plan.context.get("prompt_data", {}) if plan is not None else {}
+        campus = data.get("campus") or earlier.get("campus")
         formation = data.get("attributes", {}).get("formation")
         grid = load_grid()
         for item in grid["formations"]:

@@ -96,7 +96,11 @@ messages = []
 data = spec.get("data", {})
 answers = {"campus": data.get("campus")} if spec.get("flat") else {"prompt_data": data}
 user = types.SimpleNamespace(**spec["user"]) if spec.get("user") else None
-request = types.SimpleNamespace(user=user, context={"prompt_data": data})
+# What authentik really hands a validation policy: the CURRENT page's answers only (context.prompt_data);
+# the earlier pages' answers are in the flow plan the session holds.
+plan = spec.get("plan")
+http_request = None if plan is None else types.SimpleNamespace(session={"authentik/flows/plan": types.SimpleNamespace(context={"prompt_data": plan})})
+request = types.SimpleNamespace(user=user, context={"prompt_data": data}, http_request=http_request)
 env = {"ak_message": messages.append, "ak_logger": Log(), "prompt_context": answers, "context": {"prompt_data": data}, "request": request}
 source = "def handler():\\n" + "\\n".join("    " + l for l in spec["code"].split("\\n"))
 exec(source, env)
@@ -104,9 +108,9 @@ print(json.dumps({"result": env["handler"](), "messages": messages, "attributes"
 `;
 
 /** Runs one expression under python: `attributes` is the group's, `missing` = no group at all. */
-export function run(code, { attributes = {}, missing = false, data = {}, flat = false, user = null } = {}) {
+export function run(code, { attributes = {}, missing = false, data = {}, flat = false, user = null, plan = null } = {}) {
   // ASCII-escaped: a Windows python reads stdin and writes stdout in its ANSI code page, which would mangle "Saint-Étienne".
-  const spec = JSON.stringify({ code, attributes, missing, data, flat, user }).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const spec = JSON.stringify({ code, attributes, missing, data, flat, user, plan }).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   for (const py of ['python3', 'python']) {
     const out = spawnSync(py, ['-I', '-c', RUNNER], { encoding: 'utf8', input: spec });
     // A missing interpreter (or the Windows store shortcut that stands for one) is tried past.
@@ -137,7 +141,7 @@ export function parityFailures(expressions, grid) {
       failures.push(`formations offered on ${campus}: ${shown} != grid ${attached}`);
     }
     for (const formation of [...grid.formations.map((f) => f.slug), 'CMP']) {
-      const verdict = run(expressions.couple, { ...held(grid), data: { campus, attributes: { formation } } }).result;
+      const verdict = run(expressions.couple, { ...held(grid), data: { attributes: { formation } }, plan: { campus } }).result;
       const heldCouple = attached.includes(formation);
       if (verdict !== heldCouple) failures.push(`${formation} on ${campus}: blueprint says ${verdict}, grid says ${heldCouple}`);
     }
@@ -214,7 +218,7 @@ check(
 
 // NO NETWORK: the expressions read authentik's database and nothing else (owner, 2026-12-24).
 for (const [name, code] of Object.entries(expressions)) {
-  check(!/requests|urllib|http|socket|environ/.test(code), `${name}: makes no call outside authentik (no requests, urllib, http, socket, environ)`);
+  check(!/requests|urllib|https?:|http\.client|httpx|socket|environ/.test(code), `${name}: makes no call outside authentik (no requests, urllib, http client, socket, environ; the session's own http_request is not a call)`);
 }
 const readBlocks = Object.values(expressions).map((code) => /# canari-grid-read:[\s\S]*?# canari-grid-read-end/.exec(code)?.[0]);
 check(readBlocks.every((b) => b && b === readBlocks[0]), 'the three expressions carry one and the same read of the grid');
@@ -227,7 +231,7 @@ for (const state of [{ missing: true }, { attributes: {} }, { attributes: { grid
   check(campuses.length === 1 && campuses[0].value === '' && /indisponibles/.test(campuses[0].label), `${label}: the campus page says the campuses are unavailable`);
   const formations = run(expressions.formations, { ...state, data: { campus: 'gardanne' }, flat: true }).result;
   check(formations.length === 1 && formations[0].value === '' && /indisponibles/.test(formations[0].label), `${label}: the formation page says so too`);
-  const couple = run(expressions.couple, { ...state, data: { campus: 'gardanne', attributes: { formation: 'ISMIN' } } });
+  const couple = run(expressions.couple, { ...state, data: { attributes: { formation: 'ISMIN' } }, plan: { campus: 'gardanne' } });
   check(couple.result === false && couple.messages.some((m) => /indisponibles/.test(m)), `${label}: no couple is accepted, with a message that says why`);
 }
 
