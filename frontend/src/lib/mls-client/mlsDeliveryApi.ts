@@ -3635,7 +3635,10 @@ export class MlsDeliveryApi {
       const sent = new Set(chunk);
       const res = await this.trackedFetch(
         this.f,
-        `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
+        // `?by=body`: an unsafe method on a URL invalidates the stored GET entry of THAT URL (RFC 9111
+        // 4.4), so the same path would make the next boot's GET carry no validator and cost a full 200.
+        // The query is ignored by the server (old builds too) and keeps the GET's `no-cache` copy.
+        `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves?by=body`,
         {
           method: 'POST',
           headers: await this.auth({ 'Content-Type': 'application/json' }),
