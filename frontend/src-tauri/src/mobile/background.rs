@@ -621,6 +621,7 @@ fn forget_stage(files_dir: &Path, group_id: &str, commit: &[u8]) {
 /// entry, so the device answers again as soon as it holds anything new. Until then the newcomer's
 /// re-ask cadence (`requestReAdd`, every 60 s while its app is open) costs this phone one file read
 /// per ask instead of an add-lock, a key-package fetch, a load, a commit and a refusal.
+#[cfg(test)]
 pub fn welcome_request_known_stale(files_dir: &Path, state_bytes: &[u8], group_id: &str) -> bool {
     welcome_request_known_stale_at(files_dir, state_bytes, group_id, None)
 }
@@ -797,6 +798,7 @@ fn take_pre_lock_load(
 /// cannot be read decides nothing here (`None`) and is said once, by the prepare's own token.
 /// `reached` is the epoch the caller's fetched commits bring the group to, or `None`: a stale memo
 /// refuses only while it is not reached ([`welcome_request_known_stale_at`]).
+#[allow(clippy::too_many_arguments)]
 pub fn welcome_request_refused_before_the_lock(
     files_dir: &Path,
     state_bytes: &[u8],

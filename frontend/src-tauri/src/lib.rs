@@ -1180,10 +1180,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
     state_bytes: jni::objects::JByteArray<'a>,
     group_id: jni::objects::JString<'a>,
     target: jni::objects::JString<'a>,
-    reached_epoch: jni::sys::jlong,
 ) -> jni::objects::JString<'a> {
-    // Negative is Kotlin's "not asked": the stale memo then holds as it always did.
-    let reached = u64::try_from(reached_epoch).ok();
     let token = match (
         env.get_string(&files_dir),
         env.get_string(&group_id),
@@ -1199,7 +1196,6 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
                 &state,
                 &gid,
                 &target,
-                reached,
             )
             .unwrap_or("")
         }
@@ -1230,7 +1226,10 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
     device_id: jni::objects::JString<'a>,
     group_id: jni::objects::JString<'a>,
     target: jni::objects::JString<'a>,
+    reached_epoch: jni::sys::jlong,
 ) -> jni::objects::JString<'a> {
+    // Negative is Kotlin's "not asked": the stale memo then holds as it always did.
+    let reached = u64::try_from(reached_epoch).ok();
     let token = match (
         env.get_string(&files_dir),
         env.get_string(&key_b64),
@@ -1255,6 +1254,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
                 &did,
                 &gid,
                 &target,
+                reached,
             )
             .unwrap_or("")
         }
