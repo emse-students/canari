@@ -479,9 +479,6 @@
       (envelope.kind === 'text' || envelope.kind === 'media') &&
       envelope.forwarded === true
   );
-  const forwardedLine = $derived(
-    forwardedCaption({ headerShown: senderHeaderShown, isOwn, senderName: senderFirstName })
-  );
   let mediaRef = $derived(envelope.kind === 'media' ? envelope.media : null);
   /**
    * A CanaReel sent in this conversation: a tile that fetches NOTHING until it is tapped (the
@@ -639,6 +636,9 @@
   /** The caption names people already on the page, so it carries given names (the profile's `firstName`), not "Nils FERAL". */
   const senderFirstName = $derived(
     getUserFirstNameSync(senderId, senderDisplayName, nicknameScope ?? undefined)
+  );
+  const forwardedLine = $derived(
+    forwardedCaption({ headerShown: senderHeaderShown, isOwn, senderName: senderFirstName })
   );
   const quotedFirstName = $derived(
     getUserFirstNameSync(
