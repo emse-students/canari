@@ -41,6 +41,7 @@
 </script>
 
 <Modal
+  variant="form"
   {open}
   title={event?.title ?? m.calendar_event_fallback_title()}
   maxWidth="max-w-lg"

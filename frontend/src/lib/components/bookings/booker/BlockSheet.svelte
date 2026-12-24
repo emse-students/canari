@@ -116,9 +116,9 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={m.bookings_block_title()}
-  topAnchored
   footerEdge
   onClose={() => onClose(stranded.key > 0)}
 >

@@ -2053,7 +2053,7 @@ export class MessagingService {
     // whatever the other nine fields leave, computed from the fields themselves
     // (`inlineProtoBudget`). A constant chosen ahead of them bounded the wrong
     // quantity and let a long sender or group name push the map past the limit.
-    const protoB64 = queued.proto ?? queued.content ?? '';
+    const protoB64 = queued.proto ?? '';
 
     const carriage = decideProtoCarriage(messageInput, protoB64);
     const inlineProto = carriage.proto;
@@ -2408,7 +2408,7 @@ export class MessagingService {
       // Only a Welcome carries one; `JSON.stringify` drops the key when it is undefined, which is
       // what every other frame published before this was one function.
       ratchetTree: queued.ratchetTree,
-      proto: queued.proto ?? queued.content ?? '',
+      proto: queued.proto ?? '',
       // Without this id a frame processed in realtime cannot be ACKed, so the durable row
       // survives and the next pull redelivers it - destructively, for a Welcome.
       queuedMessageId: queued.id,
@@ -2455,7 +2455,8 @@ export class MessagingService {
   /**
    * Persists and delivers an MLS application message to all group members.
    * Handles the proto path - every live client, plus the two PushSecret routes and the commit
-   * fan-out - and a legacy plaintext-`content` path no shipped client has taken since MLS.
+   * fan-out. A send with no `proto` is refused (`proto_required`); the plaintext-`content` path
+   * is gone.
    * For online recipients, publishes via Redis pub/sub and schedules a deferred FCM fallback.
    * For offline recipients, schedules an immediate FCM push (non-blocking).
    */

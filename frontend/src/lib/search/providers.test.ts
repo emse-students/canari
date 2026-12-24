@@ -387,6 +387,45 @@ describe('Associations', () => {
   });
 });
 
+describe('Associations homonyms', () => {
+  const rule = (campus: string | null) => [{ formation: null, campus }];
+  const directory = (rows: unknown[]) => async () => rows as unknown as Association[];
+
+  it('tells two homonyms apart by campus, and leaves a lone name unlabelled', async () => {
+    const p = associationsProvider({
+      directory: directory([
+        { id: 'a-1', name: 'BDA', slug: 'bda-se', description: null, reach: rule('saint-etienne') },
+        { id: 'a-2', name: 'BDA', slug: 'bda-g', description: 'Arts', reach: rule('gardanne') },
+        {
+          id: 'a-3',
+          name: 'Club Theatre',
+          slug: 'theatre',
+          description: null,
+          reach: rule('gardanne'),
+        },
+      ]),
+    });
+    const { hits } = await p.search({ query: 'bda', limit: 5 });
+    const byKey = Object.fromEntries(hits.map((h) => [h.key, h.subtitle]));
+    expect(byKey['a-1']).toBe('Saint-Étienne');
+    expect(byKey['a-2']).toBe('Gardanne \u00b7 Arts');
+    const all = await p.search({ query: 'theatre', limit: 5 });
+    expect(all.hits[0].subtitle).toBeUndefined();
+  });
+
+  it('labels only the rows shown: a homonym cut by the limit leaves the other bare', async () => {
+    const p = associationsProvider({
+      directory: directory([
+        { id: 'a-1', name: 'BDA', slug: 'x', description: null, reach: rule('saint-etienne') },
+        { id: 'a-2', name: 'BDA', slug: 'y', description: null, reach: rule('gardanne') },
+      ]),
+    });
+    const { hits } = await p.search({ query: 'bda', limit: 1 });
+    expect(hits).toHaveLength(1);
+    expect(hits[0].subtitle).toBeUndefined();
+  });
+});
+
 describe('Événements', () => {
   const now = new Date('2026-11-26T12:00:00Z');
   const ev = (id: string, title: string, startsAt: string, kind = 'event') =>

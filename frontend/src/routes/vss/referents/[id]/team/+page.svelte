@@ -29,6 +29,7 @@
     PLATFORM_WEB,
     platformName,
     serverName,
+    singlePhoneNudge,
     spaceFailure,
     webDeviceNotices,
   } from '$lib/vss/referent/wording';
@@ -65,6 +66,7 @@
 
   const view = $derived(team.view);
   const webNotices = $derived(view ? webDeviceNotices(view, nameOf) : []);
+  const nudge = $derived(view ? singlePhoneNudge(view) : false);
   const me = $derived(view?.me.account ?? null);
   const mine = $derived(view?.referents.find((r) => r.account === me) ?? null);
   const iAmRoot = $derived(mine?.root ?? false);
@@ -416,6 +418,18 @@
             </p>
           {/each}
         </section>
+      {/if}
+
+      {#if nudge}
+        <p
+          class="border-cn-border bg-cn-surface text-text-main flex items-center gap-2 rounded-2xl border p-4 text-sm"
+          role="status"
+          data-testid="vss-single-phone-nudge"
+        >
+          <Smartphone size={16} class="text-accent shrink-0" />
+          <span class="flex-1">{m.vss_ref_single_phone()}</span>
+          <InfoTip label={m.vss_ref_single_phone()} text={m.vss_ref_single_phone_hint()} />
+        </p>
       {/if}
 
       <section class="space-y-3">

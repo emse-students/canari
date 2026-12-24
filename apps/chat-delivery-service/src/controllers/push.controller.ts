@@ -736,20 +736,10 @@ export class PushController {
       // Already ACKed or non-existent - return empty (no error to avoid retry loops).
       return { proto: '', ratchetTree: '' };
     }
-    // A row with no `proto` was written by the retired legacy send path, which is the only writer of
-    // `content` (`messaging.service.ts`, LEGACY_CONTENT_PATH). Serving it silently is what let the
-    // column outlive its writer unnoticed: measured 2026-08-19, `content` is NULL on all 817 queued
-    // rows back to 2026-07-28. Reading it means that path ran, and the fix belongs there.
-    if (!queued.proto && queued.content) {
-      this.logger.warn(
-        `[PUSH] LEGACY_CONTENT_ROW queuedId=${queued.id} recipient=${userId}:${deviceId} - ` +
-          `row carries no proto; served from the retired content column`
-      );
-    }
     // ratchetTree is only set on Welcome rows; the background receiver needs it to
     // join the group (it is never included in the FCM data payload, only here).
     return {
-      proto: queued.proto ?? queued.content ?? '',
+      proto: queued.proto ?? '',
       ratchetTree: queued.ratchetTree ?? '',
     };
   }
@@ -851,14 +841,7 @@ export class PushController {
       `wake-${messageId.slice(0, 8)}`,
       'fetch'
     );
-    // The ciphertext exactly as the full push and `fetch-proto` read it, legacy row accused alike.
-    if (!queued.proto && queued.content) {
-      this.logger.warn(
-        `[PUSH] LEGACY_CONTENT_ROW queuedId=${queued.id} recipient=${userId}:${deviceId} - ` +
-          `row carries no proto; served from the retired content column (wake)`
-      );
-    }
-    const answer = buildWakeFrameAnswer(input, queued.proto ?? queued.content ?? '', token?.locale);
+    const answer = buildWakeFrameAnswer(input, queued.proto ?? '', token?.locale);
     this.logger.log(
       `[PUSH_WAKE] served queued=${messageId} device=${cutDeviceId(deviceId)} silent=${input.silent} welcome=${input.isWelcome}`
     );
