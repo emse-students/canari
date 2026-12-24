@@ -32,6 +32,7 @@
   import BarChart, { type Bar } from '$lib/components/admin/BarChart.svelte';
   import { fetchAccountTotals, type AccountTotals } from '$lib/admin/accountTotals';
   import { monthLabel } from '$lib/admin/storageObservatory';
+  import { campusBars } from '$lib/admin/campusBars';
   import { getLocale } from '$lib/paraglide/runtime';
 
   /**
@@ -135,6 +136,9 @@
     }))
   );
 
+  /** Accounts per campus, named in words; "no campus" is its own bar. */
+  const campusRows = $derived<Bar[]>(campusBars(totals?.byCampus ?? []));
+
   const categoryRows = $derived(
     [
       { label: m.admin_usage_period_today(), period: today },
@@ -231,6 +235,29 @@
       />
     {:else}
       <p class="text-text-muted text-sm" data-testid="usage-accounts-unmeasured">{notMeasured}</p>
+    {/if}
+    <h3 class="text-text-main mt-5 mb-1 text-sm font-semibold">
+      {m.admin_usage_accounts_campus_title()}
+    </h3>
+    <p class="text-text-muted mb-3 text-xs">{m.admin_usage_accounts_campus_hint()}</p>
+    {#if totals}
+      <div data-testid="usage-accounts-campus">
+        <BarChart
+          bars={campusRows}
+          orientation="rows"
+          ariaLabel={m.admin_usage_accounts_campus_title()}
+          notMeasuredLabel={notMeasured}
+          emptyLabel={m.admin_usage_empty()}
+          columnLabels={{
+            name: m.admin_usage_accounts_campus_col_campus(),
+            value: m.admin_usage_accounts_campus_col_accounts(),
+          }}
+        />
+      </div>
+    {:else}
+      <p class="text-text-muted text-sm" data-testid="usage-accounts-campus-unmeasured">
+        {notMeasured}
+      </p>
     {/if}
   </section>
 {/if}
