@@ -153,6 +153,8 @@ unknown bound and is refused like a known one.
 **What it covers, exactly.** The frames queued when the advance takes the row lock. A frame of `G - 2` that
 arrives AFTER the commit was accepted is the send side's `STALE_EPOCH_FRAME` case: reported to its sender,
 never refused here.
+A `G - 2` frame queued between the drain and the flagged retry is accepted away too, logged at WARN
+(`ACCEPT after drain`).
 
 **Refused once, accepted after a drain (liveness, principle 1 before 2).** A client that drained its queue
 and builds the commit again sends `afterDrain: true`; the gate then ACCEPTS and logs the epochs it lets
@@ -169,7 +171,9 @@ The unknown queue follows the same path.
   ack chain `announceAck([])`: orderings, no clock) and builds the commit again ONCE with
   `CommitTransactionOptions.afterDrain`, carried as `CommitSubmission.afterDrain` and the 9th argument of
   `submitCommit`, never written into a stage's record. A drain that fails hands the first refusal up; a
-  second refusal is handed up typed, never looped on. A batched commit retries itself, per entry, once.
+  second refusal (reachable only against an older or misbehaving server) is handed up typed, never looped on. A
+  resubmission rebuilt from the stage's record (`settleUnresolvedLocked`, `settleUnresolvedCommitFromLog`) carries no
+  `afterDrain`: it can be refused again, its stage is cleared and the gesture is lost, never a fork. A batched commit retries itself, per entry, once.
 - Background Android: `BackgroundWelcomeAnswer.Refusal.QUEUED_FRAME_WOULD_STRAND` clears the stage with no
   record of a target or a stale base; the app's open drains and admits (no `afterDrain` from a push).
 

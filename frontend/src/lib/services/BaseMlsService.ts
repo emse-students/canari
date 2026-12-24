@@ -7960,9 +7960,9 @@ export abstract class BaseMlsService implements IMlsService {
       // (`queued_frame_would_strand`, principle 2). Nothing advanced and the stage is cleared; the
       // hold of the refused run is released, which the drain below needs. Reading and acknowledging
       // the queue is what lifts the refusal - the server reads the queue it still holds - so it is
-      // drained and the commit built again, ONCE: a second refusal means the drain left frames
-      // behind (one it could not open), and is handed up as the typed refusal it is, never looped
-      // on. The retry is a rebuild on the tree the drain left, not a copy of the first stage.
+      // drained and the commit built again, ONCE, flagged `afterDrain` so the gate accepts it. A second
+      // refusal is reachable only against an older or misbehaving server (one that ignores the flag);
+      // it is handed up as the typed refusal it is, never looped on. The retry is a rebuild on the tree the drain left, not a copy of the first stage.
       console.warn(
         `[COMMIT] ${groupId.slice(0, 8)}... refused ${refused.reason} at epoch ${refused.baseEpoch}: frames still queued for this device would become unreadable - draining the queue, then building the commit again (once)`
       );

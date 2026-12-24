@@ -5420,7 +5420,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         stateBytes: ByteArray,
         groupId: String,
         target: String,
-        reachedEpoch: Long,
     ): String
 
     /**
