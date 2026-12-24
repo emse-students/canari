@@ -24,7 +24,8 @@
 export const SYSTEM_EVENTS_OWING_THEIR_ROW: ReadonlySet<string> = new Set([
   'edit_message',
   'delete_message',
-  // The legacy reaction removal: `applyReactionFrame` awaits the store (a point read, a merge, the
-  // pending-mutation park) and nothing else, so a checkpoint must not land inside it.
+  // The legacy reaction removal, REPLAY ONLY (the live branch is gone; the replay one goes with its
+  // shim on 2027-02-14, docs/wiki/legacy-compatibility.md): the replay's reaction merge awaits the
+  // store and nothing else, so a checkpoint must not land inside it.
   'remove_reaction',
 ]);

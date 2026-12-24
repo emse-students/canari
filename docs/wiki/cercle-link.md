@@ -3,7 +3,7 @@
 The operational runbook (hosts, secret inventory, probes against the real estates) is kept in a
 private folder, not in this public repository. What stays here is what guards the code.
 
-Related: [cotisations](cotisations.md) for how tiers and tags work.
+Related: [cotisations](cotisations.md) for how tiers and tags work, and [its Cercle page](cotisations-cercle-topups.md).
 
 ## What the link is
 

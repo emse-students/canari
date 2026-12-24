@@ -3378,6 +3378,13 @@ pub(crate) fn remove_account_push_and_name_files(
             );
             names_error.get_or_insert(e);
         }
+        // The salon names copy carries its owner the same way (sealed community state, E2c).
+        if let Err(e) = crate::commands::channel_names::remove_channel_names_of(dir, user_id) {
+            log::error!(
+                "[DEL-LOCAL] channel names copy not removed, the other push files still are: {e}"
+            );
+            names_error.get_or_insert(e);
+        }
         // The record of the posts this device displayed carries its owner too, and goes on its proof.
         if let Err(e) = crate::commands::seen_posts::remove_seen_posts_of(dir, user_id) {
             log::error!(
@@ -4667,6 +4674,33 @@ mod delete_user_push_files_tests {
         assert!(!dir.join(CONVERSATION_NICKNAMES_FILE).exists());
         assert!(!group.join(CONVERSATION_NICKNAMES_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The salon names copy (sealed community state, E2c) goes with a deleted account's, and a copy of
+    /// another account stays.
+    #[test]
+    fn removes_the_deleted_accounts_channel_names_copy_too() {
+        use crate::commands::channel_names::{
+            replace_channel_names, SalonNames, CHANNEL_NAMES_FILE,
+        };
+        let set = std::collections::BTreeMap::from([(
+            "s1".to_string(),
+            SalonNames {
+                workspace: "W".into(),
+                name: "n".into(),
+            },
+        )]);
+        let key: crate::native_cache::CacheKey = [3u8; 32];
+        let dir = dir_with("chan_names", Some(r#"{"userId":"a","deviceId":"d"}"#));
+        replace_channel_names(&dir, "a", &key, &set).unwrap();
+        super::remove_account_push_and_name_files(&dir, None, "a").unwrap();
+        assert!(!dir.join(CHANNEL_NAMES_FILE).exists());
+        let other = dir_with("chan_names_other", Some(r#"{"userId":"a","deviceId":"d"}"#));
+        replace_channel_names(&other, "b", &key, &set).unwrap();
+        super::remove_account_push_and_name_files(&other, None, "a").unwrap();
+        assert!(other.join(CHANNEL_NAMES_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     /// An id outside the allowlist is refused before anything is read.

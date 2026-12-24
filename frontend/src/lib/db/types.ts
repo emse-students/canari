@@ -537,6 +537,8 @@ export interface OutboxEntry {
   text?: string;
   /** Quoted message reference for replies. */
   replyTo?: { id: string; senderId: string; preview: string };
+  /** True for a text the author forwarded from another conversation (`TextMsg.forwarded`). */
+  forwarded?: true;
   /** Sensitive media descriptor + (until uploaded) file bytes. */
   media?: OutboxMediaPayload;
   /**

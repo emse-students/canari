@@ -29,10 +29,9 @@
   import { getBellLevel, type BellLevel } from '$lib/follows/bell';
   import FollowAlsoSuggestions from '$lib/components/suggestions/FollowAlsoSuggestions.svelte';
   import {
-    followAssociationLedgered,
+    oweAssociationFollow,
     readAssociationFollowed,
     recordAssociationFollowed,
-    unfollowAssociationLedgered,
   } from '$lib/follows/followState.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { PAGE_WIDTHS, type PageWidth } from '$lib/components/layout/pageWidth';
@@ -377,10 +376,22 @@
     following = !wasFollowing;
     followLoading = true;
     try {
-      if (wasFollowing) await unfollowAssociationLedgered(asso.id);
-      else {
-        const answer = await followAssociationLedgered(asso.id);
-        if (answer.bellReset) bellShown = 'all';
+      const { result, bellReset } = await oweAssociationFollow(
+        asso.id,
+        wasFollowing ? 'unfollow' : 'follow'
+      );
+      if (result === 'dropped') {
+        // The server refused and the owed write told the reader: the state goes back.
+        following = wasFollowing;
+        return;
+      }
+      if (result === 'pending') {
+        // No network: kept on the device and sent at the reconnect; the page shows the state wanted.
+        showToast(m.follow_owed_toast());
+        return;
+      }
+      if (!wasFollowing) {
+        if (bellReset) bellShown = 'all';
         followedHereId = asso.id;
       }
     } catch (err) {

@@ -125,6 +125,15 @@ import {
   type ExclusionWindow,
 } from '../utils/group-membership';
 import { RepeatCounter, cutDeviceId, cutUserId } from '../utils/log-repeat';
+import {
+  RENOTIFY_CLAIM_GC_SECONDS,
+  RENOTIFY_CLAIM_LUA,
+  RENOTIFY_MAX_DEVICES,
+  RENOTIFY_MAX_READS,
+  RENOTIFY_RELEASE_LUA,
+  pickRenotifyTargets,
+  renotifyClaimKey,
+} from '../utils/stale-add-renotify';
 import { selfConversationUnawareDevices } from '../utils/self-conversation';
 import { claimQueuedDelivery } from '../utils/queued-delivery-claim';
 import {
@@ -4315,10 +4324,14 @@ export class MessagingService {
     groupId: string,
     userId: string,
     deviceId: string,
-    manager?: EntityManager
+    manager?: EntityManager,
+    /** `quiet`: an unknown bound is reported at debug, for a caller that says it once in its own summary. */
+    opts?: { quiet?: boolean }
   ): Promise<QueuedFrameEpochs> {
+    const unknownBound = (line: string) =>
+      opts?.quiet ? this.logger.debug(line) : this.logger.warn(line);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
-      this.logger.warn(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
+      unknownBound(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
       return { count: 0, epochs: [], unreadable: 1 };
     }
     const rows = await (manager ? manager.getRepository(QueuedMessage) : this.queuedMessageRepo)
@@ -4337,7 +4350,7 @@ export class MessagingService {
       .getRawMany<{ id: string; head: string | null }>();
     if (rows.length > QUEUED_FRAME_EPOCHS_ROW_CAP) {
       // A QUEUE TOO LONG TO READ IS AN UNKNOWN BOUND, NEVER A SHORT ONE: the phone leaves it to the app.
-      this.logger.warn(
+      unknownBound(
         `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId} holds more than ${QUEUED_FRAME_EPOCHS_ROW_CAP} frames - reported unreadable (the bound is unknown)`
       );
       return { count: rows.length, epochs: [], unreadable: rows.length };
@@ -4348,7 +4361,7 @@ export class MessagingService {
         .filter((r) => !r.head || mlsFrameEpoch(r.head) === null)
         .map((r) => r.id)
         .slice(0, 10);
-      this.logger.warn(
+      unknownBound(
         `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.unreadable} frame(s) with no readable epoch, the bound is unknown - rows ${ids.join(',')}`
       );
     }
@@ -7117,6 +7130,34 @@ export class MessagingService {
     const roster = await this.rosterSeat(groupId, userId);
     if (!roster) return 'not_on_roster';
     return roster.awaitingAdmission ? 'awaiting_admission' : null;
+  }
+
+  /**
+   * The public media id of a group's picture, or null when it has none (or the row is unreadable).
+   *
+   * For the ONE caller that has just proven a seat: `mls/push/membership-active` answers it to a
+   * device that joined natively in the background, which otherwise could only title the group's
+   * notifications with initials until the page was opened and stated the picture itself (owner's
+   * log, 2026-12-24). It is an id of a PUBLIC media object, exactly what `GET mls/users/:id/groups`
+   * already gives every member, and it deliberately does NOT travel in the FCM payload, which Google
+   * carries. A read that fails answers null and says so: the picture is cosmetic, and the activation
+   * it rides on must not fail for it.
+   */
+  async groupImageMediaId(groupId: string): Promise<string | null> {
+    this.logger.debug(`[GROUP_PICTURE] reading the picture id of group=${groupId}`);
+    try {
+      const row = await this.groupRepo.findOne({
+        where: { id: groupId },
+        select: { id: true, imageMediaId: true },
+      });
+      const id = row?.imageMediaId;
+      return typeof id === 'string' && id.length > 0 ? id : null;
+    } catch (e) {
+      this.logger.warn(
+        `[GROUP_PICTURE] the picture id of group=${groupId} could not be read: ${e instanceof Error ? e.message : String(e)}`
+      );
+      return null;
+    }
   }
 
   /**
@@ -10156,6 +10197,200 @@ export class MessagingService {
   }
 
   /**
+   * A REFUSED STALE BACKGROUND ADD ASKS THE MEMBERS WHO ARE CURRENT (2026-12-24, option (c) of the
+   * review of #5254; docs/principes.md principle 2, an essential that is late).
+   *
+   * `send-welcome-and-commit` refused `epoch_mismatch`: the committing phone built its Add on a base
+   * the group has left, and only that phone's own app can repair it - which may stay shut for days.
+   * The `welcome_request_pending` wake goes AGAIN, but only to the group's other devices that are not
+   * known to be behind, so one of them answers the same request at once. Never to the refusing device
+   * (it just failed) nor to the requester (it has nothing to admit).
+   *
+   * ONLY WHILE THE ASK IS OPEN, read from the facts the server holds rather than learned by failing:
+   * the request is still in `pending_welcome:<group>` AND {@link askAlreadyAnswered} finds neither an
+   * active seat nor a queued Welcome. A refusal caused by the very Add that admitted the requester
+   * wakes nobody, and a withdrawn ask (a self-joiner) is never reopened.
+   *
+   * NOT KNOWN TO BE BEHIND = no undelivered commit and no queued Welcome of the group for the device:
+   * every accepted commit is queued to each device and leaves the queue only on its acknowledgement.
+   * That is evidence, not proof (the server keeps no per-device epoch). WAKEABLE = an Android push
+   * token, tested BEFORE the cap. A candidate whose OWN Add would strand its queue (the gate's rule
+   * since #5267, {@link framesStrandedByCommit} at the server epoch) is skipped; at most
+   * RENOTIFY_MAX_READS queues are read and RENOTIFY_MAX_DEVICES devices woken.
+   *
+   * IDEMPOTENT FROM DURABLE STATE, NEVER A CLOCK: one claim per (group, canonical requester) holds
+   * the server epoch it was taken at, by an atomic compare-and-set, TAKEN BEFORE the send so two
+   * concurrent refusals cannot both wake, and RELEASED when the send reached no token (nothing woken
+   * is not "answered"). A new refusal wakes again only once the epoch has MOVED. The key's expiry is
+   * garbage collection, not logic.
+   *
+   * Never throws: the refusal the phone is about to read must not depend on this best-effort wake.
+   * `woken` is what the provider ACCEPTED, not the candidates.
+   */
+  async renotifyCurrentMembersOfStaleAdd(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    serverEpoch: number | undefined,
+    traceId: string
+  ): Promise<{ woken: number; reason: string }> {
+    const who = `${cutUserId(requester.userId)}:${cutDeviceId(requester.deviceId)}`;
+    const refusedBy = `${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)}`;
+    this.logger.debug(
+      `[WELCOME_RENOTIFY][${traceId}] START group=${groupId} requester=${who} refusedBy=${refusedBy} serverEpoch=${serverEpoch}`
+    );
+    let claim: { key: string; epoch: string } | null = null;
+    try {
+      if (typeof serverEpoch !== 'number' || !Number.isFinite(serverEpoch)) {
+        this.logger.warn(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} the refusal carried no server epoch - nobody re-notified`
+        );
+        return { woken: 0, reason: 'no-epoch' };
+      }
+      const lower = (id: string) => id.trim().toLowerCase();
+      const requesterKey = `${canonicalUserId(requester.userId)}:${requester.deviceId}`;
+
+      // THE ASK MUST STILL BE OPEN (the facts first, no wake to learn it by).
+      const spellings = [...new Set([`${requester.userId}:${requester.deviceId}`, requesterKey])];
+      const pendingFlags = await Promise.all(
+        spellings.map((k) => this.redis.sismember(`pending_welcome:${groupId}`, k))
+      );
+      if (!pendingFlags.some((f) => Number(f) === 1)) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} no longer pending - nobody re-notified`
+        );
+        return { woken: 0, reason: 'ask-not-pending' };
+      }
+      const answered = await this.askAlreadyAnswered(
+        groupId,
+        requester.userId,
+        requester.deviceId,
+        traceId
+      );
+      if (answered) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} already answered (${answered.cause}) - nobody re-notified`
+        );
+        return { woken: 0, reason: 'ask-answered' };
+      }
+
+      const claimKey = renotifyClaimKey(groupId, requesterKey);
+      const claimed = await this.redis.eval(
+        RENOTIFY_CLAIM_LUA,
+        1,
+        claimKey,
+        String(serverEpoch),
+        String(RENOTIFY_CLAIM_GC_SECONDS)
+      );
+      if (claimed !== 1) {
+        this.logger.debug(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} already woken - not woken again`
+        );
+        return { woken: 0, reason: 'already-claimed' };
+      }
+      claim = { key: claimKey, epoch: String(serverEpoch) };
+
+      const roster = await this.deviceGroupRepo.find({
+        where: { groupId, status: 'active' },
+        select: { userId: true, deviceId: true },
+      });
+      const deviceIds = roster.map((r) => r.deviceId);
+      const behindRows = roster.length
+        ? await this.queuedMessageRepo.find({
+            where: [
+              { groupId, isCommit: true, deviceId: In(deviceIds) },
+              { groupId, isWelcome: true, deviceId: In(deviceIds) },
+            ],
+            select: { recipientId: true, deviceId: true },
+          })
+        : [];
+      const stale = new Set(behindRows.map((q) => `${lower(q.recipientId)}:${q.deviceId}`));
+      const tokens = roster.length
+        ? await this.pushTokenRepo.find({
+            where: {
+              userId: In([...new Set(roster.flatMap((r) => [r.userId, lower(r.userId)]))]),
+            },
+          })
+        : [];
+      const wakeable = new Set(
+        tokens
+          .filter((t) => t.platform === 'android')
+          .map((t) => `${lower(t.userId)}:${t.deviceId}`)
+      );
+      const pick = pickRenotifyTargets(
+        roster,
+        refuser,
+        { userId: requester.userId, deviceId: requester.deviceId },
+        stale,
+        wakeable,
+        RENOTIFY_MAX_READS
+      );
+
+      // A candidate whose own Add would strand its queue is refused by the gate: not asked.
+      const targets: { userId: string; deviceId: string }[] = [];
+      let skippedStrand = 0;
+      let unreadableQueues = 0;
+      for (const t of pick.targets) {
+        if (targets.length >= RENOTIFY_MAX_DEVICES) break;
+        const queued = await this.queuedFrameEpochsOf(groupId, t.userId, t.deviceId, undefined, {
+          quiet: true,
+        });
+        const { stranded, unknown } = framesStrandedByCommit(queued, serverEpoch);
+        if (unknown) unreadableQueues++;
+        if (stranded.length > 0 || unknown) skippedStrand++;
+        else targets.push(t);
+      }
+      this.logger.log(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} refusedBy=${refusedBy} ` +
+          `roster=${roster.length} wake=${targets.length} excluded: refuser=${pick.excludedRefuser} ` +
+          `requester=${pick.excludedRequester} behind=${pick.excludedStale} noAndroidToken=${pick.excludedNoToken} ` +
+          `wouldStrand=${skippedStrand} (queue unreadable=${unreadableQueues}) notRead=${pick.overCap}`
+      );
+      let accepted = 0;
+      if (targets.length > 0) {
+        accepted = await this.sendFcmWelcomeRequestPending(
+          groupId,
+          targets.map((t) => `${t.userId}:${t.deviceId}`),
+          `${requester.userId}:${requester.deviceId}`,
+          traceId,
+          new Set(targets.map((t) => `${lower(t.userId)}:${t.deviceId}`))
+        );
+      }
+      if (accepted === 0) {
+        await this.releaseRenotifyClaim(claim, traceId);
+        claim = null;
+        return { woken: 0, reason: targets.length === 0 ? 'no-current-device' : 'not-delivered' };
+      }
+      claim = null;
+      this.logger.log(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} accepted=${accepted} of ${targets.length}`
+      );
+      return { woken: accepted, reason: 'woken' };
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} FAILED - the refusal stands, nobody (more) re-notified: ${String(e)}`
+      );
+      if (claim) await this.releaseRenotifyClaim(claim, traceId);
+      return { woken: 0, reason: 'failed' };
+    }
+  }
+
+  /** Releases a renotify claim that woke nobody; a failure is said, the claim then stays (bounded: one epoch). */
+  private async releaseRenotifyClaim(
+    claim: { key: string; epoch: string },
+    traceId: string
+  ): Promise<void> {
+    try {
+      await this.redis.eval(RENOTIFY_RELEASE_LUA, 1, claim.key, claim.epoch);
+      this.logger.debug(`[WELCOME_RENOTIFY][${traceId}] nothing woken - claim released`);
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] claim ${claim.key} NOT released after a wake that reached nobody - this epoch will not retry: ${String(e)}`
+      );
+    }
+  }
+
+  /**
    * Sends a silent push to every registered ANDROID device of each group member to wake them up when
    * a welcome_request is pending and no peer was online to handle it.
    *
@@ -10180,9 +10415,11 @@ export class MessagingService {
     groupId: string,
     members: string[],
     requesterKey: string,
-    traceId: string
-  ): Promise<void> {
-    if (getApps().length === 0) return;
+    traceId: string,
+    /** When set, ONLY these `userId:deviceId` devices are woken (the stale-Add re-notification). */
+    onlyDevices?: ReadonlySet<string>
+  ): Promise<number> {
+    if (getApps().length === 0) return 0;
 
     const [requesterUserId, requesterDeviceId] = requesterKey.split(':');
 
@@ -10196,7 +10433,7 @@ export class MessagingService {
     ];
 
     // Batch-load all tokens in a single query instead of one per user.
-    if (uniqueUserIds.length === 0) return;
+    if (uniqueUserIds.length === 0) return 0;
     const allTokens = await this.pushTokenRepo.find({
       where: { userId: In(uniqueUserIds) },
     });
@@ -10214,8 +10451,13 @@ export class MessagingService {
         `[WELCOME_REQ][${traceId}] requester's own device not sent welcome_request_pending - it has nothing to admit`
       );
     }
-    const tokens = allTokens.filter((pt) => pt.platform !== 'ios' && !isRequesterDevice(pt));
-    if (tokens.length === 0) return;
+    const tokens = allTokens.filter(
+      (pt) =>
+        pt.platform !== 'ios' &&
+        !isRequesterDevice(pt) &&
+        (!onlyDevices || onlyDevices.has(`${pt.userId.trim().toLowerCase()}:${pt.deviceId}`))
+    );
+    if (tokens.length === 0) return 0;
 
     // THE ONE MAP, for the full push and the envelope alike.
     const data = welcomeRequestPendingData(groupId, requesterUserId ?? '', requesterDeviceId ?? '');
@@ -10256,6 +10498,7 @@ export class MessagingService {
       }
     }
 
+    let acceptedCount = 0;
     const delivery = new PushDeliveryTally('welcome_request');
     try {
       await Promise.all(
@@ -10275,6 +10518,7 @@ export class MessagingService {
                 : { token: pt.token, data, android }
             );
             delivery.accepted(pt);
+            acceptedCount++;
             if (envelopeId) delivery.woken(pt, 'envelope');
             this.logger.log(
               `[WELCOME_REQ][${traceId}] FCM welcome_request_pending user=${pt.userId} device=${pt.deviceId} ` +
@@ -10285,11 +10529,19 @@ export class MessagingService {
             if (isTerminalPushTokenError(e)) {
               // By id AND token: a device re-registering meanwhile keeps its row id under a NEW token, which
               // the refusal of the old one must not delete.
-              await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
-              delivery.pruned(pt);
-              this.logger.log(
-                `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
-              );
+              // Its OWN try: a throw here would reject Promise.all AFTER pushes were accepted, and the
+              // caller would lose the accepted count (and release a claim that did wake someone).
+              try {
+                await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
+                delivery.pruned(pt);
+                this.logger.log(
+                  `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
+                );
+              } catch (deleteError) {
+                this.logger.warn(
+                  `[WELCOME_REQ][${traceId}] could not delete the gone token of user=${pt.userId} device=${pt.deviceId} - kept for the next send: ${String(deleteError)}`
+                );
+              }
             }
             // A gone token is an expected outcome, logged ONCE above; only a failure that is news is a WARN.
             if (!isTerminalPushTokenError(e)) {
@@ -10304,6 +10556,7 @@ export class MessagingService {
     } finally {
       this.recordDeliveries(delivery, traceId);
     }
+    return acceptedCount;
   }
 
   /**

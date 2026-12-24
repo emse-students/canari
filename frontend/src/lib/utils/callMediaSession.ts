@@ -9,7 +9,7 @@ import { appendLog } from '$lib/utils/sessionLog';
  * Picture-in-Picture window, hardware headset keys on some platforms). It does NOT keep a hidden page
  * alive, keep the microphone open in the background, or draw an ongoing-call notification - those are
  * native (an Android foreground service of type `phoneCall`, an iOS CallKit call); see
- * `docs/wiki/frontend/modules/calls.md#the-call-in-the-background`.
+ * `docs/wiki/frontend/modules/calls-background.md`.
  *
  * Every action is set in its own `try`: an engine that does not know an action THROWS on
  * `setActionHandler`, and one unknown action must not cost the others. Each refusal is logged once

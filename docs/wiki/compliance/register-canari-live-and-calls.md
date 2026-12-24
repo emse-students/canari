@@ -179,7 +179,7 @@ a report filed before an erasure can still be judged, the same stance as a repor
 
 Compiled into every build; opened by the server's `platform_config.calls_mode`: `audio`, and video only
 at `audio_video`, which the owner sets after the video readings
-([calls](../frontend/modules/calls.md#turning-video-on-in-production---11-video-in-152-owner-2026-10-30)).
+([calls](../frontend/modules/calls-production-rollout.md#turning-video-on-in-production)).
 Source: [calls](../frontend/modules/calls.md), `apps/chat-delivery-service/src/services/calls.service.ts`.
 
 **Purpose.** A 1:1 call between two members of a conversation, members aged 15 to 17 included (policy

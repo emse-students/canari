@@ -1,7 +1,7 @@
 use axum::{
     extract::{
         Query, State,
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -354,6 +354,10 @@ pub async fn ws_handler(
                     active
                 ),
                 Err(refusal) => return refuse_admission(&state, &claims.sub, &refusal),
+            }
+            // AN ADMISSION IS AN EVENT: it retries a suspension catch-up whose question failed.
+            if let Some(catchup) = &state.catchup {
+                catchup.spawn_retry(state.connected_users.clone());
             }
             // The guard travels INSIDE the upgrade callback: an upgrade that never completes drops
             // the callback unrun, and the place with it.
@@ -766,6 +770,22 @@ async fn handle_socket(
             tokio::select! {
                 msg_opt = rx.recv() => {
                     match msg_opt {
+                        Some(msg) if msg == crate::state::CLOSE_ACCOUNT_SUSPENDED => {
+                            // The account was suspended while this socket was open: end it with
+                            // the code that says why. The compliant client already closed it; a
+                            // modified one that kept it hears nothing more.
+                            tracing::info!(
+                                "[suspension] closing {} - its account is suspended",
+                                conn_key_ping
+                            );
+                            let _ = ws_sender
+                                .send(Message::Close(Some(CloseFrame {
+                                    code: crate::state::SUSPENDED_CLOSE_CODE,
+                                    reason: crate::state::SUSPENDED_CLOSE_REASON.into(),
+                                })))
+                                .await;
+                            break;
+                        }
                         Some(msg) => {
                             if ws_sender.send(Message::Text(msg.into())).await.is_err() {
                                 break;
@@ -1754,6 +1774,195 @@ mod tests {
             socket.next().await.is_none(),
             "the socket must end after the closing handshake"
         );
+    }
+
+    /// The suspension of an account closes the sockets it already holds (backlog entry of
+    /// 2026-12-22): the client reads a Close carrying 4403 and `ACCOUNT_SUSPENDED`, never the order
+    /// itself as a frame, and another account's socket is left alone.
+    #[tokio::test]
+    async fn a_suspended_account_socket_is_closed_with_its_code_and_a_neighbour_is_not() {
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let state = Arc::new(state());
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+
+        let ordered = crate::state::close_sockets_of_suspended(&state.connected_users, "user-1");
+        assert_eq!(ordered, 1, "only the suspended account's socket is ordered");
+
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+                assert_eq!(frame.reason.as_str(), crate::state::SUSPENDED_CLOSE_REASON);
+            }
+            other => panic!("a suspended account's socket must end on its Close, got {other:?}"),
+        }
+
+        // The neighbour is still routed: its entry is held and nothing was sent to it.
+        assert!(
+            state
+                .connected_users
+                .lock()
+                .unwrap()
+                .contains_key("user-2:device-1"),
+            "another account's socket left routing"
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), neighbour.next())
+                .await
+                .is_err(),
+            "another account's socket was sent something"
+        );
+    }
+
+    /// THE DURABLE HALF: a gateway cut off from Redis while a suspension was published missed the
+    /// event, and on its re-subscription (`suspended::close_suspended_held`) asks core-service which
+    /// of the accounts it holds are suspended. A real socket of such an account is closed with 4403,
+    /// the secret is on the wire, only held accounts are asked, and a socket of a live account stays.
+    #[tokio::test]
+    async fn a_resubscribing_gateway_closes_the_socket_of_an_account_suspended_while_it_was_cut_off()
+     {
+        use axum::{Json, http::HeaderMap, routing::post};
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let asked: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let seen = asked.clone();
+        let core = Router::new().route(
+            "/api/internal/users/suspended-among",
+            post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        assert_eq!(headers["x-internal-secret"], "core-secret");
+                        seen.lock().unwrap().push(body);
+                        // The account suspended while the gateway was cut off.
+                        Json(serde_json::json!({ "suspendedIds": ["user-1"] }))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, core).await.unwrap() });
+
+        let state = Arc::new(state());
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+
+        let client = crate::suspended::CoreSuspensions::new(
+            format!("http://{core_addr}"),
+            "core-secret".to_string(),
+        );
+        let outcome = crate::suspended::close_suspended_held(&state.connected_users, &client).await;
+        assert_eq!(outcome.closed, 1);
+        assert!(outcome.complete);
+
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["userIds"], serde_json::json!(["user-1", "user-2"]));
+
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+            }
+            other => {
+                panic!("a socket suspended while cut off must end on its Close, got {other:?}")
+            }
+        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), neighbour.next())
+                .await
+                .is_err(),
+            "a live account's socket was sent something"
+        );
+    }
+
+    /// A FAILED CATCH-UP IS RETRIED BY THE NEXT EVENT, not by a clock: core-service fails the first
+    /// question, the flag is set, and the next socket ADMISSION asks once more and closes the
+    /// suspended account's socket; a third admission asks nothing (the flag was cleared on success).
+    #[tokio::test]
+    async fn a_failed_catch_up_is_retried_at_the_next_admission_and_only_once() {
+        use axum::{Json, http::StatusCode, response::IntoResponse, routing::post};
+        use futures::StreamExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let core = Router::new().route(
+            "/api/internal/users/suspended-among",
+            post(move |Json(_): Json<serde_json::Value>| {
+                let counted = counted.clone();
+                async move {
+                    if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                    } else {
+                        Json(serde_json::json!({ "suspendedIds": ["user-1"] })).into_response()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, core).await.unwrap() });
+
+        let mut app_state = state();
+        app_state.catchup = Some(Arc::new(crate::suspended::CatchUp::new(
+            crate::suspended::CoreSuspensions::new(
+                format!("http://{core_addr}"),
+                "core-secret".to_string(),
+            ),
+        )));
+        let state = Arc::new(app_state);
+        let catchup = state.catchup.clone().unwrap();
+        let url = serve(state.clone()).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1", "device-1"))
+            .await
+            .unwrap();
+
+        // The re-subscription's pass: the question fails, nothing closes, the retry is armed.
+        let outcome = catchup.run(&state.connected_users).await;
+        assert!(!outcome.complete);
+        assert!(catchup.is_pending());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), suspended.next())
+                .await
+                .is_err(),
+            "a failed question closed a socket"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // The next admission is the event that retries it.
+        let (_other, _) = tokio_tungstenite::connect_async(url("user-2", "device-1"))
+            .await
+            .unwrap();
+        match suspended.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+            }
+            other => panic!("the retry at the next admission must close it, got {other:?}"),
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(!catchup.is_pending());
+
+        // Cleared on success: another admission asks nothing.
+        let (_third, _) = tokio_tungstenite::connect_async(url("user-3", "device-1"))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     /// A client that sends a frame after its `disconnect` did not leave (a `beforeunload` the page

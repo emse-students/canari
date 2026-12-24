@@ -350,7 +350,7 @@ defined`. The call worker (`encryption.worker.ts`) is covered by the same test a
 in a thread shaped like an AudioWorkletGlobalScope instead - no `fetch`, no `self`, and the
 scope's `AudioWorkletProcessor`, `registerProcessor` and `sampleRate` - and must register
 `canari-rnnoise`. `audioWorklet.addModule` is allowed in ONE file, `utils/callNoiseSuppression.ts`
-([calls](modules/calls.md#noise-suppression-rnnoise---decided-2026-10-31-built-its-clean-speech-row-fails)).
+([calls](modules/calls-e2e-bypass-and-media-diagnostics.md#noise-suppression-rnnoise)).
 
 ### Why it is not committed
 

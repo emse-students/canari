@@ -149,12 +149,14 @@ export async function writePostActivityRow(
  * Marks rows read under the reader's lock (`POST_ACTIVITY_LOCK_SQL`), so a claim never races it:
  * every unread row (`scope` null), the rows about one post (`{ postId }`), or exactly the named rows
  * (`{ ids }` - the reader's own only: the recipient is in the statement, so another account's id
- * matches nothing). The last is the one every "its page was seen" event ends in.
+ * matches nothing; `upTo`, when given, also reads every row created at or before it - the list was
+ * opened, so the rows past the page the reader was shown go with it, and a replay only ever reads
+ * rows that were already there). The last is the one every "its page was seen" event ends in.
  */
 export async function markReadUnderLock(
   manager: Pick<EntityManager, 'transaction'>,
   recipientId: string,
-  scope: string | { ids: string[] } | null
+  scope: string | { ids: string[]; upTo?: Date } | null
 ): Promise<void> {
   await manager.transaction(async (tx) => {
     await tx.query(POST_ACTIVITY_LOCK_SQL, [recipientId]);
@@ -173,6 +175,14 @@ export async function markReadUnderLock(
         `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND id = ANY($2::uuid[]) AND NOT read`,
         [recipientId, scope.ids]
       );
+      if (scope.upTo) {
+        // The wire carries milliseconds and the column microseconds: a millisecond of slack keeps
+        // the newest seen row itself inside the bound.
+        await tx.query(
+          `UPDATE post_notifications SET read = true WHERE "recipientId" = $1 AND "createdAt" < $2::timestamptz + interval '1 millisecond' AND NOT read`,
+          [recipientId, scope.upTo]
+        );
+      }
     }
   });
 }

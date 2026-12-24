@@ -33,3 +33,38 @@ export async function flushAndroidCookies(reason: string): Promise<void> {
     console.warn(`[Cookies] flush after ${reason} failed: ${String(e)}`);
   }
 }
+
+/**
+ * Reads the refresh cookie of the session that is signing out, out of the WebView jar (the page
+ * cannot: it is HttpOnly). Android only; `null` when the jar holds none or could not be read.
+ * Throws nothing: an unreadable jar is logged and read as "no credential to park".
+ */
+export async function readAndroidRefreshCookie(logoutUrl: string): Promise<string | null> {
+  if (!isAndroidTauriRuntime()) return null;
+  try {
+    // Rust checks the URL against the estates' logout URLs and returns ONLY the refresh cookie.
+    const value = await invoke<string | null>('read_webview_refresh_cookie', { url: logoutUrl });
+    console.debug(`[Cookies] sign-out read: ${value ? 'a refresh cookie' : 'no refresh cookie'}`);
+    return value;
+  } catch (e) {
+    console.warn(`[Cookies] the refresh cookie could not be read for the sign-out: ${String(e)}`);
+    return null;
+  }
+}
+
+/**
+ * Expires the refresh cookie in the WebView jar once its value is parked elsewhere (the cookie
+ * line is fixed in Rust, with the attributes the server issues it with).
+ * Never throws; `false` when the jar was not told.
+ */
+export async function expireAndroidRefreshCookie(logoutUrl: string): Promise<boolean> {
+  if (!isAndroidTauriRuntime()) return true;
+  try {
+    const ok = await invoke<boolean>('expire_webview_refresh_cookie', { url: logoutUrl });
+    if (!ok) console.warn('[Cookies] the jar refresh cookie was NOT expired after parking');
+    return ok;
+  } catch (e) {
+    console.warn(`[Cookies] expiring the jar refresh cookie failed: ${String(e)}`);
+    return false;
+  }
+}

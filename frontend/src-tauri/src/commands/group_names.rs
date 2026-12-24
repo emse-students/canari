@@ -39,7 +39,9 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
+use crate::native_cache::{
+    open_file, remove_scratch_of, seal_file, write_synced, CacheKey, Opened, Purpose,
+};
 
 /// The file every native reader opens, in the app's data directory (and, on iOS, in the App Group
 /// container the notification extension reads).
@@ -482,7 +484,7 @@ fn write_set(dir: &Path, owner: &str, key: &CacheKey, set: &HeldSet) -> Result<(
     let root = serde_json::json!({ "userId": owner, "groups": STANDARD.encode(sealed) });
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(GROUP_NAMES_TMP_FILE);
-    std::fs::write(&tmp, root.to_string())
+    write_synced(&tmp, root.to_string().as_bytes())
         .and_then(|()| std::fs::rename(&tmp, dir.join(GROUP_NAMES_FILE)))
         .map_err(|e| format!("write {GROUP_NAMES_FILE}: {e}"))
 }
@@ -829,7 +831,7 @@ pub(crate) fn remove_group_names_of(dir: &Path, owner: &str) -> Result<bool, Str
             log::info!(
                 "[GROUP_NAME_MIRROR] no {GROUP_NAMES_FILE} - looking for a leftover scratch"
             );
-            return remove_scratch(dir);
+            return remove_scratch(dir, owner.trim().to_lowercase().as_str());
         }
         Err(e) => return Err(format!("read {GROUP_NAMES_FILE}: {e}")),
     };
@@ -842,21 +844,14 @@ pub(crate) fn remove_group_names_of(dir: &Path, owner: &str) -> Result<bool, Str
     }
     std::fs::remove_file(&path).map_err(|e| format!("remove {GROUP_NAMES_FILE}: {e}"))?;
     // A write the process died in the middle of leaves its scratch file, holding the same names.
-    remove_scratch(dir)?;
+    remove_scratch(dir, owner.trim().to_lowercase().as_str())?;
     log::info!("[GROUP_NAME_MIRROR] {GROUP_NAMES_FILE} of the account removed");
     Ok(true)
 }
 
-/// Removes a leftover `group_names.json.tmp`; whether one was there.
-fn remove_scratch(dir: &Path) -> Result<bool, String> {
-    match std::fs::remove_file(dir.join(GROUP_NAMES_TMP_FILE)) {
-        Ok(()) => {
-            log::info!("[GROUP_NAME_MIRROR] a leftover {GROUP_NAMES_TMP_FILE} removed");
-            Ok(true)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("remove {GROUP_NAMES_TMP_FILE}: {e}")),
-    }
+/// Removes a leftover `group_names.json.tmp` at `owner`'s sign-out ([`remove_scratch_of`]); whether one was removed.
+fn remove_scratch(dir: &Path, owner: &str) -> Result<bool, String> {
+    remove_scratch_of(&dir.join(GROUP_NAMES_TMP_FILE), owner, "GROUP_NAME_MIRROR")
 }
 
 /// Why the copy could not name a group, for the native caller's line.
@@ -2168,6 +2163,18 @@ mod tests {
         assert_eq!(remove_group_names_of(&dir, OWNER), Ok(true));
         assert!(!dir.join(GROUP_NAMES_FILE).exists());
         assert!(!dir.join(GROUP_NAMES_TMP_FILE).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A scratch file that names ANOTHER account is that account's: left alone, like its main file.
+    #[test]
+    fn a_scratch_file_naming_another_account_is_left_alone() {
+        let dir = temp_dir("tmp-other");
+        std::fs::write(dir.join(GROUP_NAMES_TMP_FILE), r#"{"userId":"cd"}"#).unwrap();
+        assert_eq!(remove_group_names_of(&dir, OWNER), Ok(false));
+        assert!(dir.join(GROUP_NAMES_TMP_FILE).exists());
+        std::fs::write(dir.join(GROUP_NAMES_TMP_FILE), r#"{"userId":"ab"}"#).unwrap();
+        assert_eq!(remove_group_names_of(&dir, OWNER), Ok(true));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1,6 +1,14 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount, tick } from 'svelte';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { registerOwedHandler, resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import {
+  deliverPreferences,
+  OWED_NOTIFICATION_PREFERENCES,
+} from '$lib/notifications/preferencesWritesOwed';
 
 const api = vi.hoisted(() => ({
   fetchNotificationPreferences: vi.fn(),
@@ -39,6 +47,12 @@ const switchOf = (category: string) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedHandler(OWED_NOTIFICATION_PREFERENCES, (entry, userId) =>
+    deliverPreferences(entry, userId)
+  );
+  setCurrentUserId('signed-in-account');
   notificationPreferences.reset();
   // The screen is reached only signed in: the sign-in bound the store before it could open.
   notificationPreferences.bind('signed-in-account', { offline: false });
@@ -165,12 +179,26 @@ describe('SettingsNotificationsSection', () => {
   });
 
   it('puts the switch back and says so when the write fails', async () => {
-    api.saveDisabledCategories.mockRejectedValueOnce(new Error('500'));
+    api.saveDisabledCategories.mockRejectedValueOnce(
+      new ApiRefusalError(400, null, 'notification-preferences (400)')
+    );
     await render();
     switchOf('forms').click();
     await settle();
     expect(switchOf('forms').checked).toBe(true);
     expect(document.body.textContent).toContain(m.settings_notifications_save_error());
+  });
+
+  it('keeps the switch and says the choice is kept when the link is down', async () => {
+    api.saveDisabledCategories.mockRejectedValueOnce(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    await render();
+    switchOf('forms').click();
+    await settle();
+    expect(switchOf('forms').checked).toBe(false);
+    expect(document.body.textContent).toContain(m.settings_notifications_owed());
+    expect(document.body.textContent).not.toContain(m.settings_notifications_save_error());
   });
 
   it('says so when the choices cannot be loaded', async () => {

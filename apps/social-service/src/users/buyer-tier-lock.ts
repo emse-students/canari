@@ -20,8 +20,8 @@ export function buyerTierLockKey(associationId: string, userId: string): string 
 /**
  * Serialises, for the length of `manager`'s transaction, EVERYTHING that ranks, grants, swaps or
  * revokes one buyer's tiers in one association: a checkout opening, a settlement, a cash sale, a
- * manual, legacy or form grant, a raw tag grant, a tag revocation (docs/wiki/cotisations.md "Rising
- * to a higher tier"). Two transaction-scoped advisory locks, released by the commit or rollback and
+ * manual, legacy or form grant, a raw tag grant, a tag revocation (docs/wiki/cotisations-checkout-and-closing.md
+ * "Rising to a higher tier"). Two transaction-scoped advisory locks, released by the commit or rollback and
  * never by a clock, in THE ONE ORDER every path follows:
  *
  *   association (shared) -> buyer (exclusive) -> checkout row -> user_tags

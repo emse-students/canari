@@ -33,6 +33,8 @@ export const RefusalCode = {
   SUSPENSION_OF_ADMIN: 'SUSPENSION_OF_ADMIN',
   /** 403 - another platform administrator's sessions are not ended from the people panel (the flag goes first). */
   SESSIONS_END_OF_ADMIN: 'SESSIONS_END_OF_ADMIN',
+  /** 409 - the open sockets of an account that is not suspended are not closed from the person page. */
+  ACCOUNT_NOT_SUSPENDED: 'ACCOUNT_NOT_SUSPENDED',
   /** 403 - the administrator right is not granted to a suspended account (lift the suspension first). */
   ADMIN_OF_SUSPENDED: 'ADMIN_OF_SUSPENDED',
   /** 400 - a people search with no filter at all. */

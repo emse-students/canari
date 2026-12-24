@@ -1,5 +1,6 @@
 import type { GameQuestion } from './entities/quiz-game.entity';
 import { CANAQUIZ_TYPED_SPELLINGS_SHOWN } from './canaquiz-game.constants';
+import { correctPositions, shownOf } from './canaquiz-ordering';
 import { isScoredKind } from './canaquiz-scoring';
 
 /** A question as players see it: never the correct answers. */
@@ -10,6 +11,8 @@ export interface PublicQuestion {
   timeLimitSec: number | null;
   multi?: boolean;
   choices?: string[];
+  /** Ordering: the items in the SHUFFLED order they are shown in; a player answers with positions in this list. */
+  items?: string[];
   body?: string;
 }
 
@@ -20,6 +23,10 @@ export function publicQuestion(q: GameQuestion): PublicQuestion {
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
     const answers = config.answers as { text: string }[];
     return { ...base, multi: config.multi === true, choices: answers.map((a) => a.text) };
+  }
+  if (q.kind === 'ordering') {
+    const items = config.items as string[];
+    return { ...base, items: shownOf(config).map((i) => items[i]) };
   }
   if (q.kind === 'slide') return { ...base, body: String(config.body ?? '') };
   return base;
@@ -40,9 +47,12 @@ export interface RevealView {
   index: number;
   kind: string;
   scored: boolean;
-  /** multiple_choice: the right indexes; true_false: the right value; typed_answer: the accepted texts. */
+  /** ordering: the display positions in the right order; multiple_choice: the right indexes; true_false: the right value; typed_answer: the accepted texts. */
   correct: number[] | boolean | string[] | null;
-  /** Choice kinds: answers per option, in option order. True/false: `[true, false]` counts. Typed: `[]`. */
+  /**
+   * Choice kinds: answers per option, in option order. True/false: `[true, false]` counts. Typed: `[]`.
+   * Ordering: per RANK, how many players put the right item there.
+   */
   counts: number[];
   answered: number;
   correctCount: number;
@@ -100,6 +110,17 @@ export function buildReveal(
     correct = q.config.correct as boolean;
   } else if (q.kind === 'typed_answer') {
     correct = q.config.accepted as string[];
+  } else if (q.kind === 'ordering') {
+    const items = q.config.items as string[];
+    const shown = shownOf(q.config);
+    counts = items.map(() => 0);
+    for (const a of answers) {
+      const order = Array.isArray(a.answer.order) ? (a.answer.order as number[]) : [];
+      order.forEach((pos, rank) => {
+        if (shown[pos] === rank) counts[rank] += 1;
+      });
+    }
+    correct = correctPositions(shown);
   }
   return {
     index,

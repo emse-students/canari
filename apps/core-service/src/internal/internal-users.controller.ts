@@ -1,9 +1,25 @@
-import { Controller, Get, Headers, Logger, NotFoundException, Param } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Logger,
+  NotFoundException,
+  Param,
+  Post,
+} from '@nestjs/common';
+import { ArrayMaxSize, IsArray, IsString, Length } from 'class-validator';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { assertInternalSecret } from './internal-secret.util';
 import { User } from '../users/entities/user.entity';
-import { cursusViewsOf, type Campus, type CursusView, type Post } from '../users/miconnect-profile';
+import {
+  cursusViewsOf,
+  type Campus,
+  type CursusView,
+  type Post as ProfilePost,
+} from '../users/miconnect-profile';
 import { cursusEntriesSql, WELL_FORMED_ENTRY_SQL } from '../users/cursus-filter';
 import { isInReviewCohort } from '../review-cohort';
 import { RouteParams } from '../common/route-params';
@@ -37,7 +53,7 @@ export interface InternalRespondentIdentity {
   firstName: string | null;
   lastName: string | null;
   campus: Campus | null;
-  posts: Post[];
+  posts: ProfilePost[];
   cursusViews: CursusView[];
 }
 
@@ -47,6 +63,21 @@ export interface InternalRespondentIdentity {
  * answer, the second is not.
  */
 export const RESPONDENT_UNKNOWN = 'RESPONDENT_UNKNOWN';
+
+/**
+ * The most ids one `users/suspended-among` call may carry (the gateway asks in chunks of 250). Kept
+ * well under the WAF's 1000-leaf ceiling on a request body (docs/wiki/infrastructure/request-body-ceiling.md).
+ */
+export const SUSPENDED_AMONG_MAX = 500;
+
+/** Body of `POST /internal/users/suspended-among`: a bounded list of account ids, validated by the pipe. */
+export class SuspendedAmongDto {
+  @IsArray()
+  @ArrayMaxSize(SUSPENDED_AMONG_MAX)
+  @IsString({ each: true })
+  @Length(1, 255, { each: true })
+  userIds!: string[];
+}
 
 /**
  * Session-free display-name lookup, called by the web SSR process when it renders the Open Graph
@@ -93,6 +124,35 @@ export class InternalUsersController {
     const rows: { value: string; count: string }[] = await this.userRepo.query(FORMATIONS_SQL);
     this.logger.debug(`internal formations listing rows=${rows.length}`);
     return rows.map((r) => ({ value: r.value, count: Number(r.count) }));
+  }
+
+  /**
+   * Which of `userIds` are SUSPENDED right now - the durable half of the socket close
+   * (docs/wiki/services/account-suspension.md): a chat gateway that was cut off from Redis while a
+   * suspension was published missed the event, so when it re-subscribes it asks this route about the
+   * accounts it holds sockets for and closes the answered ones. `users."suspendedAt"` is the one
+   * durable fact; nothing is mirrored.
+   *
+   * Aggregate of a few hundred ids at most per call (the gateway chunks); the body is a
+   * {@link SuspendedAmongDto}, so more than {@link SUSPENDED_AMONG_MAX} is a 400 from the validation pipe. Answers the subset, ids as stored. Never names a reason.
+   */
+  @Post('users/suspended-among')
+  @HttpCode(200)
+  async suspendedAmong(
+    @Headers('x-internal-secret') secret: string | undefined,
+    @Body() body: SuspendedAmongDto
+  ): Promise<{ suspendedIds: string[] }> {
+    assertInternalSecret(secret);
+    const ids = body.userIds;
+    if (ids.length === 0) return { suspendedIds: [] };
+    const rows: { id: string }[] = await this.userRepo.query(
+      'SELECT id FROM users WHERE id = ANY($1) AND "suspendedAt" IS NOT NULL',
+      [ids]
+    );
+    this.logger.log(
+      `internal suspended-among asked=${ids.length} suspended=${rows.length} (a gateway re-subscribed)`
+    );
+    return { suspendedIds: rows.map((r) => r.id) };
   }
 
   /** Display identity for a user id, for the shared-link preview. */

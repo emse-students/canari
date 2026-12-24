@@ -16,6 +16,7 @@ import { UserBlock } from './entities/user-block.entity';
 import { ProfileChange } from './entities/profile-change.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { AccountSuspensionService } from './account-suspension.service';
+import { SuspendedSocketsService } from './suspended-sockets.service';
 import { ServiceHealthController } from './service-health.controller';
 import { AccountSuspensionController } from './account-suspension.controller';
 import { AccountSuspension } from './entities/account-suspension.entity';
@@ -57,6 +58,7 @@ import { PlatformModule } from '../platform/platform.module';
   providers: [
     UsersService,
     AccountSuspensionService,
+    SuspendedSocketsService,
     AvatarService,
     AvatarAccessDailyService,
     AvatarChoiceStore,

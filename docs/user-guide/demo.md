@@ -15,9 +15,9 @@ bun install
 bun run demo
 ```
 
-Comptez environ une minute pour la premiere construction (50 secondes mesurees sur un PC de
-bureau), puis ouvrez l'adresse affichee. Au premier ecran, tapez **n'importe quel code a 6 chiffres** :
-le code ne protege rien dans la demo. Cochez "Rester connecte sur cet appareil" pour ne plus le
+Compte environ une minute pour la premiere construction (50 secondes mesurees sur un PC de
+bureau), puis ouvre l'adresse affichee. Au premier ecran, tape **n'importe quel code a 6 chiffres** :
+le code ne protege rien dans la demo. Coche "Rester connecte sur cet appareil" pour ne plus le
 retaper.
 
 Pour modifier le code et voir le resultat sans reconstruire : `bun run demo:dev` (la premiere
@@ -35,7 +35,7 @@ paiements.
 ## Un ecran vide, une erreur "demo" dans la console
 
 Si un ecran n'est pas couvert, la console du navigateur dit `[DEMO] unhandled request GET /chemin
-(no demo fixture)` : l'application a demande des donnees que la demo ne connait pas. Ajoutez-les
+(no demo fixture)` : l'application a demande des donnees que la demo ne connait pas. Ajoute-les
 dans `frontend/src/lib/demo/routes/` (une ligne `get('/chemin', () => ...)`, typee avec les types de
 l'application) : la marche a suivre est dans le [wiki](../wiki/frontend/demo-mode.md).
 

@@ -8,6 +8,7 @@
   import Input from '$lib/components/ui/Input.svelte';
   import Confetti from './Confetti.svelte';
   import PlayStage from './PlayStage.svelte';
+  import { isComplete, pickPosition, undoPick } from '$lib/canaquiz/orderPick';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
   import {
@@ -83,7 +84,15 @@
   const choices = $derived(question?.choices ?? []);
   const isTyped = $derived(question?.kind === 'typed_answer');
   const isTrueFalse = $derived(question?.kind === 'true_false');
-  const tileCount = $derived(isTrueFalse ? 2 : choices.length);
+  const isOrdering = $derived(question?.kind === 'ordering');
+  const orderItems = $derived(question?.items ?? []);
+  /** Ordering: the positions tapped so far, first rank first; cleared when the question changes. */
+  let picked = $state<number[]>([]);
+  $effect(() => {
+    void game.index;
+    picked = [];
+  });
+  const tileCount = $derived(isTrueFalse ? 2 : isOrdering ? orderItems.length : choices.length);
   const result = $derived(me?.result ?? null);
   const isPoll = $derived(game.reveal != null && !game.reveal.scored);
   const surface = $derived(
@@ -114,6 +123,9 @@
     const correct = game.reveal?.correct;
     if (!correct || !question) return '';
     if (game.reveal?.kind === 'typed_answer') return (correct as string[]).join(', ');
+    if (game.reveal?.kind === 'ordering') {
+      return (correct as number[]).map((pos) => orderItems[pos] ?? '').join(' > ');
+    }
     if (isTrueFalse)
       return String(correct[0]) === '0' ? m.canaquiz_tf_true() : m.canaquiz_tf_false();
     return (correct as number[]).map((i) => choices[i]).join(', ');
@@ -163,6 +175,21 @@
       return;
     }
     send({ text });
+  }
+
+  function pickOrder(i: number): void {
+    const next = pickPosition(picked, i, orderItems.length);
+    if (next.length === picked.length) {
+      Log.d('CANAQUIZ', 'order tap ignored, position already placed');
+      return;
+    }
+    picked = next;
+    if (isComplete(picked, orderItems.length)) send({ order: picked });
+  }
+
+  function undoOrder(): void {
+    Log.d('CANAQUIZ', 'phone undoes the last order pick');
+    picked = undoPick(picked);
   }
 
   function tap(i: number): void {
@@ -232,6 +259,31 @@
           </Button>
           <small>{m.canaquiz_game_typed_limit()}</small>
         </form>
+      {:else if isOrdering}
+        <p class="hint">{m.canaquiz_game_order_hint()}</p>
+        <div class="tiles">
+          {#each orderItems as item, i (i)}
+            <Button
+              variant="bare"
+              class="ph-tile ph-k{i % 4} {calm ? '' : 'in'}"
+              style="animation-delay:{i * 60}ms"
+              disabled={busy || picked.includes(i)}
+              onclick={() => pickOrder(i)}
+            >
+              <AnswerShape index={i} class="ph-tsh" />
+              {#if layout.phoneShowsText}<span class="tx">{item}</span>{/if}
+              {#if picked.includes(i)}<span class="ordn">{picked.indexOf(i) + 1}</span>{/if}
+            </Button>
+          {/each}
+        </div>
+        <Button
+          variant="bare"
+          class="ph-btn"
+          disabled={busy || picked.length === 0}
+          onclick={undoOrder}
+        >
+          {m.canaquiz_game_order_undo()}
+        </Button>
       {:else}
         <div class="tiles" class:one={tileCount === 2}>
           {#each { length: tileCount } as _, i (i)}
@@ -514,6 +566,19 @@
   :global(.ph-tsh) {
     width: 2.6rem;
     height: 2.6rem;
+  }
+  .ordn {
+    position: absolute;
+    top: 0.4rem;
+    right: 0.5rem;
+    min-width: 1.8rem;
+    height: 1.8rem;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    background: var(--cn-surface);
+    color: var(--text-main);
+    font-weight: 800;
   }
   .tx {
     padding: 0 0.5rem;

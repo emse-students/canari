@@ -2945,7 +2945,7 @@
           onCancelEdit={editSession.cancel}
           onConfirmEdit={editSession.confirm}
           {onFilesSelected}
-          reelMessages={!isChannel}
+          reelMessages
           cameraTarget={chatView
             ? { id: chatView.conversation.id, name: chatView.displayName }
             : null}

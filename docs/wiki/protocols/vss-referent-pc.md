@@ -1,6 +1,6 @@
 # VSS referents on a PC - added by a QR scanned from their phone
 
-**Design (2026-12-23, revised the same day after a deep review). Slice 0 is BUILT (2026-12-23, `1.12.3`): type 12 and the void rules, phones only, below; the rest is not.** Decisions:
+**Design (2026-12-23, revised the same day after a deep review). Slices 0 to 3 are BUILT (`1.12.3`); the gesture and the web opening are not.** Decisions:
 [vss-referents-on-a-pc](../decisions/2026-12-23/vss-referents-on-a-pc.md). It extends
 [vss-referent-devices](vss-referent-devices.md) (cooptation, anchoring) and
 [vss-dossiers](vss-dossiers.md) (the chain). Today the space opens in the phone apps only and refuses
@@ -138,7 +138,7 @@ A web device can never govern (above), so it cannot hide itself by removing the 
 - **A passkey made for the space** (WebAuthn, `userVerification: "required"`) with the **PRF extension**.
   Each assertion returns 32 bytes only the authenticator computes. The relying-party id is the site's
   host; **the real separation of estates is that the IndexedDB blob lives in the production origin's
-  storage**, which no other origin can read, and the PRF salt is `canari-vss-web-v1`.
+  storage**, which no other origin can read, and the PRF input is `canari-vss-web-v1/wrap`.
 - **The device secret** (the same 32 random bytes a phone keeps, from which `referent::device_keys` derives both
   pairs) is generated once, wrapped with AES-256-GCM under a key derived (HKDF) from the PRF output, and the
   WRAPPED blob goes to IndexedDB. Without the authenticator it is noise.

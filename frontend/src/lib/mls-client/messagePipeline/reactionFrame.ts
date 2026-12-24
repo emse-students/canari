@@ -45,7 +45,7 @@ export interface ReactionFrameOutcome {
 }
 
 /**
- * Applies one reaction - a `ReactionMsg`, or the legacy `remove_reaction` event - wherever its
+ * Applies one reaction - a `ReactionMsg` - wherever its
  * message is: shown, stored but not shown, or not on this device yet (2026-11-02, the same window
  * defect as `applyDeletion`).
  *

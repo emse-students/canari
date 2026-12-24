@@ -18,7 +18,7 @@ The new-discussion panel creates a group only from two chosen people (#3793), an
 
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
-Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#what-is-owed).
+Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#the-observables).
 
 ### P2 - FIVE rows watch a responder heal a device that no longer needs one (HEAL-NEW-11/-12/-15, MULTI-9; 2026-09-06/07)
 
@@ -26,7 +26,7 @@ The rung needs a fixture that puts the subject in "owed a Welcome" rather than "
 
 ### P2 - ONE NAMED STARTING POINT, reachable at every granularity (asked 2026-08-25)
 
-Not built: one exported, idempotent entry point with an asserted postcondition (on `/chat`, unlocked, no overlay, mounted, deployed bundle), PIN typed only if the gate is up, a logged reload repair on web, A1 excluded. Of 23 sampled runners 15 assert nothing at their start. Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity-asked-2026-08-25).
+Not built: one exported, idempotent entry point with an asserted postcondition (on `/chat`, unlocked, no overlay, mounted, deployed bundle), PIN typed only if the gate is up, a logged reload repair on web, A1 excluded. Of 23 sampled runners 15 assert nothing at their start. Contract: [the harness findings](../cross-client-harness-findings.md#one-named-starting-point-at-every-granularity).
 
 ### P2 - Run the epoch-fork row MULTI-11 on the phone half (A1), the web half is read
 
@@ -46,7 +46,7 @@ Canari has the shape ([cicd](../cicd.md#checks-at-commit-at-push-and-in-ci-only)
 
 ### P3 - TWO out-of-tree directories are both called `canari-harness`, and a decoy `names.mjs` sits in the one the harness does not read (2026-09-04)
 
-Lead work on the lead's workstation: merge the directories or delete the decoy `names.mjs` (both hold credentials and Chrome profiles). The directory the rig does NOT read still holds the decoy, two stale test-account files, three `.meta` stubs and the Play Console service-account key the play-vitals tooling DOES use (**MOVE it, never delete it**). The preflight prints `rig state: <STATE_DIR>` first ([table](../cross-client-harness-findings.md#two-out-of-tree-directories-are-both-called-canari-harness-2026-09-04)).
+Lead work on the lead's workstation: merge the directories or delete the decoy `names.mjs` (both hold credentials and Chrome profiles). The directory the rig does NOT read still holds the decoy, two stale test-account files, three `.meta` stubs and the Play Console service-account key the play-vitals tooling DOES use (**MOVE it, never delete it**). The preflight prints `rig state: <STATE_DIR>` first ([table](../cross-client-harness-findings.md#two-out-of-tree-directories-are-both-called-canari-harness)).
 
 ### P3 - WP-T7, the test-tooling reform's last step: the rig change, one campaign session with its re-runs
 

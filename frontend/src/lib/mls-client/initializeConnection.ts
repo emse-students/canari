@@ -57,7 +57,7 @@ export interface ConnectionDeps {
    * Called once per opened socket, AFTER the post-connect catch-up (`settleUnresolvedCommits`, then
    * `fetchPendingMessages`). The signal a call answered on the native ring waits for: joined
    * earlier, its `exportSecret` and its answered notice would run at an epoch the pending frames
-   * are about to move (calls.md, "An answer from the ring joins on the ring's facts").
+   * are about to move (calls-answer-from-ring.md, "An answer from the ring joins on the ring's facts").
    */
   onCaughtUp: () => void;
   setReconnectAttempts: (value: number) => void;
@@ -456,9 +456,17 @@ export async function syncConnectionAfterWsOpen(
         );
         continue;
       }
-      // requestReAdd handles its own logging, based on the actual outcome.
-      // Another reader: `requestReAdd` classifies and logs its own failure; nothing more to add here.
-      await deps.onGroupMissing(g.groupId).catch(() => {});
+      // `requestReAdd` logs the outcomes it classifies, but not every throw out of it (a read after
+      // its own try blocks): nobody else reads this rejection, so it is logged here and the sweep
+      // goes on to the next group.
+      await deps
+        .onGroupMissing(g.groupId)
+        .catch(
+          swallowed(
+            '[SYNC]',
+            `recovery of the group ${g.groupId.slice(0, 8)} absent from the device`
+          )
+        );
       continue;
     }
 

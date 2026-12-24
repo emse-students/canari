@@ -5,12 +5,14 @@ import {
   CANAQUIZ_MAX_ACCEPTED_ANSWERS,
   CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
   CANAQUIZ_MAX_CHOICES,
+  CANAQUIZ_MAX_ORDER_ITEMS,
   CANAQUIZ_MAX_PROMPT_LENGTH,
   CANAQUIZ_MAX_QUESTIONS,
   CANAQUIZ_MAX_SLIDE_BODY_LENGTH,
   CANAQUIZ_MAX_TIME_LIMIT_SEC,
   CANAQUIZ_MAX_TYPED_ANSWER_LENGTH,
   CANAQUIZ_MIN_CHOICES,
+  CANAQUIZ_MIN_ORDER_ITEMS,
   CANAQUIZ_MIN_TIME_LIMIT_SEC,
   CANAQUIZ_POINTS_STEPS,
   CANAQUIZ_SCORED_KINDS,
@@ -169,6 +171,28 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
         throw questionRefusal('accepted_duplicate');
       }
       normalised = { accepted: texts };
+      break;
+    }
+    case 'ordering': {
+      // The items are stored in the CORRECT order; the players are shown them shuffled
+      // (`canaquiz-ordering.ts`).
+      if (!Array.isArray(config.items)) throw questionRefusal('config_invalid');
+      const items = config.items as unknown[];
+      if (items.length < CANAQUIZ_MIN_ORDER_ITEMS || items.length > CANAQUIZ_MAX_ORDER_ITEMS) {
+        throw questionRefusal('items_count');
+      }
+      const texts = items.map((it) => {
+        const text = textOf(it);
+        if (!text || text.length > CANAQUIZ_MAX_ANSWER_TEXT_LENGTH) {
+          throw questionRefusal('choice_text');
+        }
+        return text;
+      });
+      // Two alike items could not be told apart on a phone, so which one goes first would be a coin toss.
+      if (new Set(texts.map((t) => t.toLowerCase())).size !== texts.length) {
+        throw questionRefusal('items_duplicate');
+      }
+      normalised = { items: texts };
       break;
     }
     case 'slide': {

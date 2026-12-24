@@ -3123,7 +3123,7 @@ SFU's forwarding logic (`main.rs` is a binary, so the test links the library dir
 renegotiation, and any TURN provider but the library's own. **Those three are covered since
 2026-11-01 by `test-call-service-e2e`** (D3): the real binary, two Chromes, coturn, encrypted audio
 both ways ([call-service](services/call-service.md#the-end-to-end-call-in-ci)); video through the SFU
-stays owed ([calls](frontend/modules/calls.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)). The `webrtc` 0.20 major is not refused by name any more: it does
+stays owed ([calls](frontend/modules/calls-reference.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)). The `webrtc` 0.20 major is not refused by name any more: it does
 not compile against this SFU, which the suite sees on its own, and the port meets this test.
 
 **`openmls*`, `tls_codec*`, `hpke-rs*` and `libcrux*` left on 2026-09-15, and that one could not be
@@ -3976,7 +3976,7 @@ newest release (jsonwebtoken 11.1.0, openmls_rust_crypto 0.6.0, webrtc 0.17.2's 
 unreachable in mls-wasm and src-tauri (one X25519/Ed25519 suite), and
 **reachable in code in call-service**, whose DTLS runs P-256/P-384 ECDHE on a per-handshake
 ephemeral secret - bounded by that secret living for one operation and by the SFU never having
-placed a production call. The webrtc 0.21 port ([calls](frontend/modules/calls.md#the-webrtc-020-port-measured-2026-09-15)) removes that edge.
+placed a production call. The webrtc 0.21 port ([calls](frontend/modules/calls-reference.md#the-webrtc-020-port-is-a-rewrite-measured-2026-09-15)) removes that edge.
 
 jsonwebtoken 12.0.0 (2026-11-18) moved onto elliptic-curve 0.14 and rsa 0.10, so chat-gateway's tree
 reports neither `RUSTSEC-2026-0387` nor the `rsa` Marvin advisory (`RUSTSEC-2023-0071`) and carries

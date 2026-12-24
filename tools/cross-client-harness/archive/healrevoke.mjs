@@ -153,8 +153,8 @@ import { bringToReady } from "./ready-repair.mjs";
 // ALIASED: this file already has a `mark` of its own - a TIMELINE mark, minted on every note - and
 // the two are different nouns wearing one name. `mintMarker` is the campaign marker for a run of
 // messages, from `marker.mjs` through `results.mjs`.
-import { finishObserved, mark as mintMarker, record, unmet } from "../results.mjs";
-import { subsetArrivedAndSettled } from "./servable.mjs";
+import { finishObserved, keepConsoles, mark as mintMarker, record, unmet } from "../results.mjs";
+import { missingFromTheTarget, subsetArrivedAndSettled } from "./servable.mjs";
 import { HARNESS_ROOT, requireScript } from "../scriptpath.mjs";
 import {
   activeGroupIds,
@@ -167,6 +167,7 @@ import {
 import {
   AUTH_TEARDOWN_NARRATION,
   BLOCK_LIST_READ_NARRATION,
+  consoleDump,
   consoleLines,
   DEVICE_PANEL_NARRATION,
   FRESH_CLIENT_NARRATION,
@@ -816,6 +817,27 @@ const stillAmber = (readout) =>
   (readout.rows?.tiles ?? []).filter((t) => !t.ready).map((t) => t.id);
 
 /**
+ * Per-pattern counts of the `[HISTORY_RECONCILE]`, settle and sweep lines of one kept console, ids and
+ * numbers folded, so the verdict carries the WHOLE count when the 40-line trail cannot.
+ *
+ * @param {string} dump a `consoleDump` text (one `level text` per line)
+ * @returns {Record<string, number>} normalised line -> occurrences, most frequent first
+ */
+const reconcileCounts = (dump) => {
+  const counts = {};
+  for (const line of String(dump ?? "").split("\n")) {
+    if (!/\[(?:HISTORY_RECONCILE|[A-Z_]*SETTLE[A-Z_]*|SYNC_WATCHDOG)\]/.test(line)) continue;
+    const key = line
+      .replace(/^\S+ \[[\d:.]+\] /, "")
+      .replace(/[0-9a-f]{8}(?:\u2026|\.\.\.)/g, "<g>")
+      .replace(/\d+/g, "N")
+      .slice(0, 200);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]));
+};
+
+/**
  * The fingerprint two states are compared on: counts and the server's own view, never names.
  *
  * `serverActive` is in it deliberately. Two sidebars of nine rows are not equal if the server thinks
@@ -1044,6 +1066,8 @@ note(
 const seedReadout = await readAll(seeded.cx);
 const seedState = fingerprint(seedReadout);
 const seedAmber = stillAmber(seedReadout);
+const seedMissing = missingFromTheTarget(seedTarget.ids, seedReadout.rows);
+note(`the seeded device lacks a ready tile for ${seedMissing.length} owed group(s): ${JSON.stringify(seedMissing)}`);
 note(`seeded state ${JSON.stringify(seedState)} amber=${JSON.stringify(seedAmber)}`);
 
 // A group the victim HOLDS before it is revoked, and that will be deleted while it is away. Row 8's
@@ -1470,6 +1494,7 @@ if (row.stopsAtTheWipe) {
       servableFrom: seedTarget.from,
       state: seedState,
       stillAmber: seedAmber,
+      missingFromTheTarget: seedMissing,
       heldTheDoomedGroup,
     },
     revocation,
@@ -1641,6 +1666,10 @@ const returnedSaw = await messagesIn(back.cx, born, saidWhileAway, sentWhileAway
 note(`the returned device sees ${JSON.stringify(returnedSaw)} of ${born}`);
 const returnedTrail = historyTrail(back.cx, { about: bornId });
 note(`the returned device's join/history trail: ${returnedTrail.total} line(s)`);
+const keptDumps = {};
+keptDumps.victim = consoleDump({ victim: { cx: back.cx } }).victim;
+const returnedMissing = missingFromTheTarget(back.target.ids, back.last.rows);
+note(`the returned device lacks a ready tile for ${returnedMissing.length} owed group(s): ${JSON.stringify(returnedMissing)}`);
 const backReport = asAReturningDevice(await report(back.observer));
 back.cx.close();
 
@@ -1792,6 +1821,9 @@ note(`the reference's join/history trail: ${freshTrail.total} line(s)`);
 // never sent and one that was sent and not applied are the same zero on the joiner.
 const actorTrail = historyTrail(actorCx, { about: bornId });
 note(`the actor's join/history trail: ${actorTrail.total} line(s)`);
+keptDumps.reference = consoleDump({ reference: { cx: fresh.cx } }).reference;
+const freshMissing = missingFromTheTarget(freshTarget.ids, freshReadout.rows);
+note(`the reference lacks a ready tile for ${freshMissing.length} owed group(s): ${JSON.stringify(freshMissing)}`);
 const freshReport = asAFreshlyMintedDevice(await report(fresh.observer));
 fresh.cx.close();
 
@@ -2016,6 +2048,8 @@ const slotsAfter = victimBefore.userId ? enrolledDeviceCount(victimBefore.userId
 note(`the account spends ${slotsAfter}/${MAX_DEVICES_PER_USER} device slot(s) after this row`);
 
 const missing = unmet(expectations);
+const keptConsolePaths = keepConsoles(row.id, keptDumps);
+note(`consoles kept: ${JSON.stringify(keptConsolePaths)}`);
 const verdict = missing.length === 0 ? "PASS" : "FAIL";
 
 const observers = {
@@ -2097,6 +2131,12 @@ const detail = {
   timeline,
   serverWindowSince: timeline[0].wall,
   unmet: missing,
+  missingFromTheTarget: { seed: seedMissing, returned: returnedMissing, reference: freshMissing },
+  reconcileCounts: {
+    victim: reconcileCounts(keptDumps.victim),
+    reference: reconcileCounts(keptDumps.reference),
+  },
+  consoles: keptConsolePaths,
   observers,
 };
 actorCx.close();
