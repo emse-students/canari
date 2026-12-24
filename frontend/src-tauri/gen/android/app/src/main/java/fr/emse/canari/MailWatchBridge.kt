@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import fr.emse.canari.mail.MAIL_CHANNEL_ID
+import fr.emse.canari.mail.MAIL_WATCH_CHANNEL_ID
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_WHEN
 import fr.emse.canari.mail.MAIL_GROUP_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_NOTIFICATION_TAG
@@ -463,6 +464,7 @@ object MailWatchBridge {
                 alsoCursor = o.optBoolean("alsoCursor", false),
             )
             MailBridgeOp.RELEASE -> MailWatchVault.ops.execute { NativeMailWatcher.pageReleased() }
+            MailBridgeOp.WATCH_SETTINGS -> openWatchChannelSettings(context)
             null -> Log.e(TAG, "message refused: an unknown op")
         }
     }
@@ -502,6 +504,25 @@ object MailWatchBridge {
                 NativeMailWatcher.threw("arm"),
             ),
         )
+    }
+
+    /**
+     * Opens the system settings of the watch's own channel, where the reader can hide it entirely:
+     * the service keeps running and mail keeps arriving (the channel only carries its notification).
+     */
+    private fun openWatchChannelSettings(context: Context) {
+        Log.i(TAG, "opening the watch channel settings")
+        // The channel may not exist yet (the service never started): a settings page for a missing one is empty.
+        MailWatchService.ensureWatchChannel(context)
+        val intent = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, MAIL_WATCH_CHANNEL_ID)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (e: android.content.ActivityNotFoundException) {
+            Log.e(TAG, "no settings screen answered for the watch channel: ${e.javaClass.simpleName}")
+        }
     }
 
     private fun refused(error: Throwable) {
