@@ -19,12 +19,16 @@ import { HttpException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, Repository } from 'typeorm';
 import { AssociationsService } from './associations.service';
-import { AssociationMember } from './entities/association-member.entity';
+import { ALL_PERMISSION_FLAGS, AssociationMember } from './entities/association-member.entity';
 import { MEMBER_CHANGED_MEANWHILE } from '../channels/permissions';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
-/** The platform admin writes here: the grant ceiling has its own spec (`member-flag-ceiling.spec.ts`). */
+/**
+ * The platform admin writes here, SEATED with every flag (owner, 2026-12-24: an unseated admin only
+ * seats themselves or recovers an association): the grant ceiling has its own spec
+ * (`member-flag-ceiling.spec.ts`).
+ */
 const ADMIN = { userId: 'platform-admin', isGlobalAdmin: true };
 const maybe = URL ? describe : describe.skip;
 
@@ -118,6 +122,7 @@ maybe('an association member write against PostgreSQL', () => {
 
   it('a role change across a removal leaves no membership row', async () => {
     const asso = crypto.randomUUID();
+    await seat(asso, ADMIN.userId, ALL_PERMISSION_FLAGS);
     await seat(asso, 'target', 0);
     const ran = afterNextRead(() => service.removeMember(asso, 'target', { granter: ADMIN }));
 
@@ -141,6 +146,7 @@ maybe('an association member write against PostgreSQL', () => {
     // Read without MANAGE_MEMBERS, so the last-manager guard was not asked; the member is made a
     // manager before the write, which would otherwise strip it unchecked.
     const asso = crypto.randomUUID();
+    await seat(asso, ADMIN.userId, ALL_PERMISSION_FLAGS);
     await seat(asso, 'target', 0);
     const ran = afterNextRead(() =>
       members.update({ associationId: asso, userId: 'target' }, { permissions: 4 })
