@@ -294,3 +294,37 @@ export function withholdSealedBeforeAdmissionRows(
 export function publisherAdmissionBase(heldEpoch: number): number {
   return Math.max(0, heldEpoch - 1);
 }
+
+/**
+ * What a device's undelivered application frames of ONE group say about the epochs they were sealed
+ * at, read from their clear headers (`mlsFrameEpoch`).
+ *
+ * WHY A PHONE ASKS (2026-12-24): a background Add that catches a phone up and then merges moves its
+ * state `k + 1` epochs on, and the state keeps only the last {@link MLS_MAX_PAST_EPOCHS} epochs' secrets,
+ * so a frame still queued for the app, sealed at an epoch older than that, would become unreadable
+ * for good. Only the SERVER knows what is still queued for the device, so it names the distinct
+ * epochs and the phone derives its bound from them - never from a constant.
+ *
+ * `epochs` is ascending and distinct. `unreadable` counts frames whose header did not parse: the
+ * bound is then UNKNOWN, and the caller must not proceed on it.
+ */
+export interface QueuedFrameEpochs {
+  count: number;
+  epochs: number[];
+  unreadable: number;
+}
+
+/** Reads {@link QueuedFrameEpochs} from the leading base64 of each queued frame (a header is enough). */
+export function queuedFrameEpochs(heads: Array<string | null | undefined>): QueuedFrameEpochs {
+  const seen = new Set<number>();
+  let unreadable = 0;
+  for (const head of heads) {
+    const epoch = head ? mlsFrameEpoch(head) : null;
+    if (epoch === null) unreadable++;
+    else seen.add(epoch);
+  }
+  return { count: heads.length, epochs: [...seen].sort((a, b) => a - b), unreadable };
+}
+
+/** The most queued frames one read of a device's queue inspects: past it the bound is unknown. */
+export const QUEUED_FRAME_EPOCHS_ROW_CAP = 128;
