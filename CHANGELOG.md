@@ -2651,7 +2651,7 @@ Three entries leave the backlog (the admission fix-forward, whose slices are bui
 
 ### Changed - the Stripe leftovers are no longer tracked as owed
 
-The owner-only Stripe administration (dashboard webhook, Lydia contract, payer e-mail proof) is considered passed (owner, 2026-12-07), so its backlog entry and its row in the owner table are gone ([stripe-archive](docs/wiki/stripe-archive.md#owed-by-the-user-one-off)); one backlog entry lost its closed replay history.
+The owner-only Stripe administration (dashboard webhook, Lydia contract, payer e-mail proof) is considered passed (owner, 2026-12-07), so its backlog entry and its row in the owner table are gone ([stripe-archive](docs/wiki/stripe-archive.md#what-stays-outside-the-code)); one backlog entry lost its closed replay history.
 
 ### Changed - three finished backlog entries deleted and five trimmed to what is still owed
 
@@ -12345,7 +12345,7 @@ A blind Android salon banner ("Nouveau message") offered the action that moves t
 
 ### Fixed - the agenda at Android's 200 % text
 
-Today's day number no longer overruns its circle and "S'abonner au calendrier" stays inside its card: the circle grows with the text through `text-zoom-size-*` ([phone-comparison](docs/wiki/phone-comparison.md#the-correction-plan---where-it-stands-2026-09-30)).
+Today's day number no longer overruns its circle and "S'abonner au calendrier" stays inside its card: the circle grows with the text through `text-zoom-size-*` ([phone-comparison](docs/wiki/phone-comparison.md)).
 
 ### Changed - the per-drain checkpoint is measured on the phone, and skipping it is parked as a decision
 
@@ -13599,7 +13599,7 @@ core-service read an association through a route that became login-only on 2026-
 
 ### Fixed - the phone rows stop reading PASS-DIRTY on correct logs, and NOTIF-21 reads its own phone
 
-The rig now names the `[coversScreen]`, `[PICKER]`, boot and `doFetchProto` decision logs, parks on `/calendar` instead of the refused feed, and NOTIF-21 reads the handset off the phone it drives. The iOS notification-tap reading and the board are in [cross-client-ios](docs/wiki/cross-client-ios.md#the-notification-tap-deep-link-on-the-iphone-first-reading-2026-10-05).
+The rig now names the `[coversScreen]`, `[PICKER]`, boot and `doFetchProto` decision logs, parks on `/calendar` instead of the refused feed, and NOTIF-21 reads the handset off the phone it drives. The iOS notification-tap reading and the board are in [cross-client-ios](docs/wiki/cross-client-ios.md#the-notification-tap-deep-link-on-the-iphone).
 
 ### Fixed - pinning in a salon is moderation, the author's own message included
 
@@ -14298,7 +14298,7 @@ The backlog now records what was measured on 2026-10-01: `Invalid APNs credentia
 
 ### Fixed - the cross-client rig's first live run on the iPhone: six instruments that could not see the iOS app
 
-Identity on a cookie-less origin, the PIN keypad (whose erase key had stopped being the `⌫` text on every phone), the LAN route to the local estate, the native tab bar and glass twins, and the send witness for an app whose API calls bypass the WebView; plus the measured push refusal on bench builds (`Invalid APNs credential.` for sandbox tokens) ([cross-client-ios](docs/wiki/cross-client-ios.md#the-first-live-session-2026-10-01)).
+Identity on a cookie-less origin, the PIN keypad (whose erase key had stopped being the `⌫` text on every phone), the LAN route to the local estate, the native tab bar and glass twins, and the send witness for an app whose API calls bypass the WebView; plus the measured push refusal on bench builds (`Invalid APNs credential.` for sandbox tokens) ([cross-client-ios](docs/wiki/cross-client-ios.md#c1---the-input-seam)).
 
 ### Added - the cross-client rig can click and type on the iPhone, and drive its system screens
 
@@ -14614,7 +14614,7 @@ The selected bitmap was patched into the plugin's Swift half only, and its Rust 
 ### Changed - the phone campaign's state is on the wiki
 
 Lots 1-3 of the UI/UX pass are merged; the open lots and what the user still owes are on
-[phone-comparison](docs/wiki/phone-comparison.md#the-correction-plan---where-it-stands-2026-09-30).
+[phone-comparison](docs/wiki/phone-comparison.md).
 
 ### Changed - the encryption PIN sheet is a lock screen
 

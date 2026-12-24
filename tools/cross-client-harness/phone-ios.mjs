@@ -581,7 +581,7 @@ export function forwardIdpBrowser(port) {
     ok: false,
     reason:
       'the iPhone signs in through ASWebAuthenticationSession, a system sheet no inspector reaches - type ' +
-      'the login through WDA (docs/wiki/phone-comparison.md, "Signing in on a RELEASE IPA")',
+      'the login through WDA (docs/wiki/phone-comparison.md, "Signing in on a RELEASE IPA, by WDA only")',
   };
 }
 

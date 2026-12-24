@@ -104,5 +104,5 @@ This page lists traps that make a build, a lint run, a push or a test report som
 - [cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)
 - [ecosystem-convergence](ecosystem-convergence.md#11-the-cross-repo-convergence-plan-repo-by-repo)
 - [cross-client-testing](cross-client-testing.md)
-- [cross-client-harness-findings](cross-client-harness-findings.md#the-wry-bump-that-removes-the-abort-a1-2026-09-14)
+- [cross-client-harness-findings](cross-client-harness-findings.md#do-not-change-the-instrument-that-found-the-abort)
 - [frontend/architecture](frontend/architecture.md)
