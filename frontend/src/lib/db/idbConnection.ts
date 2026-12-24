@@ -118,15 +118,30 @@ export interface IdbConnectionSpec {
 }
 
 /**
+ * The text of WebKit's second closed-connection shape: an `UnknownError` raised when the web
+ * content process lost its IndexedDB server (iOS Safari, the home-screen web app, after a long
+ * suspension). WebKit gives it no distinct name, so name AND text together are the only discriminator
+ * the platform offers.
+ */
+const WEBKIT_SERVER_LOST_TEXT = 'Connection to Indexed Database server lost';
+
+/**
  * True for the refusal of a `db.transaction()` on a connection that is closed or closing.
  *
  * `InvalidStateError` is also what `transaction()` throws while an upgrade transaction runs on the
  * connection - which never happens here: a connection is handed out only after `onsuccess`, when its
- * upgrade has finished, so the name names the closed connection and nothing else.
+ * upgrade has finished, so the name names the closed connection and nothing else. WebKit's other
+ * shape (`UnknownError`, {@link WEBKIT_SERVER_LOST_TEXT}) is matched HERE, once, at the throw, and
+ * leaves as the typed {@link IdbConnectionClosedError}: no consumer reads the platform's text.
  */
 function isClosedConnectionThrow(e: unknown): boolean {
+  if (typeof e !== 'object' || e === null) return false;
+  const { name, message } = e as { name?: unknown; message?: unknown };
+  if (name === 'InvalidStateError') return true;
   return (
-    typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'InvalidStateError'
+    name === 'UnknownError' &&
+    typeof message === 'string' &&
+    message.includes(WEBKIT_SERVER_LOST_TEXT)
   );
 }
 

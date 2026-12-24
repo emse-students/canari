@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { swallowed, routineFailure } from '$lib/utils/swallowed';
 import { exportBackup, importBackup } from '$lib/backup';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -2024,7 +2025,10 @@ export async function handleWelcomeRequest(params: {
   // purpose of a welcome_request is to serve someone absent from routing (lost WASM state).
   // Fail-closed: if the list is unavailable (network), refuse - the requester retries (60s cadence)
   // and another peer can honor it. Never re-add on doubt.
-  const userMembers = await mlsService.getGroupUserMembers(groupId).catch(() => null);
+  const userMembers = await mlsService.getGroupUserMembers(groupId).catch((e: unknown) => {
+    swallowed('[WELCOME_REQ]', 'member list read (the request is refused)', 'w', routineFailure)(e);
+    return null;
+  });
   if (userMembers === null) {
     log(
       `[WELCOME_REQ] Members of ${groupId.slice(0, 8)}… unavailable - refused (requester will retry)`

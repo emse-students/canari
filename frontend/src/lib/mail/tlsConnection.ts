@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import { swallowed } from '$lib/utils/swallowed';
 import {
   MailTransportError,
   type ByteTransport,
@@ -297,7 +298,11 @@ export class TlsConnection implements PlaintextStream {
       this.finish({ kind: 'tls', error: tls });
       if (transport) {
         const send = alert.length > 0 ? transport.send(alert) : Promise.resolve();
-        void send.catch(() => undefined).finally(() => transport.close());
+        void send
+          .catch(
+            swallowed('MAIL-TLS', 'sending the closing alert (the session already failed)', 'd')
+          )
+          .finally(() => transport.close());
       }
       return;
     }

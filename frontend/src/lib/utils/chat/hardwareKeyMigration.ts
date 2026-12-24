@@ -226,7 +226,10 @@ export function startHardwareKeyMigration(
 
 /** Settles once no migration is running in this page. Never rejects. */
 export async function whenHardwareKeyMigrationSettled(): Promise<void> {
-  if (inFlight) await inFlight.catch(() => {});
+  if (inFlight) {
+    // Another reader: `startHardwareKeyMigration` already logged this failure (its own catch above).
+    await inFlight.catch(() => {});
+  }
 }
 
 /**

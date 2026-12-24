@@ -98,6 +98,45 @@ describe('IdbConnection', () => {
     expect(await get(conn, 'b')).toBe(2);
   });
 
+  it("classifies WebKit's UnknownError 'Connection to Indexed Database server lost' at the throw and reopens", async () => {
+    const conn = connection();
+    await put(conn, 'a', 1);
+    const open = vi.spyOn(indexedDB, 'open');
+    const real = IDBDatabase.prototype.transaction;
+    let thrown = false;
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase['transaction']>
+    ) {
+      if (!thrown) {
+        thrown = true;
+        throw new DOMException('Connection to Indexed Database server lost.', 'UnknownError');
+      }
+      return real.apply(this, args);
+    });
+
+    await put(conn, 'b', 2);
+
+    expect(thrown).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(await get(conn, 'b')).toBe(2);
+  });
+
+  it('does not widen the class: an UnknownError with another text is rethrown untouched', async () => {
+    const conn = connection();
+    await put(conn, 'a', 1);
+    const open = vi.spyOn(indexedDB, 'open');
+    const boom = new DOMException('something else broke', 'UnknownError');
+    vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(() => {
+      throw boom;
+    });
+
+    const failure = await conn.transaction(STORE, 'readonly').catch((e: unknown) => e);
+
+    expect(failure).toBe(boom);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('reopens EXACTLY ONCE: a fresh connection closed again surfaces the typed error, no loop', async () => {
     const conn = connection();
     await put(conn, 'a', 1);
