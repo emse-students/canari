@@ -1,6 +1,6 @@
 -- Migration 041: whether a phone may join a call answered on its native ring before the app lock is
 -- passed - the switch of the owner's decision of 2026-12-05 (docs/wiki/decisions/owner-decisions-of-2026-12-05.md;
--- docs/wiki/frontend/modules/calls.md, "Answering without the app lock").
+-- docs/wiki/frontend/modules/calls-answer-without-app-lock.md, "Answering without the app lock").
 --
 --   off  an answer on the native ring waits for the PIN or the fingerprint before the session, the
 --        socket and the join start, as it always has. The default, so every existing row -

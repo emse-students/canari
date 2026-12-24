@@ -80,11 +80,13 @@ describe('showMessageNotification records exactly one outcome per return', () =>
   it("records the locked section's end in a finally, once the lock is released", () => {
     // An exception that escaped the section leaves no `ended`: it is recorded as THREW, an ERROR.
     expect(show).toMatch(
-      /\} \} finally \{\s*recordShowOutcome\(ended \?: PushShowOutcome\.Outcome\.THREW, groupId, endedChannel, manager, endedShortcut, endedDetail\)/
+      /\} \} finally \{\s*recordShowOutcome\(ended \?: PushShowOutcome\.Outcome\.THREW, groupId, endedChannel, manager, endedShortcut, endedDetail, endedIcon\)/
     );
     // A banner held after an inline answer is posted on ITS channel: the line reads that one.
     expect(show).toContain('var endedChannel: String? = channel');
-    expect(show).toMatch(/endedShortcut = conversationShortcutId\s*endedChannel = postChannel/);
+    expect(show).toMatch(
+      /endedShortcut = conversationShortcutId\s*endedIcon = iconSource\s*endedChannel = postChannel/
+    );
     expect(show).toContain(
       'ended = PushShowOutcome.posted(alreadyPosted, replaces != 0L, callHolds)'
     );
@@ -217,5 +219,16 @@ describe('the recorded line', () => {
     const salon =
       '[PUSH_SHOW] outcome=posted conv=ch:9f8e7d6c channel=canari_messages_v3 os: enabled=false';
     expect(redactLogLine(salon).line).toBe(salon);
+    // THE PICTURE A POST CARRIED (2026-12-24): a system word like the rest, and it must reach the log whole.
+    for (const icon of ['group-picture', 'initials', 'sender-face', 'large-icon']) {
+      const posted = `[PUSH_SHOW] outcome=posted conv=g:0a1b2c3d channel=canari_messages_v3 icon=${icon} os: enabled=true`;
+      expect(redactLogLine(posted).line).toBe(posted);
+    }
+  });
+
+  it('hands the picture the post chose to its recorded line', () => {
+    expect(service).toContain('endedIcon = iconSource');
+    expect(service).toContain('endedShortcut, endedDetail, endedIcon)');
+    expect(service).toContain('PushShowOutcome.line(outcome, groupId, channel, os, detail, icon)');
   });
 });

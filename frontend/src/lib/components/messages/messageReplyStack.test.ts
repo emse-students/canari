@@ -102,7 +102,7 @@ describe('stackedQuotePosition puts the tail on the corner the quote faces', () 
 
   it('is what the bubble actually asks for when it carries a quote', () => {
     expect(flat(BUBBLE)).toContain(
-      'effectiveReplyTo && !isPictureQuote(effectiveReplyTo.content, !!replyToMedia) ? stackedQuotePosition(groupPosition) : groupPosition'
+      'effectiveReplyTo && (replyToDeleted || !isPictureQuote(effectiveReplyTo.content, !!replyToMedia)) ? stackedQuotePosition(groupPosition) : groupPosition'
     );
   });
 });

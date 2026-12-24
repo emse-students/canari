@@ -1457,7 +1457,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     }
     if (group) {
       // A group call: one block drops that member - not rung - and never refuses the call (WP-C11's
-      // decision, 2026-11-13, docs/wiki/frontend/modules/calls.md#group-calls-the-mesh-wp-gc2-2026-11-13).
+      // decision, 2026-11-13, docs/wiki/frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode).
       this.refuseAcrossReviewCohort(callerId, others, `ring call=${callId}`);
       const dropped = await this.membersDroppedByBlocks([callerId, ...others], callerId);
       calleeIds = others.filter((id) => !dropped.has(id));

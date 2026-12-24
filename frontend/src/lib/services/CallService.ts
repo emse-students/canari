@@ -954,7 +954,7 @@ export class CallService {
     // THE CALL THIS PAGE RINGS, told to the native side (`page_ring.rs`): the iPhone's handover ends
     // an unanswered CallKit ring only when the page rings THAT call. Holding the socket does not
     // say it: the invite of a call rung at the PIN gate was skipped, and the socket the unlock then
-    // opens rings nothing (calls.md, "The handover ends an unanswered ring only when the page rings
+    // opens rings nothing (calls-answer-from-ring.md, "The handover ends an unanswered ring only when the page rings
     // that call").
     if (isTauriRuntime()) {
       this.reportsPageRinging = true;
@@ -1347,7 +1347,7 @@ export class CallService {
    * whichever comes second; the intent is taken once ({@link takePendingCallAccept}). The call
    * screen shows at once, connecting; only the join waits, and only for the call's OWN group to be
    * proven current ({@link waitForCallGroupCurrent}) - never for the catch-up of every conversation,
-   * which was 10.7 s of a 1.8.2 answer (calls.md, "The answer joins on its own group").
+   * which was 10.7 s of a 1.8.2 answer (calls-answer-group-current.md, "The answer joins on its own group").
    *
    * @param why What called it, for the log.
    */

@@ -21,7 +21,7 @@ describe('the type families (owner, 2026-11-07)', () => {
       ['single_choice', 'multiple_choice', 'dropdown', 'linear_scale'],
       [CHOICE_GRID_KIND, 'product_grid'],
       ['file'],
-      ['text_block', 'image_block'],
+      ['text_block', 'image_block', 'section_block', 'confirmation_block'],
     ]);
     expect(families.map((f) => f.title())).toEqual([
       m.qfamily_text(),

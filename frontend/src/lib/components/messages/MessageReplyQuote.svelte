@@ -95,6 +95,11 @@
      * then draws a small dimmed thumbnail from what this device already has, never a fetch.
      */
     quotedMedia?: QuotedVisual | null;
+    /**
+     * True when the quoted message is deleted NOW (`isQuoteParentDeleted`). The stored snapshot is
+     * then never drawn: a neutral placeholder takes its place (charter, principle 1).
+     */
+    parentDeleted?: boolean;
     /** Called when the user clicks the quote to navigate to the original message. */
     onNavigateToMessage?: (id: string) => void;
   }
@@ -110,6 +115,7 @@
     currentUserId = '',
     headerShown = false,
     quotedMedia = null,
+    parentDeleted = false,
     onNavigateToMessage,
   }: Props = $props();
 
@@ -129,7 +135,7 @@
    * bubble fill and no padding around it. Wrapped in the own-bubble colour it read as a second
    * bubble of mine (owner, 2026-12-22), so only a TEXT quote keeps the bubble.
    */
-  const pictureQuote = $derived(isPictureQuote(content, !!quotedMedia));
+  const pictureQuote = $derived(!parentDeleted && isPictureQuote(content, !!quotedMedia));
 
   // Takes the held blob when there is one, else waits for the store to say it landed - the
   // original's own bubble may still be downloading. Keyed on the quoted ref, so a ref that changes
@@ -215,7 +221,11 @@
     title={m.msg_go_to_quoted_message_label()}
     aria-label={m.msg_go_to_quoted_message_label()}
   >
-    {#if gifUrl}
+    {#if parentDeleted}
+      <span class="text-fade block italic" data-testid="reply-quote-deleted">
+        {m.msg_quote_deleted()}
+      </span>
+    {:else if gifUrl}
       <ReplyGifThumb url={gifUrl} />
     {:else if quotedMedia && thumbSrc}
       <span class="flex items-center gap-2">

@@ -101,6 +101,7 @@
   --color-subject-8: var(--subject-8);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
+  --color-text-placeholder: var(--text-placeholder);
   --color-green-ok: var(--green-ok);
   --color-red-err: var(--red-err);
   --color-red-solid: var(--red-solid);
@@ -789,6 +790,12 @@
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
   --text-muted: #63666a; /* measured #65686c, one step darker: 4.5:1 on the input fill #e4e6eb (4.48 before) */
+  /* THE FIELD HINT: the one strength every BOXED field's placeholder takes (`placeholder:text-text-placeholder`,
+     and the `::placeholder` rules below). The exception is the BORDERLESS fields (`Input quiet`, the mail body):
+     with no box to frame them their hint keeps full `text-muted`, 4.5:1, pinned by `quietContrast.test.ts`. 80% of muted is 3.18:1 on the faintest field fill in light and 5.2:1 in dark
+     (`darkContrast.test.ts` holds both); the 50-60% it replaced was 2.3-2.4:1 in light. Resolved on the root,
+     so the dark block's own `--text-muted` is what it mixes. */
+  --text-placeholder: color-mix(in srgb, var(--text-muted) 80%, transparent);
   --subject-1: #3b82f6;
   --subject-2: #10b981;
   --subject-3: #f97316;
@@ -1754,7 +1761,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 }
 
 .ui-textarea::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+  color: var(--text-placeholder);
 }
 
 .ui-textarea:disabled {
@@ -3402,7 +3409,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
    because utilities live in a layer. So the placeholder rendered in the SAME colour as typed text.
    Same recipe as the real field's `::placeholder` just below, deliberately: one look, one value. */
 .chat-composer-panel .mention-composer-placeholder {
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-placeholder);
 }
 
 .chat-composer-panel .mention-composer {
@@ -3446,7 +3453,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 .chat-composer-textarea::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-placeholder);
 }
 
 /* THE SEND'S OWN LINE, IN THE COMPOSER STACK (ChatArea's sendNotice). It used to float over the
@@ -3529,7 +3536,7 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 }
 
 .chat-search-input::placeholder {
-  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  color: var(--text-placeholder);
 }
 
 .chat-search-nav {

@@ -18,8 +18,22 @@ package fr.emse.canari.push
  * Compiled by the JVM test project too, so nothing here may import Android.
  */
 object ConversationShortcutIcon {
-    /** What the shortcut is published with. */
-    class Plan<I, P>(val icon: I, val person: P?)
+    /**
+     * WHICH PICTURE A POST CARRIED, as the recorded `[PUSH_SHOW]` line states it (`icon=<token>`): the
+     * in-app log could not say which icon a banner got, only a `Log.d` in logcat did, so a group
+     * drawn with initials where a picture was expected (2026-12-24) could not be told from a missing
+     * picture. [LARGE_ICON] is a post with no shortcut (a salon, a reaction, a refused shortcut): the
+     * sender's face or initials in the large-icon slot, which this plan does not decide.
+     */
+    enum class Source(val token: String) {
+        GROUP_PICTURE("group-picture"),
+        INITIALS("initials"),
+        SENDER_FACE("sender-face"),
+        LARGE_ICON("large-icon"),
+    }
+
+    /** What the shortcut is published with, and which [Source] its picture came from. */
+    class Plan<I, P>(val icon: I, val person: P?, val source: Source)
 
     /**
      * @param sender the sender's face (a photo or initials): the right icon for a direct message only.
@@ -35,8 +49,12 @@ object ConversationShortcutIcon {
         senderPerson: P,
         groupPicture: () -> I?,
         groupPlaceholder: () -> I,
-    ): Plan<I, P> =
-        if (!isGroup) Plan(sender, senderPerson) else Plan(groupPicture() ?: groupPlaceholder(), null)
+    ): Plan<I, P> {
+        if (!isGroup) return Plan(sender, senderPerson, Source.SENDER_FACE)
+        val picture = groupPicture()
+        return if (picture != null) Plan(picture, null, Source.GROUP_PICTURE)
+        else Plan(groupPlaceholder(), null, Source.INITIALS)
+    }
 
     /**
      * The group's picture from what the page stated and the local cache: null when the page stated

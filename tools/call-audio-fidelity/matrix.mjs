@@ -271,7 +271,7 @@ export const MATRIX = [
 
 /**
  * What the GATED rows must meet. Set from the clean baseline measured on Chrome 155, 2026-10-19
- * (calls.md, "Audio quality, measured 2026-10-19"), with a margin. Two of them are NOT codec limits
+ * (calls-e2e-bypass-and-media-diagnostics.md, "Audio quality, measured 2026-10-19"), with a margin. Two of them are NOT codec limits
  * and say so: the browser's voice processing (AEC/NS/AGC, which the app asks for) cuts the sweep
  * above ~10.4 kHz and gates one ~170 ms onset in the reference - both identical with and without
  * the E2E transform, with and without RED, and both absent with processing off.

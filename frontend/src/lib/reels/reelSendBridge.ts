@@ -10,6 +10,7 @@
  * a direct dependency of the sheet and the publish step on the outbox's adopt calls.
  */
 import type { Conversation } from '$lib/types';
+import type { ReelSendWorkspace } from '$lib/reels/reelSendTargets';
 import type { PublishedReelUpload } from '$lib/reels/publishReel';
 import type { ReelTakeAdoption } from '$lib/utils/chat/outbox';
 import { parseDeviceIdentity } from '$lib/mls-client/commitAdmits';
@@ -32,6 +33,12 @@ export interface ReelSendHost {
   conversations: () => Iterable<[string, Conversation]>;
   /** The signed-in account. */
   userId: () => string;
+  /**
+   * The communities and their salons, read where the member's right to post in each is held
+   * (`ReelSendWorkspace`): a salon is listed only where it allows (RC-8). Read inside a reactive
+   * scope, it tracks the live list.
+   */
+  workspaces: () => readonly ReelSendWorkspace[];
   /** Queues `file` as one take with one send per conversation key; `null` when nothing was written. */
   send: (
     file: File,

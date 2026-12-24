@@ -6,7 +6,7 @@ vi.mock('$lib/utils/Log', () => ({ Log: { d: vi.fn() } }));
 
 /**
  * THE KEYPAD HELD OVER A SESSION OPENED FOR A CALL IS A SECURITY BOUNDARY (owner decision of
- * 2026-12-05; calls.md, "Answering without the app lock"). The session is up and its key is in
+ * 2026-12-05; calls-answer-without-app-lock.md, "Answering without the app lock"). The session is up and its key is in
  * memory, so the only thing between the person holding the phone and the messages is what the app
  * DRAWS. Each way out is pinned here:
  * - a deep link and a notification tap only NAVIGATE, and the root layout mounts no page, no
