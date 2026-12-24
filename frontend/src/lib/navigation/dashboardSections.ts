@@ -133,7 +133,7 @@ export interface DashboardActions {
   signOut: () => void;
 }
 
-interface DashboardEntry {
+export interface DashboardEntry {
   key: string;
   group: Exclude<DashboardGroupKey, ManagedKey>;
   /** A route, or `signOut` for the one row that is an action rather than a place. */
@@ -147,7 +147,7 @@ interface DashboardEntry {
 }
 
 /** Every static row, in the order its group lists it. */
-const ENTRIES: readonly DashboardEntry[] = [
+export const ENTRIES: readonly DashboardEntry[] = [
   {
     key: 'profile',
     group: 'identity',

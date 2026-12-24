@@ -5,35 +5,21 @@ const { goto } = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 
-import { MENU_SECTIONS } from './dashboardSections';
+import { ENTRIES, MENU_SECTIONS } from './dashboardSections';
 import { backAtRootFromNative, initMenuBack, menuBackTarget, MENU_PATH } from './menuBack';
 
 beforeEach(() => {
   goto.mockClear();
 });
 
-/** Every static destination the Menu's table links to (the owner's list: Agenda, Associations...). */
-const MENU_ENTRY_PATHS = [
-  '/profile',
-  '/calendar',
-  '/timetable',
-  '/associations',
-  '/lists',
-  '/institutions',
-  '/directory',
-  '/shop',
-  '/forms',
-  '/bookings',
-  '/games',
-  '/canaquiz',
-  '/vss/referents',
-  '/admin',
-  '/live-reports',
-  '/settings',
-  '/documents',
-];
+/** Every static destination of the Menu's table, read from it and never retyped. */
+const MENU_ENTRY_PATHS = ENTRIES.flatMap((e) => (typeof e.target === 'string' ? [e.target] : []));
 
 describe('the Back of a screen reached from the Menu', () => {
+  it('reads a real table', () => {
+    expect(MENU_ENTRY_PATHS.length).toBeGreaterThan(10);
+  });
+
   it.each(MENU_ENTRY_PATHS)('%s returns to the Menu', (path) => {
     expect(menuBackTarget(path)).toBe(MENU_PATH);
   });

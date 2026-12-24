@@ -48,7 +48,7 @@ describe('a Back with no history on a Menu screen is offered to the page before 
     expect(mainActivity).toMatch(
       /window\.__canariBackAtRoot\?window\.__canariBackAtRoot\(\):false/
     );
-    expect(mainActivity).toMatch(/answer == "true"[\s\S]{0,200}leaveAtRoot\(\)/);
+    expect(mainActivity).toMatch(/answer == "true"[\s\S]{0,500}leaveAtRoot\(\)/);
     expect(mainActivity).toMatch(/private fun leaveAtRoot\(\)[\s\S]{0,900}moveTaskToBack\(true\)/);
   });
 });

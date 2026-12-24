@@ -1146,11 +1146,16 @@ class MainActivity : TauriActivity() {
         // 2026-12-24: Back in the Agenda left the app). The page answers whether the screen is one of the
         // Menu's and, if so, replaces itself with the Menu (`menuBack.ts`); the callback runs on the main
         // thread, so a page that says no (a tab root) leaves exactly as below, no clock involved.
+        // ACCEPTED: if the renderer is hung and the callback never fires, this Back does nothing. The
+        // system ends a dead renderer (onRenderProcessGone usually kills the app) and the repo rejects
+        // clocks, so no timeout is added to force a leave.
         if (web != null) {
             web.evaluateJavascript("window.__canariBackAtRoot?window.__canariBackAtRoot():false") { answer ->
                 if (answer == "true") {
                     Log.i("MainActivity", "Back with no history on a Menu screen - the page returns to the Menu")
                 } else {
+                    // The raw answer tells "null" (page not loaded, or a bundle without the hook) from a real "false".
+                    Log.i("MainActivity", "Back at the root: the page answered $answer - leaving")
                     leaveAtRoot()
                 }
             }
