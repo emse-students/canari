@@ -1413,10 +1413,43 @@ describe('ChannelService - the community distribution group', () => {
       );
     });
 
+    it('says no group was minted when the flip is refused before the mint (stale revision)', async () => {
+      const repos = makeService();
+      const channel = arrangePrivateSalon(repos, {
+        isPrivate: false,
+        allowedUsers: [],
+        distributionGroupId: null,
+        accessRevision: 0,
+      });
+      arrangeActorRole(repos, [CHANNEL_PERMISSIONS.MANAGE_CHANNEL]);
+      // The caller read revision 0; another write moved the locked row to 5 before this one locked.
+      repos.channelRepo.findOne
+        .mockResolvedValueOnce({ ...channel })
+        .mockResolvedValue({ ...channel, accessRevision: 5 });
+      global.fetch = answerWith({ groupId: 'g-new', created: true }) as unknown as typeof fetch;
+      const warn = jest.spyOn(repos.service['logger'], 'warn');
+
+      await expect(
+        repos.service.updateChannelAccess(CHANNEL, USER, true, [])
+      ).rejects.toBeDefined();
+
+      const posts = (global.fetch as jest.Mock).mock.calls.filter(
+        ([, init]: [unknown, RequestInit]) => init?.method === 'POST'
+      );
+      expect(posts).toHaveLength(0);
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines.some((l) => l.includes('refused before any group was minted'))).toBe(true);
+      expect(lines.some((l) => l.includes('minted group kept'))).toBe(false);
+    });
+
     /**
      * THE RETIREMENT AND THE FLIP TO PRIVATE SERIALISE ON THE SALON ROW, whichever comes first. The
      * fake runs every transaction one at a time (`exclusive`), as the one row lock does, and the
      * group service's answers are gated so each side is held mid-flight while the other is started.
+     *
+     * WHAT THE FAKE DOES NOT PROVE: that `FOR UPDATE` on the salon row gives that exclusion, and that
+     * the retirement reads what the flip committed (the second test sets `retirement.row` by hand).
+     * Both are proved on PostgreSQL in `salon-group-flip-retire.integration.spec.ts`.
      */
     describe('a retirement and a flip to private never interleave', () => {
       const deferred = () => {

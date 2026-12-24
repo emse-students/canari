@@ -130,8 +130,13 @@ only the slug is unique.
   THE SAME ROW LOCK (inside `updateChannelAccess`'s transaction, never before it), so the two
   serialise whichever comes first: a flip that locks first commits a private salon and the
   retirement keeps its group; a retirement that locks first has deleted the group before the flip
-  mints a fresh one. A failed delete rolls back with the column still naming the group. Roster and
-  membership compares are case-blind
+  mints a fresh one. A failed delete rolls back with the column still naming the group.
+  The mint runs under the workspace removal lock AND the salon row lock, bounded by the 5 s
+  delivery timeout (`DELIVERY_TIMEOUT_MS`). A slow group service therefore costs, for at most 5 s per
+  flip, every community removal and kick of THAT workspace waiting on the lock, and one pool
+  connection held by the flip. A refusal before the mint (stale revision) mints nothing and says so;
+  a failure after it leaves the group, inert while the salon is public.
+  Roster and membership compares are case-blind
   (`rosterNames`, `indexMembersByLowerId`, which merges the roles of two rows differing by case).
   An invitation always asks the locked row (`grantPrivateChannelAccess`) what the salon IS, so a salon
   read public and flipped private meanwhile is granted and announced private. Both orders of the

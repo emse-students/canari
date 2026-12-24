@@ -1232,17 +1232,15 @@ export class ChannelService implements OnApplicationBootstrap {
   /**
    * Gives a PRIVATE salon its own distribution group, or returns the one it already has.
    *
-   * BEFORE THE ROW IS CALLED PRIVATE, AND ALLOWED TO ABORT THAT. A salon marked private whose group
-   * could not be created is a salon whose seeds have nowhere to go: the client would fall back to
-   * nothing, or worse, to the community's group - which is the sharing this whole scope exists to
-   * end. Failing here leaves the salon as it was, which is the only state that stays reconcilable
-   * (the same rule `createWorkspace` and `hardDeleteWorkspace` already follow).
+   * FOR A SALON CREATED PRIVATE, AND ALLOWED TO ABORT THE CREATION (`createChannel` is the only
+   * caller). A salon marked private whose group could not be created is a salon whose seeds have
+   * nowhere to go: the client would fall back to nothing, or worse, to the community's group - which
+   * is the sharing this whole scope exists to end. The creation is unwound on failure (the same rule
+   * `createWorkspace` and `hardDeleteWorkspace` follow).
    *
-   * THE PRECONDITION IS THE CALLER'S INTENT, NEVER THE ROW. `channel.isPrivate` is what the salon
-   * still IS, and on the public -> private path that is `false` right up to the save this mint has
-   * to happen before - so a guard reading the row refused every salon that was becoming private,
-   * which is one of the two paths that reaches here. The fact was known at the call site all along;
-   * it is passed rather than re-derived from a row that answers a different question.
+   * A flip of an EXISTING salon to private does NOT come through here: it mints inside
+   * `updateChannelAccess`'s transaction, under the salon's row lock, so a retirement cannot
+   * interleave. `willBePrivate` is the caller's intent, never a row read.
    *
    * Idempotent on the delivery side through a partial unique index, so a retry costs nothing.
    */
@@ -4450,6 +4448,8 @@ export class ChannelService implements OnApplicationBootstrap {
     // one departure, the save being its roster write; `dropped` is non-empty only while the salon
     // stays private, so its group is the one cut.
     const mintedGroup = isPrivate && !wasPrivate;
+    // Set once the mint returned inside the transaction: a refusal before it minted nothing.
+    let mintedGroupId: string | null = null;
     try {
       await this.departDistributionGroups(
         this.channelCuts(channel, dropped),
@@ -4474,6 +4474,7 @@ export class ChannelService implements OnApplicationBootstrap {
               this.internalSecret,
               channelScope(channelId)
             );
+            mintedGroupId = groupId;
             locked.distributionGroupId = groupId;
             channel.distributionGroupId = groupId;
             this.logger.log(`[CHANNEL_GRAINE] group ready channel=${channelId} group=${groupId}`);
@@ -4547,13 +4548,18 @@ export class ChannelService implements OnApplicationBootstrap {
         }
       );
     } catch (e) {
-      // THE GROUP MINTED IN THE TRANSACTION IS LEFT, NOT RETIRED. While the salon stays public it is inert, and
-      // the next flip gets it back (the mint is idempotent). Retiring it from here would be a call
-      // outside the lock, and a concurrent flip that did commit may be using the very same group.
-      if (mintedGroup) {
+      // A group minted before the failure is LEFT, never retired from here (inert while the salon
+      // is public, and the next flip's idempotent mint returns it). A refusal before the mint made
+      // none.
+      if (mintedGroupId) {
         this.logger.warn(
           `[CHANNEL_GRAINE] privacy refused, minted group kept channel=${channelId} ` +
-            `group=${channel.distributionGroupId} by=${actorUserId.slice(0, 8)}`
+            `group=${mintedGroupId} by=${actorUserId.slice(0, 8)}`
+        );
+      } else if (mintedGroup) {
+        this.logger.warn(
+          `[CHANNEL_GRAINE] privacy refused before any group was minted channel=${channelId} ` +
+            `by=${actorUserId.slice(0, 8)}`
         );
       }
       throw e;
