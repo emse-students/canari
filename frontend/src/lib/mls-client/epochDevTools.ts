@@ -11,7 +11,7 @@ type LeafSource = Pick<IMlsService, 'getGroupMemberIdentities'>;
  *
  * WHY IT EXISTS: a sidebar that painted says nothing about whether the device is IN STEP with the
  * group. Two production conversations sat one epoch behind for a day while every readiness signal
- * was green (`docs/wiki/testing-methodology.md`, "A green sidebar tile does not prove the group is
+ * was green (`docs/wiki/testing-methodology-heal-and-identity.md`, "A green sidebar tile does not prove the group is
  * not epoch-forked"). The server already answers `activeEpoch`; this is the client half of the
  * pair, so the cross-client rig (`tools/cross-client-harness/epochfork.mjs`) can put the two side
  * by side. Epoch numbers and group ids are not secret - no key material is read.
