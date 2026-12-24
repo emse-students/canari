@@ -9301,6 +9301,8 @@
   "vss_ref_journal": "Team history",
   "vss_ref_web_notice": "{who} added a computer. It reads every report of this scheme until a phone removes it.",
   "vss_ref_web_notice_hint": "A computer reads and works, but never manages the team: it can neither add nor remove anybody. If you do not recognise it: if it is yours, remove it from your own phone; if it is a colleague's, contact that referent or, if the account looks compromised, remove the referent.",
+  "vss_ref_single_phone": "You have only one phone in this team.",
+  "vss_ref_single_phone_hint": "If you lose it, a colleague will have to add you again. Add a second phone or a tablet now, while you still have the first: tap the add button and scan the code with the second device.",
   "vss_ref_journal_unreadable": "Unreadable action, no effect",
   "vss_ref_act_nobody": "A phone outside the team",
   "vss_ref_act_genesis": "{who} opened the scheme",
