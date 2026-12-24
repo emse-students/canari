@@ -71,6 +71,31 @@ export class LydiaVault {
     };
   }
 
+  /**
+   * The Provider pair, healed: when the vault ANSWERS that it holds no public token and the legacy
+   * `LYDIA_PROVIDER_*` environment carries one, the pair is seeded (the vault decides under its lock and
+   * never replaces a held row) and returned. The decision rests on a vault answer, never on a boot
+   * call: a 404 from a not-yet-rolled social-service replica or a transport failure THROWS here (it is
+   * not "empty") and ends nothing, so the next read - a payment, the daily check, the admin screen -
+   * asks again. Every reader of the pair goes through this one method.
+   */
+  async healedProviderPair(): Promise<LydiaProviderCredentials> {
+    const held = await this.providerPair();
+    if (held.providerToken) return held;
+    const publicToken = process.env.LYDIA_PROVIDER_TOKEN?.trim();
+    if (!publicToken) return held;
+    const privateToken = process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || null;
+    this.logger.error(
+      '[LYDIA-CREDENTIALS] the vault holds no Provider public token: seeding it from the legacy environment pair - paste it on Admin > Plateforme and remove the environment lines'
+    );
+    const written = await this.seedProviderPair(publicToken, privateToken, 'seed');
+    if (!written) {
+      this.logger.log('[LYDIA-CREDENTIALS] the vault already holds a Provider pair: read it back');
+      return this.providerPair();
+    }
+    return { providerToken: publicToken, providerPrivateToken: privateToken };
+  }
+
   /** Stores (replaces) a Provider credential an admin pasted. */
   async storeProvider(
     kind: VaultProviderStatus['kind'],

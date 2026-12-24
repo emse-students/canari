@@ -22,8 +22,9 @@ refused paste keeps the previous value.
 2. **Masked + verified.** A stored secret is never shown again: the screen draws its last four
    characters, when it was changed, by whom, and the result and date of the last check against Lydia.
    (The vendor token is public and drawn whole.)
-3. **The database is the ONE source** of the Provider pair. At first start core moves the current env
-   pair into the vault (`LydiaCredentialsService.seedFromEnv`: ONE call, and the vault writes the pair
+3. **The database is the ONE source** of the Provider pair. The first READ of the pair that the
+   vault ANSWERS as empty moves the current env pair into it (`LydiaVault.healedProviderPair`, see the
+   deploy-race paragraph below; the boot call of `seedFromEnv` is only an early attempt, and the vault writes the pair
    together, under a table lock, only when it holds NO Provider row - so a pasted public token is never
    paired with the env private token, and two instances booting together seed once);
    from then on nothing reads the env values: `LydiaPaymentProvider` takes a credentials source and asks
@@ -95,6 +96,19 @@ refused paste keeps the previous value.
    run that outlived its one-hour lease says so loudly on both sides. `changedBy` of both vault tables
    is anonymised with the account, like `actor`. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
+
+## The seed decides from a vault answer, never from the boot (2026-12-24)
+
+Dev on `1.12.3-alpha.3`: core-service booted 10 s before the new social-service replica, the old replica
+(no `provider-pair` route yet) answered 404, the one boot call logged and ended, and the vault stayed
+empty (`isConfigured()` is false on an empty vault, so Lydia payments were OFF there). Production would
+have raced the same way: the two services roll independently. The fix is at the cause: EVERY reader of
+the pair (a payment, the daily check, the admin screen) goes through `LydiaVault.healedProviderPair`,
+which seeds from the env when the vault ANSWERS "no public token" and an env pair exists. A 404 or a
+transport failure THROWS (it is not "empty") and ends nothing: the next read asks again, with no timer
+and no retry loop. The vault still writes under its lock only when it holds no Provider row, so two
+instances, or a read racing an admin paste, never overwrite. Chosen over moving the seed into
+social-service because the env pair lives in core-service's environment only.
 
 ## What the lead removes next (owner-only files untouched here)
 
