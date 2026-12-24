@@ -45,6 +45,14 @@ terminer en annoncant une restauration complete qui aurait saute 87 % des donnee
   `BACKUP_RETENTION_DAYS` jours (14 par defaut). Separees le 2026-10-24 : le disque local est
   partage ([backup](../../docs/wiki/infrastructure/backup.md#retention)).
 
+**La copie offsite est chiffree avant de partir** (2026-12-24) : `encrypt-offsite.sh` la chiffre avec
+une cle PUBLIQUE gpg (`BACKUP_GPG_RECIPIENT_FILE`, `~/.config/canari/backup-recipient.pub`), dans
+notre propre image (`Dockerfile.gpg`), rien n est installe sur l hote. La cle privee est gardee hors
+de l hote ; sans cle publique valable la copie est REFUSEE et la sauvegarde echoue, jamais de copie en
+clair. Le fichier offsite est `canari-backup-<date>.tar.gz.gpg` ; la copie locale reste en clair.
+Restauration : `RESTORE_GPG_KEY_FILE=<cle privee> ./restore.sh --latest-from-mitv --yes`
+([backup](../../docs/wiki/infrastructure/backup.md#encrypted-offsite-copy-2026-12-24)).
+
 L acces offsite utilise la cle SSH de `canari` (`~/.ssh/id_ed25519`), autorisee
 pour l utilisateur dedie, non privilegie, du serveur offsite.
 

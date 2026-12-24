@@ -6,7 +6,7 @@
 # Produit une archive horodatee unique contenant les dumps logiques coherents
 # (PostgreSQL Canari, PostgreSQL Authentik) et les metadonnees media. Conserve
 # LOCAL_RETENTION_DAYS jours en local (7) et pousse une copie offsite (rsync)
-# gardee BACKUP_RETENTION_DAYS jours (14).
+# gardee BACKUP_RETENTION_DAYS jours (14), CHIFFREE avant de partir (encrypt-offsite.sh).
 #
 # DEUX RETENTIONS DEPUIS LE 2026-10-24. Le disque local est celui d un hote
 # partage, a 92 % ce jour-la, et l archive pesait ~700 Mo par nuit : 15 copies
@@ -60,6 +60,9 @@ LOCAL_RETENTION_DAYS="${LOCAL_RETENTION_DAYS:-7}"
 log() { printf '[backup] %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 fail() { printf '[backup] ERROR %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=encrypt-offsite.sh
+. "$SCRIPT_DIR/encrypt-offsite.sh"
+
 # Charge les variables (POSTGRES_USER, BACKUP_S3_*, …) depuis infrastructure/.env.
 if [ -f "$ENV_FILE" ]; then
   set -a
@@ -91,7 +94,8 @@ TIMESTAMP="$(date '+%Y%m%d-%H%M%S')"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/canari-backup.XXXXXX")"
 ARCHIVE_NAME="canari-backup-${TIMESTAMP}.tar.gz"
 ARCHIVE_PATH="${BACKUP_DIR}/${ARCHIVE_NAME}"
-trap 'rm -rf "$STAGE"' EXIT
+ENCRYPTED_PATH="${ARCHIVE_PATH}.gpg"
+trap 'rm -rf "$STAGE"; rm -f "$ENCRYPTED_PATH" "$ENCRYPTED_PATH.partial"' EXIT
 
 mkdir -p "$BACKUP_DIR"
 log "Demarrage de la sauvegarde -> $ARCHIVE_PATH"
@@ -212,17 +216,27 @@ find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f \
   -mtime "+${LOCAL_RETENTION_DAYS}" -print -delete || true
 
 # ── 6. Copie offsite via SSH/rsync (serveur LAN offsite) ─────────────────────────
+# CHIFFREE AVANT DE PARTIR (proprietaire, 2026-12-24), avec une cle PUBLIQUE : l hote chiffre et ne
+# sait pas dechiffrer, la cle privee est hors de l hote. Jamais de repli en clair : sans cle publique
+# valable (encrypt-offsite.sh), la copie offsite est REFUSEE et la sauvegarde echoue (la copie locale,
+# elle, est deja ecrite et reste en clair, c est la restauration rapide).
 if [ -n "$BACKUP_SSH_HOST" ]; then
+  log "Chiffrement de l archive pour l offsite (cle publique ${BACKUP_GPG_RECIPIENT_FILE})…"
+  encrypt_for_offsite "$ARCHIVE_PATH" "$ENCRYPTED_PATH.partial" ||
+    fail "copie offsite REFUSEE: chiffrement impossible (jamais de copie en clair, voir encrypt-offsite.sh)"
+  mv "$ENCRYPTED_PATH.partial" "$ENCRYPTED_PATH"
   log "Envoi offsite vers ${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}…"
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BACKUP_SSH_HOST" "mkdir -p '$BACKUP_SSH_PATH'"
   rsync -az --partial -e "ssh -o BatchMode=yes -o ConnectTimeout=10" \
-    "$ARCHIVE_PATH" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/" \
-    && log "Copie offsite reussie"
+    "$ENCRYPTED_PATH" "${BACKUP_SSH_HOST}:${BACKUP_SSH_PATH}/" \
+    && log "Copie offsite reussie (${ARCHIVE_NAME}.gpg)"
+  rm -f "$ENCRYPTED_PATH"
 
-  # Retention offsite : BACKUP_RETENTION_DAYS, distincte de la locale (en-tete).
+  # Retention offsite : BACKUP_RETENTION_DAYS, distincte de la locale (en-tete). Les deux noms :
+  # `.tar.gz.gpg` (depuis 2026-12-24) et `.tar.gz` (les copies en clair d avant, qui vieillissent).
   log "Purge des sauvegardes offsite > ${BACKUP_RETENTION_DAYS} jours…"
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BACKUP_SSH_HOST" \
-    "find '$BACKUP_SSH_PATH' -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f -mtime +${BACKUP_RETENTION_DAYS} -delete" \
+    "find '$BACKUP_SSH_PATH' -maxdepth 1 \\( -name 'canari-backup-*.tar.gz' -o -name 'canari-backup-*.tar.gz.gpg' \\) -type f -mtime +${BACKUP_RETENTION_DAYS} -delete" \
     || log "WARN purge offsite incomplete"
 else
   log "WARN offsite non configure (BACKUP_SSH_HOST vide) - sauvegarde locale seule"

@@ -37,6 +37,11 @@ MICONNECT_SSH_HOST="${MICONNECT_SSH_HOST-}"
 : "${BACKUP_SSH_HOST?BACKUP_SSH_HOST is not set: export <user>@<host> of the offsite server, or an empty value to disable the offsite copy}"
 BACKUP_SSH_PATH="${BACKUP_SSH_PATH:-/srv/canari-backups}"
 
+# The PUBLIC gpg key the offsite copy is encrypted to (owner, 2026-12-24). The matching private key
+# is held off the host and is never here; backup.sh REFUSES the offsite copy when this file is
+# missing, empty or holds a private key, and never sends a plain one (encrypt-offsite.sh).
+BACKUP_GPG_RECIPIENT_FILE="${BACKUP_GPG_RECIPIENT_FILE:-/home/canari/.config/canari/backup-recipient.pub}"
+
 # The restic repository of the media blobs. Its password is deliberately NOT in
 # infrastructure/.env: the CD regenerates that file from the GitHub secrets on every deploy, and a
 # repository whose password changes is unreadable forever (infrastructure/MIGRATION.md).
