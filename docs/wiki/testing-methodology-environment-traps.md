@@ -75,9 +75,9 @@ plus the two measurements that need a different instrument than a per-check verd
 - **MIUI cuts a backgrounded app's network outright.** One fetch from the same page over CDP (adb, not the app's
   network): `status 404` in 49 ms in front, `error sending request for url` in 32 ms behind HOME; the FCM
   handler's `fetchWelcomeBundle` then fails as `Unable to resolve host "localhost"` (reads as a rig
-  misconfiguration). `dumpsys netpolicy` is no help (identical foreground and background). Lift with `adb shell
-  cmd appops set fr.emse.canari RUN_ANY_IN_BACKGROUND allow` and `adb shell dumpsys deviceidle whitelist
-  +fr.emse.canari`, and assert it inside the row (`theOsLetTheHiddenAppKeepItsNetwork`). On a phone configured as
+  misconfiguration). `dumpsys netpolicy` is no help (identical foreground and background). Lift with
+  `adb shell cmd appops set fr.emse.canari RUN_ANY_IN_BACKGROUND allow` and
+  `adb shell dumpsys deviceidle whitelist +fr.emse.canari`, and assert it inside the row (`theOsLetTheHiddenAppKeepItsNetwork`). On a phone configured as
   it ships, the JS notification path does not exist and push is the only one.
 - **`am force-stop` is not "the user killed the app"**: the STOPPED state cancels every FCM broadcast until a
   manual launch; use a swipe from recents or `am kill`.

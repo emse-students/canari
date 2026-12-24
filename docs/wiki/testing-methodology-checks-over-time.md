@@ -1,6 +1,6 @@
 # Testing methodology: the check itself, over time
 
-Part of [testing-methodology](testing-methodology.md). Rules 18 to 34, 38, 39, 40 and 44.
+Part of [testing-methodology](testing-methodology.md). Rules 18 to 34. Rules 38 to 40 and 44 are on [verdicts](testing-methodology-verdicts.md).
 
 ## Rule 18. A check is a claim about a mechanism, and it rots when the mechanism moves
 
@@ -61,14 +61,6 @@ Sky's `tests/api.test.ts` was never found by vitest's `include` (only `src/`) an
 an export, an env assignment after a hoisted import: every case would have answered 500). A green suite
 says only that the files it FOUND passed. When a suite lives outside a pattern's roots or an `include` /
 `testMatch` is edited, compare the reported file and case COUNT with what is on disk.
-
-## Rule 44. A test copied beside a pinned copy of its subject adds a case, not a catch
-
-The converse: ten byte-identical specs beside byte-identical NestJS modules (an `exact` group in
-`declared-duplicates.mjs`) re-ran the same assertions (deleted 2026-10-21, -81 cases). **The test of a copy
-is whether anything it reads differs per copy**: `http-error-log.spec.ts` builds its `AxiosError` from the
-`axios` its own service resolved (kept, `keepEachCopy`), likewise `framework-boot.spec.ts` in all four
-services. See [test-suite-reform](test-suite-reform.md#72-the-declared-copies-deleted-2026-10-21).
 
 ## Rule 23. Code that leaves this process is data while it is here
 
@@ -145,17 +137,6 @@ its own untouched community.
   `0 console lines` after four navigations). **A classifier may not consume its input**: `report` archives
   what it drains, so `consoleLines` is every line since `watch()`.
 
-## Rule 40. A log classifier's key belongs to the log site, not to one of its callers
-
-The line at `messaging.service.ts:490` is reached by four entry points (`send`, its deferred retry
-`send-...-def`, `welcome-send`, `reactivate`); the rule named `send-`, so the same successful push was known
-from one and `unexplained` from three (GRP stopped at pass 1 on 13 lines). A trace prefix is a fact about the
-CALLER, the line about the SITE: enumerate the site's callers (grep the private method, not the tag). A live
-window cannot show the gap (an unexercised entry point appears as nothing); `srvclassify-selftest.mjs` pins
-all four callers. A fix keyed on a shared cause is applied to every rule sharing it in the same edit. The
-counter-half: `PUSH_DEFERRED` stays keyed on `send-` because `scheduleDeferredPush` has exactly one caller;
-widening it would move a real signal into a bucket that does not break `clean`. Count the callers.
-
 ## Rule 29. A blocker is proven against the harness, never inferred from a log line
 
 COMM-25 left `[PIN] No device key in vault - auto-login impossible`; it was written into the board as "a human
@@ -221,32 +202,3 @@ produced the same signature, four sightings across two checks, all on the CHANNE
   by MUT's `finish()` to any non-PASS verdict. **A hole in EVERY client at once is the host freezing; a hole
   in one client's timeline is that client.** Open: the discriminator exists only in MUT (shared helper owed,
   [backlog](backlog.md)).
-
-## Rule 38. A throw is not a verdict
-
-`grp3`/`grp8` threw when no removable id outside the owner's existed. `removableIds` comes from the panel's
-`Retirer <id>` controls, so none means the Add did not land or the roster has not rendered it: both product
-findings, and a throw skips `recordObserved`, the only thing that drains the consoles into the row (GRP-8 left
-a five-line log).
-
-- A failed precondition is recorded, not raised: `identifyPeer` returns null, prints the roster count, the
-  caller records a FAIL through `recordObserved`.
-- Capture the discriminator while readable (`invitationPending` only with the panel open: read at the seam).
-- An early exit is visible in the assertion: GRP-8's loop `break`s, so `rounds.length === 2` joins the
-  conjunction (else `rounds.every(...)` is vacuously true).
-- **Member rows are never printed** (display names of real production accounts, public repo): the count and
-  the pending flag carry the diagnosis.
-
-A check raises only for what makes the QUESTION unaskable (a client that will not attach, a selector the
-product no longer has); anything the product could plausibly have done is a verdict carrying its evidence.
-
-## Rule 39. Look at the client before reading the rig; a stuck web client is reloaded, not diagnosed
-
-A preflight refusal (`W1: still LOCKED+overlay on /settings after 4 repair(s)`) was a device-management modal
-a human left open; one `innerText` and one screenshot settle it, but the diagnosis went through seven files.
-Order: (1) look (`bun state.mjs` four-field health, `bun shot.mjs <port>`); (2) reload (idempotent: erases a
-leftover modal, wrong route and stale bundle at once; the preflight should do this by default,
-[backlog](backlog.md)); (3) only then read the rig. **The phone is excluded from the reload**: `goto` on A1
-reloads the Tauri webview, re-locks the PIN and breaks IPC callbacks into the old document (`chat.mjs`
-throws). **A reload says what it erased** (read the state, log it, then reload). Speculating about a live
-system is usually slower than looking.

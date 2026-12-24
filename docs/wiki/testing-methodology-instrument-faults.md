@@ -185,8 +185,8 @@ states in a log line is not a precondition**: park through something that answer
 
 A P1 candidate filed from NOTIF-1b's console ("a zombie socket in a FOREGROUNDED app") was refuted in under a
 minute per log: the gateway log showed `Message directly routed to ...tauri-...`; the delivery log `QUEUED
-count=6`, `online=false`, `FCM sent ... bytes=659`, then the phone's ACK; `docker inspect --format
-'{{.State.StartedAt}}'` showed the gateway up since 2026-09-04 (nginx up 13:28:36Z against runs at 13:41 and
+count=6`, `online=false`, `FCM sent ... bytes=659`, then the phone's ACK; 
+`docker inspect --format '{{.State.StartedAt}}'` showed the gateway up since 2026-09-04 (nginx up 13:28:36Z against runs at 13:41 and
 13:52, so `make local-frontend` did not kill it); `REGISTER_DEVICE`, `REGISTER_PREKEYS`, `USER_GROUPS groups=7`
 at 13:50:45 were 13 s AFTER the warm-up (the app was not ready). `docker logs --since/--until` with a bare
 timestamp misparses and returns nothing here: strip ANSI codes and grep embedded ISO timestamps. **A client

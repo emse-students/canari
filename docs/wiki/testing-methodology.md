@@ -17,10 +17,10 @@ history lives in `CHANGELOG.md` and git.
 
 | Rule | Subject | Page |
 | --- | --- | --- |
-| 1-4, 37 | A verdict is never computed over a projection of its evidence; actions assert the RIGHT post-condition; green and FAIL are suspect; absence is not success (exercise counts, VOID); a request sent is not answered; the dirty-estate sweep-and-remeasure rule; manifest and gate declarations | [verdicts](testing-methodology-verdicts.md) |
+| 1-4, 37, 38, 39, 40, 44 | A verdict is never computed over a projection of its evidence; actions assert the RIGHT post-condition; green and FAIL are suspect; absence is not success (exercise counts, VOID); a request sent is not answered; a throw is not a verdict; look at the client before the rig; a classifier's key belongs to the log site; a test copied beside a pinned copy of its subject; the dirty-estate sweep-and-remeasure rule; manifest and gate declarations | [verdicts](testing-methodology-verdicts.md) |
 | 5, 5b, 6, 7, 8, 9, 41 | Identity not geometry (selectors, serials, tabs, clicks proven by the event, motion proofs, soft keyboard); the Vite dev origin is a new device; matcher spellings; a check establishes its own precondition; teardown restores a property; wait for the check's own repair; an undriven device is a participant | [reaching-and-state](testing-methodology-reaching-and-state.md) |
 | 10-17, 35, 36 | Forgiving takes an event out of the gate, not the record; a cap is not a count; an instrument's limit wears the system's fault; windows know about replacement (redeploy, own navigation); a fix names the observer that sees it; a label discriminator; wait for the event not a delay; dating the build; build stamp and client build | [watching-time-and-builds](testing-methodology-watching-time-and-builds.md) |
-| 18-34, 38, 39, 40, 44 | Checks rot with the mechanism; a verdict covers only its assertions (`checkSha`); independence; residue; prose rules; files nobody runs; copies of tests; escapes; outward searches; moving values; panel lifetime; a click is not a selection; a device's build; a gate that refuses without reason; constants in payloads; the concurrency window; run invalidation; the rig's host; a throw is not a verdict; look before reading the rig; a classifier's key | [checks-over-time](testing-methodology-checks-over-time.md) |
+| 18-34 | Checks rot with the mechanism; a verdict covers only its assertions (`checkSha`); independence; residue; prose rules; files nobody runs; escapes; outward searches; moving values; panel lifetime; a click is not a selection; a device's build; a gate that refuses without reason; constants in payloads; the concurrency window; run invalidation; the rig's host | [checks-over-time](testing-methodology-checks-over-time.md) |
 | 42, 43, observation | `watch.mjs` buckets, the "expected" bar and the server observer, every check of every phase (`UNOBSERVED`, `VACUOUS`, the verdict vocabulary), classifier faults, stamps, pairs, classify the site, hand-run arguments | [observation-and-classifiers](testing-methodology-observation-and-classifiers.md) |
 | (sections) | Environment traps (backend UTC, redeploys, the FCM link, MIUI, keyguard, Chrome and CDP), reconciliation, reading a repair on the wire, the observer on the wrong estate | [environment-traps](testing-methodology-environment-traps.md) |
 | (sections) | COMM-18, derived build stamps, provenance fields, status without request, zero that means unread, HEAL-REVOKE settle, cadence, shade refill, notification dump, orphaned verdicts, preconditions as product verdicts, parks, server logs first, one driver per bench phone | [instrument-faults](testing-methodology-instrument-faults.md) |
@@ -90,6 +90,9 @@ measuring" are in [instrument-faults](testing-methodology-instrument-faults.md).
 [observation-and-classifiers](testing-methodology-observation-and-classifiers.md). "Where a result goes", "The board
 must read the ledger's NEWEST verdict", "A campaign run and a push to main are mutually exclusive" and "The IdP's
 session survives an app-origin wipe" are in [ledger-and-sequencing](testing-methodology-ledger-and-sequencing.md).
+Rules 38, 39, 40 and 44 ("A throw is not a verdict", "Look at the client before reading the rig", "A log
+classifier's key belongs to the log site", "A test copied beside a pinned copy of its subject") moved from checks-over-time
+and are in [verdicts](testing-methodology-verdicts.md).
 
 ## Standing orders
 

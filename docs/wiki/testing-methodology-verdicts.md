@@ -1,6 +1,6 @@
 # Testing methodology: what a verdict may rest on
 
-Part of [testing-methodology](testing-methodology.md). Rules 1-4 and 37, plus the harness faults of
+Part of [testing-methodology](testing-methodology.md). Rules 1-4, 37, 38, 39, 40 and 44, plus the harness faults of
 the manifest and the runner that belong with them. The rig itself is
 [the harness README](../../tools/cross-client-harness/README.md); this page is the epistemics.
 
@@ -135,3 +135,51 @@ quantity is attributed between two mechanisms, remove one and measure again** - 
 how a correct measurement yields a wrong finding. This is why `PASS-DIRTY` rows and debris warnings are not
 hygiene: the preflight had listed the 42 groups (`server-side delete owed, run cleanup.mjs`) on the misread
 run.
+
+## Rule 38. A throw is not a verdict
+
+`grp3`/`grp8` threw when no removable id outside the owner's existed. `removableIds` comes from the panel's
+`Retirer <id>` controls, so none means the Add did not land or the roster has not rendered it: both product
+findings, and a throw skips `recordObserved`, the only thing that drains the consoles into the row (GRP-8 left
+a five-line log).
+
+- A failed precondition is recorded, not raised: `identifyPeer` returns null, prints the roster count, the
+  caller records a FAIL through `recordObserved`.
+- Capture the discriminator while readable (`invitationPending` only with the panel open: read at the seam).
+- An early exit is visible in the assertion: GRP-8's loop `break`s, so `rounds.length === 2` joins the
+  conjunction (else `rounds.every(...)` is vacuously true).
+- **Member rows are never printed** (display names of real production accounts, public repo): the count and
+  the pending flag carry the diagnosis.
+
+A check raises only for what makes the QUESTION unaskable (a client that will not attach, a selector the
+product no longer has); anything the product could plausibly have done is a verdict carrying its evidence.
+
+## Rule 39. Look at the client before reading the rig; a stuck web client is reloaded, not diagnosed
+
+A preflight refusal (`W1: still LOCKED+overlay on /settings after 4 repair(s)`) was a device-management modal
+a human left open; one `innerText` and one screenshot settle it, but the diagnosis went through seven files.
+Order: (1) look (`bun state.mjs` four-field health, `bun shot.mjs <port>`); (2) reload (idempotent: erases a
+leftover modal, wrong route and stale bundle at once; the preflight should do this by default,
+[backlog](backlog.md)); (3) only then read the rig. **The phone is excluded from the reload**: `goto` on A1
+reloads the Tauri webview, re-locks the PIN and breaks IPC callbacks into the old document (`chat.mjs`
+throws). **A reload says what it erased** (read the state, log it, then reload). Speculating about a live
+system is usually slower than looking.
+
+## Rule 40. A log classifier's key belongs to the log site, not to one of its callers
+
+The line at `messaging.service.ts:490` is reached by four entry points (`send`, its deferred retry
+`send-...-def`, `welcome-send`, `reactivate`); the rule named `send-`, so the same successful push was known
+from one and `unexplained` from three (GRP stopped at pass 1 on 13 lines). A trace prefix is a fact about the
+CALLER, the line about the SITE: enumerate the site's callers (grep the private method, not the tag). A live
+window cannot show the gap (an unexercised entry point appears as nothing); `srvclassify-selftest.mjs` pins
+all four callers. A fix keyed on a shared cause is applied to every rule sharing it in the same edit. The
+counter-half: `PUSH_DEFERRED` stays keyed on `send-` because `scheduleDeferredPush` has exactly one caller;
+widening it would move a real signal into a bucket that does not break `clean`. Count the callers.
+
+## Rule 44. A test copied beside a pinned copy of its subject adds a case, not a catch
+
+The converse: ten byte-identical specs beside byte-identical NestJS modules (an `exact` group in
+`declared-duplicates.mjs`) re-ran the same assertions (deleted 2026-10-21, -81 cases). **The test of a copy
+is whether anything it reads differs per copy**: `http-error-log.spec.ts` builds its `AxiosError` from the
+`axios` its own service resolved (kept, `keepEachCopy`), likewise `framework-boot.spec.ts` in all four
+services. See [test-suite-reform](test-suite-reform.md#72-the-declared-copies-deleted-2026-10-21).
