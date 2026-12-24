@@ -756,7 +756,7 @@ On a push, the CI change-set is measured from the nearest main commit whose own 
 
 The seven npm audits, the secret scan, the two lockfile guards and the harness self-tests join the jobs
 routed to the `canari-pve` runners, and the router now reads the queues of the boxes and of hosted at
-decision time instead of routing blind, and `Detect changes` itself runs on the box from the event alone ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+decision time instead of routing blind, and `Detect changes` itself runs on the box from the event alone ([cicd](docs/wiki/cicd.md#self-hosted-runners-removed-2026-12-24)).
 
 ### Fixed - Concentric rounded corners on nested web UI containers
 
@@ -1051,7 +1051,7 @@ Under a caption the stack's folder tabs were blank grey strips; each now draws i
 
 ### Fixed - CI: a flaky live-announcement spec ordered by construction, only the short jobs on the self-hosted runners
 
-The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#self-hosted-runners-removed-2026-12-24)).
 
 ### Added - hold the heart of a comment to see who liked it
 
