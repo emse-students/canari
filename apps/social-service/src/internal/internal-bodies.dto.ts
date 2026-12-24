@@ -133,9 +133,3 @@ export class CancelPendingBodyDto extends VendorTokenBodyDto {
   @IsOptional()
   sessionId?: string;
 }
-
-/** `{ claimToken }`: core-service's fence before a cashier removal (`lydia-cashier-claim-check`). */
-export class ClaimTokenBodyDto {
-  @IsOptional()
-  claimToken?: unknown;
-}

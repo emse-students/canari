@@ -29,7 +29,6 @@ import {
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
-import { ClaimTokenBodyDto } from './internal-bodies.dto';
 
 /** The text of a body field, trimmed; '' when absent or not a string. */
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
