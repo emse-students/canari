@@ -57,6 +57,8 @@ async function chooseSpace(target: HTMLElement, n: number) {
   await settle();
   document.querySelectorAll<HTMLButtonElement>('[role="option"]')[n]!.click();
   await settle();
+  // The picker's outro runs to its end HERE, not at teardown: an unmount in flight cancels it.
+  await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
 }
 
 beforeEach(() => {

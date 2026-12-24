@@ -3,6 +3,7 @@
   import { Pin, PinOff } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Select from '$lib/components/ui/Select.svelte';
   import { Log } from '$lib/utils/Log';
   import { createLatestOnly } from '$lib/utils/latestOnly';
@@ -169,13 +170,19 @@
       </Button>
     </div>
   {:else if !loadingSpaces && spaces.length === 0}
-    <p class="text-text-muted py-10 text-center text-sm" data-moderation-pins-no-space>
-      {m.moderation_pins_no_space()}
-    </p>
+    <EmptyState
+      layout="inline"
+      icon={Pin}
+      title={m.moderation_pins_no_space()}
+      data-moderation-pins-no-space
+    />
   {:else if !spaceId}
-    <p class="text-text-muted py-10 text-center text-sm" data-moderation-pins-pick>
-      {m.moderation_pins_pick()}
-    </p>
+    <EmptyState
+      layout="inline"
+      icon={Pin}
+      title={m.moderation_pins_pick()}
+      data-moderation-pins-pick
+    />
   {:else if loadingPins && rows.length === 0}
     <div class="space-y-3">
       {#each { length: 2 } as _, i (i)}
@@ -188,10 +195,12 @@
       {/each}
     </div>
   {:else if rows.length === 0 && !error}
-    <div class="text-text-muted py-16 text-center" data-moderation-pins-empty>
-      <Pin size={40} class="mx-auto mb-3 opacity-30" />
-      <p class="font-medium">{m.moderation_pins_empty()}</p>
-    </div>
+    <EmptyState
+      layout="inline"
+      icon={Pin}
+      title={m.moderation_pins_empty()}
+      data-moderation-pins-empty
+    />
   {:else}
     <div class="space-y-3">
       {#each rows as row (row.postId)}
