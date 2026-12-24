@@ -25,8 +25,8 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
 - **(e) Database backups encrypted before leaving the host**, the key held off the host. Entry:
   [encrypted backups](../../backlog.d/hardening-encrypted-backups-key-off-host.md).
 - **(f) Every push in wake mode** (salons and social too, Android and iOS), wake mode becoming the
-  client default, so push providers carry no content. Entry:
-  [wake mode everywhere](../../backlog.d/hardening-wake-mode-push-everywhere.md).
+  client default, so push providers carry no content. 
+  [wake mode everywhere, built 2026-12-24](../../protocols/content-free-push.md#12-every-push-in-wake-mode-owner-2026-12-24); the full-path retirement stays in [WP-W7](../../backlog.d/push-payloads-w7-retire-the-full-path.md).
 - **(g) A discreet "Ce que voit le serveur" page** linked from the privacy policy, never pushed to
   users, and no user-facing text says "chiffre" where the server holds the key. Entry:
   [what the server sees](../../backlog.d/hardening-what-the-server-sees-page.md).
