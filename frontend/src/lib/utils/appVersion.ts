@@ -300,7 +300,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     minClientVersion?: unknown;
     maintenance?: unknown;
     calls?: unknown;
-    liveReplays?: unknown;
     mail?: unknown;
     push?: unknown;
     lives?: unknown;

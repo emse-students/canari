@@ -941,7 +941,7 @@ rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-c
 ## The platform switch is removed (2026-12-24)
 
 `platform_config.live_replays_mode` was a rollout switch: `on` in production since 2026-11-19, several stables
-since, so under the owner's rule of 2026-12-23 ([decision](decisions/2026-12-23/admin-platform-redesign.md)) it goes.
+since (read `on` on BOTH production and dev, read-only, on 2026-12-24), so under the owner's rule of 2026-12-23 ([decision](decisions/2026-12-23/admin-platform-redesign.md)) it goes.
 Gone: the `/admin/platform` control and its confirmation, social-service's `live-replays-mode.ts`, and the client's wait on
 `/api/version` before a posts read (`liveReplaysWanted`, `awaitVersionFirstAttempt`, which also fixed the cold-load
 ordering of 2026-12-13 by construction: nothing is awaited). `keepsReplay` is now the organiser's switch alone. The

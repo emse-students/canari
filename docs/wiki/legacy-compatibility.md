@@ -44,9 +44,8 @@ reads `1.12.0` (both do).
 
 The platform switch `live_replays_mode` is gone ([live-replays](live-replays.md#the-platform-switch-is-removed-2026-12-24)),
 but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionService`), because every build from
-`1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **Removal:** when the
-floor passes the last build that reads it (the stable that ships this change drops the client's read, so the first
-floor above its predecessor), delete the field from `VersionService` and its test.
+`1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
+**Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
