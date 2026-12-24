@@ -21,11 +21,11 @@ privées d'exploitation**, jamais dans ce dépôt.
 - **Observer avant de lire le code** : reproduire, regarder le journal, puis chercher.
 - **Une ligne de journal inexpliquée est un défaut en amont**, jamais du bruit à ignorer.
 - Une anomalie sur un appareil se vérifie sur un appareil ; un test vert ne prouve pas que ça marche.
-- Un code HTTP 401 ou 403 est une réponse ; une coupure réseau n'en est pas une : ne déconnectez
+- Un code HTTP 401 ou 403 est une réponse ; une coupure réseau n'en est pas une : ne déconnecte
   jamais quelqu'un pour une coupure.
 
 ## 4. Où chercher la cause
 
 Chaque zone a sa page de référence avec ses règles : [index du wiki](../../wiki/index.md),
 [règles durables](../../wiki/durable-rules.md), [infrastructure](../../wiki/infrastructure/nginx.md).
-Signaler : ouvrez une *issue* GitHub avec la version de l'application, la plateforme et le journal.
+Signaler : ouvre une *issue* GitHub avec la version de l'application, la plateforme et le journal.

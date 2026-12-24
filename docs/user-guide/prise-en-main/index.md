@@ -14,8 +14,8 @@
 | lancer Canari sur mon ordinateur | [Lancer Canari chez soi](lancer-canari-chez-soi.md) |
 | que faire quand quelque chose ne marche pas | [Diagnostiquer un problème](diagnostiquer.md) |
 
-Pour **contribuer** (installer le projet, proposer un changement), lisez
-[CONTRIBUTING.md](../../../CONTRIBUTING.md). Pour **reprendre le projet** comme responsable, lisez
-[le guide de passation](../passation.md). Un bug ou une idée : ouvrez une *issue* GitHub.
+Pour **contribuer** (installer le projet, proposer un changement), lis
+[CONTRIBUTING.md](../../../CONTRIBUTING.md). Pour **reprendre le projet** comme responsable, lis
+[le guide de passation](../passation.md). Un bug ou une idée : ouvre une *issue* GitHub.
 
 La documentation technique complète est dans [la carte du wiki](../../wiki/index.md).
