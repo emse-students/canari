@@ -401,6 +401,52 @@ while IFS=$'\t' read -r key prod dev source note; do
   WRITE_VALUES+=("$value")
 done <"$MANIFEST"
 
+# ── The access token's HS256 window, judged against the clock of THIS render ───────────────────────
+# docs/wiki/access-token-keys.md. While core-service has no ACCESS_TOKEN_SIGNING_KEY it signs HS256,
+# which every verifier refuses once ACCESS_TOKEN_LEGACY_HS256_UNTIL has passed: a 401, renew, 401 loop
+# for everybody, and a core restart that refuses to start. So that state is made impossible HERE, not
+# merely loud in the services: a deploy that leaves it reachable is refused before any container is
+# touched.
+#   - no signing key: the window must be open at least one access-token lifetime ahead (step 1);
+#   - a signing key: the window, if set, must be open at least one lifetime ahead (step 2 sets it to
+#     the deploy plus two hours); unset is the final state, HS256 refused from the start. A stale
+#     deadline left behind after step 3 is cleared by the lead, so a redeploy never runs on a lie;
+#   - either way the deadline is within 30 days (a milliseconds value is a typo).
+# TTL below is ACCESS_TOKEN_TTL_SECONDS (apps/core-service/src/auth/token-lifetimes.ts, asserted equal
+# by deploy-env.test.sh). RENDER_ENV_NOW is the clock the tests inject; a deploy never sets it.
+ACCESS_TOKEN_TTL=3600
+ACCESS_TOKEN_MAX_AHEAD=$((30 * 24 * 3600))
+check_access_token_window() {
+  local signing until now ahead
+  signing="$(secret_value ACCESS_TOKEN_SIGNING_KEY)"
+  until="$(secret_value ACCESS_TOKEN_LEGACY_HS256_UNTIL)"
+  now="${RENDER_ENV_NOW:-$(date +%s)}"
+  if [ -n "$(secret_value ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER)" ]; then
+    printf '::error::ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER is the local stack'"'"'s override and a deployed estate refuses it\n' >&2
+    MISSING=1
+  fi
+  if [ -n "$until" ] && ! [[ "$until" =~ ^[0-9]{1,12}$ ]]; then
+    printf '::error::ACCESS_TOKEN_LEGACY_HS256_UNTIL is not unix seconds for the %s environment\n' "$ENVIRONMENT" >&2
+    MISSING=1
+    return
+  fi
+  if [ -n "$until" ] && [ "$until" -gt $((now + ACCESS_TOKEN_MAX_AHEAD)) ]; then
+    printf '::error::ACCESS_TOKEN_LEGACY_HS256_UNTIL is more than 30 days ahead for the %s environment (a milliseconds value?)\n' "$ENVIRONMENT" >&2
+    MISSING=1
+  fi
+  ahead=-1
+  [ -n "$until" ] && ahead=$((until - now))
+  if [ -z "$signing" ] && [ "$ahead" -lt "$ACCESS_TOKEN_TTL" ]; then
+    printf '::error::ACCESS_TOKEN_SIGNING_KEY is not set for the %s environment and the HS256 window (ACCESS_TOKEN_LEGACY_HS256_UNTIL) is closed or closes within one access-token lifetime: core-service would sign HS256 tokens every verifier refuses - set the signing key (step 2) or push the deadline out\n' "$ENVIRONMENT" >&2
+    MISSING=1
+  fi
+  if [ -n "$signing" ] && [ -n "$until" ] && [ "$ahead" -lt "$ACCESS_TOKEN_TTL" ]; then
+    printf '::error::ACCESS_TOKEN_SIGNING_KEY is set for the %s environment but the HS256 window closes in less than one access-token lifetime (or has closed): set the deadline to this deploy plus two hours (step 2), or clear it once step 3 is over\n' "$ENVIRONMENT" >&2
+    MISSING=1
+  fi
+}
+check_access_token_window
+
 if [ "$MISSING" -ne 0 ]; then
   printf '::error::refusing to write %s - the environment is incomplete and a partial .env starts, and is wrong\n' \
     "$OUT" >&2

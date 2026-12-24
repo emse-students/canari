@@ -14,6 +14,9 @@ import { Logger } from '@nestjs/common';
 
 const logger = new Logger('AccessKeys');
 
+/** The furthest ahead the window's deadline may be set: 30 days (a milliseconds value is a typo). */
+export const MAX_WINDOW_AHEAD_SECONDS = 30 * 24 * 3600;
+
 /** The keys one process verifies with. */
 export interface AccessKeys {
   /** The issuer's public key, or null while an estate is still inside the window with none set. */
@@ -32,11 +35,26 @@ export function loadAccessKeys(env: NodeJS.ProcessEnv, nowSec: number): AccessKe
   logger.debug('[access-keys] reading the verification keys');
   let legacy: AccessKeys['legacy'] = null;
   const untilRaw = env.ACCESS_TOKEN_LEGACY_HS256_UNTIL?.trim();
-  if (untilRaw) {
+  let untilSec: number | null = null;
+  if (env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER === '1') {
+    // The local stack and the specs only: production's compose and deploy render never carry it.
+    logger.warn('[access-keys] HS256 window held open for ever (local/test override)');
+    untilSec = Number.MAX_SAFE_INTEGER;
+  } else if (untilRaw) {
+    // Judged whatever JWT_SECRET holds, so an empty secret never hides a typo.
     if (!/^\d+$/.test(untilRaw)) {
       throw new Error(`ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is not unix seconds`);
     }
-    if (env.JWT_SECRET) legacy = { secret: env.JWT_SECRET, untilSec: Number(untilRaw) };
+    untilSec = Number(untilRaw);
+    if (untilSec > nowSec + MAX_WINDOW_AHEAD_SECONDS) {
+      throw new Error(
+        `ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is more than 30 days ahead (a milliseconds value?)`
+      );
+    }
+  }
+  if (untilSec !== null) {
+    if (env.JWT_SECRET) legacy = { secret: env.JWT_SECRET, untilSec };
+    else logger.error('[access-keys] a HS256 window is set but JWT_SECRET is empty');
   }
   let publicKey: KeyObject | null = null;
   const publicB64 = env.ACCESS_TOKEN_PUBLIC_KEY?.trim();
@@ -46,8 +64,11 @@ export function loadAccessKeys(env: NodeJS.ProcessEnv, nowSec: number): AccessKe
       format: 'der',
       type: 'spki',
     });
-    if (publicKey.asymmetricKeyType !== 'ec') {
-      throw new Error('ACCESS_TOKEN_PUBLIC_KEY is not an EC (P-256) key');
+    if (
+      publicKey.asymmetricKeyType !== 'ec' ||
+      publicKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1'
+    ) {
+      throw new Error('ACCESS_TOKEN_PUBLIC_KEY is not a P-256 key');
     }
   }
   const windowOpen = legacy !== null && nowSec < legacy.untilSec;
@@ -77,6 +98,7 @@ export function accessKeys(env: NodeJS.ProcessEnv = process.env): AccessKeys {
     env.JWT_SECRET,
     env.ACCESS_TOKEN_PUBLIC_KEY,
     env.ACCESS_TOKEN_LEGACY_HS256_UNTIL,
+    env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER,
   ].join('|');
   if (cached?.fingerprint !== fingerprint) {
     cached = { fingerprint, keys: loadAccessKeys(env, Math.floor(Date.now() / 1000)) };

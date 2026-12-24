@@ -483,7 +483,8 @@ export class AuthController {
       this.accessKeys,
       { sub: userId, admin, type: 'access', sid: sessionId, rti: refreshTokenId },
       this.jwtSecret,
-      ACCESS_TOKEN_TTL_SECONDS
+      ACCESS_TOKEN_TTL_SECONDS,
+      Math.floor(Date.now() / 1000)
     );
   }
 

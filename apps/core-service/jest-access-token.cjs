@@ -6,4 +6,4 @@
  * a token the controller accepts, so the window is held open far ahead for them; the spec of the keys
  * (`access-token-keys.spec.ts`) passes its own environment and never reads this one.
  */
-process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL = '4102444800';
+process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER = '1';

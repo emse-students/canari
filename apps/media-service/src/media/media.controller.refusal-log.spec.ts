@@ -71,6 +71,8 @@ describe('a refused request', () => {
   it('is logged at ERROR, as a 500, when no key can verify - a fault of the service, never a 401', () => {
     const prevUntil = process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
     delete process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    const prevForever = process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     try {
@@ -82,7 +84,10 @@ describe('a refused request', () => {
       );
       expect(warn).not.toHaveBeenCalled();
     } finally {
-      process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL = prevUntil;
+      if (prevUntil !== undefined) process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL = prevUntil;
+      if (prevForever !== undefined) {
+        process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER = prevForever;
+      }
       error.mockRestore();
     }
   });

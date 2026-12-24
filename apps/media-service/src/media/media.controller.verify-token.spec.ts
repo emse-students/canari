@@ -20,7 +20,12 @@ const verify = (r: Request) =>
   (controller as unknown as { verifyToken: (r: Request) => string }).verifyToken(r);
 const bearer = { headers: { authorization: 'Bearer a.b.c' } } as unknown as Request;
 
-const KEY_VARS = ['JWT_SECRET', 'ACCESS_TOKEN_PUBLIC_KEY', 'ACCESS_TOKEN_LEGACY_HS256_UNTIL'];
+const KEY_VARS = [
+  'JWT_SECRET',
+  'ACCESS_TOKEN_PUBLIC_KEY',
+  'ACCESS_TOKEN_LEGACY_HS256_UNTIL',
+  'ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER',
+];
 const prev = Object.fromEntries(KEY_VARS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEY_VARS) {
@@ -33,6 +38,7 @@ describe('MediaController bearer check', () => {
   it('answers 500 when there is no way to verify a token', () => {
     delete process.env.ACCESS_TOKEN_PUBLIC_KEY;
     delete process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
     expect(() => verify(bearer)).toThrow(InternalServerErrorException);
   });
 

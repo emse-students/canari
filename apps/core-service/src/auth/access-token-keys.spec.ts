@@ -1,12 +1,14 @@
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Logger } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 import {
   AccessTokenRefusal,
   accessTokenKeys,
   loadAccessTokenKeys,
   signAccessJwt,
+  signingGapReport,
   verifyAccessJwt,
 } from './access-token-keys';
 
@@ -42,7 +44,7 @@ const claims = { sub: 'user-1', type: 'access', iat: NOW - 10 };
 describe('access token keys', () => {
   it('signs ES256 under the private key and verifies it with the public key alone', () => {
     const signer = loadAccessTokenKeys(envInWindow(NOW + 3600), NOW);
-    const token = signAccessJwt(signer, claims, SECRET, 3600);
+    const token = signAccessJwt(signer, claims, SECRET, 3600, NOW);
     expect(jwt.decode(token, { complete: true })?.header.alg).toBe('ES256');
 
     const verifier = loadAccessTokenKeys(verifierEnv(), NOW, VERIFIES);
@@ -83,7 +85,7 @@ describe('access token keys', () => {
         );
       }
       const signer = loadAccessTokenKeys(envInWindow(until), NOW);
-      const fresh = signAccessJwt(signer, claims, SECRET, 7200);
+      const fresh = signAccessJwt(signer, claims, SECRET, 7200, NOW);
       expect(verifyAccessJwt<{ sub: string }>(keys, fresh, until + 60).sub).toBe('user-1');
     });
 
@@ -98,7 +100,7 @@ describe('access token keys', () => {
   it('judges expiry by the injected clock, and not at all when told to ignore it', () => {
     const keys = loadAccessTokenKeys(verifierEnv(), NOW, VERIFIES);
     const signer = loadAccessTokenKeys(envInWindow(NOW + 3600), NOW);
-    const token = signAccessJwt(signer, { ...claims, iat: NOW }, SECRET, 3600);
+    const token = signAccessJwt(signer, { ...claims, iat: NOW }, SECRET, 3600, NOW);
     expect(() => verifyAccessJwt(keys, token, NOW + 3601)).toThrow(
       expect.objectContaining({ reason: 'expired' })
     );
@@ -116,7 +118,7 @@ describe('access token keys', () => {
       },
       NOW
     );
-    const token = signAccessJwt(step1, claims, SECRET, 3600);
+    const token = signAccessJwt(step1, claims, SECRET, 3600, NOW);
     expect(jwt.decode(token, { complete: true })?.header.alg).toBe('HS256');
     // The window closed and still no private key: this service could sign nothing, so it refuses.
     expect(() =>
@@ -125,6 +127,73 @@ describe('access token keys', () => {
         NOW
       )
     ).toThrow(/could sign no access token/);
+  });
+
+  it('refuses to sign past the deadline with no private key, and says so at ERROR', () => {
+    const until = NOW + 600;
+    const step1 = loadAccessTokenKeys(
+      {
+        JWT_SECRET: SECRET,
+        ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey),
+        ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(until),
+      },
+      NOW
+    );
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      // One second before the deadline it still signs (HS256); AT the deadline it refuses, typed.
+      expect(jwt.decode(signAccessJwt(step1, claims, SECRET, 60, until - 1))).toBeTruthy();
+      expect(() => signAccessJwt(step1, claims, SECRET, 60, until)).toThrow(
+        expect.objectContaining({ reason: 'signing-unavailable' })
+      );
+      expect(() => signAccessJwt(step1, claims, SECRET, 60, until + 86_400)).toThrow(
+        AccessTokenRefusal
+      );
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('CANNOT SIGN'));
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('CLOSED'));
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('names the gap before it bites: hours left and no signing key', () => {
+    expect(signingGapReport({ secret: SECRET, untilSec: NOW + 5 * 3600 + 10 }, NOW)).toBe(
+      'HS256 window closes in 5 h and no signing key is set.'
+    );
+    expect(signingGapReport(null, NOW)).toMatch(/nothing can be signed/);
+  });
+
+  it('bounds the deadline to 30 days ahead, whatever JWT_SECRET holds, and checks the curve', () => {
+    const millis = String(NOW * 1000);
+    expect(() =>
+      loadAccessTokenKeys(
+        { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: millis },
+        NOW,
+        VERIFIES
+      )
+    ).toThrow(/30 days/);
+    expect(() =>
+      loadAccessTokenKeys(
+        { ...verifierEnv(), JWT_SECRET: '', ACCESS_TOKEN_LEGACY_HS256_UNTIL: millis },
+        NOW,
+        VERIFIES
+      )
+    ).toThrow(/30 days/);
+    expect(() =>
+      loadAccessTokenKeys(
+        { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 30 * 24 * 3600) },
+        NOW,
+        VERIFIES
+      )
+    ).not.toThrow();
+    const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' });
+    expect(() =>
+      loadAccessTokenKeys(
+        { JWT_SECRET: SECRET, ACCESS_TOKEN_PUBLIC_KEY: publicB64(p384.publicKey) },
+        NOW,
+        VERIFIES
+      )
+    ).toThrow(/not a P-256 key/);
   });
 
   it('refuses to start when it could verify nothing, or when the keys disagree or are malformed', () => {
@@ -147,9 +216,10 @@ describe('access token keys', () => {
   });
 
   it('caches per environment: a changed environment reads its own keys', () => {
-    const a = accessTokenKeys({ ...verifierEnv(4_102_444_800) });
-    expect(accessTokenKeys({ ...verifierEnv(4_102_444_800) })).toBe(a);
-    expect(accessTokenKeys({ ...verifierEnv(4_102_444_801) })).not.toBe(a);
+    const forever = { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '1' };
+    const a = accessTokenKeys({ ...forever });
+    expect(accessTokenKeys({ ...forever })).toBe(a);
+    expect(accessTokenKeys({ ...forever, JWT_SECRET: 'another' })).not.toBe(a);
   });
 
   it('agrees with the vectors chat-gateway and call-service verify', () => {

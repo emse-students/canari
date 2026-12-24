@@ -246,7 +246,7 @@ mod tests {
     fn an_empty_secret_accepts_nothing() {
         // No secret means no legacy half, and no public key means nothing else: the verifier is
         // refused at boot rather than built to refuse every member.
-        assert!(AccessKeys::parse(None, "", Some("4000000000"), NOW).is_err());
+        assert!(AccessKeys::parse(None, "", Some("1800000100"), false, NOW).is_err());
     }
 
     #[test]

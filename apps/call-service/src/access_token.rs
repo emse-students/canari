@@ -23,6 +23,10 @@ use serde::{Deserialize, Serialize};
 /// Seconds an expired token is still honoured, the leeway every verifier of this estate has always had.
 const EXPIRY_LEEWAY_SECS: u64 = 60;
 
+/// The furthest ahead a window deadline may be set: 30 days. A value past it is a typo (unix
+/// MILLISECONDS are 1000 times larger), and an HS256 window that long is no rolling migration.
+const MAX_WINDOW_AHEAD_SECS: u64 = 30 * 24 * 3600;
+
 /// The fixed prefix of a P-256 SubjectPublicKeyInfo: everything before the 65-byte uncompressed point.
 const P256_SPKI_PREFIX: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
@@ -100,15 +104,20 @@ impl AccessKeys {
             std::env::var("ACCESS_TOKEN_LEGACY_HS256_UNTIL")
                 .ok()
                 .as_deref(),
+            std::env::var("ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER").as_deref() == Ok("1"),
             now,
         )
     }
 
-    /// [`AccessKeys::from_env`] with its inputs given, for a test.
+    /// [`AccessKeys::from_env`] with its inputs given, for a test. `forever` is the local-stack and
+    /// test override (`ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=1`): an HS256 window that never
+    /// closes, which only the local compose file and the CI probe pass - production's compose and its
+    /// deploy render never carry it, so a deployed estate cannot hold one open by mistake.
     pub fn parse(
         public_b64: Option<&str>,
         jwt_secret: &str,
         legacy_until: Option<&str>,
+        forever: bool,
         now: u64,
     ) -> Result<Self, String> {
         tracing::debug!("[access-token] reading the verification keys");
@@ -116,17 +125,44 @@ impl AccessKeys {
             Some(b64) => Some(DecodingKey::from_ec_der(&point_of_spki(b64)?)),
             None => None,
         };
-        let legacy = match legacy_until.map(str::trim).filter(|v| !v.is_empty()) {
-            Some(raw) if !jwt_secret.is_empty() => {
-                let until = raw.parse::<u64>().map_err(|_| {
-                    format!("ACCESS_TOKEN_LEGACY_HS256_UNTIL={raw:?} is not unix seconds")
-                })?;
-                Some(Legacy {
-                    secret: jwt_secret.as_bytes().to_vec(),
-                    until,
-                })
+        // THE DEADLINE IS READ AND JUDGED BEFORE ANYTHING ELSE, secret or not: a malformed or absurd
+        // value is said loudly here, never skipped because `JWT_SECRET` happens to be empty.
+        let until = if forever {
+            tracing::warn!("[access-token] HS256 window held open for ever (local/test override)");
+            Some(u64::MAX)
+        } else {
+            match legacy_until.map(str::trim).filter(|v| !v.is_empty()) {
+                Some(raw) => {
+                    let until = raw.parse::<u64>().map_err(|_| {
+                        let e =
+                            format!("ACCESS_TOKEN_LEGACY_HS256_UNTIL={raw:?} is not unix seconds");
+                        tracing::error!("{e}");
+                        e
+                    })?;
+                    if until > now.saturating_add(MAX_WINDOW_AHEAD_SECS) {
+                        let e = format!(
+                            "ACCESS_TOKEN_LEGACY_HS256_UNTIL={until} is more than 30 days ahead (a milliseconds value?)"
+                        );
+                        tracing::error!("{e}");
+                        return Err(e);
+                    }
+                    Some(until)
+                }
+                None => None,
             }
-            _ => None,
+        };
+        let legacy = match until {
+            Some(until) if !jwt_secret.is_empty() => Some(Legacy {
+                secret: jwt_secret.as_bytes().to_vec(),
+                until,
+            }),
+            Some(_) => {
+                tracing::error!(
+                    "[access-token] a HS256 window is set but JWT_SECRET is empty: no legacy token can verify"
+                );
+                None
+            }
+            None => None,
         };
         let window_open = legacy.as_ref().is_some_and(|l| now < l.until);
         if public.is_none() && !window_open {
@@ -257,7 +293,7 @@ mod tests {
     }
 
     fn keys(public: &str, until: Option<&str>, now: u64) -> AccessKeys {
-        AccessKeys::parse(Some(public), SECRET, until, now).unwrap()
+        AccessKeys::parse(Some(public), SECRET, until, false, now).unwrap()
     }
 
     fn issuer() -> String {
@@ -368,12 +404,60 @@ mod tests {
 
     #[test]
     fn a_verifier_that_could_verify_nothing_refuses_to_exist() {
-        assert!(AccessKeys::parse(None, SECRET, None, NOW).is_err());
+        assert!(AccessKeys::parse(None, SECRET, None, false, NOW).is_err());
         // A window already closed at boot is no way to verify either.
-        assert!(AccessKeys::parse(None, SECRET, Some("1000"), NOW).is_err());
-        assert!(AccessKeys::parse(None, SECRET, Some(&(NOW + 1).to_string()), NOW).is_ok());
-        assert!(AccessKeys::parse(Some("not-base64!"), SECRET, None, NOW).is_err());
-        assert!(AccessKeys::parse(Some("AAAA"), SECRET, None, NOW).is_err());
-        assert!(AccessKeys::parse(Some(&issuer()), SECRET, Some("soon"), NOW).is_err());
+        assert!(AccessKeys::parse(None, SECRET, Some("1000"), false, NOW).is_err());
+        assert!(AccessKeys::parse(None, SECRET, Some(&(NOW + 1).to_string()), false, NOW).is_ok());
+        assert!(AccessKeys::parse(Some("not-base64!"), SECRET, None, false, NOW).is_err());
+        assert!(AccessKeys::parse(Some("AAAA"), SECRET, None, false, NOW).is_err());
+        assert!(AccessKeys::parse(Some(&issuer()), SECRET, Some("soon"), false, NOW).is_err());
+    }
+
+    #[test]
+    fn a_malformed_or_absurd_deadline_is_refused_even_with_an_empty_secret() {
+        let public = issuer();
+        // Said loudly whatever JWT_SECRET holds: an empty secret must not hide a typo.
+        assert!(AccessKeys::parse(Some(&public), "", Some("soon"), false, NOW).is_err());
+        // Unix MILLISECONDS, the classic typo, are 30 days ahead many times over.
+        let millis = (NOW * 1000).to_string();
+        assert!(AccessKeys::parse(Some(&public), SECRET, Some(&millis), false, NOW).is_err());
+        assert!(AccessKeys::parse(Some(&public), "", Some(&millis), false, NOW).is_err());
+        // 30 days exactly is the edge of what is allowed.
+        let edge = (NOW + 30 * 24 * 3600).to_string();
+        assert!(AccessKeys::parse(Some(&public), SECRET, Some(&edge), false, NOW).is_ok());
+        let past = (NOW + 30 * 24 * 3600 + 1).to_string();
+        assert!(AccessKeys::parse(Some(&public), SECRET, Some(&past), false, NOW).is_err());
+    }
+
+    #[test]
+    fn the_local_override_holds_the_window_open_and_only_then() {
+        let k = AccessKeys::parse(None, SECRET, None, true, NOW).unwrap();
+        let token = hs_token(Some("access"), 4_000_000_000);
+        assert!(k.decode_access(&token, NOW).is_ok());
+        assert!(k.decode_access(&token, 3_000_000_000).is_ok());
+    }
+
+    #[test]
+    fn an_hs256_token_keyed_with_the_public_keys_bytes_is_refused() {
+        // The classic algorithm confusion: the verifier's PUBLIC key bytes used as an HMAC secret.
+        let k = keys(&issuer(), Some(&(NOW + 60).to_string()), NOW);
+        let claims = Claims {
+            sub: "user-1".into(),
+            exp: 4_000_000_000,
+            kind: Some("access".into()),
+        };
+        let spki = BASE64.decode(issuer()).unwrap();
+        for key in [spki.clone(), spki[26..].to_vec(), issuer().into_bytes()] {
+            let token = encode(
+                &Header::new(Algorithm::HS256),
+                &claims,
+                &EncodingKey::from_secret(&key).unwrap(),
+            )
+            .unwrap();
+            assert!(matches!(
+                k.decode_access(&token, NOW),
+                Err(TokenRejection::Invalid(_))
+            ));
+        }
     }
 }

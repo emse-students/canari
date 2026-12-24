@@ -154,6 +154,44 @@ describe('ES256 access tokens (core-service signs, this service holds the public
     expect(() => subjectOfAccessToken(confused, keys, NOW)).toThrow('Invalid JWT signature');
   });
 
+  it('bounds the deadline to 30 days ahead, whatever JWT_SECRET holds, and checks the curve', () => {
+    const millis = String(NOW * 1000);
+    const pub = publicB64(issuer.publicKey);
+    expect(() =>
+      loadAccessKeys(
+        {
+          JWT_SECRET: SECRET,
+          ACCESS_TOKEN_PUBLIC_KEY: pub,
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: millis,
+        },
+        NOW
+      )
+    ).toThrow(/30 days/);
+    expect(() =>
+      loadAccessKeys(
+        { JWT_SECRET: '', ACCESS_TOKEN_PUBLIC_KEY: pub, ACCESS_TOKEN_LEGACY_HS256_UNTIL: millis },
+        NOW
+      )
+    ).toThrow(/30 days/);
+    expect(() =>
+      loadAccessKeys(
+        {
+          JWT_SECRET: SECRET,
+          ACCESS_TOKEN_PUBLIC_KEY: pub,
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 30 * 24 * 3600),
+        },
+        NOW
+      )
+    ).not.toThrow();
+    const p384 = crypto.generateKeyPairSync('ec', { namedCurve: 'P-384' });
+    expect(() =>
+      loadAccessKeys(
+        { JWT_SECRET: SECRET, ACCESS_TOKEN_PUBLIC_KEY: publicB64(p384.publicKey) },
+        NOW
+      )
+    ).toThrow(/not a P-256 key/);
+  });
+
   it('refuses to be built when it could verify nothing', () => {
     expect(() => loadAccessKeys({ JWT_SECRET: SECRET }, NOW)).toThrow(/no way to verify/);
     expect(() =>

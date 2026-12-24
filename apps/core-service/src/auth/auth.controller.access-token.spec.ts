@@ -60,6 +60,7 @@ describe('AuthController access tokens (ES256)', () => {
     process.env.ACCESS_TOKEN_PUBLIC_KEY = b64(issuer.publicKey, 'spki');
     // The window is closed by default here: each case that needs it opens it.
     delete process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
   });
 
   afterEach(() => {
@@ -68,7 +69,8 @@ describe('AuthController access tokens (ES256)', () => {
     delete process.env.ALLOW_INSECURE_COOKIES;
     delete process.env.ACCESS_TOKEN_SIGNING_KEY;
     delete process.env.ACCESS_TOKEN_PUBLIC_KEY;
-    process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL = '4102444800';
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER = '1';
   });
 
   const claims = { sub: 'user-1', type: 'access', sid: SID, iat: NOW_MS / 1000 };

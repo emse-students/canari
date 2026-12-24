@@ -120,7 +120,7 @@ TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED
 # ACCESS_TOKEN_SIGNING_KEY because it is the PRIVATE half that signs every access token of production
 # (docs/wiki/sessions.md, "Access tokens are signed with a private key"): a laptop holding it could sign in as
 # anybody. Its public half and the rolling-window deadline go blank with it: the local stack then signs and
-# verifies HS256 under its own regenerated JWT_SECRET (the compose file's own far deadline).
+# verifies HS256 under its own regenerated JWT_SECRET (the compose file's own ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER override).
 # MIGALLERY_NOTICE_KEY because it is the credential MiGallery presents to PRODUCTION's notice route: a local
 # stack answers 404 there (unset), so a local mistake can never be told of a real person's photos.
 # MICONNECT_READER_TOKEN because it reads every MiConnect account: read-only, still personal data.

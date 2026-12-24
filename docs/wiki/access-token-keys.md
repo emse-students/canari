@@ -61,6 +61,24 @@ public half of its private key, and refuses to start without the private key onc
 
 A step 2 BEFORE step 1 would make an old verifier reject every new token: the order is the whole point.
 
+## The state that must not exist, made impossible at the deploy
+
+While core-service has no private key it signs HS256, which every verifier refuses once the deadline has passed: a
+401, renew, 401 loop for everybody, and a core restart that refuses to start. A check only in the services would
+come too late, so **`infrastructure/deploy/render-env.sh` refuses the deploy** (before any container is touched,
+judged against the clock of the render):
+
+- no `ACCESS_TOKEN_SIGNING_KEY` and a window closed or closing within one access-token lifetime (3600 s,
+  asserted equal to `token-lifetimes.ts` by `deploy-env.test.sh`);
+- a signing key with a window that closes within one lifetime or has closed (step 2 sets it to the deploy plus two
+  hours; clear it after step 3; a signing key with NO window is the final state and renders);
+- a deadline more than 30 days ahead (a milliseconds typo) or not a whole number, and the local override.
+
+The services add their own lines: a deadline more than 30 days ahead is refused at boot in all four verifiers, whatever
+`JWT_SECRET` holds; core-service's `signAccessJwt` takes the clock and, past the deadline with no private key, signs
+nothing, says so at `error` and throws a typed `signing-unavailable` refusal; inside the last 24 hours an hourly
+warning names `HS256 window closes in N h and no signing key is set`, and the boot line says the same.
+
 ## What the lead provisions, once per estate (never an agent)
 
 Production and dev each get their OWN pair (dev's token must be refused by production). Generate, store as
@@ -76,7 +94,7 @@ rm access.pem
 Names per environment: `ACCESS_TOKEN_SIGNING_KEY`, `ACCESS_TOKEN_PUBLIC_KEY`, `ACCESS_TOKEN_LEGACY_HS256_UNTIL` on
 production, the same prefixed `DEV_` on dev ([MIGRATION](../../infrastructure/MIGRATION.md), the secret-levels table).
 `ACCESS_TOKEN_PUBLIC_KEY` is a `required` row of `env-manifest.tsv`: a deploy without it fails BEFORE any container is
-touched. The local stack needs none: its compose file holds the window open far ahead and core-service signs HS256
+touched. The local stack needs none: its compose file sets `ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=1` (a window that never closes, which no production compose line or deploy render carries, and the render refuses) and core-service signs HS256
 under the local `JWT_SECRET` (`env-from-prod.sh` blanks all three, so a production private key never lands on a laptop).
 
 A rotation: generate a new pair and redeploy; tokens of the old key are refused and each client renews through its
@@ -94,7 +112,7 @@ so nobody is signed out.
   clock injected), an HS256 token keyed with the public key's bytes is refused (no algorithm confusion), and a verifier
   with nothing to verify with does not start.
 - The specs of these services sign HS256, so their jest setup (`jest-access-token.cjs`, `jest.temp-cwd.cjs`) and the
-  call-service test binary hold the window open far ahead; the specs of the keys use their own environment.
+  call-service test binary hold the window open with `ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=1`; the specs of the keys use their own environment.
 
 ## What is left
 
