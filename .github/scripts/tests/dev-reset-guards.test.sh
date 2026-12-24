@@ -338,14 +338,25 @@ fi
 
 # THE RESET RUNS THE OWNER'S HOLD TOO. A held file NEWER than every baseline (a file no baseline replaces,
 # so the runner examines it like any other) that the ledger has not recorded refuses the reset before it
-# applies, truncates or seeds anything, and the services come back. The file is SYNTHETIC and removed right
-# after: every real held file is inside a baseline, where a missing ledger row is a different refusal
-# (BASELINE_PARTIAL_LEDGER), which would not prove the hold.
+# applies, truncates or seeds anything, and the services come back. The file is SYNTHETIC, and it is
+# written into a TEMPORARY MIRROR of the tree (the script derives its root from its own location), NEVER
+# into the tracked one: an interrupted run once left it there and a later `git add -A` committed it
+# (2026-12-24). Every real held file is inside a baseline, where a missing ledger row is a different
+# refusal (BASELINE_PARTIAL_LEDGER), which would not prove the hold.
+mirror="$TMP/mirror"
+mkdir -p "$mirror/apps"
+cp -r infrastructure "$mirror/infrastructure"
+for app in apps/*/; do
+  if [ -d "${app}src/migrations" ]; then
+    mkdir -p "$mirror/${app}src"
+    cp -r "${app}src/migrations" "$mirror/${app}src/migrations"
+  fi
+done
 held_file='apps/core-service/src/migrations/999_synthetic_held_for_the_reset_test.sql'
-printf -- '-- canari:hold-for-owner: synthetic file of dev-reset-guards.test.sh, removed by it\nSELECT 1;\n' >"$held_file"
-if STUB_LEDGER="$stub_ledger" STUB_LOG="$TMP/held.log" \
+printf -- '-- canari:hold-for-owner: synthetic file of dev-reset-guards.test.sh, lives in a temp mirror only\nSELECT 1;\n' >"$mirror/$held_file"
+if (cd "$mirror" && STUB_LEDGER="$stub_ledger" STUB_LOG="$TMP/held.log" \
   STUB_STREAM="$TMP/held.stream" STUB_PROJECT=canari-dev STUB_USERS="$seed_users" \
-  PATH="$TMP/bin:$PATH" bash "$SCRIPT" </dev/null >"$TMP/held.out" 2>&1; then
+  PATH="$TMP/bin:$PATH" bash "$SCRIPT" </dev/null >"$TMP/held.out" 2>&1); then
   fail "the reset applied past an unrecorded held migration"
 else
   if grep -q "::error::$held_file is HELD" "$TMP/held.out" && [ ! -s "$TMP/held.stream" ] &&
@@ -355,7 +366,12 @@ else
     fail "the reset's refusal of a held migration is missing, late or left the services down: $(tail -3 "$TMP/held.out")"
   fi
 fi
-rm -f "$held_file"
+# A test never writes into the tracked tree: the real migrations folder must not hold the synthetic file.
+if [ ! -e "$held_file" ] && [ -z "$(git status --porcelain -- 'apps/*/src/migrations' 2>/dev/null)" ]; then
+  ok "the real migrations folders are untouched by the held-migration case"
+else
+  fail "the held-migration case left a file in the real migrations folders"
+fi
 
 printf '\n'
 if [ "$failures" -gt 0 ]; then
