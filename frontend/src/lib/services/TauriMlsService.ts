@@ -396,9 +396,10 @@ export class TauriMlsService extends BaseMlsService {
         this.disconnectCallback?.();
         return;
       }
-      this.ws.send(JSON.stringify({ type: 'ping' })).catch(() => {
-        /* socket closed between check and send */
-      });
+      this.ws
+        .send(JSON.stringify({ type: 'ping' }))
+        // The socket closed between the check and the send: the close handler owns the reconnect.
+        .catch(swallowed('[WS]', 'keepalive ping', 'd'));
     }, 8_000); // data frame bypasses nginx proxy_read_timeout; keeps presence TTL fresh
   }
 
@@ -698,9 +699,9 @@ export class TauriMlsService extends BaseMlsService {
   /** Sends a disconnect control frame over the native WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
     if (this.ws && this.claimDeparture(this.ws)) {
-      this.ws.send(JSON.stringify({ type: 'disconnect' })).catch(() => {
-        // Best-effort - ignore if the socket is already closing
-      });
+      this.ws
+        .send(JSON.stringify({ type: 'disconnect' }))
+        .catch(swallowed('[WS]', 'disconnect control frame (socket already closing?)', 'd'));
     }
   }
 
@@ -870,9 +871,8 @@ export class TauriMlsService extends BaseMlsService {
     if (this.ws) {
       this.ws
         .send(JSON.stringify({ type: 'typing', groupId, state: isTyping ? 'start' : 'stop' }))
-        .catch(() => {
-          // Best-effort - typing is non-critical
-        });
+        // Best-effort: typing is non-critical.
+        .catch(swallowed('[WS]', 'typing signal', 'd'));
     }
   }
 

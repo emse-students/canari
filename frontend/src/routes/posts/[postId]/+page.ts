@@ -1,6 +1,7 @@
 import { getPost, type PostEntity } from '$lib/posts/api';
 import type { SeoMeta } from '$lib/seo/types';
 import type { PageLoad } from './$types';
+import { swallowed, routineFailure } from '$lib/utils/swallowed';
 
 export const load: PageLoad = async ({ params }) => {
   // THE POST IS A PROMISE HANDED TO THE PAGE, NOT AWAITED HERE (WP-NAV-1). Awaited, the click on a
@@ -15,7 +16,11 @@ export const load: PageLoad = async ({ params }) => {
   //
   // A refusal is not distinguished from an absent post on purpose: the page shows its "not found"
   // state rather than a hard 404, and it has done so since this route existed.
-  const post: Promise<PostEntity | null> = getPost(params.postId).catch(() => null);
+  const post: Promise<PostEntity | null> = getPost(params.postId).catch((e: unknown) => {
+    // The page renders "not found" for both; the line keeps the cause (a refusal or a lost link).
+    swallowed('[POST]', `read of post ${params.postId.slice(0, 8)}`, 'd', routineFailure)(e);
+    return null;
+  });
 
   // The title and path are known without the post. The description used to be cut from its text; this
   // route is `ssr = false` and behind sign-in, so no crawler or link preview ever read it.

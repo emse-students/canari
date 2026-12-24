@@ -1576,7 +1576,8 @@ export async function loginImpl(
         );
       if (loginAbort.signal.aborted) {
         onAbort();
-        void work.catch(() => {});
+        // The login was cancelled first: the late answer is dropped, its failure only logged.
+        void work.catch(swallowed('[LOGIN]', `${stage} after the sign-out cancelled it`, 'd'));
         return;
       }
       loginAbort.signal.addEventListener('abort', onAbort, { once: true });

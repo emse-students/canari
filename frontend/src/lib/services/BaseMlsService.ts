@@ -4789,7 +4789,14 @@ export abstract class BaseMlsService implements IMlsService {
       // only for a row the SOCKET took in (`PULL_CROSSED_A_LIVE_ACK`); a lower bound for a later
       // page, which may leave after more acks - never claimed as more.
       const listedAfterAck = this.ackSerial;
-      await flush.catch(() => {});
+      await flush.catch(
+        swallowed(
+          '[PENDING]',
+          'ack flush ahead of a pull (the rows stay owed)',
+          'w',
+          routineFailure
+        )
+      );
       try {
         // The per-page silence deadline is the delivery API's own (`PENDING_PAGE_STALL_MS`): it is a
         // property of that request, and a second copy here is a second number to keep true.

@@ -29,6 +29,7 @@ import type { IStorage } from './db/types';
 import { gateStorage } from './db/deviceKeyGate';
 import { observeMessageWrites } from './db/messageWrites';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { swallowed } from '$lib/utils/swallowed';
 
 /**
  * The open store per user, so a second caller joins the first open instead of starting its own.
@@ -107,7 +108,15 @@ export async function closeCachedStore(userId: string): Promise<boolean> {
   if (!cached) return false;
   openStores.delete(userId);
   const closing = (async () => {
-    const store = await cached.catch(() => null);
+    const store = await cached.catch((e: unknown) => {
+      // An open that failed has nothing to close; its own caller saw the failure.
+      swallowed(
+        '[DB]',
+        `close of the cached store of ${userId.slice(0, 8)} skipped, its open failed`,
+        'd'
+      )(e);
+      return null;
+    });
     if (!store) return false;
     await store.close();
     return true;
