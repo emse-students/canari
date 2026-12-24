@@ -5266,7 +5266,7 @@ The native drain classifies each `POST /api/mls/push/send` answer where its stat
   while the activity is resumed, never from the background; every end path (hang-up, page reload,
   Recents, activity destroyed) releases it without waiting on the page. `android.yml` fails a build whose manifest
   disagrees with `CALLS_COMPILED`. Design, Play declaration and the readings owed:
-  [calls](modules/calls.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20).
+  [calls](modules/calls-background.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20).
 
 **THE WORKER LOOKS AT THE QUEUE FIRST, AND ONLY A DRAIN THAT RAN IS AN ATTEMPT (2026-10-01).** It
 used to test WorkManager's `runAttemptCount` before anything else, and that counts every
@@ -6377,7 +6377,7 @@ could not obtain an FCM token either, and therefore received no message notifica
 builds only (2026-10-20, WP-C-BG-I) and is in the COMMITTED plist since the flip PR (2026-10-22).** WKWebView mutes a page's microphone the moment the app is hidden or the
 screen locks unless `UIBackgroundModes` holds `audio` (measured on the iPhone: the process and its
 WebRTC stack kept running, only the capture stopped -
-[calls](modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)). The
+[calls](modules/calls-background.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)). The
 flip made every build able to call, so the committed `Info.plist` declares it and the `ios.yml` patch is
 deleted; the iOS job prints the built app's `UIBackgroundModes` and microphone string, read-only
 (`callsCompiled.test.ts` asserts no build step writes them). **A TestFlight build for EXTERNAL
@@ -6387,7 +6387,7 @@ direct conversation between them, so the reviewer may again find a declared mode
 cannot locate. Internal testers are not reviewed. If an external group is ever added, the answer
 must be ready before submission: a demo pair of dev accounts in the review notes, or the mode left
 out of that group's build. The microphone purpose string names calls since the flip; the stable's review notes are drafted in
-[calls, B14](modules/calls.md#the-drafts-still-owed-2026-10-21).
+[calls, B14](modules/calls-store-answers.md#the-store-answers-b14).
 
 ### Where the three channels actually are - READ THEM, NEVER READ THIS
 

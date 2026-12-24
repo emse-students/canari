@@ -12,7 +12,10 @@
   } from '$lib/associations/api';
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
-  import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
+  import {
+    associationDescriptions,
+    groupAssociationsForSelect,
+  } from '$lib/associations/selectGroups';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
   import { ChevronDown, Landmark } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
@@ -46,6 +49,8 @@
     }
   });
 
+  /** The small line telling homonyms apart, over everything this page lists (disambiguate.ts). */
+  const labels = $derived(associationDescriptions(institutions));
   const myIds = $derived(new Set(myAssociations.map((a) => a.id)));
   const myInstitutions = $derived(groupAssociationsForSelect(myAssociations).institutions);
   const active = $derived(institutions.filter((a) => !a.archived));
@@ -92,6 +97,7 @@
           {#each active as inst (inst.id)}
             <AssociationTile
               association={inst}
+              sublabel={labels.get(inst.id)}
               href="/associations/{encodeURIComponent(inst.slug)}"
               isMember={myIds.has(inst.id)}
             />
@@ -118,6 +124,7 @@
               {#each archived as inst (inst.id)}
                 <AssociationTile
                   association={inst}
+                  sublabel={labels.get(inst.id)}
                   href="/associations/{encodeURIComponent(inst.slug)}"
                 />
               {/each}

@@ -10,7 +10,9 @@ import {
   reelSendPlan,
   reelSendSections,
   REEL_SEND_RECENT_COUNT,
+  sendableSalonIds,
   toggleReelTarget,
+  type ReelSendWorkspace,
 } from './reelSendTargets';
 import { readGroupMembersOnceReady, userIdsOfIdentities } from './reelSendBridge';
 
@@ -44,11 +46,22 @@ describe('isReelSendListed (15.8)', () => {
     expect(isReelSendListed(dm, new Set())).toBe(true);
   });
 
-  it('never lists a salon (RC-8 has not shipped), by type or by its id', () => {
+  it('lists a salon only where the member may post (RC-8), by type or by its id', () => {
     const [, byType] = convo({ id: 'g2', name: 'S', conversationType: 'channel' });
     const [, byId] = convo({ id: 'channel_abc', name: 'S2' });
+    // No sendable salon known: neither is listed.
     expect(isReelSendListed(byType, new Set())).toBe(false);
     expect(isReelSendListed(byId, new Set())).toBe(false);
+    // The same two once the member may post in them.
+    expect(isReelSendListed(byType, new Set(), new Set(['g2']))).toBe(true);
+    expect(isReelSendListed(byId, new Set(), new Set(['channel_abc']))).toBe(true);
+    // Allowed for ANOTHER salon only: this one stays out.
+    expect(isReelSendListed(byId, new Set(), new Set(['channel_other']))).toBe(false);
+  });
+
+  it('never lists a salon the member left, even one the community still names', () => {
+    const [, left] = convo({ id: 'channel_gone', name: 'S', lifecycle: 'removed' });
+    expect(isReelSendListed(left, new Set(), new Set(['channel_gone']))).toBe(false);
   });
 
   it('leaves out a conversation the member left, and a pending invitation', () => {
@@ -83,8 +96,25 @@ describe('reelSendCandidates', () => {
   ];
   const base = { currentUserId: ME, peerNames: {}, blockedPeerIds: new Set<string>() };
 
-  it('lists the most recent conversation first and no salon', () => {
+  it('lists the most recent conversation first and no salon with no community known', () => {
     const out = reelSendCandidates({ ...base, conversations: rows, query: '' });
+    expect(out.map((c) => c.key)).toEqual(['g-new', 'g-old']);
+  });
+
+  it('lists a salon where the member may post, named by its community, in activity order', () => {
+    const workspaces: ReelSendWorkspace[] = [
+      { name: 'BDE', channels: [{ id: 'channel_x', canWrite: true }] },
+    ];
+    const out = reelSendCandidates({ ...base, conversations: rows, query: '', workspaces });
+    expect(out.map((c) => c.key)).toEqual(['channel_x', 'g-new', 'g-old']);
+    expect(out[0].community).toBe('BDE');
+  });
+
+  it('leaves out a salon its community says the member may not post in', () => {
+    const workspaces: ReelSendWorkspace[] = [
+      { name: 'BDE', channels: [{ id: 'channel_x', canWrite: false }] },
+    ];
+    const out = reelSendCandidates({ ...base, conversations: rows, query: '', workspaces });
     expect(out.map((c) => c.key)).toEqual(['g-new', 'g-old']);
   });
 
@@ -270,5 +300,32 @@ describe('readGroupMembersOnceReady: one batch, once MLS is ready, never one lin
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('2 of 3');
     warn.mockRestore();
+  });
+});
+
+describe('sendableSalonIds (RC-8, 15.8): where the member may post', () => {
+  const ws = (channels: ReelSendWorkspace['channels']): ReelSendWorkspace[] => [
+    { name: 'BDE', channels },
+  ];
+
+  it('keeps a salon the server lets the viewer write and read', () => {
+    expect([...sendableSalonIds(ws([{ id: 'a', canWrite: true, hasAccess: true }]))]).toEqual([
+      'a',
+    ]);
+  });
+
+  it('reads an ABSENT verdict as allowed, as the composer does: the server refuses a forbidden post anyway', () => {
+    expect(sendableSalonIds(ws([{ id: 'a' }])).has('a')).toBe(true);
+  });
+
+  it('drops a read-only salon (canWrite false) and a private one the viewer cannot read (hasAccess false)', () => {
+    const out = sendableSalonIds(
+      ws([
+        { id: 'ro', canWrite: false },
+        { id: 'private', hasAccess: false },
+        { id: 'ok', canWrite: true },
+      ])
+    );
+    expect([...out]).toEqual(['ok']);
   });
 });

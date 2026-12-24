@@ -3,16 +3,16 @@
 > **Lot 1 BUILT 2026-10-17 (WP-C1a and part of WP-C3):** the P2P mode in `CallService.ts` and the
 > two-person relay in `call-service`, `iceTransportPolicy: 'all'`, E2E refused rather than degraded,
 > in-app 1:1 audio on DEV builds only. What was verified and what is owed (devices, dev TURN keys):
-> [calls lot 1](calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only). WP-C1's Tier A
+> [calls lot 1](calls-p2p-flow.md#the-flow). WP-C1's Tier A
 > runs on it next.
 >
-> **Decisions 2026-10-18 (the user), recorded on [calls](calls.md#the-users-decisions-of-2026-10-18):**
+> **Decisions 2026-10-18 (the user), recorded on [calls](calls-p2p-flow.md):**
 > (6) the caller's name on a silent ring comes from the phone's LOCAL copy, never the payload, and an
 > unknown caller shows the neutral "Canari call"; (ICE) `iceTransportPolicy` stays `'all'`, direct
 > first, TURN as the fallback; (block) no call crosses a block, also inside an existing conversation
 > (`403 USER_BLOCKED`, neutral); (7) calls get their OWN per-conversation permission, independent of
 > the notification level - BUILT 2026-10-18
-> ([call permission](calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18)).
+> ([call permission](calls-resilience-and-permission.md#the-call-permission---its-own-setting-per-conversation)).
 >
 > **Note 2026-10-17:** the user's 2026-10-16 decisions supersede parts of this plan: 1:1 calls go peer-to-peer DIRECT with Cloudflare TURN as the fallback (not relay-only through the SFU), and `1.2.9` ships without #1955. Where the sections below assume "both ends relay-only" or an SFU for 1:1, read them as the 2026-10-15 state, to be re-planned.
 
@@ -68,7 +68,7 @@ ring/invite: MLS SystemMsg over chat-gateway + POST /api/calls/ring (FCM data / 
   per leg on each side. TURN spend is capped by `CLOUDFLARE_TURN_MONTHLY_BUDGET_GB` (950) against an
   ESTIMATE (`CALL_RELAY_KBPS_PER_DEVICE`, 3000 kbps x duration, counted on presence clear) - an
   estimate, not Cloudflare's byte count. **Replaced 2026-10-21 (B7):** the budget now reads
-  Cloudflare's metered egress ([calls](calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+  Cloudflare's metered egress ([calls](calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 - **Signalling to the SFU rides the existing HTTPS origin** (`/api/call` in
   `infrastructure/local/Dockerfile.frontend`, rewritten to `/ws`), so it adds no port; whether a
   30-minute WebSocket survives the edge (Cloudflare tunnel, the DSI's CrowdSec) is **F4**.
@@ -79,7 +79,7 @@ ring/invite: MLS SystemMsg over chat-gateway + POST /api/calls/ring (FCM data / 
 | --- | --- | --- |
 | Client call engine | `frontend/src/lib/services/CallService.ts` (1297 lines) | complete for 1:1; held off by `CALLS_ENABLED` |
 | Call UI | `frontend/src/lib/components/chat/CallOverlay.svelte` (931 lines) | exists; shows an E2E badge from `e2eActive` |
-| E2E frames | `frontend/src/lib/workers/encryption.worker.ts` + `CallService.setupEncryption` | one key per direction since 2026-10-21 = `exportSecret(groupId, 'mls-webrtc-media-v2', '<callId>\|<sender role>', 32)` (`utils/callKeys.ts`), AES-GCM with `canari-call-v2\|<kind>` (+ the VP8 clear header) as additional data (`utils/callFrameAad.ts`), random 12-byte IV ([calls](calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)) |
+| E2E frames | `frontend/src/lib/workers/encryption.worker.ts` + `CallService.setupEncryption` | one key per direction since 2026-10-21 = `exportSecret(groupId, 'mls-webrtc-media-v2', '<callId>\|<sender role>', 32)` (`utils/callKeys.ts`), AES-GCM with `canari-call-v2\|<kind>` (+ the VP8 clear header) as additional data (`utils/callFrameAad.ts`), random 12-byte IV ([calls](calls-p2p-flow.md#the-flow)) |
 | Audio tuning | `frontend/src/lib/utils/callAudio.ts` | sender params per call kind |
 | Missed-call message | `frontend/src/lib/utils/chat/callSystemMessages.ts` (`recordCallMissed`) | a timeline system message; no call-history screen exists |
 | Failure type | `frontend/src/lib/utils/callFailure.ts` | `CallInitiateError` |
@@ -120,13 +120,13 @@ ring/invite: MLS SystemMsg over chat-gateway + POST /api/calls/ring (FCM data / 
     `NSCameraUsageDescription` mention voice messages and reels, not calls.
 11. **Android: no foreground-service type for a call** (`phoneCall` / `microphone`), no
     `BLUETOOTH_CONNECT`; capture in the background is therefore **(unverified)** at best.
-12. **The `calls.md` "Key components" table named files that do not exist** (`CallUI.svelte`,
+12. **The `calls-reference.md` "Key components" table named files that do not exist** (`CallUI.svelte`,
     `IncomingCallOverlay.svelte`, `CallNotificationService.ts`...); corrected there in the same commit
     as this page.
 13. Carried from [calls](calls.md): the push payload no longer carries `senderName`/`groupName` on a
     silent frame (the ring banner would be untitled), and a conversation at notification level `none`
     sends the MLS invite silent. Both decided 2026-10-18: the name from the phone's local copy, and a
-    per-conversation call permission ([calls](calls.md#the-users-decisions-of-2026-10-18)).
+    per-conversation call permission ([calls](calls-p2p-flow.md)).
 
 ## 3. Goals and non-goals
 
@@ -166,7 +166,7 @@ The feasibility page may number them differently; map them when it lands.
 ## 5. The six-webrtc-majors question
 
 The SFU runs `webrtc = "0.17"`; it was 0.11 when last designed, and 0.20 is a re-foundation
-([calls](calls.md#the-webrtc-020-port-measured-2026-09-15)). Nothing has placed a call on 0.17.
+([calls](calls-reference.md#the-webrtc-020-port-is-a-rewrite-measured-2026-09-15)). Nothing has placed a call on 0.17.
 
 **What to test (WP-C1 does it, by hand):** relay-only ICE to Cloudflare from the SFU (the
 `ErrNoTurnCredentials` rule); DTLS handshake against Chrome, Android WebView and WKWebView **(unverified:
@@ -328,7 +328,7 @@ Information or wants a link; both have been used)**.
 6. A second call is declined from CallKit; a third goes unanswered -> the missed-call message in the DM.
 7. From the conversation, show **report** and **block** (guideline 1.2: a way to report and block
    abusive users exists for UGC; calling a blocked user must not ring - **built 2026-10-18**:
-   `initiate` refuses a call across a block, so nothing rings ([calls](calls.md#the-switches-agree-and-a-silent-frame-stays-unread))).
+   `initiate` refuses a call across a block, so nothing rings ([calls](calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts))).
 
 **Review notes:** two demo accounts are needed (a reviewer cannot call themselves); either the reviewer
 gets both credentials and two devices are assumed, or a staffed window is offered. A bot that answers
@@ -358,7 +358,7 @@ switches - a store reads the binary - but everything ELSE can.
 1. **One compile-time fact, `CALLS_COMPILED`**, still in `frontend/src/lib/features.ts`, mirrored in
    Kotlin and ObjC with ONE agreement test - **built 2026-10-18**: `callsCompiled.test.ts` asserts
    Kotlin, ObjC, plist, manifest and the microphone purpose string against it
-   ([calls](calls.md#the-switches-agree-and-a-silent-frame-stays-unread)). It says "this binary carries the declarations".
+   ([calls](calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)). It says "this binary carries the declarations".
 2. **One runtime mode, server-owned: `platform_config.calls_mode` = `off | testers | on`**, next to
    `maintenance_enabled` and `min_client_version` (`apps/core-service/src/platform/entities/platform-config.entity.ts`),
    served with them in `/api/version` (read by `frontend/src/lib/utils/appVersion.ts`), changed from the
@@ -392,7 +392,7 @@ migrations and the adversarial reviews; **sonnet** for mechanical work.
 | WP-C4 | **Decision**: keep Rust SFU 0.17 pinned / port to 0.20 / managed SFU. **Decided 2026-11-01 (owner, D2): BOTH - Cloudflare Realtime serves now, the Rust SFU (0.17, no port) is kept working and proven by an encrypted call in CI (D3), one server-side setting picks** ([backlog](../../decisions/group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)) | this page section 5, the feasibility page | - | the user, on the lead's recommendation | **F1, F2, F3, F7**, WP-C1 | a recorded decision; if "keep", `webrtc = "=0.17.n"` pinned |
 | WP-C5 | Android: ring and background - FSI back + `canUseFullScreenIntent`, foreground service `phoneCall`, caller name from the device cache (not the payload; decided 2026-10-18, an unknown caller shows "Canari call"), the native `call_invite` branch honouring the per-conversation call permission, audio routing incl. Bluetooth | `CanariFirebaseMessagingService.kt`, `AndroidManifest.xml`, `androidFcmManifest.test.ts` | K6, K7, K8, K10 on E4; NOTIF rows unaffected | opus | WP-C1 | Tier B Android cells `PASS` |
 | WP-C6 | iOS: **spike first** - does WKWebView keep capturing and playing with the screen locked under an active CallKit call, and can the answer reach a call while MLS sits behind the PIN? Then PushKit/CallKit, `voip` + `audio` modes, `AVAudioSession` handover | `canari_push.mm`, `canari_iOS/Info.plist`, `iosCallDeclarations.test.ts`, `stores/pendingCallAccept.ts` | K6, K7, K8 on E6 | opus | WP-C1 | spike verdict recorded; if WKWebView cannot, the user chooses: foreground-only calls without `voip`, or a native media path (a separate chantier) |
-| WP-C7 | Call UX: history list from the call system messages, busy/second-call answer, ~~blocked users never ring~~ (built 2026-10-18), permission strings naming calls (asserted against `CALLS_COMPILED` since 2026-10-18; the text is written in the revival commit), ~~the ring obeying (or not) the conversation level~~ (decided and built 2026-10-18: the per-conversation call permission, [calls](calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18)) | `callSystemMessages.ts`, `CallOverlay.svelte`, `calls.service.ts` ring fan-out, `messages/fr.json` / `en.json` | unit + K9, K12 | sonnet (strings, UI), opus review of the ring rule | - | CALL-4/5/7/17/18/19 `PASS` |
+| WP-C7 | Call UX: history list from the call system messages, busy/second-call answer, ~~blocked users never ring~~ (built 2026-10-18), permission strings naming calls (asserted against `CALLS_COMPILED` since 2026-10-18; the text is written in the revival commit), ~~the ring obeying (or not) the conversation level~~ (decided and built 2026-10-18: the per-conversation call permission, [calls](calls-resilience-and-permission.md#the-call-permission---its-own-setting-per-conversation)) | `callSystemMessages.ts`, `CallOverlay.svelte`, `calls.service.ts` ring fan-out, `messages/fr.json` / `en.json` | unit + K9, K12 | sonnet (strings, UI), opus review of the ring rule | - | CALL-4/5/7/17/18/19 `PASS` |
 | WP-C8 | The campaign: rung 15 CALL-1..20 + the matrix tiers B then C, video recorded from the iPhone cells | [board](../../cross-client-testing.md), `tools/cross-client-harness/README.md` | the rows themselves | lead + device agents + the user for N4/SIM/headset | WP-C2..C7 | Tier B green on an alpha (mode `testers`); Tier C green before the stable |
 | WP-C9 | Store: the Apple video + notes, privacy labels, Play FSI/FGS declarations, privacy policy text | this page section 8, `store/`, [store-listings](../../store-listings.md) | `submit.mjs --check-notes` | sonnet + the user (App Store Connect, Play Console are one-off clicks) | WP-C8 Tier B | the stable passes App Review with `voip` declared |
 | WP-C10 | ICE restart on network change (K11) instead of ending the call | `CallService.ts` `onconnectionstatechange`, SFU renegotiation | K11 on both phones | opus | WP-C4 | Wi-Fi -> 4G keeps the call with a gap measured in `[CALL_REPORT]` |
@@ -451,7 +451,7 @@ the only copy. What it changes here:
   'all'` (a contact learns your public IP; direct calls cost nothing) or `'relay'` (every call through
   Cloudflare, IP hidden, billed); and whether the TURN estimator (`CALL_RELAY_KBPS_PER_DEVICE`) counts
   only calls whose `[CALL_REPORT]` `pair=` says `relay` - answered 2026-10-21 by neither: the
-  estimator is deleted and the budget reads Cloudflare's meter ([calls](calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+  estimator is deleted and the budget reads Cloudflare's meter ([calls](calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 - **WP-C4 narrows to the GROUP question**: Cloudflare Realtime SFU (no DSI, no host uplink, TURN
   free with it, 1 000 GB/month free shared, a new app + two secrets) versus keeping the Rust SFU on
   the old `canari` VM (its UDP reaches Cloudflare, measured; but it is the documented rollback VM)

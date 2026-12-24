@@ -1794,11 +1794,36 @@ export async function handleSystemEvent(
       const selfRead = senderNorm === userId;
       const next =
         selfRead && mark ? withOwnReadAdvanced(c, senderNorm, mark.at, mark.clock) : (merged ?? c);
+      // INSIDE A CATCH-UP WINDOW the effects DERIVED from the mark (tab sync, native banner decision,
+      // UI receipt) are held and applied once per reader and conversation at the close, with the
+      // greatest mark ({@link CatchupWrites.deferReadMarkEffects}); the row's own marks above are
+      // still updated per frame. Decided ONCE and with no await before the hand-over below.
+      const collapseEffects = mark !== null && ctx.catchupWrites?.deferring() === true;
+      const publishEffect = () => {
+        if (mark) publishReadState(convoKey, senderNorm, mark.at, mark.clock);
+      };
+      const advancedEffects = (advanced = merged !== null) => {
+        // READ ELSEWHERE, LEARNED OVER THE SOCKET: the server pushes only an un-ACKed frame, so the
+        // push that used to be the Android cancel's only trigger never comes for a receipt this
+        // WebView took (owner's report, 2026-11-20). OUTSIDE `next !== c`: a mark this row already
+        // held (learned on a reconnect) moves nothing here, and its banner still has to go. The
+        // native side decides the cancel against the lines of its shade, not this row, which can lag
+        // behind it - a newer message keeps its banner there.
+        if (selfRead && mark) {
+          void recordNativeReadElsewhere(convoKey, 'read_watermark', mark.at, mark.clock);
+        }
+        if (advanced) {
+          log(
+            `[READ] ${senderNorm} has read up to ${new Date(at).toISOString()} (${mark?.clock} clock)`
+          );
+          onReadStateAdvanced?.({ conversationKey: convoKey, senderId: senderNorm, at });
+        }
+      };
       if (next !== c) {
         conversations.set(convoKey, next);
         // Only this tab has the socket: a follower tab of the same browser learns the receipt, and
         // this account's read on another device, from here or not at all (`read_state`).
-        if (mark) publishReadState(convoKey, senderNorm, mark.at, mark.clock);
+        if (!collapseEffects) publishEffect();
         // The read state lives on the conversation row, so this save is what persists it - for a
         // peer's watermark as much as for our own.
         // NO AWAIT between this check and the hand-over (`catchupWrites.ts`): a hold beginning in
@@ -1816,20 +1841,23 @@ export async function handleSystemEvent(
           });
         }
       }
-      // READ ELSEWHERE, LEARNED OVER THE SOCKET: the server pushes only an un-ACKed frame, so the
-      // push that used to be the Android cancel's only trigger never comes for a receipt this
-      // WebView took (owner's report, 2026-11-20). OUTSIDE `next !== c`: a mark this row already
-      // held (learned on a reconnect) moves nothing here, and its banner still has to go. The
-      // native side decides the cancel against the lines of its shade, not this row, which can lag
-      // behind it - a newer message keeps its banner there.
-      if (selfRead && mark) {
-        void recordNativeReadElsewhere(convoKey, 'read_watermark', mark.at, mark.clock);
-      }
-      if (merged) {
-        log(
-          `[READ] ${senderNorm} has read up to ${new Date(at).toISOString()} (${mark?.clock} clock)`
-        );
-        onReadStateAdvanced?.({ conversationKey: convoKey, senderId: senderNorm, at });
+      if (collapseEffects && mark && ctx.catchupWrites) {
+        // NO AWAIT between the `deferring()` read above and this hand-over (`catchupWrites.ts`): the
+        // save branch above awaits only when NOT deferring.
+        ctx.catchupWrites.deferReadMarkEffects({
+          conversationKey: convoKey,
+          senderId: senderNorm,
+          clock: mark.clock,
+          at: mark.at,
+          changed: next !== c,
+          advanced: merged !== null,
+          apply: (seen) => {
+            if (seen.changed) publishEffect();
+            advancedEffects(seen.advanced);
+          },
+        });
+      } else {
+        advancedEffects();
       }
     }
     return true;

@@ -2053,7 +2053,7 @@ sealed under one key PER DIRECTION, `exportSecret(groupId, 'mls-webrtc-media-v2'
 role>', 32)` (`frontend/src/lib/utils/callKeys.ts`), and every frame's AES-GCM additional data starts
 with `canari-call-v2|<audio|video>` (`frontend/src/lib/utils/callFrameAad.ts`). Before it, both
 directions shared one `mls-webrtc-media` key and audio carried no additional data
-([calls](frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+([calls](frontend/modules/calls-p2p-flow.md#the-flow)).
 
 - **Who is affected:** a call between a build carrying this change and one older than it - only dev
   builds and tester pre-releases, since `CALLS_COMPILED` is still `false` on production. Neither end
