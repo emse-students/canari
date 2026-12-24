@@ -15,6 +15,8 @@ export const AUDIENCE_REFUSAL = {
   RULE_BEYOND_BDE_SPACES: 'AUDIENCE_RULE_BEYOND_BDE_SPACES',
   ONE_CAMPUS_ONLY: 'AUDIENCE_ONE_CAMPUS_ONLY',
   DEFAULT_CAMPUS_UNDECIDED: 'AUDIENCE_DEFAULT_CAMPUS_UNDECIDED',
+  /** Same normalised name AND same audience as another active entity (association-name-space.ts). */
+  NAME_TAKEN_IN_SPACE: 'ASSOCIATION_NAME_TAKEN_IN_SPACE',
 } as const;
 
 export type AudienceRefusalCode = (typeof AUDIENCE_REFUSAL)[keyof typeof AUDIENCE_REFUSAL];
@@ -48,6 +50,8 @@ export function audienceRefusalText(code: AudienceRefusalCode): string {
       return m.audience_err_one_campus_only();
     case AUDIENCE_REFUSAL.DEFAULT_CAMPUS_UNDECIDED:
       return m.audience_err_default_campus_undecided();
+    case AUDIENCE_REFUSAL.NAME_TAKEN_IN_SPACE:
+      return m.audience_err_name_taken();
   }
 }
 
