@@ -68,7 +68,8 @@ describe('commit replay - one sinceEpoch policy, both routes', () => {
   let push: PushController;
 
   const getCommitsSince = jest.fn();
-  const messagingService = { getCommitsSince } as unknown as MessagingService;
+  const queuedFrameEpochsOf = jest.fn().mockResolvedValue({ count: 0, epochs: [], unreadable: 0 });
+  const messagingService = { getCommitsSince, queuedFrameEpochsOf } as unknown as MessagingService;
   const pushTokenRepo = { findOne: jest.fn(), update: jest.fn() };
   const emptyRepo = () => ({ findOne: jest.fn(), find: jest.fn(), save: jest.fn() });
 

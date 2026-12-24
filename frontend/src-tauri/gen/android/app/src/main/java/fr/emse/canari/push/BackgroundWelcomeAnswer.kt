@@ -199,7 +199,7 @@ object BackgroundWelcomeAnswer {
      * them on every re-ask (about one a minute per group), so they are said quietly.
      */
     private val EXPECTED_PREPARE_REFUSALS =
-        setOf("newcomer", "foreground-active", "warm-process", "commit-pending")
+        setOf("newcomer", "foreground-active", "warm-process", "commit-pending", "catch-up-too-far", "queued-frame-would-strand", "evicted-in-catch-up")
 
     /**
      * The level a refusal of the native prepare is logged at: [Level.DEBUG] for an
