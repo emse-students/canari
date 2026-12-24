@@ -3193,7 +3193,7 @@
   "asso_payments_provider_error": "Impossible de savoir quel prestataire de paiement est configuré. Réessaie dans un instant.",
   "asso_payments_provider_retry": "Réessayer",
   "asso_doc_vault_title": "Documents",
-  "asso_doc_vault_desc": "Documents chiffrés. Seuls les membres avec accès \"Documents\" peuvent les télécharger.",
+  "asso_doc_vault_desc": "Documents protégés. Seuls les membres avec accès \"Documents\" peuvent les télécharger.",
   "common_password_label": "Mot de passe",
   "common_password_show": "Afficher le mot de passe",
   "form_cancel_title": "Paiement annulé",
