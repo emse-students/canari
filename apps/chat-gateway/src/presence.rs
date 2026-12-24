@@ -39,12 +39,13 @@ pub struct PresenceQuery {
 /// meets the 400. The bound exists so the audience question sent to the services is bounded by
 /// THIS service, and it is the number those services refuse above too
 /// (`libs/contracts/presence-audience.cases.json`).
-pub const MAX_PRESENCE_USERS: usize = 1000;
+pub const MAX_PRESENCE_USERS: usize = 999;
 
-// The shared host's WAF refuses a JSON body of more than 1000 leaves before this service sees it
-// (docs/wiki/infrastructure/request-body-ceiling.md); the body is `{"users": [...]}`, one leaf per
-// id, so the bound above must never be raised past that ceiling.
-const _: () = assert!(MAX_PRESENCE_USERS <= 1000);
+// The shared host's WAF refuses a JSON body of more than 1000 leaves before a service sees it
+// (docs/wiki/infrastructure/request-body-ceiling.md). The audience question this service sends to
+// chat-delivery and social-service is `{"viewerId": ..., "userIds": [...]}`: 1 + N leaves, so N
+// must stay at 999 or under. (The client's own `{"users": [...]}` body is N leaves.)
+const _: () = assert!(MAX_PRESENCE_USERS + 1 <= 1000);
 
 /// The caller nginx identified - a non-empty `X-User-Id`, trimmed and lowercased (the spelling
 /// every Nest guard stores ids under) - or `None` for an anonymous caller.

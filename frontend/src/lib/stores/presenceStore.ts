@@ -165,7 +165,7 @@ export async function checkPresenceNow(): Promise<void> {
  * equal). A larger watchlist is split by {@link presenceChunks}, so an honest client never meets the
  * gateway's 400.
  */
-export const PRESENCE_IDS_PER_REQUEST = 1000;
+export const PRESENCE_IDS_PER_REQUEST = 999;
 
 /**
  * The watchlist cut into requests of at most {@link PRESENCE_IDS_PER_REQUEST} ids, in watchlist
