@@ -556,7 +556,9 @@ export async function syncConnectionAfterWsOpen(
   // where every trigger present and future must pass. What is left of this line is what it also
   // always did: the device invitations below are read from a store the drain is still writing.
   // `null`: this is the connection edge itself, about every group and inside no decrypt session.
-  await mlsService.waitForMessageQueueIdle('connection sync', null).catch(() => {});
+  await mlsService
+    .waitForMessageQueueIdle('connection sync', null)
+    .catch(swallowed('[SYNC]', 'the wait for the message queue before the device invitations'));
 
   processDeviceInvitationsLocally().catch(
     swallowed('[SYNC]', 'device invitation sweep after the drain')
