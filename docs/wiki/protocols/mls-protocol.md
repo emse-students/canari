@@ -3405,6 +3405,13 @@ FAILED `initialiser_mls` of B left them in place. The guarantee now:
   during a teardown gets that code once it is released; it never acts on the previous manager and never
   waits for a new one. A resume reload into an empty slot is refused the same way: it refreshes a live
   manager and never installs one.
+- **A ROTATION THAT FAILS EVERY TIME STOPS LOOPING (2026-12-24).** Each failed rotation that ends the
+  session is counted per account in `localStorage` (`mls-client/identityRotationFailures.ts`); at 3 in a
+  row the next `init` refuses typed (`IdentityRenewalFailingError`) BEFORE opening anything, the login maps
+  it to `LoginFailure('identity_renewal_failing')` and the gate shows no keypad, only its sentence and the
+  sign-out. The count resets on the first rotation that succeeds or on the gate's sign-out (the one human
+  gesture that earns another try); nothing is revoked or erased, and no clock decides. The count lives in
+  `localStorage`, not beside `mls.bin`, because the failing store is the one a disk-full device cannot write.
 - **A LOST MLS SESSION ENDS THE LIVE SESSION ON THIS DEVICE AND REOPENS IT AT THE PIN GATE - it
   never signs out.** Two paths meet it: a resume whose reload answers `MLS_MANAGER_ABSENT`
   (`MlsSessionVacantError`, which stops the resume sequence), and a failed `rotateDeviceIdentity`

@@ -237,6 +237,8 @@ import {
   sealedStateCause,
 } from '$lib/utils/pinSaltSealedUnder';
 import { holdResealOwed, releaseResealOwed, resealOwedElsewhere } from '$lib/utils/resealOwedLock';
+import { withKeyChangeToken } from '$lib/db/keyChangeInFlight';
+import { IdentityRenewalFailingError } from '$lib/mls-client/identityRotationFailures';
 import { pinSaltFingerprint } from './pinReset';
 import { resealAfterResetElsewhere, type ResealOutcome } from './pinResetReseal';
 import {
@@ -861,6 +863,7 @@ async function eraseAccountRecordsLocally(
   cb: ChatSessionCallbacks
 ): Promise<void> {
   localStorage.removeItem(ACCOUNT_KEY.deviceId(userIdToReset));
+  localStorage.removeItem(ACCOUNT_KEY.enrolmentPending(userIdToReset));
   localStorage.removeItem(ACCOUNT_KEY.syncGuideSeen(userIdToReset));
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
@@ -2303,6 +2306,13 @@ export async function loginImpl(
       const reason = mlsInitSettled.reason;
       // The init changed nothing (`MlsInitOptions.vaultOwnerUnproven`): the PIN gate, typed.
       if (reason instanceof VaultOwnerUnprovenError) throw vaultRefusedFailure(reason.refusal);
+      // A ROTATION THAT FAILED EVERY TIME: nothing was opened, and another PIN would be another lap.
+      if (reason instanceof IdentityRenewalFailingError) {
+        cb.log(
+          `[SECURITY] ERROR: the identity rotation failed ${reason.failures} times in a row - the gate stops asking for a PIN and offers the sign-out.`
+        );
+        throw new LoginFailure('identity_renewal_failing', m.auth_identity_renewal_failing());
+      }
       const slotRefusal = loginFailureOfSlotRefusal(reason);
       if (slotRefusal) throw slotRefusal;
       if (
@@ -3920,6 +3930,21 @@ export async function changePinImpl(
   newPin: string,
   onProgress?: PinProgressCallback
 ): Promise<void> {
+  // A TOKEN FOR THE WHOLE CHANGE, derivations and server call included: a takeover of this tab's lead
+  // waits for it before reloading the page (`db/keyChangeInFlight.ts`).
+  return withKeyChangeToken('changePin', () =>
+    changePinSteps(ctx, log, currentPin, newPin, onProgress)
+  );
+}
+
+/** The steps of {@link changePinImpl}, run under its key-change token. */
+async function changePinSteps(
+  ctx: SessionContext,
+  log: (msg: string) => void,
+  currentPin: string,
+  newPin: string,
+  onProgress?: PinProgressCallback
+): Promise<void> {
   const userId = ctx.getUserId();
   if (!userId.trim()) throw new LocalizedError(m.auth_no_user_signed_in());
   // BEFORE THE SERVER IS ASKED ANYTHING: a follower tab cannot re-seal the MLS state (see
@@ -3946,6 +3971,10 @@ export async function changePinImpl(
     computePinVerifier(userId, newPin, salt),
   ]);
 
+  // RE-ASKED RIGHT BEFORE THE VERIFIER IS ROTATED: the derivations above take seconds, and a takeover
+  // landing in them demoted this tab. Refused cleanly here, nothing asked of the server; past this
+  // line the token above holds the reload until the change ends.
+  if (!thisTabMayChangeDeviceKey(log)) throw new LocalizedError(m.auth_pin_change_follower_tab());
   onProgress?.({ percent: 6, stage: 'server' });
   // Under the request deadline, as every PIN request (`pinServerRequest`, PIN audit row 11).
   const res = await pinServerRequest({

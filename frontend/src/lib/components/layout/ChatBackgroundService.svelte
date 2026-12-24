@@ -263,6 +263,7 @@
   } from '$lib/timetable/personalLayerSync';
   import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
+  import { resetRotationFailures } from '$lib/mls-client/identityRotationFailures';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
@@ -1456,6 +1457,9 @@
     keyReadRefused = false;
     restartOffered = false;
     resealOwedInOtherTab = false;
+    // THE SIGN-OUT EARNS THE NEXT TRY of an identity rotation that failed every time (`identityRotationFailures.ts`).
+    const leavingUid = globalSession.userId || currentUserId();
+    if (leavingUid) resetRotationFailures(leavingUid, 'sign-out at the PIN gate');
     appendLog(
       pinOnPassingComputer
         ? '[AUTH] Sign-out from the PIN gate of a passing computer - ending the session, erasing the local state.'

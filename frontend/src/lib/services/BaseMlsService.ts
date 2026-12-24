@@ -2,6 +2,16 @@ import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import { DeliveryRefusal } from '$lib/mls-client/mlsDeliveryHttp';
 import { reportMlsSessionLost } from '$lib/mls-client/mlsSessionLoss';
+import {
+  clearEnrolmentMark,
+  isEnrolmentPending,
+  markEnrolmentPending,
+} from '$lib/mls-client/enrolmentMark';
+import {
+  assertIdentityRenewalNotFailing,
+  noteRotationFailed,
+  resetRotationFailures,
+} from '$lib/mls-client/identityRotationFailures';
 import { cachedCommitInstants, type ServerInstant } from '$lib/mls-client/serverInstant';
 import {
   describeCommitHold,
@@ -1227,6 +1237,9 @@ export abstract class BaseMlsService implements IMlsService {
     opts?: MlsInitOptions
   ): Promise<void> {
     if (this.initPromise) return this.initPromise;
+    // A ROTATION THAT FAILED EVERY TIME ENDS HERE, before anything is opened: typed, so the gate says
+    // so instead of another lap (`identityRotationFailures.ts`).
+    assertIdentityRenewalNotFailing(userId);
     // BEFORE the impl, not after: `_initImpl` itself checkpoints on several of its recovery paths
     // (fresh start, identity rotation), and those writes need the key too.
     this.currentDeviceKeyB64 = deviceKeyB64;
@@ -5387,6 +5400,16 @@ export abstract class BaseMlsService implements IMlsService {
   protected stateWasExpected = false;
 
   /**
+   * This boot FOUND the id a previous boot minted, whose first state no checkpoint had written - an
+   * enrolment interrupted by a reload ({@link ACCOUNT_KEY}`.enrolmentPending`). Then
+   * {@link stateWasExpected} stays false (there is no state to expect, so no loss to accuse and no
+   * rotation), and the enrolment is COMPLETED under the same id. It is NOT a first publication,
+   * though: the interrupted boot may have published a key package, so a read is still made
+   * (`neverPublished` below).
+   */
+  protected enrolmentResumed = false;
+
+  /**
    * Set when a write was REFUSED as stale - a rotation's checkpoint ({@link rotateDeviceIdentity})
    * or any other (the refusal is permanent) - and when the client is destroyed ({@link destroy}):
    * from then on this client writes no MLS state, ever, and {@link persistCheckpoint} and {@link changeDeviceKey}
@@ -5436,7 +5459,19 @@ export abstract class BaseMlsService implements IMlsService {
       // reach this branch - it clears the native app data too, so the id below is minted instead.
       this.stateWasExpected = restored !== null;
       resolved = restored ?? this.generateDeviceId(userId);
+      // THE MARK IS WRITTEN BEFORE THE ID, so a reload between the two writes can never leave an id
+      // with no mark: the id is then absent and the next boot mints afresh (an id nothing used).
+      if (restored === null) markEnrolmentPending(userId, resolved);
       localStorage.setItem(deviceKey, resolved);
+    } else if (isEnrolmentPending(userId, resolved)) {
+      // AN ENROLMENT A RELOAD INTERRUPTED: the id was minted here and no checkpoint wrote its first
+      // state (`markEnrolmentWitnessed`). Reading the missing state as "saved state lost" rotated the
+      // identity of a device that never had one, and retired the id server-side.
+      console.log(
+        `[MLS] ${sanitizeForLog(resolved)} is an enrolment a reload interrupted (its first state was never written) - completing it under the same id, no rotation`
+      );
+      this.stateWasExpected = false;
+      this.enrolmentResumed = true;
     } else {
       this.stateWasExpected = true;
     }
@@ -5577,6 +5612,7 @@ export abstract class BaseMlsService implements IMlsService {
             // state behind the session's back; the unlock reopens it as the disk holds it. The cause
             // is named for what it is - a native slot found EMPTY is said so only when the native
             // side answered that (on Tauri; web has no native slot), never assumed from a failure.
+            noteRotationFailed(this.userId);
             reportMlsSessionLost(
               isMlsManagerAbsent(refused)
                 ? 'identity rotation found no native session'
@@ -5788,7 +5824,10 @@ export abstract class BaseMlsService implements IMlsService {
       // package may well be published already, and waiting on its boot round would make a failed
       // round fail a join that a read would have let through.
       const neverPublished =
-        pass === 1 && !this.stateWasExpected && this.keyPackageRoundsSettled === 0;
+        pass === 1 &&
+        !this.stateWasExpected &&
+        !this.enrolmentResumed &&
+        this.keyPackageRoundsSettled === 0;
       const answer = neverPublished
         ? null
         : // A PEEK: this reads a fact, and a claim would spend one of this device's own one-time
@@ -5989,6 +6028,8 @@ export abstract class BaseMlsService implements IMlsService {
       )
     );
     localStorage.setItem(ACCOUNT_KEY.deviceId(this.userId), this.deviceId);
+    localStorage.removeItem(ACCOUNT_KEY.enrolmentPending(this.userId));
+    resetRotationFailures(this.userId, 'a rotation succeeded');
     // THE SOCKET FOLLOWS THE IDENTITY, AT THE ONE MOMENT THE IDENTITY CHANGES. The login opens its
     // socket beside the state load that rotates here, so a socket opened (or opening) under the old
     // id is reopened under the new one - queued BEFORE the retirement below, which waits for it.
@@ -7207,6 +7248,7 @@ export abstract class BaseMlsService implements IMlsService {
           // here on is not in it, so the decrypts resume without waiting for the seal and the put.
           if (this.checkpointCapturesAtCall) releaseOwed();
           const written = await writing;
+          if (clearEnrolmentMark(this.userId, this.deviceId)) this.enrolmentResumed = false;
           // Only a write that LANDED holds what it exported: the ledgers in it, and the frames counted
           // into `appliedAtExport`.
           if (appliedAtExport > this.durableApplied) this.durableApplied = appliedAtExport;

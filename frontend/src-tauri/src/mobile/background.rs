@@ -1283,6 +1283,8 @@ fn write_stage(
         // process that is no longer the one the write was refused in.
         match e {
             crate::concurrency::BackgroundWriteRefused::WarmProcess => "warm-process",
+            // The app owns the state until it persists what the file lacks: the Welcome stays for it.
+            crate::concurrency::BackgroundWriteRefused::LiveAhead => "foreground-active",
             crate::concurrency::BackgroundWriteRefused::Other(_) => "stage-failed",
         }
     })

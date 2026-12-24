@@ -400,6 +400,7 @@ fn reload_into(
         candidate.adopt_app_ledgers(current);
     }
     *live = Some(candidate);
+    crate::concurrency::set_live_ahead_of_file(false, "the resume reload installed the file");
     log::debug!("[RESUME] foreground manager reloaded from mls.bin (C2)");
     Ok(ReloadOutcome::Reloaded)
 }

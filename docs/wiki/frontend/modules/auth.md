@@ -2059,6 +2059,16 @@ nothing. So the gate holds REALMS too, with the Web Locks API `tabLeader.ts` alr
   (`changing`): its in-realm hold covers them, and the MLS re-seal of step 5 goes through the gate
   itself, so waiting there would wait on the change that waits on it.
 
+**A takeover of the changer's lead waits for the change (2026-12-24).** Another tab's "Take over" makes
+the changing leader give up its lead, and the demotion handler reloads it - which used to tear a change
+between its stores and its MLS step into a recovery prompt. Every path that moves stores under a new key
+takes a token for its whole run (`db/keyChangeInFlight.ts`: `changePinImpl`, `performPinChange`,
+`moveSealedStoresOnly`, `holdOtherRealmsForKeyChange`; nesting is safe), and the handler reloads only once
+the tokens running when it asked have ended - a count of departures, no clock. `changePinImpl` also asks
+`thisTabMayChangeDeviceKey` again right before the `pin-change` POST, so a takeover in the derivations
+refuses cleanly with nothing asked of the server. The residual (a follower refused after the server took
+the new PIN) still ends in a recovery prompt: safe, no fork.
+
 **The epoch, for what the lock and the notice cannot reach.** The changer bumps a counter
 (`canari-device-key-epoch:<userId>` in `localStorage`) inside the exclusive mode. Every realm records
 it when it joins, before its key is read, and checks it every time the shared mode is granted again:
