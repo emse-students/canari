@@ -58,4 +58,4 @@ This page covers what the delivery service and the client must delete together w
 - [chat](frontend/modules/chat.md), [mobile](frontend/mobile.md)
 - [mls-protocol](protocols/mls-protocol.md#our-own-frame-was-classified-as-a-retryable-gap-2026-08-15), [mls-recovery-ladder](protocols/mls-recovery-ladder.md), [history-reconciliation](protocols/history-reconciliation.md#a-crossed-11-pair-the-lower-id-is-never-deleted-2026-11-12)
 - [mls-desync-prevention](protocols/mls-desync-prevention.md#6bis-client---there-is-one-way-to-stop-holding-a-group-and-it-is-durable), [chat-delivery-groups](services/chat-delivery-groups.md#what-a-group-owns), [chat-delivery-queue](services/chat-delivery-queue.md#a-group-that-cannot-receive-frames)
-- [testing-methodology](testing-methodology.md#environment-traps-that-read-as-application-bugs), [storage-forecast](infrastructure/storage-forecast.md)
+- [testing-methodology](testing-methodology-environment-traps.md#environment-traps-that-read-as-application-bugs), [storage-forecast](infrastructure/storage-forecast.md)

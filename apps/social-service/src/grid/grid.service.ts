@@ -34,10 +34,19 @@ export const GRID_ERROR = {
   STILL_ATTACHED: 'GRID_STILL_ATTACHED',
   /** Forms still name the formation in a condition or a price grid: edit them first. */
   FORMATION_IN_FORMS: 'GRID_FORMATION_IN_FORMS',
+  /** The grid is full: MiConnect's write policy and core's push DTO cap its campuses and formations. */
+  LIMIT_REACHED: 'GRID_LIMIT_REACHED',
 } as const;
 
 const SLUG = /^[A-Za-z][A-Za-z0-9-]*$/;
 const LABEL_MAX = 64;
+/** The caps core-service's push DTO enforces (`internal-campus-grid.controller.ts`): a grid past them could never be published. */
+export const GRID_MAX_CAMPUSES = 12;
+export const GRID_MAX_FORMATIONS = 24;
+/** What MiConnect's write policy refuses in a label: C0, DEL, C1 (a tab included) and U+2028/2029. */
+const CONTROL_CHARACTER = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+/** The advisory lock serialising pushes (see {@link GridService.pushToMiconnect}). */
+const GRID_PUSH_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtext('campus-grid-push'))`;
 
 /** One journal line as the screen shows it. */
 export interface GridJournalLine {
@@ -100,10 +109,13 @@ export class GridService implements OnApplicationBootstrap {
     });
   }
 
-  /** The admin's "publish again": pushes the current grid, answers the typed 502 when it fails again. */
-  async republish(actor: string): Promise<void> {
-    this.logger.log('[grid] republish asked by an admin');
-    await this.pushToMiconnect(actor, 'admin');
+  /**
+   * The admin's "publish again" (or the deploy's push after MiConnect's blueprints, `source` 'deploy'):
+   * pushes the current grid, answers the typed 502 when it fails again.
+   */
+  async republish(actor: string, source: 'admin' | 'deploy' = 'admin'): Promise<void> {
+    this.logger.log(`[grid] republish asked (${source})`);
+    await this.pushToMiconnect(source === 'deploy' ? null : actor, source);
   }
 
   /**
@@ -112,10 +124,20 @@ export class GridService implements OnApplicationBootstrap {
    * current. Called AFTER a write has committed: the change is Canari's truth and stays saved when the
    * push fails (the typed 502 says so, and the grid keeps its Canari value).
    */
-  private async pushToMiconnect(actor: string | null, source: 'admin' | 'startup'): Promise<void> {
-    const grid = await this.read();
+  private async pushToMiconnect(
+    actor: string | null,
+    source: 'admin' | 'startup' | 'deploy'
+  ): Promise<void> {
     try {
-      const result = await this.publisher.publish(grid);
+      // READ AND PUBLISH UNDER ONE LOCK: two pushes can never overlap, and each reads the grid only after
+      // taking the lock, so the LAST push to run carries the newest committed grid. An older one cannot
+      // land after a newer one (no version number needed: the order of the lock IS the order of the
+      // writes, since every write commits before it pushes). The transaction-scoped lock is released
+      // with the transaction, success or not, so no pooled connection can keep it.
+      const result = await this.dataSource.transaction(async (m) => {
+        await m.query(GRID_PUSH_LOCK_SQL);
+        return this.publisher.publish(await loadGrid(m));
+      });
       if (result.pushed) await this.journalPush(actor, source, 'miconnect_pushed', {});
     } catch (e: unknown) {
       const reason = (e as { getResponse?: () => { reason?: string } })?.getResponse?.().reason;
@@ -223,6 +245,7 @@ export class GridService implements OnApplicationBootstrap {
         changed = false;
         return;
       }
+      if (!before) await this.assertRoom(m, 'campuses', GRID_MAX_CAMPUSES);
       await m.query(
         `INSERT INTO campuses (slug, label, position)
          VALUES ($1, $2, COALESCE((SELECT max(position) + 1 FROM campuses), 0))
@@ -251,6 +274,7 @@ export class GridService implements OnApplicationBootstrap {
         changed = false;
         return;
       }
+      if (!before) await this.assertRoom(m, 'formations', GRID_MAX_FORMATIONS);
       await m.query(
         `INSERT INTO formations (slug, label, position)
          VALUES ($1, $2, COALESCE((SELECT max(position) + 1 FROM formations), 0))
@@ -442,6 +466,19 @@ export class GridService implements OnApplicationBootstrap {
     }
   }
 
+  /** Refuses a NEW campus or formation once the grid holds the most core-service will accept in a push. */
+  private async assertRoom(
+    m: EntityManager,
+    table: 'campuses' | 'formations',
+    max: number
+  ): Promise<void> {
+    const [row] = (await m.query(`SELECT count(*)::int AS n FROM ${table}`)) as { n: number }[];
+    if ((row?.n ?? 0) >= max) {
+      this.logger.log(`[grid] ${table} limit (${max}) reached: creation refused`);
+      throw refusal(GRID_ERROR.LIMIT_REACHED, `The grid holds at most ${max} ${table}`, 409);
+    }
+  }
+
   private assertSlug(slug: string, max: number): void {
     if (typeof slug !== 'string' || slug.length > max || !SLUG.test(slug)) {
       throw refusal(
@@ -453,8 +490,12 @@ export class GridService implements OnApplicationBootstrap {
 
   private assertLabel(label: unknown): string {
     const clean = typeof label === 'string' ? label.trim() : '';
-    if (!clean || clean.length > LABEL_MAX) {
-      throw refusal(GRID_ERROR.LABEL_INVALID, `A label is 1 to ${LABEL_MAX} characters`);
+    if (!clean || clean.length > LABEL_MAX || CONTROL_CHARACTER.test(clean)) {
+      this.logger.log('[grid] label refused: empty, too long or holding a control character');
+      throw refusal(
+        GRID_ERROR.LABEL_INVALID,
+        `A label is 1 to ${LABEL_MAX} characters, with no control character or tab`
+      );
     }
     return clean;
   }

@@ -10,7 +10,7 @@ _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-rem
 
 - **E2c, the PUSH TITLES** (a slice of its own, 4 PRs, gates E3; [the design](../protocols/sealed-names-slice-e2-cd.md#e2c---what-is-built-and-what-is-not)): **PR 1 built (2026-12-24, the sealed native copy of the names, written by the WebView, [page](../protocols/sealed-names-slice-e2-cd.md#e2c-pr-1-of-4---the-native-copy-of-the-names-built-2026-12-24))**. Left, in order: the additive server change (OFF), the Kotlin reader, the iOS extension and `canari_push.mm` with the App Group copy.
 - The flip of `COMMUNITY_INVITE_NAME_WRITER_ENABLED` (`communityInviteName.ts`, still `false`) once the floor passes the build that reads the named form, and of `SEALED_STATE_EVENT_ENABLED` (social-service, off) once the floor reaches the build routing the record event.
-- The re-read on a SEED's arrival (owed before E3), then E3 behind the floor carrying E2d.
+- E3 behind the floor carrying E2d (the re-read on a SEED's arrival is built).
 
 Safe alone: the plaintext columns are still written by E1. Principle 1 of [Nos principes](../../principes.md) is why it stays P1.
 

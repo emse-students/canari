@@ -119,6 +119,7 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   acquireAddLock: 'async',
   acquireAddLockAnswer: 'async',
   releaseAddLock: 'async',
+  renewAddLock: 'async',
   fetchHistory: 'async',
   fetchHistoryBatch: 'async',
   primeGroupRows: 'async',

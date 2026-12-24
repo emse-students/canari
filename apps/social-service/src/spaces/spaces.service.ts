@@ -6,6 +6,7 @@ import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import { assertRuleInGrid, loadGrid } from '../grid/grid';
 import { AssociationAudience } from './association-audience.entity';
+import { assertNameFreeInSpace, collidingIds } from '../associations/association-name-space';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { associationNotFoundBody, spaceNotFoundBody } from '../common/refusal-codes';
 import {
@@ -561,6 +562,9 @@ export class SpacesService {
       this.logger.log(
         `[spaces] audiences of ${associationId} by ${actor.userId.slice(0, 8)}${actor.isGlobalAdmin ? ' (admin)' : ' (BDE)'}: ${rules.length} rule(s)`
       );
+      // The name is judged on the reach it would have: a collision the entity ALREADY had is not
+      // charged to this write (so it can be narrowed to cure itself), a new one refuses and rolls back.
+      const alreadyColliding = await collidingIds(manager, associationId);
       await manager.delete(AssociationAudience, { associationId });
       if (rules.length > 0) {
         await manager.insert(
@@ -568,6 +572,7 @@ export class SpacesService {
           rules.map((r) => ({ associationId, formation: r.formation, campus: r.campus }))
         );
       }
+      await assertNameFreeInSpace(manager, associationId, alreadyColliding);
       return rules;
     });
     await this.invalidateFeedCache();

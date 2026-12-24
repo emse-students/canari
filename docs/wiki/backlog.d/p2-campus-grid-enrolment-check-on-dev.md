@@ -9,6 +9,9 @@ it must not sit there, and dev signs in through PRODUCTION MiConnect, so there i
 
 1. Before approving social 248, the owner switches the one account still on ICM at Gardanne to ICM at Saint-Etienne
    (admin profile edit). 248 RAISES while any account holds a couple it removes, so a forgotten account stops it.
+   Someone who enrols on a removed couple between that hand switch and the stable makes 248 RAISE at deploy (the
+   deploy stops, nothing is deleted): the remedy is to move that account's couple the same way (admin profile edit),
+   then re-run the deploy; the message names the couple.
 2. The approval lines of 248 and core 053 are merged right after the review (by the owner, or by the lead under the
    2026-11-03 delegation), not left to wait.
 3. Right after the stable that ships them, one scripted probe on production (a fresh test identity through the

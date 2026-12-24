@@ -69,6 +69,7 @@ const GRID_ERROR_CODES = [
   'GRID_COUPLE_NOT_ATTACHED',
   'GRID_COUPLE_HAS_CONTENT',
   'GRID_FORMATION_IN_FORMS',
+  'GRID_LIMIT_REACHED',
   'GRID_PUSH_FAILED',
   'GRID_STILL_ATTACHED',
 ] as const;
@@ -115,6 +116,8 @@ export function gridErrorMessage(err: unknown): string {
       return m.admin_grid_error_push_failed({
         reason: pushReasonLabel(err instanceof GridApiError ? err.detail.reason : null),
       });
+    case 'GRID_LIMIT_REACHED':
+      return m.admin_grid_error_limit();
     case 'GRID_STILL_ATTACHED':
       return m.admin_grid_error_still_attached();
     case 'GRID_COUPLE_EXISTS':
@@ -131,6 +134,8 @@ export function pushReasonLabel(reason: unknown): string {
       return m.admin_grid_push_reason_not_configured();
     case 'refused':
       return m.admin_grid_push_reason_refused();
+    case 'invalid':
+      return m.admin_grid_push_reason_invalid();
     case 'unreachable':
       return m.admin_grid_push_reason_unreachable();
     default:

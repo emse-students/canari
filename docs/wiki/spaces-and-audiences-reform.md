@@ -873,7 +873,7 @@ core-service `PUT internal/miconnect/campus-grid` -> authentik flow `miconnect-g
 attached campuses exist). The three enrolment expressions read that object LOCALLY (no HTTP, no `requests`); an empty
 or missing object logs an accusing error and the campus page shows one disabled "momentanément indisponibles" choice,
 never an empty required radio. A failed push is a typed 502 `GRID_PUSH_FAILED` with a `reason`
-(`not_configured|refused|upstream|unreachable`): the change stays saved, the screen shows the MiConnect status and a
+(`not_configured|refused|invalid|upstream|unreachable`): the change stays saved, the screen shows the MiConnect status and a
 "publish again" button (`POST associations/spaces/grid/publish`), the journal records `miconnect_pushed` /
 `miconnect_push_failed`. Canari also pushes once at startup (idempotent), so a deploy reconciles a push lost to an
 outage. The dev estate never writes (it shares production MiConnect): core answers `pushed:false, reason:dev_estate`.
@@ -886,6 +886,23 @@ migrations 247/248 through the write policy and the three expressions under pyth
 that every campus offers exactly its attached formations, every attached couple is accepted, every other refused, no
 expression touches the network, and that a payload shape or seed drift turns it red (mutation-proven). Deferred to a
 reading: authentik evaluating them the same way on production (a scripted probe, see the backlog entry).
+
+**First deploy, a rebuilt MiConnect, and push order (2026-12-24, review).** On the first production deploy that carries
+the grid, social-service starts BEFORE "Apply MiConnect's blueprints", so its start-up push 404s (the write flow does
+not exist yet) and the blueprints then create the group EMPTY. `serve-prod.yml` therefore runs, right after the
+blueprints and before the health check and `prod-released`, ONE step: `infrastructure/deploy/publish-campus-grid.sh`
+(an in-container call of social's `POST internal/grid/publish`, gated on `INTERNAL_SECRET`) and then
+`campus-grid-drift.sh` against the public grid; either failing fails the job. No timer, no retry loop;
+`campus-grid-deploy-order.test.mjs` asserts the order. The dev estate applies no blueprint (it only dry-runs against
+production MiConnect), so it has no such step. A MiConnect REBUILT from its blueprints holds the empty group again:
+what re-pushes the grid is the admin's "publish again" (or the next grid edit), and the morning drift report names the
+gap until then; the daily comparison runs only once the released tree carries `85-campus-grid.yaml`. Two pushes cannot
+land out of order: each one takes a Postgres advisory lock, reads the grid under it and publishes before releasing, so
+the last push to run carries the newest committed grid (no version field in the payload, which stays exactly the public
+document). Canari enforces what MiConnect and core enforce before pushing: at most 12 campuses and 24 formations
+(`GRID_LIMIT_REACHED`), and a label with no tab, control character or U+2028/2029 (`GRID_LABEL_INVALID`); core's 400
+`GRID_PUSH_INVALID` surfaces as its own reason `invalid`. A campus with no attached formation shows "Aucune formation
+n'est proposée sur ce campus", not "indisponibles". The dev seed lists only the six kept couples.
 
 **The screen.** `/admin/platform/campuses` ("Campus et formations"): campuses and formations as lists, each formation's
 attached campuses as toggles, the impact dialog before a detach, the outside-grid counters, the journal. Strings

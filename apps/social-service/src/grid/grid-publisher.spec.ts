@@ -41,6 +41,7 @@ describe('GridPublisher', () => {
   it.each([
     [503, { code: 'GRID_PUSH_NOT_CONFIGURED' }, 'not_configured'],
     [502, { code: 'GRID_PUSH_UPSTREAM', refusal: 'malformed' }, 'refused'],
+    [400, { code: 'GRID_PUSH_INVALID' }, 'invalid'],
     [502, { code: 'GRID_PUSH_UPSTREAM' }, 'upstream'],
     [500, null, 'upstream'],
   ])('maps core %i %j to the typed 502 reason %s', async (status, body, reason) => {

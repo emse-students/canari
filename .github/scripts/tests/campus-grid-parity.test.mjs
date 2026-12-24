@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seededGrid } from './campus-grid-seed.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const ENROLLMENT = 'infrastructure/authentik/blueprints/20-enrollment.yaml';
@@ -176,31 +177,6 @@ const EDITED = {
   ],
 };
 
-/** The grid the migrations seed: 247's inserts, then 248's removals, read from the SQL itself. */
-export function seededGrid(seedSql, removalSql) {
-  const tuples = (block) => [...block.matchAll(/\('([^']+)',\s*'([^']+)',\s*(\d+)\)/g)].map((m) => ({ slug: m[1], label: m[2], position: Number(m[3]) }));
-  const campusBlock = /INSERT INTO campuses \(slug, label, position\) VALUES([\s\S]*?)ON CONFLICT/.exec(seedSql)?.[1];
-  const formationBlock = /INSERT INTO formations \(slug, label, position\) VALUES([\s\S]*?)ON CONFLICT/.exec(seedSql)?.[1];
-  if (!campusBlock || !formationBlock) throw new Error('migration 247 no longer seeds campuses and formations as this test reads them: update it');
-  // The couples are every formation on every campus - the TEN pairs of the old closed lists.
-  if (!/INSERT INTO formation_campuses \(formation, campus\)\s+SELECT f\.slug, c\.slug FROM formations f CROSS JOIN campuses c/.test(seedSql)) {
-    throw new Error('migration 247 no longer seeds the couples as the full cross product: update this test');
-  }
-  const removedBlock = /FROM \(VALUES\s*([\s\S]*?)\) AS t \(formation, campus\)/.exec(removalSql)?.[1];
-  if (!removedBlock) throw new Error('migration 248 no longer lists the removed couples as this test reads them: update it');
-  const removed = [...removedBlock.matchAll(/\('([^']+)',\s*'([^']+)'\)/g)].map((m) => `${m[1]}|${m[2]}`);
-  const campuses = tuples(campusBlock).sort((a, b) => a.position - b.position);
-  const formations = tuples(formationBlock).sort((a, b) => a.position - b.position);
-  return {
-    campuses: campuses.map((c) => ({ slug: c.slug, label: c.label })),
-    formations: formations.map((f) => ({
-      slug: f.slug,
-      label: f.label,
-      campuses: campuses.map((c) => c.slug).filter((c) => !removed.includes(`${f.slug}|${c}`)),
-    })),
-  };
-}
-
 let failed = 0;
 const check = (cond, msg) => {
   if (!cond) failed++;
@@ -225,6 +201,15 @@ check(
   run(expressions.formations, { ...held(KEPT), data: { campus: 'gardanne' }, flat: true }).result.length === 2 &&
     run(expressions.formations, { ...held(KEPT), data: { campus: 'gardanne' }, flat: false }).result.length === 2,
   'the chosen campus is read from the flat answers and from the nested ones'
+);
+
+// A campus the grid holds but NO formation is attached to: the page says so truthfully (not "temporarily
+// unavailable", a retry would never help) and still offers no empty choice that passes.
+const NO_FORMATION = { campuses: [...KEPT.campuses, { slug: 'lyon', label: 'Lyon' }], formations: KEPT.formations };
+const bare = run(expressions.formations, { ...held(NO_FORMATION), data: { campus: 'lyon' }, flat: true }).result;
+check(
+  bare.length === 1 && bare[0].value === '' && /Aucune formation/.test(bare[0].label) && !/indisponibles/.test(bare[0].label),
+  `a campus with no attached formation says so, not "indisponibles": ${JSON.stringify(bare)}`
 );
 
 // NO NETWORK: the expressions read authentik's database and nothing else (owner, 2026-12-24).

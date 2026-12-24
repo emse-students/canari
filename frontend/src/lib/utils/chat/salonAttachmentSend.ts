@@ -56,8 +56,16 @@ import {
   recordUnsentSalonText,
 } from './salonUnsent';
 import { OutboxBlobWriteError } from '$lib/db/outboxBlob';
-import { endSalonAttachmentWrite, keepSalonAttachment } from './salonAttachmentBlob';
-import { buildMediaMessage } from './outbox';
+import {
+  dropSalonAttachment,
+  endSalonAttachmentWrite,
+  keepSalonAttachment,
+} from './salonAttachmentBlob';
+import {
+  buildMediaMessage,
+  OutboxPrepareInterruptedError,
+  OutboxPrepareRefusedError,
+} from './outbox';
 import {
   clearUpload,
   patchUpload,
@@ -87,8 +95,17 @@ export interface SalonAttachmentDeps {
   release: (uploadId: string, why: string) => Promise<void>;
   /** Puts the real envelope into the echo (`applySalonEchoChange`, `content`). */
   showContent: (content: string) => void;
-  /** Seals and posts the message, its echo then owned by the salon send machinery. */
-  deliver: (payload: Uint8Array) => Promise<string | null>;
+  /**
+   * Seals and posts the message, its echo then owned by the salon send machinery. `reelMediaId` is the
+   * CanaReel the message carries (reels-in-chat 15.4), declared in clear beside the ciphertext.
+   */
+  deliver: (payload: Uint8Array, reelMediaId?: string) => Promise<string | null>;
+  /**
+   * Prepares a RAW chat-reel take (the chat profile under the server's chat cap) - the same encode
+   * the DM outbox runs (`prepareQueuedChatReel`). Asked ONLY of an attachment whose `media.prepare`
+   * is `'chat-reel'`; one with no preparer is parked with an error, never uploaded raw.
+   */
+  prepareReel?: (file: File, opts: PrepareReelOptions) => Promise<PreparedSalonReel>;
   /** Removes the echo: the member cancelled, or the session that drew it ended. */
   withdraw: () => void;
   /** Says a refusal on the banner of the conversation still on screen (the caller checks that). */
@@ -100,6 +117,21 @@ export interface SalonAttachmentDeps {
   /** The member-facing sentence for a refusal, or for a gate that will never open. */
   describe: (failure: SalonAttachmentFailure) => string;
   log: (msg: string) => void;
+}
+
+/** What the preparation of a take is given: the attempt's abort and where it reports its progress. */
+export interface PrepareReelOptions {
+  signal: AbortSignal;
+  onProgress: (fraction: number) => void;
+}
+
+/** A prepared take: the file to upload and what the message must say about it. */
+export interface PreparedSalonReel {
+  file: File;
+  width?: number;
+  height?: number;
+  durationMs: number;
+  loudness?: NonNullable<OutboxEntry['media']>['loudness'];
 }
 
 /** Why an attachment did not leave, as the sentence-maker needs it. */
@@ -136,6 +168,19 @@ interface Attachment {
   userId: string;
   /** The file's write to the device (ends before the first upload); null when already kept. */
   kept: Promise<void> | null;
+  /**
+   * Whether the device keeps this attachment for a restart (its file and ledger entry are written):
+   * true once {@link keepForRestart} recorded it, or from the start for one a past page life left.
+   */
+  persisted: boolean;
+  /**
+   * True once a prepared file replaced the raw one in memory but the ledger still names the RAW take
+   * (the replacement could not be recorded): an upload session of the prepared bytes must not be
+   * recorded against that entry, or a resume would offer it to different bytes.
+   */
+  ledgerStale: boolean;
+  /** The id the kept file has in the blob store: the message id, or a fresh one for a prepared reel. */
+  blobId: string;
   attempts: number;
   /**
    * The resumable session this attachment's upload opened, in memory and, once recorded, in the
@@ -173,11 +218,16 @@ export function startSalonAttachment(input: {
   userId: string;
   /** True for one a past page life left in the ledger: its file and entry are already kept. */
   alreadyKept?: boolean;
+  /** The id its kept file has in the blob store, when not the message id (a prepared reel). */
+  blobId?: string;
 }): void {
-  const { alreadyKept, ...rest } = input;
+  const { alreadyKept, blobId, ...rest } = input;
   const item: Attachment = {
     ...rest,
     kept: null,
+    persisted: alreadyKept === true,
+    ledgerStale: false,
+    blobId: blobId ?? rest.messageId,
     attempts: 0,
     furthest: 0,
     control: null,
@@ -223,14 +273,17 @@ async function keepForRestart(item: Attachment): Promise<void> {
       );
       return;
     }
-    recordUnsentSalonText(userId, {
-      messageId,
-      conversationKey: item.conversationKey,
-      text: '',
-      sentAt: item.sentAt,
-      ...(item.replyTo ? { replyTo: item.replyTo } : {}),
-      attachment: { media: item.media, blobKeyB64 },
-    });
+    if (!recordLedgerEntry(item, blobKeyB64)) {
+      // The device refused the entry: a kill would lose the attachment, so it is NOT kept - the blob
+      // is dropped (nothing names it) and the member is told, as for a file that could not be written.
+      console.warn(
+        `[MEDIA] ${messageId.slice(0, 8)}… NOT kept for a restart: the ledger refused the entry - memory only`
+      );
+      await dropSalonAttachment(userId, item.blobId);
+      deps.notKept(true);
+      return;
+    }
+    item.persisted = true;
     deps.log(`[MEDIA] ${messageId.slice(0, 8)}… file and ledger entry kept: a restart resumes it`);
   } catch (error) {
     const quota = error instanceof OutboxBlobWriteError && error.quota;
@@ -241,6 +294,22 @@ async function keepForRestart(item: Attachment): Promise<void> {
   } finally {
     if (wroteBlob) endSalonAttachmentWrite(userId, messageId);
   }
+}
+
+/** Writes (or rewrites) the ledger entry that names the kept file, for the item as it stands now. */
+function recordLedgerEntry(item: Attachment, blobKeyB64: string): boolean {
+  return recordUnsentSalonText(item.userId, {
+    messageId: item.messageId,
+    conversationKey: item.conversationKey,
+    text: '',
+    sentAt: item.sentAt,
+    ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+    attachment: {
+      media: item.media,
+      blobKeyB64,
+      ...(item.blobId !== item.messageId ? { blobId: item.blobId } : {}),
+    },
+  });
 }
 
 /** Chains one attempt behind the salon's previous upload. */
@@ -379,6 +448,8 @@ async function runAttempt(messageId: string): Promise<void> {
       total: 0,
       attempt: item.attempts,
     });
+    // A RAW CHAT-REEL TAKE IS ENCODED BEFORE ITS FIRST BYTE LEAVES (the DM outbox's own step).
+    if (item.media.prepare === 'chat-reel' && !(await prepareReelStep(item, control))) return;
     let ref: MediaRef;
     try {
       ref = await deps.upload(
@@ -433,7 +504,11 @@ async function runAttempt(messageId: string): Promise<void> {
     forget(item);
     deps.showContent(prepared.content);
     deps.log(`[MEDIA] ${id}… uploaded as ${ref.mediaId.slice(0, 8)}…, handed to the salon send`);
-    const refusal = await deps.deliver(prepared.proto);
+    // A REEL DECLARES ITS FILE beside the ciphertext, so a salon moderator's delete can purge it.
+    const refusal = await deps.deliver(
+      prepared.proto,
+      item.media.intent === 'reel-message' ? ref.mediaId : undefined
+    );
     if (refusal) deps.refused(refusal);
   } catch (error) {
     // Nothing above is expected to throw past its own catch: a throw here is a defect, said loudly,
@@ -442,6 +517,142 @@ async function runAttempt(messageId: string): Promise<void> {
     if (attachments.get(messageId) === item) park(item, 'error');
   } finally {
     item.control = null;
+  }
+}
+
+/**
+ * Encodes the raw take of a reel attachment (`media.prepare === 'chat-reel'`) at the chat profile,
+ * then keeps the PREPARED file in place of the raw one, so a kill after this point resumes from the
+ * file that will be uploaded (an upload session opened for it names its bytes, which a second encode
+ * would not reproduce). A kill DURING the encode resumes from the raw take and encodes it again.
+ * Resolves true when the attachment may upload; false when it parked, was cancelled or ended.
+ */
+async function prepareReelStep(item: Attachment, control: AbortController): Promise<boolean> {
+  const { deps, messageId } = item;
+  const id = messageId.slice(0, 8);
+  if (!deps.prepareReel) {
+    // A fallback is a signal, never a path: a raw take is never uploaded as if it were prepared.
+    console.error(
+      `[MEDIA] ${id}… a raw reel take has no preparer here - parked, never uploaded raw`
+    );
+    park(item, 'error');
+    deps.refused(
+      deps.describe({ kind: 'upload', status: null, error: new Error('no reel preparer') })
+    );
+    return false;
+  }
+  deps.log(`[MEDIA] ${id}… its raw reel take (${item.file.size} bytes) is prepared first`);
+  patchUpload(messageId, { phase: 'preparing', prepared: 0 });
+  let prepared: PreparedSalonReel;
+  try {
+    prepared = await deps.prepareReel(item.file, {
+      signal: control.signal,
+      onProgress: (fraction) => {
+        if (control.signal.aborted) return;
+        patchUpload(messageId, { phase: 'preparing', prepared: fraction });
+      },
+    });
+  } catch (error) {
+    if (control.signal.aborted) {
+      deps.log(
+        `[MEDIA] ${id}… reel preparation aborted (${String(control.signal.reason ?? 'cancel')})`
+      );
+      return false;
+    }
+    if (error instanceof UploadAbortedError) {
+      // Not this attempt's own cancel (a shared encode stopped under it): the row must not stay
+      // 'preparing' for ever, so it parks and its Retry prepares again.
+      console.warn(`[MEDIA] ${id}… the shared reel encode was stopped under this attempt - parked`);
+      deps.log(
+        `[MEDIA] ${id}… reel preparation stopped by another attempt - a Retry prepares it again`
+      );
+      park(item, 'stalled');
+      return false;
+    }
+    if (error instanceof OutboxPrepareRefusedError) {
+      deps.log(`[MEDIA] ${id}… reel take refused for good by its preparer: ${error.notice}`);
+      park(item, 'error');
+      deps.refused(error.notice);
+      return false;
+    }
+    if (error instanceof OutboxPrepareInterruptedError) {
+      deps.log(
+        `[MEDIA] ${id}… reel preparation stopped as the app left the view - a Retry prepares it again`
+      );
+      park(item, 'stalled');
+      return false;
+    }
+    console.error(`[MEDIA] ${id}… reel preparation failed:`, error);
+    deps.log(`[MEDIA] ${id}… reel preparation failed: ${String(error)}`);
+    park(item, 'error');
+    deps.refused(deps.describe({ kind: 'upload', status: null, error }));
+    return false;
+  }
+  if (endedSession(item, 'during its reel preparation')) return false;
+  if (attachments.get(messageId) !== item) {
+    deps.log(`[MEDIA] ${id}… cancelled as its reel preparation ended - nothing is kept or sent`);
+    return false;
+  }
+  const rest = { ...item.media };
+  delete rest.prepare;
+  item.file = prepared.file;
+  item.media = {
+    ...rest,
+    mimeType: prepared.file.type,
+    size: prepared.file.size,
+    fileName: prepared.file.name,
+    ...(prepared.width ? { width: prepared.width } : {}),
+    ...(prepared.height ? { height: prepared.height } : {}),
+    durationMs: prepared.durationMs,
+    ...(prepared.loudness ? { loudness: prepared.loudness } : {}),
+  };
+  deps.log(`[MEDIA] ${id}… reel prepared: ${prepared.file.size} bytes, ${prepared.durationMs} ms`);
+  if (item.persisted) await replaceKeptFile(item);
+  return attachments.get(messageId) === item;
+}
+
+/**
+ * Replaces the kept RAW file and its ledger entry by the prepared ones. The prepared bytes go under
+ * a FRESH blob id, the ledger entry is rewritten to point at it, and only then is the raw blob
+ * dropped: at every instant the entry on disk names a blob that exists and holds the key it was
+ * written with (a kill or a failed write between the steps leaves the raw take and its old entry
+ * intact, prepared again after a restart). Never throws; a failure is logged at warn because it is a
+ * fallback and a signal.
+ */
+async function replaceKeptFile(item: Attachment): Promise<void> {
+  const { deps, messageId, userId } = item;
+  const rawId = item.blobId;
+  const preparedId = `${messageId}:p`;
+  let wroteBlob = false;
+  try {
+    const blobKeyB64 = await keepSalonAttachment(userId, preparedId, item.file);
+    wroteBlob = true;
+    if (attachments.get(messageId) !== item) {
+      deps.log(
+        `[MEDIA] ${messageId.slice(0, 8)}… cancelled while its prepared file was kept - dropping that blob`
+      );
+      await dropSalonAttachment(userId, preparedId);
+      return;
+    }
+    item.blobId = preparedId;
+    // The ledger reports a refused write (it never throws): only a written entry may release the
+    // raw blob, else the old entry would be left naming a blob we deleted.
+    if (!recordLedgerEntry(item, blobKeyB64)) {
+      item.blobId = rawId;
+      await dropSalonAttachment(userId, preparedId);
+      throw new Error('the ledger refused the entry');
+    }
+    deps.log(
+      `[MEDIA] ${messageId.slice(0, 8)}… prepared file and ledger entry kept in place of the raw take`
+    );
+    if (rawId !== preparedId) await dropSalonAttachment(userId, rawId);
+  } catch (error) {
+    item.ledgerStale = true;
+    console.warn(
+      `[MEDIA] ${messageId.slice(0, 8)}… the prepared file was NOT recorded - the raw take and its entry are untouched and it is prepared again after a restart: ${String(error)}`
+    );
+  } finally {
+    if (wroteBlob) endSalonAttachmentWrite(userId, preparedId);
   }
 }
 
@@ -457,6 +668,12 @@ async function persistSession(item: Attachment, state: OutboxResumableUpload): P
   }
   item.upload = state;
   if (item.kept) await item.kept;
+  if (item.ledgerStale) {
+    console.warn(
+      `[MEDIA] ${item.messageId.slice(0, 8)}… upload session kept in memory only: the ledger still names the raw take`
+    );
+    return;
+  }
   recordSalonAttachmentUpload(item.userId, item.messageId, state);
 }
 

@@ -6,7 +6,7 @@ import { type Grid, publicGridPayload } from './grid';
 export const GRID_PUSH_FAILED = 'GRID_PUSH_FAILED';
 
 /** Why a push failed, as the settings screen words it (`reason`): never branch on a message. */
-export type GridPushReason = 'not_configured' | 'refused' | 'upstream' | 'unreachable';
+export type GridPushReason = 'not_configured' | 'refused' | 'invalid' | 'upstream' | 'unreachable';
 
 /** What a push did: `pushed: false` only on the dev estate, which must never write to MiConnect. */
 export interface GridPushResult {
@@ -69,9 +69,12 @@ export class GridPublisher {
     const reason: GridPushReason =
       body?.code === 'GRID_PUSH_NOT_CONFIGURED'
         ? 'not_configured'
-        : body?.code === 'GRID_PUSH_UPSTREAM' && typeof body.refusal === 'string'
-          ? 'refused'
-          : 'upstream';
+        : body?.code === 'GRID_PUSH_INVALID'
+          ? // Core refused the document before MiConnect saw it: Canari built a grid nothing may hold.
+            'invalid'
+          : body?.code === 'GRID_PUSH_UPSTREAM' && typeof body.refusal === 'string'
+            ? 'refused'
+            : 'upstream';
     this.logger.error(
       `[grid] MiConnect was NOT given the grid: core-service answered ${res.status} ${String(body?.code ?? '?')}${
         typeof body?.refusal === 'string' ? ` (refusal ${body.refusal})` : ''

@@ -217,5 +217,5 @@ shape (campuses `{slug, label}`, formations `{slug, label, campuses}`, slug patt
 non-empty, attached campuses exist) from the profile editors' group. The three expressions of `20-enrollment.yaml`
 (between the `canari-grid-read` markers) read the group locally; an empty group shows one disabled
 "momentanément indisponibles" choice and logs an error. `campus-grid-drift.sh` (daily, `scheduled.yml`) compares the
-stored copy with `GET /api/public/campus-grid`. Tests: `test-enrollment-flow.py`, `test-profile-editor.py`,
+stored copy with `GET /api/public/campus-grid` (only once the released tree carries this blueprint). A stable pushes the grid itself: after the blueprints, `serve-prod.yml` runs `publish-campus-grid.sh` then the same drift check, before `prod-released`; a rebuilt MiConnect is repaired by the admin's "publish again". Tests: `test-enrollment-flow.py`, `test-profile-editor.py`,
 `campus-grid-parity.test.mjs` ([design](../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).

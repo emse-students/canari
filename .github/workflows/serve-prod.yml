@@ -406,6 +406,24 @@ jobs:
           . infrastructure/authentik/release-lib.sh
           bash infrastructure/authentik/apply-blueprints.sh apply 2>&1 | ak_redact_blueprint_output
 
+      # THE CAMPUS GRID IS PUSHED INTO MICONNECT HERE, NEVER EARLIER (WP-D1b, owner 2026-12-24). social-service
+      # pushes it once at start-up, but on the first deploy that carries the grid it starts BEFORE the
+      # blueprints above create the write flow `miconnect-grid-write` (404), and the blueprints then create
+      # the group `canari-campus-grid` EMPTY: sign-up would say "indisponibles" until an admin edited the
+      # grid. So, after the blueprints, this asks the running social-service to push NOW, and
+      # `campus-grid-drift.sh` then compares what MiConnect holds with the public grid: a difference fails
+      # the job BEFORE `prod-released` moves. One call and one comparison, no timer, no retry loop; both are
+      # idempotent. The same two commands are the repair after a MiConnect rebuilt from its blueprints
+      # (the admin's "publish again", and the morning drift report that names the gap).
+      # infrastructure/deploy/publish-campus-grid.sh; docs/wiki/infrastructure/authentik-blueprints.md.
+      - name: Push the campus grid into MiConnect and check it landed
+        if: ${{ steps.miconnect-version.outputs.outcome != 'kept-newer' }}
+        working-directory: ${{ env.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/deploy/publish-campus-grid.sh --environment prod --path "$DEPLOY_PATH"
+          bash infrastructure/authentik/campus-grid-drift.sh https://canari-emse.fr/api/public/campus-grid
+
       # HEALTH CHECKED AFTER BOTH: the version and the configuration. The same checks the deploy
       # above ends on, changing nothing - a blueprint that broke sign-in fails here, before
       # `prod-released` moves.

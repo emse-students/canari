@@ -104,7 +104,7 @@ function state(
  * the server delivers only over an open gateway socket. An app in front at the PIN gate holds none -
  * so nothing rang at all while the native ring stood back for "the app is in front" (Mi 9T,
  * 1.5.2-alpha.3, 2026-10-31). Native rings unless the app is in front AND this says `true`
- * (`docs/wiki/frontend/modules/calls.md`, "An open app at the PIN gate rang nothing").
+ * (`docs/wiki/frontend/modules/calls-answer-from-ring.md`, "An open app at the PIN gate rings on CallKit").
  *
  * Called by the socket's setter in `TauriMlsService` on every change, never by a call site.
  */

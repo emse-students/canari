@@ -20,7 +20,8 @@ import { REEL_TAKE_MAX_SENDS } from '$lib/db/sqliteBatch';
  *   session and RC-14 - DONE; RC-13 (one take, its sends, the file adopted or uploaded once) -
  *   BUILT; RC-6's `410` amendment, RC-8 or salons kept out.
  *
- * Salons are NOT written by this switch even when it is `true`: their send path is RC-8's.
+ * Salons are written by it too (RC-8): a take filmed in a salon, or ticked in "Envoyer a...", goes
+ * through the salon attachment path (`sendReelToSalons`), never the MLS outbox.
  *
  * **ON IN EVERY BUILD (the production flip for `1.7.0`, reels-in-chat section 21.1).** From
  * 2026-11-02 to this flip the line read `deployEnvironment() === 'development'` (owner: "turn the
@@ -57,14 +58,15 @@ export function chatReelPendingDeclaration(
 }
 
 /**
- * Whether a take from the chat camera may be a video: the switch is on AND the conversation is one
- * this package writes (a DM or a group - never a salon).
+ * Whether a take from the chat camera may be a video: the switch is on AND the conversation takes
+ * one. `noReel` is the caller's "this conversation takes no reel" (a salon did, until RC-8; the
+ * composer now passes `!reelMessages`).
  */
 export function chatReelAllowed(
-  isChannel: boolean,
+  noReel: boolean,
   writerEnabled = CHAT_REEL_WRITER_ENABLED
 ): boolean {
-  return writerEnabled && !isChannel;
+  return writerEnabled && !noReel;
 }
 
 /**

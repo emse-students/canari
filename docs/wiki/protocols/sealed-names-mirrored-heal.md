@@ -33,7 +33,7 @@ The E1b writers seal only what a holder changes on purpose (`origin: authored`).
 
 - **An old client's rename after an authored record**: the record's `based_on_plain_rev` is behind, the plaintext stays the authority while it is newer, and the heal does not replace the authored record. How the divergence is settled before E3 is still open; the proof below would show it as a stale row.
 - **The reader never applies the origin.** Nothing in the app reads `mirrored` to decide a name: a reader trusts the signed body and, since this change, that the clear column agrees with it. Whether a reader should prefer an `authored` record over a `mirrored` one it can see side by side is moot while there is one record per scope; it is owed before E3 (entry of E3) together with the old-client divergence above.
-- **The seed's arrival after the record event** (owed before E3, [E2](sealed-names-slice-e2.md#e2b---the-joins-the-events-and-the-community-link)).
+- **The seed's arrival after the record event**: built, [E2](sealed-names-slice-e2.md#e2b---the-joins-the-events-and-the-community-link) (a stored state seed re-reads its community's names).
 
 ## The measured proof before E4 (the lead takes it; how)
 

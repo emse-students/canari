@@ -323,6 +323,17 @@ if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1;
   echo "::error::campus-grid-drift.sh is red on a MiConnect that holds exactly the grid Canari publishes"
   exit 1
 fi
+# A RELEASE NEVER BLANKS THE GRID: the blueprint declares no `attributes` for the group, so re-applying every
+# blueprint (what each stable does) must leave the grid Canari pushed exactly as it was.
+if ! bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1; then
+  echo "::error::re-applying the blueprints over a MiConnect holding the grid failed"
+  exit 1
+fi
+if ! bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" >/dev/null 2>&1; then
+  echo "::error::re-applying the blueprints blanked or changed the campus grid Canari had pushed"
+  exit 1
+fi
+echo "the grid survives a re-apply of the blueprints"
 set_grid '{"campuses":[{"slug":"saint-etienne","label":"Saint-Étienne"}],"formations":[{"slug":"ICM","label":"ICM","campuses":["saint-etienne"]}]}'
 if drift_output="$(bash "$here/campus-grid-drift.sh" "$grid_public" "$worker" 2>&1)" || ! grep -q 'stale grid' <<<"$drift_output"; then
   printf '%s\n' "$drift_output"

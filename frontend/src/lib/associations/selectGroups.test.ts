@@ -52,8 +52,8 @@ describe('associationPickerOptions', () => {
       options.filter((o) => o.group === m.asso_select_group_assos()).map((o) => o.value)
     ).toEqual(['c1', 'c2', 'c3']);
     expect(options.slice(-2)).toEqual([
-      { value: 'l2', label: 'Liste B (2026)', group: m.asso_select_group_lists() },
-      { value: 'l1', label: 'Liste A (2025)', group: m.asso_select_group_lists() },
+      { value: 'l2', label: 'Liste B', group: m.asso_select_group_lists() },
+      { value: 'l1', label: 'Liste A', group: m.asso_select_group_lists() },
     ]);
   });
 });
@@ -104,7 +104,7 @@ describe('archived rows', () => {
       },
       {
         value: 'xl',
-        label: 'Ancienne liste (2019)',
+        label: 'Ancienne liste',
         group: m.asso_select_group_archived(),
         muted: true,
       },

@@ -8,6 +8,8 @@
  * is BUILT from named fields, never spread from a row.
  */
 
+import { Logger } from '@nestjs/common';
+
 /** How many calendar months the growth series covers, the current one included. */
 export const GROWTH_MONTHS = 12;
 
@@ -17,6 +19,12 @@ export interface AccountTotals {
   total: number;
   /** One entry per calendar month, oldest first, `YYYY-MM`; a month without creations is a true 0. */
   monthly: { month: string; created: number }[];
+  /**
+   * Accounts per campus: one row per campus slug that has at least one account, most accounts first,
+   * plus the `campus: null` row (accounts with no campus). A person is counted once per campus they
+   * belong to, so the sum can exceed `total` once one person may hold several campuses.
+   */
+  byCampus: { campus: string | null; accounts: number }[];
 }
 
 /** Runs one SQL statement; the service passes `userRepository.query`. */
@@ -32,6 +40,15 @@ export const MONTH_ZONE = 'Europe/Paris';
  * Skipping the first step would read the UTC wall clock as if it were Paris time.
  */
 const CREATED_IN_PARIS = `("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE '${MONTH_ZONE}'`;
+
+/**
+ * THE ONE PLACE the campus of an account is read for the observatory: a relation of one row per
+ * (account, campus) membership, `campus` being NULL for an account with none. Today an account has
+ * the single `users.campus` column; when a person may hold several campuses (per-cursus campuses),
+ * repoint ONLY this fragment (e.g. a lateral unnest over the cursus entries, DISTINCT per account)
+ * and the count follows, a person being counted once per campus.
+ */
+export const CAMPUS_MEMBERSHIP_SQL = `SELECT id, campus FROM users`;
 
 /** The `YYYY-MM` of `now` in Paris: the month the school is living in, whatever the server's clock zone. */
 function parisYearMonth(now: Date): [number, number] {
@@ -55,7 +72,7 @@ export function growthMonths(now: Date): string[] {
   return out;
 }
 
-/** Reads the totals. Two statements, both aggregates: a count, and a count grouped by month. */
+/** Reads the totals. Three statements, all aggregates: a count, a count by month, a count by campus. */
 export async function readAccountTotals(run: RunQuery, now = new Date()): Promise<AccountTotals> {
   const months = growthMonths(now);
   const [totalRow] = (await run(`SELECT COUNT(*)::int AS total FROM users`)) as {
@@ -68,9 +85,20 @@ export async function readAccountTotals(run: RunQuery, now = new Date()): Promis
       GROUP BY 1`,
     [`${months[0]}-01`]
   )) as { month: string; created: number | string }[];
+  const campusRows = (await run(
+    `SELECT NULLIF(campus, '') AS campus, COUNT(DISTINCT id)::int AS accounts
+       FROM (${CAMPUS_MEMBERSHIP_SQL}) membership
+      GROUP BY 1
+      ORDER BY accounts DESC, campus ASC NULLS LAST`
+  )) as { campus: string | null; accounts: number | string }[];
+  Logger.debug(`account totals: ${campusRows.length} campus bucket(s)`, 'AdminAccountTotals');
   const byMonth = new Map(grouped.map((r) => [r.month, Number(r.created)]));
   return {
     total: Number(totalRow?.total ?? 0),
     monthly: months.map((month) => ({ month, created: byMonth.get(month) ?? 0 })),
+    byCampus: campusRows.map((r) => ({
+      campus: typeof r.campus === 'string' && r.campus !== '' ? r.campus : null,
+      accounts: Number(r.accounts),
+    })),
   };
 }

@@ -85,9 +85,11 @@ BEGIN
       WHERE p.space_id = s.id AND NOT EXISTS (
         SELECT 1 FROM post_space_pins o WHERE o.post_id = p.post_id AND o.space_id <> p.space_id);
     SELECT (SELECT count(*) FROM association_calendar_events
-             WHERE "reachSpaces" = jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus)))
+             WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
+               AND jsonb_array_length("reachSpaces") = 1)
          + (SELECT count(*) FROM posts
-             WHERE "reachSpaces" = jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus)))
+             WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
+               AND jsonb_array_length("reachSpaces") = 1)
       INTO n_reach_lost;
     IF n_poster + n_month_lost + n_pins_lost + n_reach_lost > 0 THEN
       RAISE EXCEPTION 'content would lose its last space on %:%: % poster map(s), % month project(s), % pin(s), % institution reach(es); move or delete it first',

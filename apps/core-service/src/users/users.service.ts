@@ -413,8 +413,9 @@ export class UsersService implements OnModuleInit {
 
   /**
    * Returns the caller's notepad key, generating it on first use. 32 random bytes
-   * hex, mirroring an association's vault key. It is served only to its owner, so
-   * a database dump alone cannot read the notepad.
+   * hex, mirroring an association's vault key. It is served only to its owner and
+   * is kept server-side by design (a forgotten PIN never loses notes); it adds no
+   * protection against whoever can read this service's database.
    *
    * TWO FIRST CALLS AGREE ON ONE KEY. The key is written by ONE conditional statement that keeps a
    * key already there (`COALESCE`) and answers the key the row holds once it ran; PostgreSQL makes

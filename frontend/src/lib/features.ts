@@ -50,7 +50,7 @@ export const CALLS_COMPILED = true;
  * the payload; the full-screen permission read on Android 14+; the caller's photo) - the four
  * switches above in ONE commit. What only a phone proves - K6/K7/K8 on the Mi 9T and the iPhone -
  * is owed BEFORE the stable, and App Review answers `voip` for the first time
- * (`docs/wiki/frontend/modules/calls.md`, "The native ring ships").
+ * (`docs/wiki/frontend/modules/calls-native-ring.md`, "The decision and its switches").
  */
 export const CALLS_NATIVE_RING_COMPILED = true;
 
@@ -82,7 +82,7 @@ export const CALLS_ENABLED = CALLS_COMPILED || deployEnvironment() === 'developm
  * **What keeps production shut is the server, not this constant**: the video button and the camera
  * control need `platform_config.calls_mode = audio_video` (`callVideoAvailable`), and `ring` refuses
  * a video ring under `audio`. The owner opens `audio_video` only after the Tier A video readings
- * pass on the Mi 9T and the iPhone 12 (docs/wiki/frontend/modules/calls.md, "Turning video on in
+ * pass on the Mi 9T and the iPhone 12 (docs/wiki/frontend/modules/calls-production-rollout.md, "Turning video on in
  * production"). From 2026-10-21 to 1.5.1 it was dev only, so the first calls stable was audio only.
  *
  * **Turn it off again only** together with the camera purpose strings, which name calls exactly

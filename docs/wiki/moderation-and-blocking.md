@@ -888,7 +888,7 @@ Two write paths never checked `anonymous` before resolving and storing the real 
 - The two **follows** are severed, in both directions.
 - Neither can **call** the other, in an existing conversation included: a call is a new ring, not
   the existing conversation (`initiate`, `ring` and `room-token` answer `403 USER_BLOCKED`,
-  [calls](frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)).
+  [calls](frontend/modules/calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)).
 - Neither sees, watches, reports nor is notified of the other's **live** (the list, the key and the
   manifest answer `404`, the push skips them; [lives](services/lives.md#who-may-watch-the-rule-of-a-post)).
 - Neither is shown the other's **personal posts**, nor their **comments** under anybody's post -

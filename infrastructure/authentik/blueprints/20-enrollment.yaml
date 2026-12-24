@@ -66,9 +66,14 @@ entries:
         # 2026.11); the nested `prompt_data` form is read too, for a version that nests it.
         answered = prompt_context.get("prompt_data", prompt_context)
         campus = answered.get("campus")
-        formations = [f for f in load_grid()["formations"] if campus in f["campuses"]]
+        grid = load_grid()
+        formations = [f for f in grid["formations"] if campus in f["campuses"]]
+        if not grid["campuses"]:
+            # Canari has not published the grid (or it is empty): the TEMPORARY wording, retry is honest.
+            return [{"label": "Les formations sont momentanément indisponibles : reviens en arrière et réessaie dans quelques minutes.", "value": ""}]
         if not formations:
-            return [{"label": "Les formations de ce campus sont momentanément indisponibles : reviens en arrière et réessaie dans quelques minutes.", "value": ""}]
+            # The grid is there and this campus has no attached formation: NOT temporary, say so.
+            return [{"label": "Aucune formation n'est proposée sur ce campus pour le moment : reviens en arrière et choisis un autre campus.", "value": ""}]
         return [{"label": f["label"], "value": f["slug"]} for f in formations]
       order: 2
       placeholder_expression: true
@@ -126,6 +131,16 @@ entries:
       label: "Je suis ou j'ai été élève"
       type: "checkbox"
       order: 2
+      # PRE-TICKED FOR AN ALUMNI ARRIVAL: a person who came through the Alumni source is, by
+      # definition, a former student (the 2026-12-11 first-connection pass left this out). Still
+      # unticked for the CAS, and always editable. An empty answer leaves the box off.
+      initial_value_expression: true
+      initial_value: |-
+        # The prompt's own context holds only the name and username, and `request.context` is not the
+        # plan's: the plan, with the source that started the flow, is in the browser session
+        # under the key authentik names SESSION_KEY_PLAN (authentik.flows.views.executor).
+        plan = request.http_request.session.get("authentik/flows/plan") if request.http_request is not None else None
+        return getattr(plan.context.get("source") if plan is not None else None, "slug", None) == "alumni"
       required: false
   - model: authentik_stages_prompt.prompt
     identifiers:
