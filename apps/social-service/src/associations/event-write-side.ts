@@ -21,7 +21,8 @@ export type PartnerRefusedAction =
   | 'delete'
   | 'linkedForm'
   | 'presentation'
-  | 'reach';
+  | 'reach'
+  | 'participation';
 
 /**
  * The side a caller writes from. A platform admin and a governing validator (`crossTier`) keep the
@@ -46,6 +47,7 @@ const PARTNER_REFUSED_WHAT: Record<PartnerRefusedAction, string> = {
   linkedForm: 'its linked form',
   presentation: 'how it is presented',
   reach: 'its reach',
+  participation: 'its registration',
 };
 
 /** The ONE refusal of a partner doing what only the organiser may (403, typed at the throw). */

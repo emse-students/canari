@@ -201,6 +201,8 @@
     <string name="notif_social_event_open_body">Retrouvez-le dans l\'agenda</string>
     <string name="notif_social_booking_reminder_title">Rappel de réservation</string>
     <string name="notif_social_booking_reminder_body">Votre réservation commence bientôt</string>
+    <string name="notif_social_event_reminder_title">Rappel d\'événement</string>
+    <string name="notif_social_event_reminder_body">Un événement auquel tu participes commence bientôt</string>
     <string name="notif_social_booking_changed_title">%1$s a modifié votre réservation</string>
     <string name="notif_social_booking_changed_body">Retrouvez le nouvel horaire dans Réservations</string>
     <string name="notif_social_booking_removed_title">%1$s vous a retiré d\'une réservation</string>

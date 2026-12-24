@@ -979,6 +979,13 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     *body = arg.length > 0 ? arg : CanariLocalized(@"notif.social.booking_reminder.body");
     return;
   }
+  // The reminder before an event the reader joined (owner, 2026-12-24): nobody acted, a fixed title;
+  // the body is the event's title and its start.
+  if ([key isEqualToString:@"social_event_reminder"]) {
+    *title = CanariLocalized(@"notif.social.event_reminder.title");
+    *body = arg.length > 0 ? arg : CanariLocalized(@"notif.social.event_reminder.body");
+    return;
+  }
   if ([key isEqualToString:@"social_reaction"]) {
     // On MY post (owner, 2026-11-14): "12 réactions" once others reacted while it stayed unread.
     if (others > 0) {

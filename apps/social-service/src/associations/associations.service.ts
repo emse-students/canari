@@ -318,6 +318,15 @@ import { type PublicMember, publicMemberAvatarUrl } from '../public/public-membe
 import type { NotificationType } from '../push/notification-client-floor';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
+import { refusalBody } from '../common/refusal-body';
+import {
+  DEFAULT_PARTICIPATION_MODE,
+  PARTICIPATION_ERROR_CODES,
+} from '../event-participation/event-participation';
+import {
+  applyParticipationUpdate,
+  rearmReminders,
+} from '../event-participation/participation-settings';
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -2731,6 +2740,8 @@ export class AssociationsService {
       kind: e.kind ?? AssociationCalendarEventKind.Event,
       presentation: e.presentation ?? AssociationCalendarEventPresentation.Association,
       linkedFormId: e.linkedFormId ?? null,
+      participationMode: e.participationMode ?? DEFAULT_PARTICIPATION_MODE,
+      participantLimit: e.participantLimit ?? null,
       status: e.status ?? AssociationCalendarEventStatus.Pending,
       validatedAt: e.validatedAt
         ? (e.validatedAt instanceof Date ? e.validatedAt : new Date(e.validatedAt)).toISOString()
@@ -4136,6 +4147,8 @@ export class AssociationsService {
       .addSelect('e.presentation', 'presentation')
       .addSelect('e.reachPublic', 'reachPublic')
       .addSelect('e.reachSpaces', 'reachSpaces')
+      .addSelect('e.participationMode', 'participationMode')
+      .addSelect('e.participantLimit', 'participantLimit')
       .addSelect('a.name', 'associationName')
       .addSelect('a.slug', 'associationSlug')
       .addSelect('a.color', 'associationColor')
@@ -4168,6 +4181,9 @@ export class AssociationsService {
         presentation: this.rawPresentation(r.presentation),
         reachPublic: (r.reachPublic as AssociationCalendarEvent['reachPublic']) ?? null,
         reachSpaces: (r.reachSpaces as AssociationCalendarEvent['reachSpaces']) ?? null,
+        participationMode:
+          (r.participationMode as AssociationCalendarEvent['participationMode']) ?? 'none',
+        participantLimit: (r.participantLimit as number | null) ?? null,
       });
       return {
         ...base,
@@ -4452,6 +4468,8 @@ export class AssociationsService {
       .addSelect('e.presentation', 'presentation')
       .addSelect('e.reachPublic', 'reachPublic')
       .addSelect('e.reachSpaces', 'reachSpaces')
+      .addSelect('e.participationMode', 'participationMode')
+      .addSelect('e.participantLimit', 'participantLimit')
       .addSelect('a.name', 'associationName')
       .addSelect('a.slug', 'associationSlug')
       .addSelect('a.color', 'associationColor')
@@ -4489,6 +4507,9 @@ export class AssociationsService {
           presentation: this.rawPresentation(r.presentation),
           reachPublic: (r.reachPublic as AssociationCalendarEvent['reachPublic']) ?? null,
           reachSpaces: (r.reachSpaces as AssociationCalendarEvent['reachSpaces']) ?? null,
+          participationMode:
+            (r.participationMode as AssociationCalendarEvent['participationMode']) ?? 'none',
+          participantLimit: (r.participantLimit as number | null) ?? null,
         },
         coOwnerMap.get(r.id as string) ?? []
       );
@@ -4994,6 +5015,12 @@ ${rejectionReason}`
     );
 
     const linkedFormId = dto.linkedFormId ?? null;
+    // THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24): judged before the transaction, like the cap.
+    const createdMode = dto.participationMode ?? DEFAULT_PARTICIPATION_MODE;
+    if (createdMode === 'form' && !linkedFormId) {
+      throw new ConflictException(refusalBody(409, PARTICIPATION_ERROR_CODES.FORM_REQUIRED));
+    }
+    const createdLimit = createdMode === 'simple' ? (dto.participantLimit ?? null) : null;
     // D39: every co-organiser named here is ASKED, so a new event has no co-owner row yet - its
     // reach and its rights stay the organiser's until one accepts. The creator writes as the
     // organiser (the guard, or the BDE / global admin tier for a deposit).
@@ -5041,6 +5068,8 @@ ${rejectionReason}`
         reachPublic: reach?.reachPublic ?? null,
         reachSpaces: reach?.reachSpaces ?? null,
         linkedFormId,
+        participationMode: createdMode,
+        participantLimit: createdLimit,
         // The three validation columns are written in ONE place, and this is not it. Spelling
         // `null` here rather than leaving them to the entity default is deliberate: a default is
         // what happens when nobody said, and this row says.
@@ -5301,6 +5330,19 @@ ${rejectionReason}`
         ev.linkedFormId = dto.linkedFormId;
       }
     }
+
+    // THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24), once the form link above is settled (a "Par
+    // formulaire" event needs the link it will HAVE). Absent fields leave it untouched, so an older
+    // client's save never resets it; every refusal is typed and comes before the save.
+    if (dto.participationMode !== undefined || dto.participantLimit !== undefined) {
+      await applyParticipationUpdate(manager, ev, dto, side);
+    } else if (ev.participationMode === 'form' && !ev.linkedFormId) {
+      this.logger.debug(
+        `[EVENT_PARTICIPATION] event ${sanitizeLog(ev.id.slice(0, 8))} lost its form: its registration reads none`
+      );
+    }
+    // A MOVED START RE-PLANS EVERY REMINDER, in the same transaction as the move.
+    if (toMillis(ev.startsAt) !== previousStartsAt) await rearmReminders(manager, ev.id);
 
     // D39: the list is turned into proposals BEFORE the event is saved, so a refusal (a co-organiser
     // trying to change anything but its own presence, 403) leaves the event as it was found.

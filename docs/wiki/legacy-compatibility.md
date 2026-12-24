@@ -1065,6 +1065,8 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
    the `PushContentKey` union) disagree.
 **Removal condition:** none; this is a floor requirement, not a shim.
 
+**`event_reminder` (2026-12-24)**: the reminder before an agenda event a person took part in, bell row and push key `social_event_reminder` (category `events`), floor `1.12.4` (`EVENT_REMINDER_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-24/event-participation-and-reminders.md)).
+
 **`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
 
 **`form_stale_open` (owner, 2026-11-21)**: the question put to a form left open, a bell row only (no push key,

@@ -245,6 +245,8 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   booking_withdrawn: 'reader',
   booking_added: 'reader',
   booking_reminder: 'reader',
+  // The reader's own reminder, asked for by them: always shown (a gone event is the tap's 404).
+  event_reminder: 'reader',
   booking_changed: 'reader',
   booking_removed: 'reader',
   // The reader's own profile, follow, payment, cashier enrolment and live.

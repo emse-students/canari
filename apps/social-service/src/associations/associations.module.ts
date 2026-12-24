@@ -60,6 +60,10 @@ import { RefundsService } from './refunds/refunds.service';
 import { LydiaRefundNotifier } from './refunds/lydia-refund-notifier.service';
 import { RefundsController } from './refunds/refunds.controller';
 
+import { EventParticipationController } from '../event-participation/event-participation.controller';
+import { EventParticipationService } from '../event-participation/event-participation.service';
+import { EventReminderScheduler } from '../event-participation/event-reminder.scheduler';
+
 @Module({
   imports: [
     ConfigModule,
@@ -96,6 +100,10 @@ import { RefundsController } from './refunds/refunds.controller';
     PricingModule,
   ],
   providers: [
+    // PARTICIPATION IN AN EVENT and its reminder (owner, 2026-12-24): provided HERE, beside the
+    // service whose visibility and permission rules it asks.
+    EventParticipationService,
+    EventReminderScheduler,
     SpacesService,
     ReadGrantsService,
     AssociationsService,
@@ -139,6 +147,7 @@ import { RefundsController } from './refunds/refunds.controller';
     AdminAssociationsController,
     PosterController,
     CalendarMonthsController,
+    EventParticipationController,
     AssociationsController,
     RefundsController,
   ],

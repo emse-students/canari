@@ -120,6 +120,7 @@ export const PUSH_BUDGET: Readonly<
   booking_withdrawn: FREE,
   booking_added: FREE,
   booking_reminder: FREE,
+  event_reminder: FREE,
   booking_changed: FREE,
   booking_removed: FREE,
   booking_new: FREE,

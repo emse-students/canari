@@ -108,8 +108,8 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the Lydia credential refusal notice, 1.12.3) renders every type.
-    expect(notificationTypesRenderableBy('1.12.3')).toHaveLength(
+    // The build carrying the highest floor (the event reminder, 1.12.4) renders every type.
+    expect(notificationTypesRenderableBy('1.12.4')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
   });

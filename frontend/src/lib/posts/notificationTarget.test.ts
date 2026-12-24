@@ -150,7 +150,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(66);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(67);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).
@@ -254,6 +254,13 @@ describe('notificationHref', () => {
     expect(
       notificationHref({ type: 'event_open', postId: '00000000-0000-4000-8000-000000000e01' })
     ).toBe('/calendar?event=00000000-0000-4000-8000-000000000e01');
+  });
+
+  it('opens the event the reminder is about (owner, 2026-12-24)', () => {
+    expect(isKnownNotificationType('event_reminder')).toBe(true);
+    expect(
+      notificationHref({ type: 'event_reminder', postId: '00000000-0000-4000-8000-000000000e02' })
+    ).toBe('/calendar?event=00000000-0000-4000-8000-000000000e02');
   });
 
   it('sends a follow request to the inbox and an acceptance to the person who said yes (WP-F4)', () => {

@@ -79,6 +79,7 @@ const SEEN_ON_PAGE = [
   'event_pending_coorganiser',
   'event_coorganiser_accepted',
   'event_open',
+  'event_reminder',
   'profile_correction_applied',
   'profile_correction_refused',
   'alumni_merge_done',
