@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { sanitizeLog, describeError } from '../common/log.utils';
+import { bdeHasNoAssoManagerSql } from './association-request-decision-sql';
 import { PLATFORM_ADMINS_SQL } from '../spaces/bde';
 import { isReaderSpaceSql } from '../spaces/reader-spaces';
 import { PostNotificationsService } from '../posts/post-notifications.service';
@@ -77,9 +78,8 @@ const REQUESTABLE_BDES_SQL = `SELECT DISTINCT b.id, b.name, b.slug FROM spaces r
 const BDE_ASSO_MANAGERS_SQL = `SELECT DISTINCT rm."userId" FROM association_members rm
   WHERE rm."associationId" = $1 AND (rm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0`;
 
-/** `r`'s BDE has no account holding MANAGE_ASSO: the platform rescue of a request nobody could decide. */
-const BDE_HAS_NO_MANAGER_SQL = `NOT EXISTS (SELECT 1 FROM association_members nm
-  WHERE nm."associationId" = r."bdeId" AND (nm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0)`;
+/** `r`'s BDE has no account holding MANAGE_ASSO (the platform rescue; shared with the bell gate). */
+const BDE_HAS_NO_MANAGER_SQL = bdeHasNoAssoManagerSql('r."bdeId"');
 
 /**
  * Who decides request `r` (`$1` the account, `$2` whether it is a platform admin): a MANAGE_ASSO holder

@@ -1,4 +1,5 @@
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { bdeHasNoAssoManagerSql } from '../associations/association-request-decision-sql';
 import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
 import { communityModeratesNicknameReportSql } from '../channels/community-nicknames';
 import { associationVisibleToViewerSql, eventVisibleToViewerSql } from '../spaces/reader-spaces';
@@ -354,12 +355,14 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
         AND bell_child."paymentDelegationRequestedAt" = (${meta}->>'requestedAt')::timestamptz))`,
   // A student's association request, told to its BDE's MANAGE_ASSO holders (or the platform admins
   // when that BDE has none): shown while the request (`postId`) still waits AND its reader may still
-  // decide it - a platform admin, or a holder of MANAGE_ASSO in the request's BDE.
+  // decide it - a holder of MANAGE_ASSO in the request's BDE, or a platform admin where that BDE has
+  // none (the rescue). The SAME rule as the decision queue and `mayDecide`: a bare platform-admin
+  // flag grants nothing inside an association (`bdeHasNoAssoManagerSql` is their one fragment).
   association_request_pending: ({ reader, target }) => `EXISTS (SELECT 1
       FROM association_creation_requests bell_acr
       WHERE bell_acr.id = ${target} AND bell_acr.status = 'pending'
-        AND (${isGlobalAdminSql(reader)}
-          OR ${holdsFlagSql('bell_acr."bdeId"', reader, AssociationPermissionFlag.MANAGE_ASSO)}))`,
+        AND (${holdsFlagSql('bell_acr."bdeId"', reader, AssociationPermissionFlag.MANAGE_ASSO)}
+          OR (${isGlobalAdminSql(reader)} AND ${bdeHasNoAssoManagerSql('bell_acr."bdeId"')})))`,
   // The cash answers waiting for a form's managers (owner, 2026-12-01): shown to the managers the
   // sweep chose (`formManagerRecipients`) while the row names the form's CURRENT notice
   // (`meta.toldAt`) and cash still waits (`cashWaitingSql`) - the queue emptied, the form deleted
