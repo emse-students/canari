@@ -204,7 +204,8 @@ describe('withholdSealedBeforeAdmissionRows', () => {
   it('drops what was sealed at the admitting base or before, keeps what the admission created', () => {
     const out = withholdSealedBeforeAdmissionRows(
       [row('a', 3n), row('b', 5n), row('c', 6n), row('d', 40n)],
-      seat
+      seat,
+      GROUP
     );
     expect(out.rows.map((r) => r['id'])).toEqual(['c', 'd']);
     expect(out.withheld).toBe(2);
@@ -212,21 +213,33 @@ describe('withholdSealedBeforeAdmissionRows', () => {
 
   it('keeps a row whose epoch cannot be read: a drop needs proof', () => {
     const rows = [{ id: 'x', content: 'not-a-frame' }, { id: 'y' }];
-    expect(withholdSealedBeforeAdmissionRows(rows, seat).rows).toEqual(rows);
+    expect(withholdSealedBeforeAdmissionRows(rows, seat, GROUP).rows).toEqual(rows);
+  });
+
+  it('keeps a frame whose header names another group than the stream', () => {
+    const rows = [row('a', 1n)];
+    expect(withholdSealedBeforeAdmissionRows(rows, seat, 'another-group').rows).toEqual(rows);
   });
 
   it('drops nothing for no seat, no recorded admission, or an inferred floor', () => {
     const rows = [row('a', 1n)];
-    expect(withholdSealedBeforeAdmissionRows(rows, undefined).rows).toBe(rows);
+    expect(withholdSealedBeforeAdmissionRows(rows, undefined, GROUP).rows).toBe(rows);
     expect(
-      withholdSealedBeforeAdmissionRows(rows, {
-        admittedByBaseEpoch: null,
-        admissionInferred: false,
-      }).rows
+      withholdSealedBeforeAdmissionRows(
+        rows,
+        {
+          admittedByBaseEpoch: null,
+          admissionInferred: false,
+        },
+        GROUP
+      ).rows
     ).toBe(rows);
     expect(
-      withholdSealedBeforeAdmissionRows(rows, { admittedByBaseEpoch: 5, admissionInferred: true })
-        .rows
+      withholdSealedBeforeAdmissionRows(
+        rows,
+        { admittedByBaseEpoch: 5, admissionInferred: true },
+        GROUP
+      ).rows
     ).toBe(rows);
   });
 });

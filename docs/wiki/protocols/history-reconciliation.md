@@ -1494,12 +1494,26 @@ admitted the seat, `sealedBeforeAdmission`), and the frame's epoch is in its cle
 already withholds such a frame at send time; the history stream did not. `/history` and `/history/batch` now drop, for the
 reader's own device (`x-canari-device`), every row with epoch at or below its recorded admission base
 (`withholdSealedBeforeAdmissionRows`, applied in `readHistoryStreamPage` beside the windows; the page still fills, the drop is
-logged as `sealedBeforeAdmission=N`). Never learned by failing, never a clock.
+logged as `sealedBeforeAdmission=N`; a frame whose header names another group is kept). Never learned by failing, never a clock.
 
 **Why this does not repeat the refused "single admission instant".** That floor decided whether a MESSAGE's content is owed
 to the person, and one instant over a prefix hid a genuine day-5 loss. This floor decides only whether a CIPHERTEXT could ever have
 been opened by this device. The content of what the device missed still reaches it by the state comparison on every connection,
 against the member's store, exactly as before; the dropped frames are the ones no member can re-send as the same bytes.
+
+**The cost of a quiet group, and why the cursor may skip HERE (and not for the windows).** The client moves its
+cursor only past rows it was handed and never stores the server's head, so a device admitted after the last message of a
+QUIET group gets `rows: []` and its cursor never moves: every launch would XRANGE the whole stream (up to 8000 rows) and log a
+line per group. The server therefore remembers, per (group, device), the id up to which the stream is known to be dropped by this
+rule from its very start (`history:skip:{group}:{device}`, value `floor|id`, expiring with the stream's retention) and starts the
+next read after it: one XRANGE, and a caught-up read logs nothing. The skip is DERIVED state, not a clock, and it is safe
+precisely where the #1878 refusal of `skipTo` was not: that one jumped over rows a repaired window could make entitled again;
+here a clear-header epoch under a recorded admission never becomes readable later, the floor only rises while a seat stands, a
+kick nulls it (a skip recorded under another floor is ignored), and an inferred floor filters nothing. A row dropped by a WINDOW
+ends the recorded run, so the skip never crosses one. A failed read or write of the record is logged and costs only a rescan.
+
+**A known edge.** A cron-demoted seat that is re-Added raises its floor to the new base B. If it then catches up on its old leaf
+instead of the Welcome, it loses the history frames in (last read, B]; their content still reaches it by the state comparison.
 
 **What it does not change.** An inferred floor (`admissionInferred`) or no recorded admission drops nothing; a caller naming no
 device, or a seat the device does not hold, is served as before; a failed seat read is logged at error and serves the page

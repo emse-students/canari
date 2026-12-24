@@ -255,21 +255,28 @@ export type DeviceAdmissionFloor = {
  * store, by the ordinary state comparison.
  *
  * DROPPED, NEVER MARKED, for the reason `withholdExcludedHistoryRows` states. A row whose epoch
- * cannot be read is KEPT: a drop is only ever for a frame proven unreadable.
+ * cannot be read, or that names another group than the stream's, is KEPT: a drop is only ever for a
+ * frame proven unreadable by THIS seat.
  *
  * @returns the rows kept, and how many were dropped (for the caller's log line).
  */
 export function withholdSealedBeforeAdmissionRows(
   rows: Record<string, unknown>[],
-  seat: DeviceAdmissionFloor | undefined
+  seat: DeviceAdmissionFloor | undefined,
+  groupId: string
 ): { rows: Record<string, unknown>[]; withheld: number } {
   if (!seat || seat.admittedByBaseEpoch === null || seat.admissionInferred) {
     return { rows, withheld: 0 };
   }
   const kept = rows.filter((row) => {
     const content = row['content'];
-    const epoch = typeof content === 'string' ? mlsFrameEpoch(content) : null;
-    return epoch === null || !sealedBeforeAdmission(epoch, seat);
+    if (typeof content !== 'string') return true;
+    const bytes = Buffer.from(content, 'base64');
+    const header = framedWireFormat(bytes) === null ? null : readFramedHeader(bytes);
+    // A frame whose header names ANOTHER group is no proof about this stream's seat: kept.
+    return (
+      header === null || header.groupId !== groupId || !sealedBeforeAdmission(header.epoch, seat)
+    );
   });
   return { rows: kept, withheld: rows.length - kept.length };
 }
