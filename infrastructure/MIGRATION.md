@@ -450,8 +450,9 @@ private key is held off the host and is needed only to restore.
 
 | Item | Where | Notes |
 | --- | --- | --- |
-| `BACKUP_GPG_RECIPIENT_FILE` | the backup account's environment or crontab line; default `/home/canari/.config/canari/backup-recipient.pub` | the PUBLIC key only, armored; a file holding a private key is refused |
-| the key pair | generated OFF the host by the owner | public half installed at the path above (mode 0644); private half stored in two off-host places, never in the repository or a GitHub secret |
+| `BACKUP_GPG_RECIPIENT_FILE` | the backup account's environment or crontab line; default `$HOME/.config/canari/backup-recipient.pub` (the deploy account's home) | the PUBLIC key only, armored; a file holding a private key is refused |
+| `BACKUP_GPG_RECIPIENT_PUB` | GitHub repository VARIABLE (not a secret), the armored public key | written to the path above by the `Install the backup encryption public key` step of `serve-prod.yml` on every production deploy (refused when empty, not a public key block, or naming a private one; rewritten only on a change). Rotation: replace the variable, then deploy |
+| the key pair | generated OFF the host by the owner | public half set as the variable above; private half stored in two off-host places, never in the repository or a GitHub secret |
 |  `canari-backup-gpg:<hash>` image | built on the host by `docker build` (stdin) from `infrastructure/backup/Dockerfile.gpg`, tag = hash of that file, automatically on first use and after a change | needs registry access once for `alpine` and its `gnupg` package; no host package |
 | `RESTORE_GPG_KEY_FILE`, `RESTORE_GPG_PASSPHRASE_FILE` | exported at restore time only, deleted after | the private key (and its passphrase) for `restore.sh` |
 
