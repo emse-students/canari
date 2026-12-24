@@ -11,6 +11,7 @@
    * Turning it on asks the notification permission first - from this gesture, never from the
    * watcher - and a device that refuses keeps it off and says so.
    */
+  import Button from '$lib/components/ui/Button.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { currentMailClient, mailTabVisible } from '$lib/mail/mailClient.svelte';
   import { askMailNotificationPermission } from '$lib/mail/mailNotify';
@@ -19,6 +20,7 @@
     setMailNotificationsWanted,
     turnOnMailNotifications,
   } from '$lib/mail/mailWatchSwitch.svelte';
+  import { openAndroidMailWatchChannelSettings } from '$lib/mobile/androidMailWatch';
   import { m } from '$lib/paraglide/messages';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
 
@@ -76,6 +78,13 @@
       <p class="text-text-muted text-xs font-medium" data-mail-notifications-hide>
         {m.mail_notif_setting_hide_android()}
       </p>
+      <Button
+        variant="secondary"
+        onclick={() => void openAndroidMailWatchChannelSettings()}
+        data-mail-notifications-channel
+      >
+        {m.mail_notif_setting_channel_button()}
+      </Button>
     {/if}
     {#if blocked}
       <p class="text-text-muted text-xs font-medium" role="status">

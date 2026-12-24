@@ -6242,7 +6242,9 @@ export function useMessaging() {
         const channelText = env.kind === 'text' ? env.text.trim() : '';
         if (!channelText)
           return { success: false, error: m.chat_forward_error_nothing_to_forward() };
-        return await sendChatMessage(channelText, targetName, null, makeSendDeps(ctx, convo));
+        return await sendChatMessage(channelText, targetName, null, makeSendDeps(ctx, convo), {
+          forwarded: true,
+        });
       } catch (e) {
         // A file forwarded behind a HELD message is refused, not queued unseen: the member is told
         // and still holds it.
@@ -6278,7 +6280,9 @@ export function useMessaging() {
         });
         // From whichever tab forwards: a follower hands the frame to the leader (`frameFromAnyTab`).
         await sendFrameFromThisTab(mlsService, convo.id, protoBytes, { messageId });
-        const payload = serializeEnvelope(mkMediaEnvelope({ ...media }, env.caption));
+        const payload = serializeEnvelope(
+          mkMediaEnvelope({ ...media }, env.caption, undefined, true)
+        );
         // Sent already (the frame left above): its state says it was composed here (`ownMessageAppended`).
         await addMessageToChat(ctx.userId, payload, targetName, ctx, { messageId, status: 'sent' });
         return { success: true };
@@ -6286,7 +6290,9 @@ export function useMessaging() {
 
       const text = env.kind === 'text' ? env.text.trim() : '';
       if (!text) return { success: false, error: m.chat_forward_error_nothing_to_forward() };
-      return await sendChatMessage(text, targetName, null, makeSendDeps(ctx, convo));
+      return await sendChatMessage(text, targetName, null, makeSendDeps(ctx, convo), {
+        forwarded: true,
+      });
     } catch (e) {
       // Same as the channel branch above, and for the same reason.
       ctx.log(`[FORWARD] MLS forward failed for "${targetName}": ${String(e)}`);

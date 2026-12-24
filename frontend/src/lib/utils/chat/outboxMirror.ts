@@ -395,7 +395,13 @@ export function adoptMirrorEntry(
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }
   if (app?.text?.content !== undefined) {
-    const outbox: OutboxEntry = { ...base, ...parked, kind: 'text', text: app.text.content ?? '' };
+    const outbox: OutboxEntry = {
+      ...base,
+      ...parked,
+      kind: 'text',
+      text: app.text.content ?? '',
+      ...(app.text.forwarded ? { forwarded: true as const } : {}),
+    };
     return { outbox, message: ownRowOfQueuedText(outbox, userId) };
   }
   appendLog(

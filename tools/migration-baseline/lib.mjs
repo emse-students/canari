@@ -442,7 +442,7 @@ const readChain = (path) => readFileSync(join(REPO, path), 'utf8');
  * nothing that a later PR may delete or change; the HEAD check keeps HEAD's entities on purpose, so a
  * changed entity without its migration shows as a difference.
  */
-export async function buildReference({ files, read = readChain, entitiesTag, log = () => {} }) {
+export async function buildReference({ files, read = readChain, entitiesTag, retired = [], log = () => {} }) {
   const db = await newDb();
   const owners = new Map();
   const snapshot = async (owner) => {
@@ -460,6 +460,12 @@ export async function buildReference({ files, read = readChain, entitiesTag, log
     log(`chain ${service}: ${mine.length} files`);
     await snapshot(service);
   }
+  // A column unmapped from its entity but not yet dropped: the entities no longer declare it, the held
+  // drop migration has not shipped, so the database still has it (decided with the unmap-then-drop rule).
+  for (const { table, column, type } of retired) {
+    log(`retired column kept until its drop ships: ${table}.${column}`);
+    await db.query(`ALTER TABLE public."${table}" ADD COLUMN IF NOT EXISTS "${column}" ${type}`);
+  }
   return { db, owners, ormObjects };
 }
 
@@ -469,15 +475,22 @@ export function buildCutReference({ tag, log }) {
 }
 
 /**
+ * Columns the entities no longer map whose drop is a later, held migration (unmap in one release, drop in
+ * a later one: durable-rules-release-deploy). The HEAD reference keeps each, so an unmapping alone is no
+ * difference against the baselines; DELETE the entry in the pull request that adds the drop migration.
+ */
+export const RETIRED_COLUMNS = [{ table: 'queued_message', column: 'content', type: 'character varying' }];
+
+/**
  * THE WHOLE CHAIN AS IT STANDS TODAY, over HEAD's entities: the files the baselines replace (read from
  * the cut tag, so they may be deleted from the tree) followed by every file on disk no baseline replaces.
  */
-export function buildHeadReference({ baselines, log }) {
+export function buildHeadReference({ baselines, retired = RETIRED_COLUMNS, log }) {
   const tag = cutOf(baselines);
   const replaced = new Set(Object.values(baselines).flatMap(replacedFiles));
   const newer = newerFiles(baselines);
   const files = [...replaced, ...newer].sort();
-  return buildReference({ files, read: (p) => (replaced.has(p) ? readAtTag(tag, p) : readChain(p)), log });
+  return buildReference({ files, read: (p) => (replaced.has(p) ? readAtTag(tag, p) : readChain(p)), retired, log });
 }
 
 /** Every public table holding a row: the reference data the chain wrote (the schema dump carries none). */

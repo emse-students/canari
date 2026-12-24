@@ -784,6 +784,7 @@
 
 <!-- Group photo cropper -->
 <Modal
+  variant="form"
   open={showPhotoCropper}
   onClose={() => (showPhotoCropper = false)}
   title={m.chat_group_change_photo_label()}
@@ -798,6 +799,7 @@
 
 <!-- Invite modal -->
 <Modal
+  variant="form"
   open={showInviteModal}
   onClose={() => {
     showInviteModal = false;

@@ -18,6 +18,14 @@ import {
  *   `imageAlt` and an optional caption in `label` - the question image's storage, citation, release
  *   and reconciliation unchanged (`form-item-images.service.ts`).
  *
+ * - `section_block` (G-SECTIONS, 2026-12-24): a PAGE BREAK. The fill page shows the questions between
+ *   two sections one page at a time; `label` is the page's title, `description` an optional intro.
+ *   It may hold no text at all (a plain break).
+ * - `confirmation_block` (G-CONFIRM, 2026-12-24): the organiser's message shown after the answer is
+ *   sent, NOT in the form body. `description` is Markdown, `label` an optional heading; at most
+ *   ONE per form, and it must hold text. Stored in `items` so duplication, drafts and revisions carry
+ *   it with no column and no migration.
+ *
  * A block takes no answer: never required, no option, row, scale, priced grid or condition, and no
  * question's condition may name one. An answer keyed by a block is dropped before anything reads it
  * (`withoutBlockAnswers`), so submissions, exports, results, pricing and the edit lock never see one.
@@ -29,7 +37,12 @@ import {
 const logger = new Logger('FormBlocks');
 
 /** The item types that are content, not questions. */
-export const FORM_BLOCK_TYPES = ['text_block', 'image_block'] as const;
+export const FORM_BLOCK_TYPES = [
+  'text_block',
+  'image_block',
+  'section_block',
+  'confirmation_block',
+] as const;
 
 /** Whether an item is a block (content) rather than a question. */
 export function isFormBlock(item: { type?: unknown } | null | undefined): boolean {
@@ -128,6 +141,14 @@ export function normaliseFormBlocks<T extends SavedFormItem>(
   refs: FormBlockRefs = {}
 ): T[] {
   const list = items ?? [];
+  if (list.filter((item) => item.type === 'confirmation_block').length > 1) {
+    logger.log('[FORM_BLOCK] save refused: more than one confirmation message');
+    throw formRefusal(
+      FORM_BLOCK_INVALID,
+      'A form holds at most one confirmation message.',
+      list.filter((item) => item.type === 'confirmation_block')[1].id
+    );
+  }
   const blockIds = new Set(
     list
       .filter(isFormBlock)
@@ -168,7 +189,11 @@ export function normaliseFormBlocks<T extends SavedFormItem>(
     ) {
       refuse(item, 'description too long');
     }
-    if (item.type === 'text_block' && !hasText(item.label) && !hasText(item.description)) {
+    if (
+      (item.type === 'text_block' || item.type === 'confirmation_block') &&
+      !hasText(item.label) &&
+      !hasText(item.description)
+    ) {
       refuse(item, 'holds no text');
     }
     if (item.type === 'image_block' && !hasText(item.imageUrl)) refuse(item, 'holds no image');

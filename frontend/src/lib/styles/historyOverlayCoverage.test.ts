@@ -31,13 +31,6 @@ const src = 'src';
  * register, or the exemption is a hole.
  */
 const EXEMPT: Record<string, { reason: string; registeredBy?: string[] }> = {
-  'lib/components/calendar/EventFormModal.svelte': {
-    reason: 'drawn by hand; each host registers it alongside its other modals',
-    registeredBy: [
-      'lib/components/associations/AssociationCalendarSection.svelte',
-      'routes/calendar/+page.svelte',
-    ],
-  },
   'lib/components/chat/ComposerGifPanel.svelte': {
     reason: "one of the composer's surfaces; ChatComposer registers the active one",
     registeredBy: ['lib/components/chat/ChatComposer.svelte'],

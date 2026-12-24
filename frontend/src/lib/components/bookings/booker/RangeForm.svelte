@@ -139,9 +139,9 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={blockMode ? m.bookings_range_title_block() : m.bookings_range_title()}
-  topAnchored
   footerEdge
   {onClose}
 >

@@ -2,7 +2,7 @@
   import type { FormItem } from '$lib/forms/api';
   import ProfileBioMarkdown from '$lib/components/profile/ProfileBioMarkdown.svelte';
   import { associationLogoSrc } from '$lib/associations/api';
-  import { IMAGE_BLOCK_TYPE, TEXT_BLOCK_TYPE, formBlockImageAlt } from '$lib/forms/formBlocks';
+  import { IMAGE_BLOCK_TYPE, formBlockImageAlt, isTextLikeBlockType } from '$lib/forms/formBlocks';
 
   /**
    * ONE TEXT OR IMAGE BLOCK OF A FORM BEING FILLED IN (`formBlocks.ts`): what the organiser says
@@ -11,7 +11,8 @@
    * A text block's paragraph goes through the form description's own renderer
    * (`ProfileBioMarkdown`: Markdown, raw HTML drawn as inert components, link schemes allowlisted),
    * so the two read the same. An image block is drawn whole (`object-contain`), its src through the
-   * public media base so a guest's browser and a native shell both reach it.
+   * public media base so a guest's browser and a native shell both reach it. A page's section (G-SECTIONS)
+   * and the confirmation message (G-CONFIRM) are drawn as a text block: a heading and a paragraph.
    */
   interface Props {
     item: FormItem;
@@ -32,7 +33,7 @@
   data-testid="form-block"
   data-block-type={item.type}
 >
-  {#if item.type === TEXT_BLOCK_TYPE}
+  {#if isTextLikeBlockType(item.type)}
     {#if item.label?.trim()}
       <h2 class="text-text-main text-lg leading-snug font-bold whitespace-pre-line">
         {item.label}
