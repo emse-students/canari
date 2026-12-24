@@ -10,6 +10,8 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 **Left**, ranked on [the page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12): the thread mount (~0.3 s of main thread, the same work as the salon-page mount of [community-open-budget](../frontend/community-open-budget.md)); the ~150-250 ms each request pays behind the edge; F6-F8 not built; a salon's stored page drawn before key-ready. F4 (no-PIN path as the expected one) is the owner's call; T1 (push to banner) needs the dev Firebase secret.
 
+**Not built 2026-12-24 (owed on the bench, prose, no reading entry):** the thread mount, F6-F8 and the stored-page-before-key-ready item each need the CDP instrument of the page and a signed-in phone run; the first cold-start tap of the next alpha on the Mi 9T is the measurement that ranks them.
+
 **Check:** the cold-start tap on the Mi 9T (`am start` of `fr.emse.canari://chat/<groupId>` on a killed app) and the iPhone, timings from the `[TAP #n]` lines and `[WORKSPACE-LOAD] community listing waits`, against the last alpha.
 
 ### P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
@@ -32,13 +34,17 @@ SQLite FTS5 is refused: it would hold every word in clear (charter principle 1; 
 
 After `[RESTORE] 207 conversation row(s) seeded` the page was busy for ~2.5 s (three responses logged in the SAME millisecond, 1-1.5 s silent gaps). The request fan-out of that boot is fixed ([cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)); the stall is NOT, because it needs a profile of a real large account. `[LONGTASK]` lines now carry it. **Exit:** once the stall is found and fixed, remove `utils/longTaskWatch.ts` (and its `+layout.svelte` line) or raise its threshold; it is a probe, not a permanent log source.
 
+**Not built 2026-12-24:** the culprit is found only by a profile of a real large account; nothing to chunk before it.
+
 **Next:** read `[LONGTASK]` against `[RESTORE]` on the next large-account web log (Chromium), then chunk the culprit (candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load). Also: 49 expired key packages sit in that state (MLS area).
 
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list
 
 Owner log `1.8.3`: 14 loads and 141 `GET /api/channels/workspaces/<id>/distribution-group`, one per community per load, each with its member list; a follower tab and the leader ask the same nine communities within the same second.
 
-**Re-checked 2026-12-17, still not buildable frontend-only:** neither route carries a version, epoch or etag, so there is nothing to ask "what changed since" with. It needs (1) a per-community monotonic version on the server, bumped by every membership change and distribution-group commit, returned by the batched `workspaces/boot-reads` and accepted as `?since=` on both routes with an "unchanged" answer; (2) the device storing the last answer WITH its version, sealed. The key-group reference carries the device roster that is unsafe to read before MLS is ready (review of #3332), so a stale copy is a security question: it needs the MLS deep review. The follower-tab half (take the leader's answer over the tab channel) waits for the same stored answer.
+**BUILT (2026-12-24, the body half):** `distribution-group` (community and private salon) and `members` (community and salon) of social-service answer `Cache-Control: private, no-cache` (`common/revalidate.ts`, twin of chat-delivery's), so the browser's own disk copy is revalidated with the ETag of the exact body: unchanged is a 304 with no body, a changed roster is a 200 (`channels.revalidate.http.spec.ts`, fails without the decorators; the reasoning is that of [repeated-reads](repeated-reads-of-the-same-answer.md)). The request COUNT of a boot is unchanged, by design: a reuse that skipped the request would be a clock.
+
+**What is left:** (1) a dev boot twice in a row showing 304s on these four families (reading owed, taken on the next alpha); (2) the request count itself. A version already skips the roster pass within a session (`keyGroupConvergence.ts`, `listKeyGroupVersions`); across a reload the record is session memory ON PURPOSE (a revoked device whose member stays is invisible to both answers, so the first pass of a process is full), so persisting it is a security question for the MLS deep review, not a cache one; (3) the follower tab taking the leader's answer over the tab channel, which waits on (2).
 
 ### P3 - the thread's render window only grows while the reader is above the bottom
 
@@ -46,10 +52,8 @@ _Built 2026-12-24: the window gives its rows back when the reader returns to the
 
 **Build:** while the reader is above the bottom, release rows far BELOW the viewport only if the end anchor is given up for a measured bound, or virtualize. **Check:** a DOM-node and listener count on a seeded 5k thread read upward then back, on a phone, that stays bounded.
 
-### P3 - Split the shared ~1 MB app chunk, then drop the raised chunk-size limit
+### P3 - Split the shared ~1.2 MB app chunk, then drop the raised chunk-size limit
 
-_Looked at 2026-12-17, not built: the split moves the stores, the MLS client and services behind route-level dynamic imports, which only a built app run on the web and a phone can prove (a green build proves nothing about a lazy import firing at the wrong moment); left for a pull request that can run the built app._
+_Measured 2026-12-24 ([composition](../build-warnings.md#chunk-size)): the chunk is 1,173.35 kB (358 kB gzip), it had grown past the 1060 limit unnoticed, the limit is now 1180. It is the boot path of a signed-in account (MLS service, message pipeline, session composables, the call service built at login), not route code, so a route-level split moves nothing out of it. Not built: the only large separable member is `CallService` (317 kB of source), and the ring arrives through it._
 
-The shared app chunk is 1,058.59 kB (324 kB gzip, 2026-12-08), which is why `build.chunkSizeWarningLimit` is 1060 in `frontend/vite.config.js:167` ([build warnings](../build-warnings.md#chunk-size)). The raise is a measurement, not a fix.
-
-Done when the stores, the MLS client and the services only some routes use are reached through route-level dynamic imports (`dynamicImportsSplit.test.ts` and the build warning show which split), the shared chunk is under 500 kB, and the limit is removed with the wiki section updated. Delete this entry in that PR.
+Done when a built app run on the web and the Mi 9T proves a lazily loaded call service answers a ring from a killed app within today's time (the call-to-first-frame reading of [calls](../frontend/modules/calls.md)), the shared chunk is under 500 kB, and the limit is removed with the wiki section updated. Delete this entry in that PR.

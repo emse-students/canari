@@ -84,5 +84,9 @@ export function createWorkerServiceEnvironment(
     },
     connectivity,
     groupTreeChanged: (groupId, why) => report({ kind: 'group-tree-changed', groupId, why }),
+    accountSuspendedByGateway: () => {
+      log('[MLS-HOST] the gateway closed a socket as suspended: telling the tabs');
+      report({ kind: 'account-suspended' });
+    },
   };
 }

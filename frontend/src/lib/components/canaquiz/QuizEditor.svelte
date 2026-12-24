@@ -18,8 +18,10 @@
     KINDS,
     MAX_ACCEPTED_ANSWERS,
     MAX_CHOICES,
+    MAX_ORDER_ITEMS,
     MAX_QUESTIONS,
     MIN_CHOICES,
+    MIN_ORDER_ITEMS,
     type QuestionKind,
   } from '$lib/canaquiz/limits';
   import { REASON_MESSAGES, saveFailureMessage } from '$lib/canaquiz/reasons';
@@ -63,6 +65,8 @@
         return m.canaquiz_kind_true_false();
       case 'typed_answer':
         return m.canaquiz_kind_typed_answer();
+      case 'ordering':
+        return m.canaquiz_kind_ordering();
       case 'poll':
         return m.canaquiz_kind_poll();
       case 'slide':
@@ -120,6 +124,14 @@
         correct: k === j ? on : multi ? a.correct : false,
       }))
     );
+  }
+
+  function itemsOf(q: QuestionDraft): string[] {
+    return (q.config.items as string[] | undefined) ?? [];
+  }
+
+  function setItems(q: QuestionDraft, items: string[]) {
+    q.config = { ...q.config, items };
   }
 
   function acceptedOf(q: QuestionDraft): string[] {
@@ -303,6 +315,43 @@
               { value: 'false', label: m.canaquiz_tf_false() },
             ]}
           />
+        {:else if q.kind === 'ordering'}
+          <p class="text-text-muted text-sm">{m.canaquiz_items_hint()}</p>
+          {#each itemsOf(q) as _text, j (j)}
+            <div class="flex items-center gap-2">
+              <Input
+                value={itemsOf(q)[j]}
+                oninput={(e: Event) =>
+                  setItems(
+                    q,
+                    itemsOf(q).map((t, k) =>
+                      k === j ? (e.currentTarget as HTMLInputElement).value : t
+                    )
+                  )}
+                placeholder={m.canaquiz_item_placeholder({ n: j + 1 })}
+              />
+              <Button
+                variant="ghost"
+                icon
+                size="compact"
+                aria-label={m.canaquiz_item_remove({ n: j + 1 })}
+                disabled={itemsOf(q).length <= MIN_ORDER_ITEMS}
+                onclick={() =>
+                  setItems(
+                    q,
+                    itemsOf(q).filter((_, k) => k !== j)
+                  )}
+              >
+                <Trash2 size={16} />
+              </Button>
+            </div>
+          {/each}
+          {#if itemsOf(q).length < MAX_ORDER_ITEMS}
+            <Button variant="soft" size="compact" onclick={() => setItems(q, [...itemsOf(q), ''])}>
+              <Plus size={16} />
+              {m.canaquiz_item_add()}
+            </Button>
+          {/if}
         {:else if q.kind === 'typed_answer'}
           <p class="text-text-muted text-sm">{m.canaquiz_accepted_hint()}</p>
           {#each acceptedOf(q) as _text, j (j)}

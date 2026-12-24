@@ -34,4 +34,10 @@ export const pageServiceEnvironment: MlsServiceEnvironment = {
     }),
   connectivity,
   groupTreeChanged: (groupId, why) => noteGroupTreeChanged(groupId, why),
+  // Imported lazily: the probe reaches the request seam, which only a page may load.
+  accountSuspendedByGateway: () => {
+    void import('$lib/utils/suspensionProbe').then((p) =>
+      p.probeSuspensionOnce((line) => console.log(line))
+    );
+  },
 };

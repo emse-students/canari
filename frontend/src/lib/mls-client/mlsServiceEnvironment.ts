@@ -67,4 +67,10 @@ export interface MlsServiceEnvironment {
   readonly connectivity: EnvironmentConnectivity;
   /** A commit this device merged changed `groupId`'s tree: the drawn member label may be stale. */
   groupTreeChanged(groupId: string, why: string): void;
+  /**
+   * The gateway closed a socket with the suspension code: the account is suspended. The page asks
+   * the server for the dated, reasoned 403 the overlay draws from; the worker tells its tabs, which
+   * do the same (the probe reaches the request seam, rune stores a worker cannot load).
+   */
+  accountSuspendedByGateway(): void;
 }

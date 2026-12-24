@@ -199,6 +199,11 @@ it is as exact as the day counts (the HyperLogLog's standard error, under one pe
 same rotation caveat as every other keyed figure. It serves the Accounts section of `/admin/usage`, which used to show the
 calendar month's people because this figure did not exist. Charter principle 3: a count of people, never a person.
 
+## Accounts per campus (owner, 2026-12-24)
+
+`byCampus` on the account totals counts accounts per campus; the whole mechanism is in
+[usage-accounts-per-campus](usage-accounts-per-campus.md).
+
 ## The page: `/admin/usage`
 
 Listed in the hub's platform group for global admins only (`adminSections.ts`, `may: GLOBAL`; the

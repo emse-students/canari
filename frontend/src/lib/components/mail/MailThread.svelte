@@ -48,6 +48,8 @@
   } from '$lib/mail/mailFormat';
   import { isInlineImagePart } from '$lib/mail/mailHtml';
   import { replyMessage } from '$lib/mail/mailCompose';
+  import { unsubscribeOffer } from '$lib/mail/mailUnsubscribe';
+  import { openExternal } from '$lib/utils/openExternal';
   import { splitQuotedHtml, splitQuotedText } from '$lib/mail/mailQuote';
   import {
     answersThread,
@@ -265,6 +267,15 @@
   /** Oldest first, Sent included, Trash and Junk out, one copy per Message-ID. */
   const folded = $derived(foldReactions(threadMessages(conversation?.messages ?? [])));
   const messages = $derived(folded.messages);
+
+  /** The sender's own "unsubscribe" (`List-Unsubscribe`): a prefilled mail to send, or its https page. */
+  function unsubscribe(message: MailMessage) {
+    const target = unsubscribeOffer(message);
+    if (target === null) return;
+    Log.d('MAIL-UI', `unsubscribe pressed (${target.kind})`);
+    if (target.kind === 'mailto') onComposeMessage(target.message);
+    else void openExternal(target.url, { siteHandoff: false });
+  }
 
   /**
    * The R, A and F keys: reply, reply all or forward the LAST message, as the buttons in each message's
@@ -627,6 +638,17 @@
                     {/if}
                   </div>
                 </div>
+
+                {#if unsubscribeOffer(message) !== null}
+                  <Button
+                    variant="link"
+                    class="self-start"
+                    onclick={() => unsubscribe(message)}
+                    data-mail-unsubscribe
+                  >
+                    {m.mail_unsubscribe()}
+                  </Button>
+                {/if}
 
                 {#if message.html !== null}
                   <MailHtmlFrame

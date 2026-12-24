@@ -426,3 +426,31 @@ describe('iOS: every App Group resolver answers the store, never the container r
     );
   });
 });
+
+describe.each([
+  ['group_names.rs', 'GroupNames', 'groups', 'GroupNameAbsent'],
+  ['channel_names.rs', 'ChannelNames', 'salons', 'ChannelNameAbsent'],
+])(
+  '%s: the names copy is sealed by Rust alone (sealed names B, sealed community state E2c)',
+  (file, purpose, field, absent) => {
+    const src = read(`../../../src-tauri/src/commands/${file}`);
+    const writer = between(src, /fn write_set\(/, /\n}\n/);
+    const reader = between(src, /fn read_set\(/, /\n}\n/);
+
+    it('seals the set before it touches the disk, through a synced temporary file, never in the clear', () => {
+      expect(writer).toContain(`Purpose::${purpose},`);
+      expect(writer).toContain('seal_file(');
+      expect(writer).toContain('write_synced(&tmp,');
+      expect(writer).toContain('std::fs::rename(&tmp');
+      expect(src.match(/seal_file\(/g)).toHaveLength(1);
+    });
+
+    it('opens it in ONE place, refuses a plaintext file, and compares the owner INSIDE the seal', () => {
+      expect(reader).toContain(`open_file(key, Purpose::${purpose},`);
+      expect(reader).toContain('Ok(Opened::Plaintext(_)) | Err(_)');
+      expect(reader).toContain(`.get("${field}")`);
+      expect(reader).toContain(`${absent}::NoKey`);
+      expect(src.match(/open_file\(/g)).toHaveLength(1);
+    });
+  }
+);

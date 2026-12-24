@@ -66,7 +66,16 @@ export class UploadAnswerTimeoutError extends RequestDeadlineError {
 
 /** An upload that moved no byte for its idle window. A transport failure, never an answer. */
 export class UploadStalledError extends RequestDeadlineError {
-  constructor(idleMs: number, path: string, bodyBytes: number) {
+  /**
+   * @param movedBytes How many bytes of THIS request had left when the silence began, so a log
+   *   tells a link that died mid-part (some bytes moved) from one that never carried the part.
+   */
+  constructor(
+    idleMs: number,
+    path: string,
+    bodyBytes: number,
+    readonly movedBytes = 0
+  ) {
     super('write', idleMs, 'POST', path, bodyBytes);
     this.name = 'UploadStalledError';
   }
@@ -176,6 +185,8 @@ export function xhrUpload(
     let settled = false;
     /** True once the whole body has left: from then on silence is the server working, not a stall. */
     let bodySent = false;
+    /** Bytes of this request handed to the network at the last sign of life. */
+    let moved = 0;
 
     const finish = (settle: () => void) => {
       if (settled) return;
@@ -203,10 +214,13 @@ export function xhrUpload(
       if (bodySent || idleMs <= 0 || settled) return;
       if (idle) clearTimeout(idle);
       idle = setTimeout(() => {
-        console.warn(`[upload] ${where}: no byte moved for ${idleMs} ms - abandoning as stalled`);
+        const bodyBytes = sizeOf(init.body);
+        console.warn(
+          `[upload] ${where}: no byte moved for ${idleMs} ms after ${moved} of ${bodyBytes} - abandoning as stalled`
+        );
         finish(() => {
           xhr.abort();
-          reject(new UploadStalledError(idleMs, where, sizeOf(init.body)));
+          reject(new UploadStalledError(idleMs, where, bodyBytes, moved));
         });
       }, idleMs);
     };
@@ -224,6 +238,7 @@ export function xhrUpload(
     xhr.responseType = 'text';
 
     xhr.upload.onprogress = (e) => {
+      moved = e.loaded;
       touch();
       onProgress?.({ loaded: e.loaded, total: e.lengthComputable ? e.total : 0 });
     };

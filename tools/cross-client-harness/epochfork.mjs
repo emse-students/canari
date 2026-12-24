@@ -3,7 +3,7 @@
  *
  * Two production conversations sat forked one epoch behind for twenty-four hours, refusing 191 and
  * 172 commits, while every reading the rig took was green: `data-ready` says the list PAINTED, not
- * that the device is in step with the group (`testing-methodology.md`, "A green sidebar tile does not
+ * that the device is in step with the group (`testing-methodology-heal-and-identity.md`, "A green sidebar tile does not
  * prove the group is not epoch-forked"). The answer is one pair of numbers: the client's own
  * `getEpoch(groupId)` and the server's `activeEpoch` from `GET /api/mls/users/:id/groups`.
  *

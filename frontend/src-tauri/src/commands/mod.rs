@@ -11,6 +11,8 @@ pub mod bench;
 pub mod app_group_share;
 // The in-app log's leave-screen batch handed to this process, which iOS lets finish (2026-12-15).
 pub mod applog_spill;
+// The community and salon names, held on the device for the native salon push title (sealed community state E2c).
+pub mod channel_names;
 pub mod conversation_nicknames;
 pub mod cookies;
 pub mod display_names;

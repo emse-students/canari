@@ -13,6 +13,7 @@
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
   import SuspensionReasonDialog from '$lib/components/admin/people/SuspensionReasonDialog.svelte';
   import {
+    closeAccountSockets,
     endAccountSessions,
     fetchSuspension,
     liftSuspension,
@@ -58,7 +59,13 @@
     busy = true;
     try {
       const outcome = await suspendAccount({ targetId: userId, name, reason });
-      if (outcome === 'done' || outcome === 'failed' || outcome === 'self') suspendDialog = false;
+      if (
+        outcome === 'done' ||
+        outcome === 'sockets-open' ||
+        outcome === 'failed' ||
+        outcome === 'self'
+      )
+        suspendDialog = false;
       await loadSuspension();
     } finally {
       busy = false;
@@ -70,6 +77,15 @@
     try {
       await liftSuspension({ targetId: userId, name });
       await loadSuspension();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function closeSockets() {
+    busy = true;
+    try {
+      await closeAccountSockets({ targetId: userId, name });
     } finally {
       busy = false;
     }
@@ -208,6 +224,16 @@
           onclick={() => void lift()}
         >
           {m.admin_suspension_action_lift()}
+        </Button>
+        <Button
+          requiresServer
+          class="mt-2"
+          variant="secondary"
+          loading={busy}
+          data-testid="suspension-close-sockets"
+          onclick={() => void closeSockets()}
+        >
+          {m.admin_suspension_close_sockets_button()}
         </Button>
       {:else}
         <p class="text-text-main text-sm">{m.admin_suspension_state_free()}</p>

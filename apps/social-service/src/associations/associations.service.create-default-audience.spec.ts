@@ -10,6 +10,7 @@ import { SLUG_EXHAUSTED } from './association-slug.util';
 import { AssociationsService } from './associations.service';
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { READER_PROFILE_SQL } from '../spaces/reader-spaces';
+import { HOMONYMS_IN_SPACE_SQL, NAME_TAKEN_IN_SPACE, SUBJECT_SQL } from './association-name-space';
 
 /**
  * A NEW ASSOCIATION OR LIST REACHES ITS CREATOR'S CAMPUS BY DEFAULT (user, 2026-10-07; D36's
@@ -26,9 +27,11 @@ function makeService(
 ) {
   const manager = {
     save: jest.fn((row: object) => Promise.resolve({ ...row, id: 'new-asso' })),
-    query: jest.fn((sql: string) =>
-      Promise.resolve(sql.includes('association_products') ? stems : [{ campus }])
-    ),
+    query: jest.fn((sql: string) => {
+      // The name judgement (one active entity per name and audience) finds no row to judge here.
+      if (sql === SUBJECT_SQL) return Promise.resolve([]);
+      return Promise.resolve(sql.includes('association_products') ? stems : [{ campus }]);
+    }),
     insert: jest.fn(() => Promise.resolve()),
   };
   const assoRepo = {
@@ -65,6 +68,26 @@ function makeService(
 
 const dto = { name: 'Club', slug: 'club' } as never;
 const institutionDto = { name: 'Ecole', slug: 'ecole', type: 'institution' } as never;
+
+describe('AssociationsService.create - one active entity per name and audience', () => {
+  it('refuses a create indistinguishable from an active entity, typed, and the transaction throws', async () => {
+    const { service, manager } = makeService('saint-etienne');
+    const base = manager.query.getMockImplementation() as (sql: string) => Promise<unknown[]>;
+    manager.query.mockImplementation(async (sql: string) => {
+      if (sql === SUBJECT_SQL) {
+        return [{ type: 'association', promo: null, archived: false, folded: 'club' }];
+      }
+      if (sql === HOMONYMS_IN_SPACE_SQL)
+        return [{ otherId: 'old', type: 'association', promo: null }];
+      return base(sql);
+    });
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    await expect(service.create(dto, 'creator-1', true)).rejects.toMatchObject({
+      response: { code: NAME_TAKEN_IN_SPACE },
+    });
+  });
+});
 
 describe('AssociationsService.create - the default reach (campus, every formation)', () => {
   it("writes ONE rule, the creator's campus and every formation, inside the transaction", async () => {

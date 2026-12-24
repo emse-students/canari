@@ -5,12 +5,8 @@
  * mobile notifications page (/notifications), so both always show the same
  * unread count and list without a second network fetch.
  */
-import {
-  getPostNotifications,
-  markPostNotificationsRead,
-  markPostNotificationsReadByIds,
-  markPostNotificationsReadForPost,
-} from '$lib/posts/api';
+import { getPostNotifications } from '$lib/posts/api';
+import { tapBellPostRead, tapBellRead } from '$lib/notifications/bellReadWritesOwed';
 import { withdrawSeenNoticeBanners, routeKeyOf } from '$lib/notifications/noticeShade';
 import { rowBannerKeys, rowRouteKey } from '$lib/notifications/noticeSeen';
 import { hasNewCommentRow } from '$lib/posts/commentArrival';
@@ -127,43 +123,39 @@ async function openFor(access: FeedStoreAccess): Promise<void> {
 onLocalCopiesOpen((access) => void openFor(access));
 
 /**
- * Marks every row read at the server and here. A list still drawn from the device is not what the
- * server holds: the receipt goes once an answer has replaced it (the bell page awaits `load` first).
+ * Marks the named rows read HERE at once and owes the server the same fact (`bellReadWritesOwed.ts`):
+ * a read made offline, or from the device copy, is no longer lost - it goes at the next reconnect,
+ * also after a kill. A row the account does not hold is ignored by the server.
  */
-async function markRowsRead(): Promise<void> {
-  if (notifications.every((n) => n.read)) return;
-  if (fromCopy) {
-    console.log('[postNotifStore] markAllRead skipped - the list is still the device copy');
+async function markRead(ids: string[], why: string, upTo?: string): Promise<void> {
+  const owner = getSavedUserId();
+  if (!owner) {
+    console.warn(`[postNotifStore] ${why}: no signed-in account - nothing marked`);
     return;
   }
-  const owner = getSavedUserId();
-  try {
-    await markPostNotificationsRead();
-    if (getSavedUserId() !== owner) return; // another account's list now: not marked locally
-    notifications = notifications.map((n) => ({ ...n, read: true }));
-    persist();
-  } catch (e) {
-    console.warn('[postNotifStore] markAllRead failed:', e);
-  }
+  const read = new Set(ids);
+  notifications = notifications.map((n) => (read.has(n.id) ? { ...n, read: true } : n));
+  persist();
+  const result = await tapBellRead(owner, ids, upTo);
+  console.log(`[postNotifStore] ${why}: ${ids.length} row(s) read, server ${result}`);
 }
 
-/** Marks the named rows read at the server and here (a page that is their target was seen). */
+/** Marks every unread row read (the list was opened). */
+async function markRowsRead(): Promise<void> {
+  const ids = notifications.filter((n) => !n.read).map((n) => n.id);
+  if (ids.length === 0) return;
+  // The list was opened: rows past the page it shows leave the server's unread state too (they gate
+  // the per-post push claim there), bounded by the newest row seen so a replay never widens.
+  const upTo = notifications.reduce<string | undefined>(
+    (newest, n) => (n.createdAt && (!newest || n.createdAt > newest) ? n.createdAt : newest),
+    undefined
+  );
+  await markRead(ids, 'markAllRead', upTo);
+}
+
+/** Marks the named rows read (a page that is their target was seen). */
 async function markIdsRead(ids: string[]): Promise<void> {
-  if (fromCopy) {
-    console.log('[postNotifStore] mark notices read skipped - the list is still the device copy');
-    return;
-  }
-  const owner = getSavedUserId();
-  try {
-    await markPostNotificationsReadByIds(ids);
-    if (getSavedUserId() !== owner) return;
-    const read = new Set(ids);
-    notifications = notifications.map((n) => (read.has(n.id) ? { ...n, read: true } : n));
-    persist();
-    console.log(`[postNotifStore] ${ids.length} notice(s) read - their page was seen`);
-  } catch (e) {
-    console.warn('[postNotifStore] mark notices read failed:', e);
-  }
+  await markRead(ids, 'notices read, their page was seen');
 }
 
 export const postNotifStore = {
@@ -271,14 +263,16 @@ export const postNotifStore = {
     if (ids.length > 0) await markIdsRead(ids);
     await withdrawSeenNoticeBanners((bannerKey) => bannerKey === key);
   },
-  /** Marks notifications for one post as read in the backend and locally. */
+  /** Marks the notifications of one post read here, and owes the server the same (the post was opened). */
   async markPostRead(postId: string): Promise<void> {
-    try {
-      await markPostNotificationsReadForPost(postId);
-      notifications = notifications.map((n) => (n.postId === postId ? { ...n, read: true } : n));
-      persist();
-    } catch (e) {
-      console.warn('[postNotifStore] mark post read failed:', e);
+    const owner = getSavedUserId();
+    if (!owner) {
+      console.warn('[postNotifStore] markPostRead: no signed-in account - nothing marked');
+      return;
     }
+    notifications = notifications.map((n) => (n.postId === postId ? { ...n, read: true } : n));
+    persist();
+    const result = await tapBellPostRead(owner, postId);
+    console.log(`[postNotifStore] markPostRead ${postId.slice(0, 8)}: server ${result}`);
   },
 };

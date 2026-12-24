@@ -8,6 +8,7 @@ import {
   scrubPolls,
   settleCarteDirectory,
   eraseSocialRows,
+  runErasureStatements,
   OWED_DELIVERIES_KEPT_SQL,
   CANDIDATE_CARTES_SQL,
   ERASURE_CARTE_SPACES_LOCK_SQL,
@@ -469,6 +470,8 @@ describe('InternalController.deleteUserData', () => {
     const manager = {
       query: jest.fn(async (sql: string, _params?: unknown[]) => {
         queries.push(sql);
+        // The catalogue says every guarded table exists (`ErasureStatement.ifTable`).
+        if (sql.includes('to_regclass')) return [{ t: 'present' }];
         if (sql.trim().startsWith('SELECT')) return opts.candidates ?? [];
         return [[], 1];
       }),
@@ -562,6 +565,27 @@ describe('InternalController.deleteUserData', () => {
 
     expect(postRepo.manager.transaction).toHaveBeenCalledTimes(1);
     for (const s of ERASURE_STATEMENTS) expect(queries).toContain(s.sql);
+  });
+
+  it('skips a statement guarded on a table the catalogue says is gone, and runs it when present', async () => {
+    const guarded = ERASURE_STATEMENTS.filter((s) => s.ifTable);
+    expect(guarded.map((s) => s.label)).toEqual(['read_grant_readers', 'read_grant_readers_by']);
+    for (const present of [false, true]) {
+      const ran: string[] = [];
+      const db = {
+        read: async <T>(sql: string): Promise<T[]> =>
+          (sql.includes('to_regclass')
+            ? [{ t: present ? 'read_grant_readers' : null }]
+            : []) as T[],
+        write: async (sql: string) => {
+          ran.push(sql);
+          return 1;
+        },
+      };
+      const counts = await runErasureStatements(db, guarded, 'erased');
+      expect(ran).toEqual(present ? guarded.map((s) => s.sql) : []);
+      expect(Object.keys(counts)).toEqual(present ? guarded.map((s) => s.label) : []);
+    }
   });
 
   it('writes no proposal before the last post lock: the scrub comes first (lockPostRow order)', async () => {

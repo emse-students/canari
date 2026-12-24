@@ -62,7 +62,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
         // node-postgres waits FOREVER for a free pool connection by default (0). A request that
         // cannot get one in 10 s fails alone, instead of the whole service hanging for good once
         // the pool (10) is held by transactions each waiting for a second connection
-        // (docs/wiki/cotisations.md, "One lock per buyer per association").
+        // (docs/wiki/cotisations-checkout-and-closing.md, "One lock per buyer per association").
         // `options`: the session settings of every connection (`PG_SESSION_OPTIONS` says why).
         extra: { connectionTimeoutMillis: 10_000, options: PG_SESSION_OPTIONS },
       }),

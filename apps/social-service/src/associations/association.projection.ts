@@ -71,6 +71,7 @@ const DERIVED_FIELDS = [
   'permissions',
   'isAdmin',
   'paymentsReady',
+  'reach',
 ] as const;
 
 const VIEW_FIELDS: readonly string[] = [...ASSOCIATION_FIELDS, ...DERIVED_FIELDS];

@@ -133,6 +133,8 @@ describe('removals bounded by the actor', () => {
     ]) {
       jest.spyOn(service as never, name as never).mockResolvedValue(undefined as never);
     }
+    // The flip's group mint runs under the salon lock; the group service is not this spec's subject.
+    jest.spyOn(service as never, 'mintSalonGroup' as never).mockResolvedValue('g-minted' as never);
     jest.spyOn(service as never, 'channelAudience' as never).mockResolvedValue([] as never);
     jest
       .spyOn(service as never, 'writeDecisionsFor' as never)

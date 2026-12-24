@@ -192,6 +192,10 @@ with no unexpected warning. Not covered: poll and slide questions, guests, real 
 
 The screen hold, the offline notice, the guest socket close and the host stop: [canaquiz-reliability](canaquiz-reliability.md).
 
+## The other question types
+
+Slice 4's third part, one family at a time. Built: ordering, on [its own page](canaquiz-ordering.md#ordering-slice-4-third-part). The rest (slider next) is in the [backlog entry](../../backlog.d/canaquiz-a-live-quiz-anyone-can-run.md).
+
 ## Settled design choices (reversible)
 
 - MANAGE_FORMS is reused, no new permission flag.

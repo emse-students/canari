@@ -13,6 +13,7 @@ import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
+import { forgetChannelNameMirror } from '$lib/utils/chat/channelNameMirror';
 import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
@@ -166,6 +167,8 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
     forgetConversationPins(leaving);
     // The device's copy of its group names (sealed names, slice B) leaves with the account.
     void forgetGroupNameMirror(leaving);
+    // And the salon names it keeps for a salon push title (sealed community state, E2c).
+    void forgetChannelNameMirror(leaving);
     // And the sealed map of which mail senders are members (Android's new-mail notice).
     void forgetMailFacesMirror(leaving);
   }

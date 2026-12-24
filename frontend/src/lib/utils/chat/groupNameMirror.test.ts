@@ -250,3 +250,19 @@ describe('forgetGroupNameMirror', () => {
     });
   });
 });
+
+describe('a sign-out racing a write (the group mirror shares the skeleton)', () => {
+  it('a write that fails after the sign-out is never owed again, so a flush writes nothing back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail: (e: Error) => void = () => {};
+    invoke.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
+    const write = mirrorGroupNames(me, { g1: 'A' }, {}, []);
+    const forgotten = forgetGroupNameMirror(me);
+    fail(new Error('disk full'));
+    await write;
+    await forgotten;
+    await flushGroupNameMirror();
+    expect(invoke.mock.calls.map((c) => c[0])).toEqual(['store_group_names', 'forget_group_names']);
+    warn.mockRestore();
+  });
+});

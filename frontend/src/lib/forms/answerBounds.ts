@@ -281,6 +281,9 @@ export function formItemsProblem(
   if (items.length > FORM_MAX_QUESTIONS) {
     return m.form_builder_too_many_questions({ max: FORM_MAX_QUESTIONS });
   }
+  if (items.filter((item) => item.type === 'confirmation_block').length > 1) {
+    return m.form_block_confirmation_twice();
+  }
   for (const item of items) {
     // An empty text block, an image block with no image (`FORM_BLOCK_INVALID` at save).
     if (isFormBlock(item)) {
