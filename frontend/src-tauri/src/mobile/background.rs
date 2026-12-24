@@ -901,9 +901,12 @@ enum CatchUpRefusal {
     /// The write would strand a frame still queued for the app (`catch-up-too-far`): the foreground,
     /// which drains the queue in order, owns that gap.
     TooFar,
-    /// There are commits to apply and the queue was not read: the bound is unknown, and nothing is
-    /// prepared on a base nobody checked (`catch-up-unchecked`).
+    /// The queue was not read: the bound is unknown, with commits or without (the Add's own merge is an
+    /// advance), and nothing is prepared on a base nobody checked (`catch-up-unchecked`).
     Unchecked,
+    /// No commit to apply, and the Add's own merge would strand a frame still queued for the app
+    /// (`queued-frame-would-strand`). Distinct from [`CatchUpRefusal::TooFar`], which is a catch-up.
+    WouldStrand,
     /// A commit did not apply (a hole, a commit of this device's own): `catch-up-failed`.
     Failed,
     /// A commit of the list removed THIS device: it left the group, there is nothing to add to
@@ -916,6 +919,7 @@ impl CatchUpRefusal {
         match self {
             CatchUpRefusal::TooFar => "catch-up-too-far",
             CatchUpRefusal::Unchecked => "catch-up-unchecked",
+            CatchUpRefusal::WouldStrand => "queued-frame-would-strand",
             CatchUpRefusal::Failed => "catch-up-failed",
             CatchUpRefusal::Evicted => "evicted-in-catch-up",
         }
@@ -957,9 +961,13 @@ fn catch_up_bounded(
             log::debug!(
                 "[BG_WELCOME] group={short} a frame still queued for the app would be unreadable at epoch {final_epoch} - left to the foreground"
             );
-            return Err(CatchUpRefusal::TooFar);
+            return Err(if commits.is_empty() {
+                CatchUpRefusal::WouldStrand
+            } else {
+                CatchUpRefusal::TooFar
+            });
         }
-        None if !commits.is_empty() => {
+        None => {
             log::debug!(
                 "[BG_WELCOME] group={short} the queue was not read - no catch-up is applied on an unchecked bound"
             );
@@ -1003,7 +1011,7 @@ fn catch_up_bounded(
 /// Answers `{"ok": true, "welcome", "ratchetTree", "commit", "groupInfo", "baseEpoch"}` (base64;
 /// `groupInfo` is the external-join base of the epoch the commit creates, published by the route
 /// in the advance's own transaction - COMM-22), or
-/// `{"ok": false, "reason"}` with one of: `foreground-active`, `warm-process`, `stale-epoch-known` (only while the commits this phone knows do not reach the epoch the memo recorded), `catch-up-too-far`, `catch-up-unchecked`, `catch-up-failed`, `evicted-in-catch-up`,
+/// `{"ok": false, "reason"}` with one of: `foreground-active`, `warm-process`, `stale-epoch-known` (only while the commits this phone knows do not reach the epoch the memo recorded), `catch-up-too-far`, `queued-frame-would-strand`, `catch-up-unchecked`, `catch-up-failed`, `evicted-in-catch-up`,
 /// `commit-pending`, `key-package-unreadable`, `state-unreadable`, `group-not-held` (also: the tree
 /// cannot be read, so nothing is decided), `newcomer` (the requester's user holds no leaf: a new
 /// person, whom only a member's gesture admits), `already-member`, `add-failed`, `stage-failed`, or
@@ -4013,7 +4021,7 @@ mod tests {
                 requester: &format!("{tag}-bob:dev-c"),
                 key_package_b64: kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         )
     }
@@ -4950,7 +4958,7 @@ mod tests {
                 requester: "member-bob:dev-b",
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["reason"], "already-member", "{out}");
@@ -5001,7 +5009,7 @@ mod tests {
                 requester: "stranger-carol:dev-c",
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["ok"], false, "{out}");
@@ -5133,7 +5141,7 @@ mod tests {
                 requester: "unseen-bob:dev-x",
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["ok"], true, "{out}");
@@ -5182,7 +5190,7 @@ mod tests {
                 requester: "pinned-carol:dev-x",
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["reason"], "newcomer", "{out}");
@@ -5224,7 +5232,7 @@ mod tests {
                 requester: "rekey-bob:dev-b",
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["reason"], "signature-key-changed", "{out}");
@@ -5348,7 +5356,7 @@ mod tests {
                 requester: &format!("{tag}-alice:dev-laptop"),
                 key_package_b64: &kp,
                 commits: &[],
-                queued_epochs: None,
+                queued_epochs: Some(&[]),
             },
         );
         assert_eq!(out["ok"], true, "{out}");
@@ -5665,9 +5673,32 @@ mod tests {
             "prepared: {prepared}"
         );
         assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), b.stale);
+        // With NO commit too: the Add's own merge is an advance, so nothing is prepared unchecked.
         let current = prepare_with(&dir, &b, 64, "cu4", &[], None);
-        assert_eq!(current["ok"], true, "prepared: {current}");
-        assert_eq!(current["baseEpoch"], 2);
+        assert_eq!(
+            current["reason"], "catch-up-unchecked",
+            "prepared: {current}"
+        );
+    }
+
+    /// At k = 0 the refusal has its own token (the Add alone would strand the frame at E-2, which the
+    /// state at E still reads); with commits it is the catch-up's.
+    #[test]
+    fn the_adds_own_merge_that_strands_a_frame_is_named_as_such() {
+        let _s = quiet_foreground();
+        let b = shut_phone_behind_by("cu9", 69, 1);
+        let dir = dir_holding("cu9", &b.stale);
+        let alone = prepare_with(&dir, &b, 69, "cu9", &[], Some(&[0]));
+        assert_eq!(
+            alone["reason"], "queued-frame-would-strand",
+            "prepared: {alone}"
+        );
+        let with_commit = prepare_with(&dir, &b, 69, "cu9", &b.commits, Some(&[0]));
+        assert_eq!(
+            with_commit["reason"], "catch-up-too-far",
+            "prepared: {with_commit}"
+        );
+        assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), b.stale);
     }
 
     /// A list that does not apply (a hole, bytes that are no commit) is refused typed, writing nothing.

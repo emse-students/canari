@@ -276,3 +276,6 @@ export function queuedFrameEpochs(heads: Array<string | null | undefined>): Queu
   }
   return { count: heads.length, epochs: [...seen].sort((a, b) => a - b), unreadable };
 }
+
+/** The most queued frames one read of a device's queue inspects: past it the bound is unknown. */
+export const QUEUED_FRAME_EPOCHS_ROW_CAP = 128;

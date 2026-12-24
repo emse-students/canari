@@ -61,13 +61,13 @@ object AdmissionCatchUp {
     }
 
     /**
-     * Decides from the fetch, for a phone at [epoch] (negative: not read, so nothing is fetched or
-     * applied and the prepare is what it was). A server not reached or an answer that cannot be read
+     * Decides from the fetch, for a phone at [epoch] (negative: not read, so the request
+     * ends). A server not reached or an answer that cannot be read
      * KEEPS the request; a refusal of this device (4xx) and a log that cannot supply the commits end
      * it, typed; nothing is ever prepared on a base nobody checked.
      */
     fun plan(fetch: ServerFetch, epoch: Long, userId: String): Plan {
-        if (epoch < 0) return Plan.Proceed("[]", "", -1L)
+        if (epoch < 0) return Plan.Stop(AdmissionHold.End.Done, "this phone's epoch for the group is unknown - nothing to build on")
         return when (fetch) {
             is ServerFetch.Unreachable -> Plan.Stop(AdmissionHold.End.Hold(AdmissionHold.Why.UNREACHABLE, userId), "the commit fetch could not reach the server (${fetch.cause})")
             is ServerFetch.Unreadable -> Plan.Stop(AdmissionHold.End.Hold(AdmissionHold.Why.UNREACHABLE, userId), "the commit answer could not be read (${fetch.cause})")
@@ -87,8 +87,10 @@ object AdmissionCatchUp {
                 when {
                     reading.belowFloor -> Plan.Stop(AdmissionHold.End.Done, "the commit log no longer reaches back to epoch $epoch (belowFloor) - left to the foreground")
                     reading.gapAt != null -> Plan.Stop(AdmissionHold.End.Done, "the commit log is holed at epoch ${reading.gapAt} - left to the foreground")
-                    reading.commitCount > 0 && reading.queuedEpochsJson == null ->
-                        Plan.Stop(AdmissionHold.End.Done, "the queue of this device was not read, so the catch-up has no bound - left to the foreground")
+                    // NOTHING IS PREPARED ON A BASE NOBODY CHECKED, with commits or without: the Add's own
+                    // merge advances the epoch, so even a current phone needs the queue to know it strands nothing.
+                    reading.queuedEpochsJson == null ->
+                        Plan.Stop(AdmissionHold.End.Hold(AdmissionHold.Why.UNREACHABLE, userId), "the queue of this device was not read, so no bound is known - kept for a replay")
                     else -> Plan.Proceed(reading.commitsJson, reading.queuedEpochsJson.orEmpty(), epoch + reading.commitCount)
                 }
             }

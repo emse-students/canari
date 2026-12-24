@@ -83,6 +83,7 @@ import {
   readCommitFrame,
   sealedBeforeAdmission,
   queuedFrameEpochs,
+  QUEUED_FRAME_EPOCHS_ROW_CAP,
   type QueuedFrameEpochs,
 } from '../utils/mls-frame-epoch';
 import { groupInfoHoldsUser, groupInfoLeafIdentity } from '../utils/mls-group-info';
@@ -4266,15 +4267,34 @@ export class MessagingService {
     const rows = await this.queuedMessageRepo
       .createQueryBuilder('q')
       .leftJoin('q.payload', 'payload')
+      .select('q.id', 'id')
       // The header only: group id (36 bytes) and epoch sit in the first 50 bytes of the frame.
-      .select('LEFT(COALESCE(payload.proto, q.proto), 128)', 'head')
+      .addSelect('LEFT(COALESCE(payload.proto, q.proto), 128)', 'head')
       .where('q.recipientId = :userId', { userId })
       .andWhere('q.deviceId = :deviceId', { deviceId })
       .andWhere('q.groupId = :groupId', { groupId })
       .andWhere('q.isCommit IS NOT TRUE')
       .andWhere('q.isWelcome IS NOT TRUE')
-      .getRawMany<{ head: string | null }>();
+      .orderBy('q.createdAt', 'ASC')
+      .limit(QUEUED_FRAME_EPOCHS_ROW_CAP + 1)
+      .getRawMany<{ id: string; head: string | null }>();
+    if (rows.length > QUEUED_FRAME_EPOCHS_ROW_CAP) {
+      // A QUEUE TOO LONG TO READ IS AN UNKNOWN BOUND, NEVER A SHORT ONE: the phone leaves it to the app.
+      this.logger.warn(
+        `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId} holds more than ${QUEUED_FRAME_EPOCHS_ROW_CAP} frames - reported unreadable (the bound is unknown)`
+      );
+      return { count: rows.length, epochs: [], unreadable: rows.length };
+    }
     const read = queuedFrameEpochs(rows.map((r) => r.head));
+    if (read.unreadable > 0) {
+      const ids = rows
+        .filter((r) => !r.head || mlsFrameEpoch(r.head) === null)
+        .map((r) => r.id)
+        .slice(0, 10);
+      this.logger.warn(
+        `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.unreadable} frame(s) with no readable epoch, the bound is unknown - rows ${ids.join(',')}`
+      );
+    }
     this.logger.debug(
       `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.count} frame(s), epochs [${read.epochs.join(',')}] unreadable=${read.unreadable}`
     );

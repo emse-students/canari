@@ -2,6 +2,7 @@
 
 import { MessagingService } from './messaging.service';
 import { mlsFrame } from '../testing/mlsFrameFixture';
+import { QUEUED_FRAME_EPOCHS_ROW_CAP } from '../utils/mls-frame-epoch';
 
 const GROUP = '68227a77-0515-43d7-b7ee-2943bfa78f1f';
 
@@ -14,7 +15,8 @@ describe('MessagingService.queuedFrameEpochsOf', () => {
   const build = (heads: Array<string | null>) => {
     const wheres: Array<[string, unknown]> = [];
     const qb: Record<string, jest.Mock> = {};
-    for (const m of ['leftJoin', 'select']) qb[m] = jest.fn().mockReturnValue(qb);
+    for (const m of ['leftJoin', 'select', 'addSelect', 'orderBy', 'limit'])
+      qb[m] = jest.fn().mockReturnValue(qb);
     qb.where = jest.fn().mockImplementation((sql: string, p: unknown) => {
       wheres.push([sql, p]);
       return qb;
@@ -23,13 +25,14 @@ describe('MessagingService.queuedFrameEpochsOf', () => {
       wheres.push([sql, p]);
       return qb;
     });
-    qb.getRawMany = jest.fn().mockResolvedValue(heads.map((head) => ({ head })));
+    qb.getRawMany = jest.fn().mockResolvedValue(heads.map((head, i) => ({ id: `row-${i}`, head })));
+    const warn = jest.fn();
     const service = Object.create(MessagingService.prototype) as MessagingService;
     Object.assign(service, {
       queuedMessageRepo: { createQueryBuilder: () => qb },
-      logger: { debug: jest.fn(), warn: jest.fn() },
+      logger: { debug: jest.fn(), warn },
     });
-    return { service, wheres };
+    return { service, wheres, warn, limit: qb.limit };
   };
 
   it('names the distinct epochs of the queued application frames of this device and group', async () => {
@@ -49,6 +52,25 @@ describe('MessagingService.queuedFrameEpochsOf', () => {
     expect(sql).toContain('q.groupId');
     expect(sql).toContain('q.isCommit IS NOT TRUE');
     expect(sql).toContain('q.isWelcome IS NOT TRUE');
+  });
+
+  it('reports a frame it cannot read as unknown, naming the row on the server', async () => {
+    const { service, warn } = build([mlsFrame(2, GROUP, 3n).slice(0, 128), 'AAAA']);
+    await expect(service.queuedFrameEpochsOf(GROUP, 'u1', 'd1')).resolves.toMatchObject({
+      unreadable: 1,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('row-1'));
+  });
+
+  it('reports a queue over the row cap as unknown, never as a short one', async () => {
+    const head = mlsFrame(2, GROUP, 3n).slice(0, 128);
+    const { service, limit } = build(
+      Array.from({ length: QUEUED_FRAME_EPOCHS_ROW_CAP + 1 }, () => head)
+    );
+    const read = await service.queuedFrameEpochsOf(GROUP, 'u1', 'd1');
+    expect(read.unreadable).toBeGreaterThan(0);
+    expect(read.epochs).toEqual([]);
+    expect(limit).toHaveBeenCalledWith(QUEUED_FRAME_EPOCHS_ROW_CAP + 1);
   });
 
   it('answers none for an empty queue', async () => {

@@ -126,12 +126,13 @@ the distinct epochs. **The catch-up runs only if no epoch `e` the CURRENT state 
 (`e + 2 >= E`) has `e + 2 < F`**; a frame already out of the current window is lost and blocks nothing.
 With nothing queued the whole list applies, however long. The same check runs with `k = 0`: the Add's own
 merge is an advance. A frame at `E - 1` queued behind the commit that moved `mls.bin` to `E` is still readable at `F = E + 1` (the Add alone) but not at `E + 2`, so it allows NO commit to be applied - which is why a count of commits
-could not be the bound. A refusal is `catch-up-too-far` (debug, expected), nothing written; the
+could not be the bound. A refusal is `catch-up-too-far` (debug, expected) when commits were to be applied and `queued-frame-would-strand` when the Add alone would strand a frame, nothing written; the
 foreground's commit replay drains its queue in order and owns that gap.
 
-**Unknown is never "none".** A queue the server did not report (an older server) or could not read
-(`unreadable > 0`) is unknown: with commits to apply the phone prepares nothing on it
-(`catch-up-unchecked`; the service ends the request typed before the prepare). A commit log that cannot
+**Unknown is never "none".** A queue the server did not report (an older server), could not read
+(`unreadable > 0`, named by row on the server) or found longer than 128 frames is unknown: the phone
+prepares nothing on it, with commits or without, because the Add's own merge is an advance
+(`catch-up-unchecked`; the service keeps the request for a replay before the prepare). A commit log that cannot
 supply the commits (`belowFloor`, `gapAt`) ends the request typed, left to the foreground. A refusal of
 this device by the log (403, not a member) ends it; no network, a 5xx or a body that cannot be read keeps
 it for a replay. A list that does not apply is `catch-up-failed` (warn). A Remove of this device in the

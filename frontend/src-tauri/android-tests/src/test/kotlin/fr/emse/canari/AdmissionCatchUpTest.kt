@@ -37,15 +37,16 @@ class AdmissionCatchUpTest {
         assertEquals(Plan.Proceed("[]", "[]", 4L), AdmissionCatchUp.plan(ServerFetch.Got(body()), 4, "u1"))
     }
 
-    /** Never prepare on a base nobody checked: commits without a readable queue end the request, typed. */
+    /** Never prepare on a base nobody checked: an unknown queue keeps the request, with commits OR without. */
     @Test
-    fun `commits with no readable queue end the request`() {
+    fun `an unknown queue keeps the request whether or not there are commits`() {
+        val hold = End.Hold(Why.UNREACHABLE, "u1")
         listOf(null, """{"count":1,"epochs":[],"unreadable":1}""").forEach { queued ->
-            val plan = AdmissionCatchUp.plan(ServerFetch.Got(body(commits = 1, queued = queued)), 4, "u1")
-            assertTrue("$queued: $plan", plan is Plan.Stop && plan.end == End.Done)
+            listOf(0, 1).forEach { commits ->
+                val plan = AdmissionCatchUp.plan(ServerFetch.Got(body(commits = commits, queued = queued)), 4, "u1")
+                assertTrue("$queued/$commits: $plan", plan is Plan.Stop && plan.end == hold)
+            }
         }
-        // A current phone does not need the bound to proceed (an older server): it prepares as it always did.
-        assertEquals(Plan.Proceed("[]", "", 4L), AdmissionCatchUp.plan(ServerFetch.Got(body(queued = null)), 4, "u1"))
     }
 
     @Test
@@ -67,8 +68,9 @@ class AdmissionCatchUpTest {
     }
 
     @Test
-    fun `an unread epoch fetches nothing and prepares as before`() {
-        assertEquals(Plan.Proceed("[]", "", -1L), AdmissionCatchUp.plan(ServerFetch.Answered(0), -1, "u1"))
+    fun `an unread epoch ends the request`() {
+        val plan = AdmissionCatchUp.plan(ServerFetch.Answered(0), -1, "u1")
+        assertTrue(plan is Plan.Stop && plan.end == End.Done)
     }
 
     @Test

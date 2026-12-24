@@ -9036,7 +9036,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code != 200 && code != 201) {
-                    Log.e(TAG, "postPushCommits: HTTP $code")
+                    Log.d(TAG, "postPushCommits: HTTP $code") // said once, classified, by the caller
                     return ServerFetch.Answered(code)
                 }
                 ServerFetch.Got(conn.inputStream.bufferedReader().use { it.readText() })
