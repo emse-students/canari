@@ -10,6 +10,7 @@ import {
 import { PaymentService } from './payment.service';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import type { LydiaCashierRemoval } from './lydia-payment-provider';
+import { LydiaCashierOps } from './lydia-cashier-ops';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -46,6 +47,7 @@ export class InternalLydiaCashiersController {
       contextPhone?: unknown;
       cashierPhone?: unknown;
       reason?: unknown;
+      claimToken?: unknown;
     }
   ): Promise<LydiaCashierRemoval> {
     assertInternalSecret(secret);
@@ -66,11 +68,25 @@ export class InternalLydiaCashiersController {
         reason === 'erasure' ? 'an account erasure' : "a cashier's departure"
       }`
     );
+    // The fence: a body carrying the claim token has the removal sent only while social-service
+    // still holds that claim (a body without one is an older caller, never fenced).
+    const claimToken = text(body?.claimToken);
+    if (claimToken && !UUID_RE.test(claimToken)) {
+      this.logger.warn('Lydia cashier removal refused: malformed claim token');
+      throw new BadRequestException('claimToken must be a UUID');
+    }
+    const beforeRemoval = claimToken
+      ? () => new LydiaCashierOps(this.paymentService).assertClaimHeld(associationId, claimToken)
+      : undefined;
+    if (!claimToken) {
+      this.logger.warn(`Lydia cashiers of ${associationId}: removal asked WITHOUT a claim token`);
+    }
     return this.paymentService.removeLydiaCashier(
       associationId,
       vendorToken,
       text(body?.contextPhone),
-      text(body?.cashierPhone)
+      text(body?.cashierPhone),
+      beforeRemoval
     );
   }
 }

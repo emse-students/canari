@@ -109,9 +109,16 @@ export class PaymentService {
     associationId: string,
     vendorToken: string,
     contextPhone: string,
-    cashierPhone: string
+    cashierPhone: string,
+    beforeRemoval?: () => Promise<void>
   ): Promise<LydiaCashierRemoval> {
-    return this.lydiaProvider.removeCashier(associationId, vendorToken, contextPhone, cashierPhone);
+    return this.lydiaProvider.removeCashier(
+      associationId,
+      vendorToken,
+      contextPhone,
+      cashierPhone,
+      beforeRemoval
+    );
   }
 
   /** Reads the admin-configured provider choice and returns the matching instance. */

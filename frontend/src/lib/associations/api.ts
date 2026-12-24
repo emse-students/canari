@@ -1543,10 +1543,19 @@ export async function updateAssociation(
   return updated;
 }
 
-export async function deleteAssociation(id: string): Promise<{ ok: boolean }> {
-  const result = await request<{ ok: boolean }>(`/api/associations/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+/**
+ * Deletes an association. `overrideCashiers` is a PLATFORM ADMIN's "delete anyway" past
+ * `LYDIA_CASHIERS_LIVE`: the server honours it only for a global admin and only when every owed
+ * cashier number is already flagged not confirmed at Lydia (otherwise the same 409 comes back).
+ */
+export async function deleteAssociation(
+  id: string,
+  overrideCashiers = false
+): Promise<{ ok: boolean }> {
+  const result = await request<{ ok: boolean }>(
+    `/api/associations/${encodeURIComponent(id)}${overrideCashiers ? '?overrideCashiers=true' : ''}`,
+    { method: 'DELETE' }
+  );
   invalidateAssociationDirectory();
   return result;
 }

@@ -3,10 +3,12 @@ import { Cron } from '@nestjs/schedule';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { UserTagService } from '../users/user-tag.service';
 import { RefundsService } from './refunds/refunds.service';
+import { LydiaCashiersService } from './lydia-cashiers.service';
 
 const TAG = '[PAID_NOT_GRANTED]';
 const ORPHAN_TAG = '[ORPHAN_TIER_TAGS]';
 const REFUND_TAG = '[LYDIA_REFUND_CONTRADICTED]';
+const CASHIER_DEBT_TAG = '[LYDIA_CASHIER_DEBT]';
 
 /**
  * THE TIERS PAID FOR AND NOT GRANTED, AND THE TAGS OF DELETED TIERS, REPORTED
@@ -34,6 +36,10 @@ const REFUND_TAG = '[LYDIA_REFUND_CONTRADICTED]';
  * or the reverse - an ERROR while any exists, since the purchases list then says something Lydia
  * does not.
  *
+ * The same hour counts the Lydia cashier rows nobody opens a card to see (`countCashierDebt`): a
+ * removal Lydia did not confirm (flagged) and a departed member's number never tried - an ERROR
+ * while any exists, naming the associations (ids, never a person or a number).
+ *
  * NO USER DATA in the lines: counts only. On zero they still print, because that line is the
  * report's own liveness proof - without it, a report that stopped running would read like an empty
  * count.
@@ -45,7 +51,8 @@ export class PaidNotGrantedScheduler {
   constructor(
     private readonly purchases: PurchaseRecordService,
     private readonly tags: UserTagService,
-    private readonly refunds: RefundsService
+    private readonly refunds: RefundsService,
+    private readonly cashiers: LydiaCashiersService
   ) {}
 
   /** Hourly, at :29 - off the minutes the other hourly jobs of this service use (:00, :23, :37, :41, :47, :53). */
@@ -74,6 +81,30 @@ export class PaidNotGrantedScheduler {
         `${REFUND_TAG} could not count the refunds Lydia contradicted - unwatched this hour: ${String(e)}`
       );
     }
+    try {
+      await this.reportCashierDebtOnce();
+    } catch (e) {
+      this.logger.error(
+        `${CASHIER_DEBT_TAG} could not count the cashier debt - unwatched this hour: ${String(e)}`
+      );
+    }
+  }
+
+  /** The cashier debt reading and its line. */
+  async reportCashierDebtOnce(): Promise<number> {
+    this.logger.debug(`${CASHIER_DEBT_TAG} counting the flagged and departed cashier rows`);
+    const debt = await this.cashiers.cashierDebt();
+    if (debt.associations === 0) {
+      this.logger.log(`${CASHIER_DEBT_TAG} count=0`);
+      return 0;
+    }
+    this.logger.error(
+      `${CASHIER_DEBT_TAG} count=${debt.flagged + debt.departed}: ${debt.flagged} cashier number(s) ` +
+        `whose removal Lydia did not confirm, ${debt.departed} of a departed member never tried, in ` +
+        `${debt.associations} association(s) (${debt.listed.join(', ')}) - a payout manager opens ` +
+        `the payments card and presses Retirer, or a platform admin reads the Lydia console`
+    );
+    return debt.flagged + debt.departed;
   }
 
   /** The contradicted Lydia refunds reading and its line. */

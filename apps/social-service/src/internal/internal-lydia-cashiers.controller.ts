@@ -133,6 +133,22 @@ export class InternalLydiaCashiersController {
     void this.cashiers.settleDepartures(id, 'claim-released');
   }
 
+  /**
+   * Whether the association's claim still carries `claimToken` - the fence core-service reads
+   * before it sends Lydia a removal for a departure or an erasure (read only, nothing written).
+   */
+  @Post(':id/lydia-cashier-claim-check')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async claimCheck(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Param('id') id: string,
+    @Body() body: { claimToken?: unknown }
+  ): Promise<{ held: boolean }> {
+    assertInternalSecret(headerSecret);
+    return { held: await this.cashiers.claimIsHeld(id, claimTokenOrThrow(body)) };
+  }
+
   /** Releases a cashier operation's claim after a typed outcome core-service knows (its token). */
   @Post(':id/lydia-cashier-release')
   @HttpCode(200)

@@ -28,7 +28,9 @@ import {
   CASHIER_DEPARTED_SQL,
   CURRENT_UNTRIED_SQL,
   PREVIOUS_UNTRIED_SQL,
+  countCashierDebt,
   listLydiaCashiers,
+  type LydiaCashierDebtReport,
   type LydiaCashierNumber,
   type LydiaCashierRole,
   type LydiaCashierView,
@@ -384,6 +386,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
             contextPhone: target.contextPhone,
             cashierPhone: target.cashierPhone,
             reason,
+            claimToken: target.claimToken,
           },
           { ...internalCoreRequestConfig(), timeout: ERASURE_REVOKE_TIMEOUT_MS }
         )
@@ -400,6 +403,29 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         ? { kind: 'refused', status, detail }
         : { kind: 'unanswered', detail };
     }
+  }
+
+  /** The platform's cashier debt (flagged and departed rows, per association), ids and counts only. */
+  async cashierDebt(): Promise<LydiaCashierDebtReport> {
+    return countCashierDebt((sql, params) => this.assoRepo.query(sql, params));
+  }
+
+  /**
+   * Whether association `id`'s claim still carries `claimToken`: core-service asks it right BEFORE
+   * it sends Lydia a removal on a departure's or an erasure's behalf, so a removal that outlived
+   * social's wait (`ERASURE_REVOKE_TIMEOUT_MS`, the claim then released and possibly re-taken by a
+   * re-add of the same number) is never SENT. Read only.
+   */
+  async claimIsHeld(id: string, claimToken: string): Promise<boolean> {
+    const rows: unknown[] = await this.assoRepo.query(
+      `SELECT 1 FROM associations WHERE id = $1 AND "lydiaCashierClaimToken" = $2::uuid`,
+      [id, claimToken]
+    );
+    const held = rows.length > 0;
+    this.logger.debug(
+      `[LYDIA-CASHIER] claim check on association ${sanitizeLog(id)}: ${held ? 'held' : 'NOT held'}`
+    );
+    return held;
   }
 
   /** Releases claim `claimToken` of association `id`; a failure is said, never thrown. */
@@ -1383,7 +1409,8 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
             mine.associationId,
             plan.vendorToken,
             plan.contextPhone,
-            cashierPhone
+            cashierPhone,
+            plan.claimToken
           );
           allVerified = allVerified && verified;
         }
@@ -1483,13 +1510,14 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     associationId: string,
     vendorToken: string,
     contextPhone: string,
-    cashierPhone: string
+    cashierPhone: string,
+    claimToken: string
   ): Promise<boolean> {
     try {
       const res = await firstValueFrom(
         this.httpService.post<{ verified: boolean; held: number | null }>(
           coreUrl('internal/lydia-cashiers/revoke'),
-          { associationId, vendorToken, contextPhone, cashierPhone },
+          { associationId, vendorToken, contextPhone, cashierPhone, claimToken },
           { ...internalCoreRequestConfig(), timeout: ERASURE_REVOKE_TIMEOUT_MS }
         )
       );
