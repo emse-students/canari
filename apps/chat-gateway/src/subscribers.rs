@@ -64,6 +64,42 @@ type ConnectedUser = mpsc::Sender<String>;
 /// Shared type alias for the connected users map.
 type ConnectedUsers = Arc<Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>>;
 
+/// The `type` of the frame social-service publishes for a CanaQuiz game step.
+const CANAQUIZ_GAME_FRAME: &str = "canaquiz.game";
+
+/// Whether a channel event is a game's END, after which its guests have nothing left to hear.
+/// A guest socket is receive-only and lives for one game: the gateway closes it on this frame
+/// instead of waiting for the heartbeat, so a finished game frees its places in the guest pool.
+pub fn ends_guest_game(frame_type: Option<&str>, data: &serde_json::Value) -> bool {
+    frame_type == Some(CANAQUIZ_GAME_FRAME)
+        && data.get("event").and_then(|v| v.as_str()) == Some("game.finished")
+}
+
+/// Drops the senders of every GUEST subject (`qg:<playerId>`) among `user_ids`, so each guest
+/// socket's send loop ends once its queued frames (the end frame included) are written. Members
+/// are never touched. Returns how many connection keys were released.
+pub fn release_guest_sockets(
+    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
+    user_ids: &[&str],
+) -> usize {
+    tracing::debug!(
+        "[quiz-ws] releasing guest sockets of {} recipients",
+        user_ids.len()
+    );
+    let mut map = connected_users.lock().unwrap();
+    let mut released = 0;
+    for id in user_ids
+        .iter()
+        .filter(|id| id.starts_with(crate::models::GUEST_SUBJECT_PREFIX))
+    {
+        let prefix = format!("{}:", id);
+        let before = map.len();
+        map.retain(|key, _| !key.starts_with(&prefix));
+        released += before - map.len();
+    }
+    released
+}
+
 /// Spawns a Redis pub/sub subscriber that listens on `chat:messages` and
 /// `chat:channel_events`, routing frames to connected WebSocket clients.
 /// Reconnects automatically with a 5-second back-off if the connection drops.
@@ -361,7 +397,7 @@ pub fn spawn_redis_subscriber(
                             let senders_to_notify: Vec<(String, _)> = {
                                 let map = connected_users.lock().unwrap();
                                 let mut temp = Vec::new();
-                                for u_id in user_ids {
+                                for u_id in &user_ids {
                                     let prefix = format!("{}:", u_id);
                                     for (key, senders) in map.iter() {
                                         if key.starts_with(&prefix) {
@@ -398,6 +434,17 @@ pub fn spawn_redis_subscriber(
                                 "[Gateway] Channel event distributed to connected users (targets={}).",
                                 targets_count
                             );
+
+                            if ends_guest_game(
+                                json.get("type").and_then(|v| v.as_str()),
+                                json.get("data").unwrap_or(&serde_json::Value::Null),
+                            ) {
+                                let released = release_guest_sockets(&connected_users, &user_ids);
+                                tracing::info!(
+                                    "[quiz-ws] game finished - released {} guest connection keys",
+                                    released
+                                );
+                            }
                         }
                     } else {
                         tracing::warn!(
@@ -465,5 +512,40 @@ mod tests {
         let published = serde_json::json!({ "senderId": "s", "groupId": "g", "proto": "AAAA" });
         let frame = live_mls_frame(&published, "AAAA");
         assert!(frame.get("createdAt").is_none());
+    }
+
+    #[test]
+    fn only_a_finished_game_ends_guest_sockets() {
+        let fin = serde_json::json!({ "gameId": "g", "event": "game.finished" });
+        let mid = serde_json::json!({ "gameId": "g", "event": "question.opened" });
+        assert!(super::ends_guest_game(Some("canaquiz.game"), &fin));
+        assert!(!super::ends_guest_game(Some("canaquiz.game"), &mid));
+        assert!(!super::ends_guest_game(Some("other"), &fin));
+        assert!(!super::ends_guest_game(None, &fin));
+    }
+
+    #[tokio::test]
+    async fn releasing_guests_drops_their_senders_after_the_queued_frame_and_spares_members() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        let (guest_tx, mut guest_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let (member_tx, _member_rx) = tokio::sync::mpsc::channel::<String>(4);
+        let mut map: HashMap<String, HashMap<u64, tokio::sync::mpsc::Sender<String>>> =
+            HashMap::new();
+        map.insert("qg:p1:d1".into(), HashMap::from([(1u64, guest_tx.clone())]));
+        map.insert("alice:d1".into(), HashMap::from([(2u64, member_tx)]));
+        let map = Mutex::new(map);
+        guest_tx.try_send("end".into()).unwrap();
+        drop(guest_tx);
+        let released = super::release_guest_sockets(&map, &["alice", "qg:p1"]);
+        assert_eq!(released, 1);
+        assert!(map.lock().unwrap().contains_key("alice:d1"));
+        assert!(!map.lock().unwrap().contains_key("qg:p1:d1"));
+        assert_eq!(guest_rx.recv().await.as_deref(), Some("end"));
+        assert_eq!(
+            guest_rx.recv().await,
+            None,
+            "the socket loop must see the channel end"
+        );
     }
 }
