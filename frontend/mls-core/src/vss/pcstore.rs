@@ -19,8 +19,12 @@ use super::codec::{labelled, put_lp};
 use super::keys::{Secret32, VssKeys, random};
 use super::referent::device_keys;
 
-/// The PRF salt the browser asks the authenticator to evaluate, and the HKDF salt of the wrapping key.
-pub const PC_SALT: &[u8] = b"canari-vss-web-v1";
+/// The PRF input the browser asks the authenticator to evaluate: ONE input per purpose (this one is
+/// the wrap), so a later purpose of the same passkey (the pairing secret of slice 4) gets another
+/// output and no two uses share a key.
+pub const PC_PRF_INPUT: &[u8] = b"canari-vss-web-v1/wrap";
+/// The HKDF salt of the wrapping key.
+const HKDF_SALT: &[u8] = b"canari-vss-web-v1";
 const WRAP_LABEL: &[u8] = b"canari-vss-web-wrap-v1";
 const VERSION: u8 = 1;
 const NONCE_BYTES: usize = 12;
@@ -40,7 +44,7 @@ fn wrap_key(prf: &[u8]) -> Result<Secret32, VssError> {
         VssError::Malformed
     };
     let prk = crypto
-        .hkdf_extract(HashType::Sha2_256, PC_SALT, prf)
+        .hkdf_extract(HashType::Sha2_256, HKDF_SALT, prf)
         .map_err(fail)?;
     let out = crypto
         .hkdf_expand(HashType::Sha2_256, prk.as_slice(), b"wrap", 32)
@@ -50,17 +54,28 @@ fn wrap_key(prf: &[u8]) -> Result<Secret32, VssError> {
     ))
 }
 
-/// What the tag also covers: the label, the version and the CONTEXT the caller binds (the passkey's
-/// credential id), so a blob moved under another passkey's record does not open.
-fn aad(context: &[u8]) -> Vec<u8> {
+/// What the tag also covers: the label, the version, the passkey's credential id and the ACCOUNT, so a
+/// blob moved under another passkey's record or another account's record does not open, even under
+/// the same PRF output (a confused deputy between two accounts of one browser).
+fn aad(context: &Context) -> Vec<u8> {
     let mut out = labelled(WRAP_LABEL);
     out.push(VERSION);
-    put_lp(&mut out, context);
+    put_lp(&mut out, context.credential);
+    put_lp(&mut out, context.account.as_bytes());
     out
 }
 
+/// What a wrapped blob is bound to.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    /// The passkey's credential id.
+    pub credential: &'a [u8],
+    /// The signed-in account the device belongs to.
+    pub account: &'a str,
+}
+
 /// Wraps `secret` under `prf`, bound to `context`.
-fn wrap(prf: &[u8], context: &[u8], secret: &Secret32) -> Result<Vec<u8>, VssError> {
+fn wrap(prf: &[u8], context: &Context, secret: &Secret32) -> Result<Vec<u8>, VssError> {
     let key = wrap_key(prf)?;
     let nonce = random::<NONCE_BYTES>()?;
     let sealed = RustCrypto::default()
@@ -84,7 +99,7 @@ fn wrap(prf: &[u8], context: &[u8], secret: &Secret32) -> Result<Vec<u8>, VssErr
 
 /// Opens a blob. [`VssError::Refused`] when the PRF output, the context or a byte is not the one it was
 /// wrapped with (the AEAD cannot tell which, and says so as one answer).
-fn unwrap(prf: &[u8], context: &[u8], blob: &[u8]) -> Result<Secret32, VssError> {
+fn unwrap(prf: &[u8], context: &Context, blob: &[u8]) -> Result<Secret32, VssError> {
     if blob.len() != BLOB_BYTES || blob[0] != VERSION {
         log::warn!(
             "[VSS] a PC blob of {} bytes is not one this build wrote",
@@ -127,8 +142,8 @@ pub struct PcKey {
 }
 
 impl PcKey {
-    /// Draws a new device secret and wraps it under `prf`; `context` is the passkey's credential id.
-    pub fn create(prf: &[u8], context: &[u8]) -> Result<Self, VssError> {
+    /// Draws a new device secret and wraps it under `prf`; `context` binds the blob to a passkey and an account.
+    pub fn create(prf: &[u8], context: &Context) -> Result<Self, VssError> {
         log::debug!("[VSS] PcKey::create");
         let secret: Secret32 = Zeroizing::new(random()?);
         let blob = wrap(prf, context, &secret)?;
@@ -140,7 +155,7 @@ impl PcKey {
     }
 
     /// Opens a stored blob with the PRF output of an assertion.
-    pub fn open(prf: &[u8], context: &[u8], blob: &[u8]) -> Result<Self, VssError> {
+    pub fn open(prf: &[u8], context: &Context, blob: &[u8]) -> Result<Self, VssError> {
         log::debug!("[VSS] PcKey::open");
         let secret = unwrap(prf, context, blob)?;
         Ok(Self {
@@ -188,12 +203,16 @@ mod tests {
 
     const PRF: [u8; 32] = [3; 32];
     const CRED: &[u8] = b"credential-one";
+    const CTX: Context = Context {
+        credential: CRED,
+        account: "account-a",
+    };
 
     #[test]
     fn a_wrapped_secret_opens_only_with_the_same_prf_and_context() {
-        let made = PcKey::create(&PRF, CRED).unwrap();
+        let made = PcKey::create(&PRF, &CTX).unwrap();
         assert_eq!(made.blob().len(), BLOB_BYTES);
-        let again = PcKey::open(&PRF, CRED, made.blob()).unwrap();
+        let again = PcKey::open(&PRF, &CTX, made.blob()).unwrap();
         assert_eq!(again.secret_bytes(), made.secret_bytes());
         assert_eq!(
             again.keys().unwrap().unwrap().id(),
@@ -201,34 +220,55 @@ mod tests {
         );
         // A second authenticator computes another PRF output: it opens nothing.
         assert_eq!(
-            PcKey::open(&[4; 32], CRED, made.blob()).err(),
+            PcKey::open(&[4; 32], &CTX, made.blob()).err(),
             Some(VssError::Refused)
         );
         // The blob moved under another passkey's record does not open either.
         assert_eq!(
-            PcKey::open(&PRF, b"credential-two", made.blob()).err(),
+            PcKey::open(
+                &PRF,
+                &Context {
+                    credential: b"credential-two",
+                    account: "account-a"
+                },
+                made.blob()
+            )
+            .err(),
+            Some(VssError::Refused)
+        );
+    }
+
+    #[test]
+    fn a_blob_moved_to_another_account_does_not_open_even_under_the_same_prf() {
+        let made = PcKey::create(&PRF, &CTX).unwrap();
+        let other = Context {
+            credential: CRED,
+            account: "account-b",
+        };
+        assert_eq!(
+            PcKey::open(&PRF, &other, made.blob()).err(),
             Some(VssError::Refused)
         );
     }
 
     #[test]
     fn an_altered_or_foreign_blob_is_refused() {
-        let made = PcKey::create(&PRF, CRED).unwrap();
+        let made = PcKey::create(&PRF, &CTX).unwrap();
         for at in 0..BLOB_BYTES {
             let mut blob = made.blob().to_vec();
             blob[at] ^= 1;
-            assert!(PcKey::open(&PRF, CRED, &blob).is_err(), "byte {at} altered");
+            assert!(PcKey::open(&PRF, &CTX, &blob).is_err(), "byte {at} altered");
         }
         assert_eq!(
-            PcKey::open(&PRF, CRED, &made.blob()[1..]).err(),
+            PcKey::open(&PRF, &CTX, &made.blob()[1..]).err(),
             Some(VssError::Malformed)
         );
         assert_eq!(
-            PcKey::open(&PRF[1..], CRED, made.blob()).err(),
+            PcKey::open(&PRF[1..], &CTX, made.blob()).err(),
             Some(VssError::Malformed)
         );
         assert_eq!(
-            PcKey::create(&PRF[..31], CRED).err(),
+            PcKey::create(&PRF[..31], &CTX).err(),
             Some(VssError::Malformed)
         );
     }
@@ -236,14 +276,14 @@ mod tests {
     #[test]
     fn two_wraps_of_one_secret_never_share_a_nonce() {
         let secret: Secret32 = Zeroizing::new([9; 32]);
-        let a = wrap(&PRF, CRED, &secret).unwrap();
-        let b = wrap(&PRF, CRED, &secret).unwrap();
+        let a = wrap(&PRF, &CTX, &secret).unwrap();
+        let b = wrap(&PRF, &CTX, &secret).unwrap();
         assert_ne!(a[1..1 + NONCE_BYTES], b[1..1 + NONCE_BYTES]);
     }
 
     #[test]
     fn closing_zeroes_the_secret_and_stops_the_keys() {
-        let mut key = PcKey::create(&PRF, CRED).unwrap();
+        let mut key = PcKey::create(&PRF, &CTX).unwrap();
         assert_ne!(key.secret_bytes(), [0; 32]);
         assert!(key.keys().is_some());
         key.close();
@@ -259,7 +299,7 @@ mod tests {
     #[test]
     fn the_blob_layout_is_the_one_the_design_names() {
         let secret: Secret32 = Zeroizing::new([7; 32]);
-        let blob = wrap(&PRF, CRED, &secret).unwrap();
+        let blob = wrap(&PRF, &CTX, &secret).unwrap();
         // Re-derive by hand the key the design names, so the test does not read the code under test.
         let crypto = RustCrypto::default();
         let prk = crypto
@@ -274,6 +314,8 @@ mod tests {
         aad.push(1);
         aad.extend_from_slice(&(CRED.len() as u32).to_be_bytes());
         aad.extend_from_slice(CRED);
+        aad.extend_from_slice(&("account-a".len() as u32).to_be_bytes());
+        aad.extend_from_slice(b"account-a");
         let plain = crypto
             .aead_decrypt(
                 AeadType::Aes256Gcm,

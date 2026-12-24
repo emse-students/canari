@@ -9719,9 +9719,11 @@
   "moderation_pins_unpin_error": "Unable to unpin this post.",
   "moderation_pins_no_space": "You do not govern any space where a post can be pinned.",
   "moderation_pins_retry": "Retry",
-  "vss_pc_passkey_name": "Canari - referents' space",
+  "vss_pc_passkey_name": "Canari - referents' space ({account})",
   "vss_pc_no_prf": "This browser cannot protect your keys: use a recent Chrome, Edge or Safari, or your phone.",
   "vss_pc_cancelled": "The confirmation was cancelled. Nothing changed: try again whenever you like.",
   "vss_pc_no_key": "This computer is not yet added to your team. Add it with your phone.",
-  "vss_pc_wrong_passkey": "This fingerprint does not open this computer. Try the right one, or remove this computer from your phone and add it again."
+  "vss_pc_wrong_passkey": "This fingerprint does not open this computer. Try the right one, or remove this computer from your phone and add it again.",
+  "vss_pc_already_held": "This computer is already added. Open the space with your fingerprint.",
+  "vss_pc_unverified": "Your identity was not verified (fingerprint, face or code). Try again."
 }

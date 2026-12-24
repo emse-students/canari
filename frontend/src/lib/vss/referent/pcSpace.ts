@@ -17,7 +17,7 @@ import { IdbConnection } from '$lib/db/idbConnection';
 import { idbCommitted, idbRequest } from '$lib/db/outboxBlob';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
-import { vssEngine, VssError } from '../engine';
+import { judged, vssEngine, VssError } from '../engine';
 import { vssPcDbName } from './pcDbName';
 import { assertPrf, makePasskey, webAuthnPresent } from './pcPasskey';
 
@@ -67,6 +67,27 @@ export class PcRecordStore {
     return ((await idbRequest(tx.objectStore(KEYS).get(DEVICE))) as PcRecord | undefined) ?? null;
   }
 
+  /**
+   * Stores the FIRST record: `add`, never `put`, so two creations racing (two tabs, a double click)
+   * cannot overwrite each other. The loser gets `pc-already-held`, classified here at the throw from
+   * the DOMException's name.
+   */
+  async add(record: PcRecord): Promise<void> {
+    const tx = await this.connection.transaction(KEYS, 'readwrite');
+    const done = idbCommitted(tx);
+    tx.objectStore(KEYS).add(record);
+    try {
+      await done;
+    } catch (e) {
+      if ((e as { name?: unknown } | null)?.name === 'ConstraintError') {
+        Log.w('VSS', 'another creation stored a PC device first');
+        throw new VssError('pc-already-held');
+      }
+      throw e;
+    }
+  }
+
+  /** Replaces the record in place (only the backup state moves, read at each assertion). */
   async put(record: PcRecord): Promise<void> {
     const tx = await this.connection.transaction(KEYS, 'readwrite');
     const done = idbCommitted(tx);
@@ -111,6 +132,9 @@ export class PcSpace {
       window.removeEventListener('pagehide', close);
       document.removeEventListener('visibilitychange', hidden);
     };
+    // A tab already hidden at the moment of opening (a slow passkey prompt, a switch while it ran)
+    // never fires the event again: close at once.
+    if (document.visibilityState === 'hidden') this.close('hidden');
   }
 
   get isOpen(): boolean {
@@ -127,7 +151,7 @@ export class PcSpace {
     use: (device: ReturnType<PcKeyHandle['device']>) => T | Promise<T>
   ): Promise<T> {
     if (!this.held) throw new VssError('locked');
-    const device = this.key.device();
+    const device = judged(() => this.key.device());
     try {
       return await use(device);
     } finally {
@@ -148,7 +172,7 @@ export class PcSpace {
   }
 }
 
-/** The PC store of the signed-in account, or a `locked` refusal: nobody to keep a device for. */
+/** The PC store of the signed-in account, or a `no-session` refusal: nobody to keep a device for. */
 function recordsOfCurrentAccount(): PcRecordStore {
   const userId = currentUserId();
   if (!userId) {
@@ -181,23 +205,35 @@ export async function pcSpaceState(): Promise<'unsupported' | 'none' | 'held'> {
   }
 }
 
+/** What the caller hands {@link createPcSpace}. */
+export interface CreateOptions {
+  /** The account's name as the operating system's passkey list should show it. */
+  accountLabel?: string;
+  onClosed?: () => void;
+}
+
 /**
  * Makes this PC's device: a passkey, a new secret wrapped under its PRF output, the record stored. The
  * passkey comes FIRST so that no unfinished ceremony leaves an orphan device in a chain. Refuses a
- * browser or an authenticator without PRF (`pc-no-prf`), and never replaces a device already held:
- * re-pairing deletes it first ({@link forgetPcDevice}).
+ * browser or an authenticator without PRF (`pc-no-prf`), and never replaces a device already held
+ * (`pc-already-held`, also when two creations race: the record is added, not overwritten).
+ * Re-pairing deletes the device first ({@link forgetPcDevice}). A creation that loses the race leaves
+ * one unused passkey in the authenticator's own list (named for the account); the design says so.
  */
-export async function createPcSpace(onClosed?: () => void): Promise<PcSpace> {
+export async function createPcSpace(options: CreateOptions = {}): Promise<PcSpace> {
   Log.d('VSS', 'createPcSpace');
   const records = recordsOfCurrentAccount();
   try {
     if (await records.get()) {
       Log.w('VSS', 'a PC device is already held here - creation refused');
-      throw new VssError('refused');
+      throw new VssError('pc-already-held');
     }
     const wasm = await vssEngine();
-    const made = await makePasskey(wasm.vss_pc_prf_salt());
-    const key = wiped(made.prf, () => wasm.VssPcKey.create(made.prf, made.credentialId));
+    const label = options.accountLabel ?? records.userId.slice(0, 8);
+    const made = await makePasskey(wasm.vss_pc_prf_salt(), label);
+    const key = wiped(made.prf, () =>
+      judged(() => wasm.VssPcKey.create(made.prf, made.credentialId, records.userId))
+    );
     const record: PcRecord = {
       key: DEVICE,
       credentialId: made.credentialId,
@@ -207,14 +243,14 @@ export async function createPcSpace(onClosed?: () => void): Promise<PcSpace> {
       createdAt: Date.now(),
     };
     try {
-      await records.put(record);
+      await records.add(record);
     } catch (e) {
       key.close();
       key.free();
       throw e;
     }
     Log.i('VSS', 'a PC device was made and stored');
-    return new PcSpace(key, record, onClosed);
+    return new PcSpace(key, record, options.onClosed);
   } finally {
     await records.close();
   }
@@ -223,7 +259,8 @@ export async function createPcSpace(onClosed?: () => void): Promise<PcSpace> {
 /**
  * Opens the stored device with one assertion. `pc-no-key` when none is held, `pc-wrong-passkey` when
  * the assertion's output is not the one the blob was wrapped with (another authenticator, or the
- * record was altered: the AEAD cannot tell which, and says one thing).
+ * record was altered: the AEAD cannot tell which, and says one thing). The backup state is refreshed
+ * from each assertion: a passkey synced since its creation says so.
  */
 export async function openPcSpace(onClosed?: () => void): Promise<PcSpace> {
   Log.d('VSS', 'openPcSpace');
@@ -239,18 +276,31 @@ export async function openPcSpace(onClosed?: () => void): Promise<PcSpace> {
       throw new VssError('pc-no-prf');
     }
     const wasm = await vssEngine();
-    const prf = await assertPrf(record.credentialId, wasm.vss_pc_prf_salt());
+    const { prf, backupState } = await assertPrf(record.credentialId, wasm.vss_pc_prf_salt());
     let key;
     try {
-      key = wiped(prf, () => wasm.VssPcKey.open(prf, record.credentialId, record.blob));
+      key = wiped(prf, () =>
+        judged(() => wasm.VssPcKey.open(prf, record.credentialId, records.userId, record.blob))
+      );
     } catch (e) {
-      if (e === 'refused') {
+      if (e instanceof VssError && e.code === 'refused') {
         Log.w('VSS', 'the passkey does not open this PC device');
         throw new VssError('pc-wrong-passkey');
       }
-      throw typeof e === 'string' ? new VssError(e as never) : e;
+      throw e;
     }
-    return new PcSpace(key, record, onClosed);
+    let current = record;
+    if (backupState !== null && backupState !== record.backupState) {
+      current = { ...record, backupState };
+      try {
+        await records.put(current);
+        Log.i('VSS', 'the passkey backup state changed since it was made - record refreshed');
+      } catch (e) {
+        // The space still opens: the flag is only what a sentence says, and the next entry reads it again.
+        Log.w('VSS', 'the refreshed backup state could not be stored', e);
+      }
+    }
+    return new PcSpace(key, current, onClosed);
   } finally {
     await records.close();
   }

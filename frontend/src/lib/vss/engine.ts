@@ -33,7 +33,9 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `pc-no-prf`: this browser or authenticator cannot protect a PC's keys (no WebAuthn PRF);
  * - `pc-cancelled`: the passkey prompt was dismissed;
  * - `pc-no-key`: no PC device is held in this browser yet;
- * - `pc-wrong-passkey`: the passkey's output does not open the stored device.
+ * - `pc-wrong-passkey`: the passkey's output does not open the stored device;
+ * - `pc-already-held`: a PC device is already stored here (also the loser of two racing creations);
+ * - `pc-unverified`: the authenticator did not verify the user.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -66,6 +68,8 @@ export type VssRefusalCode =
   | 'pc-cancelled'
   | 'pc-no-key'
   | 'pc-wrong-passkey'
+  | 'pc-already-held'
+  | 'pc-unverified'
   | 'keystore-unreadable'
   | 'device-unsecured'
   | 'attachment-too-large'

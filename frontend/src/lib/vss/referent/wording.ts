@@ -33,6 +33,8 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'pc-cancelled') return m.vss_pc_cancelled();
     if (e.code === 'pc-no-key') return m.vss_pc_no_key();
     if (e.code === 'pc-wrong-passkey') return m.vss_pc_wrong_passkey();
+    if (e.code === 'pc-already-held') return m.vss_pc_already_held();
+    if (e.code === 'pc-unverified') return m.vss_pc_unverified();
     // A referent's own act, voided by the rule the core named. The depositor's pages share
     // `failureMessage`, which keeps one message for every rule: a depositor is never "a referent".
     if (e.code === 'would-be-void') {

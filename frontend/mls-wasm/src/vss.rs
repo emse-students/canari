@@ -12,7 +12,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mls_core::vss::chain::{Chain, Exclusions, Head, Pin, PLATFORM_WEB};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
 use mls_core::vss::keys::{DepositorSecrets, FollowUpCode, VssKeys};
-use mls_core::vss::pcstore::{PcKey, PC_SALT};
+use mls_core::vss::pcstore::{Context, PcKey, PC_PRF_INPUT};
 use mls_core::vss::referent::{card_bytes, device_keys, state_view};
 use mls_core::vss::{work, VssError};
 use serde_json::{json, Value};
@@ -509,10 +509,10 @@ impl VssDevice {
     }
 }
 
-/// The salt the browser hands the authenticator's PRF extension: ONE copy, the core's.
+/// The input the browser hands the authenticator's PRF extension for the wrap: ONE copy, the core's.
 #[wasm_bindgen]
 pub fn vss_pc_prf_salt() -> Vec<u8> {
-    PC_SALT.to_vec()
+    PC_PRF_INPUT.to_vec()
 }
 
 /// A PC's device secret while its space is open (docs/wiki/protocols/vss-referent-pc.md, "The device
@@ -529,16 +529,29 @@ pub struct VssPcKey(PcKey);
 #[wasm_bindgen]
 impl VssPcKey {
     /// A new device secret, wrapped under `prf` (the 32 bytes the passkey computed) and bound to
-    /// `context` (the credential id).
-    pub fn create(prf: Vec<u8>, context: Vec<u8>) -> Result<VssPcKey, JsValue> {
+    /// the passkey's `credential` id and the `account`.
+    pub fn create(prf: Vec<u8>, credential: Vec<u8>, account: &str) -> Result<VssPcKey, JsValue> {
         let prf = Zeroizing::new(prf);
+        let context = Context {
+            credential: &credential,
+            account,
+        };
         PcKey::create(&prf, &context).map(Self).map_err(refused)
     }
 
     /// Opens a stored blob. `refused` when the passkey, the context or a byte is not the one it was
     /// wrapped with.
-    pub fn open(prf: Vec<u8>, context: Vec<u8>, blob: Vec<u8>) -> Result<VssPcKey, JsValue> {
+    pub fn open(
+        prf: Vec<u8>,
+        credential: Vec<u8>,
+        account: &str,
+        blob: Vec<u8>,
+    ) -> Result<VssPcKey, JsValue> {
         let prf = Zeroizing::new(prf);
+        let context = Context {
+            credential: &credential,
+            account,
+        };
         PcKey::open(&prf, &context, &blob)
             .map(Self)
             .map_err(refused)

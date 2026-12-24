@@ -43,8 +43,9 @@
 1. **Core on the web** (`1.12.3`): the WASM core exposes the referent functions to the browser build, plus the shared
    vector. Gate: test 1.
 2. **BUILT 2026-12-24, `1.12.3`, the bench reading still owed.** **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
-   flags. Gates: tests 3 and 4, and **the bench check that Windows Hello with Chrome offers PRF** before the
-   slice merges.
+   flags. Gates: tests 3 and 4. **The bench check that Windows Hello with Chrome offers PRF gates slice 4, not this
+   slice** (lead, 2026-12-24, reversible): slice 2 is unreachable code with a typed no-PRF refusal and no fallback, so it
+   merges first ([the entry](../backlog.d/p2-pc-reading-before-opening.md)).
 3. **Pairing mailbox**: one migration (an expiring table, classified with
    `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8 (the e2e round trip moves to slice 4).
 4. **The gesture and the web opening** (`1.12.4`): the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
@@ -86,7 +87,7 @@ in the PR that lands the second of the two slices.
   by the core on its own copy), the blob it stores, and a derived `VssDevice` for the length of one `withDevice` call.
 - **The wrap**: wrapping key = HKDF-SHA-256(ikm = the 32-byte PRF output, salt = `canari-vss-web-v1`, info = `wrap`);
   AES-256-GCM, 96-bit random nonce; blob = `01 || nonce || ciphertext || tag` (61 bytes, no other length parses); AAD =
-  `lp("canari-vss-web-wrap-v1") || 01 || lp(credential id)`. **The credential id is bound**, so a blob moved under
+  `lp("canari-vss-web-wrap-v1") || 01 || lp(credential id) || lp(account)`. **The credential id and the account are bound**, so a blob moved under
   another passkey's record does not open; a wrong PRF output (a second authenticator), a changed byte or a wrong id are
   ONE answer, `refused`, which the screen words as "this fingerprint does not open this computer". The PRF salt the
   browser passes to the authenticator is the core's own constant, read through `vss_pc_prf_salt()`: one copy.
@@ -104,16 +105,23 @@ in the PR that lands the second of the two slices.
 - **What was decided on the way (reversible)**: a device already held is NEVER replaced by `createPcSpace` (it refuses);
   re-pairing deletes it first (`forgetPcDevice`), which is also the design's re-pairing order. The blob stays across a
   sign-out (it is noise without the authenticator and keeps the device identity), and goes with a deleted account.
-  The wrapped pairing secret `s` of slice 4 will reuse the same wrap with its own context; it is not built here.
+  The wrapped pairing secret `s` of slice 4 reuses the same wrapping key (one assertion at the entry), with its own context
+  string in the AAD and a fresh nonce; it is not built here. The PRF input is per purpose, `canari-vss-web-v1/wrap`.
 - **Tests**: native `vss::pcstore::tests` (round trip, second authenticator, wrong id, every byte altered, nonce freshness,
   the layout rebuilt by hand from this page, the zeroing); `src/lib/vss/referent/pcSpace.test.ts` against the BUILT core,
   a real IndexedDB (`fake-indexeddb`) and a fake WebAuthn whose PRF is a per-credential HMAC (tests 3 and 4: no PRF,
   second authenticator, moved or altered blob, flags, one record per account, the three closing events, a probe that
   reads the closed space as unreadable). **Mutations that fail them**: drop the credential id from the AAD, skip the
   zeroing in `close`, drop the `visibilitychange` listener.
-- **OWED, THE LEAD'S BENCH (the slice's gate, which this PR cannot take)**: Windows Hello with Chrome offers PRF (and says
-  whether the passkey is synced), Touch ID with Safari offers it too. The fake authenticator proves the logic around the
-  extension, never that a real authenticator answers it.
+- **Hardening from the review**: creation `add`s the record (two racing creations: the loser is `pc-already-held`, and
+  leaves one unused passkey in the authenticator's list, named for the account; slice 4 may call `signalUnknownCredential`
+  where supported). Both the creation and each assertion must carry the user-verified flag and name the pinned credential;
+  the passkey is named with the account so two accounts of one PC differ; the backup state is refreshed at each assertion.
+  A space opened in an already hidden tab closes at once. **Slice 4's `onClosed` must drop every decrypted view and store**
+  (a page restored from the back-forward cache must show no dossier), since close only zeroes the core's secret.
+- **OWED, THE LEAD'S BENCH, gating slice 4**: Windows Hello with Chrome offers PRF (and says whether the passkey is synced),
+  Touch ID with Safari offers it too. The fake authenticator proves the logic around the extension, never that a real
+  authenticator answers it.
 
 ## Slice 3, built (2026-12-23): the pairing mailbox
 

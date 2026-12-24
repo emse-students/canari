@@ -43,13 +43,33 @@ class FakeAuthenticator {
   flags: Flags = { be: true, bs: false };
   refuse = false;
   prompts = 0;
+  /** Whether the authenticator verifies the user (the UV flag). */
+  uv = true;
+  /** The passkey's backup state at the next assertion. */
+  assertedBs = false;
+  /** Names another credential in the next assertion's `rawId`. */
+  answerAs: Uint8Array | null = null;
+  /** Every PRF output handed out, to be checked for zeroing afterwards. */
+  readonly issued: ArrayBuffer[] = [];
+  /** How many times the results were read. */
+  resultReads = 0;
 
   private output(id: Uint8Array, salt: Uint8Array): ArrayBuffer {
     const secret = this.credentials.get(Buffer.from(id).toString('hex'));
     if (!secret) throw new DOMException('no such credential', 'NotAllowedError');
     // WebAuthn hashes the salt itself; here the HMAC stands in for the authenticator's secret function.
     const out = createHmac('sha256', secret).update(Buffer.from(salt)).digest();
-    return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+    const buffer = out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+    this.issued.push(buffer);
+    return buffer;
+  }
+
+  /** Gives credential `to` the secret function of credential `from` (same PRF output). */
+  share(from: Uint8Array, to: Uint8Array): void {
+    this.credentials.set(
+      Buffer.from(to).toString('hex'),
+      this.credentials.get(Buffer.from(from).toString('hex'))!
+    );
   }
 
   async create(options: CredentialCreationOptions) {
@@ -59,7 +79,8 @@ class FakeAuthenticator {
     this.credentials.set(id.toString('hex'), randomBytes(32));
     const salt = saltOf(options.publicKey?.extensions);
     const data = new Uint8Array(37);
-    data[32] = 0x01 | 0x04 | (this.flags.be ? 0x08 : 0) | (this.flags.bs ? 0x10 : 0);
+    data[32] =
+      0x01 | (this.uv ? 0x04 : 0) | (this.flags.be ? 0x08 : 0) | (this.flags.bs ? 0x10 : 0);
     const prf = this.prf
       ? {
           enabled: true,
@@ -69,7 +90,10 @@ class FakeAuthenticator {
     return {
       rawId: id.buffer.slice(id.byteOffset, id.byteOffset + id.byteLength),
       response: { getAuthenticatorData: () => data.buffer },
-      getClientExtensionResults: () => (prf ? { prf } : {}),
+      getClientExtensionResults: () => {
+        this.resultReads++;
+        return prf ? { prf } : {};
+      },
     };
   }
 
@@ -79,7 +103,12 @@ class FakeAuthenticator {
     const wanted = options.publicKey?.allowCredentials?.[0]?.id as Uint8Array;
     const salt = saltOf(options.publicKey?.extensions);
     // An authenticator that does not hold the credential is no one's: the assertion is refused.
+    const data = new Uint8Array(37);
+    data[32] = 0x01 | (this.uv ? 0x04 : 0) | 0x08 | (this.assertedBs ? 0x10 : 0);
+    const named = this.answerAs ?? wanted;
     return {
+      rawId: named.buffer.slice(named.byteOffset, named.byteOffset + named.byteLength),
+      response: { authenticatorData: data.buffer },
       getClientExtensionResults: () =>
         this.prf ? { prf: { results: { first: this.output(wanted, salt) } } } : {},
     };
@@ -167,13 +196,106 @@ describe('the PC space at rest (test 3)', () => {
     const first = await createPcSpace();
     first.close();
     const record = (await stored())!;
-    // A second device on the same authenticator: its own credential, the first one's blob.
+    // A second device on the same authenticator, whose credential computes the SAME PRF output: only
+    // the credential id bound in the AAD tells the two records apart.
     await forgetPcDevice();
     (await createPcSpace()).close();
+    authenticator.share(record.credentialId, (await stored())!.credentialId);
     const store = new PcRecordStore('referent-a');
     await store.put({ ...(await store.get())!, blob: record.blob });
     await store.close();
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
+  });
+
+  it('refuses a blob moved to another account even under the same passkey and PRF', async () => {
+    (await createPcSpace()).close();
+    const record = (await stored())!;
+    const other = new PcRecordStore('referent-b');
+    await other.add(record);
+    await other.close();
+    setCurrentUserId('referent-b');
+    await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
+    await new Promise<void>((done) => {
+      const req = indexedDB.deleteDatabase(vssPcDbName('referent-b'));
+      req.onsuccess = req.onerror = req.onblocked = () => done();
+    });
+  });
+
+  it('two creations racing store ONE device: the loser is refused and the winner is the one kept', async () => {
+    const results = await Promise.allSettled([createPcSpace(), createPcSpace()]);
+    const won = results.filter((r) => r.status === 'fulfilled');
+    const lost = results.filter((r) => r.status === 'rejected');
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(1);
+    expect((lost[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'pc-already-held' });
+    const winner = (won[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof createPcSpace>>>)
+      .value;
+    const id = await winner.withDevice((d) => d.id());
+    winner.close();
+    // What the browser stores opens to the winner's device: nothing was overwritten.
+    const again = await openPcSpace();
+    expect(await again.withDevice((d) => d.id())).toBe(id);
+    again.close();
+  });
+
+  it('zero-fills every PRF output the authenticator handed out, at creation and at opening', async () => {
+    (await createPcSpace()).close();
+    (await openPcSpace()).close();
+    expect(authenticator.issued.length).toBeGreaterThanOrEqual(2);
+    for (const buffer of authenticator.issued) {
+      expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
+    }
+    authenticator.prfAtCreate = false;
+    await forgetPcDevice();
+    authenticator.issued.length = 0;
+    (await createPcSpace()).close();
+    for (const buffer of authenticator.issued) {
+      expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it('reads the creation results once', async () => {
+    (await createPcSpace()).close();
+    expect(authenticator.resultReads).toBe(1);
+  });
+
+  it('refuses a passkey that did not verify the user, at creation and at opening, keeping nothing', async () => {
+    authenticator.uv = false;
+    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-unverified' });
+    expect(await stored()).toBeNull();
+    authenticator.uv = true;
+    (await createPcSpace()).close();
+    authenticator.uv = false;
+    await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-unverified' });
+    for (const buffer of authenticator.issued) {
+      expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it('refuses an assertion that names another credential than the pinned one', async () => {
+    (await createPcSpace()).close();
+    authenticator.answerAs = new Uint8Array(16).fill(1);
+    await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-wrong-passkey' });
+    for (const buffer of authenticator.issued) {
+      expect(new Uint8Array(buffer).every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it('refreshes the backup state from each assertion', async () => {
+    (await createPcSpace()).close();
+    expect((await stored())!.backupState).toBe(false);
+    authenticator.assertedBs = true;
+    const space = await openPcSpace();
+    expect(space.record.backupState).toBe(true);
+    space.close();
+    expect((await stored())!.backupState).toBe(true);
+  });
+
+  it('names the passkey for the account, so two accounts of one PC differ', async () => {
+    const create = vi.spyOn(navigator.credentials, 'create');
+    (await createPcSpace({ accountLabel: 'Alice' })).close();
+    const user = (create.mock.calls[0][0]!.publicKey as PublicKeyCredentialCreationOptions).user;
+    expect(user.name).toContain('Alice');
   });
 
   it('refuses an altered blob', async () => {
@@ -228,7 +350,7 @@ describe('the PC space at rest (test 3)', () => {
     expect(await stored()).toBeNull();
     authenticator.refuse = false;
     (await createPcSpace()).close();
-    await expect(createPcSpace()).rejects.toBeInstanceOf(VssError);
+    await expect(createPcSpace()).rejects.toMatchObject({ code: 'pc-already-held' });
     authenticator.refuse = true;
     await expect(openPcSpace()).rejects.toMatchObject({ code: 'pc-cancelled' });
   });
@@ -290,7 +412,7 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
 
   it('closes when the route is left', async () => {
     const closed = vi.fn();
-    const space = await createPcSpace(closed);
+    const space = await createPcSpace({ onClosed: closed });
     space.close('route');
     expect(await probe(space)).toBe('unreadable');
     expect(closed).toHaveBeenCalledTimes(1);
@@ -325,28 +447,48 @@ describe('the PC space closes on one event, never a timer (test 4)', () => {
   });
 
   it('stops listening once closed: a closed space leaves no listener behind', async () => {
-    const add = vi.spyOn(window, 'addEventListener');
     const remove = vi.spyOn(window, 'removeEventListener');
+    const removeDoc = vi.spyOn(document, 'removeEventListener');
     const space = await createPcSpace();
     space.close();
     expect(remove.mock.calls.map((c) => c[0])).toContain('pagehide');
-    expect(add.mock.calls.map((c) => c[0])).toContain('pagehide');
+    expect(removeDoc.mock.calls.map((c) => c[0])).toContain('visibilitychange');
+  });
+
+  it('closes at once when the tab is already hidden as the space opens', async () => {
+    const closed = vi.fn();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const space = await createPcSpace({ onClosed: closed });
+    expect(space.isOpen).toBe(false);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(await probe(space)).toBe('unreadable');
+  });
+
+  it('closing zeroes and frees the core handle, exactly once', async () => {
+    const close = vi.spyOn(wasm.VssPcKey.prototype, 'close');
+    const free = vi.spyOn(wasm.VssPcKey.prototype, 'free');
+    const space = await createPcSpace();
+    expect(close).not.toHaveBeenCalled();
+    space.close();
+    space.close();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(free).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('the core zeroes what it holds (test 4, memory half)', () => {
   it('zero-fills the PRF output the caller keeps, and refuses a short one', () => {
     const prf = new Uint8Array(32).fill(5);
-    const key = wasm.VssPcKey.create(prf, new Uint8Array([1]));
+    const key = wasm.VssPcKey.create(prf, new Uint8Array([1]), 'a');
     // The core made its own copy by value; the caller's array is the caller's to zero.
     expect(prf.every((b) => b === 5)).toBe(true);
     key.close();
     key.free();
-    expect(() => wasm.VssPcKey.create(new Uint8Array(31), new Uint8Array([1]))).toThrow();
+    expect(() => wasm.VssPcKey.create(new Uint8Array(31), new Uint8Array([1]), 'a')).toThrow();
   });
 
   it('refuses the device of a closed key', () => {
-    const key = wasm.VssPcKey.create(new Uint8Array(32).fill(5), new Uint8Array([1]));
+    const key = wasm.VssPcKey.create(new Uint8Array(32).fill(5), new Uint8Array([1]), 'a');
     expect(key.is_open()).toBe(true);
     key.close();
     expect(key.is_open()).toBe(false);

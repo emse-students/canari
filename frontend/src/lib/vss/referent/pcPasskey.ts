@@ -27,6 +27,7 @@ export interface MadePasskey {
 const FLAGS_AT = 32;
 const BE = 0x08;
 const BS = 0x10;
+const UV = 0x04;
 
 /** Fresh bytes for a challenge or a user handle. */
 function random(length: number): Uint8Array<ArrayBuffer> {
@@ -61,26 +62,51 @@ function classified(e: unknown, what: string): never {
   throw e;
 }
 
-/** The PRF output of a result, or a `pc-no-prf` refusal: an authenticator that ignores the extension. */
-function prfOf(credential: PublicKeyCredential): Uint8Array | null {
-  const prf = credential.getClientExtensionResults().prf;
-  const first = prf?.results?.first;
+/**
+ * The bytes of a PRF result as a VIEW over the buffer the browser gave: zero-filling it clears the
+ * original. Null when the authenticator computed none.
+ */
+function prfBytes(results: AuthenticationExtensionsClientOutputs): Uint8Array | null {
+  const first = results.prf?.results?.first;
   if (!first) return null;
-  // A view over the buffer the browser gave: zero-filling it clears the original.
   return first instanceof ArrayBuffer
     ? new Uint8Array(first)
     : new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
 }
 
+/** Whether two byte strings are equal (a credential id is not secret, so no constant time is needed). */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
 /**
- * Asks the authenticator for the PRF output of `credentialId` (a user-verified assertion). The caller
- * owns the bytes and zero-fills them once the core holds a copy.
+ * The flags byte of an authenticator data, or null when the data is absent or too short. The data is
+ * read as the assertion or the attestation carries it.
  */
-export async function assertPrf(credentialId: Uint8Array, salt: Uint8Array): Promise<Uint8Array> {
+function flagsOf(data: ArrayBuffer | null | undefined): number | null {
+  if (!data || data.byteLength <= FLAGS_AT) return null;
+  return new Uint8Array(data)[FLAGS_AT];
+}
+
+/** What an assertion gives: the PRF output and the passkey's backup state NOW. */
+export interface Assertion {
+  /** The caller zero-fills it as soon as the core copied it. */
+  prf: Uint8Array;
+  /** BS of this assertion, null when unreadable. */
+  backupState: boolean | null;
+}
+
+/**
+ * Asks the authenticator for the PRF output of `credentialId` (a user-verified assertion). The answer
+ * is refused unless it names that very credential and carries the user-verified flag: the browser may
+ * not substitute another passkey, nor skip the verification the design relies on. The caller owns the
+ * bytes and zero-fills them once the core holds a copy.
+ */
+export async function assertPrf(credentialId: Uint8Array, salt: Uint8Array): Promise<Assertion> {
   Log.d('VSS', 'passkey assertion for the PC space');
-  let assertion: Credential | null;
+  let answered: Credential | null;
   try {
-    assertion = await navigator.credentials.get({
+    answered = await navigator.credentials.get({
       publicKey: {
         challenge: random(32),
         allowCredentials: [{ type: 'public-key', id: credentialId as BufferSource }],
@@ -91,35 +117,47 @@ export async function assertPrf(credentialId: Uint8Array, salt: Uint8Array): Pro
   } catch (e) {
     return classified(e, 'assertion');
   }
-  const prf = assertion ? prfOf(assertion as PublicKeyCredential) : null;
-  if (!prf) {
-    Log.w('VSS', 'the passkey answered without a PRF output - refused');
-    throw new VssError('pc-no-prf');
+  const assertion = answered as PublicKeyCredential | null;
+  if (!assertion) {
+    Log.w('VSS', 'the passkey assertion answered nothing - treated as dismissed');
+    throw new VssError('pc-cancelled');
   }
-  return prf;
+  // The one read of the results: the view is zeroed on every refusal below.
+  const prf = prfBytes(assertion.getClientExtensionResults());
+  const refuse = (code: 'pc-no-prf' | 'pc-wrong-passkey' | 'pc-unverified', why: string): never => {
+    Log.w('VSS', `the passkey assertion is refused: ${why}`);
+    prf?.fill(0);
+    throw new VssError(code);
+  };
+  if (!sameBytes(new Uint8Array(assertion.rawId), credentialId)) {
+    return refuse('pc-wrong-passkey', 'it names another credential');
+  }
+  const flags = flagsOf((assertion.response as AuthenticatorAssertionResponse).authenticatorData);
+  if (flags === null || (flags & UV) === 0) return refuse('pc-unverified', 'no user verification');
+  if (!prf) return refuse('pc-no-prf', 'no PRF output');
+  return { prf, backupState: (flags & BS) !== 0 };
 }
 
 /**
  * Makes the passkey of this PC and reads its first PRF output. `salt` is the core's own
  * (`vss_pc_prf_salt`). The creation is refused when the extension is not enabled; some authenticators
  * only compute the output at an assertion, so one more follows when the creation gave none.
+ * `accountLabel` is what the operating system's passkey list shows, so two accounts of one PC can be
+ * told apart.
  */
-export async function makePasskey(salt: Uint8Array): Promise<MadePasskey> {
+export async function makePasskey(salt: Uint8Array, accountLabel: string): Promise<MadePasskey> {
   Log.d('VSS', 'passkey creation for the PC space');
   if (!webAuthnPresent()) {
     Log.w('VSS', 'no WebAuthn in this browser - the PC space is refused');
     throw new VssError('pc-no-prf');
   }
+  const label = m.vss_pc_passkey_name({ account: accountLabel });
   let created: Credential | null;
   try {
     created = await navigator.credentials.create({
       publicKey: {
         rp: { name: 'Canari' },
-        user: {
-          id: random(16),
-          name: m.vss_pc_passkey_name(),
-          displayName: m.vss_pc_passkey_name(),
-        },
+        user: { id: random(16), name: label, displayName: label },
         challenge: random(32),
         pubKeyCredParams: [
           { type: 'public-key', alg: -7 },
@@ -137,32 +175,29 @@ export async function makePasskey(salt: Uint8Array): Promise<MadePasskey> {
     Log.w('VSS', 'the passkey creation answered nothing - treated as dismissed');
     throw new VssError('pc-cancelled');
   }
-  if (credential.getClientExtensionResults().prf?.enabled !== true) {
+  // The one read of the results.
+  const results = credential.getClientExtensionResults();
+  const made = prfBytes(results);
+  if (results.prf?.enabled !== true) {
+    made?.fill(0);
     Log.w('VSS', 'the authenticator does not offer PRF - the PC space is refused');
     throw new VssError('pc-no-prf');
   }
-  const credentialId = new Uint8Array(credential.rawId.slice(0));
-  const { backupEligible, backupState } = backupFlags(credential);
-  const prf = prfOf(credential) ?? (await assertPrf(credentialId, salt));
-  return { credentialId, prf, backupEligible, backupState };
-}
-
-/**
- * The backup flags of the creation's authenticator data: BE (may be synced) and BS (is). Both null when
- * the browser does not expose the data, said in the log: the sync sentence then stays unsaid, which is
- * the cautious direction only if the caller treats null as "unknown", never as "not synced".
- */
-function backupFlags(credential: PublicKeyCredential): {
-  backupEligible: boolean | null;
-  backupState: boolean | null;
-} {
-  const response = credential.response as AuthenticatorAttestationResponse;
-  const data =
-    typeof response.getAuthenticatorData === 'function' ? response.getAuthenticatorData() : null;
-  if (!data || data.byteLength <= FLAGS_AT) {
-    Log.w('VSS', 'the authenticator data is not readable - backup flags unknown');
-    return { backupEligible: null, backupState: null };
+  const flags = flagsOf(
+    (credential.response as AuthenticatorAttestationResponse).getAuthenticatorData?.()
+  );
+  if (flags !== null && (flags & UV) === 0) {
+    made?.fill(0);
+    Log.w('VSS', 'the new passkey did not verify the user - the PC space is refused');
+    throw new VssError('pc-unverified');
   }
-  const flags = new Uint8Array(data)[FLAGS_AT];
-  return { backupEligible: (flags & BE) !== 0, backupState: (flags & BS) !== 0 };
+  if (flags === null) Log.w('VSS', 'the authenticator data is not readable - backup flags unknown');
+  const credentialId = new Uint8Array(credential.rawId.slice(0));
+  const prf = made ?? (await assertPrf(credentialId, salt)).prf;
+  return {
+    credentialId,
+    prf,
+    backupEligible: flags === null ? null : (flags & BE) !== 0,
+    backupState: flags === null ? null : (flags & BS) !== 0,
+  };
 }
