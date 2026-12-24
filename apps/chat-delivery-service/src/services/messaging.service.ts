@@ -4324,10 +4324,14 @@ export class MessagingService {
     groupId: string,
     userId: string,
     deviceId: string,
-    manager?: EntityManager
+    manager?: EntityManager,
+    /** `quiet`: an unknown bound is reported at debug, for a caller that says it once in its own summary. */
+    opts?: { quiet?: boolean }
   ): Promise<QueuedFrameEpochs> {
+    const unknownBound = (line: string) =>
+      opts?.quiet ? this.logger.debug(line) : this.logger.warn(line);
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
-      this.logger.warn(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
+      unknownBound(`[COMMITS_SINCE] queue not read, group id is not a uuid: ${groupId}`);
       return { count: 0, epochs: [], unreadable: 1 };
     }
     const rows = await (manager ? manager.getRepository(QueuedMessage) : this.queuedMessageRepo)
@@ -4346,7 +4350,7 @@ export class MessagingService {
       .getRawMany<{ id: string; head: string | null }>();
     if (rows.length > QUEUED_FRAME_EPOCHS_ROW_CAP) {
       // A QUEUE TOO LONG TO READ IS AN UNKNOWN BOUND, NEVER A SHORT ONE: the phone leaves it to the app.
-      this.logger.warn(
+      unknownBound(
         `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId} holds more than ${QUEUED_FRAME_EPOCHS_ROW_CAP} frames - reported unreadable (the bound is unknown)`
       );
       return { count: rows.length, epochs: [], unreadable: rows.length };
@@ -4357,7 +4361,7 @@ export class MessagingService {
         .filter((r) => !r.head || mlsFrameEpoch(r.head) === null)
         .map((r) => r.id)
         .slice(0, 10);
-      this.logger.warn(
+      unknownBound(
         `[COMMITS_SINCE] queue of ${deviceId.slice(0, 8)} group=${groupId}: ${read.unreadable} frame(s) with no readable epoch, the bound is unknown - rows ${ids.join(',')}`
       );
     }
@@ -10297,10 +10301,14 @@ export class MessagingService {
       // A candidate whose own Add would strand its queue is refused by the gate: not asked.
       const targets: { userId: string; deviceId: string }[] = [];
       let skippedStrand = 0;
+      let unreadableQueues = 0;
       for (const t of pick.targets) {
         if (targets.length >= RENOTIFY_MAX_DEVICES) break;
-        const queued = await this.queuedFrameEpochsOf(groupId, t.userId, t.deviceId);
+        const queued = await this.queuedFrameEpochsOf(groupId, t.userId, t.deviceId, undefined, {
+          quiet: true,
+        });
         const { stranded, unknown } = framesStrandedByCommit(queued, serverEpoch);
+        if (unknown) unreadableQueues++;
         if (stranded.length > 0 || unknown) skippedStrand++;
         else targets.push(t);
       }
@@ -10308,7 +10316,7 @@ export class MessagingService {
         `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} epoch=${serverEpoch} refusedBy=${refusedBy} ` +
           `roster=${roster.length} wake=${targets.length} excluded: refuser=${pick.excludedRefuser} ` +
           `requester=${pick.excludedRequester} behind=${pick.excludedStale} noAndroidToken=${pick.excludedNoToken} ` +
-          `wouldStrand=${skippedStrand} notRead=${pick.overCap}`
+          `wouldStrand=${skippedStrand} (queue unreadable=${unreadableQueues}) notRead=${pick.overCap}`
       );
       let accepted = 0;
       if (targets.length > 0) {
@@ -10493,11 +10501,19 @@ export class MessagingService {
             if (isTerminalPushTokenError(e)) {
               // By id AND token: a device re-registering meanwhile keeps its row id under a NEW token, which
               // the refusal of the old one must not delete.
-              await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
-              delivery.pruned(pt);
-              this.logger.log(
-                `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
-              );
+              // Its OWN try: a throw here would reject Promise.all AFTER pushes were accepted, and the
+              // caller would lose the accepted count (and release a claim that did wake someone).
+              try {
+                await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
+                delivery.pruned(pt);
+                this.logger.log(
+                  `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
+                );
+              } catch (deleteError) {
+                this.logger.warn(
+                  `[WELCOME_REQ][${traceId}] could not delete the gone token of user=${pt.userId} device=${pt.deviceId} - kept for the next send: ${String(deleteError)}`
+                );
+              }
             }
             // A gone token is an expected outcome, logged ONCE above; only a failure that is news is a WARN.
             if (!isTerminalPushTokenError(e)) {

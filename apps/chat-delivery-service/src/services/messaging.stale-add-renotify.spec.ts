@@ -323,6 +323,24 @@ describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
     expect(res.woken).toBe(1);
   });
 
+  it('reads candidate queues quietly and names how many were unreadable in the summary', async () => {
+    const queued = service.queuedFrameEpochsOf as jest.Mock;
+    queued.mockImplementation(async (_g: string, u: string) =>
+      u === 'uCurrent'
+        ? { count: 200, epochs: [], unreadable: 200 }
+        : { count: 0, epochs: [], unreadable: 0 }
+    );
+    const log = (service as unknown as { logger: { log: jest.Mock } }).logger.log;
+
+    await run(12);
+
+    // Every renotify read passes quiet: the gate keeps its warn, this caller says it once below.
+    expect(queued.mock.calls.length).toBeGreaterThan(0);
+    for (const call of queued.mock.calls) expect(call[4]).toEqual({ quiet: true });
+    const summary = log.mock.calls.map(([m]) => String(m)).find((m) => m.includes('wouldStrand='));
+    expect(summary).toContain('wouldStrand=1 (queue unreadable=1)');
+  });
+
   it('wakes nobody when the refusal carried no server epoch', async () => {
     const res = await service.renotifyCurrentMembersOfStaleAdd(
       groupId,
