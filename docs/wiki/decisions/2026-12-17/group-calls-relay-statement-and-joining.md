@@ -3,7 +3,7 @@
 Taken by the worker on the backlog entry `group-calls-roster-resume-and-ios-ring`, each reversible.
 Charter principle 2 (the essential is never lost: a call never rings for a room nobody holds, a
 member never misses a call that is still going) decides them. Mechanism and tests:
-[calls](../../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17).
+[calls](../../frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined).
 
 1. **The statement authenticates with `CALL_ROOM_SECRET`, not a new secret.** Both services already
    hold it; the bearer carries `purpose: "room-empty"` so a room token is never accepted. Adding

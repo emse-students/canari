@@ -9,7 +9,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * THE NATIVE ANSWER IS CARRIED BY A PRIVATE INTENT, NEVER A PUBLIC URL (calls.md, "An answer from
+ * THE NATIVE ANSWER IS CARRIED BY A PRIVATE INTENT, NEVER A PUBLIC URL (calls-answer-from-ring.md, "An answer from
  * the ring joins on the ring's facts").
  *
  * Each ring this phone shows is recorded here with a random nonce ([record]); the ring's Answer

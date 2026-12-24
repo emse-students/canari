@@ -73,6 +73,15 @@ export interface MlsPerGroupDrainHooks {
   /** `pendingCount` is what this drain can apply now - frames a commit holds back are not counted. */
   onDrainStart?: (pendingCount: number) => void;
   onDrainEnd?: (hadWork: boolean) => void | Promise<void>;
+  /**
+   * A LEADING group ({@link MlsPerGroupScheduler.leadGroup}) has nothing left to apply: its buckets
+   * are empty, nothing of its is parked behind a Welcome and no frame of it is in flight - the
+   * scheduler's own proof ({@link MlsPerGroupScheduler.isGroupIdle}), never a clock. Called right after
+   * the frame that emptied it, while the drain goes on for the other groups, so the reader of that
+   * conversation sees its rows without waiting for the whole mailbox. Not awaited by the drain; a
+   * throw is logged and costs nothing.
+   */
+  onLeadGroupDrained?: (groupId: string) => void;
 }
 
 /**
@@ -226,6 +235,8 @@ export class MlsPerGroupScheduler {
    * one frame in N while a resume's catch-up applies hundreds of other conversations' frames.
    */
   private readonly leadGroups = new Map<string, number>();
+  /** Leading groups with a frame applied since their last drained edge ({@link announceLeadGroupDrained}). */
+  private readonly leadEdgesOwed = new Set<string>();
 
   /** Waiters for the NEXT frame of one group to be applied, by bucket key. See {@link whenGroupFrameApplied}. */
   private readonly groupFrameWaiters = new Map<
@@ -555,6 +566,37 @@ export class MlsPerGroupScheduler {
     for (const [groupId, waiters] of waiting) {
       for (const { reject } of waiters) reject(reason(groupId));
     }
+  }
+
+  /**
+   * Tells the drain's hooks that a LEADING group has nothing left ({@link MlsPerGroupDrainHooks.onLeadGroupDrained}).
+   * Called after EVERY frame, and it re-checks every leading group that had a frame applied since its
+   * last edge, not only the one just picked: the frame that empties the ORPHAN bucket (which
+   * {@link isGroupIdle} counts against every group) can be what makes the lead idle, and no frame of
+   * the lead follows it. A group is announced once per stretch of its own frames, so an idle lead is
+   * not announced after every frame of the others. The others keep the batched close, which keeps the
+   * UI from re-rendering per conversation. The orphan bucket is never a group.
+   */
+  private announceLeadGroupDrained(appliedKey: string, hooks?: MlsPerGroupDrainHooks): void {
+    if (this.leadGroups.has(appliedKey)) this.leadEdgesOwed.add(appliedKey);
+    for (const key of this.leadEdgesOwed) {
+      if (!this.leadGroups.has(key)) {
+        this.leadEdgesOwed.delete(key);
+        continue;
+      }
+      if (key === MLS_QUEUE_ORPHAN_KEY || !this.isGroupIdle(key)) continue;
+      this.leadEdgesOwed.delete(key);
+      try {
+        hooks?.onLeadGroupDrained?.(key);
+      } catch (e) {
+        console.error(`[QUEUE] onLeadGroupDrained failed for ${key.slice(0, 8)}:`, e);
+      }
+    }
+  }
+
+  /** Whether some caller asked {@link leadGroup} for this group and has not released it. */
+  isLeadingGroup(groupId: string): boolean {
+    return this.leadGroups.has(groupId);
   }
 
   /**
@@ -1106,6 +1148,7 @@ export class MlsPerGroupScheduler {
         // finished long before the account's is, and that difference was three minutes on a device
         // rejoining twenty-nine conversations.
         this.notifyGroupIdle();
+        this.announceLeadGroupDrained(picked.key, hooks);
 
         if (this.getPendingCount() > 0) {
           await this.guarded('yieldToMainThread', () => yieldToMainThread());

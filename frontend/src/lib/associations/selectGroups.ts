@@ -1,6 +1,7 @@
 import type { Association } from './api';
 import type { PickerOption } from '$lib/components/ui/picker';
 import { m } from '$lib/paraglide/messages';
+import { campusSections, disambiguationLabels } from './disambiguate';
 
 /**
  * The part of an association a kind grouping reads, so a membership row (which carries a kind, a
@@ -69,17 +70,29 @@ export function groupAssociationsForSelect<T extends Groupable>(
  */
 export function associationSelectGroups(associations: Association[]): AssociationSelectGroup[] {
   const { institutions, assos, lists, archived } = groupAssociationsForSelect(associations);
-  return [
-    { label: m.asso_select_group_institutions(), items: institutions, muted: false },
-    { label: m.asso_select_group_assos(), items: assos, muted: false },
-    { label: m.asso_select_group_lists(), items: lists, muted: false },
-    { label: m.asso_select_group_archived(), items: archived, muted: true },
-  ].filter((g) => g.items.length > 0);
+  // WHEN THE LIVE ROWS SPAN SEVERAL CAMPUSES the headings are campuses, not kinds (owner,
+  // 2026-12-24: "des sections pour ne pas confondre"); inside one, alphabetical. One campus only
+  // (or rows that carry no reach) keeps the kind headings above, as before.
+  const sections = campusSections([...institutions, ...assos, ...lists]);
+  const live: AssociationSelectGroup[] = sections.some((sec) => sec.label !== null)
+    ? sections.map((sec) => ({ label: sec.label ?? '', items: sec.items, muted: false }))
+    : [
+        { label: m.asso_select_group_institutions(), items: institutions, muted: false },
+        { label: m.asso_select_group_assos(), items: assos, muted: false },
+        { label: m.asso_select_group_lists(), items: lists, muted: false },
+      ];
+  return [...live, { label: m.asso_select_group_archived(), items: archived, muted: true }].filter(
+    (g) => g.items.length > 0
+  );
 }
 
-/** Display label for a list option, appending the promo year when present. */
-export function listOptionLabel(list: Association): string {
-  return list.promo ? `${list.name} (${list.promo})` : list.name;
+/**
+ * The small secondary line of each homonym among `associations` (id -> label), from the ONE shared
+ * util: the campus, then the formation, then a promo year for a list with no logo. Empty for a name
+ * that is alone in the list.
+ */
+export function associationDescriptions(associations: Association[]): Map<string, string> {
+  return disambiguationLabels(associations);
 }
 
 /**
@@ -87,10 +100,12 @@ export function listOptionLabel(list: Association): string {
  * the same order under the same headings.
  */
 export function associationPickerOptions(associations: Association[]): PickerOption[] {
+  const descriptions = associationDescriptions(associations);
   return associationSelectGroups(associations).flatMap((g) =>
     g.items.map((a) => ({
       value: a.id,
-      label: a.type === 'list' ? listOptionLabel(a) : a.name,
+      label: a.name,
+      ...(descriptions.has(a.id) ? { description: descriptions.get(a.id) } : {}),
       group: g.label,
       ...(g.muted ? { muted: true } : {}),
     }))

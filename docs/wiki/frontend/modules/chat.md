@@ -34,6 +34,7 @@ Conversation state lives in a `SvelteMap<string, Conversation>` local to the com
 | Question | Page |
 |---|---|
 | How an inbound message is drained, deduplicated and applied | [inbound pipeline](chat-inbound-pipeline.md) |
+| Why the opened conversation draws first after a long background, and what a catch-up no longer pays for | [catch-up, open conversation first](chat-catch-up-open-conversation-first.md) |
 | Why a decrypted row is stored before the ratchet advance | [rows before ratchet](chat-rows-before-ratchet.md), [the archive walk and poison rows](chat-rows-walk-and-poison.md) |
 | How a send is queued, which tab flushes, how failures are classified | [outbox: leader tab](chat-outbox-leader.md), [tab commit delegation](chat-tab-commit-delegation.md), [outbox: sending](chat-outbox-sending.md) |
 | The message envelope, system events, reactions, edits, deletes | [envelope and events](chat-envelope-and-events.md) |

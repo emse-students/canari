@@ -31,7 +31,7 @@ export const MESH_SEATS_VIDEO = 3;
 /**
  * The group-call version of a binary that speaks the MESH: one connection and one per-sender key
  * per other participant, signalling addressed by peer, and - from 2 - a media key that FOLLOWS THE
- * GROUP'S EPOCH, its id in the first two bytes of every frame's IV (calls.md, "The call key follows
+ * GROUP'S EPOCH, its id in the first two bytes of every frame's IV (calls-group-key-rollover.md, "The call key follows
  * the group's epoch"). A device declares what it speaks on every push registration
  * (`push_token."groupCallVersion"`, migration 050) and on every group call's initiate and
  * room-token request; 0 - an absent field - is a build that predates group calls.

@@ -6,7 +6,7 @@ import {
   whenMlsReady,
 } from './mlsReadiness';
 
-/** A WAIT FOR MLS NEVER OUTLIVES ITS CALLER NOR ITS SESSION (calls.md, "The answer joins on its own group"). */
+/** A WAIT FOR MLS NEVER OUTLIVES ITS CALLER NOR ITS SESSION (calls-answer-group-current.md, "The answer joins on its own group"). */
 describe('whenMlsReady', () => {
   afterEach(() => {
     setMlsReady(false);

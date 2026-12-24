@@ -222,6 +222,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/mls/add-lock` | Acquire distributed add-lock |
+| PATCH | `/api/mls/add-lock` | Renew add-lock to a full lifetime (token required, membership checked) |
 | DELETE | `/api/mls/add-lock` | Release add-lock |
 
 ### Calls
