@@ -63,11 +63,10 @@ entries:
                 return {"campuses": [], "formations": []}
         # canari-grid-fetch-end
 
-        try:
-            context = prompt_context
-        except NameError:
-            context = request.context
-        campus = context.get("prompt_data", {}).get("campus")
+        # `prompt_context` is the answers so far (a flat dict, `campus` among them, read live on authentik
+        # 2026.11); the nested `prompt_data` form is read too, for a version that nests it.
+        answered = prompt_context.get("prompt_data", prompt_context)
+        campus = answered.get("campus")
         return [{"label": f["label"], "value": f["slug"]} for f in load_grid()["formations"] if campus in f["campuses"]]
       order: 2
       placeholder_expression: true

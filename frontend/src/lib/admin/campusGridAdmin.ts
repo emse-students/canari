@@ -44,7 +44,7 @@ export interface CoupleImpact {
 }
 
 /** The refusal codes the grid routes answer with: classified at the throw, never read from a message. */
-export const GRID_ERROR_CODES = [
+const GRID_ERROR_CODES = [
   'GRID_SLUG_INVALID',
   'GRID_LABEL_INVALID',
   'GRID_UNKNOWN_CAMPUS',

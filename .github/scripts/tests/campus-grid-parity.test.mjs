@@ -60,15 +60,16 @@ def get(url, timeout=None):
 stub.get = get
 sys.modules["requests"] = stub
 messages = []
-env = {"ak_message": messages.append, "prompt_context": {"prompt_data": spec["data"]}, "context": {"prompt_data": spec["data"]}}
+answers = {"campus": spec["data"].get("campus")} if spec.get("flat") else {"prompt_data": spec["data"]}
+env = {"ak_message": messages.append, "prompt_context": answers, "context": {"prompt_data": spec["data"]}}
 source = "def handler():\\n" + "\\n".join("    " + l for l in spec["code"].split("\\n"))
 exec(source, env)
 print(json.dumps({"result": env["handler"](), "urls": seen, "messages": messages}))
 `;
 
 /** Runs one expression under python with the grid `grid` (null = Canari unreachable). */
-export function run(code, grid, data = {}) {
-  const spec = JSON.stringify({ code, grid, data });
+export function run(code, grid, data = {}, flat = false) {
+  const spec = JSON.stringify({ code, grid, data, flat });
   for (const py of ['python3', 'python']) {
     const out = spawnSync(py, ['-I', '-c', RUNNER, spec], { encoding: 'utf8' });
     // A missing interpreter (or the Windows store shortcut that stands for one) is tried past.
@@ -89,7 +90,7 @@ export function parityFailures(expressions, grid) {
     failures.push(`campuses offered ${offered} != grid ${wanted}`);
   }
   for (const campus of [...grid.campuses.map((c) => c.slug), 'mars']) {
-    const formations = run(expressions.formations, grid, { campus }).result.map((f) => f.value).sort();
+    const formations = run(expressions.formations, grid, { campus }, true).result.map((f) => f.value).sort();
     const attached = grid.formations.filter((f) => f.campuses.includes(campus)).map((f) => f.slug).sort();
     if (JSON.stringify(formations) !== JSON.stringify(attached)) {
       failures.push(`formations offered on ${campus}: ${formations} != grid ${attached}`);
@@ -144,6 +145,13 @@ const icmOn = ['saint-etienne', 'gardanne'].map((campus) =>
   run(expressions.formations, GRID_EDITED, { campus }).result.some((f) => f.value === 'ICM')
 );
 check(icmOn.every(Boolean), 'a formation attached to two campuses is offered on both');
+
+// The answers so far reach the formation prompt flat on authentik 2026.11 and nested elsewhere: both read.
+check(
+  run(expressions.formations, GRID_SIX, { campus: 'gardanne' }, true).result.length === 2 &&
+    run(expressions.formations, GRID_SIX, { campus: 'gardanne' }, false).result.length === 2,
+  'the chosen campus is read from the flat answers and from the nested ones'
+);
 
 // The path fetched is the route Canari serves.
 const controller = readFileSync(join(ROOT, CONTROLLER), 'utf8');
