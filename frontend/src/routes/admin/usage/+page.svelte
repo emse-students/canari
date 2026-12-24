@@ -48,9 +48,12 @@
   /** The account totals, from core-service; `null` once read means NOT MEASURED, never zero. */
   let totals = $state<AccountTotals | null>(null);
   let totalsRead = $state(false);
+  /** Accounts per campus, named in words; shaped ONCE per fetch so an unknown slug logs once. */
+  let campusRows = $state<Bar[]>([]);
 
   async function loadTotals() {
     totals = await fetchAccountTotals();
+    campusRows = campusBars(totals?.byCampus ?? []);
     totalsRead = true;
   }
 
@@ -135,9 +138,6 @@
       valueLabel: String(row.created),
     }))
   );
-
-  /** Accounts per campus, named in words; "no campus" is its own bar. */
-  const campusRows = $derived<Bar[]>(campusBars(totals?.byCampus ?? []));
 
   const categoryRows = $derived(
     [
