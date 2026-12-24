@@ -117,7 +117,7 @@ export function createSalonReelPreparer(
  * The real encode: the DM outbox's own preparation of a raw chat-reel take
  * (`prepareQueuedChatReel`: chat profile, the server's chat cap, the shared encoder lease).
  */
-export const encodeChatReelTake: ReelEncode = async (file, opts) => {
+const encodeChatReelTake: ReelEncode = async (file, opts) => {
   const { prepareQueuedChatReel } = await import('$lib/utils/chat/prepareQueuedChatReel');
   return prepareQueuedChatReel(
     {
