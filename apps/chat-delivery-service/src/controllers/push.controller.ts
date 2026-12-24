@@ -1537,6 +1537,24 @@ export class PushController {
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
       if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
+      // A STALE BASE: the group's other CURRENT devices are asked the same question, once per
+      // epoch (the claim lives in the service). Not awaited - the phone reads its 409 at once - and
+      // never rejecting.
+      if (validation.reason === 'epoch_mismatch') {
+        void this.messagingService
+          .renotifyCurrentMembersOfStaleAdd(
+            groupId,
+            { userId, deviceId },
+            { userId: targetUserId, deviceId: targetDeviceId },
+            validation.currentEpoch,
+            traceId
+          )
+          .catch((e: unknown) =>
+            this.logger.warn(
+              `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
+            )
+          );
+      }
       throw backgroundWelcomeRefusal({
         status: 'rejected',
         reason: validation.reason ?? 'unspecified',
