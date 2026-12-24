@@ -118,7 +118,11 @@ The questions the review left open were answered, each by the recommended option
 - **More platform rescues, with Lydia.** Closing a paid-but-undelivered purchase (`POST
   :id/purchases/:purchaseId/close`) and the Cercle webhook-failure screen with its retry and delete
   are `@PlatformAct()`: the admin does them without a seat, like everything Lydia. The failure LIST
-  is marked too, because the rescue is blind without it.
+  and the parked list are marked too, because the rescue is blind without them. **Stated plainly:
+  `listWebhookFailures` exposes payer names, `userId`, the amount and the `paymentIntentId` of each
+  failed delivery to an unseated platform admin, as part of the rescue.** The product list of the
+  same screen is product management and still asks a seat: the page loads its three reads
+  independently and shows a seat hint when only that one is refused.
 - **Removing the Lydia Responsable is direct for the platform admin.** The route is
   `@PlatformActWhenConfirmed('lydiaResponsableAcknowledged')`: the typed confirmation opens the
   door, and the service lets it through ONLY when the target really holds the confirmed Responsable

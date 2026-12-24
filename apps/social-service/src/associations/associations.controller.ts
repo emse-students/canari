@@ -1960,6 +1960,7 @@ export class AssociationsController {
    * credited. Requires MANAGE_PRODUCTS flag.
    */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @PlatformAct()
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
   @Get(':id/webhook-parked')
   listParkedDeliveries(@Param('id') id: string) {

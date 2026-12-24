@@ -1130,6 +1130,41 @@ describe('AssociationsService - a platform admin and the roster (2026-12-24)', (
     expect(lines[0]).toContain(ASSO);
   });
 
+  it('reads the zero-holder count INSIDE the member lock, never before it', async () => {
+    const { service, memberRepo } = makeService([
+      { userId: 'target', associationId: ASSO, permissions: 0 },
+    ]);
+    const repo = memberRepo as unknown as {
+      manager: { transaction: (run: (m: unknown) => Promise<unknown>) => Promise<unknown> };
+      createQueryBuilder: (...a: unknown[]) => unknown;
+    };
+    let inLock = false;
+    const countedInLock: boolean[] = [];
+    const transaction = repo.manager.transaction.bind(repo.manager);
+    repo.manager.transaction = (run) =>
+      transaction(async (m) => {
+        inLock = true;
+        try {
+          return await run(m);
+        } finally {
+          inLock = false;
+        }
+      });
+    const createQueryBuilder = repo.createQueryBuilder.bind(repo);
+    repo.createQueryBuilder = (...a: unknown[]) => {
+      countedInLock.push(inLock);
+      return createQueryBuilder(...a);
+    };
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, MANAGE_MEMBERS, { granter: PLATFORM })
+      )
+    ).toBe('written');
+    // At least one count was made, and every one of them ran inside the lock's callback.
+    expect(countedInLock.length).toBeGreaterThan(0);
+    expect(countedInLock.every(Boolean)).toBe(true);
+  });
+
   it('lets an unseated admin recover an association with NO member manager', async () => {
     const { service, update } = makeService([
       { userId: 'target', associationId: ASSO, permissions: 0 },

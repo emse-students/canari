@@ -195,6 +195,7 @@ describe('the platform admin and an association they are no member of (2026-12-2
         // The rescues of money the platform owns the recourse of (owner, 2026-12-24, with Lydia).
         'closePaidNotGranted',
         'deleteWebhookDelivery',
+        'listParkedDeliveries',
         'listWebhookFailures',
         'retryWebhookDelivery',
       ].sort()
@@ -204,6 +205,7 @@ describe('the platform admin and an association they are no member of (2026-12-2
   it.each([
     'closePaidNotGranted',
     'listWebhookFailures',
+    'listParkedDeliveries',
     'retryWebhookDelivery',
     'deleteWebhookDelivery',
   ])('RESCUE %s: the admin passes without a seat, a stranger does not', async (route) => {
@@ -332,7 +334,7 @@ describe('every roster, answer or export READ is members-only, so a new open one
     listAssociationProductsForManage: 'the catalogue, no buyer; the BDE manages it',
     quoteCashSale: 'a price quote for one cash sale',
     listWebhookFailures: 'platform rescue, the screen of the retry and delete rescues',
-    listParkedDeliveries: 'platform rescue (owner decision pending)',
+    listParkedDeliveries: 'platform rescue, the parked half of the Cercle screen',
     getPaymentDelegation: 'the delegation settings, no person',
     listDelegatedChildren: 'the children names of a delegation, no person',
   };
