@@ -1584,7 +1584,11 @@ export class PushController {
     const groupId = sanitizeQueryValue(body.groupId ?? '', 'groupId');
     const sinceEpoch = sanitizeEpoch(body.sinceEpoch, 'sinceEpoch');
 
-    return this.messagingService.getCommitsSince(groupId, sinceEpoch, userId);
+    const commits = await this.messagingService.getCommitsSince(groupId, sinceEpoch, userId);
+    // THE QUEUE OF THIS DEVICE, for the background Add's bound: the epochs of the frames still
+    // undelivered to it. Read after the membership check above, so only a member learns it.
+    const queued = await this.messagingService.queuedFrameEpochsOf(groupId, userId, deviceId);
+    return { ...commits, queuedFrames: queued };
   }
 
   /**

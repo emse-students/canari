@@ -5,7 +5,7 @@
  *
  *   bun collect.mjs --out <dir> --every 30 \
  *     --page mi9t=9301:tauri.localhost --page iphone=9310:dev.canari-emse.fr \
- *     [--adb fa71073b] [--ios <pymobiledevice3 path>]
+ *     [--adb <serial> | env LIVE_BENCH_ADB_SERIAL] [--ios <pymobiledevice3 path>]
  *
  * A page is `<name>=<cdp port>:<url substring>`; its target is re-resolved at every read, since a
  * WebKit bridge renumbers targets. Writes <out>/<name>-{seg,sample,event}.ndjson and phone.ndjson.
@@ -19,7 +19,8 @@ const all = (k) => args.flatMap((a, i) => (a === `--${k}` ? [args[i + 1]] : []))
 const one = (k, d) => all(k)[0] ?? d;
 const OUT = one('out', 'live-bench-out');
 const EVERY = Number(one('every', 30)) * 1000;
-const ADB = one('adb');
+const ADB = one('adb', process.env.LIVE_BENCH_ADB_SERIAL);
+if (!ADB) console.error('[collect] no Android serial (--adb or LIVE_BENCH_ADB_SERIAL): the Android phone is NOT sampled');
 const IOS = one('ios');
 mkdirSync(OUT, { recursive: true });
 const pages = all('page').map((p) => {

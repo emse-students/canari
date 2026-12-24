@@ -38,6 +38,12 @@ import type { CalEvent } from './timetableLogic';
 
 let layer = $state<Layer>(emptyLayer());
 let ownerId: string | null = null;
+/**
+ * The account a screen asked the layer for. A screen opened on a cold start asks BEFORE the device key
+ * exists (the sealed copy cannot be read yet), so `ownerId` is still null when the carrier arrives with
+ * its key: the reload that arrival tells must follow who was asked for, not who was last loaded.
+ */
+let wantedFor: string | null = null;
 let listening = false;
 
 /** The layer of the signed-in account on this device. Reactive. */
@@ -47,7 +53,13 @@ export function personalLayer(): Layer {
 
 async function reload(userId: string): Promise<void> {
   const deviceKey = personalDeviceKey();
-  if (!deviceKey) return;
+  if (!deviceKey) {
+    Log.d(
+      'timetable',
+      'personal layer: no device key yet, the screen loads it when the carrier arrives'
+    );
+    return;
+  }
   const held = await readPersistedLocked(userId, deviceKey);
   if (currentUserId() !== userId) return;
   ownerId = userId;
@@ -60,11 +72,15 @@ async function reload(userId: string): Promise<void> {
  */
 export async function attachPersonalLayer(): Promise<void> {
   const userId = currentUserId();
-  if (!userId) return;
+  if (!userId) {
+    Log.d('timetable', 'personal layer: no signed-in account yet, nothing to attach');
+    return;
+  }
+  wantedFor = userId;
   if (!listening) {
     listening = true;
     onPersonalLayerChanged((changedFor) => {
-      if (changedFor === ownerId) void reload(changedFor);
+      if (changedFor === ownerId || changedFor === wantedFor) void reload(changedFor);
     });
   }
   await reload(userId);
@@ -255,4 +271,6 @@ export class LinkRemovalRefused extends Error {
 export function resetPersonalLayerStoreForTests(): void {
   layer = emptyLayer();
   ownerId = null;
+  wantedFor = null;
+  listening = false;
 }

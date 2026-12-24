@@ -450,11 +450,10 @@ async function classifyRevokedDeviceRefusal(
   deviceId: string
 ): Promise<DeviceRevokedError | DeviceRevokedByOwnerError | null> {
   if (response.status !== 403) return null;
-  const body = await response
-    .clone()
-    .json()
-    .then((b) => b as { code?: unknown; reason?: unknown })
-    .catch(() => undefined);
+  const body = await readJsonBody<{ code?: unknown; reason?: unknown }>(
+    response.clone(),
+    '[deviceBinding]'
+  );
   if (body?.code === DEVICE_REVOKED_BY_OWNER) return new DeviceRevokedByOwnerError(deviceId, true);
   if (body?.code !== 'DEVICE_REVOKED') return null;
   if (body.reason === 'retired') return new DeviceRevokedError(deviceId);
@@ -1944,10 +1943,8 @@ export class MlsDeliveryApi {
       // `unrecognized`, which retires nothing (`refusalRetiresInvitation`). It is warned about ONCE
       // per reason for this client's life: every sweep meets it again, and the state change is
       // what a reader needs, not the heartbeat.
-      const raw = await res
-        .json()
-        .then((b: { reason?: unknown }) => b?.reason)
-        .catch(() => undefined);
+      const raw = (await readJsonBody<{ reason?: unknown }>(res, '[fetchDeviceKeyPackage]'))
+        ?.reason;
       if (typeof raw !== 'string' || raw.length === 0) {
         return { kind: 'unanswered', detail: 'a 404 with no reason in it' };
       }
@@ -2214,11 +2211,10 @@ export class MlsDeliveryApi {
         const revoked = await classifyRevokedDeviceRefusal(response, this.deviceId);
         if (revoked) throw revoked;
         if (response.status === 400) {
-          const body = await response
-            .clone()
-            .json()
-            .then((b) => b as { code?: string; max?: number })
-            .catch(() => undefined);
+          const body = await readJsonBody<{ code?: string; max?: number }>(
+            response.clone(),
+            '[deviceBinding]'
+          );
           if (body?.code === 'DEVICE_LIMIT_REACHED') {
             throw new DeviceLimitReachedError(typeof body.max === 'number' ? body.max : null);
           }

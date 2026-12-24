@@ -49,8 +49,8 @@ import { stubQueryBuilder } from './testing/queryBuilder';
  * to catch, and a test of the shared function would walk straight past it.
  */
 
-const ORPHAN = 'g-gone';
-const TOMBSTONED = 'g-dead';
+const ORPHAN = '00000000-0000-4000-8000-0000000000a1';
+const TOMBSTONED = '00000000-0000-4000-8000-0000000000a2';
 
 /** What a purge takes, in order. A HARD delete: the group row is already gone, so the marker goes. */
 const SWEPT = [
@@ -383,8 +383,8 @@ describe('an orphan group - one repair, three paths', () => {
       // is not is invisible to Redis; one whose only residue is a `history:` stream is invisible to
       // SQL. Before the fusion the row half named two tables of six and the key half named one
       // shape of three, so both of these were permanent.
-      orphanRowIds = ['g-rows-only'];
-      redisOwners.add('g-keys-only');
+      orphanRowIds = ['00000000-0000-4000-8000-0000000000a3'];
+      redisOwners.add('00000000-0000-4000-8000-0000000000a4');
 
       await controller['cleanupOrphanGroups']();
 
@@ -392,8 +392,40 @@ describe('an orphan group - one repair, three paths', () => {
       // found by both halves is not swept twice either.
       expect(swept).toEqual(SWEPT);
       expect(redis.del.mock.calls).toEqual([
-        [...groupRedisKeys('g-rows-only'), ...groupRedisKeys('g-keys-only')],
+        [
+          ...groupRedisKeys('00000000-0000-4000-8000-0000000000a3'),
+          ...groupRedisKeys('00000000-0000-4000-8000-0000000000a4'),
+        ],
       ]);
+    });
+  });
+
+  describe('a candidate that breaks one chunk', () => {
+    it('does not stop the chunks after it, and says so', async () => {
+      const second = '00000000-0000-4000-8000-0000000000b2';
+      redisOwners.add(ORPHAN);
+      const real = service.purgeOrphanGroups.bind(service);
+      const calls: string[][] = [];
+      jest.spyOn(service, 'purgeOrphanGroups').mockImplementation(async (ids: string[]) => {
+        calls.push(ids);
+        if (calls.length === 1) throw new Error('invalid input syntax for type uuid');
+        return real(ids);
+      });
+      // 501 candidates make two chunks of 500: the first throws, the second holds a real orphan.
+      orphanRowIds = [
+        ...Array.from(
+          { length: 500 },
+          (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+        ),
+        second,
+      ];
+      const errors = jest.spyOn(controller['logger'], 'error').mockImplementation(() => undefined);
+
+      await controller['cleanupOrphanGroups']();
+
+      expect(calls).toHaveLength(2);
+      expect(errors.mock.calls.some(([m]) => String(m).includes('chunk of'))).toBe(true);
+      expect(redis.del.mock.calls.flat()).toContain(`history:${second}`);
     });
   });
 

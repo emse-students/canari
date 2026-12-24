@@ -15,6 +15,30 @@ touched blind (the avatars item and `/api/version` are built, the latter in [aut
    ETag/304 on the delivery service's JSON (Express emits a weak one, nothing disables it) and
    `groups/:id` is read `no-store` only because its `Date` stands for the server clock. Reading owed:
    a dev HAR of one boot to count how many of these are already 304s before deciding.
+   **Read on dev, 2026-12-24 (1.12.2, web, one test account in 33 groups, request log of CDP `Network` events, HAR not kept; one cold
+   boot, then the same page left 5 min):** ZERO 304 in 239 requests: the answers carry a weak `ETag`
+   (`W/"..."`) but NO `Cache-Control`, and Chrome never sent `If-None-Match` (two identical `fetch` calls in a
+   row both answered 200 with no conditional header). So the "already 304s" premise is false: the validator
+   exists and nothing uses it. The lever is `Cache-Control: no-cache` on these routes (what `/api/version` and
+   the avatars carry, [auth](../frontend/modules/auth.md#how-many-get-apiversion-a-boot-and-a-return-cost-2026-12-20)), not a new ETag.
+
+   | Route family (one boot) | Requests | Distinct URLs | 200 / 304 | Identical-body repeats | Wire bytes (gzip, with headers) | Body bytes |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | `GET groups/:id/revoked-leaves` | 33 | 33 | 33 / 0 | 0 | 42 331 | 442 832 |
+   | `GET users/:id/groups` | 3 | 1 | 3 / 0 | 2 (same ETag) | 2 908 | 57 480 |
+   | `GET groups/:id/exclusions` (second boot only, another rig session was active) | 8 | 6 | 8 / 0 | 2 | 8 310 | 992 |
+   | `GET groups/:id`, `.../user-members`, `GET .../key-package` | 0 | 0 | none | none | 0 | 0 |
+   | `POST group-rows` (one) / `POST group-rosters` (one) | 1 / 1 | | 201 | | 16 453 / 722 806 | |
+
+   Five minutes idle after the boot added no read of any of these families (only `messages/ack` and `send`,
+   from a second rig session on the same account). VERDICTS: **`revoked-leaves`** - one read per group per boot, no
+   repeat within a boot, so the production 629-for-344 is repeats ACROSS boots and sweeps: keep as the
+   `no-cache` candidate (a boot that changed nothing would be 33 small 304s instead of 443 KB of bodies, 42 KB
+   on the wire). **`users/:id/groups`** - three identical reads in ONE boot after the 2026-12-22 fix: still
+   one too many; find the second and third caller before any HTTP work. **`groups/:id`, `user-members`,
+   `key-package`**: not exercised, a fully joined account has nothing to discover or admit; they need an
+   account with absent groups or pending rows, so the item stays for them and the numbers above say nothing
+   about them. `group-rows` is one POST per boot: not a repeat, delete from the list.
 2. **The `key-package` 200s (code read 2026-12-22).** The 200 half of the 344 is one claim per group, which is
    correct (a one-time package is spent per Add). WHAT THE CODE PROVES: `processPendingInvitations`
    (`utils/chat/actions.ts`) claims the device's package (`fetchDeviceKeyPackage`, a claim, not a peek)
@@ -32,11 +56,48 @@ touched blind (the avatars item and `/api/version` are built, the latter in [aut
    pending) is also checked only after the claim; moving it earlier saves a package only on a race, so it is
    not worth a second `getPendingInvitations` read per row.
 
+**BUILT (2026-12-24): `Cache-Control: private, no-cache` on four per-group reads.** `users/:id/groups`,
+`groups/:id/user-members`, `groups/:id/revoked-leaves` and `groups/:id/exclusions` carry it
+(`utils/revalidate.ts`, asserted by `members.controller.revalidate.spec.ts`; the test fails without the decorators).
+Why a 304 is safe: `no-cache` is "store, then ask before every reuse", never `max-age`; the handler (auth guard,
+membership check, DB read) still runs on every request, so a refusal still wins and a caller never decides on an
+answer older than its request; Express's weak ETag is computed on the exact serialized body, and a body that differs
+by user or by `?for=` is a different URL or a different body, so it cannot be a 304 across them. Nginx cannot hide it:
+the `/api/mls/` location in `Dockerfile.frontend` sets no `add_header` and no `proxy_hide_header`. What a 304 saves is
+wire bytes (a boot of 33 groups: 443 KB of `revoked-leaves` bodies), not the server's reads. **Left alone, on
+purpose:** `groups/:id` (its caller reads it `no-store` because the answer's `Date` is the server's clock NOW, which
+a 304 would not carry as a fresh fact; no header is added there) and the pull (`no-store`, paging headers).
+`users/:id/groups` is read for its `Date` too (`noteServerTime`): a browser merges the 304's own `Date` into the
+stored answer, which is still a time after every name the unchanged body returns. Reading owed: a dev boot twice in a
+row showing 304s on these families.
+
+**The three `users/:id/groups` reads of one boot are NOT merged (decided 2026-12-24).** The callers, read from code
+(not observed, no HAR kept): the catch-up classification (`loadExistingConversations`, `conversations.ts`), the
+connection sweep (`initializeConnection` through `readGroupSweepSnapshot`) and group discovery
+(`discoverMissingGroups`, the same seam), plus the DM-merge reader (`serverKindsOf`) when a crossed pair is held.
+They run one after another, never at once, so `joinInFlight` cannot merge them, and sharing one answer between them
+would hand a snapshot older than the pass to the sweeps whose branches PURGE on absence ("no answer may be served
+stale", above). A boot-wide snapshot is exactly the cache this entry refuses; the revalidation above makes the two
+repeats a 304 each while every sweep still reads a current list. Revisit only if the 304s do not show on dev.
+
+**The stream-back `unread-counts` cannot join the community load (decided 2026-12-24).** Both already go through
+one `countsRequest` and join while one is in flight; the two are 1 to 2.5 s apart, not overlapping. The second is
+not redundant: the first was SENT with the stream down, so its answer may not prove last-message ids
+(`streamUpAtSend`); only a request sent with the stream up establishes that proof. Skipping either would trade the
+proof or the count for 2 KB, and a timer to "wait for the other" is refused by the rule that termination comes from a
+proof. Closed as not worth doing.
+
 **The `unread-counts` item is BUILT (2026-12-22):** [chat-unread-counts](../frontend/modules/chat-unread-counts.md#a-salons-badge-the-server-counts-this-device-merges). A live event that names a
 salon re-reads that salon alone (`GET /api/channels/:channelId/unread-count`); the batch stays for a cold
 start, a stream-back, a refused clear and a clear naming several salons. Cross-device staleness is unchanged
-(a clear from another device is an event too), so no TTL. Reading owed: a dev HAR of one boot plus one message
-to an unopened salon, showing one `unread-counts` and one `unread-count`.
+(a clear from another device is an event too), so no TTL. **Read on dev, 2026-12-24 (web, two accounts): the
+premise of the reading was wrong in both halves.** A cold boot makes TWO `unread-counts` (the community load,
+then the stream coming back once the socket is up, 1 to 2.5 s apart, 2 018 bytes each), not one; a message
+from the peer into an unopened salon made NO `unread-count` and no batch in the 20 s after, because a frame
+that opens is counted locally (+1) and the per-salon read exists only for an arrival that cannot be opened
+and for a one-salon clear from another device. That second case (open the salon on a second device of the same account, W1 idle)
+was not read: the second owner device did not list the community. Owed: that one gesture, and a look at
+whether the stream-back batch right after the community load can join it.
 
 **Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
 browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and
