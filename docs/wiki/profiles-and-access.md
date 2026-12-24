@@ -55,6 +55,12 @@ per-application gates are written DISABLED; filling `acces-sky`, enabling Sky's 
 dropping their own gates), WP9 (the legacy `promo`/`formation`/`school_status` claims and columns, each removal
 measured per [legacy-compatibility](legacy-compatibility.md)), and the MiConnect sync in every service.
 
+Also not built (decided, no code yet): the promo and contributor FILTERS of a republication (nothing narrows a
+republication branch), the association MAP client (the server filter `?campus=`/`?formation=` exists), and the
+staff-by-campus door on the association-level readers of an institution (shop, partnerships, directory, live, a
+post with no reach), parked in
+[open-questions](open-questions.md#decided-2026-11-14-by-the-owner-oui-par-campus---an-institutions-personnel-public-reaches-every-staff-account-of-its-campuses).
+
 ## See also
 
 [principes](../principes.md) (the charter, cited by the decisions), [association-permissions](association-permissions.md),
