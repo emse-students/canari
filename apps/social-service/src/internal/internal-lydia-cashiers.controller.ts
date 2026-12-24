@@ -16,6 +16,16 @@ import {
 } from '../associations/lydia-cashiers.service';
 import type { LydiaCashierNumber, LydiaCashierView } from '../associations/lydia-cashiers-list';
 import { claimTokenOf } from '../associations/lydia-cashier-claim';
+import {
+  CashierAddClaimBodyDto,
+  CashierRecordBodyDto,
+  CashierRoleClaimBodyDto,
+  ClaimTokenBodyDto,
+  HandoverClaimBodyDto,
+  HandoverRecordBodyDto,
+  RecordRevokeBodyDto,
+  RevokeClaimBodyDto,
+} from './internal-lydia-bodies.dto';
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
@@ -62,7 +72,7 @@ export class InternalLydiaCashiersController {
   async addClaim(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { userId?: unknown; phone?: unknown; role?: unknown }
+    @Body() body: CashierAddClaimBodyDto
   ): Promise<{ vendorToken: string; claimToken: string }> {
     assertInternalSecret(headerSecret);
     const userId = text(body?.userId);
@@ -77,7 +87,7 @@ export class InternalLydiaCashiersController {
   async roleClaim(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { cashierId?: unknown; role?: unknown }
+    @Body() body: CashierRoleClaimBodyDto
   ): Promise<{ vendorToken: string; phone: string; userId: string; claimToken: string }> {
     assertInternalSecret(headerSecret);
     return this.cashiers.claimRoleChange(id, {
@@ -93,17 +103,7 @@ export class InternalLydiaCashiersController {
   async record(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body()
-    body: {
-      vendorToken?: unknown;
-      userId?: unknown;
-      phone?: unknown;
-      role?: unknown;
-      addedByUserId?: unknown;
-      confirmed?: unknown;
-      cashierId?: unknown;
-      claimToken?: unknown;
-    }
+    @Body() body: CashierRecordBodyDto
   ): Promise<{ cashier: LydiaCashierView }> {
     assertInternalSecret(headerSecret);
     if (body?.cashierId !== undefined) cashierIdOf(body);
@@ -140,7 +140,7 @@ export class InternalLydiaCashiersController {
   async release(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { claimToken?: unknown }
+    @Body() body: ClaimTokenBodyDto
   ): Promise<{ ok: true; released: boolean }> {
     assertInternalSecret(headerSecret);
     try {
@@ -161,7 +161,7 @@ export class InternalLydiaCashiersController {
   async handoverClaim(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { actorId?: unknown; globalAdmin?: unknown; userId?: unknown; phone?: unknown }
+    @Body() body: HandoverClaimBodyDto
   ): Promise<{
     vendorToken: string;
     claimToken: string;
@@ -185,16 +185,7 @@ export class InternalLydiaCashiersController {
   async handoverRecord(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body()
-    body: {
-      vendorToken?: unknown;
-      userId?: unknown;
-      phone?: unknown;
-      previousResponsableId?: unknown;
-      actorId?: unknown;
-      confirmed?: unknown;
-      claimToken?: unknown;
-    }
+    @Body() body: HandoverRecordBodyDto
   ): Promise<HandoverRecordResult> {
     assertInternalSecret(headerSecret);
     try {
@@ -222,7 +213,7 @@ export class InternalLydiaCashiersController {
   async revokeClaim(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body() body: { cashierId?: unknown; number?: unknown }
+    @Body() body: RevokeClaimBodyDto
   ): Promise<LydiaCashierRevokeTarget> {
     assertInternalSecret(headerSecret);
     return this.cashiers.claimRevoke(id, { cashierId: cashierIdOf(body), number: numberOf(body) });
@@ -238,15 +229,7 @@ export class InternalLydiaCashiersController {
   async recordRevoke(
     @Headers('x-internal-secret') headerSecret: string,
     @Param('id') id: string,
-    @Body()
-    body: {
-      cashierId?: unknown;
-      number?: unknown;
-      verified?: unknown;
-      actorId?: unknown;
-      cashierPhone?: unknown;
-      claimToken?: unknown;
-    }
+    @Body() body: RecordRevokeBodyDto
   ): Promise<{ ok: true }> {
     assertInternalSecret(headerSecret);
     if (typeof body?.verified !== 'boolean')

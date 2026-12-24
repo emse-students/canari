@@ -10,13 +10,16 @@ import {
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { PostNotificationsService } from '../posts/post-notifications.service';
 import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
+import {
+  ProfileCorrectionBodyDto,
+  ProfileCorrectionFiledBodyDto,
+} from './internal-lydia-bodies.dto';
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** The two answers an admin can give to a profile correction request (D10). */
 export const PROFILE_CORRECTION_OUTCOMES = ['applied', 'refused'] as const;
-type ProfileCorrectionOutcome = (typeof PROFILE_CORRECTION_OUTCOMES)[number];
 
 /** The notification type an alumnus gets when an admin's merge of their old account completes. */
 export const ALUMNI_MERGE_DONE_TYPE = 'alumni_merge_done';
@@ -41,15 +44,6 @@ export class AlumniMergeDoneBody {
 
 /** The longest refusal note a notification row carries. */
 const NOTE_MAX = 500;
-
-interface ProfileCorrectionBody {
-  recipientId: string;
-  outcome: ProfileCorrectionOutcome;
-  /** The correction request this answers; the notification's `postId`, which opens `/profile`. */
-  requestId: string;
-  /** The admin's reason, for a refusal. Optional. */
-  note?: string;
-}
 
 /**
  * Tells a person that their profile correction request was applied or refused (WP4b).
@@ -84,7 +78,7 @@ export class InternalProfileNotificationsController {
   @HttpCode(200)
   async profileCorrectionFiled(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { requestId?: string; requesterId?: string }
+    @Body() body: ProfileCorrectionFiledBodyDto
   ): Promise<{ told: number }> {
     assertInternalSecret(secret);
     if (!body?.requestId || !body.requesterId) {
@@ -99,7 +93,7 @@ export class InternalProfileNotificationsController {
   @HttpCode(200)
   async profileCorrection(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: ProfileCorrectionBody
+    @Body() body: ProfileCorrectionBodyDto
   ): Promise<{ ok: true }> {
     assertInternalSecret(secret);
     if (
