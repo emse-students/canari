@@ -1,6 +1,6 @@
 import type { GameQuestion } from './entities/quiz-game.entity';
 import { CANAQUIZ_TYPED_SPELLINGS_SHOWN } from './canaquiz-game.constants';
-import { correctPositions, shownOrder } from './canaquiz-ordering';
+import { correctPositions, shownOf } from './canaquiz-ordering';
 import { isScoredKind } from './canaquiz-scoring';
 
 /** A question as players see it: never the correct answers. */
@@ -26,7 +26,7 @@ export function publicQuestion(q: GameQuestion): PublicQuestion {
   }
   if (q.kind === 'ordering') {
     const items = config.items as string[];
-    return { ...base, items: shownOrder(items).map((i) => items[i]) };
+    return { ...base, items: shownOf(config).map((i) => items[i]) };
   }
   if (q.kind === 'slide') return { ...base, body: String(config.body ?? '') };
   return base;
@@ -112,7 +112,7 @@ export function buildReveal(
     correct = q.config.accepted as string[];
   } else if (q.kind === 'ordering') {
     const items = q.config.items as string[];
-    const shown = shownOrder(items);
+    const shown = shownOf(q.config);
     counts = items.map(() => 0);
     for (const a of answers) {
       const order = Array.isArray(a.answer.order) ? (a.answer.order as number[]) : [];
@@ -120,7 +120,7 @@ export function buildReveal(
         if (shown[pos] === rank) counts[rank] += 1;
       });
     }
-    correct = correctPositions(items);
+    correct = correctPositions(shown);
   }
   return {
     index,

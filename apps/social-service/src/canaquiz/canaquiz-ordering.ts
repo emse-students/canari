@@ -1,48 +1,64 @@
+import { randomInt } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('CanaquizOrdering');
 
-/** FNV-1a over the text, 32 bits: a stable seed, the same on every node and every read. */
-function seedOf(text: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h >>> 0;
-}
+/** A source of a uniform integer in `[0, max)`; the default is the OS's cryptographic one. */
+export type RandomInt = (max: number) => number;
 
-/** mulberry32: a small seeded generator, so the shuffle is a pure function of the question. */
-function rng(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/**
+ * Draws how an ordering question is SHOWN, once per game: `shown[p]` is the index, in the stored
+ * (correct) order, of the item displayed at position `p`. Drawn from crypto randomness at game
+ * creation and PERSISTED in the game's question snapshot, so nothing public (the items, this code)
+ * lets a player recompute it. Never the identity (that would display the answer): a redraw, not a
+ * rotation, so every other permutation stays equally likely. `rand` is injectable for the specs.
+ */
+export function drawShownOrder(n: number, rand: RandomInt = randomInt): number[] {
+  if (n < 2) return Array.from({ length: n }, (_, i) => i);
+  for (;;) {
+    const shown = Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) {
+      const j = rand(i + 1);
+      [shown[i], shown[j]] = [shown[j], shown[i]];
+    }
+    if (shown.some((v, i) => v !== i)) return shown;
+    logger.debug('[CANAQUIZ] shuffle landed on the answer, drawn again');
+  }
 }
 
 /**
- * How an ordering question is SHOWN: `shown[p]` is the index, in the stored (correct) order, of the
- * item displayed at position `p`. A pure function of the items, so the phone, the projector, a reload
- * and the scorer all agree with no state to keep. Never the identity (the answer would be shown),
- * which a rotation by one fixes when the shuffle lands on it.
+ * The snapshot of a game's questions with the display order of every ordering question drawn and
+ * stored in its config (`shown`). Other questions are returned as they are.
  */
-export function shownOrder(items: readonly string[]): number[] {
-  const n = items.length;
-  const next = rng(seedOf(items.join('\u0001')));
-  const shown = Array.from({ length: n }, (_, i) => i);
-  for (let i = n - 1; i > 0; i--) {
-    const j = Math.floor(next() * (i + 1));
-    [shown[i], shown[j]] = [shown[j], shown[i]];
+export function withShownOrders<Q extends { kind: string; config: Record<string, unknown> }>(
+  questions: readonly Q[],
+  rand: RandomInt = randomInt
+): Q[] {
+  return questions.map((q) => {
+    if (q.kind !== 'ordering') return q;
+    const items = q.config.items as unknown[];
+    return { ...q, config: { ...q.config, shown: drawShownOrder(items.length, rand) } };
+  });
+}
+
+/**
+ * The stored display order of an ordering question, checked to be a permutation of its items. A game
+ * always carries one (drawn at creation), so a missing or malformed one is a defect and is thrown, never
+ * papered over with a guessable default.
+ */
+export function shownOf(config: Record<string, unknown>): number[] {
+  const items = config.items as unknown[];
+  const shown = config.shown;
+  const ok =
+    Array.isArray(shown) &&
+    shown.length === items.length &&
+    shown.every((v) => Number.isInteger(v) && v >= 0 && v < items.length) &&
+    new Set(shown as number[]).size === items.length;
+  if (!ok) {
+    logger.error('[CANAQUIZ] an ordering question has no valid stored display order');
+    throw new Error('CanaQuiz ordering question without a stored display order');
   }
-  if (shown.every((v, i) => v === i)) {
-    logger.debug('[CANAQUIZ] shuffle landed on the answer, rotated by one');
-    shown.push(shown.shift() as number);
-  }
-  return shown;
+  return shown as number[];
 }
 
 /**
@@ -51,20 +67,18 @@ export function shownOrder(items: readonly string[]): number[] {
  * the positions (a repeated, missing or out-of-range position, a wrong length, a non-integer).
  */
 export function judgeOrder(
-  items: readonly string[],
+  shown: readonly number[],
   raw: unknown
 ): { order: number[]; correct: boolean } | null {
-  const n = items.length;
+  const n = shown.length;
   if (!Array.isArray(raw) || raw.length !== n) return null;
   if (!raw.every((v) => Number.isInteger(v) && v >= 0 && v < n)) return null;
   if (new Set(raw as number[]).size !== n) return null;
-  const shown = shownOrder(items);
   const order = raw as number[];
   return { order, correct: order.every((pos, rank) => shown[pos] === rank) };
 }
 
 /** The display positions in the RIGHT order: what a reveal shows (`correct[rank]` = position). */
-export function correctPositions(items: readonly string[]): number[] {
-  const shown = shownOrder(items);
-  return items.map((_, rank) => shown.indexOf(rank));
+export function correctPositions(shown: readonly number[]): number[] {
+  return shown.map((_, rank) => shown.indexOf(rank));
 }

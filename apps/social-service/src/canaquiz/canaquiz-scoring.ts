@@ -1,5 +1,5 @@
 import { normalizeTypedAnswer, type ValidQuestion } from './canaquiz-question';
-import { judgeOrder } from './canaquiz-ordering';
+import { judgeOrder, shownOf } from './canaquiz-ordering';
 import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
 import { CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
 
@@ -71,7 +71,7 @@ export function judgeAnswer(
       };
     }
     case 'ordering': {
-      const judged = judgeOrder(config.items as string[], input.order);
+      const judged = judgeOrder(shownOf(config), input.order);
       return judged ? { answer: { order: judged.order }, correct: judged.correct } : null;
     }
     default:

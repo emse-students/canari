@@ -88,4 +88,18 @@ describe('answering an ordering on the phone', () => {
     expect(tile('Alpha').disabled).toBe(false);
     expect(onAnswer).not.toHaveBeenCalled();
   });
+
+  it('sends ONE answer when the last tile is tapped twice', () => {
+    const onAnswer = vi.fn();
+    mountIt(onAnswer);
+    tile('Alpha').click();
+    flushSync();
+    tile('Beta').click();
+    flushSync();
+    const last = tile('Gamma');
+    last.click();
+    last.click();
+    flushSync();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
 });
