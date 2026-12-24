@@ -89,7 +89,7 @@ export async function rebuildOnRace<T>(
       log(
         `[COMMIT_RACE] ${groupId.slice(0, 8)}... ${what} was refused (${why}, now epoch ${caughtUpTo}) - rebuilding on the tree that won`
       );
-      // EACH REBUILD RENEWS THE ADD LOCK this device holds (a Remove holds none: `not-held`). A
+      // EACH REBUILD RENEWS THE ADD LOCK this device holds (`not-held`, nothing sent, when it holds none). A
       // rebuild adds round trips, so a long chain could outlive the lock's lifetime and let a
       // second Add take it while this one still stages; the renew is a fact sent per rebuild, never
       // a clock. Never throws: a lost lock is logged by the renew, and the commit gate's epoch

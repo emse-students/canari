@@ -65,7 +65,9 @@ export class LocksController {
   /**
    * Renews the group's add-lock to a full lifetime, if it is still the acquisition `token` names:
    * `{renewed: true}`, or `{renewed: false}` when it expired or was retaken. Ownership-checked like
-   * the release, so no membership check: it can only extend the caller's own lock.
+   * the release - but UNLIKE the release it asks the group's membership first: a member removed while
+   * holding a lock must not be able to renew it for ever and stall every Add of the group (before
+   * renewal the lock died 30 s after the kick).
    */
   async renewAddLock(
     @Body() body: { groupId: string; deviceId: string; token: string },
@@ -75,6 +77,7 @@ export class LocksController {
     const groupId = sanitizeQueryValue(body.groupId, 'groupId');
     const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
     const token = sanitizeQueryValue(body.token ?? '', 'token');
+    await this.messagingService.assertCallerActsOnGroup('ADD_LOCK', groupId, userId);
     const renewed = await renewAddLock(
       this.redis,
       this.logger,

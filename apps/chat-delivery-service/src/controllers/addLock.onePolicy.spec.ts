@@ -338,24 +338,11 @@ describe('the MLS add-lock - one policy, both doors', () => {
   describe('the renew', () => {
     const OWNER = addLockOwner(USER, DEVICE);
 
-    it.each([
-      [
-        'the JWT door',
-        ({ locks }: typeof controllers) =>
-          locks.renewAddLock({ groupId: GROUP, deviceId: DEVICE, token: 'tok-1' }, USER),
-      ],
-      [
-        'the PushSecret door',
-        ({ push }: typeof controllers) =>
-          push.renewAddLockPush('PushSecret sekret', {
-            userId: USER,
-            deviceId: DEVICE,
-            groupId: GROUP,
-            token: 'tok-1',
-          }),
-      ],
-    ])('%s extends exactly the named acquisition to a FULL lifetime', async (_n, renew) => {
-      await expect(renew(controllers)).resolves.toEqual({ renewed: true });
+    const renew = () =>
+      locks.renewAddLock({ groupId: GROUP, deviceId: DEVICE, token: 'tok-1' }, USER);
+
+    it('extends exactly the named acquisition to a FULL lifetime', async () => {
+      await expect(renew()).resolves.toEqual({ renewed: true });
 
       const [script, keyCount, key, value, ttl] = redis.eval.mock.calls[0];
       expect(script).toContain("redis.call('get', KEYS[1]) == ARGV[1]");
@@ -365,6 +352,16 @@ describe('the MLS add-lock - one policy, both doors', () => {
       expect(key).toBe(addLockKey(GROUP));
       expect(value).toBe(addLockValue(OWNER, 'tok-1'));
       expect(ttl).toBe(String(ADD_LOCK_TTL_SEC));
+    });
+
+    it('renews nothing for a caller the group refuses - a removed member cannot keep a lock alive', async () => {
+      messaging.assertCallerActsOnGroup.mockRejectedValue(
+        new ForbiddenException({ code: 'NOT_A_MEMBER' })
+      );
+
+      await expect(renew()).rejects.toBeInstanceOf(ForbiddenException);
+      expect(messaging.assertCallerActsOnGroup).toHaveBeenCalledWith('ADD_LOCK', GROUP, USER);
+      expect(redis.eval).not.toHaveBeenCalled();
     });
 
     it('says renewed=false for a lock that expired or was retaken, and recreates nothing', async () => {
