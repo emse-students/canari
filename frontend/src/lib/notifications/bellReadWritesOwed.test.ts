@@ -49,7 +49,7 @@ describe('bell rows read with no network', () => {
   it('goes at once online', async () => {
     h.markIds.mockResolvedValue({ ok: true });
     expect(await tapBellRead(ME, ['b', 'a'])).toBe('sent');
-    expect(h.markIds).toHaveBeenCalledWith(['a', 'b']);
+    expect(h.markIds).toHaveBeenCalledWith(['a', 'b'], undefined);
     expect(listOwedWrites(ME)).toHaveLength(0);
   });
 
@@ -82,6 +82,16 @@ describe('bell rows read with no network', () => {
     await tapBellRead(ME, ['x', 'y']);
     await tapBellRead(ME, ['y', 'x']);
     expect(listOwedWrites(ME)).toHaveLength(1);
+  });
+
+  it('a list opened carries the newest row seen, so rows past the page leave the unread state too', async () => {
+    h.markIds.mockRejectedValueOnce(unreachable());
+    await tapBellRead(ME, ['a', 'b'], '2026-12-01T10:00:00.123Z');
+    h.markIds.mockResolvedValue({ ok: true });
+    await flushOwedWrites(ME, 'reconnect');
+    expect(h.markIds).toHaveBeenLastCalledWith(['a', 'b'], '2026-12-01T10:00:00.123Z');
+    // The same rows with another bound are another write: a bound is part of what is owed.
+    expect(bellRowsTarget(['a'], 'x')).not.toBe(bellRowsTarget(['a']));
   });
 
   it('owes nothing for an empty batch', async () => {

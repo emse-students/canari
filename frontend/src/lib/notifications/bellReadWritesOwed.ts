@@ -25,7 +25,7 @@ import {
 /** Owed kind of a bell read mark; the target names the rows or the post. */
 export const OWED_BELL_READ = 'bell-read';
 
-type BellReadPayload = { ids: string[] } | { postId: string };
+type BellReadPayload = { ids: string[]; upTo?: string } | { postId: string };
 
 /** FNV-1a over the text, as 8 hex digits: a short stable name, not a secret. */
 function fnv1a(text: string): string {
@@ -43,9 +43,9 @@ function normalise(ids: readonly string[]): string[] {
 }
 
 /** The target of a batch: the count and a digest of the sorted ids, so one batch is one entry. */
-export function bellRowsTarget(ids: readonly string[]): string {
+export function bellRowsTarget(ids: readonly string[], upTo?: string): string {
   const rows = normalise(ids);
-  return `rows:${rows.length}:${fnv1a(rows.join(','))}`;
+  return `rows:${rows.length}:${fnv1a(rows.join(',') + '|' + (upTo ?? ''))}`;
 }
 
 /** Handler of {@link OWED_BELL_READ}: marks the rows read; a refusal is logged and ends the entry. */
@@ -57,7 +57,7 @@ export async function deliverBellRead(entry: OwedWrite, _userId: string): Promis
       await markPostNotificationsReadForPost(p.postId);
     } else {
       console.log(`[BELL-OWED] ${p.ids.length} row(s) read`);
-      await markPostNotificationsReadByIds(p.ids);
+      await markPostNotificationsReadByIds(p.ids, p.upTo);
     }
   } catch (error) {
     if (isTerminalRefusal(error)) {
@@ -72,7 +72,8 @@ export async function deliverBellRead(entry: OwedWrite, _userId: string): Promis
 /** The rows `ids` were seen: owes the server their read mark (nothing for an empty batch). */
 export async function tapBellRead(
   readerId: string,
-  ids: readonly string[]
+  ids: readonly string[],
+  upTo?: string
 ): Promise<SetWriteResult | 'empty'> {
   const rows = normalise(ids);
   if (rows.length === 0) {
@@ -81,8 +82,8 @@ export async function tapBellRead(
   }
   return oweAndSend(readerId, {
     kind: OWED_BELL_READ,
-    target: bellRowsTarget(rows),
-    payload: { ids: rows } satisfies BellReadPayload,
+    target: bellRowsTarget(rows, upTo),
+    payload: (upTo ? { ids: rows, upTo } : { ids: rows }) satisfies BellReadPayload,
   });
 }
 

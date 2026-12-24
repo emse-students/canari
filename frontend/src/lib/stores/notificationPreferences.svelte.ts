@@ -61,7 +61,6 @@ let disabled = $state<NotificationCategory[]>([]);
 let pushEnabled = $state<NotificationCategory[]>([]);
 /** Switched-off ids this build does not know, as read: sent back on every save, never drawn. */
 let unknownDisabled: string[] = [];
-/** Serialises writes: each PUT carries the whole set, so two in flight could land out of order. */
 /**
  * Whether the set in memory is OWED to the server (a toggle made while the link was down, or one not
  * answered yet): the device copy stays the last answer until the server holds the set, and a read

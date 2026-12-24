@@ -192,7 +192,10 @@ describe('the bell, drawn from the device first', () => {
   });
 
   it('marks the rows of the device copy read at once and owes the receipt, which goes with the link', async () => {
-    await sealOneList([n('a'), n('b')]);
+    await sealOneList([
+      { ...n('a'), createdAt: '2026-12-01T09:00:00.000Z' },
+      { ...n('b'), createdAt: '2026-12-01T10:00:00.123Z' },
+    ]);
     bindLocalCopies({ userId: 'other', deviceKeyB64: 'K2' });
     await settle();
     bindLocalCopies(ME);
@@ -204,7 +207,8 @@ describe('the bell, drawn from the device first', () => {
     expect(listOwedWrites('me')).toHaveLength(1);
     api.markIds.mockResolvedValue({ ok: true });
     await flushOwedWrites('me', 'reconnect');
-    expect(api.markIds).toHaveBeenLastCalledWith(['a', 'b']);
+    // The newest row seen bounds the mark, so rows past the page leave the server's unread state.
+    expect(api.markIds).toHaveBeenLastCalledWith(['a', 'b'], '2026-12-01T10:00:00.123Z');
     expect(listOwedWrites('me')).toHaveLength(0);
   });
 

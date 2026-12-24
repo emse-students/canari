@@ -1569,8 +1569,10 @@ export class PostNotificationsService {
    * Marks the named notification rows read for a user, under the same lock: a page that is their
    * target was seen (`postNotifStore.seeRoute`). Another account's id matches nothing.
    */
-  async markRowsRead(userId: string, ids: string[]) {
-    if (ids.length > 0) await markReadUnderLock(this.notifRepo.manager, userId, { ids });
+  async markRowsRead(userId: string, ids: string[], upTo?: Date) {
+    if (ids.length > 0 || upTo) {
+      await markReadUnderLock(this.notifRepo.manager, userId, { ids, upTo });
+    }
     return { ok: true };
   }
 

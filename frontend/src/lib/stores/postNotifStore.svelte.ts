@@ -127,7 +127,7 @@ onLocalCopiesOpen((access) => void openFor(access));
  * a read made offline, or from the device copy, is no longer lost - it goes at the next reconnect,
  * also after a kill. A row the account does not hold is ignored by the server.
  */
-async function markRead(ids: string[], why: string): Promise<void> {
+async function markRead(ids: string[], why: string, upTo?: string): Promise<void> {
   const owner = getSavedUserId();
   if (!owner) {
     console.warn(`[postNotifStore] ${why}: no signed-in account - nothing marked`);
@@ -136,7 +136,7 @@ async function markRead(ids: string[], why: string): Promise<void> {
   const read = new Set(ids);
   notifications = notifications.map((n) => (read.has(n.id) ? { ...n, read: true } : n));
   persist();
-  const result = await tapBellRead(owner, ids);
+  const result = await tapBellRead(owner, ids, upTo);
   console.log(`[postNotifStore] ${why}: ${ids.length} row(s) read, server ${result}`);
 }
 
@@ -144,7 +144,13 @@ async function markRead(ids: string[], why: string): Promise<void> {
 async function markRowsRead(): Promise<void> {
   const ids = notifications.filter((n) => !n.read).map((n) => n.id);
   if (ids.length === 0) return;
-  await markRead(ids, 'markAllRead');
+  // The list was opened: rows past the page it shows leave the server's unread state too (they gate
+  // the per-post push claim there), bounded by the newest row seen so a replay never widens.
+  const upTo = notifications.reduce<string | undefined>(
+    (newest, n) => (n.createdAt && (!newest || n.createdAt > newest) ? n.createdAt : newest),
+    undefined
+  );
+  await markRead(ids, 'markAllRead', upTo);
 }
 
 /** Marks the named rows read (a page that is their target was seen). */

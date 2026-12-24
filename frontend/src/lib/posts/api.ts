@@ -1322,10 +1322,14 @@ export async function getPostNotifications(limit = 30): Promise<PostNotification
  * Marks the named notification rows as read (the reader's own only; the server ignores any other id).
  * The one call every "the target was seen" event ends in, whatever the kind (`postNotifStore.seeRoute`).
  */
-export async function markPostNotificationsReadByIds(ids: string[]): Promise<{ ok: boolean }> {
+export async function markPostNotificationsReadByIds(
+  ids: string[],
+  upTo?: string
+): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>('/api/posts/notifications/read', {
     method: 'POST',
-    body: JSON.stringify({ ids }),
+    // `upTo`: the newest row seen when the list was opened; the server reads every row at or before it.
+    body: JSON.stringify(upTo ? { ids, upTo } : { ids }),
   });
 }
 

@@ -256,6 +256,14 @@ export class MarkNotificationsReadDto {
   @ArrayMaxSize(BELL_PAGE_MAX)
   @IsUUID('all', { each: true })
   ids!: string[];
+
+  /**
+   * The newest row the reader saw when the list was opened: every row created at or before it is
+   * read too, so rows past the bell's page leave the server's unread state like the old read-all.
+   */
+  @IsDateString()
+  @IsOptional()
+  upTo?: string;
 }
 
 /**
