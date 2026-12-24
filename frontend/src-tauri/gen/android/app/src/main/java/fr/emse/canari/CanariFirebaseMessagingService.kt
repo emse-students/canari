@@ -8711,7 +8711,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 "mls-refused-for-good" -> {
                     // Told by the layer that KNOWS (`DecryptErrorKind`), never re-derived from the
                     // error text here: no catch-up, no worker - see `PushDecrypt.RefusedForGood`.
-                    Log.w(TAG, "$where: MLS refused it at an epoch this device holds kind=${json.optString("kind")} - no catch-up or retry can read it")
+                    //
+                    // A SPENT GENERATION IS A DUPLICATE, NOT A LOSS (DUP-2): `SecretReuse` means this
+                    // frame's ratchet generation was already consumed - by the app's own drain, or by
+                    // an earlier push of the same frame - so the message was READ, and "no catch-up or
+                    // retry can read it" over-stated it as an unreadable one. Every other kind keeps
+                    // the accusing line: it is a frame that could not be read and never will be.
+                    val refusedKind = json.optString("kind")
+                    if (refusedKind == "SecretReuse") {
+                        Log.i(TAG, "$where: this frame's generation is already spent (duplicate of a frame this device has read) - nothing left to read, no retry owed")
+                    } else {
+                        Log.w(TAG, "$where: MLS refused it at an epoch this device holds kind=$refusedKind - no catch-up or retry can read it") // log-safe: a DecryptErrorKind variant name set by Rust (an enum constant), no content
+                    }
                     PushDecrypt.RefusedForGood
                 }
                 "mls-refused" -> {

@@ -1637,6 +1637,14 @@ export interface IMlsService {
   /** Releases the lock acquired via acquireAddLock. */
   releaseAddLock(groupId: string): Promise<void>;
   /**
+   * Renews the add lock this device holds on `groupId` to a full lifetime - sent at each rebuild of
+   * a lost commit race, so a long chain of rebuilds never outlives the lock a single Add was sized
+   * for. `not-held`: this device holds none (nothing sent); `lost`: the server answered that the
+   * acquisition expired or was retaken (the commit path's epoch check is still the fence);
+   * `unanswered`: no answer, which says nothing about the lock.
+   */
+  renewAddLock(groupId: string): Promise<'renewed' | 'not-held' | 'lost' | 'unanswered'>;
+  /**
    * Fetches one Redis Stream history page for a group, optionally starting after a given stream
    * entry ID. Pass the first page's `head` back as `until` to keep the walk bounded to the rows
    * that existed when it started - see {@link import('./historyTypes').HistoryPage}.
