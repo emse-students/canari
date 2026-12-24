@@ -412,7 +412,7 @@
                   aria-invalid={isDuplicate('rows', row.label) || !row.label.trim()}
                   placeholder={rowPlaceholder}
                   maxlength={100}
-                  class="text-text-main placeholder:text-text-muted/60 min-h-10 w-0 min-w-0 flex-1 resize-none overflow-hidden border-0 border-b bg-transparent px-1 py-2.5 text-sm font-semibold break-words outline-none max-sm:px-0 {isDuplicate(
+                  class="text-text-main placeholder:text-text-placeholder min-h-10 w-0 min-w-0 flex-1 resize-none overflow-hidden border-0 border-b bg-transparent px-1 py-2.5 text-sm font-semibold break-words outline-none max-sm:px-0 {isDuplicate(
                     'rows',
                     row.label
                   )
