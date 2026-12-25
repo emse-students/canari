@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
  * `E AppOps: attributionTag  not declared in manifest of fr.emse.canari` IS THE SYSTEM'S, NOT OURS.
  *
  * The tag is the EMPTY string and the writer is `system_server` around an audio stream start/stop
- * (docs/wiki/frontend/mobile.md, "the system's audio service"; re-read on the 2026-12-25 logcat: each
+ * (docs/wiki/frontend/mobile.md, "`AppOps: attributionTag  not declared in manifest` is the system's audio service"; re-read on the 2026-12-25 logcat: each
  * line sits beside an `AAudioStream_requestStart/Stop`). Nothing here can opt out of it. What this
  * pins is the premise of that finding: no Canari Android code and no manifest passes or declares an
  * attribution tag. A day one does, the wiki entry is stale and the manifest must declare it.
