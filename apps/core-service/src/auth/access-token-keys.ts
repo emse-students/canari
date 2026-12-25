@@ -44,6 +44,9 @@ function isP256(key: KeyObject): boolean {
  */
 export function signingGapReport(legacy: AccessTokenKeys['legacy'], nowSec: number): string {
   if (!legacy) return 'No HS256 window is open and no signing key is set: nothing can be signed.';
+  if (legacy.local) {
+    return 'The HS256 window is held open by the local override and no signing key is set.';
+  }
   if (legacy.untilSec >= Number.MAX_SAFE_INTEGER) {
     return 'The HS256 window is open with no deadline and no signing key is set (rollout step 1).';
   }
@@ -58,8 +61,11 @@ export interface AccessTokenKeys {
   publicKey: KeyObject | null;
   /** The signing key: set on core-service alone, once the rollout reaches step 2. */
   privateKey: KeyObject | null;
-  /** The old shared secret and the instant it stops being honoured; null when no window is open. */
-  legacy: { secret: string; untilSec: number } | null;
+  /**
+   * The old shared secret and the instant it stops being honoured; null when no window is open.
+   * `local` marks the local/test override (LOCAL_FOREVER), so a report names the right cause.
+   */
+  legacy: { secret: string; untilSec: number; local?: boolean } | null;
 }
 
 /** Why a token was refused, so a caller can log the cause and answer 401 either way. */
@@ -123,8 +129,15 @@ export function loadAccessTokenKeys(
   }
   let legacy: AccessTokenKeys['legacy'] = null;
   if (untilSec !== null) {
-    if (secret) legacy = { secret, untilSec };
-    else logger.error('[access-token] a HS256 window is set but JWT_SECRET is empty');
+    if (!secret) {
+      // A window with no secret to verify it under is a misconfiguration to STOP on, never a quiet
+      // "no legacy token verifies": the estate would sign everybody out unseen.
+      logger.error('[access-token] a HS256 window is set but JWT_SECRET is empty');
+      throw new Error(
+        'a HS256 window is set (ACCESS_TOKEN_LEGACY_HS256_UNTIL) but JWT_SECRET is empty'
+      );
+    }
+    legacy = { secret, untilSec, local: env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER === '1' };
   }
   const windowOpen = legacy !== null && nowSec < legacy.untilSec;
 
@@ -155,6 +168,13 @@ export function loadAccessTokenKeys(
       throw new Error('ACCESS_TOKEN_PUBLIC_KEY is not the public half of ACCESS_TOKEN_SIGNING_KEY');
     }
     publicKey = derived;
+    if (untilRaw === 'open' && env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER !== '1') {
+      // `open` is rollout step 1, which has no signing key. Beside one it would leave HS256 accepted
+      // for ever next to ES256 (the render refuses it too; this is the hand-edited .env).
+      throw new Error(
+        'ACCESS_TOKEN_LEGACY_HS256_UNTIL=open is only for step 1: with ACCESS_TOKEN_SIGNING_KEY set, give a deadline or clear it'
+      );
+    }
   }
 
   if (!publicKey && !windowOpen) {

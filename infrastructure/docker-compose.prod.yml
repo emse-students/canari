@@ -173,7 +173,7 @@ services:
       # gateway's own defaults, 4096 bytes a frame and 240 frames a minute.
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -230,7 +230,7 @@ services:
       # The origins a socket upgrade may name (docs/wiki/services/call-service.md): the same list
       # as chat-gateway's, because the same pages open both sockets.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:?ALLOW_ORIGIN must be set in infrastructure/.env - see .env.example; CD writes it in the deploy job}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -453,7 +453,7 @@ services:
       MEDIA_MEMBER_DAILY_UPLOAD_BYTES: ${MEDIA_MEMBER_DAILY_UPLOAD_BYTES:-}
       # Orphan reconciler: off (dry-run report only) until the report has been read.
       MEDIA_ORPHAN_RECLAIM_APPLY: ${MEDIA_ORPHAN_RECLAIM_APPLY:-}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}

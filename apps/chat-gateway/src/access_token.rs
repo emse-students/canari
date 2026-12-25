@@ -140,7 +140,9 @@ impl AccessKeys {
                     Some(u64::MAX)
                 }
                 Some(raw) => {
-                    let until = raw.parse::<u64>().map_err(|_| {
+                    // Digits only, like the TS verifiers and the render: `parse` alone takes a leading `+`.
+                    let digits = raw.bytes().all(|b| b.is_ascii_digit());
+                    let until = raw.parse::<u64>().ok().filter(|_| digits).ok_or_else(|| {
                         let e =
                             format!(
                             "ACCESS_TOKEN_LEGACY_HS256_UNTIL={raw:?} is neither \"open\" nor unix seconds"
@@ -166,10 +168,12 @@ impl AccessKeys {
                 until,
             }),
             Some(_) => {
-                tracing::error!(
-                    "[access-token] a HS256 window is set but JWT_SECRET is empty: no legacy token can verify"
-                );
-                None
+                // A window with no secret to verify it under is a misconfiguration to STOP on, never
+                // a quiet "no legacy token verifies": the estate would sign everybody out unseen.
+                let e = "a HS256 window is set (ACCESS_TOKEN_LEGACY_HS256_UNTIL) but JWT_SECRET is empty"
+                    .to_string();
+                tracing::error!("[access-token] {e}");
+                return Err(e);
             }
             None => None,
         };
@@ -445,6 +449,23 @@ mod tests {
         let token = hs_token(Some("access"), 4_000_000_000);
         assert!(k.decode_access(&token, NOW).is_ok());
         assert!(k.decode_access(&token, 3_000_000_000).is_ok());
+    }
+
+    #[test]
+    fn a_window_with_an_empty_secret_stops_the_service() {
+        for until in [Some("open"), Some("1800000100")] {
+            assert!(AccessKeys::parse(Some(&issuer()), "", until, false, NOW).is_err());
+        }
+        // No window and no secret is the final state and starts.
+        assert!(AccessKeys::parse(Some(&issuer()), "", None, false, NOW).is_ok());
+    }
+
+    #[test]
+    fn a_deadline_with_a_leading_plus_is_refused() {
+        assert!(
+            AccessKeys::parse(Some(&issuer()), SECRET, Some("+1800000100"), false, NOW).is_err()
+        );
+        assert!(AccessKeys::parse(Some(&issuer()), SECRET, Some("1800000100"), false, NOW).is_ok());
     }
 
     #[test]

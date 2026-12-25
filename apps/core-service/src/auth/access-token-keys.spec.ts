@@ -153,6 +153,42 @@ describe('access token keys', () => {
     expect(() => loadAccessTokenKeys(envInWindow(NOW + 60), NOW)).not.toThrow();
   });
 
+  it('refuses to boot with a signing key AND the open window (a hand-edited .env)', () => {
+    expect(() =>
+      loadAccessTokenKeys(
+        { ...envInWindow(NOW + 60), ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'open' },
+        NOW
+      )
+    ).toThrow(/only for step 1/);
+    // The local override is the one place both coexist.
+    expect(() =>
+      loadAccessTokenKeys(
+        {
+          ...envInWindow(NOW + 60),
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'open',
+          ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '1',
+        },
+        NOW
+      )
+    ).not.toThrow();
+  });
+
+  it('refuses to boot when a window is set and JWT_SECRET is empty', () => {
+    for (const until of ['open', String(NOW + 60)]) {
+      expect(() =>
+        loadAccessTokenKeys(
+          { ...verifierEnv(), JWT_SECRET: '', ACCESS_TOKEN_LEGACY_HS256_UNTIL: until },
+          NOW,
+          VERIFIES
+        )
+      ).toThrow(/JWT_SECRET is empty/);
+    }
+    // No window and no secret is the final state: it starts.
+    expect(() =>
+      loadAccessTokenKeys({ ...verifierEnv(), JWT_SECRET: '' }, NOW, VERIFIES)
+    ).not.toThrow();
+  });
+
   it('the open window is no deadline for a verifier either, and has no 30-day bound', () => {
     const keys = loadAccessTokenKeys(
       { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'open' },
@@ -246,6 +282,9 @@ describe('access token keys', () => {
       'HS256 window closes in 5 h and no signing key is set.'
     );
     expect(signingGapReport(null, NOW)).toMatch(/nothing can be signed/);
+    expect(
+      signingGapReport({ secret: SECRET, untilSec: Number.MAX_SAFE_INTEGER, local: true }, NOW)
+    ).toMatch(/local override/);
     expect(signingGapReport({ secret: SECRET, untilSec: Number.MAX_SAFE_INTEGER }, NOW)).toMatch(
       /no deadline/
     );

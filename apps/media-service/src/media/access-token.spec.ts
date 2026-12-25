@@ -141,6 +141,18 @@ describe('ES256 access tokens (core-service signs, this service holds the public
     expect(subjectOfAccessToken(fresh, keys, UNTIL + 100)).toBe('alice');
   });
 
+  it('refuses to be built when a window is set and JWT_SECRET is empty', () => {
+    const pub = publicB64(issuer.publicKey);
+    for (const until of ['open', String(NOW + 60)]) {
+      expect(() =>
+        loadAccessKeys(
+          { JWT_SECRET: '', ACCESS_TOKEN_PUBLIC_KEY: pub, ACCESS_TOKEN_LEGACY_HS256_UNTIL: until },
+          NOW
+        )
+      ).toThrow(/JWT_SECRET is empty/);
+    }
+  });
+
   it('the open window has no deadline and no 30-day bound (rollout step 1)', () => {
     const keys = verifierKeys('open');
     const late = NOW + 365 * 24 * 3600;

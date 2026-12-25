@@ -89,8 +89,11 @@ refused signature leaves no orphan. Inside the last 24 hours of a numeric deadli
 
 ## What the lead provisions, once per estate (never an agent)
 
-Production and dev each get their OWN pair (dev's token must be refused by production). Generate, store as
-environment secrets, delete the file:
+Production and dev each get their OWN pair (dev's token must be refused by production). Generate, delete the file, and
+store **only what the step needs**: step 1 stores the public key and `ACCESS_TOKEN_LEGACY_HS256_UNTIL=open` (the signing
+key is stored at step 2, so it never sits in an environment that cannot use it). **No estate deploys this change until
+`ACCESS_TOKEN_PUBLIC_KEY` and `ACCESS_TOKEN_LEGACY_HS256_UNTIL=open` exist on BOTH environments**: the first is a
+`required` row (the deploy fails without it) and the render refuses a missing `open`.
 
 ```sh
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out access.pem

@@ -59,8 +59,15 @@ export function loadAccessKeys(env: NodeJS.ProcessEnv, nowSec: number): AccessKe
     }
   }
   if (untilSec !== null) {
-    if (env.JWT_SECRET) legacy = { secret: env.JWT_SECRET, untilSec };
-    else logger.error('[access-keys] a HS256 window is set but JWT_SECRET is empty');
+    if (!env.JWT_SECRET) {
+      // A window with no secret to verify it under is a misconfiguration to STOP on, never a quiet
+      // "no legacy token verifies".
+      logger.error('[access-keys] a HS256 window is set but JWT_SECRET is empty');
+      throw new Error(
+        'a HS256 window is set (ACCESS_TOKEN_LEGACY_HS256_UNTIL) but JWT_SECRET is empty'
+      );
+    }
+    legacy = { secret: env.JWT_SECRET, untilSec };
   }
   let publicKey: KeyObject | null = null;
   const publicB64 = env.ACCESS_TOKEN_PUBLIC_KEY?.trim();
