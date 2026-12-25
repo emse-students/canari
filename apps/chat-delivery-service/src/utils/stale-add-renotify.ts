@@ -98,3 +98,33 @@ export function pickRenotifyTargets(
   pick.overCap = Math.max(0, eligible.length - max);
   return pick;
 }
+
+/**
+ * The durable "a stale refusal awaits its device's lock release" marker of (group, refusing device).
+ *
+ * WHY: the refusing phone holds the group's add-lock while it settles its 409, and a device woken
+ * before the release finds it held and drops the request. The server cannot release that lock itself
+ * (it cannot tell the acquisition), so the wake hangs on the phone's OWN release by token: the 409
+ * records this marker and wakes nobody; `release-add-lock` takes it and wakes once the release
+ * succeeded. The marker's expiry is garbage collection only, never the mechanism. User ids are
+ * lower-cased so the two doors name the same key.
+ */
+export function staleRefusalMarkerKey(groupId: string, userId: string, deviceId: string): string {
+  return `stale_refusal_pending:${groupId}:${userId.trim().toLowerCase()}:${deviceId}`;
+}
+
+/** GC of the marker key only: an unreleased marker is simply never taken. */
+export const STALE_REFUSAL_MARKER_GC_SECONDS = 24 * 3600;
+
+/** Atomic get-and-delete of the marker (KEYS[1]): the value once, then nil, so two releases wake once. */
+export const STALE_REFUSAL_TAKE_LUA = `
+local v = redis.call('get', KEYS[1])
+if v then redis.call('del', KEYS[1]) end
+return v`;
+
+/** What the marker carries: the request that was refused and the server epoch of the refusal. */
+export interface StaleRefusalMarker {
+  requesterUserId: string;
+  requesterDeviceId: string;
+  epoch: number;
+}

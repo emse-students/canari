@@ -7083,14 +7083,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } finally {
             // 6. Release the Redis lock in all cases
             BackgroundWelcomeAnswer.releaseThenReport(
-                release = { releaseAddLock(ctx, secret, groupId, hold.token) },
+                release = {
+                    val released = releaseAddLock(ctx, secret, groupId, hold.token)
+                    if (released) Log.d(TAG, "processWelcomeRequestBackground: Redis lock released for group=$groupId")
+                    released
+                },
                 reason = refusalToReport,
                 report = { reportAdmissionRefused(ctx, secret, groupId, requesterUserId, requesterDeviceId, it) },
                 onNotReleased = {
                     Log.e(TAG, "processWelcomeRequestBackground: add-lock NOT released for group=$groupId, so the refusal ($it) is NOT reported - the request waits for this phone's app") // log-safe: a group id and a refusal token
                 },
             )
-            Log.d(TAG, "processWelcomeRequestBackground: Redis lock released for group=$groupId")
             // 7. Opportunistic: this device may also have pending messages - try to send them
             //    now that the app is awake, and notify if any remain.
             val remaining = drainOutboxBackground(this, this, ctx)
@@ -7201,7 +7204,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
                 Log.d(TAG, "releaseAddLock: HTTP $code group=$groupId by=${if (token != null) "token" else "owner-legacy"}")
-                code in 200..299
+                val ok = code in 200..299
+                // A release that did not take effect accuses HERE, whatever the caller does with it: the lock
+                // then stays held until its expiry, and a refusal waiting to be reported is not reported.
+                if (!ok) Log.w(TAG, "releaseAddLock: HTTP $code group=$groupId - the add-lock was NOT released")
+                ok
             } finally {
                 conn.disconnect()
             }

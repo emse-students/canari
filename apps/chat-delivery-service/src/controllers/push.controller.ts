@@ -44,6 +44,12 @@ import { PAYLOAD_RELATION, materializeDeliveries } from '../utils/queued-payload
 import { parseSessionId } from '../utils/session-id';
 import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls-frame-epoch';
 import { cutDeviceId, cutUserId } from '../utils/log-repeat';
+import {
+  STALE_REFUSAL_MARKER_GC_SECONDS,
+  STALE_REFUSAL_TAKE_LUA,
+  staleRefusalMarkerKey,
+  type StaleRefusalMarker,
+} from '../utils/stale-add-renotify';
 import { MessagingService, activationRefusalException } from '../services/messaging.service';
 import {
   buildEnvelopeAnswer,
@@ -421,14 +427,93 @@ export class PushController {
   }
 
   /**
+   * Records that `refuser` was refused a stale or stranding Add for `requester`, to be acted on by
+   * its add-lock release (see `sendWelcomeAndCommitPush`). Never throws: a lost marker leaves the
+   * request to the phone's app (or to its own report), and says so.
+   */
+  private async recordStaleRefusal(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    epoch: number | undefined,
+    traceId: string
+  ): Promise<void> {
+    this.logger.debug(
+      `[BG_WELCOME][${traceId}] recording the stale refusal of ${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)} group=${groupId} epoch=${epoch}`
+    );
+    if (typeof epoch !== 'number' || !Number.isFinite(epoch)) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] the refusal carried no server epoch - no marker, nobody will be re-notified by the release`
+      );
+      return;
+    }
+    try {
+      const marker: StaleRefusalMarker = {
+        requesterUserId: requester.userId,
+        requesterDeviceId: requester.deviceId,
+        epoch,
+      };
+      await this.redis.set(
+        staleRefusalMarkerKey(groupId, refuser.userId, refuser.deviceId),
+        JSON.stringify(marker),
+        'EX',
+        STALE_REFUSAL_MARKER_GC_SECONDS
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] stale-refusal marker NOT recorded, the release will not re-notify: ${String(e)}`
+      );
+    }
+  }
+
+  /**
+   * Takes the marker of `holder` (atomically, once) after a SUCCESSFUL add-lock release and wakes the
+   * group's current devices for the refused request. Not awaited by the caller, never rejects.
+   */
+  private async renotifyAfterRelease(
+    groupId: string,
+    holder: { userId: string; deviceId: string },
+    traceId: string
+  ): Promise<void> {
+    try {
+      const raw = await this.redis.eval(
+        STALE_REFUSAL_TAKE_LUA,
+        1,
+        staleRefusalMarkerKey(groupId, holder.userId, holder.deviceId)
+      );
+      if (typeof raw !== 'string') {
+        this.logger.debug(
+          `[BG_WELCOME][${traceId}] release without a stale-refusal marker - nobody re-notified`
+        );
+        return;
+      }
+      const marker = JSON.parse(raw) as StaleRefusalMarker;
+      this.logger.log(
+        `[BG_WELCOME][${traceId}] add-lock released after a stale refusal group=${groupId} - re-notifying the current devices`
+      );
+      await this.messagingService.renotifyAfterPhoneRefusal(
+        groupId,
+        holder,
+        { userId: marker.requesterUserId, deviceId: marker.requesterDeviceId },
+        traceId
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] re-notification after the release failed: ${String(e)}`
+      );
+    }
+  }
+
+  /**
    * A SHUT PHONE REFUSING A WELCOME REQUEST ON ITS OWN, BEFORE ANY COMMIT IS SENT, tells the server
    * (2026-12-25). The native prepare refuses `catch-up-too-far` (the stale base cannot be caught up
    * without stranding a queued frame) or `queued-frame-would-strand`; the server saw nothing, so
    * the request waited for that phone's app, which may stay shut for days (charter principle 2).
    * The report wakes the group's other CURRENT devices (`renotifyCurrentMembersOfStaleAdd`: only
-   * while the ask is open, once per server epoch). It is the ONLY waker for these refusals: the phone
-   * sends it AFTER its own token release of the add-lock succeeded (a woken device would otherwise
-   * find it held and drop the request); a failed release reports nothing. A wake that reached nobody
+   * while the ask is open, once per server epoch). The phone sends it AFTER its own token release of
+   * the add-lock succeeded (a woken device would otherwise find it held and drop the request); a
+   * failed release reports nothing. The other waker is `release-add-lock` itself, for a build that
+   * does not report (it takes the marker the 409 recorded); the claim dedups the two. A wake that reached nobody
    * releases its claim, so a later report at the same epoch may wake again; that is bounded by the
    * route's throttler.
    *
@@ -1380,6 +1465,15 @@ export class PushController {
       token,
       body.owed
     );
+    // A STALE REFUSAL AWAITS THIS RELEASE (recorded at the 409): now that the lock is really free, the
+    // group's current devices are asked. Only on a release that took effect; answered at once.
+    if (released) {
+      void this.renotifyAfterRelease(
+        groupId,
+        { userId, deviceId },
+        `bg-rel-${crypto.randomUUID().slice(0, 8)}`
+      );
+    }
     return { released };
   }
 
@@ -1602,13 +1696,26 @@ export class PushController {
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
       if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
-      // NO WAKE HERE, ON PURPOSE. A stale base or a queue the Add would strand says THIS phone is
-      // behind its group, and the group's other devices should answer instead - but the refusing
-      // phone still holds the group's add-lock while it settles this 409, and a device woken now
-      // would read `acquired=false` and DROP the request with the once-per-epoch claim spent. Only
-      // the phone knows when its own release (by token) is done, so it reports the refusal AFTER
-      // that, on `mls/push/admission-refused`, which wakes. The server must not release a lock it
-      // cannot tell the acquisition of: an owner release would also delete a foreground's newer one.
+      // NO WAKE HERE, ON PURPOSE: a stale base or a queue the Add would strand says THIS phone is
+      // behind its group and the other devices should answer, but the refusing phone still holds the
+      // group's add-lock while it settles this 409, and a device woken now would read
+      // `acquired=false` and DROP the request with the once-per-epoch claim spent. The server must
+      // not release a lock it cannot tell the acquisition of (an owner release would delete a
+      // foreground's newer one). So the wake hangs on the phone's OWN release by token: this records
+      // a durable marker, `release-add-lock` takes it and wakes once that release succeeded, and a
+      // new build also reports on `admission-refused` (the once-per-epoch claim dedups the two).
+      if (
+        validation.reason === 'epoch_mismatch' ||
+        validation.reason === QUEUED_FRAME_WOULD_STRAND_REASON
+      ) {
+        await this.recordStaleRefusal(
+          groupId,
+          { userId, deviceId },
+          { userId: targetUserId, deviceId: targetDeviceId },
+          validation.currentEpoch,
+          traceId
+        );
+      }
       throw backgroundWelcomeRefusal({
         status: 'rejected',
         reason: validation.reason ?? 'unspecified',

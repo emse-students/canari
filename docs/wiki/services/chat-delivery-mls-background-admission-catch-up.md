@@ -99,11 +99,19 @@ stale phone's app (charter principle 2).
   device that asks for it meanwhile reads `acquired=false` and DROPS the request, with the claim already spent.
   So the phone reports ONLY AFTER its own release by token succeeded (`BackgroundWelcomeAnswer.releaseThenReport`,
   tested on the JVM); a failed release reports nothing and logs at error, and the request waits for the phone's
-  app as before. The route is the ONLY waker: `send-welcome-and-commit` no longer wakes on `epoch_mismatch` or
-  `queued_frame_would_strand` itself (its only caller is this Android path; the web and iOS go through the JWT
-  commit route, which never woke). A server-side release was tried and refused on review: it can only release
-  by owner, which would delete a newer acquisition of the same device (a foreground's) in the middle of its
-  Add. The route answers at once and wakes in the background; a wake that reached nobody releases its claim,
+  app as before. `send-welcome-and-commit` itself wakes
+  nobody on `epoch_mismatch` or `queued_frame_would_strand`: it records a durable marker
+  `stale_refusal_pending:<group>:<refuser>:<device>` (request + epoch; its 24 h expiry is garbage collection,
+  never the mechanism), and `release-add-lock` takes it atomically (Lua get-and-delete) when the release TOOK
+  EFFECT and calls the same `renotifyAfterPhoneRefusal`. That is how builds that predate the report (1.12.3
+  lost the server wake with this change) are still re-notified, hanging on the release, not on a delay. A new
+  phone does both (release, then report); the once-per-epoch claim wakes once. 409 without a release, a release
+  without a marker, or a release that did not take effect wake nobody. A server-side release was tried and
+  refused on review: it can only release by owner, which would delete a newer acquisition of the same device
+  (a foreground's) in the middle of its Add. The only caller of `send-welcome-and-commit` is this Android path
+  (web and iOS commit through the JWT route, which never woke). A contract spec pins the server allowlist to the
+  Kotlin `REPORTED_REFUSALS` and the Android wiring's source shape.
+  The route answers at once and wakes in the background; a wake that reached nobody releases its claim,
   so a later report at the same epoch may wake again, bounded by the throttler.
   The report is best effort and not retried: a lost one leaves the request to the phone's app, as before; the
   phone repeats it only when the ask is replayed, and the claim makes that at most one wake per epoch.

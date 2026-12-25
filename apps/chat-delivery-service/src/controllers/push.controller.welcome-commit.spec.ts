@@ -40,6 +40,9 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const sendMessage = jest.fn();
   const renotify = jest.fn();
   const redisEval = jest.fn();
+  const redisSet = jest.fn();
+  const markers = new Map<string, string>();
+  let lockReleased = 1;
   const renotifyAfterPhoneRefusal = jest.fn();
   const assertCallerActsOnGroup = jest.fn();
   const messagingService = {
@@ -75,7 +78,22 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     sendWelcome.mockResolvedValue(undefined);
     sendMessage.mockResolvedValue(undefined);
     renotify.mockResolvedValue({ woken: 0, reason: 'woken' });
-    redisEval.mockResolvedValue(1);
+    // A tiny stateful double: the marker is a key written by `set` and taken (once) by its Lua; every
+    // other script (the add-lock release) answers 1 unless a test says it did not take effect.
+    markers.clear();
+    lockReleased = 1;
+    redisSet.mockImplementation(async (key: string, value: string) => {
+      markers.set(key, value);
+      return 'OK';
+    });
+    redisEval.mockImplementation(async (script: string, _n: number, key: string) => {
+      if (script.includes("redis.call('get', KEYS[1])") && script.includes('return v')) {
+        const v = markers.get(key) ?? null;
+        markers.delete(key);
+        return v;
+      }
+      return lockReleased;
+    });
     renotifyAfterPhoneRefusal.mockResolvedValue({ woken: 1, reason: 'woken' });
     assertCallerActsOnGroup.mockResolvedValue(undefined);
 
@@ -86,7 +104,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
         { provide: getRepositoryToken(QueuedMessage), useValue: emptyRepo() },
         { provide: getRepositoryToken(KeyPackage), useValue: emptyRepo() },
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
-        { provide: 'REDIS_CLIENT', useValue: { eval: redisEval } },
+        { provide: 'REDIS_CLIENT', useValue: { eval: redisEval, set: redisSet } },
         { provide: MessagingService, useValue: messagingService },
       ],
     })
@@ -244,20 +262,98 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it.each(['epoch_mismatch', 'queued_frame_would_strand'])(
-    'wakes nobody and frees no lock on a %s refusal: the phone reports after its own release',
-    async (reason) => {
+  describe('a stale refusal wakes the current devices on the refuser add-lock RELEASE, not before', () => {
+    const release = () =>
+      controller.releaseAddLockPush(AUTH, {
+        userId: 'u1',
+        deviceId: 'd1',
+        groupId: 'g1',
+        token: 'tok',
+      });
+    const refuse = async (reason: string) => {
       validateCommit.mockResolvedValue({ accepted: false, reason, currentEpoch: 9 });
+      await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+    };
+    const flush = () => new Promise((r) => setImmediate(r));
 
-      const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
-      await new Promise((r) => setImmediate(r));
+    it.each(['epoch_mismatch', 'queued_frame_would_strand'])(
+      'a %s 409 wakes nobody; the release then wakes exactly once',
+      async (reason) => {
+        await refuse(reason);
+        await flush();
+        expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+        expect(renotify).not.toHaveBeenCalled();
 
-      expect(refusal.status).toBe(409);
-      expect(renotify).not.toHaveBeenCalled();
-      // No server-side release: an owner release would delete a newer acquisition of the device.
-      expect(redisEval).not.toHaveBeenCalled();
-    }
-  );
+        await expect(release()).resolves.toEqual({ released: true });
+        await flush();
+        await release();
+        await flush();
+
+        // The second release finds no marker: taken atomically, once.
+        expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(1);
+        expect(renotifyAfterPhoneRefusal).toHaveBeenCalledWith(
+          'g1',
+          { userId: 'u1', deviceId: 'd1' },
+          { userId: 'u2', deviceId: 'd2' },
+          expect.any(String)
+        );
+      }
+    );
+
+    it('a 409 with no release wakes nobody', async () => {
+      await refuse('epoch_mismatch');
+      await flush();
+
+      expect(markers.size).toBe(1);
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
+
+    it('a release with no marker wakes nobody', async () => {
+      await release();
+      await flush();
+
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
+
+    it('a release that did not take effect leaves the marker and wakes nobody', async () => {
+      await refuse('epoch_mismatch');
+      lockReleased = 0;
+
+      await expect(release()).resolves.toEqual({ released: false });
+      await flush();
+
+      expect(markers.size).toBe(1);
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
+
+    it('a release then the new phone report both ask the service, whose once-per-epoch claim wakes once', async () => {
+      await refuse('epoch_mismatch');
+      await release();
+      await flush();
+      await controller.reportAdmissionRefusedPush(AUTH, {
+        userId: 'u1',
+        deviceId: 'd1',
+        groupId: 'g1',
+        requesterUserId: 'u2',
+        requesterDeviceId: 'd2',
+        refusal: 'epoch_mismatch',
+      });
+      await flush();
+
+      // Both doors name the SAME (group, refuser, requester): the claim keys on the requester and the
+      // epoch the service reads, so the second asks and wakes nobody (messaging.stale-add-renotify.spec).
+      expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(2);
+      const [first, second] = renotifyAfterPhoneRefusal.mock.calls as unknown[][];
+      expect(first.slice(0, 3)).toEqual(second.slice(0, 3));
+    });
+
+    it('records no marker, and says so, when the refusal carries no epoch', async () => {
+      validateCommit.mockResolvedValue({ accepted: false, reason: 'epoch_mismatch' });
+      await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+
+      expect(markers.size).toBe(0);
+    });
+  });
 
   it('answers a commit racing another with 409 and a typed concurrent_commit', async () => {
     validateCommit.mockResolvedValue({
