@@ -249,6 +249,13 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
+  // answered, so it goes with their account, answer by answer; the manager who wrote it is
+  // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
+  'submissions.reviewStatus': { action: 'delete', via: 'userId' },
+  'submissions.reviewNote': { action: 'delete', via: 'userId' },
+  'submissions.reviewedAt': { action: 'delete', via: 'userId' },
+  'submissions.reviewedBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -1067,7 +1074,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL,
+           "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
+           WHERE "userId" = $1`,
+  },
+  {
+    label: 'submissions_reviewed_by',
+    sql: `UPDATE submissions SET "reviewedBy" = $2 WHERE "reviewedBy" = $1`,
   },
   {
     label: 'submissions_settled_by',

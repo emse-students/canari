@@ -239,6 +239,7 @@ import { receivedStatus } from '../users/entities/purchase-record.entity';
 import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { toManagerView, toSubmitterView, type OwnAnswerView } from './submission.projection';
 import { respondentGroupRefusal, respondentIds } from './form-respondents';
+import type { ReviewPatch } from './answer-review';
 import {
   askedFields,
   askedGuestFields,
@@ -8481,6 +8482,64 @@ export class FormsService {
         ),
       };
     });
+  }
+
+  /**
+   * A MANAGER REVIEWS ONE ANSWER (G-REVIEW, `answer-review.ts`): sets or clears its status and its
+   * private note. The caller has already been parsed (`parseReviewPatch`); the reader gate runs
+   * HERE so no route can reach the write without it. Refused `409 FORM_REVIEW_ANONYMOUS` on an
+   * anonymous form (no person to judge), `404` on an answer that is not this form's. Writes who and
+   * when with the change, and answers the manager's view of the row's review.
+   */
+  async reviewSubmission(
+    formId: string,
+    submissionId: string,
+    callerId: string,
+    isGlobalAdmin: boolean,
+    patch: ReviewPatch
+  ): Promise<{
+    reviewStatus: string | null;
+    reviewNote: string | null;
+    reviewedAt: Date | null;
+  }> {
+    this.logger.debug(
+      `[FORMS] review of submission ${submissionId.slice(0, 8)} on form ${formId.slice(0, 8)} by ${callerId.slice(0, 8)}: ` +
+        `status=${'status' in patch ? (patch.status ?? 'cleared') : 'kept'} note=${'note' in patch ? (patch.note ? 'set' : 'cleared') : 'kept'}`
+    );
+    const form = await this.assertFormAnswersReader(formId, callerId, isGlobalAdmin);
+    if (form.anonymous) {
+      this.logger.log(
+        `[FORMS] review of submission ${submissionId.slice(0, 8)} refused: form ${formId.slice(0, 8)} is anonymous`
+      );
+      throw new ConflictException(formAreaRefusal('FORM_REVIEW_ANONYMOUS'));
+    }
+    const sub = await this.submissionRepo.findOne({ where: { id: submissionId, formId } });
+    if (!sub) {
+      this.logger.log(
+        `[FORMS] review refused: submission ${submissionId.slice(0, 8)} is not on form ${formId.slice(0, 8)}`
+      );
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
+    }
+    const reviewedAt = new Date();
+    const next = {
+      reviewStatus: 'status' in patch ? (patch.status ?? null) : sub.reviewStatus,
+      reviewNote: 'note' in patch ? (patch.note ?? null) : sub.reviewNote,
+    };
+    // A review emptied of both parts is no review: nobody is shown as "reviewed" with nothing in it.
+    const empty = next.reviewStatus === null && next.reviewNote === null;
+    await this.submissionRepo.update(
+      { id: submissionId, formId },
+      {
+        ...next,
+        reviewedBy: empty ? null : callerId,
+        reviewedAt: empty ? null : reviewedAt,
+      }
+    );
+    this.logger.log(
+      `[FORMS] submission ${submissionId.slice(0, 8)} of form ${formId.slice(0, 8)} reviewed by ${callerId.slice(0, 8)}: ` +
+        `status=${next.reviewStatus ?? 'none'} note=${next.reviewNote ? 'yes' : 'no'}`
+    );
+    return { ...next, reviewedAt: empty ? null : reviewedAt };
   }
 
   /**
