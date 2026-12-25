@@ -12,7 +12,7 @@ Reading that settles it: pre-release on the Mi 9T, link shaped with the TCP shap
 
 ### P2 - a video's sound ran ahead of its picture: fixed (holes restored, a constant 30 fps), owed the phones' own readings
 
-Fixed in #3058 ([video-preparation](../frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes)); shipped in `v1.6.6`. Owed: the `tools/video-av-sync` rows through the Mi 9T's and iPhone 12's own encoders and decoders (the restore rests on one decoded chunk per packet, checked by a `console.error` never observed there) and the pre-pass decode timed on a phone; no row is recorded in device-verification. The CI row on a committed AAC source is built (`committed-aac-96`, step of `Test Frontend (Svelte)`, [README](../../../tools/video-av-sync/README.md)).
+Fixed in #3058 ([video-preparation](../frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes)); shipped in `v1.6.6`. Owed: the `tools/video-av-sync` rows through the Mi 9T's own encoder and decoder (the iPhone 12 leg is dropped, 2026-12-24: the bench iPhone is not detected) (the restore rests on one decoded chunk per packet, checked by a `console.error` never observed there) and the pre-pass decode timed on a phone; no row is recorded in device-verification. The CI row on a committed AAC source is built (`committed-aac-96`, step of `Test Frontend (Svelte)`, [README](../../../tools/video-av-sync/README.md)).
 
 ### P3 - the video speaker follows the device volume: both producers built, owed the phones' readings
 

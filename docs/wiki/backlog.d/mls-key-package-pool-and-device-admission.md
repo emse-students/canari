@@ -1,6 +1,6 @@
 ## P2 - MLS key-package pool and device admission
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -22,7 +22,7 @@ Decided (user, 2026-10-14): a Remove holds, answering peers withhold every membe
 Conversations refresh their leaves and drop revoked devices ([mls-protocol](../protocols/mls-protocol.md#the-periodic-leaf-refresh)); two halves are deferred for key groups.
 
 - **The refresh (not built).** Seeds rotate on departures only (`graineOutboundVerdict`), so a refresh would not mint a seed, but it moves the epoch: every sender's next send REDISTRIBUTES its seed (one frame per sender per refresh), and a redistributed session takes the reused caps (50 messages, 24 h FROM ITS MINT). Owed before turning it on: a redistribution that does not tighten the caps for a refresh-only epoch move (or caps counted from the redistribution), and the rotation rate re-measured with it. Target: one refresh per active device per week.
-- **The revoked device's leaf (BUILT, shipped since `v1.5.1`).** The roster pass asks `POST mls/groups/:groupId/revoked-leaves` and removes the revoked devices' leaves, staged on the published branch ([mls-protocol](../protocols/mls-protocol.md#a-revoked-devices-leaf-is-removed-from-every-conversation)). Owed: the dev row that revokes a device of a community member and reads the key group's tree afterwards (the 400 fix of 2026-10-28 is owed its re-run). It runs on every community load; the revoking device itself triggers no pass. Scope is the binding (a key group's device rows); `dm_revoked_device_groups` (chat-delivery migration 041) widens it, built as its own draft PR, reaching production only with the user's yes at a stable.
+- **The revoked device's leaf (BUILT, shipped since `v1.5.1`).** The roster pass asks `POST mls/groups/:groupId/revoked-leaves` and removes the revoked devices' leaves, staged on the published branch ([mls-protocol](../protocols/mls-protocol.md#a-revoked-devices-leaf-is-removed-from-every-conversation)). Owed: the dev row that revokes a device of a community member and reads the key group's tree afterwards (the 400 fix of 2026-10-28 is owed its re-run). It runs on every community load; the revoking device itself triggers no pass. Scope is the binding (a key group's device rows); `dm_revoked_device_groups` (chat-delivery migration 041) widens it, shipped (#2640; the migration carries no hold marker).
 
 ### P2 - what the key-package claim fix left: the sweep claims before reading the tree, and the empty-pool WARN fires once per serve
 
