@@ -4539,14 +4539,14 @@ mod tests {
         );
     }
 
-    /// A state with a real JWT secret and the given suspension, serving `/ws` on a free port.
+    /// A state with a legacy-window key set (secret `jwt-secret`) and the given suspension, serving `/ws` on a free port.
     async fn serve_calls(
         suspension: Arc<suspension::Suspension<SignalMessage>>,
     ) -> (Arc<AppState>, impl Fn(&str) -> String) {
         let state = Arc::new(AppState {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
-            jwt_secret: "jwt-secret".to_string(),
+            access_keys: AccessKeys::legacy_for_tests("jwt-secret"),
             call_room_secret: "secret".to_string(),
             p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
             keepalive: std::time::Duration::from_secs(30),
