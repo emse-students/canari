@@ -637,6 +637,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     await client.query(
       `ALTER TABLE association_calendar_events ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'pending'`
     );
+    // The series the queue also counts (moved sessions waiting): migration 249, whose table takes its
+    // uuid default from `uuid-ossp`, as production's `synchronize` prerequisites install it.
+    await client.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
+    await client.query(migration('249_calendar_event_recurrence.sql'));
     await client.query(
       `INSERT INTO association_calendar_events ("associationId", status) VALUES
          ($1, 'pending'), ($1, 'validated'), ($2, 'pending'), ($3, 'pending')`,

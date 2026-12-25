@@ -85,7 +85,7 @@
   import { Log } from '$lib/utils/Log';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { isPhotoRef } from '$lib/utils/portablePicture';
-  import type { MediaBatchStack } from '$lib/utils/chat/mediaBatchGrouping';
+  import { stackFolder, type MediaBatchStack } from '$lib/utils/chat/mediaBatchGrouping';
   import {
     canStartReplySwipe,
     createReplySwipeGesture,
@@ -538,6 +538,19 @@
       (mediaRef.type === 'image' || mediaRef.type === 'video') &&
       !!textContent &&
       !isDeleted
+  );
+
+  /**
+   * The height the folder tabs of a captioned stack take above its front photo (0 when there are
+   * none). The bubble's own background must start BELOW it: painted from the bubble's top edge it
+   * showed as grey behind and beside the narrower tabs, with the grouped corner radii on top
+   * (owner, 2026-12-25). Under a reply quote the pile is not at the bubble's top, so it keeps the
+   * plain background.
+   */
+  const pileReserveRem = $derived(
+    bleedsMedia && mediaStack && !effectiveReplyTo
+      ? stackFolder(mediaStack.members.length).reserveRem
+      : 0
   );
 
   // Poll message: rendered as a self-contained card (no bubble chrome). The live
@@ -1477,10 +1490,11 @@
                 )} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : isOwn
-                ? 'text-bubble-out-text bg-bubble-out'
-                : 'text-text-main bg-bubble-in'} {isHighlighted
+                ? `text-bubble-out-text ${pileReserveRem ? 'bubble-pile before:rounded-t-bubble before:bg-bubble-out' : 'bg-bubble-out'}`
+                : `text-text-main ${pileReserveRem ? 'bubble-pile before:rounded-t-bubble before:bg-bubble-in' : 'bg-bubble-in'}`} {isHighlighted
               ? 'ring-accent/80 animate-pulse ring-2 ring-offset-2 ring-offset-transparent'
               : ''} {shouldAnimate ? 'motion-bubble-in' : ''}"
+            style={pileReserveRem ? `--pile-reserve: ${pileReserveRem}rem` : undefined}
           >
             {#if pollEnvelope && pollSpec && pollMeta}
               <ChannelPoll

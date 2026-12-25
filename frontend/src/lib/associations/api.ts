@@ -24,6 +24,7 @@ import type { Form } from '$lib/forms/api';
 import type { PublishedCarte } from '$lib/carte/publish';
 import type { PriceMatrix } from '$lib/pricing/priceMatrix';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
+import type { RecurrenceRule } from '$lib/calendar/recurrence';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { assertWithinRequestBudget } from '$lib/utils/mediaRequestLimits';
 import { downloadSheetMedia, type SheetMediaRef } from '$lib/calendar/monthMedia';
@@ -505,6 +506,37 @@ export interface AssociationCalendarEvent {
    * every reader like a post's; `null` (or absent, from an older server) when it carries none.
    */
   reach?: InstitutionReach | null;
+  /**
+   * THE REPETITION of a recurring event (owner, 2026-12-24), `null`/absent on a single one. A series
+   * is ONE event with ONE id (linking, validating, deleting and the form all take it); read with
+   * `occurrences`, each row of it is one SESSION (see `occurrenceKey`).
+   */
+  recurrence?: RecurrenceRule | null;
+  /**
+   * Present on a session of a series read with `occurrences`: `t<ms>` of its ORIGINAL instant, the
+   * identity a session keeps when it is moved (and the personal layer's). A list keys its rows by
+   * {@link eventKey}, never by `id` alone: every session shares the series id.
+   */
+  occurrenceKey?: string;
+  /** The session's original instant, ISO; `startsAt` is where it is NOW (they differ once it is moved). */
+  originalStartsAt?: string;
+  /** The session was moved or reworded by an exception. */
+  occurrenceChanged?: boolean;
+  /** A move of this session waits for the BDE (shown to who may see pending work; the session keeps its original time for everyone else). */
+  movePending?: boolean;
+  /** A move of this session was refused: it stays at its original time. */
+  moveRejected?: boolean;
+  moveRejectionReason?: string | null;
+  /**
+   * The series as STORED (its first session and its own title): what an editor opened on a session
+   * seeds its form from, so saving never rewrites the series with one session's values.
+   */
+  series?: {
+    startsAt: string;
+    endsAt: string | null;
+    title: string;
+    description: string | null;
+  };
 }
 
 /** Row from `GET /api/associations/calendar/feed` (aggregated agenda). */
@@ -547,6 +579,8 @@ export interface CreateAssociationCalendarEventPayload {
   presentation?: AssociationCalendarEventPresentation;
   /** MANDATORY when the owner is an institution, refused otherwise (owner, 2026-11-13). */
   reach?: InstitutionReach;
+  /** Makes the event a series; `startsAt` is its first session, `until` is mandatory. */
+  recurrence?: RecurrenceRule;
   /** The organiser's "Inscription" (owner, 2026-12-24): omitted = none. */
   participationMode?: 'none' | 'simple' | 'form';
   /** The seat limit of "simple" mode. */
@@ -569,6 +603,11 @@ export interface UpdateAssociationCalendarEventPayload {
   /** The seat limit of "simple" mode; `null` removes it, omitted leaves it as stored. */
   participantLimit?: number | null;
   linkedFormId?: string | null;
+  /**
+   * The repetition, replaced (a rule) or removed (`null`). A change sends a validated series back to
+   * validation and forgets its exceptions. Organiser side only.
+   */
+  recurrence?: RecurrenceRule | null;
   /**
    * The co-organisers the form now names, accepted and pending included (D39): a new one is asked,
    * a pending one left out is withdrawn, an accepted one left out is ended. Omit to leave unchanged
@@ -957,9 +996,17 @@ export async function listMembers(associationId: string): Promise<AssociationMem
  */
 export async function listAssociationCalendarEvents(
   associationId: string,
-  opts?: { from?: string; to?: string; includePending?: boolean; includeRejected?: boolean }
+  opts?: {
+    from?: string;
+    to?: string;
+    includePending?: boolean;
+    includeRejected?: boolean;
+    /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
+    occurrences?: boolean;
+  }
 ): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
+  if (opts?.occurrences) q.set('occurrences', '1');
   if (opts?.from) q.set('from', opts.from);
   if (opts?.to) q.set('to', opts.to);
   if (opts?.includePending) q.set('includePending', 'true');
@@ -980,8 +1027,11 @@ export async function listAggregatedCalendarFeed(opts: {
   formation?: Formation | null;
   /** Opt-in: includes pending events (honoured only for proposers/BDE/admin). Never passed for the PDF export. */
   includePending?: boolean;
+  /** One row per SESSION of a recurring event instead of one per event (key them by `eventKey`). */
+  occurrences?: boolean;
 }): Promise<AssociationCalendarFeedEvent[]> {
   const q = new URLSearchParams();
+  if (opts.occurrences) q.set('occurrences', '1');
   q.set('from', opts.from);
   q.set('to', opts.to);
   if (opts.associationId?.trim()) q.set('associationId', opts.associationId.trim());
@@ -996,9 +1046,14 @@ export async function listAggregatedCalendarFeed(opts: {
  * push names an event this way). The server's agenda rules decide: an event the reader may not see
  * and one that is gone are the same 404.
  */
-export async function getCalendarEventById(eventId: string): Promise<AssociationCalendarFeedEvent> {
+export async function getCalendarEventById(
+  eventId: string,
+  /** One session of a series (`t<ms>`); without it a series answers its next session. */
+  occurrenceKey?: string
+): Promise<AssociationCalendarFeedEvent> {
+  const q = occurrenceKey ? `?occurrence=${encodeURIComponent(occurrenceKey)}` : '';
   return request<AssociationCalendarFeedEvent>(
-    `/api/associations/calendar/events/${encodeURIComponent(eventId)}`
+    `/api/associations/calendar/events/${encodeURIComponent(eventId)}${q}`
   );
 }
 
@@ -1164,6 +1219,79 @@ export async function deleteAssociationCalendarEvent(
   );
 }
 
+/** What `PUT .../occurrences/:key` takes: the difference of one session (or it and the following) from the series. */
+export interface CalendarOccurrenceChange {
+  scope: 'one' | 'following';
+  cancelled?: boolean;
+  title?: string;
+  description?: string;
+  /** Wall-clock minutes the session moves by (negative = earlier), at most a week. */
+  shiftMinutes?: number;
+  /** Wall-clock minutes the session lasts. */
+  durationMinutes?: number;
+}
+
+const occurrenceUrl = (associationId: string, eventId: string, key: string) =>
+  `/api/associations/${encodeURIComponent(associationId)}/events/${encodeURIComponent(eventId)}/occurrences/${encodeURIComponent(key)}`;
+
+/**
+ * Changes one session of a series, or it and the following ones (owner, 2026-12-24). A MOVE of a
+ * validated series waits for the BDE, alone; a cancel or a reword does not.
+ */
+export async function setCalendarOccurrence(
+  associationId: string,
+  eventId: string,
+  key: string,
+  change: CalendarOccurrenceChange
+): Promise<AssociationCalendarEvent> {
+  const event = await request<AssociationCalendarEvent>(
+    occurrenceUrl(associationId, eventId, key),
+    {
+      method: 'PUT',
+      body: JSON.stringify(change),
+    }
+  );
+  void loadAdminQueueCounts();
+  return event;
+}
+
+/** Puts a session back as the series says: removes the change of `scope` keyed by it. */
+export async function clearCalendarOccurrence(
+  associationId: string,
+  eventId: string,
+  key: string,
+  scope: 'one' | 'following'
+): Promise<{ restored: boolean }> {
+  const result = await request<{ restored: boolean }>(
+    `${occurrenceUrl(associationId, eventId, key)}?scope=${scope}`,
+    { method: 'DELETE' }
+  );
+  void loadAdminQueueCounts();
+  return result;
+}
+
+/** Validates (or, with `reject`, refuses) a moved session of a validated series (BDE or global admin). */
+export async function decideCalendarOccurrenceMove(
+  associationId: string,
+  eventId: string,
+  key: string,
+  scope: 'one' | 'following',
+  verdict: 'validate' | 'reject',
+  reason?: string
+): Promise<{ ok: boolean; changed: boolean }> {
+  const result = await request<{ ok: boolean; changed: boolean }>(
+    verdict === 'validate'
+      ? `${occurrenceUrl(associationId, eventId, key)}/validate?scope=${scope}`
+      : `${occurrenceUrl(associationId, eventId, key)}/reject?scope=${scope}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(verdict === 'reject' ? { reason: reason?.trim() || undefined } : {}),
+    }
+  );
+  void loadAdminQueueCounts();
+  return result;
+}
+
 export async function validateAssociationCalendarEvent(
   associationId: string,
   eventId: string
@@ -1234,6 +1362,17 @@ export interface PendingCalendarEvent extends AssociationCalendarFeedEvent {
    * event's association reaches (WP6c step 2). The validate and reject buttons follow it alone.
    */
   canValidate: boolean;
+  /** The moved sessions of a series that wait for an answer; the series itself may be validated already. */
+  pendingMoves?: PendingCalendarMove[];
+}
+
+/** One moved session waiting for the BDE: where it was and where it would go. */
+export interface PendingCalendarMove {
+  key: string;
+  scope: 'one' | 'following';
+  originalStartsAt: string;
+  startsAt: string;
+  endsAt: string | null;
 }
 
 /** Response shape for the pending-events queue. */
@@ -4377,7 +4516,13 @@ export async function listMonthSheetEvents(
   spaceIds: string[],
   window: { from: string; to: string }
 ): Promise<AssociationCalendarFeedEvent[]> {
-  const q = new URLSearchParams({ spaceIds: spaceIds.join(','), from: window.from, to: window.to });
+  // `occurrences`: a poster draws EVERY session of a series (this client keys its rows by eventKey).
+  const q = new URLSearchParams({
+    spaceIds: spaceIds.join(','),
+    from: window.from,
+    to: window.to,
+    occurrences: '1',
+  });
   return request<AssociationCalendarFeedEvent[]>(`${MONTHS}/editor/events?${q.toString()}`);
 }
 

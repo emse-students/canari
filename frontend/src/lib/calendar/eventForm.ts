@@ -12,6 +12,14 @@ import type {
 import { DAY_STARTS_AT_HOUR } from './feedEvents';
 import type { ParticipationMode, ParticipationState } from './eventParticipation';
 import {
+  blankRecurrenceDraft,
+  recurrenceDraftFrom,
+  recurrencePayload,
+  recurrenceRefusal,
+  type RecurrenceDraft,
+  type RecurrenceRule,
+} from './recurrence';
+import {
   emptyReachDraft,
   isReachComplete,
   plainReach,
@@ -91,6 +99,12 @@ export interface EventFormValues {
    * ticked space the audience no longer holds, and that is not a choice (review of #3314).
    */
   reachTouched: boolean;
+  /**
+   * THE REPETITION (owner, 2026-12-24): "Repeat this event" with its weekdays, its step in weeks and
+   * its MANDATORY end date. The first session is `start`. An edit sends it from the organiser side
+   * only (E2: the date is the organiser's), and a break never repeats.
+   */
+  recurrence: RecurrenceDraft;
 }
 
 /** The half of the form that arrives after the rest: the co-organisers (D39) and the side (E2). */
@@ -279,7 +293,33 @@ export function validateEventForm(
   if (reachBlocksSave(values, caps)) {
     return { ok: false, message: m.event_reach_required };
   }
+  const repeat = repeatsOnSave(values) ? recurrenceRefusal(values.recurrence, values.start) : null;
+  if (repeat) return { ok: false, message: repeat };
   return { ok: true };
+}
+
+/** Whether this form's repetition is part of what a save sends: switched on, on an event (never a break). */
+function repeatsOnSave(values: EventFormValues): boolean {
+  return values.recurrence.enabled && values.kind !== 'break';
+}
+
+/** The repetition a CREATE carries, or nothing. */
+function recurrenceOnCreate(values: EventFormValues): { recurrence: RecurrenceRule } | object {
+  const rule = repeatsOnSave(values) ? recurrencePayload(values.recurrence) : null;
+  return rule ? { recurrence: rule } : {};
+}
+
+/**
+ * The repetition an UPDATE carries: the rule while it is on, `null` when an existing series was
+ * switched off (so the event becomes a single one), nothing on an event that never repeated. The
+ * organiser's only (E2), like the date it is anchored on.
+ */
+function recurrenceOnUpdate(
+  values: EventFormValues
+): { recurrence: RecurrenceRule | null } | object {
+  if (values.writeSide !== 'organiser') return {};
+  if (repeatsOnSave(values)) return { recurrence: recurrencePayload(values.recurrence) };
+  return values.recurrence.stored ? { recurrence: null } : {};
 }
 
 /** `datetime-local` text to the instant the server stores, or `undefined` for an empty end. */
@@ -309,6 +349,7 @@ export function toCreatePayload(
     coOwnerIds: neutral ? [] : values.coOwnerIds,
     ...(caps.canSetKind ? { kind: values.kind } : {}),
     ...(caps.canSetPresentation ? { presentation: values.presentation } : {}),
+    ...recurrenceOnCreate(values),
     // An institution's event names its reach at EVERY filing; the save is disabled until it does.
     ...(offersReach(values, caps) ? reachPayload(values) : {}),
     ...(!neutral && caps.canLinkForm && values.linkedFormId.trim()
@@ -341,6 +382,7 @@ export function toUpdatePayload(
       ? { coOwnerIds: values.coOwnerIds }
       : {}),
     ...(caps.canSetKind ? { kind: values.kind } : {}),
+    ...recurrenceOnUpdate(values),
     // The presentation is the organiser's (E2), like the date.
     ...(caps.canSetPresentation && values.writeSide === 'organiser'
       ? { presentation: values.presentation }
@@ -395,6 +437,7 @@ export function blankEventFormValues(onDay?: Date | null): EventFormValues {
     reach: emptyReachDraft(),
     reachRequired: true,
     reachTouched: false,
+    recurrence: blankRecurrenceDraft(),
   };
 }
 
@@ -405,11 +448,14 @@ export function blankEventFormValues(onDay?: Date | null): EventFormValues {
  * is SHOWN and what is SENT, and neither is a reason to forget what the event already holds.
  */
 export function eventFormValuesFrom(ev: SeedableEvent): EventFormValues {
+  // A row that is one SESSION of a series seeds the form from the series as stored: saving must never
+  // rewrite the whole series with one session's (moved, reworded) values.
+  const own = ev.series ?? ev;
   return {
-    title: ev.title,
-    description: ev.description ?? '',
-    start: toDatetimeLocalValue(ev.startsAt),
-    end: ev.endsAt ? toDatetimeLocalValue(ev.endsAt) : '',
+    title: own.title,
+    description: own.description ?? '',
+    start: toDatetimeLocalValue(own.startsAt),
+    end: own.endsAt ? toDatetimeLocalValue(own.endsAt) : '',
     kind: ev.kind ?? 'event',
     presentation: ev.presentation ?? 'association',
     linkedFormId: ev.linkedFormId ?? '',
@@ -426,6 +472,7 @@ export function eventFormValuesFrom(ev: SeedableEvent): EventFormValues {
     reach: ev.reach ? reachDraftFrom(ev.reach) : emptyReachDraft(),
     reachRequired: !!ev.reach,
     reachTouched: false,
+    recurrence: recurrenceDraftFrom(ev.recurrence),
   };
 }
 
@@ -442,4 +489,8 @@ export interface SeedableEvent {
   coOwners?: { associationId: string }[];
   /** The reach an institution chose; `null` or absent when it carries none. */
   reach?: InstitutionReach | null;
+  /** The repetition of a series; `null` or absent on a single event. */
+  recurrence?: RecurrenceRule | null;
+  /** On a session row: the series as stored, which the form is seeded from. */
+  series?: { startsAt: string; endsAt: string | null; title: string; description: string | null };
 }
