@@ -84,9 +84,11 @@ export interface IndexRows<E> {
  *  - `member-upload`: bytes that passed the member's daily bound and are not registered yet;
  *  - `chat-reel`: bytes that passed the daily `chat-reel` budget and are not registered yet;
  *  - `upload-in-flight`: one upload running now (`MediaService.admitUploader`), with the mint time
- *    of the credential it was admitted on - what keeps an erased owner's record while it runs.
+ *    of the credential it was admitted on - what keeps an erased owner's record while it runs;
+ *  - `restore`: one re-upload of a retention-purged media running now, keyed by a digest of its id,
+ *    so two restorers of the same id never both write (`MediaService.restoreExpired`).
  */
-export type LedgerKind = 'member-upload' | 'chat-reel' | 'upload-in-flight';
+export type LedgerKind = 'member-upload' | 'chat-reel' | 'upload-in-flight' | 'restore';
 
 /**
  * One row of the upload ledger: what a process reserved or is running, written in the SAME section
