@@ -93,6 +93,7 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={single ? m.chat_history_grant_title({ name }) : m.chat_history_grant_title_many()}
   dismissible={!busy}

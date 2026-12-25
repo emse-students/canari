@@ -139,6 +139,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/live-reports': () => m.bureau_live_reports_title(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
+  '/admin/association-requests': () => adminTitle(m.admin_assoc_requests_label()),
+  '/associations/request': () => m.assoc_request_heading(),
   '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
   '/admin/carte': () => adminTitle(m.carte_card_label()),
   '/admin/cercle': () => adminTitle(m.admin_cercle_label()),

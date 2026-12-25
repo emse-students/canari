@@ -76,5 +76,8 @@ association, the profile role history, the admin Cercle page, the parent pickers
 `CoOwnerPicker` (co-organisers and partners), `RepublishDialog`, and the tiles of `/associations`,
 `/lists`, `/institutions` (`AssociationTile` `sublabel`).
 
-Not wired, and why: mention suggestions list PEOPLE only; the universal search's association rows come
-from a separate endpoint that does not carry `reach` yet ([backlog entry](backlog.d/search-association-rows-carry-reach.md)).
+The universal search's association rows (`associationsProvider`) are wired too: they read the same
+directory endpoint, which already serves `reach`, and the label is computed over the rows SHOWN only (after
+the limit), ahead of the description in the grey line.
+
+Not wired, and why: mention suggestions list PEOPLE only.
