@@ -181,17 +181,17 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
     expect(diffs.length).toBeGreaterThan(0);
   }, 15 * MINUTES);
 
-  test('a retired column (unmapped, its drop held) is no difference, and is one without its RETIRED_COLUMNS entry', async () => {
-    // Every entry must name a column the baselines still hold, else the list is stale.
-    for (const { table, column } of RETIRED_COLUMNS) {
-      expect(Object.values(baselines).some((sql) => new RegExp(`CREATE TABLE public\\.${table} \\([^;]*\\n    "?${column}"? `).test(sql))).toBe(true);
-    }
-    const bare = await buildHeadReference({ baselines, retired: [] });
+  test('a retired column entry is kept in the HEAD reference: a stale one (its drop already applied) shows as a difference', async () => {
+    // RETIRED_COLUMNS is empty between two unmap-then-drop pairs, so the mechanism is proved with an
+    // injected entry: queued_message.content is in the baselines and dropped by chat-delivery 244, so
+    // an entry naming it re-adds the column the chain no longer has.
+    expect(RETIRED_COLUMNS).toEqual([]);
+    const stale = await buildHeadReference({ baselines, retired: [{ table: 'queued_message', column: 'content', type: 'character varying' }] });
     try {
-      const diffs = await check({ baselines, reference: bare });
-      for (const { table } of RETIRED_COLUMNS) expect(diffs.some((d) => d.includes(`TABLE|${table}`))).toBe(true);
+      const diffs = await check({ baselines, reference: stale });
+      expect(diffs.some((d) => d.includes('TABLE|queued_message'))).toBe(true);
     } finally {
-      await bare.db.close();
+      await stale.db.close();
     }
   }, 15 * MINUTES);
 
