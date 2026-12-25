@@ -2694,6 +2694,16 @@ mod tests {
             SendProspect::Never
         );
         assert_eq!(J::KeyUnreadable("x".into()).prospect(), SendProspect::Never);
+        // A LOCKOUT ENDS: a failed keystore read is not permanent, whichever path reads it. An absent
+        // key and a dismissed sheet stay `never` (nothing a later drain can change).
+        let lockout = || E::KeystoreReadFailed("lockout".into());
+        assert_eq!(J::StateLoad(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(J::Welcome(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(SendProspect::of_encrypt(&lockout()), SendProspect::NotYet);
+        assert_eq!(
+            J::StateLoad(E::KeystoreKeyUnavailable("x".into())).prospect(),
+            SendProspect::Never
+        );
     }
 
     /// THE LOG LEVEL FOLLOWS THE PROSPECT, on every platform entry point: a failure a retry can cure

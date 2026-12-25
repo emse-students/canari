@@ -58,6 +58,22 @@ class SheetRead {
     }
 
     companion object {
+        /**
+         * The answer when the activity's state is already saved (the app is leaving the foreground):
+         * androidx.biometric 1.1.0 then returns from `authenticate()` with no sheet and no callback, so
+         * the call would never be answered. A typed dismissal: the key is there, a retry from the
+         * foreground can read it.
+         */
+        fun notInForeground(): Step.Reject =
+            Step.Reject("the biometric sheet cannot be raised: the app is not in the foreground", PROMPT_DISMISSED)
+
+        /** A fixed word for a log line (a plain object would print its class and hash). */
+        fun describe(step: Step): String = when (step) {
+            is Step.Wait -> "wait"
+            is Step.Resolve -> "resolve"
+            is Step.Reject -> "reject(${step.code ?: "untyped"})"
+        }
+
         /** Kept in step with `PROMPT_DISMISSED` in `keystore_bridge.rs` and `KeystorePlugin`. */
         const val PROMPT_DISMISSED = "PROMPT_DISMISSED"
 

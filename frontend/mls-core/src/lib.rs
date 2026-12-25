@@ -203,8 +203,10 @@ pub enum MlsError {
     /// before it could be given - so it is NOT [`Self::KeystoreKeyUnavailable`] (a real "nothing stored"),
     /// and not a dismissal either (the user did not close the sheet). Like both it says nothing about
     /// the saved state and destroys nothing: the caller hands the user to the PIN keypad. It exists so
-    /// that `keystore_empty` is reachable ONLY from an alias that holds nothing (owner's Android log,
-    /// 2026-12-25, where a refused finger was called an empty keystore).
+    /// that a REFUSED READ is never called an empty keystore (owner's Android log, 2026-12-25, where a
+    /// refused finger was). `keystore_empty` still has other producers, listed in the wiki
+    /// (`auth.md`, "A fingerprint the sensor did not recognise"): a resolved null, a stale key found
+    /// and deleted (`resolve_at_rest_key`), a re-key under way, an empty session key after init.
     #[error("KEYSTORE_READ_FAILED: {0}")]
     KeystoreReadFailed(String),
     /// An EXTERNAL commit whose Remove proposals reach beyond the joiner's own prior leaf, refused

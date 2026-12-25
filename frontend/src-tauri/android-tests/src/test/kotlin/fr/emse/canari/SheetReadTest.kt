@@ -57,4 +57,18 @@ class SheetReadTest {
         other.onError(7)
         assertEquals(Step.Wait, other.onSucceeded())
     }
+
+    @Test
+    fun a_saved_activity_state_is_a_typed_dismissal_never_a_hang() {
+        val step = SheetRead.notInForeground()
+        assertEquals("PROMPT_DISMISSED", step.code)
+    }
+
+    @Test
+    fun a_log_line_names_the_step_never_its_class() {
+        assertEquals("wait", SheetRead.describe(Step.Wait))
+        assertEquals("resolve", SheetRead.describe(Step.Resolve))
+        assertEquals("reject(KEY_READ_FAILED)", SheetRead.describe(SheetRead().onError(7)))
+        assertEquals("reject(PROMPT_DISMISSED)", SheetRead.describe(SheetRead().onError(10)))
+    }
 }

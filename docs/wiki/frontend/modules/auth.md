@@ -1807,7 +1807,7 @@ the existing `keystore_empty` failure and lands on the PIN modal, whose button p
 **A dismissed sheet is its own code (1.8.3).** The plugins reject a dismissal with a typed code
 (`PROMPT_DISMISSED`: Android `BiometricPrompt.ERROR_USER_CANCELED` / `ERROR_NEGATIVE_BUTTON` /
 `ERROR_CANCELED`; iOS `errSecUserCanceled`), `DeviceKeyStore::read_device_key` answers
-`DeviceKeyRead::{Found, Absent, PromptDismissed}`, `resolve_at_rest_key` raises
+`DeviceKeyRead::{Found, Absent, PromptDismissed, ReadFailed}` (see the next section for the fourth), `resolve_at_rest_key` raises
 `MlsError::KeystorePromptDismissed` (`KEYSTORE_PROMPT_DISMISSED`, a state-load code), the page types it
 `KeystorePromptDismissedError` and the login throws `LoginFailure('biometric_dismissed')` - an expected
 outcome with the same keypad - so a log no longer says `keystore_empty` for a key that is there
@@ -1828,7 +1828,17 @@ error, a decrypt failure) is the typed `KEY_READ_FAILED`. That one crosses as `D
 (`keystore_bridge.rs`, `refused_read`), `MlsError::KeystoreReadFailed` (`KEYSTORE_READ_FAILED`, a
 state-load code), `KeystoreReadFailedError` in the page and `LoginFailure('keystore_read_failed')`: the
 same PIN keypad and the same text, an expected outcome, and a log that says what it was. So
-`keystore_empty` is reachable ONLY from a resolved "nothing stored" (`DeviceKeyRead::Absent`); a
+a REFUSED read is never `keystore_empty`. The four `DeviceKeyRead` variants: `Found` (a 32-byte key),
+`Absent` (a resolved `keyBytes: null`: nothing stored), `PromptDismissed`, `ReadFailed` (a rejection that
+is not a dismissal, AND a stored value that is not 32 base64 bytes: something is there, it is not a key).
+The REAL remaining producers of `keystore_empty`, each a fact about the key and not a refused read: a
+resolved null (`Absent`); a stale key that no longer opens the blob, found and deleted
+(`crypto.rs`, `resolve_at_rest_key`); a re-key under way, where only the PIN settles it
+(`sessionAuth.ts`, the `migrating` scheme); and an empty or invalid session key after the init
+(`sessionAuth.ts`, `resolveSessionDeviceKey`). iOS `getKeyBytes` answers null only for
+`errSecItemNotFound` now and rejects the rest as `KEY_READ_FAILED`, and Android answers
+`PROMPT_DISMISSED` instead of hanging when the activity state is saved (the app is not in the
+foreground: androidx.biometric 1.1.0 raises no sheet and calls nothing back). A
 background drain reads the new variant as NOT_YET (a lockout ends). The bound-key sheet
 (`authenticateWith`) already waited. Compiled, not run: the
 Mi 9T reading is owed (fail one finger, pass the next: no keypad, MLS initialises).

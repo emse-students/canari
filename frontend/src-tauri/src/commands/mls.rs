@@ -2621,8 +2621,14 @@ mod tests {
         let old_pin_in_prose = StateLoadRefusal::from("STATE_KEY_MISMATCH: a sentence".to_string());
         let altered = StateLoadRefusal::from(mls_core::MlsError::StateAltered("tag".into()));
         let untyped = StateLoadRefusal::from("KEYSTORE_KEY_UNAVAILABLE: a sentence".to_string());
+        let read_failed =
+            StateLoadRefusal::from(mls_core::MlsError::KeystoreReadFailed("lockout".into()));
+        let read_failed_in_prose =
+            StateLoadRefusal::from("KEYSTORE_READ_FAILED: a sentence".to_string());
         for (refusal, expected) in [
             (no_key, InstallOutcome::NoKeystoreKey),
+            (read_failed, InstallOutcome::NoKeystoreKey),
+            (read_failed_in_prose, InstallOutcome::Refused),
             (old_pin, InstallOutcome::SealedUnderAnotherKey),
             (old_pin_in_prose, InstallOutcome::Refused),
             (altered, InstallOutcome::Refused),
