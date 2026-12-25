@@ -287,7 +287,7 @@
     </a>
   {/if}
 
-  <EventParticipationPanel eventId={event.id} />
+  <EventParticipationPanel eventId={event.id} occurrence={event.occurrenceKey ?? ''} />
 
   {#if linkedPost}
     <a
