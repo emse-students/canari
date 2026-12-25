@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# =================================================================================================
+# THE NIGHTLY RESTORE TEST'S VERDICT, AGAINST A STUB `docker` WHOSE POSTGRES ANSWERS FROM A SCRIPT.
+#
+# WHY. `restore-test.sh` exists so a backup is believed because it restored. A restore test that
+# has never been seen to FAIL goes green on exactly the nights a restore would break, so every case
+# below is a way an archive is bad: a dump that does not load, rows the restore did not give back,
+# a missing sentinel table, an empty users table, a media member that does not decompress, no
+# archive at all. The stub docker never starts PostgreSQL: it answers the handful of statements the
+# script sends, from environment variables, and records what it was asked to do.
+#
+# Run by `make test-ci-scripts`.
+# =================================================================================================
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+SCRIPT="$ROOT/infrastructure/backup/restore-test.sh"
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }
+
+[ -r "$SCRIPT" ] || { printf 'cannot read %s\n' "$SCRIPT"; exit 1; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# --- the stub docker: `run` and `rm` are recorded, `exec ... psql` answers from the environment ---
+mkdir -p "$TMP/bin"
+cat >"$TMP/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >>"$STUB_LOG"
+case "$1" in
+  run) exit "${STUB_RUN_RC:-0}" ;;
+  rm) exit 0 ;;
+  exec)
+    shift
+    while [ "$1" != psql ] && [ "$1" != pg_isready ]; do shift; done
+    if [ "$1" = pg_isready ]; then exit 0; fi
+    sql=""
+    prev=""
+    for a in "$@"; do [ "$prev" = -c ] && sql="$a"; prev="$a"; done
+    if [ -z "$sql" ]; then
+      cat >/dev/null
+      if [ -n "${STUB_BAD_RESTORE:-}" ]; then echo 'ERROR: syntax error at or near "xyz"' >&2; exit 3; fi
+      exit 0
+    fi
+    case "$sql" in
+      "CREATE ROLE"*|"CREATE DATABASE"*) exit 0 ;;
+      *"information_schema.tables"*) echo "${STUB_TABLES:-3}" ;;
+      *to_regclass*)
+        for m in ${STUB_MISSING:-}; do case "$sql" in *"public.$m'"*) echo f; exit 0 ;; esac; done
+        echo t ;;
+      "SELECT count(*) FROM "*)
+        t="${sql#SELECT count(*) FROM }"; t="${t#public.}"
+        v="STUB_COUNT_$t"; echo "${!v:-0}" ;;
+      *) echo "stub: unexpected sql: $sql" >&2; exit 9 ;;
+    esac ;;
+esac
+STUB
+chmod +x "$TMP/bin/docker"
+
+# --- an archive fixture: auth_db with two users, one queued message; authentik; media_meta ---
+make_archive() {
+  local dir="$1" members="${2:-all}" stage="$TMP/stage"
+  rm -rf "$stage"
+  mkdir -p "$stage" "$dir"
+  {
+    printf 'CREATE TABLE public.users (id text);\nCREATE TABLE public.queued_message (id text);\n'
+    printf 'CREATE TABLE public.account_erasure_jobs (id text);\n'
+    printf 'ALTER TABLE public.users OWNER TO canari_user;\n'
+    if [ -n "${USERS_EMPTY:-}" ]; then
+      printf 'COPY public.users (id) FROM stdin;\n\\.\n'
+    else
+      printf 'COPY public.users (id) FROM stdin;\na\nb\n\\.\n'
+    fi
+    printf 'COPY public.queued_message (id) FROM stdin;\nm1\n\\.\n'
+    printf '\n-- PostgreSQL database dump complete\n'
+  } | gzip >"$stage/postgres_auth_db.sql.gz"
+  {
+    printf 'CREATE TABLE public.authentik_core_user (id text);\n'
+    printf 'COPY public.authentik_core_user (id) FROM stdin;\nu1\n\\.\n'
+  } | gzip >"$stage/authentik_db.sql.gz"
+  mkdir -p "$stage/m"
+  echo meta >"$stage/m/file"
+  tar -czf "$stage/media_meta.tar.gz" -C "$stage/m" file
+  echo manifest >"$stage/MANIFEST.txt"
+  [ "$members" = all ] || rm -f "$stage/$members"
+  tar -czf "$dir/canari-backup-20261225-033000.tar.gz" -C "$stage" .
+}
+
+# `run_case NAME ENV...` runs the real script in a fresh BACKUP_DIR; prints rc, leaves the result file.
+run_case() {
+  local name="$1"
+  shift
+  CASE="$TMP/case-$name"
+  rm -rf "$CASE"
+  mkdir -p "$CASE"
+  [ -n "${NO_ARCHIVE:-}" ] || make_archive "$CASE" "${DROP:-all}"
+  : >"$CASE/docker.log"
+  env PATH="$TMP/bin:$PATH" STUB_LOG="$CASE/docker.log" HOME="$CASE" BACKUP_DIR="$CASE" \
+    BACKUP_SSH_HOST="" MICONNECT_PG_CONTAINER="${MICONNECT_PG_CONTAINER-authentik-db}" \
+    STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
+    "$@" bash "$SCRIPT" >"$CASE/out.log" 2>&1
+  RC=$?
+}
+result() { grep "^$1=" "$CASE/restore-test.result" 2>/dev/null | head -1 | cut -d= -f2-; }
+
+# `must_fail NAME PATTERN` - the case must exit non-zero, record `failed`, and name PATTERN.
+must_fail() {
+  local name="$1" pattern="$2"
+  if [ "$RC" -ne 0 ] && [ "$(result status)" = failed ] && [[ "$(result detail)" == *"$pattern"* ]]; then
+    pass "$name"
+  else
+    fail "$name (rc=$RC status=$(result status) detail=$(result detail))"
+  fi
+}
+
+printf '\na healthy archive restores, or nothing below means anything\n'
+run_case healthy
+if [ "$RC" -eq 0 ] && [ "$(result status)" = ok ] && [ "$(result archive)" = canari-backup-20261225-033000.tar.gz ]; then
+  pass "an intact archive: exit 0, status ok, the archive named, the time recorded"
+else
+  fail "a healthy archive was not accepted (rc=$RC, $(cat "$CASE/restore-test.result" 2>/dev/null))"
+fi
+if [ -n "$(result epoch)" ]; then pass "the result carries the time of the test"; else fail "no epoch in the result"; fi
+if grep -q -- '--network none' "$CASE/docker.log" && grep -q 'docker rm -f' "$CASE/docker.log"; then
+  pass "the scratch container has no network and is removed on exit"
+else
+  fail "the scratch container was not isolated and removed: $(cat "$CASE/docker.log")"
+fi
+if ! grep -Eq ' -v [^ ]+:|--volume|--mount|--publish| -p [0-9]' "$CASE/docker.log"; then
+  pass "it mounts no volume and publishes no port: production is out of reach"
+else
+  fail "the scratch container mounts or publishes something: $(cat "$CASE/docker.log")"
+fi
+DROP=authentik_db.sql.gz run_case noauthentik MICONNECT_PG_CONTAINER=
+if [ "$RC" -eq 0 ]; then pass "an archive without Authentik passes when MICONNECT_PG_CONTAINER is set empty"; else fail "excluded Authentik demanded"; fi
+
+printf '\nthe ways an archive is bad\n'
+run_case badsql STUB_BAD_RESTORE=1
+must_fail "a dump that does not load (SQL error) fails and says so" "did not restore"
+run_case fewrows STUB_COUNT_users=1
+must_fail "rows the restore did not give back: users carries 2, holds 1" "table public.users carries 2 rows"
+run_case fewauth STUB_COUNT_authentik_core_user=0
+must_fail "the Authentik dump is held to the same row-count check" "table public.authentik_core_user carries 1 rows"
+run_case fewtables STUB_TABLES=1
+must_fail "fewer tables restored than the dump creates" "creates 3 tables"
+run_case nosentinel STUB_MISSING=queued_message
+must_fail "a sentinel table (queued_message) missing from the restore" "table queued_message is missing"
+USERS_EMPTY=1 run_case emptyusers STUB_COUNT_users=0
+must_fail "an empty users table, even when the dump agrees (0 = 0), is no restore" "users table is empty"
+DROP=postgres_auth_db.sql.gz run_case nodump
+must_fail "an archive with no auth_db dump" "no postgres_auth_db.sql.gz"
+DROP=authentik_db.sql.gz run_case noauth
+must_fail "an archive with no Authentik dump while one is expected" "no authentik_db.sql.gz"
+DROP=media_meta.tar.gz run_case nomedia
+must_fail "an archive with no media_meta member" "no media_meta.tar.gz"
+NO_ARCHIVE=1 run_case noarchive
+must_fail "no archive at all" "no readable canari-backup"
+run_case norun STUB_RUN_RC=1
+must_fail "a scratch PostgreSQL that cannot start" "cannot start the scratch PostgreSQL"
+if ! grep -q 'psql' "$CASE/docker.log"; then pass "and nothing is restored when it did not start"; else fail "restore attempted without a database"; fi
+
+printf '\n'
+if [ "$FAIL" -ne 0 ]; then
+  printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"
+  exit 1
+fi
+printf 'all %s assertions passed\n' "$PASS"
