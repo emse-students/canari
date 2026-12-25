@@ -20,8 +20,10 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 }));
 
 import { loadExistingConversations } from './conversations';
+import { forgetDirectReconfirmations } from './directTree';
 
 const GROUP = 'g1';
+let bootSaved: Array<{ id: string; name: string }> = [];
 
 function mls(tree: () => Promise<string[]>) {
   return {
@@ -41,12 +43,16 @@ function mls(tree: () => Promise<string[]>) {
 }
 
 async function boot(tree: () => Promise<string[]>, storedName = 'a group') {
+  forgetDirectReconfirmations();
+  const saved: Array<{ id: string; name: string }> = [];
   const conversations = new SvelteMap<string, Conversation>();
   const storage = {
     getConversations: vi.fn(async () => [
       { id: GROUP, name: storedName, lifecycle: 'active', updatedAt: 1 },
     ]),
-    saveConversation: vi.fn(async () => {}),
+    saveConversation: vi.fn(async (m: { id: string; name: string }) => {
+      saved.push(m);
+    }),
     getMessagesPage: vi.fn(async () => []),
     deleteMessagesForConversation: vi.fn(async () => {}),
     getMessages: vi.fn(async () => []),
@@ -64,6 +70,7 @@ async function boot(tree: () => Promise<string[]>, storedName = 'a group') {
     onArchivedIdsChange: vi.fn(),
     log: vi.fn(),
   } as never);
+  bootSaved = saved;
   return conversations.get(GROUP);
 }
 
@@ -98,5 +105,20 @@ describe('the boot DM repair', () => {
     const row = await boot(async () => ['u1', 'alice'], 'u1::alice');
     expect(row?.conversationType).toBe('direct');
     expect(row?.directPeerId).toBe('alice');
+  });
+
+  it("a revoked peer leaf or this account's own eviction leaves an already-direct row a DM", async () => {
+    expect((await boot(async () => ['u1'], 'u1::alice'))?.conversationType).toBe('direct');
+    expect((await boot(async () => ['alice'], 'u1::alice'))?.conversationType).toBe('direct');
+  });
+
+  it('PERSISTS the canonical self::peer name after a re-peer, and that name restores as a DM', async () => {
+    const row = await boot(async () => ['u1', 'bob'], 'u1::alice');
+    expect(row?.directPeerId).toBe('bob');
+    const persisted = bootSaved.at(-1)!;
+    expect(persisted.name).toBe('u1::bob');
+    const again = await boot(async () => ['u1', 'bob'], persisted.name);
+    expect(again?.conversationType).toBe('direct');
+    expect(again?.directPeerId).toBe('bob');
   });
 });

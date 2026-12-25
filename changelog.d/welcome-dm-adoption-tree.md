@@ -1,3 +1,3 @@
 ### Fixed - a Welcome can no longer graft a foreign group onto a real 1:1 conversation
 
-A direct conversation is now decided (at a Welcome, at discovery, in the boot repair, after a READD join, and before the boot merge folds two of them) from the joined group's own MLS members (this account plus exactly one peer), never from the name the server supplies: a forged `me::alice` name onto a tree without Alice stays a group and Alice's existing conversation is not re-keyed ([lifecycle](docs/wiki/frontend/modules/chat-group-lifecycle.md)).
+A direct conversation is now decided from the group's own MLS members, never from the name or flag the server supplies: at a Welcome, at discovery, in the boot repair, after a rejoin and before the boot merge folds two of them. Only a tree with two users besides you turns a conversation into a group; a revoked peer device or your own eviction leaves a real 1:1 as it is ([lifecycle](docs/wiki/frontend/modules/chat-group-lifecycle.md)).

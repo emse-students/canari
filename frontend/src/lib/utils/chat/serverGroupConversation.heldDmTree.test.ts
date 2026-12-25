@@ -6,7 +6,7 @@
 import type { Conversation } from '$lib/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
-import { reconfirmDirectRowFromTree } from './directTree';
+import { forgetDirectReconfirmations, reconfirmDirectRowFromTree } from './directTree';
 
 const ME = 'u1';
 const GROUP = 'e4c1f0aa-0000-4000-8000-000000000009';
@@ -128,7 +128,108 @@ describe('reconfirmDirectRowFromTree', () => {
     expect(r.row.conversationType).toBe('group');
   });
   it('leaves an unreadable row and a not-held row alone', async () => {
-    expect((await run(true, new Error('x'), row('alice'))).outcome).toBe('unreadable');
+    expect((await run(true, new Error('x'), row('alice'))).outcome).toBe('left');
     expect((await run(false, [ME, 'a', 'b'], row('alice'))).outcome).toBe('not-applicable');
+  });
+
+  it("a REVOKED peer device (no peer leaf) or this account's OWN EVICTION leaves the DM a DM", async () => {
+    const revoked = await run(true, [ME], row('alice'));
+    expect(revoked.outcome).toBe('left');
+    expect(revoked.row.conversationType).toBe('direct');
+    expect(revoked.save).not.toHaveBeenCalled();
+    const evicted = await run(true, ['alice'], row('alice'));
+    expect(evicted.outcome).toBe('left');
+    expect(evicted.row.conversationType).toBe('direct');
+    expect(evicted.row.directPeerId).toBe('alice');
+  });
+
+  it('is memoised at the epoch: an unchanged epoch is not re-read, a moved one is', async () => {
+    forgetDirectReconfirmations();
+    const reads = vi.fn(async () => [ME, 'alice']);
+    let epoch = 5;
+    const mls = {
+      getLocalGroups: () => [GROUP],
+      getGroupMemberIdentities: reads,
+      getEpoch: () => epoch,
+    } as never;
+    const conversations = new Map([[GROUP, row('alice')]]);
+    for (let i = 0; i < 3; i++) {
+      await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
+    }
+    expect(reads).toHaveBeenCalledTimes(1);
+    epoch = 6;
+    await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing when the row stopped being a live DM while the tree was read', async () => {
+    forgetDirectReconfirmations();
+    const conversations = new Map([[GROUP, row('alice')]]);
+    const outcome = await reconfirmDirectRowFromTree(
+      {
+        getLocalGroups: () => [GROUP],
+        getGroupMemberIdentities: async () => {
+          conversations.set(GROUP, { ...conversations.get(GROUP)!, conversationType: 'group' });
+          return [ME, 'a', 'b'];
+        },
+      } as never,
+      conversations,
+      GROUP,
+      ME,
+      vi.fn()
+    );
+    expect(outcome).toBe('vanished');
+    expect(conversations.get(GROUP)?.conversationType).toBe('group');
+  });
+});
+
+describe('a known DM row at discovery', () => {
+  const known = (): Map<string, Conversation> =>
+    new Map([
+      [
+        GROUP,
+        {
+          id: GROUP,
+          name: 'alice',
+          contactName: 'alice',
+          directPeerId: 'alice',
+          conversationType: 'direct',
+          messages: [],
+          lifecycle: 'active',
+        } as unknown as Conversation,
+      ],
+    ]);
+  const sweepKnown = async (held: boolean, tree: string[], isGroup: boolean) => {
+    forgetDirectReconfirmations();
+    const conversations = known();
+    await ensureConversationForServerGroup(
+      { groupId: GROUP, name: 'x', isGroup },
+      {
+        mlsService: {
+          getLocalGroups: () => (held ? [GROUP] : []),
+          getGroupMemberIdentities: async () => tree,
+        } as unknown as IMlsService,
+        userId: ME,
+        conversations,
+        saveConversation: vi.fn(async () => {}),
+        owedExits: new Set<string>(),
+        log: vi.fn(),
+      }
+    );
+    return conversations.get(GROUP);
+  };
+
+  it('a HELD 1:1 the server lists as isGroup:true stays a DM (the tree decides)', async () => {
+    expect((await sweepKnown(true, [ME, 'alice'], true))?.conversationType).toBe('direct');
+  });
+  it('a held DM whose peer was revoked, or this account evicted, stays a DM', async () => {
+    expect((await sweepKnown(true, [ME], true))?.conversationType).toBe('direct');
+    expect((await sweepKnown(true, ['alice'], true))?.conversationType).toBe('direct');
+  });
+  it('a held row on a third-party tree becomes a group', async () => {
+    expect((await sweepKnown(true, [ME, 'a', 'b'], false))?.conversationType).toBe('group');
+  });
+  it('control: for a group NOT held the server flag still re-types', async () => {
+    expect((await sweepKnown(false, [], true))?.conversationType).toBe('group');
   });
 });

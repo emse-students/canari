@@ -913,23 +913,6 @@ export async function requestReAdd(
   // ANY OTHER OUTCOME OF THE FIRST JOIN is not a new person's wait: a notice an earlier pass put up
   // says nothing true any more (the D1 self-join below asks once, and never as a new person).
   if (outcome.joined || outcome.reason !== 'no_leaf_of_user') noteAskedAsANewPerson(groupId, false);
-  // THE GROUP IS HELD NOW, AND ITS ROW WAS DRAWN BEFORE IT WAS: `ensureConversationForServerGroup`
-  // above could only read the server's name, and for an `isGroup: false` group no Welcome follows to
-  // correct it. The one direct-row invariant (`reconfirmDirectRowFromTree`) is applied the moment the
-  // group becomes held, whether the join built it or found it already held.
-  if (outcome.joined) {
-    const rowKey = findConversationKeyByGroupId(deps.conversations, groupId);
-    if (rowKey) {
-      await reconfirmDirectRowFromTree(
-        deps.mlsService,
-        deps.conversations,
-        rowKey,
-        deps.userId,
-        deps.log,
-        deps.saveConversation
-      );
-    }
-  }
   // A FURTHER DEVICE ASKS FIRST, AND LETS ITSELF IN WHEN NOBODY CAN ANSWER (owner, 2026-10-31, D1 of
   // docs/wiki/protocols/mls-availability-no-holder.md). A member online is shown the ask and Adds the
   // device - its Welcome is the door, and the cadence asks again until it lands. But a `stored`
@@ -989,6 +972,23 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // THE GROUP IS HELD NOW, AND ITS ROW WAS DRAWN BEFORE IT WAS: `ensureConversationForServerGroup`
+  // above could only read the server's name, and for an `isGroup: false` group no Welcome follows to
+  // correct it. The one direct-row invariant (`reconfirmDirectRowFromTree`) is applied the moment the
+  // group becomes held, whether the first join or the D1 self-join built it, or found it held.
+  if (outcome.joined) {
+    const rowKey = findConversationKeyByGroupId(deps.conversations, groupId);
+    if (rowKey) {
+      await reconfirmDirectRowFromTree(
+        deps.mlsService,
+        deps.conversations,
+        rowKey,
+        deps.userId,
+        deps.log,
+        deps.saveConversation
+      );
+    }
+  }
   // NO LEAF OF THIS ACCOUNT IN A GROUP CONVERSATION'S TREE: a member's Add is the only door, so a
   // member is asked - and NOTHING ELSE, whoever answers: a user with no leaf has nothing in the tree
   // to vouch for it, so there is no self-join when nobody is online (mls-availability-no-holder.md,

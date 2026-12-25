@@ -2067,16 +2067,28 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           // name drew as a DM for a foreign group is put right at the next boot.
           let reconfirmed: DirectReconfirmOutcome = 'not-applicable';
           if (!isChannelConversationId(meta.id)) {
-            reconfirmed = await reconfirmDirectRowFromTree(
-              ctx.mlsService,
-              ctx.conversations,
-              meta.id,
-              ctx.userId,
-              ctx.log,
-              async (key) => {
-                const row = ctx.conversations.get(key);
-                if (row) await ctx.storage.saveConversation({ ...meta, name: row.name });
-              }
+            reconfirmed = await replayMeter.time(
+              'repair',
+              () =>
+                reconfirmDirectRowFromTree(
+                  ctx.mlsService,
+                  ctx.conversations,
+                  meta.id,
+                  ctx.userId,
+                  ctx.log,
+                  async (key) => {
+                    const row = ctx.conversations.get(key);
+                    // The persisted name of a DM is its canonical `self::peer` key, never the bare
+                    // peer id (that reads back as a group): `toConversationMeta`, as every site.
+                    if (row) {
+                      await ctx.storage.saveConversation({
+                        ...meta,
+                        ...toConversationMeta(key, row, ctx.userId),
+                      });
+                    }
+                  }
+                ),
+              meta.id
             );
           }
           const existingConvo = ctx.conversations.get(meta.id);

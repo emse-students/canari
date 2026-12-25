@@ -60,6 +60,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   resetReAddCooldowns: vi.fn(),
 }));
 
+import { forgetConversationMoves, movedKeyOf } from '$lib/utils/chat/conversationMoves';
 import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
 import { setupMessageHandler } from './setupMessageHandler';
 import { isRegisterOwed } from '$lib/utils/chat/registerOwed';
@@ -1110,6 +1111,76 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(row?.admittedAt).toBe(4000);
       });
 
+      const withMessages = () =>
+        emptyConversation(olderDmGroup, {
+          lifecycle: 'active',
+          conversationType: 'direct',
+          directPeerId: 'alice',
+          contactName: 'alice',
+          messages: [
+            {
+              id: 'm1',
+              senderId: 'alice',
+              content: 'hi',
+              timestamp: new Date(1),
+              status: 'sent',
+            } as never,
+          ],
+        });
+
+      it('PINNED: a live DM row with messages and NO held group is refused, never adopted on a name alone', async () => {
+        const deps = await deliverDmWelcome([[olderDmGroup, withMessages()]], {}, forged, [
+          'user-a',
+          'alice',
+        ]);
+        expect(deps.conversations.has(olderDmGroup)).toBe(true);
+        expect(deps.conversations.get(olderDmGroup)?.messages).toHaveLength(1);
+        expect(deps.conversations.get(dmGroup)?.messages ?? []).toHaveLength(0);
+        expect(logged(deps, 'holds messages')).toBe(true);
+      });
+
+      it('an EMPTY unheld row is adopted and records NO conversation move', async () => {
+        forgetConversationMoves();
+        const deps = await deliverDmWelcome([[olderDmGroup, realDm()]], {}, forged, [
+          'user-a',
+          'alice',
+        ]);
+        expect(deps.conversations.has(olderDmGroup)).toBe(false);
+        expect(movedKeyOf(olderDmGroup)).toBeNull();
+      });
+
+      it('a HELD duplicate (confirmed) is adopted and its move IS recorded', async () => {
+        forgetConversationMoves();
+        const store = messageRowStore([storedRow('s1', olderDmGroup)]);
+        await deliverInto(store, [[olderDmGroup, heldDuplicate()]], (mls) => {
+          mls.getLocalGroups = vi.fn().mockReturnValue([olderDmGroup]);
+        });
+        expect(movedKeyOf(olderDmGroup)).toBe(dmGroup);
+        forgetConversationMoves();
+      });
+
+      it('a Welcome flagged isGroup:true re-types a stored DM row of the joined group on a third-party tree, and keeps it on a confirmed one', async () => {
+        for (const [tree, expected] of [
+          [['user-a', 'x', 'y'], 'group'],
+          [['user-a', 'alice'], 'direct'],
+        ] as const) {
+          const drawn = emptyConversation(dmGroup, {
+            lifecycle: 'active',
+            conversationType: 'direct',
+            directPeerId: 'alice',
+            contactName: 'alice',
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, drawn]],
+            {},
+            { name: 'x', isGroup: true },
+            [...tree],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe(expected);
+        }
+      });
+
       it('control: the real peer in the tree still adopts the live row', async () => {
         const deps = await deliverDmWelcome([[olderDmGroup, realDm()]], {}, forged, [
           'user-a',
@@ -1905,6 +1976,32 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       // Written back only to promote `pending` -> `active`, from the row that carries the watermarks.
       expect(deps.saveConversation).toHaveBeenCalledWith(bgGroup);
       expect(mls.notifyConversationAvailable).toHaveBeenCalledWith(bgGroup);
+    });
+
+    it('a stored DM row of a held group is re-confirmed from its tree: a third-party tree re-types it, an evicted one does not', async () => {
+      for (const [tree, expected] of [
+        [['user-a', 'x', 'y'], 'group'],
+        [['alice'], 'direct'],
+      ] as const) {
+        const stored = {
+          id: bgGroup,
+          name: 'user-a::alice',
+          lifecycle: 'active' as const,
+          updatedAt: 1_700_000_000_000,
+        };
+        const deps = baseDeps({
+          conversations: createTestConversations([]),
+          storage: { getConversation: vi.fn().mockResolvedValue(stored) },
+        });
+        const mls = deps.mlsService as any;
+        mls.getLocalGroups = vi.fn().mockReturnValue([bgGroup]);
+        mls.getGroupMemberIdentities = vi.fn().mockResolvedValue([...tree]);
+        mls.getGroupMeta = vi.fn().mockResolvedValue({ name: 'user-a::alice', isGroup: false });
+        setupMessageHandler(deps as any);
+        const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+        await onMsg('peer', new Uint8Array([1]), bgGroup, true, undefined);
+        expect(deps.conversations.get(bgGroup)?.conversationType).toBe(expected);
+      }
     });
 
     it('a FAILED storage read is not "no stored row": nothing is written, nothing announced', async () => {

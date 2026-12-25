@@ -832,7 +832,10 @@ export async function ensureConversationForServerGroup(
   }
   // A GROUP HELD AS A 1:1 is put right from the server's `isGroup` before anything reads it: the label
   // repair below skips a DM-typed row, so without this it kept one member's name for good.
-  if (known && isGroupHeldAsDirect(known[1], group)) {
+  // FOR A HELD GROUP THE TREE DECIDES, NOT THE SERVER'S FLAG: `reconfirmDirectRowFromTree` below
+  // re-types a held row only on a third-party tree, so a held 1:1 the server lists as `isGroup: true`
+  // stays a DM. The flag still decides for a group not held here, which has no tree.
+  if (known && isGroupHeldAsDirect(known[1], group) && !holdsGroupState(mlsService, groupId)) {
     const retyped = retypedAsGroup(known[1]);
     conversations.set(known[0], retyped);
     known[1] = retyped;
@@ -1021,8 +1024,9 @@ export async function ensureConversationForServerGroup(
         );
       }
       directPeer = verdict.peer;
-    } else if (verdict.state === 'foreign') {
-      // `directTreeVerdict` already said so: one line per event.
+    } else if (verdict.state === 'third-party') {
+      // `directTreeVerdict` already said so: one line per event. An `incomplete` or unreadable tree
+      // proves nothing against a DM: the name's reading stands.
       drawnAsGroup = true;
       directPeer = null;
     }

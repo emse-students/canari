@@ -2258,17 +2258,20 @@ async function upsertConversation(
       );
       isDirect = false;
       directPeerId = '';
-      // A row discovery already drew as a DM for this group is put right by the one direct-row
-      // invariant (`reconfirmDirectRowFromTree`): a `foreign` tree re-types it as a group, an
-      // unreadable one leaves it.
-      await reconfirmDirectRowFromTree(
-        deps.mlsService,
-        conversations,
-        joinedGroupId,
-        userId,
-        deps.log
-      );
     }
+  }
+  // A stored DM row of the joined group is put right by the one direct-row invariant
+  // (`reconfirmDirectRowFromTree`) WHATEVER the Welcome's flag says (`isGroup: true` included): only
+  // a third-party tree re-types it as a group, an incomplete or unreadable one leaves it.
+  if (!isDirect) {
+    await reconfirmDirectRowFromTree(
+      deps.mlsService,
+      conversations,
+      joinedGroupId,
+      userId,
+      deps.log,
+      saveConversation
+    );
   }
 
   // Find an existing conversation matching this DM.
