@@ -2052,7 +2052,7 @@ pub fn parse_outbox_entries_json(json: &str) -> Result<Vec<OutboxEntry>, String>
 
 /// Prunes `mls_pending.db` (exhausted / expired messages). Mirrors `MlsBackgroundWorker`.
 pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), Failure<SweepCause>> {
-    log::debug!("cleanup_pending_db: sweeping {}", files_dir.display());
+    log::debug!("cleanup_pending_db: sweeping the pending DB");
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| Failure::new(SweepCause::Runtime, e.to_string()))?;
     rt.block_on(async {

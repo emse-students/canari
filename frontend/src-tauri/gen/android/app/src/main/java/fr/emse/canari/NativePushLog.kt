@@ -66,7 +66,7 @@ object NativePushLog {
                 nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I'),
             )
             val written = answer == NativePushAnswer.Outcome.Ok
-            if (!written) sayOnce("the native writer refused a line: ${NativePushAnswer.describe(answer)}")
+            if (!written) sayOnce("the native writer refused a line: ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             written
         } catch (e: Throwable) {
             // UnsatisfiedLinkError included: a library without the symbol must not take the push with it.

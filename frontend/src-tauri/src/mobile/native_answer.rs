@@ -65,7 +65,7 @@ impl<C: Cause> std::fmt::Display for Failure<C> {
 #[cfg(target_os = "android")]
 pub fn jni_token<'a>(env: &mut jni::JNIEnv<'a>, token: String) -> jni::objects::JString<'a> {
     env.new_string(&token).unwrap_or_else(|e| {
-        log::error!("[NATIVE_ANSWER] answer token {token} not returned: {e}");
+        log::error!("[NATIVE_ANSWER] answer token not returned: {e}");
         jni::objects::JString::from(jni::objects::JObject::null())
     })
 }

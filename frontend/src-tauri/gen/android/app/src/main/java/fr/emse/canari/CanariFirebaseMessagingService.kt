@@ -2966,7 +2966,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val dir = MlsContextLoader.tauriDataDir(context).also { it.mkdirs() }.absolutePath
             val answer = NativePushAnswer.parse(NativePushAnswer.JOURNAL_APPEND, nativeAppendOutboxJournal(dir, outboxLineJson(entry).toString()))
             val queued = answer == NativePushAnswer.Outcome.Ok
-            if (!queued) Log.e(TAG, "enqueueOutboxMirror: id=${entry.id.take(8)} NOT queued - the journal append ${NativePushAnswer.describe(answer)}")
+            if (!queued) Log.e(TAG, "enqueueOutboxMirror: id=${entry.id.take(8)} NOT queued - the journal append ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             return queued
         }
 
@@ -2981,7 +2981,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val answer = NativePushAnswer.parse(NativePushAnswer.MIRROR_FOLD, nativeFoldOutboxMirror(dir))
             val folded = answer == NativePushAnswer.Outcome.Ok
             if (!folded) {
-                Log.e(TAG, "$where: the outbox journal was not folded (${NativePushAnswer.describe(answer)}) - nothing is sent on it, the next holder of the outbox lock folds again")
+                Log.e(TAG, "$where: the outbox journal was not folded (${NativePushAnswer.describe(answer)}) - nothing is sent on it, the next holder of the outbox lock folds again") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             }
             return folded
         }
@@ -3524,7 +3524,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     remaining.joinToString("\n", postfix = "\n") { e -> outboxLineJson(e).toString() }
                 val answer = NativePushAnswer.parse(NativePushAnswer.MIRROR_WRITE, nativeWriteOutboxMirror(dir.absolutePath, body))
                 if (answer != NativePushAnswer.Outcome.Ok) {
-                    Log.e(TAG, "rewriteOutboxMirror: NOT written (${NativePushAnswer.describe(answer)}) - the mirror is left as it was")
+                    Log.e(TAG, "rewriteOutboxMirror: NOT written (${NativePushAnswer.describe(answer)}) - the mirror is left as it was") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
                 }
             } catch (e: Exception) {
                 // The mirror stays as it was: a delivered entry still in it is sent again by the
@@ -10172,8 +10172,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             settlement is KeyGroupPushJoin.Settlement.Deferred -> Log.INFO
             else -> Log.WARN
         }
-        val ledger = if (answer == NativePushAnswer.Outcome.Ok) "written" else "NOT written: ${NativePushAnswer.describe(answer)}"
-        Log.println(level, TAG, "joinKeyGroupFromPush: settled ${settlement.token} ($a) group=$tag ledger=$ledger")
+        val ledger = if (answer == NativePushAnswer.Outcome.Ok) "written" else "NOT written: ${NativePushAnswer.describe(answer)}" // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
+        Log.println(level, TAG, "joinKeyGroupFromPush: settled ${settlement.token} ($a) group=$tag ledger=$ledger") // log-safe: settlement.token is a closed token, $a a reason or scope kind, $ledger a describe() cause; no content or path
     }
 
     /**
@@ -10264,7 +10264,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val installed = withMlsStateLock(60) {
             val answer = NativePushAnswer.parse(NativePushAnswer.FINISH, nativeFinishKeyGroupJoin(filesDir, ctx.userId))
             if (answer != NativePushAnswer.Outcome.Ok) {
-                Log.e(TAG, "joinKeyGroupFromPush: install LOST group=${groupId.take(8)} - ${NativePushAnswer.describe(answer)}")
+                Log.e(TAG, "joinKeyGroupFromPush: install LOST group=${groupId.take(8)} - ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             }
             answer == NativePushAnswer.Outcome.Ok
         }
