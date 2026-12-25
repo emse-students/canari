@@ -1283,6 +1283,12 @@ fn write_stage(
         // process that is no longer the one the write was refused in.
         match e {
             crate::concurrency::BackgroundWriteRefused::WarmProcess => "warm-process",
+            // The app owns the state until it persists what the file lacks: the Welcome stays for it.
+            // Unreachable in practice on this cold writer: the ahead flag is only ever raised over a
+            // loaded manager, and a loaded manager makes `live_manager_in_process` true, which the
+            // writer refuses as `WarmProcess` BEFORE it reads the flag. The arm stays so the match is
+            // exhaustive and the answer is right if that order ever changes (the app owns the state).
+            crate::concurrency::BackgroundWriteRefused::LiveAhead => "foreground-active",
             crate::concurrency::BackgroundWriteRefused::Other(_) => "stage-failed",
         }
     })

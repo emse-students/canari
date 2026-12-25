@@ -3,9 +3,11 @@ import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
 import type { IStorage } from '$lib/db';
 import type { Conversation } from '$lib/types';
+import { clearSelfArriving, noteSelfArriving } from '$lib/utils/chat/selfArriving';
 import {
   deliverWelcomes,
   persistMlsStateAfterMutation,
+  purgeLocalConversationRecord,
   sendNameStatement,
   warnSkippedKeyPackages,
 } from '$lib/utils/chat/groupActions';
@@ -358,12 +360,23 @@ export async function createSelfConversation(
   deps: GroupCreationDeps
 ): Promise<ConversationOutcome> {
   const held = findSelfConversation(deps.conversations);
+  // A ROW THIS DEVICE DOES NOT HOLD YET (the pending one discovery draws for a new device) IS NOT
+  // "ARRIVING": whether a Welcome can ever come is the SERVER's fact (`otherHolders` of its 409), so the
+  // creation below asks it - the one source of truth. The old group may be dead (its only holder revoked).
+  let unheldRowKey: string | null = null;
   if (held) {
     const state = await selfTreeState(deps.mlsService, held[0], deps.userId);
-    if (state !== 'mine') return selfRefusal(state, held[0], deps);
-    deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
-    deps.selectConversation(held[0]);
-    return { ok: true, key: held[0] };
+    if (state === 'not_held') {
+      unheldRowKey = held[0];
+      deps.log(
+        `[SELF] ${held[0].slice(0, 8)}... is drawn but not installed here - the server is asked whether a device holds it`
+      );
+    } else {
+      if (state !== 'mine') return selfRefusal(state, held[0], deps);
+      deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
+      deps.selectConversation(held[0]);
+      return { ok: true, key: held[0] };
+    }
   }
   deps.log('[SELF] no self conversation on this device - creating one');
   let replaceUnheld = false;
@@ -375,6 +388,23 @@ export async function createSelfConversation(
       if (created.ok && created.key) {
         const state = await selfTreeState(deps.mlsService, created.key, deps.userId);
         if (state !== 'mine') return selfRefusal(state, created.key, deps);
+        clearSelfArriving(deps.userId);
+        // The group the server replaced leaves no row behind: its pending placeholder is dropped.
+        if (unheldRowKey !== null && unheldRowKey !== created.key) {
+          // THE STORE TOO: discovery persisted this row, so a memory-only removal comes back at the next
+          // restore (a POST and a 409 on every open, and a second "Mes notes" tile).
+          await purgeLocalConversationRecord({
+            conversations: deps.conversations,
+            contactKey: unheldRowKey,
+            groupId: unheldRowKey,
+            userId: deps.userId,
+            ...(deps.storage
+              ? { deleteConversation: (key: string) => deps.storage!.deleteConversation(key) }
+              : {}),
+            log: deps.log,
+          });
+          deps.log(`[SELF] replaced unheld self row ${unheldRowKey.slice(0, 8)}... dropped`);
+        }
       }
       return created;
     } catch (e) {
@@ -386,12 +416,15 @@ export async function createSelfConversation(
         const state = await selfTreeState(deps.mlsService, e.groupId, deps.userId);
         if (state !== 'mine') return selfRefusal(state, e.groupId, deps);
         deps.log(`[SELF] the live self conversation ${short}... is held here - its row put right`);
+        clearSelfArriving(deps.userId);
         return openHeldSelfConversation(e.groupId, deps);
       }
       if (e.otherHolders > 0 || replaceUnheld) {
         deps.log(
           `[SELF] the live self conversation ${short}... is held by ${e.otherHolders} other device(s) - its Welcome brings it here`
         );
+        // Durable, so a silent open does not ask the same question again (`silentOpenIsArriving`).
+        noteSelfArriving(deps.userId, e.groupId);
         return { ok: false, reason: 'self-conversation-arriving' };
       }
       deps.log(

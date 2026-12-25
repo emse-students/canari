@@ -1673,6 +1673,103 @@ export async function createAssociation(payload: CreateAssociationPayload): Prom
   return created;
 }
 
+// ── Association creation requests (owner, 2026-12-24: any student asks, the BDE decides) ─────────
+
+/** What a student may ask for: never an institution. */
+export type AssociationRequestKind = 'association' | 'list';
+
+/** A BDE a student may address: it governs one of their own spaces. */
+export interface AssociationRequestBde {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/** What the request form needs: the BDEs to choose from and the pending places the account has left. */
+export interface AssociationRequestOptions {
+  bdes: AssociationRequestBde[];
+  pending: number;
+  limit: number;
+}
+
+/** One request, as the requester's list and the deciders' queue both read it. */
+export interface AssociationCreationRequest {
+  id: string;
+  name: string;
+  description: string | null;
+  type: AssociationRequestKind;
+  logoUrl: string | null;
+  status: 'pending' | 'accepted' | 'refused' | 'withdrawn';
+  bdeId: string;
+  bdeName: string;
+  requesterId: string;
+  requesterName: string;
+  refusalReason: string | null;
+  createdAssociationId: string | null;
+  createdAssociationSlug: string | null;
+  createdAt: string;
+}
+
+/** The BDEs the caller may address and how many pending requests they may still hold. */
+export async function getAssociationRequestOptions(): Promise<AssociationRequestOptions> {
+  return request<AssociationRequestOptions>('/api/associations/requests/options');
+}
+
+/** Files a request; `bdeId` may be left out when exactly one BDE governs the caller. */
+export async function fileAssociationRequest(payload: {
+  name: string;
+  description?: string;
+  type: AssociationRequestKind;
+  bdeId?: string;
+}): Promise<AssociationCreationRequest> {
+  return request<AssociationCreationRequest>('/api/associations/requests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** The caller's own requests, every status, newest first. */
+export async function listMyAssociationRequests(): Promise<AssociationCreationRequest[]> {
+  return request<AssociationCreationRequest[]>('/api/associations/requests/mine');
+}
+
+/** The requests the caller may decide; `canDecide` is false (and the list empty) for anyone else. */
+export async function listPendingAssociationRequests(): Promise<{
+  canDecide: boolean;
+  requests: AssociationCreationRequest[];
+}> {
+  return request('/api/associations/requests/pending');
+}
+
+/** Accepts a request: the entity is created under its BDE, the requester its first admin. */
+export async function acceptAssociationRequest(id: string): Promise<AssociationCreationRequest> {
+  const done = await request<AssociationCreationRequest>(
+    `/api/associations/requests/${encodeURIComponent(id)}/accept`,
+    { method: 'POST', body: '{}' }
+  );
+  invalidateAssociationDirectory();
+  return done;
+}
+
+/** Refuses a request, with an optional reason the requester is told. */
+export async function refuseAssociationRequest(
+  id: string,
+  reason?: string
+): Promise<AssociationCreationRequest> {
+  return request<AssociationCreationRequest>(
+    `/api/associations/requests/${encodeURIComponent(id)}/refuse`,
+    { method: 'POST', body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}) }
+  );
+}
+
+/** The requester withdraws their own pending request. */
+export async function withdrawAssociationRequest(id: string): Promise<AssociationCreationRequest> {
+  return request<AssociationCreationRequest>(
+    `/api/associations/requests/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+}
+
 // ── Admin / Owner ─────────────────────────────────────────────────────────
 
 export async function updateAssociation(
@@ -1687,10 +1784,19 @@ export async function updateAssociation(
   return updated;
 }
 
-export async function deleteAssociation(id: string): Promise<{ ok: boolean }> {
-  const result = await request<{ ok: boolean }>(`/api/associations/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+/**
+ * Deletes an association. `overrideCashiers` is a PLATFORM ADMIN's "delete anyway" past
+ * `LYDIA_CASHIERS_LIVE`: the server honours it only for a global admin and only when every owed
+ * cashier number is already flagged not confirmed at Lydia (otherwise the same 409 comes back).
+ */
+export async function deleteAssociation(
+  id: string,
+  overrideCashiers = false
+): Promise<{ ok: boolean }> {
+  const result = await request<{ ok: boolean }>(
+    `/api/associations/${encodeURIComponent(id)}${overrideCashiers ? '?overrideCashiers=true' : ''}`,
+    { method: 'DELETE' }
+  );
   invalidateAssociationDirectory();
   return result;
 }

@@ -35,6 +35,7 @@ import {
 } from '$lib/mls-client/stateLedgers';
 import { BaseMlsService } from './BaseMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import { isEnrolmentPending, markEnrolmentPending } from '$lib/mls-client/enrolmentMark';
 
 /**
  * ONE WRITE, AND THE LEDGERS THAT DESCRIBE THE STATE TRAVEL INSIDE IT (KILL-2, 2026-10-26).
@@ -55,6 +56,8 @@ const SEEN = STATE_LEDGER.seen('g');
 function makeCtx(overrides: Record<string, unknown> = {}) {
   return {
     userId: U,
+    deviceId: 'd0',
+    enrolmentResumed: false,
     currentDeviceKeyB64: 'k',
     writeCheckpoint: vi.fn().mockResolvedValue(undefined),
     // The re-seal a device-key change runs (`changeDeviceKey`).
@@ -119,6 +122,23 @@ describe('BaseMlsService.persistCheckpoint', () => {
       }
     );
     expect(stagePendingHistoryMarks).toHaveBeenCalledWith(U);
+  });
+
+  it('a checkpoint that LANDS clears the enrolment mark, and a failed one leaves it', async () => {
+    markEnrolmentPending(U, 'd1');
+    const failing = makeCtx({
+      deviceId: 'd1',
+      enrolmentResumed: true,
+      writeCheckpoint: vi.fn().mockRejectedValue(new Error('disk full')),
+    });
+    await expect(persist(failing)).rejects.toThrow('disk full');
+    expect(isEnrolmentPending(U, 'd1')).toBe(true);
+    expect(failing.enrolmentResumed).toBe(true);
+
+    const landing = makeCtx({ deviceId: 'd1', enrolmentResumed: true });
+    await persist(landing);
+    expect(isEnrolmentPending(U, 'd1')).toBe(false);
+    expect(landing.enrolmentResumed).toBe(false);
   });
 
   it('stages them BEFORE the write starts - a mark made while it runs is not in it', async () => {

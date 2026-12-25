@@ -59,7 +59,7 @@ Recorded so that no question answered here is asked again. The owner took them i
 
 30. **A platform admin can suspend an account, in Canari only**, in `1.9.0` ([built 2026-12-22](../services/account-suspension.md)).
 31. **A Lydia Responsable may not leave the association before handing over to another member** ([entry](../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows), item 7).
-32. **An institution's "Personnel" calendar event reaches the staff of its ticked campuses**, as posts do, in `1.8.0` ([entry](../profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)).
+32. **An institution's "Personnel" calendar event reaches the staff of its ticked campuses**, as posts do, in `1.8.0` ([entry](../institution-reach.md#an-institutions-reach-per-calendar-event)).
 33. **A device that dropped a frame does not tell its user.** The server reports the drop to the team.
 
 34. **A post that is not published yet takes no comment** (`1.7.2`, [decision](../moderation-and-blocking.md#a-post-that-is-not-published-yet-takes-no-comment-owner-2026-11-19)).

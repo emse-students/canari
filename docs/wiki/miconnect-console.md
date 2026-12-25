@@ -5,7 +5,7 @@ MiConnect soit gerable via Canari, groupes, edition d'user etc. Meme s'ils ne se
 sur Canari."* The decisions are in [the record](decisions/owner-decisions-of-2026-12-08.md); the work
 item is [its entry](backlog.d/miconnect-reform-sync-and-console.md#p2---the-miconnect-console-in-canari-groups-people-and-activation-for-people-who-never-signed-in). The trigger: an alumni account enrolled
 with a mistyped promo had to be fixed by hand on MiConnect and Sky, and no correction exists
-for a person with no Canari row ([profiles-and-access](profiles-and-access.md): WP4 corrects people who
+for a person with no Canari row ([profiles-and-access](miconnect-profile-pipeline.md): WP4 corrects people who
 have a row) - D9 and D10 promised the correction, and only half of it exists.
 
 **Charter** ([principes](../principes.md)): 1 (your messages are yours) - the console reads and writes
@@ -81,7 +81,7 @@ row-keyed one resolving the uuid and calling it.
   admin's own account).
 - **The trap**: deactivation at MiConnect stops the NEXT sign-in; Canari's own session is 30 days idle
   and an active user never passes the callback again
-  ([profiles-and-access](profiles-and-access.md), "Canari never re-reads Authentik"). A deactivation
+  ([profiles-and-access](profiles-and-access-model.md), "Canari never re-reads Authentik"). A deactivation
   that leaves Canari open for a month is not a deactivation. **Owner, 2026-12-08: yes, deactivation ends
   the person's Canari sessions in the same request.** It must end the person's Canari sessions
   in the same request - the "end sessions" action the 2026-12-06 decision 5 deferred "when suspension

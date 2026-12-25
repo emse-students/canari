@@ -489,8 +489,7 @@ fails the 30 fps grid. Owed:
 - **The rig on the phones' own encoders and decoders** (the Android WebView's MediaCodec, WKWebView),
   BEFORE the stable that ships this: the one-chunk-per-packet pairing is CHECKED there by the
   console error above, not yet observed, and the pre-pass decode has not been timed on a phone.
-- **A CI gate**: the rig makes its sources with an AAC encoder, which Chrome on Linux lacks; a
-  committed AAC source would let the copied-audio rows run on a runner.
+- **A CI gate** (built): the committed AAC source `tools/video-av-sync/sources/beeps-aac-96.m4a` lets the copied-audio row `committed-aac-96` run on a Linux runner, as a step of the CI job `Test Frontend (Svelte)`; a source shifted by 100 ms fails it with a 100 ms skew at every second.
 - **The production post itself** stays as it is: its holes are no longer in the file.
 
 ## Who calls it

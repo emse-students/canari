@@ -161,7 +161,7 @@ Measured on production: 132 accounts held a class and only 10 a digest, because 
 at a sign-in carrying `school_mail`, which shipped with 1.9.0, so every account not signed in since
 had no Canari face on its mail. The fix is the general one: `MiconnectProfileSyncService` (core-service,
 a boot run then every 24 h, no workflow) reads every account linked to MiConnect and overwrites
-Canari's copy of each field MiConnect holds, the digest among them ([profiles-and-access](profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08)).
+Canari's copy of each field MiConnect holds, the digest among them ([profiles-and-access](miconnect-profile-pipeline.md#the-24-hour-sync)).
 The address is read server-side and read-only (`MiconnectAccountClient`, the handoff reader's grants:
 no new secret, the repository being at GitHub's 100-secret cap), turned into the claim the sign-in
 would carry (`school_mail`, by the same rule as the `miconnect-claim-school-mail` mapping: a CAS-created

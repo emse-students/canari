@@ -55,6 +55,14 @@ import {
   usesBodyRefreshTransport,
 } from './refresh-transport';
 import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
+import {
+  AccessTokenRefusal,
+  accessTokenKeys,
+  canSignAccessJwt,
+  signAccessJwt,
+  verifyAccessJwt,
+  type AccessTokenKeys,
+} from './access-token-keys';
 import { mintAvatarToken } from './avatar-token';
 import { assertMintableUserId } from '../users/user-id';
 import {
@@ -316,6 +324,8 @@ function maintenanceRefusal(platformConfig: { maintenanceMessage?: string | null
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
   private readonly jwtSecret: string;
+  /** The access-token keys: signs (ES256) and verifies ([`AccessTokenKeys`]). */
+  private readonly accessKeys: AccessTokenKeys;
   private readonly authentikBaseUrl: string;
   private readonly authentikClientId: string;
   private readonly authentikClientSecret: string;
@@ -363,6 +373,8 @@ export class AuthController {
       );
     }
     this.jwtSecret = secret;
+    // Refused at boot when this estate could verify or sign nothing (`access-token-keys.ts`).
+    this.accessKeys = accessTokenKeys();
     this.isProduction = process.env.NODE_ENV === 'production';
 
     // THE COOKIE'S SECURITY ATTRIBUTES COME FROM CONFIGURATION, AND THAT IS A REPAIR (2026-09-01).
@@ -450,6 +462,15 @@ export class AuthController {
     return jwt.sign(claims, this.jwtSecret, { expiresIn: REFRESH_MAX_AGE });
   }
 
+  /** Refuses with a 503 when no access token could be signed, before anything is written. */
+  private assertCanSignAccessToken(where: string): void {
+    if (canSignAccessJwt(this.accessKeys, Math.floor(Date.now() / 1000))) return;
+    // Asked BEFORE a session row is created or a refresh token rotated, so a refused signature
+    // leaves no orphan behind (the boot check makes this unreachable; this is the defence).
+    this.logger.error(`[AUTH] ${where}: no access token can be signed - refusing before any write`);
+    throw new ServiceUnavailableException('Sign-in is unavailable');
+  }
+
   /**
    * Signs an access JWT. `sid` names the session it was minted for, so what a request does with it
    * can be bound to that login: `/api/auth/verify` hands it to nginx as `X-Session-Id`, and
@@ -468,11 +489,37 @@ export class AuthController {
     sessionId: string,
     refreshTokenId: string
   ): string {
-    return jwt.sign(
+    return signAccessJwt(
+      this.accessKeys,
       { sub: userId, admin, type: 'access', sid: sessionId, rti: refreshTokenId },
       this.jwtSecret,
-      { expiresIn: ACCESS_TOKEN_TTL_SECONDS }
+      ACCESS_TOKEN_TTL_SECONDS,
+      Math.floor(Date.now() / 1000)
     );
+  }
+
+  /**
+   * Verifies an ACCESS token (ES256 under the public key; HS256 only inside the rolling window,
+   * `access-token-keys.ts`), logging the cause of a refusal. Never used for a refresh token.
+   *
+   * @throws AccessTokenRefusal
+   */
+  private verifyAccessToken<T extends object>(
+    token: string,
+    options: { ignoreExpiration?: boolean } = {}
+  ): T {
+    try {
+      return verifyAccessJwt<T>(this.accessKeys, token, Math.floor(Date.now() / 1000), options);
+    } catch (e) {
+      if (e instanceof AccessTokenRefusal && e.reason === 'legacy-window-closed') {
+        this.logger.warn(`[auth] access token refused: ${e.message}`);
+      } else {
+        this.logger.debug(
+          `[auth] access token refused: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+      throw e;
+    }
   }
 
   /**
@@ -517,9 +564,7 @@ export class AuthController {
 
     let payload: { sub?: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
@@ -921,6 +966,7 @@ export class AuthController {
     // A SUSPENDED ACCOUNT MINTS NOTHING: this is the one sequence the MiConnect callback and a restore
     // share, so the refusal is made once, before any session row exists.
     await this.refuseIfSuspended(user.id, 'sign-in');
+    this.assertCanSignAccessToken('sign-in');
     // The session first: the access token names it (`sid`), so what it registers is bound to this
     // login.
     const session = await this.authSessions.create(user.id, this.clientInfo(req), { visitor });
@@ -1179,6 +1225,7 @@ export class AuthController {
     // 2026-12-06 one rule judges the previous token for every client (`RefreshProtocol`), and the
     // label says whether a line came from an old web tab or an old native build.
     const protocol = refreshProtocolOf(receipt);
+    this.assertCanSignAccessToken('refresh');
     const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of
@@ -1708,9 +1755,7 @@ export class AuthController {
 
     let payload: { sub: string; admin?: boolean; type?: string; sid?: unknown; rti?: unknown };
     try {
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token);
     } catch {
       // Invalid/expired token - pass through as anonymous; the service decides
       // whether to reject the request.
@@ -1788,10 +1833,7 @@ export class AuthController {
       // EXPIRY IS NOT CHECKED: this only names the subject to REFUSE, and the socket services accept a
       // token for 60 s past its expiry (their JWT leeway), so refusing an expired token of a suspended
       // account closes that window and harms nothing.
-      payload = jwt.verify(token, this.jwtSecret, {
-        algorithms: ['HS256'],
-        ignoreExpiration: true,
-      }) as typeof payload;
+      payload = this.verifyAccessToken<typeof payload>(token, { ignoreExpiration: true });
     } catch {
       this.logger.debug(
         '[SUSPENSION] socket credential does not verify - left to the socket service'

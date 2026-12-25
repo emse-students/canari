@@ -202,11 +202,10 @@
            becomes the scrollport a `sticky` child sticks inside, and one that cannot scroll simply
            carries the heading off the top - the month label would vanish exactly when it is needed.
            So each month is its own block and the card is the list under the heading, not around it.
-           `top-(--phone-top-bar-inset)` is the room the glass phone bar covers over `.page-scroll-wrap` (app.css). -->
+           `top-0` already sticks BELOW the glass phone bar: a sticky box measures from the scroller's content box,
+           and `.page-scroll-wrap` pads by `--phone-top-bar-inset` (app.css), so the token here counted the bar twice. -->
       <section bind:this={sectionEls[index]}>
-        <h3
-          class="bg-cn-bg text-text-muted sticky top-(--phone-top-bar-inset) z-10 py-2 text-xs font-bold"
-        >
+        <h3 class="bg-cn-bg text-text-muted sticky top-0 z-10 py-2 text-xs font-bold">
           {section.label}
         </h3>
 

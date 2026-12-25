@@ -7,7 +7,7 @@ import { PUSH_WAKE_DECLARED } from '$lib/features';
 /**
  * A REGISTRATION THAT SAYS `wake: true` IS A PROMISE THE NATIVE CODE KEEPS - and nothing compiles
  * the two together. The server sends a content-free wake-up push to a device ONLY when its
- * registration declared it (`push_token.wakeCapable`); a binary that declared it without a handler
+ * registration declared it (`push_token.wakeVersion`); a binary that declared it without a handler
  * would receive frames carrying nothing it could draw. So for every platform `PUSH_WAKE_DECLARED`
  * declares, its native receivers must branch on the wake type and fetch the one route that answers it
  * (docs/wiki/backlog.d/push-payloads-content-free-push.md). Read as TEXT: Kotlin,

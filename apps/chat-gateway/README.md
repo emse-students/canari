@@ -62,7 +62,9 @@ ever produced the topic, the shared constant spelled it `post_created` while the
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `REDIS_URL` | no | `redis://127.0.0.1/` | Redis connection string |
-| `JWT_SECRET` | yes | - | HS256 JWT secret (shared with core-service) |
+| `JWT_SECRET` | yes | - | root of the derived guest and usage keys; verifies legacy HS256 tokens inside the window |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | - | core-service's ES256 public key (SPKI DER base64); the gateway stops with no key and no open window |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | - | `open`, or unix seconds until which an HS256 access token is still verified |
 | `DELIVERY_SERVICE_URL` | yes | - | chat-delivery base, no `/api` (`http://chat-delivery-service:3010`); asked for the conversation half of the presence audience. Unset: every presence read is a 503, logged at boot |
 | `SOCIAL_SERVICE_URL` | yes | - | social-service base, no `/api` (`http://social-service:3014`); asked for the community half. Unset: same |
 | `INTERNAL_SECRET` | yes | - | Sent as `X-Internal-Secret` on both audience questions. Unset: same |

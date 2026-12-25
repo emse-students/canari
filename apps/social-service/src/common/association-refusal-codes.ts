@@ -226,6 +226,30 @@ export const ASSOCIATION_REFUSALS = {
   ROLE_HISTORY_VANISHED_AFTER_CREATE: [404, 'Role history entry not found after create'],
   ROLE_HISTORY_VANISHED_AFTER_UPDATE: [404, 'Role history entry not found after update'],
   WEBHOOK_DELIVERY_NOT_FOUND: [404, 'Webhook delivery not found'],
+  // Association creation requests (owner, 2026-12-24): a student files, the BDE decides.
+  ASSOCIATION_REQUEST_KIND_INVALID: [
+    400,
+    'A request is for an association or a list, never an institution',
+  ],
+  ASSOCIATION_REQUEST_NAME_REQUIRED: [400, 'A request needs a name'],
+  ASSOCIATION_REQUEST_NO_BDE: [400, 'No BDE governs your space, so there is nobody to ask'],
+  ASSOCIATION_REQUEST_BDE_CHOICE_REQUIRED: [400, 'Choose which BDE the new entity depends on'],
+  ASSOCIATION_REQUEST_BDE_NOT_YOURS: [400, 'That BDE does not govern one of your spaces'],
+  ASSOCIATION_REQUEST_DECIDE_FORBIDDEN: [
+    403,
+    'Only the BDE managers or a platform admin decide a request',
+  ],
+  ASSOCIATION_REQUEST_NOT_FOUND: [404, 'Association request not found'],
+  ASSOCIATION_REQUEST_DUPLICATE_PENDING: [
+    409,
+    'You already have a pending request of this name for this BDE',
+  ],
+  ASSOCIATION_REQUEST_ALREADY_DECIDED: [409, 'This request was already decided'],
+  ASSOCIATION_REQUEST_BDE_GONE: [409, 'The BDE of this request no longer governs a space'],
+  ASSOCIATION_REQUEST_TOO_MANY_PENDING: [
+    409,
+    'Too many pending requests: wait for a decision or withdraw one',
+  ],
   DOCUMENT_NAME_TAKEN: [409, 'A document named "..." already exists in this vault'],
   ROLE_HISTORY_CHANGED: [409, 'Role history entry changed meanwhile - reload and retry'],
   VAULT_QUOTA_EXCEEDED: [

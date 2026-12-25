@@ -115,3 +115,7 @@ groups offline (a group with a seat online FORWARDS the ask and never wakes the 
 
 - [The background Welcome](chat-delivery-mls-background-welcome.md): the route, the stage and its settlement, the kept admission.
 - [Entry: a new device stranded in many groups](../backlog.d/mls-background-admission-of-a-stranded-new-device.md).
+
+## A phone whose queue forbids the catch-up stays with the app's open (decided 2026-12-24)
+
+A phone whose queue forbids the catch-up (the "N+4" of the sitting, or one frame at `E-1` queued) is refused by the background with `catch-up-too-far`, because writing the jump would strand a frame still queued for the app; the app's open admits it. Decided on review: leave it (nothing is lost, the delay is the cost); draining the queue from the background is refused (a second reader of the queue); the follow-up is [a current member's device answers sooner](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md).

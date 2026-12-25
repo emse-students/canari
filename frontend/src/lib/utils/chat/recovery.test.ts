@@ -3015,3 +3015,60 @@ describe('requestReAdd - the removers it reaches announce their group to the out
     stop();
   });
 });
+
+describe('requestReAdd - a self group ("Mes notes") the server labels for this account', () => {
+  const selfMeta = { groupId: 'g1', isGroup: false, kind: 'self', deletedAt: null };
+  const selfDeps = (roster: unknown) => {
+    const deps = makeDeps();
+    deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue(selfMeta);
+    deps.mlsService.getGroupUserMembers = roster;
+    return deps;
+  };
+
+  it('an honest one on a new device: a pending row, the join answers further_device, a member is asked', async () => {
+    // HEAL-REVOKE-5: the row used to be refused for an unheld group, so the join below never ran.
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'further_device' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.get('g1')).toMatchObject({
+      conversationType: 'self',
+      lifecycle: 'pending',
+    });
+    // Asked as a new person too: a tree with no leaf of this account is never joined by its own commit.
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
+    expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
+      selfJoinIfNobody: true,
+    });
+  });
+
+  it('a label on a tree holding no leaf of this account builds no commit of its own', async () => {
+    // A server-forged label on a foreign group: the join is never the plain one that would enter it.
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'no_leaf_of_user' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith(
+      'g1',
+      expect.objectContaining({ asANewPerson: 'ask' })
+    );
+  });
+
+  it("the roster's own 403 ends the recovery: no row, no join", async () => {
+    const deps = selfDeps(
+      vi.fn().mockRejectedValue(new ApiRefusalError(403, 'NOT_A_MEMBER', 'roster refused'))
+    );
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.has('g1')).toBe(false);
+    expect(deps.mlsService.externalJoin).not.toHaveBeenCalled();
+  });
+});

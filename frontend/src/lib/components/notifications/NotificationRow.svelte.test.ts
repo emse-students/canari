@@ -651,6 +651,30 @@ describe('NotificationRow for the payment queues', () => {
     expect(target.textContent).not.toContain('Canari');
   });
 
+  it('tells the managers a student asks for an association, naming it', () => {
+    const row = renderRow({ ...base, type: 'association_request_pending', text: 'Club Robots' });
+    expect(row.textContent).toContain(m.notif_association_request_pending_text());
+    expect(row.textContent).toContain('Club Robots');
+  });
+
+  it('tells the requester the answer, with the reason of a refusal, in their own words', () => {
+    const accepted = renderRow({
+      ...base,
+      type: 'association_request_decided',
+      text: 'Club Robots',
+      meta: { outcome: 'accepted' },
+    });
+    expect(accepted.textContent).toContain(m.notif_association_request_accepted_text());
+    const refused = renderRow({
+      ...base,
+      type: 'association_request_decided',
+      text: 'Club Robots',
+      meta: { outcome: 'refused', reason: 'Already exists' },
+    });
+    expect(refused.textContent).toContain(m.notif_association_request_refused_text());
+    expect(refused.textContent).toContain('Already exists');
+  });
+
   it('says cash answers wait on the form, with no number that would be frozen in the row', () => {
     const row = renderRow({ ...base, type: 'form_cash_pending', meta: { toldAt: 'x' } });
     expect(row.textContent).toContain(m.notif_form_cash_pending_text());
@@ -854,6 +878,8 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'profile_correction_applied',
   'profile_correction_refused',
   'alumni_merge_done',
+  'association_request_pending',
+  'association_request_decided',
 ];
 
 describe('NotificationRow with every known type', () => {
