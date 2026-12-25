@@ -4,6 +4,8 @@
     "nativeKeyGroupJoinSettle": {
       "failed": [
         "ledger-unwritable",
+        "ledger-unreadable",
+        "lock-poisoned",
         "bad-settlement",
         "jni"
       ],
@@ -69,6 +71,18 @@
       "token": "failed:ledger-unwritable",
       "outcome": "failed",
       "cause": "ledger-unwritable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:ledger-unreadable",
+      "outcome": "failed",
+      "cause": "ledger-unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:lock-poisoned",
+      "outcome": "failed",
+      "cause": "lock-poisoned"
     },
     {
       "entry": "nativeKeyGroupJoinSettle",

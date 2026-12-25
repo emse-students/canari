@@ -46,7 +46,7 @@ use crate::concurrency::{
     background_write_mls_bin_if_unchanged_and_cold, foreground_is_active, live_manager_in_process,
     mls_bin_digest,
 };
-use crate::mobile::native_answer::{Failure, FinishCause};
+use crate::mobile::native_answer::{Failure, FinishCause, SettleCause};
 use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
 
 /// The ledger of joins attempted from a push, in the app data directory. SEALED at rest under the
@@ -145,24 +145,25 @@ fn with_ledger<R>(
     key: &CacheKey,
     account: Option<&str>,
     edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> (R, bool),
-) -> Result<Option<R>, String> {
-    std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
+) -> Result<Option<R>, Failure<SettleCause>> {
+    let unwritable = |what: String| Failure::new(SettleCause::LedgerUnwritable, what);
+    std::fs::create_dir_all(data_dir).map_err(|e| unwritable(e.to_string()))?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(data_dir.join(LEDGER_LOCK_FILE))
-        .map_err(|e| format!("open {LEDGER_LOCK_FILE}: {e}"))?;
+        .map_err(|e| unwritable(format!("open {LEDGER_LOCK_FILE}: {e}")))?;
     // Released when `lock` is dropped, on every return path.
     crate::commands::push::lock_exclusive(&lock)
-        .map_err(|e| format!("lock {LEDGER_LOCK_FILE}: {e}"))?;
+        .map_err(|e| unwritable(format!("lock {LEDGER_LOCK_FILE}: {e}")))?;
     // AND THE STATE FILES' LOCK, taken second (review of #2919): the ledger is one of the files an
     // account switch parks with its state (`mls_account_state.rs`), and a write landing between a
     // park and its unpark put one account's ledger into the other's slot. Held across the read and
     // the rename, so a switch sees the ledger before or after this edit, never during.
     let _state_files = crate::concurrency::mls_bin_write_lock()
         .lock()
-        .map_err(|_| "mls_bin write lock poisoned".to_string())?;
+        .map_err(|_| Failure::new(SettleCause::LockPoisoned, "mls_bin write lock poisoned"))?;
     if let Some(account) = account {
         if !slot_is_accounts_held(data_dir, account) {
             return Ok(None);
@@ -175,15 +176,20 @@ fn with_ledger<R>(
             serde_json::Map::new()
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(e) => return Err(format!("read {LEDGER_FILE}: {e}")),
+        Err(e) => {
+            return Err(Failure::new(
+                SettleCause::LedgerUnreadable,
+                format!("read {LEDGER_FILE}: {e}"),
+            ))
+        }
     };
     let (result, changed) = edit(&mut map);
     if changed {
         let plain = serde_json::Value::Object(map).to_string();
         let sealed = seal_file(key, Purpose::KeyGroupJoinLedger, plain.as_bytes());
         let tmp = data_dir.join(format!("{LEDGER_FILE}.tmp"));
-        std::fs::write(&tmp, sealed).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, sealed).map_err(|e| unwritable(e.to_string()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| unwritable(e.to_string()))?;
     }
     Ok(Some(result))
 }
@@ -242,7 +248,8 @@ pub fn claim(
             serde_json::json!({ "state": "attempting" }),
         );
         (Claim::Granted, true)
-    })?;
+    })
+    .map_err(|e| e.to_string())?;
     Ok(claimed.unwrap_or(Claim::NotTheAccountsSlot))
 }
 
@@ -256,7 +263,7 @@ pub fn settle(
     account: &str,
     group_id: &str,
     settlement: &Settlement,
-) -> Result<bool, String> {
+) -> Result<bool, Failure<SettleCause>> {
     let settled = with_ledger(data_dir, key, Some(account), |map| {
         let entry = match settlement {
             Settlement::Joined {
@@ -326,7 +333,8 @@ pub fn take_all(data_dir: &Path, key: &CacheKey) -> Result<Vec<TakenJoin>, Strin
             Err(e) => log::warn!("[KG_PUSH_JOIN] staged join state not deleted: {e}"),
         }
         (out, had)
-    })?;
+    })
+    .map_err(|e| e.to_string())?;
     // `None` only for an account-bound edit; the take is bound to none.
     Ok(taken.unwrap_or_default())
 }
@@ -874,6 +882,18 @@ mod tests {
         abandon_key_group_join(&f.dir, USER);
         assert!(!f.dir.join(STAGED_STATE_FILE).exists());
         assert_eq!(std::fs::read(f.dir.join("mls.bin")).unwrap(), f.state);
+    }
+
+    /// A ledger that cannot be READ (here a directory where the file should be) is typed as such at
+    /// the throw, and is not the "cannot write" the settle used to lump every failure into.
+    #[test]
+    fn a_settle_types_a_ledger_it_cannot_read() {
+        let _g = serialise();
+        mark_foreground_inactive();
+        let f = fixture("unreadable-ledger");
+        std::fs::create_dir_all(f.dir.join(LEDGER_FILE)).unwrap();
+        let err = settle(&f.dir, &K, USER, "g", &Settlement::Lost("x".into())).unwrap_err();
+        assert_eq!(err.cause, SettleCause::LedgerUnreadable, "{err}");
     }
 
     /// F6 of the re-review of #2919: EVERY WRITE OF A JOIN IS BOUND TO THE PUSH'S ACCOUNT. With the

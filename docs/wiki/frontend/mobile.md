@@ -6756,8 +6756,11 @@ Seven more `Java_fr_emse_canari_*` entry points answered a bare boolean: the key
 ONE token, `ok`, `declined:<cause>` or `failed:<cause>` (`mobile/native_answer.rs`, a closed cause
 enum per entry point), and the Kotlin caller logs the cause it gets (`NativePushAnswer.describe`).
 The cause is chosen where it is thrown, as a type: `finish_key_group_join` and `cleanup_pending_db`
-return a `Failure<Cause>`; the others' inner functions fail only from the file system or the ledger,
-so their single cause is named at the shim. `declined` is a refusal that is a FACT, never logged as an
+return a `Failure<Cause>`, and so does the ledger edit under the settle (`with_ledger`: `lock-poisoned`,
+`ledger-unreadable`, `ledger-unwritable`); the outbox mirror's and the push log's inner functions fail
+only from the file system, so their single `io` cause is named at the shim. A string the shim cannot
+build is logged in Rust too (`native_answer::jni_token`), and `NativePushLog` says each distinct
+cause once. `declined` is a refusal that is a FACT, never logged as an
 error: only the settle has one, `slot-moved` (a switch parked the ledger; the state is elsewhere).
 The SAME refusal in the finish is `failed:slot-moved`, because there the server already holds this
 device's leaf. A token outside the entry's sets (a newer build, a null, a cause of another kind or

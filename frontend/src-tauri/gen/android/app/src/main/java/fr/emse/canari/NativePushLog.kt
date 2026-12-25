@@ -19,8 +19,14 @@ object NativePushLog {
 
     private const val TAG = "NativePushLog"
 
-    /** Whether a failure was already said, so a dead writer costs one logcat line, not one per line. */
-    @Volatile private var failureSaid = false
+    /**
+     * The failures already said, one logcat line per DISTINCT cause (a dead writer costs one line,
+     * not one per line, and a second cause after the first is still heard). Bounded: past
+     * [MAX_CAUSES_SAID] distinct causes the rest are dropped, since a cause that carries a varying
+     * message must not grow this without end.
+     */
+    private val causesSaid: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private const val MAX_CAUSES_SAID = 16
 
     /**
      * Appends one line under `dataDir`; answers a [NativePushAnswer] token, `ok` when written. [info] stores it in the recorded-INFO
@@ -70,8 +76,7 @@ object NativePushLog {
     }
 
     private fun sayOnce(why: String) {
-        if (failureSaid) return
-        failureSaid = true
+        if (causesSaid.size >= MAX_CAUSES_SAID || !causesSaid.add(why)) return
         Log.e(TAG, "the push service's lines are NOT reaching the in-app log: $why")
     }
 }

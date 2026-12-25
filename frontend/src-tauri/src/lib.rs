@@ -361,8 +361,7 @@ pub extern "system" fn Java_fr_emse_canari_NativePushLog_nativeAppendPushLog<'a>
             Err(PushLogCause::Jni)
         }
     };
-    env.new_string(answer(result))
-        .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Whether the seed mirror under `dataDir` holds a session: 1 yes, 0 no, -1 it cannot be read.
@@ -1005,9 +1004,7 @@ pub extern "C" fn Java_fr_emse_canari_MlsBackgroundWorker_nativeProcessBackgroun
                 e.cause
             })
     })();
-    let token = answer(result);
-    env.new_string(&token)
-        .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Prepares a background Welcome: builds it and STAGES the Add in `mls.bin`, with its submission
@@ -1452,19 +1449,18 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeKeyGr
             },
             other => return Err(bad(format!("unknown settlement '{other}'"))),
         };
-        // `settle` errs only from the ledger's own lock and file (`with_ledger`).
+        // `settle` types its failure where `with_ledger` throws it.
         match settle(std::path::Path::new(&dir), &key, &user, &gid, &settlement) {
             Ok(true) => Ok(()),
             // `slot_is_accounts_held` has said why at WARN.
             Ok(false) => Err(SettleCause::SlotMoved),
             Err(e) => {
                 log::error!("[KG_PUSH_JOIN] settle failed: {e}");
-                Err(SettleCause::LedgerUnwritable)
+                Err(e.cause)
             }
         }
     })();
-    env.new_string(answer(result))
-        .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Builds the external commit and stages the post-join state - see
@@ -1568,8 +1564,7 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeFinis
                 e.cause
             })
     })();
-    env.new_string(answer(result))
-        .unwrap_or_else(|_| jni::objects::JString::from(jni::objects::JObject::null()))
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Deletes `userId`'s staged post-join state of a commit the server did not accept - only while the

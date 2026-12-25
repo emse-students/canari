@@ -59,6 +59,17 @@ impl<C: Cause> std::fmt::Display for Failure<C> {
     }
 }
 
+/// The JNI string of an answer token. A string that cannot be built answers null, which the Kotlin
+/// reader says as an unreadable answer, and is said here at error too: this crate's log may be the
+/// only place the cause of it survives.
+#[cfg(target_os = "android")]
+pub fn jni_token<'a>(env: &mut jni::JNIEnv<'a>, token: String) -> jni::objects::JString<'a> {
+    env.new_string(&token).unwrap_or_else(|e| {
+        log::error!("[NATIVE_ANSWER] answer token {token} not returned: {e}");
+        jni::objects::JString::from(jni::objects::JObject::null())
+    })
+}
+
 macro_rules! cause_enum {
     ($(#[$meta:meta])* $name:ident, $entry:literal, { $($variant:ident = $token:literal, $declined:literal;)+ }) => {
         $(#[$meta])*
@@ -89,6 +100,8 @@ cause_enum! {
     SettleCause, "nativeKeyGroupJoinSettle", {
         SlotMoved = "slot-moved", true;
         LedgerUnwritable = "ledger-unwritable", false;
+        LedgerUnreadable = "ledger-unreadable", false;
+        LockPoisoned = "lock-poisoned", false;
         BadSettlement = "bad-settlement", false;
         Jni = "jni", false;
     }

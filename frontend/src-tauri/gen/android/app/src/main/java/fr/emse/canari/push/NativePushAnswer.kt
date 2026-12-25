@@ -36,7 +36,7 @@ object NativePushAnswer {
     /** EVERY entry point and every cause it can write: the closed sets of the contract. */
     val ENTRIES: Map<String, Causes> = mapOf(
         SETTLE to Causes(
-            failed = setOf("ledger-unwritable", "bad-settlement", "jni"),
+            failed = setOf("ledger-unwritable", "ledger-unreadable", "lock-poisoned", "bad-settlement", "jni"),
             declined = setOf("slot-moved"),
         ),
         FINISH to Causes(

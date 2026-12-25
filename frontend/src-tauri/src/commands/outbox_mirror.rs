@@ -877,8 +877,9 @@ pub extern "C" fn canari_outbox_queued_count(data_dir: *const std::ffi::c_char) 
 }
 
 /// Android: [`write_durably`] of the mirror, for `rewriteOutboxMirror` under `OUTBOX_LOCK` - an
-/// empty `body` deletes it. Answers a `mobile::native_answer` token (`ok` or `failed:<cause>`). THE ONE DURABLE WRITE for Kotlin too: a JVM directory sync is refused
-/// on Android (`FileChannel.open` on a directory is `EISDIR` there), and Rust's works on Unix.
+/// empty `body` deletes it. Answers a `mobile::native_answer` token (`ok` or `failed:<cause>`).
+/// THE ONE DURABLE WRITE for Kotlin too: a JVM directory sync is refused on Android
+/// (`FileChannel.open` on a directory is `EISDIR` there), and Rust's works on Unix.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024Companion_nativeWriteOutboxMirror<
@@ -904,16 +905,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
             C::Io
         })
     })();
-    jni_token(&mut env, crate::mobile::native_answer::answer(result))
-}
-
-/// The JNI string of an answer token (null, logged, when it cannot be built).
-#[cfg(target_os = "android")]
-fn jni_token<'a>(env: &mut jni::JNIEnv<'a>, token: String) -> jni::objects::JString<'a> {
-    env.new_string(&token).unwrap_or_else(|e| {
-        log::error!("[OUTBOX_MIRROR] answer token {token} not returned: {e}");
-        jni::objects::JString::from(jni::objects::JObject::null())
-    })
+    crate::mobile::native_answer::jni_token(&mut env, crate::mobile::native_answer::answer(result))
 }
 
 /// Reads a JNI string argument, `None` (logged) when it cannot be read.
@@ -951,7 +943,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
             C::Io
         })
     })();
-    jni_token(&mut env, crate::mobile::native_answer::answer(result))
+    crate::mobile::native_answer::jni_token(&mut env, crate::mobile::native_answer::answer(result))
 }
 
 /// Android: [`read_journal_text`], for Kotlin's `readOutboxQueuedOrNull` - the text, or null
@@ -1010,7 +1002,7 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
                 C::Io
             })
     })();
-    jni_token(&mut env, crate::mobile::native_answer::answer(result))
+    crate::mobile::native_answer::jni_token(&mut env, crate::mobile::native_answer::answer(result))
 }
 
 #[cfg(test)]
