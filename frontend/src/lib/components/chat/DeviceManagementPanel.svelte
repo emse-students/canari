@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keptOwnDeviceKeys } from '$lib/utils/chat/ownDeviceFingerprints';
   import Input from '$lib/components/ui/Input.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -86,6 +87,10 @@
    */
   let devicesKnown = $state(false);
   let loading = $state(false);
+  /** The fingerprints this device kept of the account's devices, read on each (re)load. */
+  let keptFingerprints = $state<Array<{ deviceId: string; fingerprint: string }>>([]);
+  const deviceNameOf = (deviceId: string): string =>
+    devices.find((d) => d.deviceId === deviceId)?.deviceName?.trim() || deviceId;
   let error = $state('');
   let sessionError = $state('');
   let editingDeviceId = $state<string | null>(null);
@@ -190,6 +195,7 @@
   function applyLoad(result: PanelLoadResult<DeviceInfo, AuthSessionInfo>) {
     const state = panelStateFrom(result);
     devices = state.devices;
+    keptFingerprints = keptOwnDeviceKeys(userId);
     devicesKnown = state.devicesKnown;
     sessions = state.sessions;
     sessionsKnown = state.sessionsKnown;
@@ -560,6 +566,24 @@
             </div>
           {/each}
         </div>
+
+        <!-- EXPERTS ONLY: collapsed, never pushed. What THIS device kept itself of the account's
+             devices' keys (`ownDeviceFingerprints.ts`), not what the server lists. -->
+        <details class="text-text-muted text-xs" data-testid="device-fingerprints">
+          <summary class="cursor-pointer font-semibold">
+            {m.chat_device_fingerprints_summary()}
+          </summary>
+          <p class="mt-2 leading-relaxed">{m.chat_device_fingerprints_note()}</p>
+          {#if keptFingerprints.length === 0}
+            <p class="mt-1">{m.chat_device_fingerprints_empty()}</p>
+          {:else}
+            <ul class="mt-1 space-y-0.5 font-mono">
+              {#each keptFingerprints as kept (kept.deviceId + kept.fingerprint)}
+                <li>{deviceNameOf(kept.deviceId)} - {kept.fingerprint}</li>
+              {/each}
+            </ul>
+          {/if}
+        </details>
 
         {#if rows.length === 0}
           <EmptyState layout="inline" titleLevel="p" title={m.chat_no_devices_registered()} />

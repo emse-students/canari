@@ -7,6 +7,7 @@ import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { listRefusedDevices, setRefusedDeviceListener } from '$lib/mls-client/refusedDevices';
 import { isNewToItsOwner, keyFingerprintOf, type KeyFirstSight } from '$lib/mls-client/deviceTrust';
 import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
+import { isOwnDeviceBaselined, recordOwnDeviceKeys } from './ownDeviceFingerprints';
 import {
   deliverDeviceEvents,
   dropNoticesOfRevokedDevices,
@@ -298,6 +299,41 @@ async function preclaimOldOwnDevices(mls: IMlsService, userId: string, deviceId:
 }
 
 /**
+ * Takes, ONCE per account on this device, the local record of the account's devices' key
+ * fingerprints (`ownDeviceFingerprints.ts`): every listed device's published keys, but only when
+ * EVERY listed device answered - a partial pass would leave a legitimate old key "unknown" and
+ * alert about it. After the baseline the server's list never re-seeds the record.
+ */
+export async function baselineOwnDeviceFingerprints(
+  mls: IMlsService,
+  userId: string,
+  deviceId: string
+): Promise<void> {
+  if (isOwnDeviceBaselined(userId)) return;
+  console.log("[OWN_DEVICE_KEYS] taking the one-time baseline of this account's devices");
+  try {
+    const devices = await mls.listUserDevices(userId);
+    const keys: string[] = [];
+    for (const d of devices) {
+      if (d.deviceId === deviceId) continue;
+      const identity = canonicalIdentity(`${userId}:${d.deviceId}`);
+      if (identity === null) continue;
+      const facts = await keyFactsOf(mls, userId, d.deviceId);
+      if (facts === 'unanswered') {
+        console.warn(
+          '[OWN_DEVICE_KEYS] a device did not answer - the baseline waits for a full pass'
+        );
+        return;
+      }
+      for (const fp of facts.fingerprints) keys.push(`${identity}|${fp}`);
+    }
+    recordOwnDeviceKeys(userId, keys, { baseline: true });
+  } catch (e) {
+    console.error('[OWN_DEVICE_KEYS] baseline failed, the rule stays off:', e);
+  }
+}
+
+/**
  * Binds the new-device notices to the signed-in account and makes them the consumer of the MLS
  * layer's device events - which also drains whatever the sealed state already holds - and the
  * listener of the refusals this device records (`refusedDevices.ts`), which a refused device of the
@@ -322,6 +358,7 @@ export function registerDeviceNotices(mls: IMlsService, session: DeviceNoticeSes
     refusedCtx()
   );
   setRefusedDeviceListener((identity) => noteRefusedOwnDevices([identity], refusedCtx()));
+  void baselineOwnDeviceFingerprints(mls, session.getUserId(), session.getMyDeviceId());
   if (onPhone) void preclaimOldOwnDevices(mls, session.getUserId(), session.getMyDeviceId());
   // The account whose state this consumer drains, fixed now: an account switch re-registers, and the
   // events of a delivery it overtakes are still this account's.

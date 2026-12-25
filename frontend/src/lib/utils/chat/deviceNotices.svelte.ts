@@ -23,6 +23,7 @@ import {
   userIdOfLeaf,
 } from '$lib/mls-client/leafIdentity';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { ownKeyStatus, recordOwnDeviceKeys } from './ownDeviceFingerprints';
 import {
   bindHistoryWithheld,
   historyWithheldEntries,
@@ -625,8 +626,19 @@ export async function deliverDeviceEvents(
       // The line is bounded by the window, the owner's alert is not - an own device's line is not
       // written weeks late either (2026-10-31 review).
       const lineIsNew = isNewToItsOwner(age, { ...evidence, ownersAlert: false });
+      // THE SERVER'S AGE MAY ONLY SUPPRESS what this device already knows: once baselined, a key of
+      // the account's devices absent from the local record alerts whatever age the server states
+      // (`ownDeviceFingerprints.ts`) - a lying device list cannot silence it.
+      const unknownLocally =
+        audience === 'owner-alert' && ownKeyStatus(ctx.ownUserId, key) === 'unknown';
       const alertIsNew =
-        audience === 'owner-alert' && isNewToItsOwner(age, { ...evidence, ownersAlert: true });
+        audience === 'owner-alert' &&
+        (isNewToItsOwner(age, { ...evidence, ownersAlert: true }) || unknownLocally);
+      if (unknownLocally && !isNewToItsOwner(age, { ...evidence, ownersAlert: true })) {
+        console.warn(
+          `[DEVICE_NOTICE] the server calls a key of this account old, but this device never kept it - alerted (${event.trust})`
+        );
+      }
       if (!lineIsNew && !alertIsNew) {
         old++;
         continue;
@@ -638,6 +650,7 @@ export async function deliverDeviceEvents(
           console.log(`[DEVICE_NOTICE] a new device was added to this account (${event.trust})`);
           claimed.push(key);
         }
+        if (alertIsNew) recordOwnDeviceKeys(ctx.ownUserId, [key]);
         // AND THE SAME LINE AS EVERY MEMBER SEES, in this account's own conversations (owner,
         // 2026-10-31): the account's other devices read "X added a device" where the contacts do.
         if (lineIsNew && !lined.includes(key) && !owedLines.some((o) => o.key === key)) {

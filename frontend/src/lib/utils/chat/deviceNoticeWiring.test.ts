@@ -9,6 +9,7 @@ import {
   setUninvitedEntryReporter,
 } from '$lib/mls-client/uninvitedEntry';
 import {
+  baselineOwnDeviceFingerprints,
   dropAlertsOfRevokedDevices,
   keyAgeOf,
   ownEnrolledAtOf,
@@ -18,6 +19,7 @@ import {
 import { SvelteMap } from 'svelte/reactivity';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { pendingDeviceNotices } from './deviceNotices.svelte';
+import { ownKeyStatus } from './ownDeviceFingerprints';
 
 // Writing a line resolves display names, which would ask the server.
 vi.mock('$lib/utils/users/displayName', () => ({
@@ -285,5 +287,32 @@ describe('registerDeviceNotices - an uninvited entry is decided on the device, n
     localStorage.clear();
     error.mockRestore();
     warn.mockRestore();
+  });
+});
+
+describe('baselineOwnDeviceFingerprints - the local record, taken once and only when complete', () => {
+  const mlsWith = (answer: DeviceSignatureKeys) =>
+    ({
+      listUserDevices: vi.fn(async () => [{ deviceId: 'phone-a' }, { deviceId: 'laptop-9' }]),
+      fetchDeviceSignatureKeys: vi.fn(async () => answer),
+    }) as unknown as IMlsService;
+
+  it("keeps every OTHER device's published key, then never re-seeds", async () => {
+    localStorage.clear();
+    await baselineOwnDeviceFingerprints(mlsWith({ kind: 'keys', keys: [KEY] }), 'alice', 'phone-a');
+    expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('known');
+    const second = mlsWith({ kind: 'keys', keys: [new Uint8Array([9])] });
+    await baselineOwnDeviceFingerprints(second, 'alice', 'phone-a');
+    expect(second.listUserDevices).not.toHaveBeenCalled();
+  });
+
+  it('waits for a full pass when a device does not answer', async () => {
+    localStorage.clear();
+    await baselineOwnDeviceFingerprints(
+      mlsWith({ kind: 'unanswered', detail: 'x' }),
+      'alice',
+      'phone-a'
+    );
+    expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('unbaselined');
   });
 });

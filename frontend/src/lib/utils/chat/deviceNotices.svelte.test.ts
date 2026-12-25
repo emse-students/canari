@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceEvent, MembershipEvidence } from '$lib/mls-client/deviceTrust';
 import type { ServerInstant } from '$lib/mls-client/serverInstant';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { ownKeyStatus, recordOwnDeviceKeys } from './ownDeviceFingerprints';
 import {
   resetReportedUninvitedEntries,
   setUninvitedEntryReporter,
@@ -460,6 +461,29 @@ describe('deliverDeviceEvents - only a device new to its owner is announced', ()
     await deliverDeviceEvents([event(), own], ctx);
     expect(addMessageToChat).not.toHaveBeenCalled();
     expect(pendingDeviceNotices()).toEqual([]);
+  });
+
+  it('A LYING DEVICE LIST CANNOT SILENCE IT: a baselined account alerts on a key it never kept, whatever age the server states', async () => {
+    recordOwnDeviceKeys('alice', ['alice:old-1|11'], { baseline: true });
+    const { ctx } = makeCtx({
+      keyAge: vi.fn(async (): Promise<KeyAge> => ({ kind: 'before-history' })),
+    });
+    await deliverDeviceEvents([own], ctx);
+    expect(pendingDeviceNotices().map((n) => n.deviceId)).toEqual(['laptop-9']);
+    // Alerted once: now kept, so a repeat is quiet.
+    expect(ownKeyStatus('alice', 'alice:laptop-9|cc')).toBe('known');
+  });
+
+  it('a key the record keeps is old when the server says old, and nothing alerts before the baseline', async () => {
+    recordOwnDeviceKeys('alice', ['alice:laptop-9|cc'], { baseline: true });
+    const { ctx } = makeCtx({
+      keyAge: vi.fn(async (): Promise<KeyAge> => ({ kind: 'before-history' })),
+    });
+    await deliverDeviceEvents([own], ctx);
+    expect(pendingDeviceNotices()).toEqual([]);
+    localStorage.clear();
+    await deliverDeviceEvents([own], ctx);
+    expect(pendingDeviceNotices(), 'unbaselined: the server age rules as before').toEqual([]);
   });
 
   it('A SERVER THAT STAYS SILENT DOES NOT SILENCE IT: a key it left out gets its line and alert', async () => {
