@@ -73,6 +73,20 @@ pub enum PendingSubmissionRead {
     Recorded(PendingSubmission),
 }
 
+/// What [`MlsManager::settle_staged_against_logged_commit`] decided about one logged commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoggedCommitSettle {
+    /// The group holds no staged commit: the logged commit is applied like any other.
+    NoStage,
+    /// The staged commit IS the logged one: merged. The logged bytes must NOT be applied again.
+    MergedOwn,
+    /// The logged commit is another device's (or ours was never submitted): apply it normally, and
+    /// processing it retires our stage - it lost the epoch.
+    NotOurs,
+    /// The staged commit's record cannot be read, so nothing is known: the caller stops.
+    Undecided,
+}
+
 impl MlsManager {
     /// Whether `group_id` holds a staged commit not yet merged or cleared.
     pub fn has_pending_commit(&self, group_id: &str) -> Result<bool, MlsError> {
@@ -240,6 +254,60 @@ impl MlsManager {
         self.pending_submissions.insert(group_id.to_string(), bytes);
         self.mark_state_dirty();
         Ok(record)
+    }
+
+    /// Settles `group_id`'s staged commit against ONE commit read from the server's accepted log, in
+    /// memory, so a replay of that log can go on past it. For a caller that replays commits and
+    /// cannot await a submission answer (the push path, which loads `mls.bin` read-only).
+    ///
+    /// **THE LOG IS THE SERVER'S ANSWER.** The commit endpoints serve only commits the epoch gate
+    /// ACCEPTED, so a logged commit byte-equal to the staged one, at the epoch it was staged on, is
+    /// the "accepted" a lost submission never delivered: the staged commit is merged here exactly as
+    /// the foreground merges it on that answer (`settleUnresolvedCommitFromLog`). Without this the
+    /// replay offered our OWN commit to `process_message`, which refuses it
+    /// (`CannotDecryptOwnMessage`), stopped there, and every frame of the epoch it creates read as
+    /// "ahead" (measured on prod, 1.12.2: a DM push fell back to the generic notification).
+    ///
+    /// It decides from the durable record only, never a clock: see [`LoggedCommitSettle`].
+    pub fn settle_staged_against_logged_commit(
+        &mut self,
+        group_id: &str,
+        logged_commit: &[u8],
+    ) -> Result<LoggedCommitSettle, MlsError> {
+        log::debug!("settle_staged_against_logged_commit: {group_id}");
+        if !self.has_pending_commit(group_id)? {
+            return Ok(LoggedCommitSettle::NoStage);
+        }
+        match self.pending_submission(group_id) {
+            PendingSubmissionRead::Recorded(record) => {
+                let epoch = self.get_epoch(group_id)?;
+                if record.base_epoch == epoch && record.commit == logged_commit {
+                    log::info!(
+                        "settle_staged_against_logged_commit: {group_id}: the staged commit of epoch {epoch} is the server's accepted one - merging"
+                    );
+                    self.merge_pending_commit_for(group_id)?;
+                    Ok(LoggedCommitSettle::MergedOwn)
+                } else {
+                    log::debug!(
+                        "settle_staged_against_logged_commit: {group_id}: the logged commit is not ours (staged base {}, epoch {epoch})",
+                        record.base_epoch
+                    );
+                    Ok(LoggedCommitSettle::NotOurs)
+                }
+            }
+            PendingSubmissionRead::None => {
+                log::debug!(
+                    "settle_staged_against_logged_commit: {group_id}: the staged commit was never submitted - the logged commit is not ours"
+                );
+                Ok(LoggedCommitSettle::NotOurs)
+            }
+            PendingSubmissionRead::Unreadable => {
+                log::error!(
+                    "settle_staged_against_logged_commit: {group_id}: the staged commit's record is unreadable - whether the logged commit is ours cannot be decided"
+                );
+                Ok(LoggedCommitSettle::Undecided)
+            }
+        }
     }
 
     /// The submission of `group_id`'s staged commit. See [`PendingSubmissionRead`].

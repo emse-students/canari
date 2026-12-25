@@ -224,7 +224,10 @@ pub enum DecryptErrorKind {
     /// NEW message at a consumed generation. Only the frame's bytes tell the two apart, which is
     /// why this reaches the frontend as an error rather than as "nothing to show".
     SecretReuse,
-    /// OpenMLS error on the same epoch: Sender Ratchet gap (future generation) -> queue/retry.
+    /// The generic `Process error:` arm: a sender ratchet gap at our epoch, OR the epoch-gap
+    /// fast-fail (a frame naming an epoch ahead of ours, `msg_epoch > group_epoch`) - the name fits
+    /// only the first. Both are worth a catch-up and a retry -> queue/retry. A frame stuck "ahead"
+    /// after a replay may mean the replay stopped early (a staged own commit it could not settle).
     SenderRatchetGap,
     /// `TooDistantInTheFuture`: the generation is further ahead than OpenMLS will derive forward
     /// (`maximum_forward_distance`), because this device missed a long run of that sender's frames.
