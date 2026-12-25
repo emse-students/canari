@@ -103,6 +103,9 @@ describe('MessageBubble - the clip of a captioned media', () => {
       const el = bubbleEl(true, position, own);
       // The fill is a layer that starts under the tab strip (3 photos = 2 tabs = 1rem) ...
       expect(el.className).toContain('bubble-pile');
+      // The fill's top corners are the photo's: the full bubble radius whatever the group position
+      // (the bubble's own corner may be the 0.25rem tail, which left a wedge under the tabs).
+      expect(el.className.split(/\s+/)).toContain('before:rounded-t-bubble');
       expect(el.style.getPropertyValue('--pile-reserve')).toBe('1rem');
       // ... so the element itself carries no background that would show behind the tabs.
       expect(el.className).toContain(own ? 'before:bg-bubble-out' : 'before:bg-bubble-in');

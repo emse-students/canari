@@ -1490,8 +1490,8 @@
                 )} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : isOwn
-                ? `text-bubble-out-text ${pileReserveRem ? 'bubble-pile before:bg-bubble-out' : 'bg-bubble-out'}`
-                : `text-text-main ${pileReserveRem ? 'bubble-pile before:bg-bubble-in' : 'bg-bubble-in'}`} {isHighlighted
+                ? `text-bubble-out-text ${pileReserveRem ? 'bubble-pile before:rounded-t-bubble before:bg-bubble-out' : 'bg-bubble-out'}`
+                : `text-text-main ${pileReserveRem ? 'bubble-pile before:rounded-t-bubble before:bg-bubble-in' : 'bg-bubble-in'}`} {isHighlighted
               ? 'ring-accent/80 animate-pulse ring-2 ring-offset-2 ring-offset-transparent'
               : ''} {shouldAnimate ? 'motion-bubble-in' : ''}"
             style={pileReserveRem ? `--pile-reserve: ${pileReserveRem}rem` : undefined}

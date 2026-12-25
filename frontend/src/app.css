@@ -1241,8 +1241,8 @@ img[src^='/emoji/'] {
 }
 
 /* A captioned photo stack: its folder tabs sit in the strip `--pile-reserve` tall at the top of the
-   bubble, so the bubble's fill is a layer that starts BELOW that strip (and takes the bubble's own,
-   group-shaped radii), instead of showing grey behind and beside the narrower tabs. The colour is
+   bubble, so the bubble's fill is a layer that starts BELOW that strip (and takes the bubble's own
+   group-shaped bottom radii), instead of showing grey behind and beside the narrower tabs. The colour is
    the `before:bg-*` class on the same element. */
 .bubble-pile {
   position: relative;
@@ -1253,7 +1253,10 @@ img[src^='/emoji/'] {
   position: absolute;
   inset: var(--pile-reserve, 0) 0 0 0;
   z-index: -1;
-  border-radius: inherit;
+  /* Bottom corners follow the bubble's group shape; the top ones are the photo's, always the full
+     bubble radius (`before:rounded-t-bubble` on the bubble), never the 0.25rem tail corner. */
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
 }
 
 .motion-bubble-in {
