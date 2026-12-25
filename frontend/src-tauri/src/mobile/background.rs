@@ -1769,6 +1769,8 @@ impl SendProspect {
             | E::KeystorePromptDismissed(_)
             | E::Serialization(_)
             | E::Unrecoverable(_) => Self::Never,
+            // A lockout ends; a later drain may read the key.
+            E::KeystoreReadFailed(_) => Self::NotYet,
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::InvalidData
@@ -1797,7 +1799,8 @@ impl SendProspect {
             | E::StateSealedUnderAnotherKey(_)
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
-            | E::KeystorePromptDismissed(_) => Self::of_state_load(error),
+            | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_) => Self::of_state_load(error),
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::AlreadyMember(_)
@@ -1831,6 +1834,7 @@ impl SendProspect {
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
             | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_)
             | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_)
             | E::EpochGap { .. } => Self::NotYet,
@@ -2736,6 +2740,16 @@ mod tests {
             SendProspect::Never
         );
         assert_eq!(J::KeyUnreadable("x".into()).prospect(), SendProspect::Never);
+        // A LOCKOUT ENDS: a failed keystore read is not permanent, whichever path reads it. An absent
+        // key and a dismissed sheet stay `never` (nothing a later drain can change).
+        let lockout = || E::KeystoreReadFailed("lockout".into());
+        assert_eq!(J::StateLoad(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(J::Welcome(lockout()).prospect(), SendProspect::NotYet);
+        assert_eq!(SendProspect::of_encrypt(&lockout()), SendProspect::NotYet);
+        assert_eq!(
+            J::StateLoad(E::KeystoreKeyUnavailable("x".into())).prospect(),
+            SendProspect::Never
+        );
     }
 
     /// THE LOG LEVEL FOLLOWS THE PROSPECT, on every platform entry point: a failure a retry can cure

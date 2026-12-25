@@ -1,6 +1,6 @@
-## P2 - Android reading, remaining: the kept admission ends admitted, and a clean 3-push herd
+## P2 - Reading owed - Android: the kept admission ends admitted, and a clean 3-push herd
 
-target: 1.12.5
+target: 1.12.4
 
 Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 
@@ -8,6 +8,8 @@ _2026-12-21: retargeted from `1.12.1` by the lead (not a regression: the mechani
 
 _2026-12-23: deferred again, to `1.12.3`, by the lead: the rig still has no per-device proxy ([decision](../decisions/2026-12-23/stable-1-12-2-deferred-readings.md)). Not a regression._
 _2026-12-23 (later): the rig gate exists (`tools/cross-client-harness/devfault.mjs`; the per-device proxy was measured NOT to hold the native path). Read in part on the Mi 9T: cold and warm kept-lines PASS, the admission itself is not shown (every replay refused `epoch_mismatch`, the stale-base slice, with or without a fault), the herd check is inconclusive. Evidence in [the mechanism page](../services/chat-delivery-mls-background-welcome.md). What is left: the admission end of (1) and (2), and a clean 3-push herd, both after the stale-base slice._
+_2026-12-25: moved to `1.12.4`, the earliest tier, by the review of #5366: this file was not titled as a reading, so the readings gate (`plan.mjs --owed`) did not see it and its `1.12.5` went unchecked. Not a regression._
+
 reading-bucket: D
 reading-when: next-alpha
 reading-procedure: On the Mi 9T (dev, `push_mode = wake`), sign a NEW device of the account in on the web while the Mi's app sits in the background with 5 or more groups waiting. (1) COLD process (force-stop the app first), API blocked (airplane mode with FCM kept up, or a blocked host): each `welcome_request_pending` wake logs `add-lock not acquired ... Unreachable -> kept for a replay by the next event` and `kept for a replay`, never `left to the foreground` for it. Restore the network: `[PUSH_WAKE] replay pass source=network` then `replay HANDLED` per kept request, and the device is admitted in those groups from the background. (2) WARM process (open the app, send it to the background, repeat the mint): the lines read `WARM_PROCESS ... kept`, the app's own open admits the device, and a later push shows `replay COLD_ONLY` at DEBUG with NO envelope fetch per held copy. (3) THE HERD CHECK, with 5 or more copies held and 3 pushes sent in a row: ONE `processWelcomeRequestBackground: run start group=` line per held copy (printed after the claim, so a skipped copy prints none; the `welcome_request_pending -> groupId=` line is printed BEFORE the claim and is not what to count), the others log `already on the lane in this process -> not queued again` or `replay IN_FLIGHT`; no `excessive cpu` kill. PASS is all three; a request lost (no kept line and no admission) or two runs of one copy during a burst fails it and is a P2 of its own.
