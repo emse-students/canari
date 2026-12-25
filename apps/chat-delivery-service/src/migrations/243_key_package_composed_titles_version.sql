@@ -16,4 +16,4 @@
 SET lock_timeout = '5s';
 
 ALTER TABLE "key_package"
-    ADD COLUMN IF NOT EXISTS "composedTitlesVersion" SMALLINT NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS "composedTitlesVersion" SMALLINT NOT NULL DEFAULT '0';
