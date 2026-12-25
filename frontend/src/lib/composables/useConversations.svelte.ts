@@ -118,6 +118,7 @@ import { hideUnopenable } from '$lib/utils/chat/noHolder.svelte';
 import { captureGroupReadyAnnouncer } from '$lib/utils/chat/groupReadyAnnouncer';
 import {
   findConversationKeyByGroupId,
+  deriveConversationIdentity,
   findSelfConversation,
   loadExistingConversations,
   purgeConversation,
@@ -2060,6 +2061,8 @@ export function useConversations() {
   async function drawPushedMessages(
     input: {
       userId: string;
+      /** The store a stored row of the target is read from (reading storage is not trusting the push). */
+      storage?: IStorage;
       isSessionUp: () => boolean;
       owner?: number;
       isCurrent?: () => boolean;
@@ -2093,12 +2096,36 @@ export function useConversations() {
     const mine = taken.messages.filter((msg) => msg.conversationId === targetId);
     if (mine.length === 0) return;
     const hadRow = conversations.has(targetId);
+    // THE STORED ROW SPEAKS FIRST: with one, the row is drawn as it is stored (its type and name), not
+    // from the push's flag; with none, no MLS service is asked before the session, so a direct
+    // placeholder is drawn NEUTRAL until the tree decides.
+    let placeholders = taken.placeholders;
+    let holds = HOLDING_UNKNOWN;
+    if (!hadRow && input.storage) {
+      const stored = await input.storage.getConversation(targetId).catch((e: unknown) => {
+        input.log(
+          `[LANDING_PREVIEW] stored row of ${targetId.slice(0, 8)} unreadable: ${String(e)}`
+        );
+        return null;
+      });
+      if (stored) {
+        const identity = deriveConversationIdentity(stored.name, input.userId, targetId);
+        placeholders = new SvelteMap(taken.placeholders).set(targetId, {
+          conversationType: identity.conversationType,
+          contactName: identity.contactName,
+          ...(identity.directPeerId ? { directPeerId: identity.directPeerId } : {}),
+          name: stored.name,
+          updatedAt: stored.updatedAt,
+        });
+        holds = () => false;
+      }
+    }
     const merged = mergeFcmMessagesIntoConversations(
       mine,
       conversations as Map<string, Conversation>,
       input.userId,
-      taken.placeholders,
-      HOLDING_UNKNOWN
+      placeholders,
+      holds
     );
     if (!hadRow && conversations.has(targetId) && !input.isSessionUp()) {
       landingPreviewKey = targetId;

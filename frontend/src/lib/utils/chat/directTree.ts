@@ -67,6 +67,19 @@ export type DirectCandidateDecision =
   | { direct: true; peer: string; adoptOtherRows: boolean };
 
 /**
+ * Whether an `incomplete` tree names exactly ONE other user and that user is not `namePeer`: it is
+ * then no DM with `namePeer`, whatever else it is missing. The one test shared by the candidate
+ * decision and {@link reconfirmDirectRowFromTree}.
+ */
+function treeNamesAnotherPeer(verdict: DirectTreeVerdict, namePeer: string): boolean {
+  return (
+    verdict.state === 'incomplete' &&
+    verdict.lone !== undefined &&
+    verdict.lone !== namePeer.toLowerCase()
+  );
+}
+
+/**
  * THE ONE DECISION for a candidate DM, shared by the Welcome and discovery so the two paths cannot
  * disagree: `confirmed` is a DM with the tree's peer (other rows of that peer may be adopted);
  * `third-party` is a group; `incomplete` or `unreadable` proves nothing against the 1:1, so the
@@ -82,13 +95,7 @@ export function decideDirectCandidate(
   if (verdict.state === 'third-party' || !namePeer) return { direct: false };
   // A tree that NAMES exactly one other user who is not the name's peer is not that peer's 1:1,
   // whatever else it is missing (me + mallory + a malformed leaf, offered as `me::bob`).
-  if (
-    verdict.state === 'incomplete' &&
-    verdict.lone !== undefined &&
-    verdict.lone !== namePeer.toLowerCase()
-  ) {
-    return { direct: false };
-  }
+  if (treeNamesAnotherPeer(verdict, namePeer)) return { direct: false };
   return { direct: true, peer: namePeer, adoptOtherRows: false };
 }
 
@@ -186,6 +193,21 @@ export async function reconfirmDirectRowFromTree(
       `[DM_TREE] ${row.id.slice(0, 8)}... left the map or stopped being a live DM while its tree was read - nothing changed`
     );
     return 'vanished';
+  }
+  if (verdict.state === 'incomplete' && treeNamesAnotherPeer(verdict, latest.directPeerId ?? '')) {
+    confirmedAt.delete(row.id);
+    conversations.set(key, retypedAsGroup(latest));
+    log(
+      `[DM_TREE] ${row.id.slice(0, 8)}... DM row for ${(latest.directPeerId ?? '?').slice(0, 8)}... but its tree names only ${(verdict.lone ?? '?').slice(0, 8)}... - re-typed as a group`
+    );
+    if (save) {
+      await save(key).catch((e: unknown) => {
+        log(
+          `[DM_TREE] ${row.id.slice(0, 8)}... row not persisted after its re-typing: ${String(e)}`
+        );
+      });
+    }
+    return 'retyped';
   }
   if (verdict.state === 'unreadable' || verdict.state === 'incomplete') {
     const said = `${row.id}|${verdict.state}`;

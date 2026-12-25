@@ -2353,7 +2353,13 @@
     // common case of the two - the app is backgrounded far more often than it is killed.
     globalConvs.beginConversationSource();
     try {
-      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch((e: unknown) => {
+      const injected = await consumeFcmCache(
+        deviceKeyB64,
+        storage,
+        selfId,
+        () => true,
+        (groupId) => globalSession.ensureMls().getLocalGroups().includes(groupId)
+      ).catch((e: unknown) => {
         // Acknowledged only after its writes: what was taken is handed over again at the next take.
         console.error(`[FCM_CACHE] ${reason} - the take failed, handed over again at the next:`, e);
         return {

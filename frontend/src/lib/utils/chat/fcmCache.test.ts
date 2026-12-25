@@ -124,7 +124,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
   it('injects the preview when no row exists yet - the case the cache is FOR', async () => {
     const { storage, saveMessage } = fakeStorage(null);
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).toHaveBeenCalledTimes(1);
     expect(saveMessage.mock.calls[0][0]).toMatchObject({
@@ -138,7 +144,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
   it('replaces an older push preview, which carries no more than this one does', async () => {
     const { storage, saveMessage } = fakeStorage(previewRow());
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).toHaveBeenCalledTimes(1);
     expect(result.messages).toHaveLength(1);
@@ -148,7 +160,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
     const reacted = { ...previewRow(), reactions: [{ userId: 'bob', emoji: '👍', at: 5 }] };
     const { storage, saveMessage } = fakeStorage(reacted as StoredMessage);
 
-    await consumeFcmCache(KEY, storage, SELF);
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).toHaveBeenCalledTimes(1);
     expect(saveMessage.mock.calls[0][0]).toMatchObject({
@@ -161,7 +179,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
     const before = envelopeRow();
     const { storage, saveMessage } = fakeStorage(before);
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     // THE WRITE IS THE DEFECT, so it is the write that is asserted away. Before 2026-09-17 this
     // call happened and replaced `content` with the caption and `isFcmPreview` with true.
@@ -179,7 +203,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
       isDeleted: true,
     });
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).not.toHaveBeenCalled();
     expect(result.messages).toHaveLength(0);
@@ -188,7 +218,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
   it('never writes a preview over a deleted PREVIEW either', async () => {
     const { storage, saveMessage } = fakeStorage({ ...previewRow(), isDeleted: true });
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).not.toHaveBeenCalled();
     expect(result.messages).toHaveLength(0);
@@ -201,7 +237,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
     storage.mergeMessages = (c, ids, fn, key) =>
       original(c, ids, (row) => fn({ ...row, isDeleted: true, content: 'deleted' }), key);
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).not.toHaveBeenCalled();
     expect(result.messages).toHaveLength(0);
@@ -213,7 +255,13 @@ describe('consumeFcmCache never downgrades a row it did not write', () => {
     ]);
     const { storage, saveMessage } = fakeStorage(null);
 
-    const result = await consumeFcmCache(KEY, storage, SELF);
+    const result = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).not.toHaveBeenCalled();
     expect(result.messages).toHaveLength(0);
@@ -246,7 +294,13 @@ describe('consumeFcmCache acknowledges the take only after writing it', () => {
       expect(acks()).toHaveLength(0);
     });
 
-    await consumeFcmCache(KEY, storage, SELF);
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
 
     expect(saveMessage).toHaveBeenCalledTimes(1);
     expect(acks()).toEqual([['ack_fcm_cache', { files: FILES }]]);
@@ -260,7 +314,22 @@ describe('consumeFcmCache acknowledges the take only after writing it', () => {
     });
     const { storage } = fakeStorage(null);
 
-    await Promise.all([consumeFcmCache(KEY, storage, SELF), consumeFcmCache(KEY, storage, SELF)]);
+    await Promise.all([
+      consumeFcmCache(
+        KEY,
+        storage,
+        SELF,
+        () => true,
+        () => false
+      ),
+      consumeFcmCache(
+        KEY,
+        storage,
+        SELF,
+        () => true,
+        () => false
+      ),
+    ]);
 
     expect(order).toEqual(['take_fcm_cache', 'ack_fcm_cache', 'take_fcm_cache', 'ack_fcm_cache']);
   });
@@ -268,12 +337,24 @@ describe('consumeFcmCache acknowledges the take only after writing it', () => {
   it('acknowledges a take that held only unparsable lines, and asks nothing when nothing was taken', async () => {
     const { storage } = fakeStorage(null);
     taking([]);
-    await consumeFcmCache(KEY, storage, SELF);
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
     expect(acks()).toEqual([['ack_fcm_cache', { files: FILES }]]);
 
     invoke.mockClear();
     taking([], []);
-    await consumeFcmCache(KEY, storage, SELF);
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
     expect(acks()).toHaveLength(0);
   });
 });
@@ -403,11 +484,57 @@ describe('placeholderIdentityForPushEntry - the kind comes from the wire, not fr
   });
 });
 
+describe('a held group is persisted neutral, as memory draws it (round 7)', () => {
+  const dmEntry = () => ({ ...pushEntry(), isGroup: false });
+
+  it('persists the neutral placeholder (name = group id) for a HELD group, and returns the same', async () => {
+    taking([dmEntry()]);
+    const { storage } = fakeStorage(null);
+
+    const out = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      (g) => g === GROUP_ID
+    );
+
+    expect(storage.mergeConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: GROUP_ID, name: GROUP_ID })
+    );
+    expect(out.placeholders.get(GROUP_ID)).toMatchObject({ name: GROUP_ID });
+    expect(out.placeholders.get(GROUP_ID)?.conversationType).toBeUndefined();
+  });
+
+  it('control: a group NOT held keeps the canonical self::peer name', async () => {
+    taking([dmEntry()]);
+    const { storage } = fakeStorage(null);
+
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
+
+    expect(storage.mergeConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ name: `${SELF}::sender-1` })
+    );
+  });
+});
+
 describe('consumeFcmCache writes plaintext only while the caller still permits it', () => {
   it('withdrawn BEFORE the take: nothing is read, nothing is written, nothing is deleted', async () => {
     const { storage, saveMessage } = fakeStorage(null);
 
-    const out = await consumeFcmCache(KEY, storage, SELF, () => false);
+    const out = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => false,
+      () => false
+    );
 
     expect(out.messages).toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
@@ -427,7 +554,13 @@ describe('consumeFcmCache writes plaintext only while the caller still permits i
       return 1;
     });
 
-    const out = await consumeFcmCache(KEY, storage, SELF, () => allowed);
+    const out = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => allowed,
+      () => false
+    );
 
     expect(out.messages).toEqual([]);
     expect(saveMessage).not.toHaveBeenCalled();
@@ -444,7 +577,13 @@ describe('consumeFcmCache writes plaintext only while the caller still permits i
       writes += 1;
     });
 
-    await consumeFcmCache(KEY, storage, SELF, () => writes < 1);
+    await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => writes < 1,
+      () => false
+    );
 
     expect(writes).toBe(1);
     expect(acks()).toHaveLength(0);

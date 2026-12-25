@@ -1712,7 +1712,8 @@ export async function loginImpl(
       deviceKey,
       storage,
       ctx.getUserId(),
-      mayWritePlaintext
+      mayWritePlaintext,
+      (groupId) => ctx.ensureMls().getLocalGroups().includes(groupId)
     ).catch((e: unknown) => {
       // The push cache is best effort, but a failed take is the whole reason the tapped message is
       // not on screen: said, not swallowed.

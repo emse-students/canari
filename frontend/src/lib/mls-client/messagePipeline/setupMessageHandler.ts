@@ -2432,8 +2432,6 @@ async function upsertConversation(
       // leaves the screen while its history moves, and a crash mid-move leaves the joined group's
       // row on disk for the next boot's merge to fold the rest into.
       const oldId = existing.id;
-      // The old id vanishes but the thread continues: say so, so its banners are not ended.
-      recordRekey(oldId);
       // And the rows still held under the old KEY (a catch-up's buffer, a framed orphan, a kept
       // batch) are routed to the new one by this fact, never dropped as removed (review of #4054).
       // An EMPTY row whose group is not held here has nothing to route: no move is recorded, so a
@@ -2443,7 +2441,34 @@ async function upsertConversation(
       // THE ROW IS RE-READ AFTER THE AWAIT (round 6): a live delivery may have written to it, or
       // replaced it, while the stored count was read. What is carried over is what is there NOW.
       const live = conversations.get(newConvoKey);
-      if (live && live !== existing) {
+      if (!live || live.conversationType !== 'direct') {
+        // Deleted or re-typed while the count was read: nothing is re-keyed onto the joined group.
+        deps.log(
+          `[WELCOME] ${oldId.slice(0, 8)}... was deleted or re-typed while its stored message count was read - not re-keyed`
+        );
+        conversations.set(
+          joinedGroupId,
+          buildConversationRow({
+            id: joinedGroupId,
+            lifecycle: 'active',
+            identity: {
+              conversationType: 'direct',
+              contactName: displayName,
+              displayName,
+              directPeerId,
+            },
+            ...(seed !== undefined ? { lastMessageAt: seed, admittedAt: seed } : {}),
+          })
+        );
+        await saveConversation(joinedGroupId).catch((e: unknown) => {
+          deps.log(`[WELCOME] conversation ${joinedGroupId} not persisted: ${String(e)}`);
+        });
+        undismissAfterJoin(joinedGroupId, deps);
+        return pendingRekey;
+      }
+      // The old id vanishes but the thread continues: say so, so its banners are not ended.
+      recordRekey(oldId);
+      if (live !== existing) {
         deps.log(
           `[WELCOME] ${oldId.slice(0, 8)}... changed while its stored message count was read - the row as it stands now is carried over`
         );
@@ -2514,15 +2539,20 @@ async function upsertConversation(
     deps.log(`[WELCOME] conversation ${newConvoKey} not persisted after the join: ${String(e)}`);
   });
 
+  undismissAfterJoin(joinedGroupId, deps);
+  return pendingRekey;
+}
+
+/** Effective re-add helper of {@link upsertConversation}. */
+function undismissAfterJoin(groupId: string, deps: MessageHandlerDeps): void {
   // Effective re-add: lift any per-user server-side dismiss so the conversation also
   // reappears on the user's OTHER devices (re-add rule). Best-effort, and a failure is LOGGED:
   // it is the only trace of why another device of this account keeps purging the conversation.
-  void deps.mlsService.undismissGroup(joinedGroupId).catch((e: unknown) => {
+  void deps.mlsService.undismissGroup(groupId).catch((e: unknown) => {
     deps.log(
-      `[WELCOME] undismissGroup(${joinedGroupId}) failed - other devices keep purging it: ${String(e)}`
+      `[WELCOME] undismissGroup(${groupId}) failed - other devices keep purging it: ${String(e)}`
     );
   });
-  return pendingRekey;
 }
 
 /**

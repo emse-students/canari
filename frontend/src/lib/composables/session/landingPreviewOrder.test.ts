@@ -193,7 +193,9 @@ describe('the preview writes plaintext only once the device is confirmed', () =>
     expect(loginBody).toContain(
       'if (!(await deviceConfirmation) || !mayWritePlaintext()) return null;'
     );
-    expect(loginBody).toContain('mayWritePlaintext\n    ).catch(');
+    expect(loginBody).toContain(
+      'mayWritePlaintext,\n      (groupId) => ctx.ensureMls().getLocalGroups().includes(groupId)\n    ).catch('
+    );
   });
 
   it('shares ONE take between the preview and the restore, and says when it fails', () => {

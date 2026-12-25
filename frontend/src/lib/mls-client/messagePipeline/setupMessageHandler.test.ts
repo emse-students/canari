@@ -1264,6 +1264,30 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(movedKeyOf(olderDmGroup)).toBeNull();
       });
 
+      it('a row re-typed while its stored count is read is not re-keyed (round 7)', async () => {
+        const row = realDm();
+        const storage: { countMessages: ReturnType<typeof vi.fn> } = {
+          // The adoption gate counts first (empty); the re-key counts again, and the row is re-typed
+          // while THAT count is read.
+          countMessages: vi.fn(async () => {
+            if (storage.countMessages.mock.calls.length > 1) {
+              (row as { conversationType: string }).conversationType = 'group';
+            }
+            return 0;
+          }),
+        };
+        const deps = await deliverDmWelcome(
+          [[olderDmGroup, row]],
+          { storage },
+          forged,
+          ['user-a', 'alice'],
+          true
+        );
+        expect(deps.conversations.get(olderDmGroup)?.conversationType).toBe('group');
+        expect(deps.conversations.get(dmGroup)?.conversationType).toBe('direct');
+        expect(movedKeyOf(olderDmGroup)).toBeNull();
+      });
+
       it('control: the real peer in the tree still adopts the live row', async () => {
         const deps = await deliverDmWelcome([[olderDmGroup, realDm()]], {}, forged, [
           'user-a',

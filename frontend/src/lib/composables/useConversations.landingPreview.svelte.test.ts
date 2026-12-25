@@ -416,4 +416,37 @@ describe('the tapped message is drawn after the device is confirmed, and never t
     convs.discardLandingPreview('device revoked', new ReactionsByConversation(), vi.fn());
     expect(convs.conversations.has(NEW_ID)).toBe(false);
   });
+
+  it('a STORED row speaks first: the placeholder is drawn as stored, not neutral (round 7)', async () => {
+    const convs = useConversations();
+    const ID = 'e4c1f0aa-0000-4000-8000-0000000000f3';
+    const storage = {
+      // Not stored when the preview looks (nothing to draw); stored once the take has written its
+      // placeholder - the row the take persisted is the one the row is drawn from.
+      getConversation: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({
+          id: ID,
+          name: `${USER}::peer-1`,
+          lifecycle: 'pending',
+          updatedAt: 1_000,
+        }),
+      getMessagesPage: vi.fn(async () => []),
+    } as never;
+    const msg = { ...PUSHED, id: 'p1', conversationId: ID };
+    notifNav.navigate(ID, 'tap');
+
+    await convs.previewLandingTarget({
+      ...previewInput(storage),
+      takePushCache: async () => ({
+        messages: [msg as never],
+        placeholders: new Map([[ID, { name: ID, contactName: ID, updatedAt: 3_000 } as never]]),
+      }),
+    });
+
+    const row = convs.conversations.get(ID);
+    expect(row?.conversationType).toBe('direct');
+    expect(row?.directPeerId).toBe('peer-1');
+  });
 });

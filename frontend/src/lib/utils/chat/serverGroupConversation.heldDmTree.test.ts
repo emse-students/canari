@@ -191,6 +191,29 @@ describe('reconfirmDirectRowFromTree', () => {
     expect(reads).toHaveBeenCalledTimes(2);
   });
 
+  it('a DM row whose incomplete tree names ONE OTHER user than its peer is re-typed as a group (round 7)', async () => {
+    forgetDirectReconfirmations();
+    const conversations = new Map([[GROUP, row('mallory')]]);
+    const save = vi.fn(async () => {});
+    const outcome = await reconfirmDirectRowFromTree(
+      {
+        getLocalGroups: () => [GROUP],
+        getEpoch: () => 0,
+        // Mallory was removed, bob added with a malformed leaf: me is absent, one named user, one nameless.
+        getGroupMemberIdentities: async () => ['bob:d1', ''],
+      } as never,
+      conversations,
+      GROUP,
+      ME,
+      vi.fn(),
+      save
+    );
+    expect(outcome).toBe('retyped');
+    expect(conversations.get(GROUP)?.conversationType).toBe('group');
+    expect(conversations.get(GROUP)?.directPeerId).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('does nothing when the row stopped being a live DM while the tree was read', async () => {
     forgetDirectReconfirmations();
     const conversations = new Map([[GROUP, row('alice')]]);

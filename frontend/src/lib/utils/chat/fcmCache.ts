@@ -250,6 +250,9 @@ function previewMayReplace(row: StoredMessage): boolean {
  * taken file the native side still holds at the start of a take can only be one a dead process
  * never acknowledged, which is what the native side logs it as.
  *
+ * `holdsGroup` says whether this device holds a group's MLS state (callers without an MLS service
+ * pass `() => false` only when no group can be held).
+ *
  * `mayWrite` is the caller's standing permission to put plaintext on this device: the account is
  * still signed in AND the server has confirmed the device. It is asked before the take, before
  * EACH write, and the acknowledgement follows only a take that ran to its end: a take that was
@@ -261,9 +264,12 @@ export function consumeFcmCache(
   deviceKeyB64: string,
   storage: IStorage,
   userId: string,
-  mayWrite: () => boolean = () => true
+  mayWrite: () => boolean,
+  holdsGroup: (groupId: string) => boolean
 ): Promise<FcmCacheInjection> {
-  const run = inFlight.then(() => consumeFcmCacheOnce(deviceKeyB64, storage, userId, mayWrite));
+  const run = inFlight.then(() =>
+    consumeFcmCacheOnce(deviceKeyB64, storage, userId, mayWrite, holdsGroup)
+  );
   // A failed take must not wedge every later one; its own caller still sees the rejection.
   inFlight = run.catch(() => undefined);
   return run;
@@ -274,7 +280,8 @@ async function consumeFcmCacheOnce(
   deviceKeyB64: string,
   storage: IStorage,
   userId: string,
-  mayWrite: () => boolean
+  mayWrite: () => boolean,
+  holdsGroup: (groupId: string) => boolean
 ): Promise<FcmCacheInjection> {
   if (!isTauriRuntime()) return NOTHING;
   if (!mayWrite()) {
@@ -394,8 +401,18 @@ async function consumeFcmCacheOnce(
       // the sender's name served as a transient label that the Welcome would overwrite - and for a
       // group this device is already a member of no Welcome is ever coming, so the guess was the
       // name for good. {@link placeholderNameForPushEntry} carries what the push actually knew.
+      const pushIdentity = placeholderIdentityForPushEntry(entry, userId);
+      // A HELD GROUP IS NOT PERSISTED AS A DM FROM THE PUSH'S FLAG (round 7): memory draws it neutral
+      // (`fcmMemoryMerge`), so storage carries the same neutral placeholder and a restart shows what
+      // memory showed; the tree decides later (`directTree.ts`).
+      const neutral = pushIdentity.conversationType === 'direct' && holdsGroup(entry.groupId);
+      if (neutral) {
+        appendLog(
+          `[FCM_CACHE] ${entry.groupId.slice(0, 8)}... is held here: its placeholder is neutral, not a DM from the push flag`
+        );
+      }
       const placeholder: PushPlaceholder = {
-        ...placeholderIdentityForPushEntry(entry, userId),
+        ...(neutral ? { name: entry.groupId, contactName: entry.groupId } : pushIdentity),
         updatedAt: entry.timestamp,
       };
       // ONLY `name` REACHES STORAGE, AND THAT IS NOT A LOSS - `ConversationMeta` has no type and no

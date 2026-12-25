@@ -102,6 +102,12 @@ describe('the boot DM repair', () => {
     expect(row?.directPeerId).toBeUndefined();
   });
 
+  it('re-types a DM row whose incomplete held tree names only ANOTHER user (round 7)', async () => {
+    const row = await boot(async () => ['bob:d1', ''], 'u1::mallory');
+    expect(row?.conversationType ?? 'group').toBe('group');
+    expect(row?.directPeerId).toBeUndefined();
+  });
+
   it('keeps an already-direct row whose tree confirms the peer', async () => {
     const row = await boot(async () => ['u1', 'alice'], 'u1::alice');
     expect(row?.conversationType).toBe('direct');
