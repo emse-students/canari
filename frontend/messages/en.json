@@ -9057,6 +9057,8 @@
   "voice_transcribe_hide": "Hide the transcription",
   "voice_transcribe_show": "Show the transcription",
   "voice_transcribe_disclaimer": "Automatic transcription, made on your device. It may contain mistakes.",
+  "voice_transcribe_redo_en": "Wrong language? Transcribe again in English",
+  "voice_transcribe_redo_fr": "Wrong language? Transcribe again in French",
   "voice_transcribe_remove_model": "Remove the model from this device ({size})",
   "voice_transcribe_retry": "Try again",
   "voice_transcribe_error_unreachable": "The download did not complete. Check your connection and try again.",
