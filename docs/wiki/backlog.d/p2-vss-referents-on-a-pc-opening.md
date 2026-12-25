@@ -1,6 +1,6 @@
 ## P2 - VSS referents on a PC: the gesture and the web opening
 
-target: 1.12.4
+target: 1.12.6
 
 Slice 4 of [vss-referent-pc](../protocols/vss-referent-pc-slices.md), split from
 [the first entry](p2-vss-referents-on-a-pc.md) (owner, 2026-12-23: slices 0 to 3 ship in `1.12.3`, these stay

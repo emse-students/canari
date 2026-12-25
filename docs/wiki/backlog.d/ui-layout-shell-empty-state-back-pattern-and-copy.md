@@ -1,6 +1,6 @@
 ## P2 - UI homogeneity: desktop shell and the dark-mode placeholder strength (what is left)
 
-target: 1.12.4
+target: 1.12.5
 
 _Consolidated by chantier (owner decision, 14 December 2026). The settings master-detail, the muted-text, contrast and tu guards, the one back arrow, the one empty state, the native "tu" strings and the forms files' muted text are shipped (2026-12-24: the allowlist of faded elements is down to two decorative ones). What follows is only what is left; the decisions are in
 [the batch page](../decisions/2026-12-17/ui-layout-batch.md)._

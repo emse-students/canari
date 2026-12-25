@@ -1,6 +1,6 @@
 ## Redesign `/admin/platform` as a hub of sections (owner, 2026-12-23)
 
-target: 1.12.4
+target: 1.12.5
 
 The page carries about twenty blocks in one form with one Save, plus the Lydia terms, the signalling
 schemes and the journal. The design and the full inventory are in
@@ -17,7 +17,6 @@ risky changes. **Built in the pull request that records the decision**; what is 
 1. **Remove the switches that qualify**, one pull request per switch (the code, the column, the Paraglide keys, the
    mirrored tests of the five-copy "agree" files). Read the journal and `GET /api/version` on the estate FIRST;
    this entry was written without production access, from the wiki:
-   - **removed 2026-12-24**: `live_replays_mode` (its column drop is [its own entry](drop-live-replays-mode-column.md)).
    - **kill switches, never removed**: `calls_mode`, `lives_mode`, `mail_mode`, the payment provider.
    - **not yet final in production**: `group_calls_mode` and `call_relay` (off in production at last notes),
      `push_mode` (never `wake`), `checkpoint_skip_mode` and `call_answer_unlock_mode` (off, waiting on readings):

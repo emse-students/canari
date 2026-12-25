@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E2: the readers move to the device
 
-target: 1.12.3
+target: 1.12.4
 
 _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) (owner, E2 follows E1 by a stable)._
 
@@ -14,4 +14,3 @@ _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-rem
 
 Safe alone: the plaintext columns are still written by E1. Principle 1 of [Nos principes](../../principes.md) is why it stays P1.
 
-**Do not ask again at every list read (kept by E2a: `stateReadLedger.ts`).** A repair walk for a state record ends in exhaustion, and exhaustion clears the strikes (`heldNothing`), so a reader that asked for a missing record at every salon-list read would restart the whole walk each time, to the same decliners. The reader at E2 asks once per start and per listing CHANGE (a salon newly listed), never per read.
