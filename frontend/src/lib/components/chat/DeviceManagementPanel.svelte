@@ -1,5 +1,6 @@
 <script lang="ts">
   import { keptOwnDeviceKeys } from '$lib/utils/chat/ownDeviceFingerprints';
+  import { keyFingerprintOf } from '$lib/mls-client/deviceTrust';
   import Input from '$lib/components/ui/Input.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -89,6 +90,18 @@
   let loading = $state(false);
   /** The fingerprints this device kept of the account's devices, read on each (re)load. */
   let keptFingerprints = $state<Array<{ deviceId: string; fingerprint: string }>>([]);
+  /** THIS device's own fingerprints (its pinned keys, read locally), to compare on the other side. */
+  let ownFingerprints = $state<string[]>([]);
+  async function loadOwnFingerprints(): Promise<void> {
+    console.debug('[DevicePanel] reading this device own key fingerprint');
+    try {
+      const pin = await mlsService.pinnedSignatureKeys(userId, myDeviceId);
+      ownFingerprints = pin ? await Promise.all(pin.keys.map((k) => keyFingerprintOf(k))) : [];
+    } catch (e) {
+      console.warn('[DevicePanel] own key fingerprint unreadable:', e);
+      ownFingerprints = [];
+    }
+  }
   const deviceNameOf = (deviceId: string): string =>
     devices.find((d) => d.deviceId === deviceId)?.deviceName?.trim() || deviceId;
   let error = $state('');
@@ -196,6 +209,7 @@
     const state = panelStateFrom(result);
     devices = state.devices;
     keptFingerprints = keptOwnDeviceKeys(userId);
+    void loadOwnFingerprints();
     devicesKnown = state.devicesKnown;
     sessions = state.sessions;
     sessionsKnown = state.sessionsKnown;
@@ -574,6 +588,9 @@
             {m.chat_device_fingerprints_summary()}
           </summary>
           <p class="mt-2 leading-relaxed">{m.chat_device_fingerprints_note()}</p>
+          {#each ownFingerprints as fingerprint (fingerprint)}
+            <p class="mt-1 font-mono">{m.chat_device_fingerprints_own({ fingerprint })}</p>
+          {/each}
           {#if keptFingerprints.length === 0}
             <p class="mt-1">{m.chat_device_fingerprints_empty()}</p>
           {:else}

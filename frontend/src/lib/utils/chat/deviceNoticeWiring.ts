@@ -6,8 +6,20 @@ import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { listRefusedDevices, setRefusedDeviceListener } from '$lib/mls-client/refusedDevices';
 import { isNewToItsOwner, keyFingerprintOf, type KeyFirstSight } from '$lib/mls-client/deviceTrust';
-import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
-import { isOwnDeviceBaselined, recordOwnDeviceKeys } from './ownDeviceFingerprints';
+import {
+  canonicalIdentity,
+  canonicalUserId,
+  deviceIdOfLeaf,
+  userIdOfLeaf,
+} from '$lib/mls-client/leafIdentity';
+import {
+  isOwnDeviceBaselined,
+  missPendingDevice,
+  pendingBaselineDevices,
+  recordOwnDeviceKeys,
+  resolvePendingDevice,
+} from './ownDeviceFingerprints';
+import { Log } from '$lib/utils/Log';
 import {
   deliverDeviceEvents,
   dropNoticesOfRevokedDevices,
@@ -298,38 +310,117 @@ async function preclaimOldOwnDevices(mls: IMlsService, userId: string, deviceId:
   }
 }
 
+/** Registrations a baseline device may stay unanswered before it is accused (once, at warn). */
+export const BASELINE_PENDING_ACCUSE_AFTER = 5;
+
+/** Every fingerprint a device's published keys carry, dated or not, as `deviceEventKey`s. */
+function keysOfFacts(identity: string, facts: KeyFacts): string[] {
+  const fps = new Set([...facts.fingerprints, ...(facts.dated ?? []).map((d) => d.fingerprint)]);
+  return [...fps].map((fp) => `${identity}|${fp}`);
+}
+
+/**
+ * The devices of this account that this device's own groups name, whatever the device list says:
+ * the list omits a device idle for 30 days, and its return must not read as unknown.
+ */
+async function deviceIdsFromOwnTrees(
+  mls: IMlsService,
+  userId: string,
+  deviceId: string
+): Promise<string[]> {
+  const found = new Set<string>();
+  if (!mls.heldGroupsKnown()) return [];
+  for (const groupId of mls.getLocalGroups()) {
+    try {
+      for (const identity of await mls.getGroupMemberIdentities(groupId)) {
+        const canon = canonicalIdentity(identity);
+        if (canon === null || userIdOfLeaf(canon) !== canonicalUserId(userId)) continue;
+        const id = deviceIdOfLeaf(canon);
+        if (id !== deviceId) found.add(id);
+      }
+    } catch (e) {
+      console.debug(`[OWN_DEVICE_KEYS] a group tree was unreadable for the baseline: ${String(e)}`);
+    }
+  }
+  return [...found];
+}
+
 /**
  * Takes, ONCE per account on this device, the local record of the account's devices' key
- * fingerprints (`ownDeviceFingerprints.ts`): every listed device's published keys, but only when
- * EVERY listed device answered - a partial pass would leave a legitimate old key "unknown" and
- * alert about it. After the baseline the server's list never re-seeds the record.
+ * fingerprints (`ownDeviceFingerprints.ts`): the devices of the list AND the ones this device's own
+ * trees name (the list omits a device idle for 30 days). A device whose keys the server does not
+ * answer is marked pending, never blocking the baseline: its keys are taken at the first answer
+ * (`retryPendingBaseline`). After the baseline the server's list never re-seeds the record.
+ *
+ * @param stillBound - whether the account is still the signed-in one; checked after every await so
+ *   a sign-out mid-pass writes nothing for the old account.
  */
 export async function baselineOwnDeviceFingerprints(
   mls: IMlsService,
   userId: string,
-  deviceId: string
+  deviceId: string,
+  stillBound: () => boolean = () => true
 ): Promise<void> {
-  if (isOwnDeviceBaselined(userId)) return;
+  if (isOwnDeviceBaselined(userId)) {
+    await retryPendingBaseline(mls, userId, stillBound);
+    return;
+  }
   console.log("[OWN_DEVICE_KEYS] taking the one-time baseline of this account's devices");
   try {
-    const devices = await mls.listUserDevices(userId);
+    const listed = (await mls.listUserDevices(userId)).map((d) => d.deviceId);
+    const fromTrees = await deviceIdsFromOwnTrees(mls, userId, deviceId);
     const keys: string[] = [];
-    for (const d of devices) {
-      if (d.deviceId === deviceId) continue;
-      const identity = canonicalIdentity(`${userId}:${d.deviceId}`);
+    const pendingDevices: string[] = [];
+    for (const id of new Set([...listed, ...fromTrees])) {
+      if (id === deviceId) continue;
+      const identity = canonicalIdentity(`${userId}:${id}`);
       if (identity === null) continue;
-      const facts = await keyFactsOf(mls, userId, d.deviceId);
+      const facts = await keyFactsOf(mls, userId, id);
       if (facts === 'unanswered') {
-        console.warn(
-          '[OWN_DEVICE_KEYS] a device did not answer - the baseline waits for a full pass'
-        );
-        return;
+        // A device only a tree names may be long revoked: its lookup failing is no obligation.
+        if (listed.includes(id)) pendingDevices.push(id);
+        else console.debug(`[OWN_DEVICE_KEYS] tree-only device ${id.slice(0, 8)}... unanswered`);
+        continue;
       }
-      for (const fp of facts.fingerprints) keys.push(`${identity}|${fp}`);
+      keys.push(...keysOfFacts(identity, facts));
     }
-    recordOwnDeviceKeys(userId, keys, { baseline: true });
+    if (!stillBound()) {
+      console.warn('[OWN_DEVICE_KEYS] the account changed during the baseline - nothing written');
+      return;
+    }
+    recordOwnDeviceKeys(userId, keys, { baseline: true, pendingDevices });
   } catch (e) {
     console.error('[OWN_DEVICE_KEYS] baseline failed, the rule stays off:', e);
+  }
+}
+
+/**
+ * Takes the keys of the devices the baseline could not read, at the first answer. A device still
+ * unanswered after {@link BASELINE_PENDING_ACCUSE_AFTER} registrations is accused ONCE, at the
+ * warning level the in-app log records: a server that fails one device's keys at every registration
+ * is the one way left to keep it out of the record.
+ */
+async function retryPendingBaseline(
+  mls: IMlsService,
+  userId: string,
+  stillBound: () => boolean
+): Promise<void> {
+  for (const id of Object.keys(pendingBaselineDevices(userId))) {
+    const identity = canonicalIdentity(`${userId}:${id}`);
+    if (identity === null) continue;
+    const facts = await keyFactsOf(mls, userId, id);
+    if (!stillBound()) return;
+    if (facts === 'unanswered') {
+      const missed = missPendingDevice(userId, id);
+      if (missed === BASELINE_PENDING_ACCUSE_AFTER) {
+        Log.w(
+          'OWN_DEVICE_KEYS',
+          `device ${id.slice(0, 8)}... of this account still unanswered after ${missed} registrations - its key was never kept here`
+        );
+      }
+      continue;
+    }
+    resolvePendingDevice(userId, id, keysOfFacts(identity, facts));
   }
 }
 
@@ -340,6 +431,7 @@ export async function baselineOwnDeviceFingerprints(
  * account's own is logged from (it is shown nowhere).
  */
 export function registerDeviceNotices(mls: IMlsService, session: DeviceNoticeSession): void {
+  const account0 = session.getUserId();
   loadDeviceNotices(session.getUserId());
   registeredMls = mls;
   registeredSession = session;
@@ -358,7 +450,12 @@ export function registerDeviceNotices(mls: IMlsService, session: DeviceNoticeSes
     refusedCtx()
   );
   setRefusedDeviceListener((identity) => noteRefusedOwnDevices([identity], refusedCtx()));
-  void baselineOwnDeviceFingerprints(mls, session.getUserId(), session.getMyDeviceId());
+  void baselineOwnDeviceFingerprints(
+    mls,
+    session.getUserId(),
+    session.getMyDeviceId(),
+    () => registeredSession === session && session.getUserId() === account0
+  );
   if (onPhone) void preclaimOldOwnDevices(mls, session.getUserId(), session.getMyDeviceId());
   // The account whose state this consumer drains, fixed now: an account switch re-registers, and the
   // events of a delivery it overtakes are still this account's.

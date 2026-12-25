@@ -9,6 +9,7 @@ import {
   setUninvitedEntryReporter,
 } from '$lib/mls-client/uninvitedEntry';
 import {
+  BASELINE_PENDING_ACCUSE_AFTER,
   baselineOwnDeviceFingerprints,
   dropAlertsOfRevokedDevices,
   keyAgeOf,
@@ -20,6 +21,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { pendingDeviceNotices } from './deviceNotices.svelte';
 import { ownKeyStatus } from './ownDeviceFingerprints';
+import { keyFingerprintOf } from '$lib/mls-client/deviceTrust';
 
 // Writing a line resolves display names, which would ask the server.
 vi.mock('$lib/utils/users/displayName', () => ({
@@ -290,28 +292,83 @@ describe('registerDeviceNotices - an uninvited entry is decided on the device, n
   });
 });
 
-describe('baselineOwnDeviceFingerprints - the local record, taken once and only when complete', () => {
-  const mlsWith = (answer: DeviceSignatureKeys) =>
+describe('baselineOwnDeviceFingerprints - the local record, taken once', () => {
+  const KEY2 = new Uint8Array([9]);
+  const mlsWith = (
+    answers: Record<string, DeviceSignatureKeys>,
+    extra: Partial<Record<string, unknown>> = {}
+  ) =>
     ({
-      listUserDevices: vi.fn(async () => [{ deviceId: 'phone-a' }, { deviceId: 'laptop-9' }]),
-      fetchDeviceSignatureKeys: vi.fn(async () => answer),
+      listUserDevices: vi.fn(async () =>
+        ['phone-a', 'laptop-9', 'tablet-3']
+          .filter((d) => d in answers || d === 'phone-a')
+          .map((deviceId) => ({ deviceId }))
+      ),
+      fetchDeviceSignatureKeys: vi.fn(
+        async (_u: string, d: string) => answers[d] ?? { kind: 'unanswered', detail: 'none' }
+      ),
+      heldGroupsKnown: () => true,
+      getLocalGroups: () => ['g1'],
+      getGroupMemberIdentities: vi.fn(async () => ['alice:phone-a', 'alice:idle-5']),
+      ...extra,
     }) as unknown as IMlsService;
+  const down: DeviceSignatureKeys = { kind: 'unanswered', detail: 'HTTP 503' };
 
-  it("keeps every OTHER device's published key, then never re-seeds", async () => {
+  it("keeps every OTHER device's keys, including a device only this device's trees name, then never re-seeds", async () => {
     localStorage.clear();
-    await baselineOwnDeviceFingerprints(mlsWith({ kind: 'keys', keys: [KEY] }), 'alice', 'phone-a');
+    const mls = mlsWith({
+      'laptop-9': { kind: 'keys', keys: [KEY] },
+      'idle-5': { kind: 'keys', keys: [KEY2] },
+    });
+    await baselineOwnDeviceFingerprints(mls, 'alice', 'phone-a');
     expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('known');
-    const second = mlsWith({ kind: 'keys', keys: [new Uint8Array([9])] });
+    expect(ownKeyStatus('alice', 'alice:idle-5|' + (await keyFingerprintOf(KEY2)))).toBe('known');
+    const second = mlsWith({ 'laptop-9': { kind: 'keys', keys: [new Uint8Array([7])] } });
     await baselineOwnDeviceFingerprints(second, 'alice', 'phone-a');
     expect(second.listUserDevices).not.toHaveBeenCalled();
   });
 
-  it('waits for a full pass when a device does not answer', async () => {
+  it('a device the server fails does not keep the account unbaselined: it is pending, and taken at its first answer', async () => {
     localStorage.clear();
     await baselineOwnDeviceFingerprints(
-      mlsWith({ kind: 'unanswered', detail: 'x' }),
+      mlsWith({ 'laptop-9': { kind: 'keys', keys: [KEY] }, 'tablet-3': down }),
       'alice',
       'phone-a'
+    );
+    expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('known');
+    expect(ownKeyStatus('alice', 'alice:tablet-3|aa')).toBe('pending');
+    expect(ownKeyStatus('alice', 'alice:evil-1|aa')).toBe('unknown');
+    await baselineOwnDeviceFingerprints(
+      mlsWith({
+        'laptop-9': { kind: 'keys', keys: [KEY] },
+        'tablet-3': { kind: 'keys', keys: [KEY2] },
+      }),
+      'alice',
+      'phone-a'
+    );
+    expect(ownKeyStatus('alice', 'alice:tablet-3|' + (await keyFingerprintOf(KEY2)))).toBe('known');
+  });
+
+  it('accuses a device still unanswered after the limit once, at warn', async () => {
+    localStorage.clear();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mls = mlsWith({ 'laptop-9': { kind: 'keys', keys: [KEY] }, 'tablet-3': down });
+    await baselineOwnDeviceFingerprints(mls, 'alice', 'phone-a');
+    for (let i = 0; i < BASELINE_PENDING_ACCUSE_AFTER + 2; i++) {
+      await baselineOwnDeviceFingerprints(mls, 'alice', 'phone-a');
+    }
+    const accusations = warn.mock.calls.filter((c) => String(c[0]).includes('never kept here'));
+    warn.mockRestore();
+    expect(accusations).toHaveLength(1);
+  });
+
+  it('writes nothing when the account changed during the pass', async () => {
+    localStorage.clear();
+    await baselineOwnDeviceFingerprints(
+      mlsWith({ 'laptop-9': { kind: 'keys', keys: [KEY] } }),
+      'alice',
+      'phone-a',
+      () => false
     );
     expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('unbaselined');
   });

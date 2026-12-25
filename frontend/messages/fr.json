@@ -522,6 +522,7 @@
   "chat_delete_device_confirm": "Supprimer \"{name}\" de ton compte ? L'appareil sera déconnecté, ne pourra plus déchiffrer tes conversations et ses messages en attente seront perdus. S'il se reconnecte un jour, il repartira de zéro.",
   "chat_device_revoke_session_confirm": "Supprimer cette connexion ? Celui qui la détient sera déconnecté et devra tout reprendre depuis le début.",
   "chat_device_fingerprints_summary": "Empreintes gardées sur cet appareil (pour les connaisseurs)",
+  "chat_device_fingerprints_own": "Cet appareil : {fingerprint}",
   "chat_device_fingerprints_note": "Cet appareil retient lui-même les empreintes des clés de tes autres appareils, sans se fier à la liste du serveur. Compare-les avec celles affichées sur l'autre appareil.",
   "chat_device_fingerprints_empty": "Aucune empreinte gardée pour l'instant.",
   "chat_devices_intro": "Chaque ligne est un appareil relié à ton compte. Le supprimer le déconnecte et lui retire l'accès à tes conversations : il repart de zéro.",

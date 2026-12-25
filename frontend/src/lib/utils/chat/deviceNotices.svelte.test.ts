@@ -474,6 +474,25 @@ describe('deliverDeviceEvents - only a device new to its owner is announced', ()
     expect(ownKeyStatus('alice', 'alice:laptop-9|cc')).toBe('known');
   });
 
+  it('A SERVER THAT ANSWERS ERRORS CANNOT PARK IT: an unknown-here key alerts with the age unanswered', async () => {
+    recordOwnDeviceKeys('alice', ['alice:old-1|11'], { baseline: true });
+    const { ctx } = makeCtx({
+      keyAge: vi.fn(async (): Promise<KeyAge> => ({ kind: 'unanswered' })),
+      ownEnrolledAt: async () => 'unanswered',
+    });
+    await deliverDeviceEvents([own], ctx);
+    expect(pendingDeviceNotices().map((n) => n.deviceId)).toEqual(['laptop-9']);
+  });
+
+  it('a key of a pending baseline device follows the age rule, never the unknown-here override', async () => {
+    recordOwnDeviceKeys('alice', [], { baseline: true, pendingDevices: ['laptop-9'] });
+    const { ctx } = makeCtx({
+      keyAge: vi.fn(async (): Promise<KeyAge> => ({ kind: 'before-history' })),
+    });
+    await deliverDeviceEvents([own], ctx);
+    expect(pendingDeviceNotices()).toEqual([]);
+  });
+
   it('a key the record keeps is old when the server says old, and nothing alerts before the baseline', async () => {
     recordOwnDeviceKeys('alice', ['alice:laptop-9|cc'], { baseline: true });
     const { ctx } = makeCtx({

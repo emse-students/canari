@@ -485,6 +485,7 @@
   "chat_delete_device_confirm": "Remove \"{name}\" from your account? It will be signed out, will no longer be able to decrypt your conversations, and its pending messages will be lost. If it ever connects again, it starts from scratch.",
   "chat_device_revoke_session_confirm": "Remove this connection? Whoever holds it will be signed out and has to start over.",
   "chat_device_fingerprints_summary": "Fingerprints kept on this device (for experts)",
+  "chat_device_fingerprints_own": "This device: {fingerprint}",
   "chat_device_fingerprints_note": "This device remembers the key fingerprints of your other devices itself, without trusting the server's list. Compare them with the ones shown on the other device.",
   "chat_device_fingerprints_empty": "No fingerprint kept yet.",
   "chat_devices_intro": "Each row is a device linked to your account. Removing it signs it out and takes away its access to your conversations: it starts from scratch.",
