@@ -74,7 +74,11 @@ describe('FormsService - duplicate a form', () => {
       claimForSave: jest.fn(() => Promise.resolve([COPY])),
       bindToForm: jest.fn(() => Promise.resolve()),
     };
-    const associations = { uploadPublicImage: jest.fn(() => Promise.resolve(COPY)) };
+    const associations = {
+      uploadPublicImage: jest.fn(() => Promise.resolve(COPY)),
+      // A member holding MANAGE_FORMS on an association's form: only alice is one in these tests.
+      mayAct: jest.fn((userId: string) => Promise.resolve(userId === 'alice')),
+    };
     const service = new FormsService(
       formRepo,
       submissionRepo,
@@ -225,15 +229,17 @@ describe('FormsService - duplicate a form', () => {
     expect(row.title).toBe('Gala 2025 (copie)');
   });
 
-  it('lets a global admin duplicate a form they do not own, owning the copy', async () => {
+  it('refuses a global admin duplicating a form they do not manage: elevation first (2026-12-24)', async () => {
     const { service, formRepo } = makeService();
-    await service.duplicate('f-source', dto, 'root', true, 'Bearer t');
-    expect(formRepo.create.mock.calls[0][0]).toMatchObject({ ownerId: 'root', status: 'draft' });
+    await expect(
+      service.duplicate('f-source', dto, 'root', true, 'Bearer t')
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(formRepo.create).not.toHaveBeenCalled();
   });
 
   it('reads a blank association id as none', async () => {
     const { service, formRepo } = makeService({ associationId: '  ' });
-    await service.duplicate('f-source', dto, 'root', true, 'Bearer t');
+    await service.duplicate('f-source', dto, 'alice', false, 'Bearer t');
     expect(formRepo.create.mock.calls[0][0].associationId).toBeNull();
   });
 

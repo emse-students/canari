@@ -435,7 +435,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     const { data, contentType, fileName } = await this.formFiles.download(id, fileId);
     res.set({
       'Content-Type': contentType,
@@ -560,7 +560,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.heldAnswers(id);
   }
 
@@ -572,7 +572,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.getSubmissions(id);
   }
 
@@ -588,7 +588,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.respondentsForGroup(id);
   }
 
@@ -603,7 +603,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') ga?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     return this.service.getResults(id);
   }
 
@@ -837,7 +837,7 @@ export class FormsController {
     @Headers('x-global-admin') ga?: string,
     @Query('format') rawFormat?: string
   ) {
-    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    await this.service.assertFormAnswersReader(id, xUserId, ga === 'true');
     const { buffer, title, extension } = await this.service.exportSubmissions(
       id,
       parseExportLabels(rawLabels),
