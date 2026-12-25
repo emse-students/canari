@@ -935,7 +935,7 @@ the composer through the global-admin route alone.
 
 A personal post is carried by an association only with its author's consent; the decision, the
 refusals and the proof are on
-[profiles-and-access](../../profiles-and-access.md#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built).
+[profiles-and-access](../../republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b).
 On the card, three served fields:
 
 - `canRequestRepublication` draws "Demander à republier", which opens
@@ -3319,7 +3319,7 @@ Plan: a full-screen sheet from the comment icon, the composer pinned above the k
 
 - `AddCommentDto` gains `associationId` (needs `POST_AS_ASSO`, `canPostAs`, else 403 BEFORE any write) and `anonymous` (any member). Exclusive, the association wins. The real `userId` is ALWAYS stored (mute, report, erasure act on the account); an anonymous or association comment stores NO name.
 - `comment-identity.ts` is the one statement: `commentRights` (who may edit/delete, used to ENFORCE and to SERVE `canEdit`/`canDelete` per reader) and `serveComment` (withholds `userId` from everyone but the writer of an anonymous comment, a content moderator and a platform admin; an association comment's writer is not special; serves `association` card; `byPostAuthor` on a personal post only - the post author has NO privilege of revelation). Fields are only added: an older client keeps working on ordinary comments.
-- Edit/delete: the author alone edits (the writer; any `POST_AS_ASSO` holder for an association's comment); the author, a platform admin or a moderator of the post deletes, whatever the kind of comment (2026-11-02, [profiles-and-access](../../profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02)).
+- Edit/delete: the author alone edits (the writer; any `POST_AS_ASSO` holder for an association's comment); the author, a platform admin or a moderator of the post deletes, whatever the kind of comment (2026-11-02, [profiles-and-access](../../post-access-rules.md#moderate-is-scoped-and-only-the-author-edits)).
 - Served in every path: feed windows and count (`serveRows`, BEFORE the post's own shaping since `byPostAuthor` reads `authorId`), `getById`, the paged route, and the like/edit/add responses.
 - Notices are masked at the WRITE: anonymous -> actor `''` / "Anonyme", association -> its name. A reply to an association comment notifies every holder (`listFlagHolders`), to an anonymous one the real account.
 - A report takes `reportedUserId` from the stored content, never from the client - a comment's from the stored comment, a post's from the post - and the reporter is answered a receipt without it ([moderation-and-blocking](../../moderation-and-blocking.md)).

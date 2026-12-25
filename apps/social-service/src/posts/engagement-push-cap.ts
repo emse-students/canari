@@ -138,6 +138,8 @@ export const PUSH_BUDGET: Readonly<
   profile_correction_applied: FREE,
   profile_correction_refused: FREE,
   alumni_merge_done: FREE,
+  association_request_pending: FREE,
+  association_request_decided: FREE,
   repost_personal_requested: FREE,
   repost_personal_accepted: FREE,
   repost_personal_refused: FREE,

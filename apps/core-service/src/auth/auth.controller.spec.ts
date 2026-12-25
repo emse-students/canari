@@ -14,6 +14,7 @@ import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { mintAvatarToken } from './avatar-token';
 import { AuthController } from './auth.controller';
+import { loadAccessTokenKeys } from './access-token-keys';
 import { UserRowGoneError } from '../users/user-write';
 import {
   SESSION_TTL_SECONDS,
@@ -246,6 +247,54 @@ describe('AuthController sessions', () => {
       process.env.ALLOW_INSECURE_COOKIES = 'true';
 
       expect(() => buildController()).toThrow(/without Secure over HTTPS/);
+    });
+  });
+
+  describe('a refused signature leaves no orphan', () => {
+    // Unreachable at runtime (core refuses to boot with no key and a numeric window), so the
+    // controller is handed a verifier-shaped key set whose window has closed: nothing can be signed.
+    const cannotSign = () => {
+      (controller as unknown as { accessKeys: unknown }).accessKeys = loadAccessTokenKeys(
+        {
+          JWT_SECRET: 'test-secret-not-the-production-one',
+          ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: '',
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(Math.floor(Date.now() / 1000) - 10),
+          ACCESS_TOKEN_PUBLIC_KEY: process.env.ACCESS_TOKEN_PUBLIC_KEY,
+        },
+        Math.floor(Date.now() / 1000) - 20,
+        { signs: false }
+      );
+    };
+
+    it('writes no session row at sign-in', async () => {
+      cannotSign();
+      const issue = (
+        controller as unknown as {
+          issueSession: (u: unknown, r: Request, s: Response) => Promise<unknown>;
+        }
+      ).issueSession.bind(controller);
+      await expect(
+        issue({ id: 'user-1', admin: false }, makeReq({}), makeRes().res)
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('rotates nothing at refresh', async () => {
+      cannotSign();
+      const req = makeReq({
+        cookies: {
+          canari_refresh: signRefresh({
+            sub: 'user-1',
+            type: 'refresh',
+            sid: 'sid-1',
+            jti: 'jti-1',
+          }),
+        },
+      });
+      await expect(
+        controller.refreshToken(req, makeRes().res, undefined, undefined)
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(sessions.rotate).not.toHaveBeenCalled();
     });
   });
 

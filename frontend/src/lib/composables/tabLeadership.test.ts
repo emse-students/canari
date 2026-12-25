@@ -69,7 +69,8 @@ describe('a change of tab leadership never leaves a stale ratchet sending', () =
     // spent; the wait itself is pinned in `BaseMlsService.leadLostAck.test.ts`.
     const body = handlerBody('setTabLeaderDemotedHandler');
     expect(body).toContain('.whenBulkIngestsClosed()');
-    expect(body).toContain('settled.then(reload)');
+    expect(body).toContain('settled.then(afterKeyChange)');
+    expect(body).toContain('whenKeyChangesSettled().then(reload)');
   });
 });
 

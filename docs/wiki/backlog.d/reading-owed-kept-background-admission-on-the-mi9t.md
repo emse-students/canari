@@ -1,6 +1,6 @@
 ## P2 - Android reading, remaining: the kept admission ends admitted, and a clean 3-push herd
 
-target: 1.12.4
+target: 1.12.5
 
 Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 

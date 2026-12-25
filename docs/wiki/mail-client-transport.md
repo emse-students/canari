@@ -1133,7 +1133,7 @@ Settings pages, fixed in one pull request:
   Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
   rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
   strings (the profile page's own rows, the chat, the legal pages) are planned in
-  [backlog](backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p3---the-app-says-tu-everywhere) for 1.8.5.
+  [batch page](decisions/2026-12-17/ui-layout-batch.md#the-tu-voice) (done since).
 - **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
   `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
   same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all

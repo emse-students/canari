@@ -162,6 +162,10 @@ jobs:
         working-directory: ${{ env.DEV_DEPLOY_PATH }}
         env:
           DEV_JWT_SECRET: ${{ secrets.DEV_JWT_SECRET }}
+          # The access token's keys, dev's OWN (never production's): see serve-prod.yml.
+          DEV_ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.DEV_ACCESS_TOKEN_PUBLIC_KEY }}
+          DEV_ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.DEV_ACCESS_TOKEN_SIGNING_KEY }}
+          DEV_ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.DEV_ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
           DEV_AUTHENTIK_URL: ${{ secrets.DEV_AUTHENTIK_URL }}
           DEV_AUTHENTIK_CLIENT_ID: ${{ secrets.DEV_AUTHENTIK_CLIENT_ID }}
           DEV_AUTHENTIK_CLIENT_SECRET: ${{ secrets.DEV_AUTHENTIK_CLIENT_SECRET }}

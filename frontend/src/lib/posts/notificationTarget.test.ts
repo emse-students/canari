@@ -142,6 +142,16 @@ describe('notificationHref', () => {
     }
   });
 
+  it('sends an association request to the queue that decides it, and its answer to the requester page', () => {
+    // `postId` is the REQUEST's id, which has no page of its own (owner, 2026-12-24).
+    expect(notificationHref({ type: 'association_request_pending', postId: 'req-1' })).toBe(
+      '/admin/association-requests'
+    );
+    expect(notificationHref({ type: 'association_request_decided', postId: 'req-1' })).toBe(
+      '/associations/request'
+    );
+  });
+
   it("opens the post of a friend's activity (engagement WP-9)", () => {
     expect(notificationHref({ type: 'friend_reaction', postId: 'p1' })).toBe('/posts/p1');
     expect(notificationHref({ type: 'friend_comment', postId: 'p1' })).toBe('/posts/p1');
@@ -150,7 +160,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(67);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(69);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).

@@ -51,7 +51,7 @@ the busiest session is refused (409 `LIMIT_BELOW_COUNT`).
 ## Personal data and compatibility
 
 A participant row and a default delay are personal data, erased with the account (`ERASURE_STATEMENTS`, coverage test) and listed in
-the Art. 30 register ([C45](compliance/register-of-processing.md)). The new type and push key carry the client floor `1.12.4`
+the Art. 30 register ([C46](compliance/register-canari-device-and-agenda.md)). The new type and push key carry the client floor `1.12.4`
 ([legacy-compatibility](legacy-compatibility.md)); native tables (Android, iOS, NSE) got the key. Old clients never see the
 reminder and are never reset by an edit.
 

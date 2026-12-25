@@ -344,6 +344,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'channel_workspaces.createdBy': { action: 'anonymise' },
   'post_republications.republishedBy': { action: 'anonymise' },
   'proposals.proposedBy': { action: 'anonymise' },
+  // Migration 246: a student's request to create an association. The request is the REQUESTER's own
+  // data, deleted with the account (the entity an accepted one made lives on, owned by its members);
+  // the account that decided it is anonymised like every other authorship column.
+  'association_creation_requests.requesterId': { action: 'delete' },
+  'association_creation_requests.decidedBy': { action: 'anonymise' },
   'proposals.decidedBy': { action: 'anonymise' },
   'user_tags.grantedBy': { action: 'anonymise' },
   // Who recorded how a payment paid and not granted was settled (migration 113): an accounting
@@ -949,6 +954,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `DELETE FROM external_notice_outbox WHERE "userId" = $1`,
   },
   {
+    label: 'association_creation_requests',
+    sql: `DELETE FROM association_creation_requests WHERE "requesterId" = $1`,
+  },
+  {
     // The messages go with their owner row (ON DELETE CASCADE).
     label: 'vss_pairing_owners',
     sql: `DELETE FROM vss_pairing_owners WHERE "userId" = $1`,
@@ -1294,6 +1303,10 @@ export const ERASURE_PROPOSAL_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'proposals_decided',
     sql: `UPDATE proposals SET "decidedBy" = $2 WHERE "decidedBy" = $1`,
+  },
+  {
+    label: 'association_requests_decided',
+    sql: `UPDATE association_creation_requests SET "decidedBy" = $2 WHERE "decidedBy" = $1`,
   },
   // The republication requests addressed to the account (D38b). Its personal posts are deleted by
   // `posts` and migration 096's trigger takes their requests along; this names the column itself, so

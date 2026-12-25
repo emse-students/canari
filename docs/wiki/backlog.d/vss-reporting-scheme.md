@@ -1,6 +1,6 @@
 ## The VSS reporting scheme in Canari - end-to-end encrypted dossiers, anonymous chat, signed referent chain (owner, 2026-12-15)
 
-target: 1.12.3
+target: 1.12.4
 
 _2026-12-17: retargeted from `1.11.0` (shipped 2026-12-16); the sealing redesigned, [vss-dossiers](../protocols/vss-dossiers.md).
 2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; slices 1 to 4 are merged, what is left is what the first real scheme owes._
@@ -59,15 +59,6 @@ The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
 `infrastructure/deploy/env-manifest.tsv` (#5060), so the stable that followed, `1.12.1`, opened the
 routes, with no scheme. Nothing below blocks the DEPLOY by a gate; each line is a condition to meet before
 the owner's go, or a reason to set that row back to `false` for the cut.
-
-**Code (this pull request removes the first line; the rest is not blocking):**
-
-1. ~~The void reason crossed the boundary as the bare `would-be-void`~~ - carried as `would-be-void:<rule>`
-   since this pull request (core, wasm, Tauri, the three worded rules). A referent hitting a void entry was
-   told a specific message that was wrong for author, authority and proposal; with no scheme this cannot
-   reach a user, but with a real scheme it would.
-2. Nothing else in the code is open for the switch-on with no scheme: slices 1 to 4 are merged, read on dev
-   (slice 4 PASS 2026-12-20, the menu entry PASS 2026-12-21).
 
 **Readings:** none owed against the version in the plan (gate 9 would refuse the stable). The one
 production check cannot be a `Reading owed` entry (see above): after `1.12.1` deployed,

@@ -340,6 +340,13 @@ export interface AssociationPlacement {
   audiences: AudienceRuleDto[];
   firstAdmin?: FirstAdminDto;
 }
+/** What an accepted association request carries into the create transaction (`createFromRequest`). */
+interface RequestAcceptance {
+  requestId: string;
+  bdeId: string;
+  decider: MemberGranter;
+  firstAdminPermissions: number;
+}
 const ALLOWED_LOGO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 /**
@@ -888,6 +895,61 @@ export class AssociationsService {
     isGlobalAdmin: boolean,
     placement?: AssociationPlacement
   ) {
+    return this.createNew(dto, userId, isGlobalAdmin, placement);
+  }
+
+  /**
+   * THE CREATION AN ACCEPTED REQUEST MAKES (owner, 2026-12-24; association-creation-requests.service.ts).
+   *
+   * The same create path as {@link create} (slug, audience copied from the BDE, every rule the
+   * transaction judges), with what a request adds decided INSIDE its one transaction:
+   * - the BDE is a MANDATORY parent, asserted there to still be a BDE governing a space - never the
+   *   display-label fallback of a direct create;
+   * - the DECIDER is judged there: a holder of MANAGE_ASSO in that BDE, or a platform admin where the
+   *   BDE has no such holder at all (the rescue); anyone else is refused;
+   * - the request is claimed (`pending` -> `accepted`, with the new entity's id) in that same
+   *   transaction, so a refusal anywhere leaves the request pending and nothing half-made;
+   * - the requester must still exist and is seated as first admin with the kind's admin preset, the
+   *   DECIDER being the granter; the dependency journal names the decider as the actor.
+   */
+  async createFromRequest(
+    request: {
+      id: string;
+      requesterId: string;
+      name: string;
+      description: string | null;
+      logoUrl: string | null;
+      type: 'association' | 'list';
+      bdeId: string;
+    },
+    decider: MemberGranter,
+    firstAdminPermissions: number
+  ) {
+    this.logger.log(
+      `[create] request ${request.id} accepted by ${decider.userId.slice(0, 8)} for bde ${request.bdeId}`
+    );
+    const dto = {
+      name: request.name,
+      description: request.description ?? undefined,
+      logoUrl: request.logoUrl ?? undefined,
+      type: request.type,
+      parentAssociationId: request.bdeId,
+    } as CreateAssociationDto;
+    return this.createNew(dto, request.requesterId, false, undefined, {
+      requestId: request.id,
+      bdeId: request.bdeId,
+      decider,
+      firstAdminPermissions,
+    });
+  }
+
+  private async createNew(
+    dto: CreateAssociationDto,
+    userId: string,
+    isGlobalAdmin: boolean,
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
+  ) {
     if (placement && !isGlobalAdmin) {
       this.logger.warn(`[create] placement refused: ${userId.slice(0, 8)} is not a platform admin`);
       throw platformAdminOnly();
@@ -914,7 +976,8 @@ export class AssociationsService {
           logoUrl,
           userId,
           isGlobalAdmin,
-          placement
+          placement,
+          acceptance
         );
         this.logger.log(`[slug] derived ${candidate} from the name`);
         return saved;
@@ -1038,7 +1101,8 @@ export class AssociationsService {
     logoUrl: string | null,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
   ) {
     const asso = this.assoRepo.create({
       ...dto,
@@ -1050,7 +1114,7 @@ export class AssociationsService {
     // A parent the trigger refuses (a race with the check below, or a placement naming a parented
     // governor) reaches the client as the same typed 409 as every other dependency door (F6).
     return withDependencyRefusals(this.logger, `the creation of ${slug}`, () =>
-      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement)
+      this.insertAssociationTx(asso, dto, userId, isGlobalAdmin, placement, acceptance)
     );
   }
 
@@ -1064,16 +1128,21 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    acceptance?: RequestAcceptance
   ) {
     return this.assoRepo.manager.transaction(async (manager) => {
+      // An ACCEPTED REQUEST is judged first, under the request's row lock: still pending, and the
+      // decider still entitled (see `createFromRequest`).
+      const seat = acceptance ? await this.assertAcceptance(manager, acceptance) : null;
       const saved = await this.writeNewAssociation(
         manager,
         asso,
         dto,
         userId,
         isGlobalAdmin,
-        placement
+        placement,
+        acceptance && seat ? { acceptance, seat } : undefined
       );
       await assertNameFreeInSpace(manager, saved.id);
       return saved;
@@ -1087,7 +1156,11 @@ export class AssociationsService {
     dto: CreateAssociationDto,
     userId: string,
     isGlobalAdmin: boolean,
-    placement?: AssociationPlacement
+    placement?: AssociationPlacement,
+    accepted?: {
+      acceptance: RequestAcceptance;
+      seat: { granter: MemberGranter; standing: GranterStanding };
+    }
   ): Promise<Association> {
     // A second logo id the client NAMES is one the actor uploaded: cited under the delete drain's
     // lock before the row that stores it is written (ids are not secrets).
@@ -1096,7 +1169,9 @@ export class AssociationsService {
     }
     // Its base cotisation tag must never coincide with another association's tag names.
     await assertCotisationStemFree(manager, null, asso.slug);
-    const dependency = await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
+    const dependency = accepted
+      ? { parentId: accepted.acceptance.bdeId, labelId: null }
+      : await this.resolveCreateDependency(manager, dto, userId, isGlobalAdmin);
     asso.parentAssociationId = dependency.parentId;
     asso.displayParentAssociationId = dependency.labelId;
     const saved = await manager.save(asso);
@@ -1107,9 +1182,12 @@ export class AssociationsService {
         saved.id,
         null,
         dependency.parentId,
-        userId,
+        accepted ? accepted.acceptance.decider.userId : userId,
         'create'
       );
+    }
+    if (accepted) {
+      await this.sealAcceptance(manager, saved, accepted.acceptance, accepted.seat, userId);
     }
     if (placement) {
       // Only a platform admin reaches a placement (refused above otherwise).
@@ -1168,6 +1246,102 @@ export class AssociationsService {
       rules.map((r) => ({ associationId: saved.id, formation: r.formation, campus: r.campus }))
     );
     return saved;
+  }
+
+  /**
+   * Judges an accepted request INSIDE the create transaction and returns who grants the first admin's
+   * seat. The request row is locked and must still be pending; the BDE must still be a BDE governing
+   * a space; the decider must hold MANAGE_ASSO in it - or be a platform admin where it has no holder
+   * (the rescue, owner 2026-12-24: a platform admin acts inside an association only once seated,
+   * except to unblock a BDE nobody manages).
+   */
+  private async assertAcceptance(
+    manager: EntityManager,
+    acceptance: RequestAcceptance
+  ): Promise<{ granter: MemberGranter; standing: GranterStanding }> {
+    const { requestId, bdeId, decider } = acceptance;
+    const pending = (await manager.query(
+      `SELECT 1 FROM association_creation_requests WHERE id = $1 AND status = 'pending' FOR UPDATE`,
+      [requestId]
+    )) as unknown[];
+    if (pending.length === 0) {
+      this.logger.warn(`[create] request ${requestId} is not pending any more`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    const governs = (await manager.query(
+      `SELECT 1 FROM associations a WHERE a.id = $1 AND a.type = 'association' AND NOT a.archived AND ${isBdeAssociationSql('a')}`,
+      [bdeId]
+    )) as unknown[];
+    if (governs.length === 0) {
+      this.logger.warn(`[create] request ${requestId}: bde ${bdeId} governs no space`);
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_BDE_GONE'));
+    }
+    const holders = (await manager.query(
+      `SELECT "userId" FROM association_members
+        WHERE "associationId" = $1 AND (permissions & $2) <> 0`,
+      [bdeId, AssociationPermissionFlag.MANAGE_ASSO]
+    )) as { userId: string }[];
+    if (holders.some((h) => h.userId === decider.userId)) {
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: false },
+        standing: { isGlobalAdmin: false, isSuperAdminOf: true, ownPermissions: 0 },
+      };
+    }
+    if (decider.isGlobalAdmin && holders.length === 0) {
+      this.logger.warn(
+        `[create] request ${requestId}: platform rescue by ${decider.userId.slice(0, 8)}, bde ${bdeId} has no MANAGE_ASSO holder`
+      );
+      return {
+        granter: { userId: decider.userId, isGlobalAdmin: true },
+        standing: { isGlobalAdmin: true, isSuperAdminOf: false, ownPermissions: 0 },
+      };
+    }
+    this.logger.warn(
+      `[create] request ${requestId}: ${decider.userId.slice(0, 8)} may not decide for bde ${bdeId}`
+    );
+    throw new ForbiddenException(associationRefusal('ASSOCIATION_REQUEST_DECIDE_FORBIDDEN'));
+  }
+
+  /** The writes an accepted request adds once its entity row exists: seat the requester, claim the request. */
+  private async sealAcceptance(
+    manager: EntityManager,
+    saved: Association,
+    acceptance: RequestAcceptance,
+    seat: { granter: MemberGranter; standing: GranterStanding },
+    requesterId: string
+  ): Promise<void> {
+    const known = (await manager.query(`SELECT 1 FROM users WHERE id::text = $1 LIMIT 1`, [
+      requesterId,
+    ])) as unknown[];
+    if (known.length === 0) {
+      this.logger.warn(`[create] request ${acceptance.requestId}: the requester names no account`);
+      throw new BadRequestException({
+        statusCode: 400,
+        code: ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN,
+        message: 'The requester names no account any more.',
+      });
+    }
+    await this.insertMembership(
+      manager,
+      saved,
+      { userId: requesterId, permissions: acceptance.firstAdminPermissions },
+      0,
+      seat.granter,
+      'create.request',
+      seat.standing
+    );
+    const claimed = (await manager.query(
+      `UPDATE association_creation_requests
+          SET status = 'accepted', "decidedBy" = $2, "decidedAt" = now(), "createdAssociationId" = $3
+        WHERE id = $1 AND status = 'pending' RETURNING id`,
+      [acceptance.requestId, acceptance.decider.userId, saved.id]
+    )) as unknown[];
+    if (claimed.length === 0) {
+      throw new ConflictException(associationRefusal('ASSOCIATION_REQUEST_ALREADY_DECIDED'));
+    }
+    this.logger.log(
+      `[create] ${saved.id} from request ${acceptance.requestId}: first admin ${requesterId.slice(0, 8)}, granted by ${acceptance.decider.userId.slice(0, 8)}`
+    );
   }
 
   /**
@@ -1311,7 +1485,8 @@ export class AssociationsService {
     member: { userId: string; permissions: number; role?: string },
     sortOrder: number,
     granter: MemberGranter,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
@@ -1321,7 +1496,8 @@ export class AssociationsService {
       association.type,
       0,
       permissions,
-      what
+      what,
+      judgedStanding
     );
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
@@ -1746,8 +1922,11 @@ export class AssociationsService {
    * @param actorUserId The caller, from `x-user-id`. Required: the point of the line is the name.
    * @param isGlobalAdmin The platform admin: the only caller who may delete an association that
    *   governs a space or has children (`assertMayReleaseDependents`).
+   * @param overrideCashiers A platform admin's explicit "delete anyway" past `LYDIA_CASHIERS_LIVE`,
+   *   honoured only when every owed cashier number is already flagged NOT confirmed (a Lydia that
+   *   can never confirm a removal); ignored for anyone else.
    */
-  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean) {
+  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean, overrideCashiers = false) {
     const [memberCount, eventCount, formCount] = await Promise.all([
       this.memberRepo.count({ where: { associationId: id } }),
       this.calendarRepo.count({ where: { associationId: id } }),
@@ -1789,8 +1968,14 @@ export class AssociationsService {
       // Lydia with nothing left to remove them, and a cashier step in flight would record on a row
       // the delete took - so the delete is refused, typed, until neither holds (review of the 1.7.1
       // flip). Read under the association's lock, with the same rows the cascade would take.
-      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
-      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      const override = overrideCashiers && isGlobalAdmin;
+      if (overrideCashiers && !isGlobalAdmin) {
+        this.logger.warn(
+          `[ASSO] DELETE ${sanitizeLog(id)}: the cashier override is a platform admin's, ignored`
+        );
+      }
+      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE', null, override);
+      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers, actorUserId);
       // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
       // a UNION of the two is a type error that failed the whole delete.
       // The stored images and vault documents this association owns, read BEFORE the rows go and
@@ -2558,7 +2743,8 @@ export class AssociationsService {
     kind: Association['type'] | null,
     before: number,
     after: number,
-    what: string
+    what: string,
+    judgedStanding?: GranterStanding
   ): Promise<GranterStanding> {
     // An institution's BDE-only flags are the platform admin's alone, holder or not (2026-12-02):
     // judged first, so the refusal names that rule and not the ceiling.
@@ -2570,7 +2756,9 @@ export class AssociationsService {
       after,
       { associationId, what }
     );
-    const standing = await this.granterStanding(granter, associationId);
+    // A caller that judged the granter itself inside an open transaction (an accepted request: the
+    // new row is invisible to a read outside it) hands the standing over.
+    const standing = judgedStanding ?? (await this.granterStanding(granter, associationId));
     const ceiling = grantCeiling(standing);
     this.logger.debug(
       `[MEMBER-CEILING] ${what} association=${associationId.slice(0, 8)} admin=${standing.isGlobalAdmin} superAdmin=${standing.isSuperAdminOf} ceiling=${ceiling}`
@@ -7851,10 +8039,14 @@ ${rejectionReason}`
     manager: EntityManager,
     id: string,
     act: 'DELETE' | 'unlink',
-    vendorToken: string | null = null
-  ): Promise<Array<{ vendorToken: string }>> {
+    vendorToken: string | null = null,
+    overrideUnconfirmed = false
+  ): Promise<Array<{ vendorToken: string; owed?: boolean }>> {
+    this.logger.debug(
+      `[ASSO] ${act} ${sanitizeLog(id)}: cashier debt check, override=${overrideUnconfirmed}`
+    );
     try {
-      return await assertNoCashierOwed(manager, id, vendorToken);
+      return await assertNoCashierOwed(manager, id, vendorToken, overrideUnconfirmed);
     } catch (err: unknown) {
       if (err instanceof ConflictException) {
         const code = (err.getResponse() as { code?: unknown }).code;
@@ -7874,9 +8066,19 @@ ${rejectionReason}`
   private sayCashiersKeptAtLydia(
     id: string,
     act: 'deleted' | 'unlinked',
-    live: Array<{ vendorToken: string }>
+    live: Array<{ vendorToken: string; owed?: boolean }>,
+    overriddenBy?: string
   ): void {
     for (const cashier of live) {
+      if (cashier.owed === true) {
+        // One line per number left at Lydia by a platform admin's override: the durable record.
+        this.logger.error(
+          `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} by platform admin ` +
+            `${sanitizeLog(overriddenBy ?? 'unknown')} PAST an owed cashier number Lydia never ` +
+            `confirmed removed: Business ${sanitizeLog(cashier.vendorToken)}`
+        );
+        continue;
+      }
       this.logger.error(
         `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} with a LIVE cashier row: ` +
           `Business ${sanitizeLog(cashier.vendorToken)} - Lydia still lists that cashier`

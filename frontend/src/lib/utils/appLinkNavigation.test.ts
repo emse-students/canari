@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
-import { openClaimedAppLink } from './appLinkNavigation';
+import {
+  historyEvidenceLine,
+  navigateInAppFromHref,
+  openClaimedAppLink,
+} from './appLinkNavigation';
 
 const goto = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('$app/navigation', () => ({ goto }));
@@ -40,5 +44,28 @@ describe('openClaimedAppLink', () => {
     expect(openClaimedAppLink('/posts/abc')).toBe(false);
     expect(openClaimedAppLink('')).toBe(false);
     expect(goto).not.toHaveBeenCalled();
+  });
+});
+
+describe('the history evidence line of an in-app push', () => {
+  it('names both lengths and the activation state', () => {
+    expect(historyEvidenceLine(2, 3, true)).toBe(
+      '[appLink] history length 2 -> 3, user activation at the click: true'
+    );
+    expect(historyEvidenceLine(2, 2, undefined)).toContain('user activation at the click: unknown');
+  });
+
+  it('is logged after the push with the length before and after it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const before = history.length;
+    goto.mockImplementationOnce(async () => {
+      history.pushState({}, '', '/calendar');
+    });
+    expect(await navigateInAppFromHref('/calendar')).toBe(true);
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain(
+      `[appLink] history length ${before} -> ${before + 1}, user activation at the click: unknown`
+    );
+    log.mockRestore();
   });
 });

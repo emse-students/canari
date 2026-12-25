@@ -66,7 +66,11 @@ describe('admin sections', () => {
     expect(admin(NONE)).toEqual([]);
     expect(admin(TIERS.validator)).toEqual(['/admin/agenda']);
     expect(admin(TIERS.moderator)).toEqual(['/admin/moderation']);
-    expect(admin(TIERS.superAdmin)).toEqual(['/admin/carte', '/admin/read-access']);
+    expect(admin(TIERS.superAdmin)).toEqual([
+      '/admin/association-requests',
+      '/admin/carte',
+      '/admin/read-access',
+    ]);
     expect(admin(GLOBAL)).toEqual([...ADMIN_PAGES].sort());
   });
 

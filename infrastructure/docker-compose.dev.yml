@@ -167,6 +167,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       REDIS_URL: redis://redis:6379
       # Every call to another of our services goes through `mesh`, as in production - the
       # production file says why; replace-modes.py refuses a direct name.
@@ -216,6 +219,9 @@ services:
       # as chat-gateway's, because the same pages open both sockets.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:-https://dev.canari-emse.fr}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       # No TURN credentials HERE, deliberately: since lot 1 (2026-10-17) dev's 1:1 calls are peer to
       # peer and this service only relays their handshake - it opens no peer connection, so it has
       # nothing to point at a relay. The CLIENTS get TURN from chat-delivery-service, below.
@@ -223,6 +229,11 @@ services:
       # Where it states that a group room emptied (docs/wiki/services/call-service.md): through the mesh, as
       # every call to a peer, signed with CALL_ROOM_SECRET. Unset, the statement is not made (logged at boot).
       CHAT_DELIVERY_URL: http://mesh:3010
+      # The suspension signal (docs/wiki/services/account-suspension.md): the Redis event and the question to
+      # core-service that close the signalling sockets of a suspended account, as chat-gateway does.
+      REDIS_URL: redis://redis:6379
+      CORE_SERVICE_URL: http://mesh:3012
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-}
     # Production's, plus `start_interval`. Without it the deploy read this service as `none` - started,
     # never proven to answer - on the estate where dev calls are tested (2026-10-19).
     healthcheck:
@@ -269,6 +280,8 @@ services:
       # table, and a dev sender would reject the rows anyway - two independent reasons, which is
       # what this needs.
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      # Sealed names E2c: exactly `1` sends a device that states it composes channel titles itself a content-free title and no community or salon name; anything else is off.
+      PUSH_DEVICE_COMPOSED_TITLES: ${PUSH_DEVICE_COMPOSED_TITLES:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Rich media notifications (WP-XP-3): the push proxy fetches encrypted blobs from
       # media-service server-to-server, gated by the shared INTERNAL_SECRET.
@@ -446,6 +459,9 @@ services:
       NODE_ENV: production
       PORT: "3011"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       # Shared secret gating server-to-server DELETE /media/:id (social-service cleanup).
       FRONTEND_URL: ${FRONTEND_URL:-}
       # What one member may upload per rolling 24 hours, in bytes; unset = the service's default (2 GB).
@@ -528,6 +544,11 @@ services:
       # Pinned in the image (`ENV TZ`) AND here, and the Postgres session zone in the app (`PG_SESSION_OPTIONS`): zone-less timestamps are read in the process zone.
       TZ: UTC
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
+      # The auth issuer: the only holder of the private half (docs/wiki/sessions.md, "Access tokens are signed
+      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, which needs ACCESS_TOKEN_LEGACY_HS256_UNTIL=open (no deadline).
+      ACCESS_TOKEN_SIGNING_KEY: ${ACCESS_TOKEN_SIGNING_KEY:-}
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token").
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-}

@@ -31,6 +31,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/repo/infrastructure/backup" "$TMP/bin"
 cp "$SRC/backup.sh" "$SRC/backup-config.sh" "$SRC/dump-auth-db.sh" "$TMP/repo/infrastructure/backup/"
+# The encryption has its own test (backup-encryption.test.sh); here it is a copy, so that this one
+# stays about the purges.
+cat >"$TMP/repo/infrastructure/backup/encrypt-offsite.sh" <<'EOF2'
+encrypt_for_offsite() { cp "$1" "$2"; }
+EOF2
 
 # `docker compose version` answers, `exec` prints a dump, `run` writes the media_meta member into
 # the stage it was handed as `<stage>:/out`.

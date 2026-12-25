@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="23/12/2026"
+  updated="24/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -250,35 +250,37 @@
           personnel ou tous) ; les publics « Personnel » et « Tous » atteignent tout le personnel du
           campus d'un espace coché. Fait partie du personnel un compte qui détient le poste EMSE ou
           ME transmis par MiConnect, qu'il ait ou non aussi un cursus. Les fichiers joints sont
-          chiffrés avant l'envoi. Une publication en cours d'envoi attend sur votre appareil, avec
-          ses fichiers non chiffrés, jusqu'à ce qu'elle soit publiée ou que vous la supprimiez ; une
-          simple déconnexion la conserve, la suppression de votre compte l'efface. Quand une
-          publication est supprimée, le serveur garde son identifiant et la date de suppression,
-          sans auteur ni contenu, pour qu'un envoi encore en route ne la fasse pas réapparaître ;
-          cet identifiant ne désigne plus personne et il est conservé sans limite de durée, même
-          après la suppression de votre compte. Une association, une liste ou une institution peut
-          vous demander de relayer une de vos publications personnelles : la demande (l'association,
-          la liste ou l'institution, le membre qui l'a faite, la publication, le nombre de personnes
-          qui la verraient pour la première fois et, pour une institution, son public possible) vous
-          est adressée, et rien n'est montré à son public tant que vous n'avez pas accepté. Si vous
-          acceptez la demande d'une institution, votre publication est vue de son public, y compris
-          de ses membres qui font partie du personnel ; si ce public a changé depuis que vous l'avez
-          lu, votre acceptation est refusée et le nouveau public vous est montré. Une fois le relais
-          accepté, ceux qui voient votre publication suivent le public et les membres ACTUELS de
-          l'association, de la liste ou de l'institution (un membre qui part ne la voit plus, un
-          nouveau la voit) ; une entité archivée ne la montre plus à personne, et quelqu'un qui ne
-          la voit que grâce à ce relais ne peut pas la republier à ses propres abonnés. Vous pouvez
-          retirer ce relais à tout moment, c'est le recours si ce public change ; la demande est
-          effacée avec la publication ou avec votre compte. Une notification sur une publication
-          n'est affichée que tant que son destinataire peut encore la voir, mais une notification
-          déjà reçue sur un appareil ne peut pas être rappelée. Une mention, dans une publication ou
-          un commentaire, ne prévient que la personne mentionnée qui peut voir la publication, et
-          seulement une fois celle-ci publiée. Vous pouvez publier ou commenter de façon anonyme, ou
-          au nom d'une association dont vous avez le droit de parler : les autres membres ne voient
-          alors pas votre compte, mais la modération et les administrateurs de la plateforme peuvent
-          l'identifier (pour traiter un signalement, par exemple), et votre compte reste responsable
-          de ce que vous écrivez. Un commentaire écrit au nom d'une association lui appartient : il
-          reste si vous supprimez votre compte, détaché de celui-ci.
+          envoyés avec une clé propre à chacun, que le serveur conserve avec la publication : il
+          peut donc les lire, ce n'est pas un chiffrement de bout en bout. Une publication en cours
+          d'envoi attend sur votre appareil, avec ses fichiers non chiffrés, jusqu'à ce qu'elle soit
+          publiée ou que vous la supprimiez ; une simple déconnexion la conserve, la suppression de
+          votre compte l'efface. Quand une publication est supprimée, le serveur garde son
+          identifiant et la date de suppression, sans auteur ni contenu, pour qu'un envoi encore en
+          route ne la fasse pas réapparaître ; cet identifiant ne désigne plus personne et il est
+          conservé sans limite de durée, même après la suppression de votre compte. Une association,
+          une liste ou une institution peut vous demander de relayer une de vos publications
+          personnelles : la demande (l'association, la liste ou l'institution, le membre qui l'a
+          faite, la publication, le nombre de personnes qui la verraient pour la première fois et,
+          pour une institution, son public possible) vous est adressée, et rien n'est montré à son
+          public tant que vous n'avez pas accepté. Si vous acceptez la demande d'une institution,
+          votre publication est vue de son public, y compris de ses membres qui font partie du
+          personnel ; si ce public a changé depuis que vous l'avez lu, votre acceptation est refusée
+          et le nouveau public vous est montré. Une fois le relais accepté, ceux qui voient votre
+          publication suivent le public et les membres ACTUELS de l'association, de la liste ou de
+          l'institution (un membre qui part ne la voit plus, un nouveau la voit) ; une entité
+          archivée ne la montre plus à personne, et quelqu'un qui ne la voit que grâce à ce relais
+          ne peut pas la republier à ses propres abonnés. Vous pouvez retirer ce relais à tout
+          moment, c'est le recours si ce public change ; la demande est effacée avec la publication
+          ou avec votre compte. Une notification sur une publication n'est affichée que tant que son
+          destinataire peut encore la voir, mais une notification déjà reçue sur un appareil ne peut
+          pas être rappelée. Une mention, dans une publication ou un commentaire, ne prévient que la
+          personne mentionnée qui peut voir la publication, et seulement une fois celle-ci publiée.
+          Vous pouvez publier ou commenter de façon anonyme, ou au nom d'une association dont vous
+          avez le droit de parler : les autres membres ne voient alors pas votre compte, mais la
+          modération et les administrateurs de la plateforme peuvent l'identifier (pour traiter un
+          signalement, par exemple), et votre compte reste responsable de ce que vous écrivez. Un
+          commentaire écrit au nom d'une association lui appartient : il reste si vous supprimez
+          votre compte, détaché de celui-ci.
         </dd>
       </div>
       <div>
@@ -522,27 +524,31 @@
       <div>
         <dt>Associations, cotisations, formulaires et paiements</dt>
         <dd>
-          Vos adhésions et rôles, vos cotisations, vos réponses aux formulaires (et, si le
-          formulaire vous laisse modifier votre réponse, la date de votre dernière modification,
-          visible de ceux qui le gèrent, sans historique des versions précédentes) et vos achats
-          (montant, produit, statut, identifiant de la transaction chez Lydia). L'auteur d'un
-          formulaire choisit lesquelles de vos informations de compte accompagnent chaque réponse :
-          nom, prénom, promo et formation, statut élève ou personnel, campus (chacune séparément ;
-          nom et prénom par défaut). Elles sont lues sur votre compte au moment où vous envoyez la
-          réponse, conservées avec elle telles qu'elles étaient alors, et lues par ceux qui gèrent
-          le formulaire (liste des réponses et export) ; le formulaire vous dit lesquelles avant
-          l'envoi. Un formulaire anonyme n'en joint aucune, sauf, si son auteur l'a coché, votre
-          promo et votre formation : elles sont alors lues sur votre compte (toutes celles de votre
-          compte, si vous en avez plusieurs), le formulaire vous le dit avant l'envoi, et elles
-          accompagnent votre réponse sans votre nom ni rien d'autre qui vous désigne ; ceux qui
-          gèrent le formulaire voient, pour chaque réponse, si la promo et la formation viennent du
-          compte ou ont été indiquées (dans un petit groupe, une promo et une formation peuvent
-          suffire à reconnaître quelqu'un). S'il demande votre statut ou votre campus, c'est vous
-          qui les indiquez, sans lien avec votre compte ; un invité indique lui-même sa promo et sa
-          formation. Quand un responsable d'association enregistre l'issue d'un paiement non livré
-          (remboursé ou cotisation attribuée), Canari garde cette issue, sa date et l'identifiant du
-          responsable. Quand une association vous rembourse un paiement depuis Canari, Canari garde
-          le remboursement : le paiement concerné, le montant, total ou partiel, le motif saisi, la
+          Si vous demandez la création d'une association ou d'une liste, la demande (votre compte,
+          le nom, la description et le type demandés, le BDE de votre espace, la réponse et son
+          motif éventuel) est lue par vous, par les gestionnaires de ce BDE et par les
+          administrateurs de la plateforme ; elle est supprimée avec votre compte. Vos adhésions et
+          rôles, vos cotisations, vos réponses aux formulaires (et, si le formulaire vous laisse
+          modifier votre réponse, la date de votre dernière modification, visible de ceux qui le
+          gèrent, sans historique des versions précédentes) et vos achats (montant, produit, statut,
+          identifiant de la transaction chez Lydia). L'auteur d'un formulaire choisit lesquelles de
+          vos informations de compte accompagnent chaque réponse : nom, prénom, promo et formation,
+          statut élève ou personnel, campus (chacune séparément ; nom et prénom par défaut). Elles
+          sont lues sur votre compte au moment où vous envoyez la réponse, conservées avec elle
+          telles qu'elles étaient alors, et lues par ceux qui gèrent le formulaire (liste des
+          réponses et export) ; le formulaire vous dit lesquelles avant l'envoi. Un formulaire
+          anonyme n'en joint aucune, sauf, si son auteur l'a coché, votre promo et votre formation :
+          elles sont alors lues sur votre compte (toutes celles de votre compte, si vous en avez
+          plusieurs), le formulaire vous le dit avant l'envoi, et elles accompagnent votre réponse
+          sans votre nom ni rien d'autre qui vous désigne ; ceux qui gèrent le formulaire voient,
+          pour chaque réponse, si la promo et la formation viennent du compte ou ont été indiquées
+          (dans un petit groupe, une promo et une formation peuvent suffire à reconnaître
+          quelqu'un). S'il demande votre statut ou votre campus, c'est vous qui les indiquez, sans
+          lien avec votre compte ; un invité indique lui-même sa promo et sa formation. Quand un
+          responsable d'association enregistre l'issue d'un paiement non livré (remboursé ou
+          cotisation attribuée), Canari garde cette issue, sa date et l'identifiant du responsable.
+          Quand une association vous rembourse un paiement depuis Canari, Canari garde le
+          remboursement : le paiement concerné, le montant, total ou partiel, le motif saisi, la
           date, l'identifiant du responsable qui l'a demandé (et de celui qui l'a vérifié si Lydia
           ne l'avait pas confirmé) et la réponse de Lydia. Le motif est écrit librement par le
           responsable : il peut nommer une personne, et il figure tel quel dans le relevé que les
@@ -561,15 +567,15 @@
           publie la carte de la vie associative, votre nom, votre photo de profil et votre rôle dans
           les associations qui y figurent peuvent y être affichés, visibles de tous sans compte sur
           le portail, jusqu'à la prochaine publication ou la suppression de votre compte, qui les en
-          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve,
-          chiffrés, la photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le
-          PNG publiés (titres et organisateurs des événements, sans nom de personne, dessinés sur
-          cette photo) jusqu'à leur retrait ou la publication suivante : la photo reste donc visible
-          dans ces fichiers tant qu'ils ne sont pas remplacés ou retirés. Quand un fichier n'est
-          plus utilisé (remplacé, retiré, ou l'espace supprimé), Canari cesse aussitôt d'en servir
-          la clé de déchiffrement, le libère dans l'heure, puis l'efface après le délai d'inactivité
-          des fichiers, compté depuis son dernier accès ; les sauvegardes suivent leur propre durée
-          de conservation. Seuls les membres connectés dont l'agenda couvre cet espace peuvent les
+          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve la
+          photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le PNG publiés
+          (titres et organisateurs des événements, sans nom de personne, dessinés sur cette photo)
+          jusqu'à leur retrait ou la publication suivante : la photo reste donc visible dans ces
+          fichiers tant qu'ils ne sont pas remplacés ou retirés. Quand un fichier n'est plus utilisé
+          (remplacé, retiré, ou l'espace supprimé), Canari cesse aussitôt d'en servir la clé de
+          déchiffrement, le libère dans l'heure, puis l'efface après le délai d'inactivité des
+          fichiers, compté depuis son dernier accès ; les sauvegardes suivent leur propre durée de
+          conservation. Seuls les membres connectés dont l'agenda couvre cet espace peuvent les
           télécharger.
         </dd>
       </div>
@@ -627,8 +633,8 @@
           au plus) ne sont téléchargeables que par les organisateurs de l'espace, et sont conservés
           en clair sur nos serveurs, sans chiffrement de bout en bout, pour qu'ils puissent les
           lire. Les autres personnes ne voient votre nom que si l'espace l'affiche, sinon seulement
-          « occupé ». L'affiche d'un espace est chiffrée sur l'appareil de l'organisateur, comme
-          l'image d'une publication. Un organisateur peut exporter les réservations de son espace
+          « occupé ». L'affiche d'un espace est envoyée comme l'image d'une publication, avec une
+          clé que le serveur conserve. Un organisateur peut exporter les réservations de son espace
           dans un tableur ; un fichier n'y figure que par un mot, jamais par son contenu. Les
           personnes d'une réservation sont prévenues par une notification de son annulation, d'un
           retrait, d'un ajout et, avant le créneau, par un rappel ; Canari enregistre pour cela le
@@ -1556,15 +1562,16 @@
         disparaît. Les fichiers sont sauvegardés à part, dans un dépôt chiffré, avec des copies
         quotidiennes (14 jours) et hebdomadaires (8 semaines) : un fichier effacé du serveur
         disparaît des sauvegardes au bout d'<strong>environ 2 mois</strong>. La plupart des fichiers
-        sont chiffrés sur votre appareil avant l'envoi ; les fichiers déposés dans un formulaire et
-        les logos des associations ne le sont pas. Un direct ou une rediffusion qui existe au moment
-        d'une sauvegarde nocturne peut y laisser ses lignes de base de données (dont le chat chiffré
-        et la clé du direct, elle-même chiffrée par un secret du serveur qui n'est pas dans la
-        base), pour les durées ci-dessus : une rediffusion supprimée peut ainsi subsister jusqu'à 14
-        jours dans les sauvegardes de la base, sous la forme de sa publication (titre, auteur,
-        durée, commentaires), jamais de ses images ni de son son. Les images et le son des directs
-        et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue que pour
-        restaurer le service.
+        sont chiffrés sur votre appareil avant l'envoi (pour une publication ou un document
+        d'association, avec une clé que le serveur conserve) ; les fichiers déposés dans un
+        formulaire et les logos des associations ne le sont pas. Un direct ou une rediffusion qui
+        existe au moment d'une sauvegarde nocturne peut y laisser ses lignes de base de données
+        (dont le chat chiffré et la clé du direct, elle-même chiffrée par un secret du serveur qui
+        n'est pas dans la base), pour les durées ci-dessus : une rediffusion supprimée peut ainsi
+        subsister jusqu'à 14 jours dans les sauvegardes de la base, sous la forme de sa publication
+        (titre, auteur, durée, commentaires), jamais de ses images ni de son son. Les images et le
+        son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
+        que pour restaurer le service.
       </p>
     </div>
   </section>
@@ -1745,9 +1752,17 @@
         <dt>Chiffrement de bout en bout</dt>
         <dd>
           Les messages, les fichiers et les réactions des conversations sont chiffrés sur votre
-          appareil. Le serveur ne détient aucune clé permettant de les lire. Il en va de même du son
+          appareil. Le serveur ne détient aucune clé permettant de les lire. La notification d'une
+          réaction reçue dans une conversation privée fait exception : elle porte l'émoji et le nom
+          de la personne en clair, par le serveur, jusqu'à Google ou Apple. Il en va de même du son
           des appels audio, chiffré entre les deux appareils. Les directs, eux, ne sont pas chiffrés
-          de bout en bout (section 2).
+          de bout en bout (section 2), pas plus que les publications, les réponses aux formulaires,
+          les documents des associations ou, pour l'instant, les noms des communautés. La page <a
+            href="/legal/ce-que-voit-le-serveur"
+          >
+            Ce que voit le serveur
+          </a>
+          dit, en mots simples, ce qui est chiffré de bout en bout et ce qui ne l'est pas.
         </dd>
       </div>
       <div>

@@ -1120,6 +1120,35 @@ rights stay) or a cashier step holds the claim (`LYDIA_CASHIER_IN_FLIGHT`: its r
 row the act took) - `assertNoCashierOwed`, under the association's lock; core passes both through to
 the admin's screen. A role change re-checks membership (`LYDIA_CASHIER_NOT_A_MEMBER`).
 
+**Four residuals of the cashier steps, settled (2026-12-24).**
+
+- **The fence narrows the window of a removal outliving its claim; it does not close it.** social releases the claim after `ERASURE_REVOKE_TIMEOUT_MS`
+  (30 s) whether core answered or not, and a re-add of the same number could then be hit by a late
+  `removecashier`. The fence is at core: the departure's and the erasure's calls to
+  `internal/lydia-cashiers/revoke` carry the claim token, and `LydiaPaymentProvider.removeCashier`
+  awaits `beforeRemoval` after the preconditions and BEFORE it sends `removecashier`
+  (`LydiaCashierOps.assertClaimHeld` asks social's read-only `lydia-cashier-claim-check`). A token no
+  longer held is the typed 409 `LYDIA_CASHIER_CLAIM_LOST`, social-service unreachable is a 503: nothing
+  sent either way. The token is REQUIRED: a body with none, or a malformed one, is the typed 400 `LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED` (a fenceless path would be a fallback; both callers are social-service, shipped with core). **Timing, fails closed:** the fence step may add up to 10 s (`SOCIAL_STEP_TIMEOUT_MS`) after Lydia calls of up to ~24 s, about 34 s against social's 30 s wait, so a slow but successful removal can be refused and recorded "not confirmed"; the row stays live and flagged, never the other way round. **The admin and cashier route is not fenced:** `LydiaCashierOps.revoke` (`lydia-cashier-ops.ts`) removes without a pre-send re-check, because it takes the claim in the same request and the record is checked under it (`lockForRecord`). What stays
+  open is a removal that STARTS after the check and still outlives social's 30 s wait, and a Lydia that takes the request and acts after social gave up - the three calls are bounded to
+  fit in the wait, so it needs Lydia itself to stall past the socket timeouts.
+- **A platform admin may delete past owed numbers Lydia can never confirm.** `DELETE
+  /api/associations/:id?overrideCashiers=true` (global admin only, ignored and said at WARN for anyone
+  else) lifts `LYDIA_CASHIERS_LIVE` when EVERY owed number is already flagged NOT confirmed
+  (`assertNoCashierOwed(..., overrideUnconfirmed)`: the durable proof the verified removal was tried);
+  one number never tried keeps the refusal, and a claim in flight is never overridden. One `[AUDIT]` ERROR per
+  number left at Lydia names the admin and the Business, never a phone. The delete screen offers it once,
+  after a confirmation dialog (`showConfirm`, not a typed text), to a global admin who met the refusal. The unlink is not overridable: it is
+  core's internal call and the Business stays reachable by an admin.
+- **The debt is reported, not only shown on a card.** The hourly `PaidNotGrantedScheduler` (the platform
+  admins' report) prints `[LYDIA_CASHIER_DEBT]`: `count=0` at log, an ERROR naming the number of flagged
+  numbers, of departed rows never tried and the first ten association ids (`countCashierDebt`). Ids and counts only.
+- **An add refused after Lydia answered is an accepted residual.** `LYDIA_CASHIER_CLAIM_LOST`,
+  `LYDIA_BUSINESS_CHANGED` or a lost race on the one-live-row index after Lydia replied leave rights at
+  Lydia with no row and no "Retirer"; it is logged at ERROR and the recovery is to re-add the same
+  member and number (the add replaces, the record then exists) and remove it. Not worth a heal job: it
+  needs a platform admin's claim clear or a Business change in the same seconds.
+
 **What the gate does not cover yet** (owed in 1.7.1:
 [entry](../../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows)): the member check
 binds the person, not the number typed, while the cashier notice is off; an add does not read the

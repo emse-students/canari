@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as jwt from 'jsonwebtoken';
 import { ClientIpThrottlerGuard } from './client-ip-throttler.guard';
 import { isAccessTokenType } from '../../auth/access-token-type';
+import {
+  accessTokenKeys,
+  verifyAccessJwt,
+  type AccessTokenKeys,
+} from '../../auth/access-token-keys';
 
 /**
  * A throttle counted per ACCOUNT, for a route only a signed-in caller can use - the restore-key
@@ -18,20 +22,19 @@ const logger = new Logger('AccountThrottlerGuard');
 /** The subject of a verified ACCESS token in `Authorization`, or null. Never throws. */
 export function verifiedAccessSubject(
   authorization: unknown,
-  secret: string | undefined
+  keys: AccessTokenKeys,
+  nowSec: number = Math.floor(Date.now() / 1000)
 ): string | null {
-  if (typeof authorization !== 'string' || !secret) return null;
+  if (typeof authorization !== 'string') return null;
   const token = authorization.split(' ').pop();
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, secret, { algorithms: ['HS256'] }) as {
-      sub?: string;
-      type?: string;
-    };
+    const payload = verifyAccessJwt<{ sub?: string; type?: string }>(keys, token, nowSec);
     // Another kind of token (refresh, CanaQuiz guest) is not an access token: an allowlist.
     if (!isAccessTokenType(payload.type) || !payload.sub) return null;
     return payload.sub;
-  } catch {
+  } catch (e) {
+    logger.debug(`[THROTTLE] the access token does not verify: ${(e as Error).message}`);
     return null;
   }
 }
@@ -39,7 +42,7 @@ export function verifiedAccessSubject(
 @Injectable()
 export class AccountThrottlerGuard extends ClientIpThrottlerGuard {
   protected override async getTracker(req: Record<string, any>): Promise<string> {
-    const subject = verifiedAccessSubject(req.headers?.['authorization'], process.env.JWT_SECRET);
+    const subject = verifiedAccessSubject(req.headers?.['authorization'], accessTokenKeys());
     if (subject) return `user:${subject}`;
     logger.debug(
       `[THROTTLE] no verified access token on ${req.method} ${req.path}, keyed per visitor`

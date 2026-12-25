@@ -31,7 +31,7 @@
 
 | Service | Body extractor | Worst case | Verdict |
 | --- | --- | --- | --- |
-| `chat-gateway` `POST /api/presence` | `Json<PresenceBody>`, `users: Vec<String>` | `MAX_PRESENCE_USERS` = 1000 ids | At the ceiling, passes; a compile-time assertion pins the bound at 1000 or under; larger is a 400 from us and the client splits |
+| `chat-gateway` `POST /api/presence` | `Json<PresenceBody>`, `users: Vec<String>` | `MAX_PRESENCE_USERS` = 999 ids (the question to a service is `{ viewerId, userIds }`, 1 + N leaves) | At the ceiling, passes; a compile-time assertion pins the bound + 1 at 1000 or under; larger is a 400 from us and the client splits |
 | `call-service` | none (WebSocket and query only) | no JSON body | Nothing to bound |
 
 Chat WebSocket frames are not HTTP request bodies and the WAF does not count them.

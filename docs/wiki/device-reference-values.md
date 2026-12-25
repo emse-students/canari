@@ -18,7 +18,7 @@ promises: re-measure on the build under test and replace the line when a newer r
 | iPhone notification extension, large MLS state (about 31 MB) | `processPeakMB` 40 on a decrypt; the budget is about 50 MB (a build at 65 MB was jetsam-killed) |
 | Salon push catch-up against a 32-commit-behind key group | iPhone `replay since epoch=19 took 67 ms` (state 1.77 MB, peak 3 MB); Mi 9T `replay since epoch=99 took 363 ms` (state 2.9 MB); both far under 10 s |
 | Apple's advice for background pushes | 2-3 an hour; the mail check sends 6 an hour across ten slots |
-| Mi 9T device row on dev under `push_mode = wake` | `wakeVersion = 1`, `wakeCapable = t` |
+| Mi 9T device row on dev under `push_mode = wake` | `wakeVersion = 1` |
 | Production push coverage | no installed-app device runs without a registration (`[PUSH_COVERAGE]`) |
 
 ## Chat, storage and boot
