@@ -17,15 +17,6 @@
     "UpdatePosterProjectDto.layout"
   ],
   "untyped": [
-    "AccountBellsController.setLevel",
-    "AdminQueuesController.seen",
-    "BirthdaysController.set",
-    "FollowRequestsController.statuses",
-    "GalleryNoticesController.receive",
-    "InternalPresenceController.sharedCommunities",
-    "PosterController.publish",
-    "RefundsController.refund",
-    "RefundsController.resolve",
-    "SuggestionsController.dismiss"
+    "PosterController.publish"
   ]
 }

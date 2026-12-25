@@ -1,5 +1,7 @@
+import { BadRequestException } from '@nestjs/common';
 import { IsOptional } from 'class-validator';
-import { BoundedArray, NestedIfObject } from '../common/loose-body';
+import { LIVE_REACTION_KINDS } from './live.constants';
+import { BoundedArray, NestedIfObject, OnlyKeys } from '../common/loose-body';
 
 /**
  * The JSON bodies of the live routes that were typed inline, declared so the WAF leaf guard
@@ -80,9 +82,8 @@ export class LiveMentionAudienceBodyDto {
 }
 
 /**
- * The taps of a reaction burst, one count per kind. The kinds are declared (the whitelist drops any
- * other key, which `parseReactionBurstInput` used to refuse: a body made only of unknown kinds is
- * now empty and still refused, because a burst needs at least one tap).
+ * The taps of a reaction burst, one count per kind. A key outside the kinds is refused at the
+ * parent (`OnlyKeys`) with the typed `LIVE_REACTION_INVALID`, never dropped by the whitelist.
  */
 export class LiveReactionCountsBodyDto {
   @IsOptional()
@@ -106,6 +107,10 @@ export class LiveReactionBodyDto {
   @IsOptional()
   burstId?: unknown;
 
+  @OnlyKeys(
+    LIVE_REACTION_KINDS,
+    () => new BadRequestException({ code: 'LIVE_REACTION_INVALID', field: 'counts' })
+  )
   @NestedIfObject(LiveReactionCountsBodyDto)
   counts?: unknown;
 }

@@ -1,4 +1,5 @@
 import { Body, Controller, Headers, HttpCode, Logger, Post, UseGuards } from '@nestjs/common';
+import { GalleryNoticeBodyDto } from './gallery-notice-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import { ClientIpThrottlerGuard } from '../common/guards/client-ip-throttler.guard';
 import { assertGalleryNoticeKey } from './gallery-notice-key';
@@ -30,7 +31,7 @@ export class GalleryNoticesController {
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   async receive(
     @Headers('x-api-key') apiKey: string | string[] | undefined,
-    @Body() body: unknown
+    @Body() body: GalleryNoticeBodyDto
   ): Promise<GalleryNoticeOutcome> {
     this.logger.debug('[GALLERY_NOTICE] request received');
     assertGalleryNoticeKey(apiKey);

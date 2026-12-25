@@ -60,17 +60,19 @@ describe('the live bodies are classes the WAF guard can measure', () => {
     );
   });
 
-  it('drops an unknown reaction kind, and a burst of unknown kinds only stays refused', async () => {
-    const mixed = (await run(LiveReactionBodyDto, {
-      burstId: 'b',
-      counts: { like: 2, bogus: 9 },
-    })) as LiveReactionBodyDto;
-    expect(JSON.parse(JSON.stringify(mixed.counts))).toEqual({ like: 2 });
-
-    const onlyUnknown = (await run(LiveReactionBodyDto, {
+  it('refuses an unknown reaction kind with the typed code, never drops it', async () => {
+    const refused = run(LiveReactionBodyDto, { burstId: 'b', counts: { like: 2, bogus: 9 } });
+    await expect(refused).rejects.toBeInstanceOf(BadRequestException);
+    await expect(refused).rejects.toMatchObject({
+      response: { code: 'LIVE_REACTION_INVALID', field: 'counts' },
+    });
+    await expect(run(LiveReactionBodyDto, { counts: { bogus: 1 } })).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    const ok = (await run(LiveReactionBodyDto, {
       burstId: '8a1f0b1e-3c4d-4e5f-8a6b-7c8d9e0f1a2b',
-      counts: { bogus: 1 },
+      counts: { like: 2 },
     })) as LiveReactionBodyDto;
-    expect(() => parseReactionBurstInput(onlyUnknown)).toThrow(BadRequestException);
+    expect(parseReactionBurstInput(ok).taps).toBe(2);
   });
 });
