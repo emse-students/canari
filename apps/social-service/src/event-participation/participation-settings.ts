@@ -3,7 +3,9 @@ import { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { refusalBody } from '../common/refusal-body';
 import { partnerOrganiserOnlyRefusal, type EventWriteSide } from '../associations/event-write-side';
+import type { SeriesException } from '../associations/calendar-recurrence';
 import { PARTICIPATION_ERROR_CODES as CODES, type ParticipationMode } from './event-participation';
+import { changedSessionKeys, type SeriesRow } from './event-sessions';
 
 const logger = new Logger('ParticipationSettings');
 
@@ -83,13 +85,45 @@ export async function applyParticipationUpdate(
  * A MOVED EVENT RE-PLANS ITS REMINDERS: the start changed, so each person's delay runs again from
  * now - the claim is cleared and `reminderSetAt` is now, exactly as a booking's edit does (Q-R6: a new
  * start already inside a delay gets none). Only the single-event key '': a session of a series is
- * re-planned by its own move (the series wiring).
+ * re-planned by its own move ({@link rearmMovedSessions}).
  */
 export async function rearmReminders(manager: EntityManager, eventId: string): Promise<void> {
   const rows: unknown[] = await manager.query(
-    `UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
-      WHERE "eventId" = $1 AND "occurrenceKey" = '' AND "reminderMinutes" IS NOT NULL RETURNING id`,
+    `WITH rearmed AS (
+       UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
+        WHERE "eventId" = $1 AND "occurrenceKey" = '' AND "reminderMinutes" IS NOT NULL RETURNING id
+     ) SELECT id FROM rearmed`,
     [eventId]
   );
   logger.log(`event ${eventId.slice(0, 8)} moved: ${rows.length} reminder(s) re-planned`);
+}
+
+/**
+ * A MOVED SESSION RE-PLANS ITS OWN REMINDERS, AND NO OTHER SESSION'S (owner, 2026-12-24: only the
+ * session that moved). Called inside the event's lock transaction by every write that can change what
+ * the agenda shows of a session (a move applied or undone, the BDE's verdict, the series' validation),
+ * with the exceptions as they were and as they now are. The sessions are compared on the PUBLIC
+ * reading, so a move waiting for the BDE re-plans nothing yet and a validated one re-plans exactly its
+ * sessions. Returns the re-planned keys.
+ */
+export async function rearmMovedSessions(
+  manager: EntityManager,
+  row: SeriesRow & { id: string },
+  before: readonly SeriesException[],
+  after: readonly SeriesException[]
+): Promise<string[]> {
+  const keys = changedSessionKeys(row, before, after);
+  logger.debug(`event ${row.id.slice(0, 8)}: ${keys.length} session(s) shown differently`);
+  if (keys.length === 0) return keys;
+  const rows: unknown[] = await manager.query(
+    `WITH rearmed AS (
+       UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
+        WHERE "eventId" = $1 AND "occurrenceKey" = ANY($2::text[]) AND "reminderMinutes" IS NOT NULL RETURNING id
+     ) SELECT id FROM rearmed`,
+    [row.id, keys]
+  );
+  logger.log(
+    `event ${row.id.slice(0, 8)}: ${keys.length} session(s) moved, ${rows.length} reminder(s) re-planned`
+  );
+  return keys;
 }

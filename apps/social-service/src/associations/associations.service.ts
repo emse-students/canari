@@ -350,6 +350,7 @@ import {
 } from '../event-participation/event-participation';
 import {
   applyParticipationUpdate,
+  rearmMovedSessions,
   rearmReminders,
 } from '../event-participation/participation-settings';
 
@@ -3211,6 +3212,30 @@ export class AssociationsService {
     };
   }
 
+  /**
+   * Re-plans the reminders of the sessions an exception write just changed on the public reading
+   * (`rearmMovedSessions`), inside the write's own transaction. A single event has no session.
+   */
+  private async rearmSessionsAfter(
+    manager: EntityManager,
+    ev: AssociationCalendarEvent,
+    before: readonly SeriesException[]
+  ): Promise<void> {
+    if (!readStoredRule(ev.recurrence)) return;
+    const after = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
+    await rearmMovedSessions(
+      manager,
+      {
+        id: ev.id,
+        startsAt: ev.startsAt instanceof Date ? ev.startsAt : new Date(ev.startsAt),
+        endsAt: ev.endsAt ? (ev.endsAt instanceof Date ? ev.endsAt : new Date(ev.endsAt)) : null,
+        recurrence: ev.recurrence,
+      },
+      before,
+      after
+    );
+  }
+
   /** The stored exceptions of these series, by event: what `serveSeries` needs to count sessions. */
   private async loadSeriesExceptions(
     eventIds: string[],
@@ -5927,6 +5952,9 @@ ${rejectionReason}`
           pendingMove = true;
         }
       }
+      // ONLY THE SESSION THAT MOVED re-plans its reminders: compared on the public reading, so a move
+      // still waiting for the BDE re-plans nothing yet.
+      await this.rearmSessionsAfter(manager, ev, existing);
       return ev;
     });
     if (pendingMove) {
@@ -5973,9 +6001,11 @@ ${rejectionReason}`
       if (eventWriteSide(ev.associationId, associationId, canCrossAsso === true) === 'partner') {
         throw partnerOrganiserOnlyRefusal('date');
       }
+      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
       await manager
         .getRepository(AssociationCalendarEventException)
         .delete({ eventId: ev.id, originalStart: original, scope });
+      await this.rearmSessionsAfter(manager, ev, before);
     });
     return { restored: true };
   }
@@ -6345,9 +6375,11 @@ ${rejectionReason}`
       ev.validatedBy = userId;
       const saved = await repo.save(ev);
       // Validating the series validates it as it stands, moves included: no second ask for them.
+      const before = (await this.loadSeriesExceptions([saved.id], manager)).get(saved.id) ?? [];
       await manager
         .getRepository(AssociationCalendarEventException)
         .update({ eventId: saved.id, moveStatus: 'pending' }, { moveStatus: 'validated' });
+      await this.rearmSessionsAfter(manager, saved, before);
       await announceEventOpening(manager, saved);
       return { ev: saved, changed: true };
     });
@@ -6438,9 +6470,11 @@ ${rejectionReason}`
       if (row.moveStatus !== 'pending') {
         throw new BadRequestException(associationRefusal('OCCURRENCE_MOVE_NOT_PENDING'));
       }
+      const before = (await this.loadSeriesExceptions([ev.id], manager)).get(ev.id) ?? [];
       row.moveStatus = wanted;
       row.moveRejectionReason = verdict === 'reject' ? reason?.trim() || null : null;
       await exceptionRepo.save(row);
+      await this.rearmSessionsAfter(manager, ev, before);
       return { ev, changed: true };
     });
     if (!outcome.changed) {

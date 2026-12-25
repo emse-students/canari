@@ -21,7 +21,12 @@ import type { AssociationsService } from '../associations/associations.service';
 import type { PostNotificationsService } from '../posts/post-notifications.service';
 import { EventParticipationService } from './event-participation.service';
 import { EventReminderScheduler } from './event-reminder.scheduler';
-import { applyParticipationUpdate, rearmReminders } from './participation-settings';
+import { epochDayToDate, occurrenceKeyOf, parisWall } from '../associations/calendar-recurrence';
+import {
+  applyParticipationUpdate,
+  rearmMovedSessions,
+  rearmReminders,
+} from './participation-settings';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -57,8 +62,16 @@ maybe('event participation (PostgreSQL)', () => {
     await admin.query(
       `CREATE TABLE association_calendar_events (
          id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "associationId" uuid NOT NULL, title text NOT NULL,
-         "startsAt" timestamptz NOT NULL, status text NOT NULL DEFAULT 'validated', kind text NOT NULL DEFAULT 'event',
+         "startsAt" timestamptz NOT NULL, "endsAt" timestamptz, recurrence jsonb,
+         status text NOT NULL DEFAULT 'validated', kind text NOT NULL DEFAULT 'event',
          presentation text NOT NULL DEFAULT 'association', "linkedFormId" uuid)`
+    );
+    await admin.query(
+      `CREATE TABLE association_calendar_event_exceptions (
+         id uuid PRIMARY KEY DEFAULT gen_random_uuid(), event_id uuid NOT NULL REFERENCES association_calendar_events (id) ON DELETE CASCADE,
+         original_start timestamptz NOT NULL, scope varchar(16) NOT NULL, cancelled boolean NOT NULL DEFAULT false,
+         title varchar(200), description text, shift_minutes integer, duration_minutes integer,
+         move_status varchar(16), move_rejection_reason text)`
     );
     await admin.query(
       `CREATE TABLE submissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "formId" uuid NOT NULL, "userId" varchar(255),
@@ -109,10 +122,11 @@ maybe('event participation (PostgreSQL)', () => {
     startsAt?: Date;
     linkedFormId?: string | null;
     status?: string;
+    recurrence?: object | null;
   }): Promise<string> {
     const [row] = await ds.query(
-      `INSERT INTO association_calendar_events ("associationId", title, "startsAt", status, "participationMode", "participantLimit", "linkedFormId")
-       VALUES ($1, 'Theatre', $2, $3, $4, $5, $6) RETURNING id`,
+      `INSERT INTO association_calendar_events ("associationId", title, "startsAt", status, "participationMode", "participantLimit", "linkedFormId", recurrence)
+       VALUES ($1, 'Theatre', $2, $3, $4, $5, $6, $7) RETURNING id`,
       [
         ASSO,
         opts.startsAt ?? new Date(Date.now() + 3 * 86_400_000),
@@ -120,6 +134,7 @@ maybe('event participation (PostgreSQL)', () => {
         opts.mode ?? 'simple',
         opts.limit ?? null,
         opts.linkedFormId ?? null,
+        opts.recurrence ? JSON.stringify(opts.recurrence) : null,
       ]
     );
     return row.id as string;
@@ -157,7 +172,7 @@ maybe('event participation (PostgreSQL)', () => {
       });
     });
 
-    it('counts per session in the TABLE: a full session does not close its sibling (the service takes no session key yet)', async () => {
+    it('counts per session in the TABLE: a full session does not close its sibling', async () => {
       const id = await event({ limit: 1 });
       const insert = (key: string, user: string) =>
         ds.query(
@@ -210,7 +225,7 @@ maybe('event participation (PostgreSQL)', () => {
       }
     });
 
-    it('a session key is refused until the series wiring lands', async () => {
+    it('a session key on an event that is no series is refused', async () => {
       const id = await event({ limit: 5 });
       await expect(service.join(id, 't1000', 'a')).rejects.toMatchObject({ status: 400 });
     });
@@ -354,6 +369,169 @@ maybe('event participation (PostgreSQL)', () => {
       await scheduler.remindOnce(at({ startsAt: newStart }, 60));
       await scheduler.remindOnce(at({ startsAt: newStart }, 59));
       expect(sent.filter((n) => n.recipientId === 'moved')).toHaveLength(2);
+    });
+  });
+
+  describe('a series: one registration, one seat and one reminder PER SESSION', () => {
+    const DAY = 86_400_000;
+    /** Three weekly sessions, the first one `inDays` from today at 12:00 UTC. */
+    async function series(opts: { limit?: number | null; inDays?: number } = {}) {
+      const startsAt = new Date(
+        Math.floor(Date.now() / DAY) * DAY + (opts.inDays ?? 5) * DAY + 12 * 3_600_000
+      );
+      const wall = parisWall(startsAt);
+      const recurrence = {
+        weekdays: [wall.isoWeekday],
+        intervalWeeks: 1,
+        until: epochDayToDate(wall.epochDay + 15),
+      };
+      const id = await event({ startsAt, limit: opts.limit ?? null, recurrence });
+      const starts = [0, 1, 2].map((i) => new Date(startsAt.getTime() + i * 7 * DAY));
+      return { id, startsAt, recurrence, starts, keys: starts.map(occurrenceKeyOf) };
+    }
+
+    /** A moved session: the stored exception row, as the BDE's validation leaves it. */
+    async function exception(id: string, original: Date, over: Record<string, unknown>) {
+      const row = {
+        scope: 'one',
+        cancelled: false,
+        shift_minutes: null,
+        move_status: null,
+        ...over,
+      };
+      await ds.query(
+        `INSERT INTO association_calendar_event_exceptions (event_id, original_start, scope, cancelled, shift_minutes, move_status)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [id, original, row.scope, row.cancelled, row.shift_minutes, row.move_status]
+      );
+      return {
+        originalStart: original,
+        scope: row.scope as 'one',
+        cancelled: row.cancelled as boolean,
+        title: null,
+        description: null,
+        shiftMinutes: row.shift_minutes as number | null,
+        durationMinutes: null,
+        moveStatus: row.move_status as 'validated' | 'pending' | null,
+      };
+    }
+
+    async function joinedAt(id: string, key: string, minutes: number, user: string) {
+      await ds.query(
+        `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSetAt") VALUES ($1, $2, $3, $4, now() - interval '30 days')`,
+        [id, key, user, minutes]
+      );
+    }
+    const sentTo = (user: string) => sent.filter((n) => n.recipientId === user);
+
+    it('counts and limits each session on its own: a full session does not close its sibling', async () => {
+      const { id, keys } = await series({ limit: 1 });
+      await service.join(id, keys[0], 'a');
+      await expect(service.join(id, keys[0], 'b')).rejects.toMatchObject({
+        response: { code: 'EVENT_PARTICIPATION_FULL' },
+      });
+      await expect(service.join(id, keys[1], 'b')).resolves.toMatchObject({
+        joined: true,
+        count: 1,
+        occurrence: keys[1],
+      });
+      const state = await service.state(id, keys[0], 'a');
+      expect(state.sessions!.map((x) => [x.count, x.full, x.joined])).toEqual([
+        [1, true, true],
+        [1, true, false],
+        [0, false, false],
+      ]);
+    });
+
+    it('"toutes les seances" joins what has room, never a full session, and a second tap completes it', async () => {
+      const { id, keys } = await series({ limit: 1 });
+      await service.join(id, keys[1], 'other');
+      const r = await service.joinSeries(id, keys[0], 'me');
+      expect(r).toMatchObject({ sessions: 3, joined: 2, full: 1, alreadyIn: 0 });
+      await service.leave(id, keys[1], 'other');
+      await expect(service.joinSeries(id, keys[0], 'me')).resolves.toMatchObject({
+        joined: 1,
+        alreadyIn: 2,
+        full: 0,
+      });
+      await expect(service.leaveSeries(id, keys[0], 'me')).resolves.toMatchObject({ left: 3 });
+    });
+
+    it("sends the reminder of a session at THAT session's time, once, and not the siblings'", async () => {
+      const { id, keys, starts } = await series();
+      await joinedAt(id, keys[1], 60, 'u');
+      const at = (d: Date, min: number) => new Date(d.getTime() - min * 60_000);
+      expect(await scheduler.remindOnce(at(starts[0], 60))).toMatchObject({ claimed: 0 });
+      expect(await scheduler.remindOnce(at(starts[1], 61))).toMatchObject({ claimed: 0 });
+      expect(await scheduler.remindOnce(at(starts[1], 60))).toMatchObject({ claimed: 1, sent: 1 });
+      expect(await scheduler.remindOnce(at(starts[1], 30))).toMatchObject({ claimed: 0 });
+      expect(sentTo('u')).toHaveLength(1);
+      expect(sentTo('u')[0]).toMatchObject({
+        postId: id,
+        meta: { occurrenceKey: keys[1], startsAt: starts[1].toISOString() },
+      });
+    });
+
+    it('a MOVED session re-plans ITS reminder and no other: the sibling is not told again', async () => {
+      const { id, keys, starts, startsAt, recurrence } = await series();
+      await joinedAt(id, keys[0], 60, 'm');
+      await joinedAt(id, keys[1], 60, 'm');
+      await scheduler.remindOnce(new Date(starts[0].getTime() - 60 * 60_000));
+      await scheduler.remindOnce(new Date(starts[1].getTime() - 60 * 60_000));
+      expect(sentTo('m')).toHaveLength(2);
+      const move = await exception(id, starts[0], { shift_minutes: 120, move_status: 'validated' });
+      const row = { id, startsAt, endsAt: null, recurrence };
+      await ds.transaction(async (mgr) => {
+        expect(await rearmMovedSessions(mgr, row, [], [move])).toEqual([keys[0]]);
+      });
+      // Moved two hours later: due again at the NEW time, and the old time no longer triggers.
+      const newStart = new Date(starts[0].getTime() + 120 * 60_000);
+      await scheduler.remindOnce(new Date(starts[0].getTime() - 60 * 60_000));
+      expect(sentTo('m')).toHaveLength(2);
+      await scheduler.remindOnce(new Date(newStart.getTime() - 60 * 60_000));
+      await scheduler.remindOnce(new Date(starts[1].getTime() - 60 * 60_000));
+      const mine = sentTo('m');
+      expect(mine).toHaveLength(3);
+      expect(
+        mine.filter((n) => (n.meta as { occurrenceKey: string }).occurrenceKey === keys[0])
+      ).toHaveLength(2);
+      expect(
+        mine.filter((n) => (n.meta as { occurrenceKey: string }).occurrenceKey === keys[1])
+      ).toHaveLength(1);
+    });
+
+    it('a move still waiting for the BDE changes nothing: the reminder stays at the shown time', async () => {
+      const { id, keys, starts, startsAt, recurrence } = await series();
+      await joinedAt(id, keys[0], 60, 'p');
+      const pending = await exception(id, starts[0], {
+        shift_minutes: 120,
+        move_status: 'pending',
+      });
+      await ds.transaction(async (mgr) => {
+        expect(
+          await rearmMovedSessions(mgr, { id, startsAt, endsAt: null, recurrence }, [], [pending])
+        ).toEqual([]);
+      });
+      await scheduler.remindOnce(new Date(starts[0].getTime() - 60 * 60_000));
+      expect(sentTo('p')).toHaveLength(1);
+    });
+
+    it('a cancelled session is never reminded, and a session that left the series neither', async () => {
+      const { id, keys, starts } = await series();
+      await joinedAt(id, keys[0], 60, 'c');
+      await joinedAt(id, 't1', 60, 'c');
+      await exception(id, starts[0], { cancelled: true });
+      await scheduler.remindOnce(new Date(starts[0].getTime() - 60 * 60_000));
+      expect(sentTo('c')).toHaveLength(0);
+    });
+
+    it('two replicas racing claim a session reminder once', async () => {
+      const { id, keys, starts } = await series();
+      await joinedAt(id, keys[2], 60, 'race');
+      const other = new EventReminderScheduler(ds, notifications);
+      const when = new Date(starts[2].getTime() - 30 * 60_000);
+      await Promise.all([scheduler.remindOnce(when), other.remindOnce(when)]);
+      expect(sentTo('race')).toHaveLength(1);
     });
   });
 
