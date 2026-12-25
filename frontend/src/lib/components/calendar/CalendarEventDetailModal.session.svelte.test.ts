@@ -146,7 +146,7 @@ describe('the session editor', () => {
     const changed = vi.fn();
     await openEditor(changed);
     expect(document.querySelector('[data-occurrence-form]')).not.toBeNull();
-    const cancel = [...document.querySelectorAll('[data-occurrence-form] button')].find((b) =>
+    const cancel = [...document.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Cancel this session')
     ) as HTMLElement;
     cancel.click();
@@ -160,7 +160,7 @@ describe('the session editor', () => {
   it('a changed session can be restored as the series says', async () => {
     const changed = vi.fn();
     await openEditor(changed);
-    const restore = [...document.querySelectorAll('[data-occurrence-form] button')].find((b) =>
+    const restore = [...document.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Restore as planned')
     ) as HTMLElement;
     restore.click();

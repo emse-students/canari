@@ -61,6 +61,8 @@ sourceSets {
         kotlin.srcDir("../plugins/tauri-plugin-customtabs/android/src/main/java/pure")
         // The offline recogniser's refusal mapping and language-pack rule (voice-transcription-native.md), same rule.
         kotlin.srcDir("../plugins/tauri-plugin-speech/android/src/main/java/pure")
+        // Which callback of the biometric sheet answers the keystore read (a failed finger does not), same rule.
+        kotlin.srcDir("../patches/tauri-plugin-keystore/android/src/main/java/pure")
     }
 }
 
