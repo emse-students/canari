@@ -8839,6 +8839,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // a refusal: this path never writes mls.bin, so after any commit every push of
                     // the group is ahead of it until the app drains, and the catch-up below is the
                     // designed answer - not a failure (`epoch_ahead_of_held_state`, 2026-11-05).
+                    // `kind: EpochGap` (MLS's refusal of a frame ahead of the state it was given) is NOT that: it falls to
+                    // the warning below on purpose - a gap that survived the replay is a defect.
                     if (json.optString("kind") == "EpochAhead") {
                         Log.d(TAG, "$where: frame ahead of the stored state - the commit catch-up reads it")
                     } else {

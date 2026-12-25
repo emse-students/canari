@@ -2076,11 +2076,13 @@ pub(crate) async fn recevoir_message_bytes(
                 // optimistic render wrote this message already (WP-ECHO-1).
                 DecryptErrorKind::OwnMessage => Err(err_str),
 
-                // "Process error:" = OpenMLS error on the same epoch -> likely a Sender Ratchet gap
-                // (future generation received) -> queued in SQLite for retry.
-                DecryptErrorKind::SenderRatchetGap => {
+                // `SenderRatchetGap` = a generic OpenMLS "Process error:" at our epoch, read as a
+                // ratchet gap; `EpochGap` = a frame naming a LATER epoch (typed at the throw). Both
+                // are closed by a catch-up -> queued in SQLite for retry.
+                DecryptErrorKind::SenderRatchetGap | DecryptErrorKind::EpochGap => {
                     log::warn!(
-                        "[GAP] Sender Ratchet gap for group={} - message queued in SQLite",
+                        "[GAP] {:?} for group={} - message queued in SQLite",
+                        kind,
                         group_id
                     );
                     let ts = std::time::SystemTime::now()
