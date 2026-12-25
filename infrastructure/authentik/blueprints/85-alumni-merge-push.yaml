@@ -1,5 +1,4 @@
-# THE ALUMNI MERGE, PUSHED TO CANARI (D54, docs/wiki/profiles-and-access.md, "The Alumni merge,
-# extended"). When the merge policy of 30-sources.yaml merges a duplicate at its Alumni sign-in, it
+# THE ALUMNI MERGE, PUSHED TO CANARI (D54, docs/wiki/alumni-merge.md). When the merge policy of 30-sources.yaml merges a duplicate at its Alumni sign-in, it
 # saves ONE Event `custom_alumni_merge` whose user is the TARGET (D57), once the merge's transaction
 # COMMITTED (`transaction.on_commit`), so no push ever announces a merge that was rolled back. authentik dispatches every saved
 # Event to every Notification Rule (`event_post_save_notification` -> `event_trigger_dispatch`, read in

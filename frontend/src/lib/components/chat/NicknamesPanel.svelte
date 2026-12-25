@@ -253,7 +253,7 @@
   }
 </script>
 
-<Modal {open} {onClose} title={m.chat_nicknames_title()} maxWidth="max-w-md">
+<Modal variant="form" {open} {onClose} title={m.chat_nicknames_title()} maxWidth="max-w-md">
   <div class="flex flex-col gap-4 px-1 pb-2">
     <p class="text-text-muted text-sm leading-relaxed">
       {place.kind === 'community'

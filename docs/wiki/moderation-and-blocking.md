@@ -452,7 +452,7 @@ of the space's governor, so the students of a space with no BDE are the platform
 reports, the hidden posts and the muted people of the spaces its BDE governs, and every act (hide,
 delete, unmask, mute, cut, review) asks the scope of its target - a 403
 `MODERATION_OUT_OF_SCOPE` outside it. The platform admin stays global. What "in scope" means per
-target is tabled in [profiles-and-access, D23 amended](profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02).
+target is tabled in [profiles-and-access, D23 amended](post-access-rules.md#moderate-is-scoped-and-only-the-author-edits).
 **A new report is told to its scope's moderators too (owner, 2026-12-01: *"Oui, ceux du
 périmètre"*, [decisions](decisions/owner-decisions-of-2026-12-01.md)):** by bell and push, the global
 admins (*"Oui, toujours"*) and every moderator whose scope covers the reported content, a BDE's or an

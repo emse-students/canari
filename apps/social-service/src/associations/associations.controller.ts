@@ -917,7 +917,8 @@ export class AssociationsController {
   async remove(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined
+    @Headers('x-global-admin') ga: string | undefined,
+    @Query('overrideCashiers') overrideCashiers?: string
   ) {
     if (ga !== 'true') {
       if (!(await this.service.isAssociationSuperAdminOf(userId, id))) {
@@ -938,7 +939,7 @@ export class AssociationsController {
         });
       }
     }
-    return this.service.remove(id, userId, ga === 'true');
+    return this.service.remove(id, userId, ga === 'true', overrideCashiers === 'true');
   }
 
   // ── Association details: each field asks its own right (UPDATE_FIELD_RIGHTS) ──

@@ -52,7 +52,7 @@ daily report (and 5 min after boot)
 
 **One runner, two queues (1.8.3).** The timers, the single-flight drain and the logged drain failure
 are `DurableQueueRunner` (`src/common/durable-queue.ts`), shared with the Alumni merge's sibling-site
-jobs ([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183));
+jobs ([profiles-and-access](alumni-merge.md));
 each queue keeps its own claim, call and report, because its table and its answer differ.
 
 **Deactivated at once.** The transaction deletes the user row and every `auth_sessions` row, so no
@@ -99,7 +99,7 @@ already IN FLIGHT with `?successor=` when the successor's erasure commits moves 
 erased id, possibly after that erasure's social pass ran; and a restore replay
 ([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
 carries none - both are in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open)
-([profiles-and-access](profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+([profiles-and-access](alumni-merge.md)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the
 attempt count and the next attempt; a job owed for more than a day is an `error` in the daily report
@@ -171,12 +171,12 @@ nothing. It caught two defects the unit specs could not: `association_role_histo
 - **Associations, FIRST** (`ERASURE_ASSOCIATION_LOCK_SQL`, before any write): every association one of
   its writes reaches is locked `FOR NO KEY UPDATE`, in id order. An association delete locks its
   association first and the erasure used to reach it last, so they deadlocked (`40P01`) -
-  [profiles-and-access](profiles-and-access.md#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built).
+  [profiles-and-access](republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b).
 - **Proposals and republications, LAST** (`ERASURE_PROPOSAL_STATEMENTS`, after the scrub of other
   people's posts): an acceptance locks the post before the proposal, so an erasure that took a
   proposal before a post it had reacted to deadlocked against it. A pending request to an author it
   asked (D38b) is voided (`[voided]`; its bell row, whose actor is the asker, goes with the account's notifications), the rest anonymised -
-  [profiles-and-access](profiles-and-access.md#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built).
+  [profiles-and-access](republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b).
 - **A cashier of a Lydia Business** (`lydia_cashiers`, migrations 118 and 119): BEFORE the
   transaction, `LydiaCashiersService.revokeBeforeErasure` asks Lydia (through core-service's INTERNAL
   route `POST /api/internal/lydia-cashiers/revoke`, `X-Internal-Secret` guarded and not routed by

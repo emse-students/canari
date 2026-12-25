@@ -24,6 +24,14 @@ const path = require('path');
  */
 process.env.JWT_SECRET ??= 'test-erasure-key';
 
+/**
+ * THE SPECS SIGN THEIR ACCESS TOKENS HS256, WHICH ONLY THE ROLLING WINDOW STILL VERIFIES (2026-12-24:
+ * an access token is ES256 now, `src/media/access-keys.ts`). Most specs only need a token the
+ * controller accepts, so the window is held open far ahead; the specs of the keys and of the token
+ * pass their own keys and never read this.
+ */
+process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER ??= '1';
+
 const previous = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-service-test-'));
 process.chdir(dir);

@@ -9,6 +9,11 @@ use tokio::sync::mpsc;
 /// and stores senders here so it can push frames without holding the lock.
 pub type ConnectedUser = mpsc::Sender<String>;
 
+/// A registry of live sockets: `"accountId:<suffix>"` to the senders of its sockets, by connection id.
+/// The chat sockets live in [`AppState::connected_users`], the mail relay's in
+/// `MailRelay::sockets`; both are ended by the ONE suspension signal ([`close_sockets_of_suspended`]).
+pub type ConnectedUsers = Arc<Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>>;
+
 /// Live sockets this process holds at most, all accounts together. Not yet set against a measured
 /// peak: the census (`GET /api/admin/presence/history?window=30d`) is the reading owed, see
 /// `docs/wiki/services/chat-gateway.md`.
@@ -97,24 +102,26 @@ pub const SUSPENDED_CLOSE_REASON: &str = "ACCOUNT_SUSPENDED";
 
 /// Order every socket of `user_id` on this process to close, because the account was suspended.
 ///
+/// `registries` is every registry of sockets that obeys the order ([`AppState::suspendable_sockets`]:
+/// the chat sockets and the mail relay's), so ONE event and ONE catch-up end them all.
+///
 /// Returns how many sockets were ordered. The order is delivered by `send().await` in its own task,
 /// never `try_send`: a socket whose outbound channel is momentarily full (a slow reader) must still
 /// be closed, so the order waits for room, and ends with the socket if it dies first. Guests
 /// (`guest:` subjects) are never an account's, so the `userId:` prefix cannot reach one.
-pub fn close_sockets_of_suspended(
-    connected_users: &Mutex<HashMap<String, HashMap<u64, ConnectedUser>>>,
-    user_id: &str,
-) -> usize {
+pub fn close_sockets_of_suspended(registries: &[ConnectedUsers], user_id: &str) -> usize {
     let who = user_id.get(..8).unwrap_or(user_id);
     tracing::info!("[suspension] closing the sockets of user={}", who);
     let prefix = format!("{user_id}:");
-    let senders: Vec<ConnectedUser> = {
-        let map = connected_users.lock().unwrap();
-        map.iter()
-            .filter(|(key, _)| key.starts_with(&prefix))
-            .flat_map(|(_, held)| held.values().cloned())
-            .collect()
-    };
+    let mut senders: Vec<ConnectedUser> = Vec::new();
+    for registry in registries {
+        let map = registry.lock().unwrap();
+        senders.extend(
+            map.iter()
+                .filter(|(key, _)| key.starts_with(&prefix))
+                .flat_map(|(_, held)| held.values().cloned()),
+        );
+    }
     let ordered = senders.len();
     for sender in senders {
         tokio::spawn(async move {
@@ -187,8 +194,12 @@ pub struct AppState {
     /// This process's identity in the shared sessions hash, so two gateway processes - which both
     /// number their connections from 0 - never write the same session field.
     pub instance_id: String,
-    /// HS256 secret used to validate the `canari_ws_token` JWT on upgrade.
+    /// The platform secret the derived keys (CanaQuiz guest token, usage dashboard) come from; it no
+    /// longer verifies an account token outside the rolling window.
     pub jwt_secret: String,
+    /// What an ACCESS token is verified with: core-service's public key, and the HS256 secret only
+    /// while the rolling window is open ([`crate::access_token`]).
+    pub access_keys: crate::access_token::AccessKeys,
     /// The usage dashboard's element key, derived from `jwt_secret` ([`crate::usage::UsageKey`]).
     pub usage_key: crate::usage::UsageKey,
     /// Who may see whose presence: asked of chat-delivery and social-service on every
@@ -211,11 +222,23 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Create a new `AppState` from an open Redis client, a JWT secret string and the client that
+    /// Every registry of sockets the suspension signal must reach: the chat sockets, and the mail
+    /// relay's while the relay is on. The one list the event and the catch-up both read.
+    pub fn suspendable_sockets(&self) -> Vec<ConnectedUsers> {
+        let mut registries = vec![self.connected_users.clone()];
+        if let Some(relay) = &self.mail_relay {
+            registries.push(relay.sockets.clone());
+        }
+        registries
+    }
+
+    /// Create a new `AppState` from an open Redis client, a JWT secret string (the root of the
+    /// derived guest and usage keys), the access-token verification keys and the client that
     /// establishes the presence audience.
     pub fn new(
         redis_client: RedisClient,
         jwt_secret: String,
+        access_keys: crate::access_token::AccessKeys,
         presence_audience: PresenceAudience,
     ) -> Self {
         AppState {
@@ -235,6 +258,7 @@ impl AppState {
             instance_id: uuid::Uuid::new_v4().to_string(),
             usage_key: crate::usage::UsageKey::derive(jwt_secret.as_bytes()),
             jwt_secret,
+            access_keys,
             presence_audience,
             legacy_presence_gets: crate::presence::LegacyGetTally::new(std::time::Instant::now()),
             census_key: crate::census::SAMPLES_KEY.to_string(),
@@ -371,6 +395,7 @@ mod tests {
         AppState::new(
             RedisClient::open("redis://127.0.0.1/").unwrap(),
             "test-secret".to_string(),
+            crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )
     }

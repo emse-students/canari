@@ -130,3 +130,7 @@ A request body over 1 MiB answered `413` with `Server: cloudflare` on the legacy
 ## The tunnel's transport
 
 No transport change is taken for the tunnel (`--protocol http2` is not set): a 25-minute QUIC silence of one connector was an independent network fault outside the project (owner), and nothing shows QUIC was the cause. If `tunnel-down` issues ([upstream-reachability](upstream-reachability.md)) recur from the same connector, `http2` is one reversible flag on a connector the project owns; cloudflared falls back to http2 only when QUIC cannot be dialled, not when an established session goes silent.
+
+## A 522 on a chunk URL at the edge: what to record if it recurs (2026-12-14, owner 2026-12-15: not open work until it recurs)
+
+On dev two `/_app/immutable/chunks/*.js` URLs answered 522 after about 20 s through the edge, in every encoding and after a purge, while the same URL with a query string answered 200 and the origin served the file; production was not affected, and both answered 200 a few hours later with no change on our side. A next occurrence needs the `cf-ray` of a failing request, whether a query-string variant answers, and the origin access log for that path at the same minute.

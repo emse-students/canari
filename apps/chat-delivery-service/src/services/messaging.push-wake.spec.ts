@@ -201,11 +201,11 @@ describe('MessagingService - the wake-up push', () => {
     expect(sent().data?.type).toBe('message');
   });
 
-  it('reads an absent switch row as full, at error', async () => {
+  it('reads an absent switch row as wake (the value the row is created with), at error', async () => {
     modeRows = [];
     pushTokenRepo.find.mockResolvedValue([token('android', true)]);
     await send();
-    expect(sent().data?.type).toBe('message');
+    expect(sent().data?.type).toBe('wake');
     expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('MISSING'));
   });
 

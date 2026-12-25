@@ -167,6 +167,12 @@ export type LoginErrorCode =
    */
   | 'state_written_by_another_tab'
   /**
+   * This device's identity rotation failed several times in a row (`IdentityRenewalFailingError`):
+   * another PIN would only start another lap. Nothing was opened, rotated or erased; the gate shows no
+   * keypad and offers the sign-out (`noKeypadNoticeFor`), which earns the next try.
+   */
+  | 'identity_renewal_failing'
+  /**
    * The same rotation, refused before it was written because THIS tab does not own the MLS state: a
    * follower tab (`persistCheckpoint`, `follower-tab`). Nothing was moved; the other tab holds this
    * device's state, so the remedy is that tab, never a PIN or a reset.
@@ -369,6 +375,7 @@ export function isExpectedLoginOutcome(code: LoginErrorCode): boolean {
  * gate's "Se deconnecter".
  */
 export function noKeypadNoticeFor(code: LoginErrorCode | undefined): string | null {
+  if (code === 'identity_renewal_failing') return m.auth_identity_renewal_failing();
   return code === 'device_revoked' || code === 'revoked_device_wipe_owed'
     ? m.auth_device_revoked_here()
     : null;

@@ -1936,6 +1936,8 @@ export class WebMlsService extends BaseMlsService {
       deviceName: storedName,
       deviceOs: detectRuntimeDeviceOs(),
       deviceAppVersion: getClientAppVersion(),
+      // The web composes nothing from a native copy: it states 0 (the server then keeps the names).
+      composedTitlesVersion: 0,
     });
   }
 

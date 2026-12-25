@@ -832,6 +832,12 @@ export async function requestReAdd(
     clearGroupNotReady(deps.userId, groupId);
     return;
   }
+  if (routable === 'not-a-member') {
+    // The roster's own 403 is a definite answer, the one `isNotAGroupMember` reads on the join: no seat,
+    // so no base to join and nobody to ask.
+    await stopRecovering(groupId, "the group's roster refuses this account", deps);
+    return;
+  }
   if (routable !== 'existed' && routable !== 'created') {
     deps.log(
       `[READD] ${groupId.slice(0, 8)}... join deferred - nothing could route for it yet (${routable})`
@@ -848,7 +854,13 @@ export async function requestReAdd(
   // conversation join of this seam - the D1 self-join included, whose fresh base may have lost the
   // account's other leaf - and never in a 1:1, whose peer IS the conversation (`entrant-direct-peer`
   // stays legitimate). `meta.isGroup` is read above, never defaulted.
-  const newPersonDoor = meta.isGroup ? ({ asANewPerson: 'ask' } as const) : {};
+  //
+  // "MES NOTES" IS ASKED AS A GROUP TOO (`kind: 'self'`, `isGroup: false`): its tree is this account's
+  // alone, so a served tree holding NO leaf of this account is not the account's own group - the server's
+  // label may be forged or stale - and no commit is built on it. An honest self group answers
+  // `further_device` (the account's other device is in it) and its door is that device's Add.
+  const newPersonDoor =
+    meta.isGroup || meta.kind === 'self' ? ({ asANewPerson: 'ask' } as const) : {};
   // AN ASK ALREADY PUT AS A NEW PERSON, AND NOTHING MOVED SINCE: the same join would read the same
   // tree and put the same ask ({@link askedAsANewPersonAt}). Nothing is fetched or asked; the pair
   // and the seat read above are what end the wait.

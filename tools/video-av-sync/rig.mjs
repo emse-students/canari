@@ -9,7 +9,7 @@
  * The exit code fails when a row's verdict fails or a row does not complete. Results and their
  * reading: docs/wiki/frontend/video-preparation.md#constant-frame-rate-and-the-audio-holes-the-decoder-closes.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome, serveDirectory } from '../headless-chrome/chrome.mjs';
@@ -77,6 +77,27 @@ const CASES = [
     audioBitrate: 192_000,
     audioDrift: true,
   },
+  // The committed AAC source (sources/beeps-aac-96.m4a, made by sources/README.md): the rows a CI
+  // runner can run, Chrome on Linux having no AAC encoder. Audio copied, holes restored.
+  {
+    name: 'committed-aac-96',
+    container: 'mp4',
+    mode: 'vfr',
+    fps: 30,
+    seconds: 14,
+    audioBitrate: 96_000,
+    committedAac: '/sources/beeps-aac-96.m4a',
+  },
+  {
+    name: 'committed-holes-aac-96',
+    container: 'mp4',
+    mode: 'vfr',
+    fps: 30,
+    seconds: 14,
+    audioBitrate: 96_000,
+    audioHoles: true,
+    committedAac: '/sources/beeps-aac-96.m4a',
+  },
   { name: 'cfr-60', container: 'mp4', mode: 'cfr', fps: 60, seconds: 14, audioBitrate: 96_000 },
   { name: 'cfr-24', container: 'mp4', mode: 'cfr', fps: 24, seconds: 14, audioBitrate: 96_000 },
 ];
@@ -119,6 +140,11 @@ await Bun.write(
   '<!doctype html><meta charset="utf-8"><script type="module" src="/entry.js"></script>'
 );
 
+mkdirSync(join(www, 'sources'));
+copyFileSync(
+  join(here, 'sources', 'beeps-aac-96.m4a'),
+  join(www, 'sources', 'beeps-aac-96.m4a')
+);
 const server = serveDirectory(www);
 const live = new Set();
 let failed = 0;

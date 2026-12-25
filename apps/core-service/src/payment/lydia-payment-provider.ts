@@ -981,12 +981,17 @@ export class LydiaPaymentProvider implements PaymentProvider {
    * removal, the re-read decides; a refused removal of a number that holds nothing is a confirmed one.
    * Answers `{ verified, held }`, `held` null when the re-read itself failed or could not be
    * trusted. Phones are never logged, only their last two digits.
+   *
+   * `beforeRemoval` is the FENCE: awaited after the preconditions and right before `removecashier`
+   * is sent; a throw is a refusal before any change at Lydia (the claim token no longer held at
+   * social-service, so a removal that already outlived its caller's wait at the check is not sent; one starting after it still can).
    */
   async removeCashier(
     associationId: string,
     vendorToken: string,
     contextPhone: string,
-    cashierPhone: string
+    cashierPhone: string,
+    beforeRemoval?: () => Promise<void>
   ): Promise<LydiaCashierRemoval> {
     await this.cashierKeyOrThrow(associationId, contextPhone);
     await this.cashierKeyOrThrow(associationId, cashierPhone);
@@ -996,6 +1001,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
     const tag =
       `[LYDIA-CASHIER] association ${associationId}: removal of phone ending ` +
       `${cashierPhone.slice(-2)}`;
+    if (beforeRemoval) await beforeRemoval();
     this.logger.log(`${tag} asked`);
     try {
       await this.cashierCall(

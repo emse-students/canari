@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BadGatewayException, BadRequestException, Logger } from '@nestjs/common';
 import { PlatformService, PLATFORM_ERROR_CODES, diffConfigChanges } from './platform.service';
 import type { PlatformConfig } from './entities/platform-config.entity';
@@ -151,6 +153,25 @@ describe('PlatformService', () => {
     await service.ensureDefaults();
 
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ callsMode: 'off' }));
+  });
+
+  it('ensureDefaults creates the row in WAKE mode - a fresh estate shows Google and Apple no content (owner, 2026-12-24)', async () => {
+    repo.findOne.mockResolvedValue(null);
+    repo.save.mockImplementation(async (row) => row as PlatformConfig);
+
+    await service.ensureDefaults();
+
+    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ pushMode: 'wake' }));
+  });
+
+  it('migration 054 sets the column default to wake, and the entity agrees', () => {
+    const sql = readFileSync(
+      join(__dirname, '..', 'migrations', '054_platform_config_push_mode_default_wake.sql'),
+      'utf8'
+    );
+    expect(sql).toMatch(/ALTER COLUMN push_mode SET DEFAULT 'wake'/);
+    const entity = readFileSync(join(__dirname, 'entities', 'platform-config.entity.ts'), 'utf8');
+    expect(entity).toMatch(/name: 'push_mode',[^}]*default: 'wake'/s);
   });
 
   it('ensureDefaults creates the row with lives OFF - a fresh estate never opens lives by itself', async () => {

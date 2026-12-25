@@ -370,6 +370,17 @@ fun mailSummaryOf(count: Long, title: String, body: String, publicTitle: String,
     return mailNoticeOf(0, title, body, publicTitle, link).map { MailSummary(count.toInt(), it.title, it.body, it.publicTitle, it.link) }
 }
 
+/**
+ * The channel of the "Receiving mail" foreground-service notification: IMPORTANCE_MIN (no status-bar
+ * icon, collapsed at the bottom of the shade). An existing channel's importance can only be lowered
+ * by the reader, never by the app, so the move from LOW is a NEW id ([SUPERSEDED_MAIL_WATCH_CHANNEL_IDS]
+ * are deleted at the first start).
+ */
+const val MAIL_WATCH_CHANNEL_ID = "canari_mail_watch_min"
+
+/** The watch channels this one replaced (LOW importance, a status-bar icon): deleted when found. */
+val SUPERSEDED_MAIL_WATCH_CHANNEL_IDS: List<String> = listOf("canari_mail_watch")
+
 /** What the page's bridge may ask, one JSON message each (`androidMailWatch.ts`). */
 enum class MailBridgeOp(val wire: String) {
     NOTIFY("notify"), SUMMARY("summary"),
@@ -396,7 +407,10 @@ enum class MailBridgeOp(val wire: String) {
     FORGET("forget"),
 
     /** The page's watcher stopped: the native watcher may run again (review minor 3). */
-    RELEASE("release");
+    RELEASE("release"),
+
+    /** Open the system settings of the watch's own notification channel (hide it, owner 2026-12-24). */
+    WATCH_SETTINGS("watch-settings");
 
     companion object {
         fun of(wire: String): MailBridgeOp? = entries.firstOrNull { it.wire == wire }

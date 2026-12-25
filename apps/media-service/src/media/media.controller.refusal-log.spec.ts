@@ -9,6 +9,7 @@ import * as crypto from 'crypto';
 import { InternalServerErrorException, Logger, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { MediaController } from './media.controller';
+import { accessKeys } from './access-keys';
 
 const SECRET = 'test-secret';
 
@@ -31,6 +32,9 @@ const prevSecret = process.env.JWT_SECRET;
 let warn: jest.SpyInstance;
 beforeEach(() => {
   process.env.JWT_SECRET = SECRET;
+  // Read the keys BEFORE the spy: their one boot line (the open HS256 window, said at warn) is not
+  // a refusal and must not be counted as one.
+  accessKeys();
   warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -64,8 +68,11 @@ describe('a refused request', () => {
     expect(String(warn.mock.calls[0][0])).not.toContain(jwt ?? 'no token was sent');
   });
 
-  it('is logged at ERROR, as a 500, when the secret is missing - a fault of the service, never a 401', () => {
-    delete process.env.JWT_SECRET;
+  it('is logged at ERROR, as a 500, when no key can verify - a fault of the service, never a 401', () => {
+    const prevUntil = process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL;
+    const prevForever = process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
+    delete process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER;
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     try {
@@ -73,10 +80,14 @@ describe('a refused request', () => {
         InternalServerErrorException
       );
       expect(error).toHaveBeenCalledWith(
-        '[AUTH] JWT_SECRET is not configured - refusing the request'
+        expect.stringContaining('[AUTH] the access-token keys are not configured')
       );
       expect(warn).not.toHaveBeenCalled();
     } finally {
+      if (prevUntil !== undefined) process.env.ACCESS_TOKEN_LEGACY_HS256_UNTIL = prevUntil;
+      if (prevForever !== undefined) {
+        process.env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER = prevForever;
+      }
       error.mockRestore();
     }
   });

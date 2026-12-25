@@ -264,9 +264,14 @@ Pour le detail cote Lydia, utilise **"Ouvrir le tableau de bord Lydia"** dans l'
 
 ## 9. Channels et communaute
 
+Une communaute n'est pas celle de ton association : c'est un groupe autonome, que n'importe qui
+cree et administre, et qui ne depend d'aucune association. Ton bureau peut en creer une pour
+l'association, comme n'importe qui d'autre, mais elle appartient a ses administrateurs, pas a
+l'association, et ne change pas quand le bureau change.
+
 ### Creer un channel
 
-Depuis le workspace de ton association dans la messagerie :
+Depuis ta communaute dans la messagerie :
 
 1. Clique sur **"+"** a cote de "Channels".
 2. Donne un nom et choisis la visibilite (public / prive).

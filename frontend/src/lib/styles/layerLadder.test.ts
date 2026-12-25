@@ -192,8 +192,8 @@ describe('the layer ladder', () => {
 
   it('sees the keyboard-aware overlays it is about to judge', () => {
     // The check below asserts an absence over this list, so an empty list would pass for ever.
-    // `Modal` and `EventFormModal` are two of them on the day this was written (a third, `PaymentModal`, went with the saved cards).
-    expect(keyboardAwareOverlays().length).toBeGreaterThanOrEqual(3);
+    // `Modal` is one of them (`EventFormModal` and `PaymentModal` went: the first now renders through `Modal`).
+    expect(keyboardAwareOverlays().length).toBeGreaterThanOrEqual(2);
   });
 
   it('portals every keyboard-aware overlay and gives it a z-index from the overlay stack', () => {

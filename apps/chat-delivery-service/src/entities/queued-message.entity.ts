@@ -86,10 +86,6 @@ export class QueuedMessage {
   @Column({ nullable: true })
   type?: string;
 
-  /** Encrypted message payload; interpretation depends on `type`. */
-  @Column({ nullable: true })
-  content?: string;
-
   /** Base64-encoded MLS RatchetTree, sent alongside Welcome messages so the
    *  new member can reconstruct the group state without a full sync. */
   @Column({ nullable: true })

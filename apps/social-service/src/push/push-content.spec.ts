@@ -144,10 +144,10 @@ describe('push content', () => {
       contentArg: 'Gala',
     });
     expect([titled.legacyTitle, titled.legacyBody]).toEqual([
-      'Claire vous a mentionné dans un live',
+      "Claire t'a mentionné dans un live",
       'Gala',
     ]);
-    expect(liveMentionContent('Claire', '').legacyBody).toBe('Appuyez pour rejoindre le live');
+    expect(liveMentionContent('Claire', '').legacyBody).toBe('Appuie pour rejoindre le live');
   });
 
   it("a live's title is the body of its push; without one, the fixed sentence (owner, 2026-11-07)", () => {
@@ -165,7 +165,7 @@ describe('push content', () => {
     expect(pushContentData(plain).contentArg).toBe('');
     expect([plain.legacyTitle, plain.legacyBody]).toEqual([
       'BDE est en live',
-      'Appuyez pour regarder',
+      'Appuie pour regarder',
     ]);
   });
 
@@ -620,7 +620,7 @@ describe('form reminders name who and what (owner, 2026-11-17)', () => {
     expect(soon.legacyBody).toContain('Gala');
     expect(soon.actorName).toBe('BDE');
     expect(formOpeningSoonContent().legacyBody).toBe(
-      'Un formulaire que vous suivez ouvre dans 5 minutes !'
+      'Un formulaire que tu suis ouvre dans 5 minutes !'
     );
     expect(formOpenContent().actorName).toBe('');
   });
