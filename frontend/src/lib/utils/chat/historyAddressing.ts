@@ -143,8 +143,12 @@ const DURABLE_ASK_IDS_LIMIT = 512;
  */
 type DurableJoin = { device: string; group: string; inviter: string; askedAt: number };
 
-/** One keyed ask still unanswered, as {@link noteHistoryAsk} wrote it - with the page that made it. */
-type DurableAsk = { page: string; device: string; group: string; id: string };
+/**
+ * One keyed ask, as {@link noteHistoryAsk} wrote it - with the page that made it. `closed` is set
+ * once an answerer finished it: the record then only CLASSIFIES a redelivered copy of that answer
+ * (`ask-already-closed`), it never opens anything.
+ */
+type DurableAsk = { page: string; device: string; group: string; id: string; closed?: boolean };
 
 /**
  * Whose durable ask records this page reads and writes, and the records themselves, loaded once:
@@ -187,7 +191,8 @@ type TakenAsk = { ask: HistoryAsk; keyed: boolean };
  *   ({@link MAX_OPEN_ASKS_PER_GROUP}), which nothing honest answers late;
  * - `ask-already-closed`: this page HAD the ask and every answerer it allows has finished it - a
  *   late extra answer (the same account's other seat answering after the elected responder and the
- *   re-elected one, observed on a brand-new device 2026-12-10). Nothing is lost: the answers it
+ *   re-elected one, observed on a brand-new device 2026-12-10), or a frame the server REDELIVERED after
+ *   a restart because its ack had not left (HEAL-REVOKE-5, 2026-12-25). Nothing is lost: the answers it
  *   would repeat were taken. Told from `no-open-ask` by a bounded record of closed ask ids
  *   ({@link MAX_CLOSED_ASKS_PER_GROUP}), so the receiver logs it for what it is;
  * - `ask-no-longer-held`: an EARLIER page of this device made the ask (its durable record says so)
@@ -298,8 +303,8 @@ function saveAsked(): void {
 
 /**
  * Lets the durable record of an ask go: an admission once its first push is taken or this page let
- * it go, a keyed ask once an answerer finished it. A record outliving that would let the next page
- * take, or excuse, an answer this one had already had.
+ * it go; a keyed ask is only MARKED closed once an answerer finished it (it classifies a redelivered
+ * copy and opens nothing). A join record outliving its push would let the next page take a second one.
  */
 function releaseDurable(groupId: string, id: string): void {
   if (bound === null) return;
@@ -310,11 +315,17 @@ function releaseDurable(groupId: string, id: string): void {
     if (bound.joins.length !== before) saveJoins();
     return;
   }
-  const before = bound.asked.length;
-  bound.asked = bound.asked.filter(
-    (a) => !(a.device === device && a.group === groupId && a.id === id)
-  );
-  if (bound.asked.length !== before) saveAsked();
+  // A KEYED ASK IS CLOSED, NOT FORGOTTEN: the server redelivers a frame this device applied but had
+  // not yet acknowledged when its page restarted (acks go out at the end of a drain), and that copy
+  // is the same answer again - classified as such, never accused.
+  const record = bound.asked.find((a) => a.device === device && a.group === groupId && a.id === id);
+  if (record && record.closed !== true) {
+    record.closed = true;
+    console.debug(
+      `[HISTORY_ADDRESSED] ask ${id.slice(0, 8)} in ${groupId.slice(0, 8)}... closed durably - a redelivered copy is told apart`
+    );
+    saveAsked();
+  }
 }
 
 /** A fresh request id for one ask. */
@@ -441,7 +452,21 @@ function askedByAnEarlierPage(groupId: string, requestId: string | undefined): b
   const device = bound.device();
   const page = bound.page;
   return bound.asked.some(
-    (a) => a.device === device && a.group === groupId && a.id === requestId && a.page !== page
+    (a) =>
+      a.device === device &&
+      a.group === groupId &&
+      a.id === requestId &&
+      a.page !== page &&
+      a.closed !== true
+  );
+}
+
+/** Whether a keyed ask of this device in `groupId` was durably closed - an answerer finished it. */
+function closedDurably(groupId: string, requestId: string | undefined): boolean {
+  if (requestId === undefined || bound === null) return false;
+  const device = bound.device();
+  return bound.asked.some(
+    (a) => a.device === device && a.group === groupId && a.id === requestId && a.closed === true
   );
 }
 
@@ -465,7 +490,9 @@ export function takeAddressedAsk(
   const open =
     openAsks.get(groupId)?.get(id) ?? (id === JOIN_ASK ? reopenDurableJoin(groupId) : undefined);
   if (!open) {
-    if (closedAsks.get(groupId)?.has(id)) return { refused: 'ask-already-closed' };
+    if (closedAsks.get(groupId)?.has(id) || closedDurably(groupId, requestId)) {
+      return { refused: 'ask-already-closed' };
+    }
     return {
       refused: askedByAnEarlierPage(groupId, requestId) ? 'ask-no-longer-held' : 'no-open-ask',
     };

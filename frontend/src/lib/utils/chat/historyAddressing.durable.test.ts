@@ -195,7 +195,7 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     );
   });
 
-  it('an ask an answerer finished is no longer excused - an answer re-sent after a restart accuses', () => {
+  it('an ask an answerer finished is told from a forgery - a frame redelivered after a restart (HEAL-REVOKE-5)', () => {
     noteHistoryAsk(
       GROUP,
       'req-00000001',
@@ -205,6 +205,14 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).taken).toBeDefined();
     restartPage();
 
+    // The page restarted before the frame's ack left: the server hands the same frame again.
+    expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).refused).toBe(
+      'ask-already-closed'
+    );
+    // It still opens nothing, and an id never made stays an accusation.
+    expect(takeAddressedAsk(GROUP, 'req-99999999', 'bob:p1', true).refused).toBe('no-open-ask');
+    // Another device of the account inherits nothing.
+    restartPage('ann-minted');
     expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).refused).toBe('no-open-ask');
   });
 

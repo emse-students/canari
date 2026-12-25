@@ -675,7 +675,7 @@ mint), so the refusal was the designed outcome reported as an accusation.
   memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to one an EARLIER page made
   cannot be opened, and is refused as `ask-no-longer-held`, said at debug as what it is: its key gone
   with that page, the next reconciliation asking again. Let go when an answerer finishes it, so an
-  answer re-sent after a restart to an ask already answered is still `no-open-ask`; and an ask THIS
+  answer re-sent after a restart to an ask already answered is `ask-already-closed` (marked closed, not deleted: see "A redelivered answer" below); and an ask THIS
   page made and pushed out is also `no-open-ask`, since nothing honest answers it here. A FIFO of 512.
   The cost of that choice: a re-elected second answerer whose answer lands only after a restart, the
   first having finished, is refused at error - as it was before.
@@ -685,6 +685,16 @@ and a later copy (the same account's other seat answering after the first two) u
 `no-open-ask` at error. The ask id is now kept in a bounded FIFO of closed ids (64 per group, durable
 state, no clock): a copy naming one is `ask-already-closed`, said at debug and ignored. An id never
 asked, or pushed out of that list, is still `no-open-ask`.
+
+**A redelivered answer is the same answer (2026-12-25, HEAL-REVOKE-5).** The queue acknowledges a drain's
+frames when the drain ends, so a page that restarts mid-drain has APPLIED frames the server still holds
+unacknowledged, and hands them again to the next page (same `qId`, seen on dev: 7 refusals on a freshly
+minted device, every one a `qId` the earlier page had processed two seconds before; the sender was the
+account's own other seat answering our digests). The ask had been finished and let go, so the copy read
+`no-open-ask` at error. The durable record of a keyed ask is now MARKED `closed` when an answerer finishes
+it, not deleted: a copy naming it is `ask-already-closed` (debug), still opens nothing. An id never made,
+another device's, and a join push (whose record is the permission itself, let go on purpose) are unchanged.
+Proved by `historyAddressing.durable.test.ts` ("told from a forgery - a frame redelivered after a restart").
 
 `no-open-ask` keeps its error level. A device minted on the same account in the same browser inherits
 nothing: both records name the device. **Cost:** both lists are read from `localStorage` ONCE, at the
