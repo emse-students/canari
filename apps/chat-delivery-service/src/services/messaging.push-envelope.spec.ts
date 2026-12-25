@@ -15,6 +15,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { storeEnvelopes } from '../utils/push-envelope';
+import { PUSH_DELIVERY_RECORDER } from '../utils/push-delivery-records';
 
 const fcmSend = jest.fn();
 jest.mock('firebase-admin/app', () => ({ getApps: jest.fn(() => [{}]) }));
@@ -40,7 +41,7 @@ describe('MessagingService - the envelope wake', () => {
   let errorLog: jest.SpyInstance;
   const manager = {
     findOne: jest.fn().mockResolvedValue(null),
-    query: jest.fn(async (sql: string) => {
+    query: jest.fn(async (sql: string, _params?: unknown[]) => {
       if (!/push_mode/.test(sql)) return [];
       if (modeRows instanceof Error) throw modeRows;
       return modeRows;
@@ -74,6 +75,23 @@ describe('MessagingService - the envelope wake', () => {
   const inline = { ciphertext: 'CIPHER', seedFrame: 'SEED' };
   const pushSalon = () =>
     service.sendPushToUser('u1', 'Secret community - #secret-salon', '', salon, inline);
+  /** The `push_delivery_daily` rows the send handed to the record, once written. */
+  const countedRows = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await PUSH_DELIVERY_RECORDER.settled();
+    return manager.query.mock.calls
+      .filter(([sql]) => /push_delivery_daily/.test(sql as string))
+      .flatMap(([, params]) => {
+        const [kind, platforms, outcomes, codes, counts] = params as unknown as [
+          string,
+          string[],
+          string[],
+          string[],
+          number[],
+        ];
+        return platforms.map((p, i) => `${kind}/${p}/${outcomes[i]}/${codes[i]}=${counts[i]}`);
+      });
+  };
   const sent = (i = 0) =>
     fcmSend.mock.calls[i][0] as {
       token: string;
@@ -210,6 +228,11 @@ describe('MessagingService - the envelope wake', () => {
     await expect(pushSalon()).resolves.toEqual({ sent: 0, failed: 1 });
     expect(fcmSend).not.toHaveBeenCalled();
     expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('[PUSH_ENVELOPE]'));
+    // A withheld wake is a fallback: it is COUNTED, not only logged.
+    expect(await countedRows()).toEqual([
+      'social/android/attempted/=1',
+      'social/android/failed/envelope-not-stored=1',
+    ]);
   });
 
   it('does not wake a device whose new envelope the cap evicted at once, and calls it no failure', async () => {
@@ -417,6 +440,10 @@ describe('MessagingService - the envelope wake', () => {
       await wakeMembers();
       expect(fcmSend).not.toHaveBeenCalled();
       expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('[PUSH_ENVELOPE]'));
+      expect(await countedRows()).toEqual([
+        'welcome_request/android/attempted/=1',
+        'welcome_request/android/failed/envelope-not-stored=1',
+      ]);
     });
 
     // `storeEnvelopes` writes the ONE line of each (registration gone, the cap): the caller adds none,

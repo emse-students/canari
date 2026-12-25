@@ -166,6 +166,9 @@ import { findRoutesOfTargets } from '../utils/erasure-redis';
 import { MLS_WAKE_VERSION, isEnvelopeCapable } from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
 
+/** The `push_delivery_daily` code of a wake withheld because its envelope could not be stored. */
+const ENVELOPE_NOT_STORED_CODE = 'envelope-not-stored';
+
 /** What `readDeviceBuilds` reads of a device's registry row. */
 type DeviceBuildRow = Pick<
   KeyPackage,
@@ -10504,7 +10507,13 @@ export class MessagingService {
           // this send's trace: `failed` accused at ERROR once
           // for the account (envelope not stored); `registration-gone` and `evicted` written by
           // `storeEnvelopes` (`[PUSH_ENVELOPE] registration gone`, the cap line naming "this push").
-          if (refusal) return;
+          if (refusal) {
+            if (refusal === 'failed') {
+              delivery.attempted(pt);
+              delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
+            }
+            return;
+          }
           const envelopeId = envelopes.get(pt.id);
           try {
             delivery.attempted(pt);
@@ -10796,8 +10805,10 @@ export class MessagingService {
       return { sent: 0, failed: 0 };
     }
 
-    // An untraced push never takes the envelope path: an envelope row has a time. Its full push
-    // carries the same neutral words (utils/untraced-push.ts), so nothing identifying leaves.
+    // An untraced push never takes the envelope path: an envelope row has a time. IT IS THE ONE PUSH
+    // STILL SENT IN FULL to a wake-capable token, and its content is pinned neutral (the referents'
+    // `quietActivityContent`, asserted verbatim in social-service `push-content.spec.ts`); a new
+    // untraced sender must be as neutral, or this path must become a wake.
     // E2c: a device whose build composes the channel title itself is sent the content-free form (off
     // unless the switch is open), so the envelope is stored once per form.
     const composing = composeTitles
@@ -10827,6 +10838,10 @@ export class MessagingService {
       for (const pt of pushTokens) {
         const refusal = withheld.get(pt.id);
         if (refusal === 'failed') {
+          // A withheld wake is a FALLBACK signal: counted (attempted, then failed under its own code)
+          // so `push_delivery_daily` shows it, besides its ERROR line.
+          delivery.attempted(pt);
+          delivery.failed(pt, ENVELOPE_NOT_STORED_CODE);
           failed++;
           continue;
         }

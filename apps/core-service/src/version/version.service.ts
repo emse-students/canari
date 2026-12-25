@@ -99,9 +99,10 @@ export type AppVersionResponse = {
    * What a push tells Google and Apple: ALWAYS `wake` since 2026-12-24 (owner; there is no switch any
    * more, docs/wiki/protocols/content-free-push.md section 12). The field is kept, constant, for the
    * builds that read it (the privacy policy renders its text from it, and a client reads an absent
-   * value as `full`, the description that never understates what Google and Apple see). Removal
-   * condition: the floor passes the first stable that no longer reads `push.mode`
-   * (docs/wiki/legacy-compatibility.md).
+   * value as `full`, the description that never understates what Google and Apple see).
+   *
+   * Removal condition: minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
+   * Dated row: docs/wiki/legacy-compatibility.md, "2026-12-25 - push.mode in /api/version".
    */
   push: {
     mode: 'wake';

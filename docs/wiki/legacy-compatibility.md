@@ -2156,6 +2156,12 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
 
+### 2026-12-25 - `push.mode` in `GET /api/version`, constant `wake`
+
+**Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
+**Target:** 1.12.4 (WP-W7, [entry](backlog.d/push-payloads-w7-retire-the-full-path.md)) for the frontend change that renders a fixed wake sentence.
+**Removal condition:** minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
+
 ### 2026-12-24 - the full push path, for a device below `wakeVersion` 2 (WP-W7)
 
 **Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`) and the `legacyTitle` / `legacyBody` shim in chat-delivery; every send takes them for a token below the version its wake needs (`wakeVersion` under 1 for an MLS frame, under 2 for an envelope), and for no other. **The estate switch is gone (2026-12-25):** `platform_config.push_mode` is read by nothing, `GET /api/version` publishes `push.mode` as the constant `wake` for the builds that render the privacy policy from it, and the admin picker is removed (the column drops in a held migration with this entry).

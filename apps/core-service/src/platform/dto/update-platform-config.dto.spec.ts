@@ -1,3 +1,4 @@
+import { ValidationPipe } from '@nestjs/common';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { UpdatePlatformConfigDto } from './update-platform-config.dto';
@@ -36,15 +37,25 @@ describe('UpdatePlatformConfigDto.livesMode', () => {
   });
 });
 
-/** There is no push switch any more (owner, 2026-12-24): a body naming one is refused, never applied. */
-describe('UpdatePlatformConfigDto.pushMode (removed)', () => {
-  it.each(['full', 'wake'])('refuses a body that still names %s', async (pushMode) => {
-    const errors = await validate(plainToInstance(UpdatePlatformConfigDto, { pushMode }), {
-      whitelist: true,
-      forbidNonWhitelisted: true,
-    });
-    expect(errors.map((e) => e.property)).toEqual(['pushMode']);
-  });
+/**
+ * There is no push switch any more (owner, 2026-12-24): a body naming one is IGNORED, so an old admin
+ * page that still sends it is not broken. Asserted through the production pipe, built with the
+ * options of `main.ts` (`{ whitelist: true, transform: true }`), which strips the field silently.
+ */
+describe('UpdatePlatformConfigDto.pushMode (removed, ignored)', () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+
+  it.each(['full', 'wake'])(
+    'strips a body that still names %s and keeps the rest',
+    async (pushMode) => {
+      const out = (await pipe.transform(
+        { pushMode, mailMode: 'on' },
+        { type: 'body', metatype: UpdatePlatformConfigDto }
+      )) as UpdatePlatformConfigDto;
+      expect(out).not.toHaveProperty('pushMode');
+      expect(out.mailMode).toBe('on');
+    }
+  );
 });
 
 /** The checkpoint-skip switch takes exactly the two values migration 020's CHECK allows. */
