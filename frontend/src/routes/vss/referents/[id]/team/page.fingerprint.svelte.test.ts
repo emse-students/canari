@@ -93,8 +93,16 @@ describe('the team page code', () => {
     world.head = 'f'.repeat(64);
     component = mount(Page, { target: document.body });
     await settle();
+    // The refusal is written once the digest of the served chain resolves (an async SubtleCrypto
+    // call): under a loaded shard six event-loop turns are not always enough, so wait for the line
+    // itself - the assertion is unchanged.
+    await vi.waitFor(() =>
+      expect(log.d).toHaveBeenCalledWith(
+        'VSS',
+        expect.stringContaining('does not hash to the head')
+      )
+    );
     expect(section()).toBeNull();
-    expect(log.d).toHaveBeenCalledWith('VSS', expect.stringContaining('does not hash to the head'));
   });
 });
 
