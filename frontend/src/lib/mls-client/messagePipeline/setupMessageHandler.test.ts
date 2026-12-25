@@ -60,7 +60,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   resetReAddCooldowns: vi.fn(),
 }));
 
-import { treeGenerationOf } from '$lib/utils/chat/groupTreeMembers';
+import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
 import { forgetConversationMoves, movedKeyOf } from '$lib/utils/chat/conversationMoves';
 import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
 import { setupMessageHandler } from './setupMessageHandler';

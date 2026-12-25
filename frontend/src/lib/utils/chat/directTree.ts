@@ -3,7 +3,7 @@ import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { Log } from '$lib/utils/Log';
 import type { Conversation } from '$lib/types';
 import { holdsGroupState } from './groupUsability';
-import { treeGenerationOf } from './groupTreeMembers';
+import { treeGenerationOf } from './treeGeneration';
 
 /** What the MLS tree says of a group offered as a direct conversation. */
 export type DirectTreeVerdict =

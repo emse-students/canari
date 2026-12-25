@@ -17,6 +17,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { bumpTreeGeneration } from './treeGeneration';
 import { Log } from '$lib/utils/Log';
 import {
   composeUnnamedGroupLabel,
@@ -136,14 +137,6 @@ export function ensureGroupTreeMembers(groupId: string): void {
   queueMicrotask(() => void refreshGroupTreeMembers(groupId, 'first sight'));
 }
 
-/** Group id -> how many tree changes this session has noted for it ({@link treeGenerationOf}). */
-const treeGeneration = new Map<string, number>();
-
-/** The tree-change generation of `groupId`: moves on every commit or Welcome noted for it. */
-export function treeGenerationOf(groupId: string): number {
-  return treeGeneration.get(groupId) ?? 0;
-}
-
 /**
  * A commit or a Welcome changed `groupId`'s tree on this device: read it again - when a label was
  * ever drawn for it. A group nothing labels (a named group, a community's key group) costs no read;
@@ -152,7 +145,7 @@ export function treeGenerationOf(groupId: string): number {
 export function noteGroupTreeChanged(groupId: string, why: string): void {
   // The tree-change generation moves FIRST, for every group (a label read or not): what memoises a
   // read of this tree (`reconfirmDirectRowFromTree`) is keyed to it.
-  treeGeneration.set(groupId, (treeGeneration.get(groupId) ?? 0) + 1);
+  bumpTreeGeneration(groupId);
   if (!latestRead.has(groupId)) return;
   void refreshGroupTreeMembers(groupId, why);
 }

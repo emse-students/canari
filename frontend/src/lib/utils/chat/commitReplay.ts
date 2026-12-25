@@ -1,4 +1,3 @@
-import { noteGroupTreeChanged } from './groupTreeMembers';
 import { fromBase64 } from '$lib/utils/hex';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { noteFrameConsumed } from '$lib/utils/chat/historySeenLedger';
@@ -104,8 +103,6 @@ export async function attemptCommitReplay(
       // AFTER the await, so only a commit that really applied is claimed: a throw consumes nothing,
       // and claiming it would tell every later reader "already read" about a frame nobody has read.
       noteFrameConsumed(userId, groupId, bytes);
-      // The tree moved with the epoch: what memoises a read of it must hear about this path too.
-      noteGroupTreeChanged(groupId, 'a gap replay commit');
       applied++;
     } catch (e) {
       log(`[GAP] replay stopped at epoch ${c.baseEpoch}: ${String(e).slice(0, 80)}`);
@@ -120,6 +117,9 @@ export async function attemptCommitReplay(
   // epoch 1 -> 1, `healed=true`, and the frame ACKed off the server.
   // THE ONE PLACE COMMITS ARE APPLIED OUTSIDE THE FRAME QUEUE: what waits on a commit applied (a
   // lost invitation whose tree could not be confirmed) hears it from here too.
+  // The same call tells the page the TREE moved (what memoises a read of it, `reconfirmDirectRowFromTree`,
+  // is keyed to it): the service reaches the page through its environment, so this module stays free of
+  // every page store and the worker bundle keeps its single allowed page module (gate 7).
   if (applied > 0) mlsService.notifyCommitsApplied(groupId);
   const reachedTarget = mlsService.getEpoch(groupId) >= target;
   const healed = reachedTarget && (applied > 0 || startEpoch < target);

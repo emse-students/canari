@@ -1743,7 +1743,8 @@ export interface IMlsService {
   /**
    * Commits were APPLIED to `groupId` - by a replay of the commit log (`attemptCommitReplay`), the
    * one path that applies commits outside the frame queue. A lost invitation waiting on the group
-   * (its tree unconfirmed, another device's Add holding the lock) is re-planned.
+   * (its tree unconfirmed, another device's Add holding the lock) is re-planned, and the page hears the
+   * group's TREE moved (`environment.groupTreeChanged`).
    */
   notifyCommitsApplied(groupId: string): void;
   /**

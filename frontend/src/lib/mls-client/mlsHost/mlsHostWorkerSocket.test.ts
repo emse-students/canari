@@ -12,7 +12,7 @@ import {
   fakeLockManager,
   settle,
 } from '../tabLeaderDocuments.test-helper';
-import { treeGenerationOf } from '$lib/utils/chat/groupTreeMembers';
+import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
 import { MlsHostConnection } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
 import { createWorkerServiceEnvironment } from './workerServiceEnvironment';
