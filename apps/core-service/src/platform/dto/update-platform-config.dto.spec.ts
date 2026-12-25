@@ -36,17 +36,13 @@ describe('UpdatePlatformConfigDto.livesMode', () => {
   });
 });
 
-/** The push switch takes exactly the two values migration 018's CHECK allows. */
-describe('UpdatePlatformConfigDto.pushMode', () => {
-  const errorsFor = (pushMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { pushMode }));
-
-  it.each(['full', 'wake'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['WAKE', 'off', 'on', '', true])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
+/** There is no push switch any more (owner, 2026-12-24): a body naming one is refused, never applied. */
+describe('UpdatePlatformConfigDto.pushMode (removed)', () => {
+  it.each(['full', 'wake'])('refuses a body that still names %s', async (pushMode) => {
+    const errors = await validate(plainToInstance(UpdatePlatformConfigDto, { pushMode }), {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
     expect(errors.map((e) => e.property)).toEqual(['pushMode']);
   });
 });

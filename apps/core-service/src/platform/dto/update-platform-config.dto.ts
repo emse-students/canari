@@ -20,7 +20,6 @@ import {
   MEDIA_MAX_MB,
   LIVES_MODES,
   MAIL_MODES,
-  PUSH_MODES,
   type CallAnswerUnlockMode,
   type CallRelay,
   type CallsMode,
@@ -28,7 +27,6 @@ import {
   type GroupCallsMode,
   type LivesMode,
   type MailMode,
-  type PushMode,
 } from '../entities/platform-config.entity';
 
 /** The bounds of one retention setting - the same as its column's CHECK (migration 025). */
@@ -69,11 +67,6 @@ export class UpdatePlatformConfigDto {
   @IsOptional()
   @IsIn(LIVES_MODES)
   livesMode?: LivesMode;
-
-  /** The push switch: `full` sends today's payloads, `wake` a content-free wake-up to capable devices. */
-  @IsOptional()
-  @IsIn(PUSH_MODES)
-  pushMode?: PushMode;
 
   /** The checkpoint-skip switch: `off` checkpoints every drain, `on` lets a receive-only drain defer it. */
   @IsOptional()

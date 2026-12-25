@@ -11,7 +11,6 @@ import type {
   MailMode,
   GroupCallsMode,
   CallRelay,
-  PushMode,
 } from '../platform/entities/platform-config.entity';
 
 export type AppVersionResponse = {
@@ -97,15 +96,15 @@ export type AppVersionResponse = {
     mode: MailMode;
   };
   /**
-   * What an MLS push tells Google and Apple (`platform_config.push_mode`): `wake` sends a device
-   * whose binary declared it a content-free wake-up. ENFORCED BY CHAT-DELIVERY-SERVICE on every push;
-   * published here only so the privacy policy says what this estate does - the text a member reads
-   * is the switch's value, never a sentence shipped in a binary that the switch can outrun. A client
-   * reads an absent or unknown value as `full`, the description that never understates what Google
-   * and Apple see (docs/wiki/protocols/content-free-push.md).
+   * What a push tells Google and Apple: ALWAYS `wake` since 2026-12-24 (owner; there is no switch any
+   * more, docs/wiki/protocols/content-free-push.md section 12). The field is kept, constant, for the
+   * builds that read it (the privacy policy renders its text from it, and a client reads an absent
+   * value as `full`, the description that never understates what Google and Apple see). Removal
+   * condition: the floor passes the first stable that no longer reads `push.mode`
+   * (docs/wiki/legacy-compatibility.md).
    */
   push: {
-    mode: PushMode;
+    mode: 'wake';
   };
   /**
    * The retention durations in force, in days (`platform_config.retention_*`, migration 025). The
@@ -241,7 +240,7 @@ export class VersionService {
       callAnswerUnlock: { mode: platform.callAnswerUnlockMode },
       liveReplays: { mode: 'on' },
       mail: { mode: platform.mailMode },
-      push: { mode: platform.pushMode },
+      push: { mode: 'wake' },
       retention: publicRetention(platform),
       oidcPkce: true,
       presencePost: true,

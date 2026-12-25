@@ -29,13 +29,13 @@ const E2 = '66666666-7777-4888-8999-aaaaaaaaaaaa';
 
 /**
  * THE ENVELOPE WAKE (content-free push WP-W3, docs/wiki/protocols/content-free-push.md section
- * 3.2), asserted on what reaches FCM through the real `sendPushToUser`: two locks ANDed (the
- * estate's `push_mode` and the token's `wakeVersion >= 2`), the push stored before the wake leaves,
+ * 3.2), asserted on what reaches FCM through the real `sendPushToUser`: one lock (the token's
+ * `wakeVersion >= 2`; the estate switch is gone, owner 2026-12-24), the push stored before the wake leaves,
  * a wake naming nothing, and no full push in place of a wake that could not be prepared.
  */
 describe('MessagingService - the envelope wake', () => {
   let service: MessagingService;
-  /** What `SELECT push_mode FROM platform_config` answers; an Error makes the query throw. */
+  /** What `SELECT push_mode FROM platform_config` would answer: a stale `full`, which nothing reads. */
   let modeRows: unknown[] | Error;
   let errorLog: jest.SpyInstance;
   const manager = {
@@ -87,7 +87,7 @@ describe('MessagingService - the envelope wake', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
-    modeRows = [{ push_mode: 'wake' }];
+    modeRows = [{ push_mode: 'full' }];
     store.mockImplementation(async (_m, _u, deviceIds) => {
       const ids = [E1, E2];
       return { ids: new Map(deviceIds.map((d, i) => [d, ids[i]])), notWoken: new Map() };
@@ -184,12 +184,13 @@ describe('MessagingService - the envelope wake', () => {
     expect(store).not.toHaveBeenCalled();
   });
 
-  it('sends the full push to a version-2 binary while the switch is full', async () => {
+  it('wakes a version-2 binary whatever a stale platform_config row says', async () => {
     modeRows = [{ push_mode: 'full' }];
     pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
     await pushSalon();
-    expect(sent().data).toMatchObject({ type: 'channel', ciphertext: 'CIPHER' });
-    expect(store).not.toHaveBeenCalled();
+    expect(sent().data).toEqual({ type: 'wake', envelopeId: E1, silent: 'false' });
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
   });
 
   it('wakes the capable device and sends the full push to the other, in one send', async () => {
@@ -201,18 +202,6 @@ describe('MessagingService - the envelope wake', () => {
     expect(store.mock.calls[0][2]).toEqual(['pixel']);
     expect(sent(0).data).toEqual({ type: 'wake', envelopeId: E1, silent: 'false' });
     expect(sent(1).apns!.payload).toMatchObject({ type: 'channel', channelName: 'secret-salon' });
-  });
-
-  it('sends a capable device NOTHING when the switch cannot be read - never the full push', async () => {
-    modeRows = new Error('connection reset');
-    pushTokenRepo.find.mockResolvedValue([
-      token('t1', 'pixel', 'android', 2),
-      token('t2', 'old-iphone', 'ios', 0),
-    ]);
-    await expect(pushSalon()).resolves.toEqual({ sent: 1, failed: 1 });
-    expect(fcmSend).toHaveBeenCalledTimes(1);
-    expect(sent().token).toBe('tok-old-iphone');
-    expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('push_mode unreadable'));
   });
 
   it('sends a capable device NOTHING when its envelope cannot be stored - never the full push', async () => {
@@ -367,12 +356,12 @@ describe('MessagingService - the envelope wake', () => {
       expect(store).not.toHaveBeenCalled();
     });
 
-    it('sends a version-2 binary the full push while the switch is full', async () => {
+    it('wakes a version-2 binary whatever a stale platform_config row says', async () => {
       modeRows = [{ push_mode: 'full' }];
       pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
       await wakeMembers();
-      expect(sent().data).toEqual(welcome);
-      expect(store).not.toHaveBeenCalled();
+      expect(sent().data).toEqual({ type: 'wake', envelopeId: E1, silent: 'true' });
+      expect(store).toHaveBeenCalledTimes(1);
     });
 
     it('wakes the version-2 device and sends the version-1 one the full push, on one account', async () => {
@@ -389,14 +378,14 @@ describe('MessagingService - the envelope wake', () => {
       expect(byToken.get('tok-old-pixel')).toEqual(welcome);
     });
 
-    it('reads the switch ONCE for a send reaching several accounts', async () => {
+    it('never reads the switch, for a send reaching several accounts', async () => {
       pushTokenRepo.find.mockResolvedValue([
         token('t1', 'pixel', 'android', 2),
         of(token('t2', 'tablet', 'android', 2), 'u2'),
         of(token('t3', 'phone', 'android', 2), 'u3'),
       ]);
       await wakeMembers();
-      expect(modeReads()).toBe(1);
+      expect(modeReads()).toBe(0);
       expect(store).toHaveBeenCalledTimes(3);
     });
 
@@ -420,24 +409,6 @@ describe('MessagingService - the envelope wake', () => {
         ['u2', ['tablet']],
       ]);
       expect(most).toBe(1);
-    });
-
-    it('sends a capable device NOTHING when the switch cannot be read, accused ONCE under its own tag', async () => {
-      modeRows = new Error('connection reset');
-      pushTokenRepo.find.mockResolvedValue([
-        token('t1', 'pixel', 'android', 2),
-        of(token('t2', 'tablet', 'android', 2), 'u2'),
-        token('t3', 'old-pixel', 'android', 0),
-      ]);
-      await wakeMembers();
-      expect(fcmSend).toHaveBeenCalledTimes(1);
-      expect(sent().token).toBe('tok-old-pixel');
-      const unreadable = errorLog.mock.calls
-        .map(([m]) => String(m))
-        .filter((m) => m.includes('push_mode unreadable'));
-      expect(unreadable).toHaveLength(1);
-      expect(unreadable[0]).toContain('[WELCOME_REQ]');
-      expect(store).not.toHaveBeenCalled();
     });
 
     it('sends a capable device NOTHING when its envelope cannot be stored - never the full push', async () => {
@@ -508,11 +479,11 @@ describe('MessagingService - the envelope wake', () => {
       expect(JSON.stringify(store.mock.calls[0][3])).not.toContain('wakeOnly');
     });
 
-    it('is sent to NOBODY while the estate is not in wake mode, never as the full push', async () => {
+    it('is woken whatever a stale platform_config row says, never as the full push', async () => {
       modeRows = [{ push_mode: 'full' }];
       pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
-      await expect(pushNotice()).resolves.toEqual({ sent: 0, failed: 0 });
-      expect(fcmSend).not.toHaveBeenCalled();
+      await expect(pushNotice()).resolves.toEqual({ sent: 1, failed: 0 });
+      expect(sent().data).toEqual({ type: 'wake', envelopeId: E1, silent: 'false' });
     });
 
     it('skips a device that cannot fetch an envelope and still wakes the one that can', async () => {
@@ -530,6 +501,90 @@ describe('MessagingService - the envelope wake', () => {
       await expect(
         service.sendPushToUser('u1', 'T', 'B', { contentKey: 'social_follow_request' })
       ).resolves.toEqual({ sent: 1, failed: 0 });
+    });
+  });
+
+  /**
+   * THE PAYLOAD-SHAPE GUARD (owner, 2026-12-24: every notification is a wake, so Google and Apple see
+   * no community, no salon, no person and no text). Every kind of push `sendPushToUser` carries,
+   * each stuffed with sentinel names and text in its title, body and data, is sent to a wake-capable
+   * Android and iPhone; what reaches FCM is asserted by ALLOWLIST (a new field fails here until
+   * someone argues it names nothing) and by a scan for every sentinel.
+   */
+  describe('payload-shape guard - nothing for Google and Apple on a wake-capable device', () => {
+    const SECRETS = [
+      'SENTINEL-community',
+      'SENTINEL-salon',
+      'SENTINEL-author',
+      'SENTINEL-text',
+      'SENTINEL-post-title',
+      'SENTINEL-assoc',
+    ];
+    const noisy = (extra: Record<string, string>) => ({
+      channelName: 'SENTINEL-salon',
+      workspaceName: 'SENTINEL-community',
+      authorName: 'SENTINEL-author',
+      senderName: 'SENTINEL-author',
+      text: 'SENTINEL-text',
+      postTitle: 'SENTINEL-post-title',
+      associationName: 'SENTINEL-assoc',
+      ...extra,
+    });
+    const KINDS: Array<[string, Record<string, string>]> = [
+      ['a salon message', noisy({ type: 'channel', channelId: 'c-1', workspaceId: 'w-1' })],
+      ['a salon mention', noisy({ type: 'channel', channelId: 'c-1', mentioned: 'true' })],
+      ['a post', noisy({ type: 'post', postId: 'p-1' })],
+      ['a comment', noisy({ type: 'post_comment', postId: 'p-1', commentId: 'cm-1' })],
+      ['a reaction', noisy({ type: 'reaction', reaction: 'true', postId: 'p-1' })],
+      ['a salon read', noisy({ type: 'channel_read', channelId: 'c-1', workspaceId: 'w-1' })],
+      ['a form reminder', noisy({ type: 'form', formId: 'f-1' })],
+      ['a call ring', noisy({ type: 'call_incoming', callId: 'call-1' })],
+    ];
+    const ANDROID_KEYS = ['envelopeId', 'notifLevel', 'silent', 'type'];
+    const APNS_KEYS = ['aps', 'envelopeId', 'notifLevel', 'silent', 'type'];
+    const APNS_HEADERS = ['apns-collapse-id', 'apns-priority', 'apns-push-type'];
+
+    it.each(KINDS)('%s leaves as an opaque wake on both platforms', async (_name, data) => {
+      pushTokenRepo.find.mockResolvedValue([
+        token('t1', 'pixel', 'android', 2),
+        token('t2', 'iphone', 'ios', 2),
+      ]);
+      await expect(
+        service.sendPushToUser(
+          'u1',
+          'SENTINEL-community - #SENTINEL-salon',
+          'SENTINEL-text',
+          data,
+          {
+            ciphertext: 'SENTINEL-text',
+          }
+        )
+      ).resolves.toEqual({ sent: 2, failed: 0 });
+      expect(fcmSend).toHaveBeenCalledTimes(2);
+      for (const [message] of fcmSend.mock.calls as Array<[Record<string, unknown>]>) {
+        const wire = JSON.stringify(message);
+        for (const secret of SECRETS) expect(wire).not.toContain(secret);
+        expect(wire).not.toContain('ciphertext');
+        const m = message as {
+          token: string;
+          data?: Record<string, string>;
+          apns?: { payload: Record<string, unknown>; headers: Record<string, string> };
+        };
+        // The platform is told by the token, so every assertion below runs unconditionally.
+        const android = m.token === 'tok-pixel';
+        const fields = Object.keys((android ? m.data : m.apns?.payload) ?? {});
+        expect(fields.length).toBeGreaterThan(0);
+        expect(fields.every((k) => (android ? ANDROID_KEYS : APNS_KEYS).includes(k))).toBe(true);
+        expect((android ? m.data : m.apns?.payload)?.type).toBe('wake');
+        expect(android ? m.apns : m.data).toBeUndefined();
+        const headers = Object.keys(m.apns?.headers ?? {});
+        expect(headers.every((k) => APNS_HEADERS.includes(k))).toBe(true);
+        const alerts = [
+          (m.apns?.payload.aps as { alert?: Record<string, string> } | undefined)?.alert,
+        ].filter((x) => x !== undefined);
+        expect(alerts.every((x) => x.title === 'Canari')).toBe(true);
+        expect(alerts.every((x) => Object.keys(x).sort().join() === 'body,title')).toBe(true);
+      }
     });
   });
 });
