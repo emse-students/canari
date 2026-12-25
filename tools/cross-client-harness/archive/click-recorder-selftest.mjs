@@ -74,7 +74,7 @@ ok('a click on ANOTHER row stays a miss even after a re-render', r.expected === 
 r = record({ selector: SEL, armedOn: oldTile, clickedOn: stranger, live: [oldTile, strangerTile] });
 ok('a click beside a tile that is still in the page is a miss, not a re-render', r.expected === false && r.rerendered === false);
 
-r = record({ selector: 'text=Hello', armedOn: oldTile, clickedOn: newLabel, live: [newTile] });
+r = record({ selector: 'text=Langue', armedOn: oldTile, clickedOn: newLabel, live: [newTile] });
 ok('a text= selector keeps its arm-time answer', r.expected === false && r.rerendered === false);
 
 r = record({ selector: null, armedOn: null, clickedOn: label, live: [] });
