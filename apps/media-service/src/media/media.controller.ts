@@ -110,6 +110,7 @@ import {
   CalendarSheetClaimBodyDto,
   DeleteLiveSegmentsBodyDto,
   InitChunkedUploadBodyDto,
+  InitUploadSessionBodyDto,
   LiveIdBodyDto,
   MediaIdsBodyDto,
   OwnedMediaIdsBodyDto,
@@ -561,19 +562,7 @@ export class MediaController {
   // a part is the raw request stream, piped to disk, never a buffer of the body.
   // ---------------------------------------------------------------------------
   @Post('upload/session')
-  async initUploadSession(
-    @Body()
-    body:
-      | {
-          retentionClass?: unknown;
-          totalBytes?: unknown;
-          partBytes?: unknown;
-          header?: unknown;
-          encoding?: unknown;
-        }
-      | undefined,
-    @Req() req: Request
-  ) {
+  async initUploadSession(@Body() body: InitUploadSessionBodyDto, @Req() req: Request) {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
     const retentionClass = clientRetentionClass(body?.retentionClass);
     return this.uploadSessions.init(

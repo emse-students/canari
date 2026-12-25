@@ -1,4 +1,5 @@
 import { Body, Controller, Headers, HttpCode, Logger, Post } from '@nestjs/common';
+import { PresenceAudienceBodyDto } from './internal-bodies.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ChannelMember } from '../channels/entities/channel-member.entity';
@@ -36,7 +37,7 @@ export class InternalPresenceController {
   @HttpCode(200)
   async sharedCommunities(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body() body: { viewerId?: unknown; userIds?: unknown }
+    @Body() body: PresenceAudienceBodyDto
   ): Promise<{ userIds: string[] }> {
     assertInternalSecret(secret);
     const { viewerId, userIds } = parsePresenceAudienceBody(body);

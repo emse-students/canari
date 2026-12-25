@@ -1,4 +1,9 @@
 import { Body, Controller, Headers, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  LiveChatPostBodyDto,
+  LiveMentionAudienceBodyDto,
+  LiveReactionBodyDto,
+} from './live-bodies.dto';
 import { AssociationsService } from '../associations/associations.service';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { LiveEnabledGuard } from './live-enabled.guard';
@@ -35,8 +40,7 @@ export class LiveChatController {
   async post(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body()
-    body: { clientId?: unknown; sealed?: unknown; mentions?: unknown; replayNotice?: unknown }
+    @Body() body: LiveChatPostBodyDto
   ) {
     const caller = callerOf(userId);
     await this.lives.mayChat(caller, id);
@@ -53,7 +57,7 @@ export class LiveChatController {
   async mentionAudience(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body() body: { ids?: unknown }
+    @Body() body: LiveMentionAudienceBodyDto
   ) {
     const caller = callerOf(userId);
     await this.lives.mayChat(caller, id);
@@ -68,7 +72,7 @@ export class LiveChatController {
   async react(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body() body: { burstId?: unknown; counts?: unknown }
+    @Body() body: LiveReactionBodyDto
   ) {
     const caller = callerOf(userId);
     await this.lives.mayWatch(caller, id);
