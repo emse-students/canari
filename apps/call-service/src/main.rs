@@ -1,3 +1,4 @@
+use access_token::{AccessKeys, TokenRejection};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -39,6 +40,7 @@ use webrtc::track::track_remote::TrackRemote;
 
 // `log_repeat.rs` is chat-gateway's file, byte for byte (`declared-duplicates.mjs`), and this
 // crate does not call every method of it.
+mod access_token;
 mod drain;
 #[allow(dead_code)]
 mod log_repeat;
@@ -155,42 +157,6 @@ fn keepalive_from(raw: Option<String>) -> std::time::Duration {
 /// make the server buffer, parse and - in peer-to-peer mode - forward a frame of that size.
 const MAX_SIGNAL_MESSAGE_BYTES: usize = 64 * 1024;
 
-/// JWT payload (`sub` = user id).
-///
-/// `kind` is the `type` claim: core-service signs its ACCESS token without one and its REFRESH token
-/// with `"refresh"`, with the same secret, so only [`decode_access_claims`] tells them apart.
-#[derive(Serialize, Deserialize)]
-struct Claims {
-    sub: String,
-    exp: usize,
-    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
-}
-
-/// Why a WebSocket upgrade token was refused.
-#[derive(Debug)]
-enum TokenRejection {
-    /// Bad signature, wrong algorithm, expired or malformed.
-    Invalid(jsonwebtoken::errors::Error),
-    /// A valid token of another kind (the refresh token), carrying the kind it declared.
-    NotAnAccessToken(String),
-}
-
-/// Verifies an HS256 token and accepts it only as an ACCESS token (no `type` claim, or `"access"`),
-/// the check core-service makes on its own routes - a refresh token never opens a socket.
-fn decode_access_claims(token: &str, secret: &[u8]) -> Result<Claims, TokenRejection> {
-    let validation = Validation::new(Algorithm::HS256);
-    // jsonwebtoken 12 refuses an empty HMAC key here; `ws_handler` answers 500 before that.
-    let key = DecodingKey::from_secret(secret).map_err(TokenRejection::Invalid)?;
-    let claims = decode::<Claims>(token, &key, &validation)
-        .map_err(TokenRejection::Invalid)?
-        .claims;
-    match claims.kind.as_deref() {
-        None | Some("access") => Ok(claims),
-        Some(other) => Err(TokenRejection::NotAnAccessToken(other.to_string())),
-    }
-}
-
 /// Payload for short-lived room access tokens (issued by chat-delivery-service).
 #[derive(Serialize, Deserialize)]
 struct RoomClaims {
@@ -278,7 +244,9 @@ struct AppState {
     /// never reaped on a clock: each one is removed by the socket loop of its last peer, the
     /// moment that socket ends, so its lifetime is exactly the lifetime of its sockets.
     p2p_rooms: DashMap<RoomId, Arc<P2pRoom>>,
-    jwt_secret: String,
+    /// What an ACCESS token is verified with: core-service's public key, and the HS256 secret only
+    /// while the rolling window is open ([`access_token`]).
+    access_keys: AccessKeys,
     /// Secret shared with chat-delivery-service to sign and verify room access tokens.
     call_room_secret: String,
     /// How long an away p2p seat waits for its device - see [`DEFAULT_P2P_SEAT_GRACE`].
@@ -1084,10 +1052,14 @@ fn require_room_secret(raw: Option<String>) -> anyhow::Result<String> {
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
 
-    let jwt_secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-        warn!("JWT_SECRET not set - WebSocket auth will reject all connections");
-        String::new()
-    });
+    // The keys an access token is verified with (docs/wiki/sessions.md, "Access tokens are signed
+    // with a private key"). `JWT_SECRET` is read only for the rolling window of HS256 tokens, so a
+    // missing one is fine once the window is closed; an estate that could verify NOTHING does not start.
+    let jwt_secret = std::env::var("JWT_SECRET").unwrap_or_default();
+    let access_keys = AccessKeys::from_env(&jwt_secret, access_token::now_secs()).map_err(|e| {
+        error!("{e}");
+        anyhow::anyhow!(e)
+    })?;
 
     // FAIL CLOSED: an empty secret used to switch room access control OFF, so any authenticated
     // user could join any room. Every estate sets it (env-manifest.tsv, the local compose), so the
@@ -1150,7 +1122,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         rooms: DashMap::new(),
         p2p_rooms: DashMap::new(),
-        jwt_secret,
+        access_keys,
         call_room_secret,
         p2p_seat_grace: seat_grace_from(std::env::var("CALL_P2P_SEAT_GRACE_SEC").ok()),
         keepalive: keepalive_from(std::env::var("CALL_KEEPALIVE_MS").ok()),
@@ -1263,10 +1235,6 @@ async fn ws_handler(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    if state.jwt_secret.is_empty() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "JWT not configured").into_response();
-    }
-
     // THE PAGE IS ASKED FIRST: an upgrade that names an origin this estate does not serve its
     // clients from is refused before its token is read (`origin`).
     if let Err(refusal) = admit_origin(&state, &headers) {
@@ -1288,7 +1256,10 @@ async fn ws_handler(
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
 
-    match decode_access_claims(&token, state.jwt_secret.as_bytes()) {
+    match state
+        .access_keys
+        .decode_access(&token, access_token::now_secs())
+    {
         Ok(claims) => {
             let user_id = claims.sub;
             info!("Authenticated WebSocket upgrade for user {}", user_id);
@@ -1301,6 +1272,10 @@ async fn ws_handler(
                 "WebSocket upgrade refused: a '{}' token is not an access token",
                 kind
             );
+            (StatusCode::UNAUTHORIZED, "Invalid token").into_response()
+        }
+        Err(TokenRejection::LegacyWindowClosed) => {
+            warn!("WebSocket upgrade refused: an HS256 access token after the rolling window");
             (StatusCode::UNAUTHORIZED, "Invalid token").into_response()
         }
         Err(TokenRejection::Invalid(e)) => {
@@ -4145,56 +4120,6 @@ mod tests {
         assert!(!sent_track_ids(&bob).await.contains(&old));
     }
 
-    fn user_token(kind: Option<&str>, secret: &[u8], alg: Algorithm) -> String {
-        let claims = Claims {
-            sub: "user-1".into(),
-            exp: 4_000_000_000,
-            kind: kind.map(str::to_string),
-        };
-        encode(
-            &Header::new(alg),
-            &claims,
-            &EncodingKey::from_secret(secret).unwrap(),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn an_empty_secret_accepts_nothing() {
-        let signed = user_token(None, b"test-secret", Algorithm::HS256);
-        assert!(matches!(
-            decode_access_claims(&signed, b""),
-            Err(TokenRejection::Invalid(_))
-        ));
-    }
-
-    #[test]
-    fn only_an_access_token_opens_a_socket() {
-        let secret = b"test-secret";
-        let ok = decode_access_claims(&user_token(None, secret, Algorithm::HS256), secret).unwrap();
-        assert_eq!(ok.sub, "user-1");
-        assert!(decode_access_claims(
-            &user_token(Some("access"), secret, Algorithm::HS256),
-            secret
-        )
-        .is_ok());
-        match decode_access_claims(
-            &user_token(Some("refresh"), secret, Algorithm::HS256),
-            secret,
-        ) {
-            Err(TokenRejection::NotAnAccessToken(kind)) => assert_eq!(kind, "refresh"),
-            other => panic!("expected NotAnAccessToken, got {:?}", other.map(|c| c.sub)),
-        }
-        assert!(matches!(
-            decode_access_claims(&user_token(None, b"other", Algorithm::HS256), secret),
-            Err(TokenRejection::Invalid(_))
-        ));
-        assert!(matches!(
-            decode_access_claims(&user_token(None, secret, Algorithm::HS512), secret),
-            Err(TokenRejection::Invalid(_))
-        ));
-    }
-
     #[test]
     fn room_secret_is_required() {
         assert!(require_room_secret(None).is_err());
@@ -4221,7 +4146,7 @@ mod tests {
         Arc::new(AppState {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
-            jwt_secret: String::new(),
+            access_keys: AccessKeys::legacy_for_tests("test-secret"),
             call_room_secret: "secret".to_string(),
             p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
             keepalive: std::time::Duration::from_secs(10),
@@ -4614,14 +4539,14 @@ mod tests {
         );
     }
 
-    /// A state with a real JWT secret and the given suspension, serving `/ws` on a free port.
+    /// A state with a legacy-window key set (secret `jwt-secret`) and the given suspension, serving `/ws` on a free port.
     async fn serve_calls(
         suspension: Arc<suspension::Suspension<SignalMessage>>,
     ) -> (Arc<AppState>, impl Fn(&str) -> String) {
         let state = Arc::new(AppState {
             rooms: DashMap::new(),
             p2p_rooms: DashMap::new(),
-            jwt_secret: "jwt-secret".to_string(),
+            access_keys: AccessKeys::legacy_for_tests("jwt-secret"),
             call_room_secret: "secret".to_string(),
             p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
             keepalive: std::time::Duration::from_secs(30),

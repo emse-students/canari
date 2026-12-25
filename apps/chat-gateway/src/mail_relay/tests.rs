@@ -513,6 +513,7 @@ async fn serve_shared(relay: Option<Arc<MailRelay>>) -> impl Fn(&str) -> String 
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
         SECRET.to_string(),
+        crate::access_token::AccessKeys::legacy_for_tests(SECRET),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
     state.upgrade_origins = crate::origin::UpgradeOrigins::parse("https://app.example");
@@ -938,6 +939,7 @@ async fn serve_state(relay: MailRelay) -> (Arc<AppState>, impl Fn(&str) -> Strin
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
         SECRET.to_string(),
+        crate::access_token::AccessKeys::legacy_for_tests(SECRET),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
     state.upgrade_origins = crate::origin::UpgradeOrigins::parse("https://app.example");

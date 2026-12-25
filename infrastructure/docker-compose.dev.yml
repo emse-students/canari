@@ -167,6 +167,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       REDIS_URL: redis://redis:6379
       # Every call to another of our services goes through `mesh`, as in production - the
       # production file says why; replace-modes.py refuses a direct name.
@@ -216,6 +219,9 @@ services:
       # as chat-gateway's, because the same pages open both sockets.
       ALLOW_ORIGIN: ${ALLOW_ORIGIN:-https://dev.canari-emse.fr}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       # No TURN credentials HERE, deliberately: since lot 1 (2026-10-17) dev's 1:1 calls are peer to
       # peer and this service only relays their handshake - it opens no peer connection, so it has
       # nothing to point at a relay. The CLIENTS get TURN from chat-delivery-service, below.
@@ -453,6 +459,9 @@ services:
       NODE_ENV: production
       PORT: "3011"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       # Shared secret gating server-to-server DELETE /media/:id (social-service cleanup).
       FRONTEND_URL: ${FRONTEND_URL:-}
       # What one member may upload per rolling 24 hours, in bytes; unset = the service's default (2 GB).
@@ -535,6 +544,11 @@ services:
       # Pinned in the image (`ENV TZ`) AND here, and the Postgres session zone in the app (`PG_SESSION_OPTIONS`): zone-less timestamps are read in the process zone.
       TZ: UTC
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
+      # The auth issuer: the only holder of the private half (docs/wiki/sessions.md, "Access tokens are signed
+      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, which needs ACCESS_TOKEN_LEGACY_HS256_UNTIL=open (no deadline).
+      ACCESS_TOKEN_SIGNING_KEY: ${ACCESS_TOKEN_SIGNING_KEY:-}
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token").
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-}

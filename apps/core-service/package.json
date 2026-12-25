@@ -75,7 +75,10 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
-    "globalSetup": "<rootDir>/../jest-utc.cjs"
+    "globalSetup": "<rootDir>/../jest-utc.cjs",
+    "setupFiles": [
+      "<rootDir>/../jest-access-token.cjs"
+    ]
   },
   "overrides": {
     "cross-spawn": "^7.1.1",

@@ -50,6 +50,8 @@ trap 'rm -rf "$TMP"' EXIT
 dev_env() {
   printf '%s\n' \
     DEV_JWT_SECRET=devjwt \
+    DEV_ACCESS_TOKEN_PUBLIC_KEY=devpub \
+    DEV_ACCESS_TOKEN_SIGNING_KEY=devsign \
     DEV_AUTHENTIK_URL=https://auth.dev \
     DEV_AUTHENTIK_CLIENT_ID=devcid \
     DEV_AUTHENTIK_CLIENT_SECRET=devcsec \
@@ -75,6 +77,8 @@ dev_env() {
 prod_env() {
   printf '%s\n' \
     JWT_SECRET=prodjwt \
+    ACCESS_TOKEN_PUBLIC_KEY=prodpub \
+    ACCESS_TOKEN_SIGNING_KEY=prodsign \
     AUTHENTIK_URL=https://auth.prod \
     AUTHENTIK_CLIENT_ID=prodcid \
     AUTHENTIK_CLIENT_SECRET=prodcsec \
@@ -502,6 +506,95 @@ else
   fail "production refused without naming JWT_SECRET"
   cat "$TMP/prod-nojwt.log"
 fi
+
+out="$TMP/prod-nopub.env"
+# shellcheck disable=SC2046
+render prod "$out" $(prod_env | grep -v '^ACCESS_TOKEN_PUBLIC_KEY=') >"$TMP/prod-nopub.log"
+if [ -f "$out" ]; then
+  fail "production rendered a .env with no ACCESS_TOKEN_PUBLIC_KEY"
+elif grep -q 'ACCESS_TOKEN_PUBLIC_KEY is not set' "$TMP/prod-nopub.log"; then
+  pass "a missing ACCESS_TOKEN_PUBLIC_KEY fails production and writes nothing"
+else
+  fail "production refused without naming ACCESS_TOKEN_PUBLIC_KEY"
+  cat "$TMP/prod-nopub.log"
+fi
+
+# ═════════════════════════════════════════════════════════════════════════════
+printf '\nTHE ACCESS TOKEN HS256 WINDOW: a deploy that leaves core-service signing tokens nobody accepts is refused\n'
+# ═════════════════════════════════════════════════════════════════════════════
+# The render judges the deadline against ITS OWN clock, injected here (RENDER_ENV_NOW) so no test
+# reads the wall. ACCESS_TOKEN_TTL in render-env.sh must be the token's lifetime.
+WNOW=1800000000
+ttl_ts="$(sed -n 's/^export const ACCESS_TOKEN_TTL_SECONDS = \(.*\);$/\1/p' apps/core-service/src/auth/token-lifetimes.ts)"
+ttl_sh="$(sed -n 's/^ACCESS_TOKEN_TTL=\([0-9]*\)$/\1/p' "$RENDER")"
+if [ "$((ttl_ts))" = "$ttl_sh" ]; then
+  pass "the render's access-token lifetime is core-service's ($ttl_sh s)"
+else
+  fail "the render's access-token lifetime ($ttl_sh) is not core-service's ($ttl_ts)"
+fi
+
+# window_case NAME ok|refused ENVIRONMENT [VAR=value ...]: prod_env/dev_env minus the signing key,
+# plus the variables given (an empty value is an unset one).
+window_case() {
+  local name="$1" expect="$2" environment="$3" prefix="" args=() v
+  shift 3
+  [ "$environment" = "dev" ] && prefix="DEV_"
+  while IFS= read -r v; do args+=("$v"); done < <(
+    if [ "$environment" = "dev" ]; then dev_env; else prod_env; fi | grep -v "^${prefix}ACCESS_TOKEN_SIGNING_KEY="
+  )
+  for v in "$@"; do
+    case "$v" in
+    SIGNING=*) [ -n "${v#SIGNING=}" ] && args+=("${prefix}ACCESS_TOKEN_SIGNING_KEY=${v#SIGNING=}") ;;
+    UNTIL=*) [ -n "${v#UNTIL=}" ] && args+=("${prefix}ACCESS_TOKEN_LEGACY_HS256_UNTIL=${v#UNTIL=}") ;;
+    FOREVER=*) args+=("${prefix}ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=${v#FOREVER=}") ;;
+    esac
+  done
+  local out="$TMP/window-$RANDOM.env" log="$TMP/window-$RANDOM.log"
+  render "$environment" "$out" RENDER_ENV_NOW="$WNOW" "${args[@]}" >"$log" || true
+  if [ "$expect" = ok ]; then
+    if [ -f "$out" ]; then pass "$name"; else fail "$name (refused)"; cat "$log"; fi
+  else
+    if [ -f "$out" ]; then fail "$name (rendered)"; elif grep -q 'ACCESS_TOKEN' "$log"; then pass "$name"; else fail "$name (refused without naming ACCESS_TOKEN)"; cat "$log"; fi
+  fi
+}
+
+window_case "step 1: no signing key and the open window renders" ok prod SIGNING= UNTIL=open
+window_case "no signing key and no window is refused (core would sign what nobody accepts)" refused prod SIGNING= UNTIL=
+window_case "no signing key and a numeric deadline is refused, a week ahead or not (step 1 has no clock)" refused prod SIGNING= UNTIL=$((WNOW + 7 * 24 * 3600))
+window_case "no signing key and a window already closed is refused" refused prod SIGNING= UNTIL=$((WNOW - 1))
+window_case "no signing key and a window closing within one lifetime is refused" refused prod SIGNING= UNTIL=$((WNOW + 3599))
+window_case "no signing key and a deadline more than 30 days ahead is refused" refused prod SIGNING= UNTIL=$((WNOW + 30 * 24 * 3600 + 1))
+window_case "step 2: a signing key with a window two hours ahead renders" ok prod SIGNING=x UNTIL=$((WNOW + 7200))
+window_case "a signing key with the open window is refused (open is step 1 only)" refused prod SIGNING=x UNTIL=open
+window_case "a signing key with a window closing within one lifetime renders (a warning, not a refusal)" ok prod SIGNING=x UNTIL=$((WNOW + 3599))
+window_case "a signing key with a stale window renders (a warning, not a refusal)" ok prod SIGNING=x UNTIL=$((WNOW - 86400))
+window_case "the final state, a signing key and no window, renders" ok prod SIGNING=x UNTIL=
+window_case "a deadline in unix milliseconds is refused" refused prod SIGNING=x UNTIL=$((WNOW * 1000))
+window_case "a value that is neither open nor digits is refused" refused prod SIGNING= UNTIL=forever
+window_case "the local stack's forever override is refused on a deployed estate" refused prod SIGNING=x FOREVER=1
+window_case "dev is held to the same rule: no signing key and a numeric deadline" refused dev SIGNING= UNTIL=$((WNOW - 1))
+window_case "dev step 1 renders" ok dev SIGNING= UNTIL=open
+
+# A stale deadline with a signing key renders AND says so.
+out="$TMP/window-stale.env"
+args=()
+while IFS= read -r v; do args+=("$v"); done < <(prod_env)
+render prod "$out" RENDER_ENV_NOW="$WNOW" "${args[@]}" ACCESS_TOKEN_LEGACY_HS256_UNTIL=$((WNOW - 86400)) >"$TMP/window-stale.log" || true
+if [ -f "$out" ] && grep -q '::warning::ACCESS_TOKEN_LEGACY_HS256_UNTIL is past' "$TMP/window-stale.log"; then
+  pass "a stale deadline beside a signing key renders with a warning"
+else
+  fail "a stale deadline beside a signing key did not render with a warning"
+  cat "$TMP/window-stale.log"
+fi
+
+# The local override is the local stack's alone: no deployed compose or workflow may even name it.
+for f in infrastructure/docker-compose.prod.yml infrastructure/docker-compose.dev.yml .github/workflows/serve-prod.yml .github/workflows/serve-dev.yml; do
+  if grep -q 'ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER' "$f"; then
+    fail "$f names ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER (local stack only)"
+  else
+    pass "$f never names the local forever override"
+  fi
+done
 
 # ═════════════════════════════════════════════════════════════════════════════
 printf '\nTHE ISOLATION PROPERTY: dev cannot reach production'"'"'s secrets\n'

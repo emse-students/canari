@@ -805,17 +805,24 @@ pub async fn mail_relay_handler(
     let Some(token) = socket_token(&headers, params.token.as_deref()) else {
         return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
     };
-    let account = match decode_access_claims(&token, state.jwt_secret.as_bytes()) {
-        Ok(claims) => claims.sub,
-        Err(TokenRejection::NotAnAccessToken(kind)) => {
-            tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
-            return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
-        }
-        Err(TokenRejection::Invalid(e)) => {
-            tracing::debug!("[mail-relay] refused: {e}");
-            return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
-        }
-    };
+    let account =
+        match decode_access_claims(&token, &state.access_keys, crate::access_token::now_secs()) {
+            Ok(claims) => claims.sub,
+            Err(TokenRejection::NotAnAccessToken(kind)) => {
+                tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+            Err(TokenRejection::LegacyWindowClosed) => {
+                tracing::warn!(
+                    "[mail-relay] refused: an HS256 access token after the rolling window"
+                );
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+            Err(TokenRejection::Invalid(e)) => {
+                tracing::debug!("[mail-relay] refused: {e}");
+                return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
+            }
+        };
     let short = log_name(&account, params.cid.as_deref());
 
     // THE PLACE IS TAKEN BEFORE ANYTHING IS ASKED OF ANYONE: an account at a cap is refused

@@ -456,6 +456,27 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
+
+**What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
+core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
+own routes and throttle, media-service, chat-gateway, call-service) still accepts an HS256 access token while
+`ACCESS_TOKEN_LEGACY_HS256_UNTIL` is ahead of its clock, and core-service itself keeps SIGNING HS256 until
+`ACCESS_TOKEN_SIGNING_KEY` is set (rollout step 1). Step 1 has NO deadline (the value is the word `open`, refused at deploy
+beside a signing key and the only value accepted without one), so a slipped step 2 can never close the estate.
+**Why a window and not a date in code:** the lead cuts the deploys, so the deadline is a value written at step 2: the
+moment core-service starts signing ES256 plus two hours (an access token lives one hour, `ACCESS_TOKEN_TTL_SECONDS`,
+plus the 120 s skew and the sockets' 60 s leeway). From that instant the HS256 path answers 401 everywhere and a client
+renews through its refresh token.
+**The window closes:** at `ACCESS_TOKEN_LEGACY_HS256_UNTIL`, set at step 2 to that deploy plus two hours; unset, it is
+closed (and it is `open`, with no end, only from step 1 until step 2). Read it on the estate (`GET /api/auth/verify` with an HS256 test token answers anonymous), never inferred.
+**Removal:** from **2027-01-07**, and once the window has been closed on production for a week: delete the HS256 branch
+of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and `checkSignature`'s `HS256` arm
+(media-service), `AccessKeys.legacy` and `TokenRejection::LegacyWindowClosed` (`access_token.rs` in chat-gateway and
+call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make
+`ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
+`p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
+
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 
 **What:** a form may carry `section_block` and `confirmation_block` items and a short question the `date` or `time` format

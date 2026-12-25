@@ -90,6 +90,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
       REDIS_URL: redis://redis:6379
       DELIVERY_SERVICE_URL: http://chat-delivery-service:3010
       SOCIAL_SERVICE_URL: http://social-service:3014
@@ -126,6 +129,9 @@ services:
       # WebViews. A page served from anywhere else is named through CANARI_LOCAL_ALLOW_ORIGIN.
       ALLOW_ORIGIN: *local-origins
       JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
       CLOUDFLARE_CALLS_API_TOKEN: ${CLOUDFLARE_CALLS_API_TOKEN:-}
       CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
       CLOUDFLARE_TURN_TTL_SECONDS: ${CLOUDFLARE_TURN_TTL_SECONDS:-7200}
@@ -348,6 +354,9 @@ services:
       # which this service accepts on no other ground (cors-origins.ts).
       ALLOW_ORIGIN: *local-origins
       JWT_SECRET: ${JWT_SECRET}
+      # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
       # Shared secret gating server-to-server DELETE /media/:id (social-service cleanup).
       INTERNAL_SECRET: ${INTERNAL_SECRET:-dev-internal-secret-change-me}
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
@@ -420,6 +429,11 @@ services:
       # unprotected, so every non-production deployment has to say which it is.
       ALLOW_INSECURE_COOKIES: "true"
       JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret-change-me}
+      # The auth issuer: the only holder of the private half (docs/wiki/sessions.md, "Access tokens are signed
+      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, only while the window is open.
+      ACCESS_TOKEN_SIGNING_KEY: ${ACCESS_TOKEN_SIGNING_KEY:-}
+      ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
+      ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-dev-internal-shared-secret-change-me}
       # Signs the viewer-bound avatar token (docs/wiki/sessions.md, "The avatar token"); 32+ chars.
       AVATAR_TOKEN_SECRET: ${AVATAR_TOKEN_SECRET:-dev-avatar-token-secret-change-me-0123456789}

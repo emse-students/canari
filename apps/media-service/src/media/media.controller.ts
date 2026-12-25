@@ -35,7 +35,7 @@
  * `GET /media/internal/:id` (the push media proxy's) answer 404 for it - neither has a per-object
  * ACL, and the file is plaintext.
  *
- * Authentication: Bearer JWT validated via the shared JWT_SECRET env var.
+ * Authentication: Bearer JWT, ES256 verified with core-service's public key (`access-keys.ts`).
  * The token carries `sub` (userId). Deletion additionally requires the shared
  * X-Internal-Secret so only social-service (which owns association-admin authz) can
  * remove blobs - a logged-in client cannot delete another association's public assets.
@@ -102,6 +102,7 @@ import {
 } from './live-segments.service';
 import { assertInternalSecret } from './internal-secret.util';
 import { datingAccessToken, readAccessToken, type AccessCredential } from './access-token';
+import { accessKeys, type AccessKeys } from './access-keys';
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
 import { fetchMediaMaxBytes } from './media-limit';
@@ -235,6 +236,22 @@ export class MediaController {
   // EVERY REFUSAL IS LOGGED HERE, with the check that refused. Nest logs no HttpException and this
   // service has no exception filter, so without this line a 401 leaves nothing on the server. The
   // token itself is never written.
+  /**
+   * The keys an access token is verified with. A misconfigured estate (no public key and no open
+   * window) is THIS service's fault, never the caller's: a 500, not a 401 a client would read as its
+   * session ending (the same as every guard on an unset secret, 2026-11-12).
+   */
+  private verificationKeys(): AccessKeys {
+    try {
+      return accessKeys();
+    } catch (err) {
+      this.logger.error(
+        `[AUTH] the access-token keys are not configured - refusing the request: ${err instanceof Error ? err.message : String(err)}`
+      );
+      throw new InternalServerErrorException('Access-token keys are not configured');
+    }
+  }
+
   private verifyToken(req: Request): string {
     return this.verifyCredential(req).sub;
   }
@@ -250,14 +267,11 @@ export class MediaController {
       if (!header.startsWith('Bearer ')) {
         throw new UnauthorizedException('Missing Bearer token');
       }
-      const secret = process.env.JWT_SECRET;
-      if (!secret) {
-        // THIS service's misconfiguration, never the caller's: a 500, not a 401 a client would read
-        // as its session ending (the same as every guard on an unset secret, 2026-11-12).
-        this.logger.error('[AUTH] JWT_SECRET is not configured - refusing the request');
-        throw new InternalServerErrorException('JWT_SECRET is not configured');
-      }
-      return readAccessToken(header.slice(7), secret, Math.floor(Date.now() / 1000));
+      return readAccessToken(
+        header.slice(7),
+        this.verificationKeys(),
+        Math.floor(Date.now() / 1000)
+      );
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         this.logger.warn(`[auth] request refused, 401: ${err.message}`);
@@ -283,14 +297,10 @@ export class MediaController {
       this.logger.debug('[FORM_FILE] no member token forwarded: the upload is undated');
       return undefined;
     }
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      this.logger.error('[AUTH] JWT_SECRET is not configured - refusing the request');
-      throw new InternalServerErrorException('JWT_SECRET is not configured');
-    }
+    const keys = this.verificationKeys();
     let credential: AccessCredential;
     try {
-      credential = datingAccessToken(authorization.slice(7), secret);
+      credential = datingAccessToken(authorization.slice(7), keys, Math.floor(Date.now() / 1000));
     } catch (err) {
       this.logger.warn(
         `[FORM_FILE] the forwarded member token does not verify - the upload is undated: ${

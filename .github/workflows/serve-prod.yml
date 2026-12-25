@@ -158,6 +158,12 @@ jobs:
         working-directory: ${{ env.DEPLOY_PATH }}
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          # The access token's keys (docs/wiki/sessions.md, "Access tokens are signed with a private
+          # key"): core-service signs ES256 with the private half and every verifier holds the public
+          # half; the HS256 deadline is the rolling migration's only.
+          ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.ACCESS_TOKEN_PUBLIC_KEY }}
+          ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.ACCESS_TOKEN_SIGNING_KEY }}
+          ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
           INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
           SERVICE_ACCOUNT_USER_ID: ${{ secrets.SERVICE_ACCOUNT_USER_ID }}
           EXTERNAL_API_KEY: ${{ secrets.EXTERNAL_API_KEY }}

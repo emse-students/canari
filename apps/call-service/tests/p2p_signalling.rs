@@ -168,6 +168,9 @@ async fn start_full(
         .env("RUST_LOG", "info")
         .env("NO_COLOR", "1")
         .env("JWT_SECRET", JWT_SECRET)
+        // The test signs its members HS256 with the shared secret, which only the rolling window
+        // still honours (`src/access_token.rs`); held open for ever, so no clock decides a test.
+        .env("ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER", "1")
         .env("CALL_ROOM_SECRET", ROOM_SECRET)
         .env_remove("CLOUDFLARE_CALLS_API_TOKEN")
         .env_remove("CLOUDFLARE_TURN_KEY_ID")

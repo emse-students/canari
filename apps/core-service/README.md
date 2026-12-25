@@ -23,7 +23,7 @@ Handles the full OIDC login flow via Authentik:
 | Refresh token | HttpOnly cookie, backed by an `auth_sessions` row | 30 days idle | Rotated on each use |
 | WebSocket auth | Cookie `canari_ws_token` | 1 hour | - |
 
-All tokens use JWT HS256 signed with a shared `JWT_SECRET`.
+The access token is ES256, signed with the private key only this service holds; the refresh token is HS256 under `JWT_SECRET` ([access token keys](../../docs/wiki/access-token-keys.md)).
 
 The refresh cookie carries `sid` (the session row) and `jti` (the only token that row accepts), so
 a valid signature is no longer sufficient - the token must also name a live session and be the one
@@ -110,7 +110,10 @@ Requires a running PostgreSQL instance, Authentik OIDC provider, and Lydia (opti
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL connection string |
-| `JWT_SECRET` | yes | HS256 secret (shared with all services) |
+| `JWT_SECRET` | yes | HS256 secret of the refresh token and of the legacy access-token window |
+| `ACCESS_TOKEN_SIGNING_KEY` | no (until the rollout step 2) | ES256 private key, PKCS#8 DER base64; unset, access tokens are still signed HS256 |
+| `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | its public half (SPKI DER base64), what every verifier holds |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | `open`, or unix seconds until which an HS256 access token is still verified |
 | `AUTHENTIK_CLIENT_ID` | yes | OIDC client ID |
 | `AUTHENTIK_CLIENT_SECRET` | yes | OIDC client secret |
 | `AUTHENTIK_ISSUER` | yes | Authentik issuer URL |
