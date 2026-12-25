@@ -392,12 +392,12 @@
           {#each identityColumns as field (field)}
             {@const text = identityCellText(sub.respondentIdentity, field)}
             <td class="py-2 pr-4 text-xs whitespace-nowrap">
-              {#if text}{text}{:else}<span class="text-text-muted/50">-</span>{/if}
+              {#if text}{text}{:else}<span class="text-text-muted">-</span>{/if}
             </td>
             {#if field === 'cursus' && cursusSource}
               {@const source = cursusSourceText(sub.respondentIdentity)}
               <td class="py-2 pr-4 text-xs whitespace-nowrap" data-testid="identity-source-cell">
-                {#if source}{source}{:else}<span class="text-text-muted/50">-</span>{/if}
+                {#if source}{source}{:else}<span class="text-text-muted">-</span>{/if}
               </td>
             {/if}
           {/each}
@@ -413,7 +413,7 @@
                   onMeasure: noteClipped,
                 }}
               >
-                {#if text}{text}{:else}<span class="text-text-muted/50">-</span>{/if}
+                {#if text}{text}{:else}<span class="text-text-muted">-</span>{/if}
               </div>
             </td>
           {/each}
