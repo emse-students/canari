@@ -19,7 +19,7 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
   number to compare. Kept in its current order, after the sealed community names chantier. Entry:
   [cross-signing](../../backlog.d/hardening-automatic-device-cross-signing.md).
 - **(c) Published build hashes of the web client**, for experts. No banner, no restriction of web
-  messaging. Entry: [build hashes](../../backlog.d/hardening-published-web-build-hashes.md).
+  messaging. Entry: [build hashes](../../frontend/web-build-hashes.md).
 - **(d) Access tokens signed with an asymmetric key**, only the auth service holding the private key.
   Entry: [asymmetric tokens](../../backlog.d/hardening-asymmetric-access-token-signing.md).
 - **(e) Database backups encrypted before leaving the host**, the key held off the host. Built for `1.12.4`:

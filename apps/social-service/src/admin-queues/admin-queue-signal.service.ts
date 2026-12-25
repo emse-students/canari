@@ -4,6 +4,8 @@ import { DataSource } from 'typeorm';
 import { RedisService } from '../common/redis/redis.service';
 import { bdeModeratesCommentSql, reportInBdeScopeSql } from '../spaces/bde-moderation';
 import { eventHasManagerSql, holdsBdeAgendaRightOverSql } from '../spaces/bde';
+import { bdeHasNoAssoManagerSql } from '../associations/association-request-decision-sql';
+import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
   communityModeratesNicknameReportSql,
   nicknameReportMemberSql,
@@ -22,6 +24,8 @@ export type AdminQueueChange =
   | { queue: 'alumni-duplicates' }
   | { queue: 'moderation'; reportIds: readonly string[] }
   | { queue: 'agenda'; associationId: string }
+  /** An association creation request entered or left the pending queue of BDE `bdeId`. */
+  | { queue: 'association-requests'; bdeId: string }
   /** A membership gained, lost or changed VALIDATE_EVENTS: every admin and that account recount. */
   | { queue: 'agenda-managers'; userId: string };
 
@@ -89,6 +93,12 @@ const RECIPIENTS_SQL: Record<AdminQueueChange['queue'], string> = {
   agenda: `SELECT id AS uid FROM users WHERE admin = true AND NOT ${eventHasManagerSql('$1::uuid')}
     UNION SELECT aqs_c.uid FROM ${STAFF_SQL}
     WHERE ${holdsBdeAgendaRightOverSql('aqs_c.uid', '$1::uuid')}`,
+  // The deciders of a request addressed to BDE `$1`: its MANAGE_ASSO holders, and the platform admins
+  // only while it has none (the rescue) - the same two arms as `REQUEST_MAY_DECIDE_SQL`.
+  'association-requests': `SELECT ar_m."userId" AS uid FROM association_members ar_m
+    WHERE ar_m."associationId" = $1::uuid AND (ar_m.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0
+    UNION SELECT id AS uid FROM users WHERE admin = true
+      AND ${bdeHasNoAssoManagerSql('$1::uuid')}`,
   // Who may be told of a manager change: every admin, and the account whose right moved.
   'agenda-managers': `SELECT id AS uid FROM users WHERE admin = true UNION SELECT $1::varchar AS uid`,
 };
@@ -133,9 +143,11 @@ export class AdminQueueSignal {
           ? [change.reportIds]
           : change.queue === 'agenda'
             ? [change.associationId]
-            : change.queue === 'agenda-managers'
-              ? [change.userId]
-              : [];
+            : change.queue === 'association-requests'
+              ? [change.bdeId]
+              : change.queue === 'agenda-managers'
+                ? [change.userId]
+                : [];
       if (change.queue === 'moderation' && change.reportIds.length === 0) return;
       const rows: { uid: string }[] = await this.db.query(RECIPIENTS_SQL[change.queue], params);
       const userIds = [...new Set(rows.map((r) => r.uid))];
