@@ -42,7 +42,7 @@ import { acquireAddLock, releaseAddLock } from '../utils/add-lock';
 import { parseVoipTokenField } from '../utils/voip-token';
 import { PAYLOAD_RELATION, materializeDeliveries } from '../utils/queued-payload';
 import { parseSessionId } from '../utils/session-id';
-import { isPublicMlsFrame } from '../utils/mls-frame-epoch';
+import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls-frame-epoch';
 import { MessagingService, activationRefusalException } from '../services/messaging.service';
 import {
   buildEnvelopeAnswer,
@@ -130,6 +130,16 @@ export const BLIND_BANNER_REFUSALS: ReadonlySet<string> = new Set([
   'empty-text',
   'exception',
   'unstated',
+]);
+
+/**
+ * The refusals of the phone's own prepare that `mls/push/admission-refused` accepts: the two that say
+ * "this phone is behind its group and cannot answer" (`background.rs`). Pinned on the Kotlin side by
+ * `BackgroundWelcomeAnswer.REPORTED_PREPARE_REFUSALS`.
+ */
+export const PHONE_ADMISSION_REFUSALS: ReadonlySet<string> = new Set([
+  'catch-up-too-far',
+  'queued-frame-would-strand',
 ]);
 
 /**
@@ -405,6 +415,60 @@ export class PushController {
         `reason=${reason || 'unstated'}`
     );
     return { recorded: true };
+  }
+
+  /**
+   * A SHUT PHONE REFUSING A WELCOME REQUEST ON ITS OWN, BEFORE ANY COMMIT IS SENT, tells the server
+   * (2026-12-25). The native prepare refuses `catch-up-too-far` (the stale base cannot be caught up
+   * without stranding a queued frame) or `queued-frame-would-strand`; the server saw nothing, so
+   * the request waited for that phone's app, which may stay shut for days (charter principle 2).
+   * The report wakes the group's other CURRENT devices exactly as a server-side stale refusal does
+   * (`renotifyCurrentMembersOfStaleAdd`: only while the ask is open, once per server epoch).
+   *
+   * `refusal` is an ALLOWLIST (anything else is a 400: a client cannot name the line it likes), and
+   * the caller must be an admitted member of the group. Not awaited, never rejecting: the phone
+   * has nothing to do with the answer beyond logging it.
+   *
+   * Auth: PushSecret (no JWT).
+   */
+  @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
+  @Post('mls/push/admission-refused')
+  async reportAdmissionRefusedPush(
+    @Headers('authorization') authHeader: string,
+    @Body()
+    body: {
+      userId: string;
+      deviceId: string;
+      groupId: string;
+      requesterUserId: string;
+      requesterDeviceId: string;
+      refusal: string;
+    }
+  ) {
+    const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
+    const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
+    const groupId = sanitizeQueryValue(body.groupId ?? '', 'groupId');
+    const requesterUserId = sanitizeQueryValue(body.requesterUserId ?? '', 'requesterUserId');
+    const requesterDeviceId = sanitizeQueryValue(body.requesterDeviceId ?? '', 'requesterDeviceId');
+    await this.verifyPushSecretAuth(authHeader, userId, deviceId);
+    const traceId = `bg-ref-${crypto.randomUUID().slice(0, 8)}`;
+    if (typeof body.refusal !== 'string' || !PHONE_ADMISSION_REFUSALS.has(body.refusal)) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] admission-refused report with an unknown refusal from ${userId}:${deviceId} - 400`
+      );
+      throw new BadRequestException('unknown refusal');
+    }
+    await this.messagingService.assertCallerActsOnGroup('ADMISSION_REFUSED_PUSH', groupId, userId);
+    this.logger.log(
+      `[BG_WELCOME][${traceId}] phone refused ${body.refusal} group=${groupId} refuser=${userId}:${deviceId} requester=${requesterUserId}:${requesterDeviceId}`
+    );
+    const result = await this.messagingService.renotifyAfterPhoneRefusal(
+      groupId,
+      { userId, deviceId },
+      { userId: requesterUserId, deviceId: requesterDeviceId },
+      traceId
+    );
+    return { status: 'reported', woken: result.woken, reason: result.reason };
   }
 
   /**
@@ -1524,10 +1588,14 @@ export class PushController {
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
       if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
-      // A STALE BASE: the group's other CURRENT devices are asked the same question, once per
-      // epoch (the claim lives in the service). Not awaited - the phone reads its 409 at once - and
-      // never rejecting.
-      if (validation.reason === 'epoch_mismatch') {
+      // A STALE BASE, OR A QUEUE THE ADD WOULD STRAND (both say THIS phone is behind its group and
+      // cannot be the one to answer): the group's other CURRENT devices are asked the same
+      // question, once per epoch (the claim lives in the service). Not awaited - the phone reads
+      // its 409 at once - and never rejecting.
+      if (
+        validation.reason === 'epoch_mismatch' ||
+        validation.reason === QUEUED_FRAME_WOULD_STRAND_REASON
+      ) {
         void this.messagingService
           .renotifyCurrentMembersOfStaleAdd(
             groupId,

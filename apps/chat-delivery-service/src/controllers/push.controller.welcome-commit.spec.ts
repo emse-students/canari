@@ -39,7 +39,11 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const sendWelcome = jest.fn();
   const sendMessage = jest.fn();
   const renotify = jest.fn();
+  const renotifyAfterPhoneRefusal = jest.fn();
+  const assertCallerActsOnGroup = jest.fn();
   const messagingService = {
+    renotifyAfterPhoneRefusal,
+    assertCallerActsOnGroup,
     validateCommit,
     answerIfAlreadyAccepted,
     sendWelcome,
@@ -70,6 +74,8 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     sendWelcome.mockResolvedValue(undefined);
     sendMessage.mockResolvedValue(undefined);
     renotify.mockResolvedValue({ woken: 0, reason: 'woken' });
+    renotifyAfterPhoneRefusal.mockResolvedValue({ woken: 1, reason: 'woken' });
+    assertCallerActsOnGroup.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PushController],
@@ -401,6 +407,63 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       body: { status: 'rejected', reason: 'queued_frame_would_strand', currentEpoch: 7 },
     });
     expect(sendWelcome).not.toHaveBeenCalled();
+    // THE STRANDED DEVICE IS THE COMMITTER: a current device is the right answer here too.
+    expect(renotify).toHaveBeenCalledWith(
+      'g1',
+      { userId: 'u1', deviceId: 'd1' },
+      { userId: 'u2', deviceId: 'd2' },
+      7,
+      expect.any(String)
+    );
+  });
+
+  describe('mls/push/admission-refused (the phone refused before sending a commit)', () => {
+    const report = {
+      userId: 'u1',
+      deviceId: 'd1',
+      groupId: 'g1',
+      requesterUserId: 'u2',
+      requesterDeviceId: 'd2',
+      refusal: 'catch-up-too-far',
+    };
+
+    it.each(['catch-up-too-far', 'queued-frame-would-strand'])(
+      'wakes the current devices for %s, naming the refusing device and the requester',
+      async (refusal) => {
+        const res = await controller.reportAdmissionRefusedPush(AUTH, { ...report, refusal });
+
+        expect(res).toEqual({ status: 'reported', woken: 1, reason: 'woken' });
+        expect(assertCallerActsOnGroup).toHaveBeenCalledWith(expect.any(String), 'g1', 'u1');
+        expect(renotifyAfterPhoneRefusal).toHaveBeenCalledWith(
+          'g1',
+          { userId: 'u1', deviceId: 'd1' },
+          { userId: 'u2', deviceId: 'd2' },
+          expect.any(String)
+        );
+      }
+    );
+
+    it('refuses a refusal kind off the allowlist and wakes nobody', async () => {
+      await expect(
+        controller.reportAdmissionRefusedPush(AUTH, { ...report, refusal: 'newcomer' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
+
+    it('wakes nobody for a caller who is not a member of the group', async () => {
+      assertCallerActsOnGroup.mockRejectedValue(new ForbiddenException('no'));
+      await expect(controller.reportAdmissionRefusedPush(AUTH, report)).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
+
+    it('refuses a wrong PushSecret and reaches nothing', async () => {
+      await expect(
+        controller.reportAdmissionRefusedPush('PushSecret wrong-one', report)
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses a wrong PushSecret and reaches nothing', async () => {

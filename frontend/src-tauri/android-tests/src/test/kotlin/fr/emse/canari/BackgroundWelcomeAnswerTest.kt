@@ -318,4 +318,15 @@ class BackgroundWelcomeAnswerTest {
         assertEquals(BackgroundWelcomeAnswer.Level.WARN, BackgroundWelcomeAnswer.prepareRefusalLevel("anything-new"))
         assertEquals(BackgroundWelcomeAnswer.Level.DEBUG, BackgroundWelcomeAnswer.prepareRefusalLevel("warm-process"))
     }
+
+    /** A phone behind its group tells the server; every other refusal is someone else's state or a fault. */
+    @Test
+    fun `only the two behind-its-group prepare refusals are reported to the server`() {
+        listOf("catch-up-too-far", "queued-frame-would-strand").forEach {
+            assertTrue(it, BackgroundWelcomeAnswer.prepareRefusalIsReported(it))
+        }
+        listOf("newcomer", "foreground-active", "warm-process", "commit-pending", "evicted-in-catch-up", "state-absent", null).forEach {
+            assertTrue("$it", !BackgroundWelcomeAnswer.prepareRefusalIsReported(it))
+        }
+    }
 }

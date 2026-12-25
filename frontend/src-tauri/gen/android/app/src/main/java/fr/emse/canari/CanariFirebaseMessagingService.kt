@@ -7010,6 +7010,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     BackgroundWelcomeAnswer.Level.WARN -> Log.w(TAG, line)
                     BackgroundWelcomeAnswer.Level.ERROR -> Log.e(TAG, line)
                 }
+                // A phone behind its group refused before any commit: the server saw nothing, so it is told,
+                // and the group's current devices answer this request now (best effort, logged either way).
+                if (BackgroundWelcomeAnswer.prepareRefusalIsReported(reason)) {
+                    reportAdmissionRefused(ctx, secret, groupId, requesterUserId, requesterDeviceId, reason)
+                }
                 // The app may have opened since the pre-lock read: the same two tokens keep the request.
                 return AdmissionHold.afterPrepareRefusal(reason, ctx.userId)
             }
@@ -7080,6 +7085,38 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             //    now that the app is awake, and notify if any remain.
             val remaining = drainOutboxBackground(this, this, ctx)
             maybeNotifyPendingSync(remaining)
+        }
+    }
+
+    /**
+     * Tells the server this phone refused a welcome request on its own ([reason], one of
+     * [BackgroundWelcomeAnswer.REPORTED_PREPARE_REFUSALS]), so it wakes the group's other current devices
+     * (`POST mls/push/admission-refused`, PushSecret). Best effort and never retried here: the server
+     * answers once per epoch, and a lost report leaves the request to this phone's app as before.
+     */
+    private fun reportAdmissionRefused(
+        ctx: PushContext,
+        secret: String,
+        groupId: String,
+        requesterUserId: String,
+        requesterDeviceId: String,
+        reason: String,
+    ) {
+        Log.d(TAG, "reportAdmissionRefused: group=$groupId reason=$reason")
+        val body = JSONObject()
+            .put("userId", ctx.userId)
+            .put("deviceId", ctx.deviceId)
+            .put("groupId", groupId)
+            .put("requesterUserId", requesterUserId)
+            .put("requesterDeviceId", requesterDeviceId)
+            .put("refusal", reason)
+        val (status, json) = postPushSecretJson(ctx, secret, "admission-refused", body)
+        if (status == null) {
+            Log.w(TAG, "reportAdmissionRefused: no answer for group=$groupId reason=$reason - the request waits for this phone's app")
+        } else if (status !in 200..299) {
+            Log.w(TAG, "reportAdmissionRefused: HTTP $status for group=$groupId reason=$reason - nobody re-notified")
+        } else {
+            Log.d(TAG, "reportAdmissionRefused: group=$groupId woken=${json?.optInt("woken")} (${json?.optString("reason")})")
         }
     }
 

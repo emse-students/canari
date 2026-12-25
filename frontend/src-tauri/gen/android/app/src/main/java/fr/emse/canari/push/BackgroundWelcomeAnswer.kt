@@ -222,6 +222,17 @@ object BackgroundWelcomeAnswer {
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
     /**
+     * The prepare refusals the server must be TOLD (`POST mls/push/admission-refused`): this phone is behind
+     * its group and refused before any commit was sent, so the server saw nothing and the request would
+     * wait for this phone's app. Telling it lets the group's current devices answer now. Mirrors the
+     * server's `PHONE_ADMISSION_REFUSALS` allowlist; every other refusal is someone else's state or a fault.
+     */
+    val REPORTED_PREPARE_REFUSALS = setOf("catch-up-too-far", "queued-frame-would-strand")
+
+    /** True when a prepare refusal [token] is one the server is told about ([REPORTED_PREPARE_REFUSALS]). */
+    fun prepareRefusalIsReported(token: String?): Boolean = token in REPORTED_PREPARE_REFUSALS
+
+    /**
      * The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. Said
      * at WARN, NOT ERROR: a freshly signed-in device writes its push context at sign-in and its first
      * mls.bin at the first checkpoint (a kill before it is possible, mls-desync-prevention), so a
