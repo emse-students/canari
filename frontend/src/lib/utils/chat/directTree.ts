@@ -100,13 +100,24 @@ export function decideDirectCandidate(
 }
 
 /**
- * Whether a row carries NO LOCAL EVIDENCE of being a group: no dated name and a name that is only
- * its own id (a placeholder). A two-member tree is the same as a 1:1's, so only such a row may be
- * promoted to a DM from the server's flag; a row with a dated or chosen name is a real group and
- * stays one. The ONE predicate of the Welcome and the boot repair (the Welcome adds `pending`).
+ * Whether a row may be promoted to a DM from the server's flag: it carries the DURABLE marker
+ * `neutralPlaceholder` (written only where a placeholder is created, cleared the moment any group
+ * evidence lands - the Welcome resolving it, a name statement, a member notice), and the cheap
+ * checks still agree (no dated name, name is only its id). A two-member tree is the same as a 1:1's,
+ * so nothing else is promotable: a row from before the marker, an invitee's unnamed group, a row
+ * demoted by {@link retypedAsGroup} stay what they are. The ONE predicate of the Welcome (which adds
+ * `pending`) and the boot repair.
  */
-export function lacksEvidenceOfGroup(row: Pick<Conversation, 'id' | 'name' | 'nameAt'>): boolean {
-  return !row.nameAt && row.name === row.id;
+export function lacksEvidenceOfGroup(
+  row: Pick<Conversation, 'id' | 'name' | 'nameAt' | 'neutralPlaceholder'>
+): boolean {
+  return row.neutralPlaceholder === true && !row.nameAt && row.name === row.id;
+}
+
+/** The row with the neutral-placeholder marker cleared: group evidence landed, or it became a DM. */
+export function withoutPlaceholderMark<T extends { neutralPlaceholder?: true }>(row: T): T {
+  const { neutralPlaceholder: _mark, ...rest } = row;
+  return rest as T;
 }
 
 /**
@@ -114,7 +125,7 @@ export function lacksEvidenceOfGroup(row: Pick<Conversation, 'id' | 'name' | 'na
  * (`retypedAsGroup` of `conversations.ts` re-exports it).
  */
 export function retypedAsGroup(existing: Conversation): Conversation {
-  const { directPeerId: _peer, ...rest } = existing;
+  const { directPeerId: _peer, neutralPlaceholder: _mark, ...rest } = existing;
   return { ...rest, conversationType: 'group', name: existing.id, contactName: existing.id };
 }
 

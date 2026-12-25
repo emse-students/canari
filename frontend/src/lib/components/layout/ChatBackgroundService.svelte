@@ -165,6 +165,7 @@
   import { deliveryUrl } from '$lib/utils/apiUrl';
   import { firstPinSetupFromDevice, forgetPinProven } from '$lib/utils/pinFirstSetup';
   import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
+  import { mayWritePushPlaintext } from '$lib/composables/session/plaintextPermission';
   import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
   import { createFcmCacheTaker, listenForNativeFcmCache } from '$lib/utils/chat/fcmCacheSignal';
   import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
@@ -2357,9 +2358,9 @@
         deviceKeyB64,
         storage,
         selfId,
-        // The same standing permission as the login's take: plaintext is written only while the
-        // account that asked is still the signed-in one (a sign-out or a switch withdraws it).
-        () => globalSession.userId === selfId,
+        // THE LOGIN'S OWN GUARD (`plaintextPermission.ts`): same account, device confirmed, login not
+        // aborted, no sign-out since.
+        () => mayWritePushPlaintext(selfId, globalSession.userId),
         (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
       ).catch((e: unknown) => {
         // Acknowledged only after its writes: what was taken is handed over again at the next take.

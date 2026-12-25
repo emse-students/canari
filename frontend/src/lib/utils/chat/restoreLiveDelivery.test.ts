@@ -158,7 +158,9 @@ describe('the restore and a live delivery', () => {
       conversations,
       service,
       storage({
-        getConversations: vi.fn(async () => [{ id: 'g-1', name: 'g-1', lifecycle: 'active' }]),
+        getConversations: vi.fn(async () => [
+          { id: 'g-1', name: 'g-1', lifecycle: 'active', neutralPlaceholder: true as const },
+        ]),
       })
     );
 

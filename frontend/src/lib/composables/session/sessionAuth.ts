@@ -251,6 +251,7 @@ import {
 import { startPushService } from '$lib/services/PushNotificationService';
 import { sessionPushAuth } from '$lib/services/sessionPushAuth';
 import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
+import { registerPlaintextGuard } from './plaintextPermission';
 import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
 import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
 import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
@@ -1703,6 +1704,8 @@ export async function loginImpl(
   });
   const mayWritePlaintext = (): boolean =>
     deviceConfirmed && !previewWithdrawn && !signedOutSinceStart() && !loginAbort.signal.aborted;
+  // ONE guard for every taker of the push cache (`plaintextPermission.ts`).
+  registerPlaintextGuard(mayWritePlaintext);
   const emptyTake = (): Awaited<ReturnType<typeof consumeFcmCache>> => ({
     messages: [],
     placeholders: new Map<string, PushPlaceholder>(),

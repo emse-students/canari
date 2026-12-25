@@ -32,6 +32,7 @@ import {
   directTreeVerdict,
   lacksEvidenceOfGroup,
   reconfirmDirectRowFromTree,
+  withoutPlaceholderMark,
   type DirectReconfirmOutcome,
 } from './directTree';
 import { migrateFromLocalStorage } from '../migration';
@@ -147,6 +148,7 @@ export function toConversationMeta(
     ...(typeof convo.localReadSeed === 'number' ? { localReadSeed: convo.localReadSeed } : {}),
     imageMediaId: convo.imageMediaId ?? null,
     awaitingAdmission: convo.awaitingAdmission === true,
+    ...(convo.neutralPlaceholder === true ? { neutralPlaceholder: true as const } : {}),
     // "Mes notes" says what it is on its row: nothing else there could (no peer, no name).
     ...(convo.conversationType === 'self' ? { kind: 'self' as const } : {}),
   };
@@ -815,6 +817,8 @@ export interface ConversationRowSpec {
   localReadSeed?: Conversation['localReadSeed'];
   /** See {@link Conversation.awaitingAdmission}; absent keeps what `existing` holds. */
   awaitingAdmission?: Conversation['awaitingAdmission'];
+  /** See {@link Conversation.neutralPlaceholder}; `false` CLEARS it, absent keeps what `existing` holds. */
+  neutralPlaceholder?: boolean;
 }
 
 /**
@@ -873,6 +877,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const name = keepsDatedName && existing ? existing.name : identity.displayName;
   const nameSync = conversationType === 'group' ? (spec.nameSync ?? existing?.nameSync) : undefined;
   const awaitingAdmission = spec.awaitingAdmission ?? existing?.awaitingAdmission;
+  const neutralPlaceholder = spec.neutralPlaceholder ?? existing?.neutralPlaceholder === true;
   // A number, or nothing: the seed is written by the STORE MIGRATION (SQLite v20, IndexedDB 14), and a save that
   // states nothing keeps it (`saveConversation`).
   const localReadSeed =
@@ -903,6 +908,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(nameSync !== undefined ? { nameSync } : {}),
     ...(typeof localReadSeed === 'number' ? { localReadSeed } : {}),
     ...(awaitingAdmission === true ? { awaitingAdmission } : {}),
+    ...(neutralPlaceholder ? { neutralPlaceholder: true as const } : {}),
   };
 }
 
@@ -1646,6 +1652,7 @@ export function restoredConversationRow(
     nameSync: meta.nameSync,
     localReadSeed: meta.localReadSeed,
     awaitingAdmission: meta.awaitingAdmission,
+    neutralPlaceholder: meta.neutralPlaceholder === true,
   });
 }
 
@@ -2138,7 +2145,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
               if (!promotable && !reportedNonCandidates.has(promoKey)) {
                 reportedNonCandidates.add(promoKey);
                 ctx.log(
-                  `[RESTORE] ${meta.id} is listed as a 1:1 but its row is a named group - not re-typed (the tree never promotes)`
+                  `[RESTORE] ${meta.id} is listed as a 1:1 but its row carries no placeholder marker - not re-typed (the tree never promotes)`
                 );
               }
               const needsRepair =
@@ -2167,21 +2174,35 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
                   ctx.log(
                     `[RESTORE] DM repair skipped for ${meta.id} - the conversation vanished while its tree was read`
                   );
-                } else if (peer && peer !== self) {
-                  ctx.conversations.set(meta.id, {
-                    ...latest,
-                    conversationType: 'direct',
-                    directPeerId: peer,
-                    contactName: peer,
-                    name: peer,
-                  });
+                } else if (
+                  peer &&
+                  peer !== self &&
+                  // THE MARKER IS RE-EVALUATED ON THE ROW AS IT STANDS NOW: a name statement or a
+                  // Welcome may have landed during the tree read and cleared it.
+                  ((latest.conversationType ?? 'group') === 'direct' ||
+                    lacksEvidenceOfGroup(latest))
+                ) {
+                  ctx.conversations.set(
+                    meta.id,
+                    withoutPlaceholderMark({
+                      ...latest,
+                      conversationType: 'direct',
+                      directPeerId: peer,
+                      contactName: peer,
+                      name: peer,
+                    })
+                  );
                   const normalizedName = canonicalDirectName(ctx.userId, peer);
                   if (meta.name !== normalizedName) {
                     await ctx.storage.saveConversation({
-                      ...meta,
+                      ...withoutPlaceholderMark(meta),
                       name: normalizedName,
                     });
                   }
+                } else if (peer && peer !== self) {
+                  ctx.log(
+                    `[RESTORE] DM repair of ${meta.id} skipped - the row gained group evidence while its tree was read`
+                  );
                 }
               }
             }

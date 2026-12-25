@@ -577,6 +577,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
       function storageStub() {
         return {
+          getConversation: vi.fn().mockResolvedValue(null),
           getMessagesByIds: vi.fn().mockResolvedValue({
             rows: new Map([[heldRow.id, heldRow]]),
             unreadable: new Set<string>(),
@@ -1238,7 +1239,10 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       });
 
       it('a LEGACY row (hasRealMessage unknown) whose stored page holds messages is not adopted', async () => {
-        const storage = { countMessages: vi.fn().mockResolvedValue(3) };
+        const storage = {
+          getConversation: vi.fn().mockResolvedValue(null),
+          countMessages: vi.fn().mockResolvedValue(3),
+        };
         const deps = await deliverDmWelcome(
           [[olderDmGroup, realDm()]],
           { storage },
@@ -1252,7 +1256,10 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
       it('a legacy row whose stored page is empty is adopted, and no move is recorded', async () => {
         forgetConversationMoves();
-        const storage = { countMessages: vi.fn().mockResolvedValue(0) };
+        const storage = {
+          getConversation: vi.fn().mockResolvedValue(null),
+          countMessages: vi.fn().mockResolvedValue(0),
+        };
         const deps = await deliverDmWelcome(
           [[olderDmGroup, realDm()]],
           { storage },
@@ -1266,7 +1273,11 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
       it('a row re-typed while its stored count is read is not re-keyed (round 7)', async () => {
         const row = realDm();
-        const storage: { countMessages: ReturnType<typeof vi.fn> } = {
+        const storage: {
+          getConversation: ReturnType<typeof vi.fn>;
+          countMessages: ReturnType<typeof vi.fn>;
+        } = {
+          getConversation: vi.fn().mockResolvedValue(null),
           // The adoption gate counts first (empty); the re-key counts again, and the row is re-typed
           // while THAT count is read.
           countMessages: vi.fn(async () => {
@@ -1354,6 +1365,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           const g = emptyConversation(dmGroup, {
             lifecycle: 'active',
             conversationType: 'group',
+            neutralPlaceholder: true,
             name: dmGroup,
             contactName: dmGroup,
           });
@@ -1371,6 +1383,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           const g = emptyConversation(dmGroup, {
             lifecycle: 'pending',
             conversationType: 'group',
+            neutralPlaceholder: true,
             name: dmGroup,
             contactName: dmGroup,
             nameAt: 9,
@@ -1389,6 +1402,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           const g = emptyConversation(dmGroup, {
             lifecycle: 'pending',
             conversationType: 'group',
+            neutralPlaceholder: true,
             name: 'Projet',
             contactName: 'Projet',
           });
@@ -1424,6 +1438,56 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           expect(deps.conversations.get(dmGroup)?.name).toBe('Projet');
         });
 
+        it('an unnamed INVITEE group (pending, name = id, undated, but NO marker) is never promoted (round 11)', async () => {
+          const g = emptyConversation(dmGroup, {
+            lifecycle: 'pending',
+            conversationType: 'group',
+            name: dmGroup,
+            contactName: dmGroup,
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, g]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+        });
+
+        it('a Welcome that resolves a marked placeholder as a GROUP clears the marker', async () => {
+          const placeholder = emptyConversation(dmGroup, {
+            lifecycle: 'pending',
+            conversationType: 'group',
+            name: dmGroup,
+            contactName: dmGroup,
+            neutralPlaceholder: true,
+          } as never);
+          const deps = await deliverDmWelcome(
+            [[dmGroup, placeholder]],
+            {},
+            { name: 'x', isGroup: true },
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+          expect(deps.conversations.get(dmGroup)?.neutralPlaceholder).toBeUndefined();
+        });
+
+        it('an UNREADABLE store: the Welcome neither promotes nor saves over the stored row (round 11)', async () => {
+          const storage = { getConversation: vi.fn().mockRejectedValue(new Error('db locked')) };
+          const saveConversation = vi.fn(async () => {});
+          const deps = await deliverDmWelcome(
+            [],
+            { storage, saveConversation },
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(saveConversation).not.toHaveBeenCalled();
+          expect(deps.conversations.get(dmGroup)?.conversationType).not.toBe('direct');
+        });
+
         it('the early PLACEHOLDER is promoted, and leaves its group-only fields behind', async () => {
           const placeholder = emptyConversation(dmGroup, {
             lifecycle: 'pending',
@@ -1434,6 +1498,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
             awaitingAdmission: true,
             historyFloor: 5,
             lastMessageAt: 77,
+            neutralPlaceholder: true,
           } as never);
           const deps = await deliverDmWelcome(
             [[dmGroup, placeholder]],

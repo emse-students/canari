@@ -116,6 +116,8 @@ export function mergeFcmMessagesIntoConversations(
               displayName: placeholder.name,
             },
         lastMessageAt: placeholder.updatedAt,
+        // The same durable marker the storage got (`fcmCache.ts`): a neutral draw is a placeholder.
+        neutralPlaceholder: neutral || placeholder.neutralPlaceholder === true,
       });
       conversations.set(convoId, convo);
     }

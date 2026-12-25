@@ -220,7 +220,11 @@ export interface FcmCacheInjection {
 export type PushPlaceholderIdentity = Omit<ConversationIdentity, 'displayName'> & { name: string };
 
 /** One placeholder row, as both stores must see it. */
-export type PushPlaceholder = PushPlaceholderIdentity & { updatedAt: number };
+export type PushPlaceholder = PushPlaceholderIdentity & {
+  updatedAt: number;
+  /** The row is a NEUTRAL placeholder (`ConversationMeta.neutralPlaceholder`): persisted and drawn so. */
+  neutralPlaceholder?: true;
+};
 
 /** One file the native side moved aside for a take: its name, and its size when read. */
 interface TakenFile {
@@ -434,9 +438,16 @@ async function consumeFcmCacheOnce(
           `[FCM_CACHE] ${entry.groupId.slice(0, 8)}... is held here: its placeholder is neutral, not a DM from the push flag`
         );
       }
+      // THE DURABLE MARKER travels with the neutral placeholder, in both stores: a stored row keeps the
+      // one it has, a new row gets it only when it is neutral (type unknown, labelled by its id).
+      const marked = stored
+        ? stored.neutralPlaceholder === true
+        : neutral ||
+          (pushIdentity.conversationType === undefined && pushIdentity.name === entry.groupId);
       const placeholder: PushPlaceholder = {
         ...(neutral ? { name: entry.groupId, contactName: entry.groupId } : pushIdentity),
         updatedAt: entry.timestamp,
+        ...(marked ? { neutralPlaceholder: true as const } : {}),
       };
       // ONLY `name` REACHES STORAGE, AND THAT IS NOT A LOSS - `ConversationMeta` has no type and no
       // peer column, so the name IS the persisted identity and `deriveConversationIdentity` reads it
@@ -451,6 +462,7 @@ async function consumeFcmCacheOnce(
         lifecycle: 'pending',
         name: placeholder.name,
         updatedAt: placeholder.updatedAt,
+        ...(placeholder.neutralPlaceholder ? { neutralPlaceholder: true as const } : {}),
       });
       // RECORDED ONLY ON THE PATH THAT WROTE IT, so the caller cannot be handed a label for a row
       // that does not exist: a throw below leaves neither store carrying this group.

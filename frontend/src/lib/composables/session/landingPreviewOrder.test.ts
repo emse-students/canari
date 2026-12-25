@@ -216,3 +216,11 @@ describe('the held-group question at the push placeholders (round 9)', () => {
     expect(landing).not.toMatch(/getLocalGroups\(\)\.includes\(groupId\)/);
   });
 });
+
+describe('ONE plaintext guard for every taker of the push cache (round 11)', () => {
+  it('the login registers its guard and the landing effect asks it, with no weaker copy of its own', () => {
+    expect(auth).toContain('registerPlaintextGuard(mayWritePlaintext);');
+    expect(landing).toContain('mayWritePushPlaintext(selfId, globalSession.userId)');
+    expect(landing).not.toContain('() => true,');
+  });
+});

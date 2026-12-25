@@ -20,6 +20,7 @@ import {
   directTreeVerdict,
   lacksEvidenceOfGroup,
   reconfirmDirectRowFromTree,
+  withoutPlaceholderMark,
 } from '$lib/utils/chat/directTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
@@ -983,6 +984,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             identity: { contactName: joinedGroupId, displayName: joinedGroupId },
             lastMessageAt: seed,
             admittedAt: seed,
+            // THE DURABLE FACT that makes this row promotable to a DM: it was created as a placeholder,
+            // and the resolution below (or any group evidence) clears it.
+            neutralPlaceholder: true,
           })
         );
         if (!storeUnreadable) {
@@ -1044,7 +1048,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // H3: under the per-group lock so it does not interleave with a concurrent operation on the
       // same group (in-memory message overwrite).
       pendingRekey = await runExclusiveForGroup(joinedGroupId, () =>
-        upsertConversation(joinedGroupId, groupMeta, sender, userId, deps, seed)
+        upsertConversation(joinedGroupId, groupMeta, sender, userId, deps, seed, storeUnreadable)
       );
 
       // Replay buffered messages (commits that arrived before the Welcome).
@@ -1799,6 +1803,17 @@ async function handleKnownGroup({
         // dispatch may still decline the event - most of them are addressed - but the dispatch itself
         // is a fact, and a fact nobody records is one the next reader has to reproduce.
         log(`[MLS] System event '${event}' from ${sender.slice(0, 8)} in ${convoKey.slice(0, 8)}…`);
+        // A MEMBER NOTICE IS GROUP EVIDENCE: a row created as a placeholder stops being a promotion
+        // candidate the moment one lands (the name statements clear it where they date the name).
+        if (MEMBER_NOTICE_EVENTS.has(event)) {
+          const marked = conversations.get(convoKey);
+          if (marked?.neutralPlaceholder) {
+            conversations.set(convoKey, withoutPlaceholderMark(marked));
+            log(
+              `[MLS] ${convoKey.slice(0, 8)}… placeholder marker cleared by the member notice '${event}'`
+            );
+          }
+        }
         try {
           await handleSystemEvent(event, data, {
             ...deps,
@@ -2214,10 +2229,21 @@ async function upsertConversation(
   senderNorm: string,
   userId: string,
   deps: MessageHandlerDeps,
-  seed: number | undefined
+  seed: number | undefined,
+  /** The stored row of the joined group could not be read: nothing is promoted and nothing is saved. */
+  storeUnreadable = false
 ): Promise<PendingRekey | null> {
   const { conversations, saveConversation } = deps;
   let pendingRekey: PendingRekey | null = null;
+  if (storeUnreadable) {
+    // A FAILED READ IS NOT "NO STORED ROW" (as `writeRowForHeldGroup`): `saveConversation` is an
+    // INSERT OR REPLACE, so resolving the row now could wipe a stored named group's name, dates,
+    // watermarks and floor. The restore owns the row; the in-memory placeholder stays unsaved.
+    deps.log(
+      `[WELCOME] ${joinedGroupId.slice(0, 8)}... stored row unreadable - the row is neither resolved nor saved, the restore owns it`
+    );
+    return null;
+  }
 
   // "MES NOTES": another device of this account added this one. No peer to find - the server's
   // `kind` says so, and the name/roster resolution below would read it as a 1:1 with an unresolved
@@ -2471,7 +2497,7 @@ async function upsertConversation(
       `[WELCOME] group ${joinedGroupId.slice(0, 8)}... admittedAt ${rejoin ? 'rejoin takes the seed' : 'kept write-once'}`
     );
     const joinedFrom = (base: Conversation): Conversation => ({
-      ...base,
+      ...withoutPlaceholderMark(base),
       id: joinedGroupId,
       name: displayName,
       lifecycle: 'active' as const,
@@ -2510,6 +2536,7 @@ async function upsertConversation(
           buildConversationRow({
             id: joinedGroupId,
             lifecycle: 'active',
+            neutralPlaceholder: false,
             ...(prior ? { existing: prior } : {}),
             identity: {
               conversationType: 'direct',
@@ -2589,6 +2616,8 @@ async function upsertConversation(
       buildConversationRow({
         id: joinedGroupId,
         lifecycle: 'active',
+        // THE WELCOME RESOLVED THE ROW: the placeholder marker is spent, whatever it became.
+        neutralPlaceholder: false,
         ...(prior ? { existing: prior } : {}),
         identity: {
           conversationType: isDirect ? 'direct' : 'group',
@@ -2613,6 +2642,13 @@ async function upsertConversation(
   undismissAfterJoin(joinedGroupId, deps);
   return pendingRekey;
 }
+
+/** The system events that are member notices: group evidence for a placeholder row. */
+const MEMBER_NOTICE_EVENTS: ReadonlySet<string> = new Set([
+  'memberAdded',
+  'memberRemoved',
+  'memberLeft',
+]);
 
 /** The row of a group re-typed as a DM: what only a group has (avatar, admission wait) is left behind. */
 function withoutGroupOnlyFields(row: Conversation): Conversation {

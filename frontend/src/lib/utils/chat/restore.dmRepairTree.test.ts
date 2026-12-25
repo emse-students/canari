@@ -80,10 +80,20 @@ async function boot(
 }
 
 describe('the boot DM repair', () => {
-  it('re-types an ACTIVE neutral placeholder (name = id, no dated name) when the tree is this account plus the peer', async () => {
-    const row = await boot(async () => ['u1', 'alice'], GROUP);
+  it('re-types a MARKED neutral placeholder (name = id, no dated name) when the tree is this account plus the peer', async () => {
+    const row = await boot(async () => ['u1', 'alice'], GROUP, { neutralPlaceholder: true });
     expect(row?.conversationType).toBe('direct');
     expect(row?.directPeerId).toBe('alice');
+    expect(row?.neutralPlaceholder).toBeUndefined();
+    expect(
+      bootSaved.every((m) => (m as { neutralPlaceholder?: boolean }).neutralPlaceholder !== true)
+    ).toBe(true);
+  });
+
+  it('NEVER promotes an UNMARKED row whose name is its id (an invitee unnamed group, a demoted row) (round 11)', async () => {
+    const row = await boot(async () => ['u1', 'alice'], GROUP);
+    expect(row?.conversationType ?? 'group').toBe('group');
+    expect(bootSaved).toEqual([]);
   });
 
   it('NEVER promotes a named group the server lists as a 1:1, whatever the tree says (round 10)', async () => {
@@ -94,9 +104,11 @@ describe('the boot DM repair', () => {
   });
 
   it('NEVER promotes a row with a dated name, even when the name is the id (round 10)', async () => {
-    const row = await boot(async () => ['u1', 'alice'], 'Projet', { nameAt: 5 });
+    const row = await boot(async () => ['u1', 'alice'], GROUP, {
+      nameAt: 5,
+      neutralPlaceholder: true,
+    });
     expect(row?.conversationType ?? 'group').toBe('group');
-    expect(row?.name).toBe('Projet');
     expect(bootSaved).toEqual([]);
   });
 
