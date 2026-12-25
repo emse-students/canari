@@ -51,7 +51,7 @@ it), `locale` (first 5 characters), `wakeVersion` (0, 1 MLS frames, 2 envelopes)
 - The row is bound to the session: `X-Session-Id` is the `sid` claim set by nginx. A request with no
   session is refused 400 `SESSION_UNNAMED`. Ending that session deletes this row only.
 - `wakeVersion` and `groupCallVersion` are written on every registration, 0 when absent or unreadable
-  (WARN `[PUSH_REGISTER] ... unreadable`). `wakeCapable` is written beside `wakeVersion` for a rollback.
+  (WARN `[PUSH_REGISTER] ... unreadable`). The legacy `wakeCapable` boolean is no longer written (WP-W3c step 2); its column is dropped by a later held migration.
 - `locale` and `voipToken` are written only when stated, so an older client never erases them.
 - A fresh random secret is generated, its SHA-256 stored, the raw value returned once.
 - In the same transaction `claimDestination` deletes every other row naming the same token or

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { AssociationPermissionFlag as F } from '$lib/associations/api';
 import {
   INSTITUTION_PLATFORM_ADMIN_FIELDS,
+  PLATFORM_ACT_FIELDS,
   PLATFORM_ADMIN_ONLY,
   PROFILE_FORM_FIELDS,
   UPDATE_FIELD_RIGHTS,
@@ -51,6 +52,23 @@ describe('the PATCH :id field table', () => {
     for (const field of PROFILE_FORM_FIELDS) {
       expect(UPDATE_FIELD_RIGHTS[field], field).not.toBe(PLATFORM_ADMIN_ONLY);
     }
+  });
+
+  it("is the server's platform-act list, and only archiving is one the unseated admin keeps (2026-12-24)", () => {
+    const source = readFileSync(fileURLToPath(new URL(SERVER_REL, import.meta.url)), 'utf8');
+    const list = source.slice(source.indexOf('export const PLATFORM_ACT_FIELDS'));
+    const server = [...list.slice(0, list.indexOf('];')).matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    expect(server).toEqual([...PLATFORM_ACT_FIELDS]);
+    const admin = { isGlobalAdmin: true, isSuperAdmin: false };
+    expect(mayWriteFields(['archived'], admin)).toBe(true);
+    // The profile asks the admin to be seated with EDIT_PROFILE, like anyone.
+    expect(mayWriteFields(PROFILE_FORM_FIELDS, admin)).toBe(false);
+    expect(
+      mayWriteFields(PROFILE_FORM_FIELDS, { ...admin, memberPermissions: F.EDIT_PROFILE })
+    ).toBe(true);
+    expect(mayWriteFields(['cotisationEnabled'], admin)).toBe(false);
+    // The platform-admin-only fields stay the admin's, unseated.
+    expect(mayWriteFields(['parentAssociationId', 'documentQuotaBytes'], admin)).toBe(true);
   });
 
   it("keeps an institution's archive to the platform admin, as the server does (2026-12-02)", () => {

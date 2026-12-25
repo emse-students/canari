@@ -65,6 +65,7 @@ describe('categoryOfDataPush', () => {
     ['social_booking_withdrawn', 'bookings'],
     ['social_booking_added', 'bookings'],
     ['social_booking_reminder', 'bookings'],
+    ['social_event_reminder', 'events'],
     ['social_booking_changed', 'bookings'],
     ['social_booking_removed', 'bookings'],
     ['social_booking_new', 'booking_managers'],

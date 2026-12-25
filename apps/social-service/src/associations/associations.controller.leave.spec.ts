@@ -37,10 +37,10 @@ describe('AssociationsController.leaveAssociation - the self-leave route', () =>
       {} as never,
       {} as never
     );
-    // Two parameters, the path's association and the vouched identity: there is no third one
-    // through which a member could name somebody else.
-    expect(leave.length).toBe(2);
+    // The path's association, the vouched identity and the vouched admin header (journaled when an
+    // admin leaves): no parameter through which a member could name somebody else.
+    expect(leave.length).toBe(3);
     await controller.leaveAssociation('asso-a', ' user-1 ');
-    expect(service.leaveAssociation).toHaveBeenCalledWith('asso-a', 'user-1');
+    expect(service.leaveAssociation).toHaveBeenCalledWith('asso-a', 'user-1', false);
   });
 });

@@ -126,12 +126,11 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
   async republish(
     postId: string,
     associationId: string,
-    actorId: string,
-    isGlobalAdmin: boolean
+    actorId: string
   ): Promise<{ postId: string; associationId: string; newlyReached: number }> {
     const post = await this.loadRepublishable(postId);
     await this.assertTarget(post, associationId);
-    if (!(await this.associations.canPostAs(actorId, associationId, { isGlobalAdmin }))) {
+    if (!(await this.associations.canPostAs(actorId, associationId))) {
       this.logger.debug(
         `[REPOST] ${actorId.slice(0, 8)} may not publish as ${associationId.slice(0, 8)}`
       );

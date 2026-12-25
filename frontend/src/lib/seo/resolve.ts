@@ -100,6 +100,11 @@ const LEGAL_SEO: Record<string, () => SeoMeta> = {
     description: m.seo_legal_child_safety_description(),
     path: '/legal/child-safety',
   }),
+  '/legal/ce-que-voit-le-serveur': () => ({
+    title: m.legal_server_sees_title(),
+    description: m.seo_legal_server_sees_description(),
+    path: '/legal/ce-que-voit-le-serveur',
+  }),
   '/legal/miconnect': () => ({
     title: m.legal_miconnect_title(),
     description: m.seo_legal_miconnect_description(),

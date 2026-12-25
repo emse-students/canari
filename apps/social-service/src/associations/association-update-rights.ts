@@ -85,3 +85,11 @@ export function rightsAskedBy(
   }
   return { flags, platformAdmin, unknown };
 }
+
+/**
+ * The `PATCH :id` fields that are a PLATFORM-LEVEL act, which the platform administrator keeps
+ * without being a member (owner, 2026-12-24: "create or archive an entity"). Every other field asks
+ * the admin for membership with its own right, like anyone: the admin seats themselves first. The
+ * client mirrors it in `updateFields.ts` (`updateFields.test.ts` reads this file).
+ */
+export const PLATFORM_ACT_FIELDS: readonly string[] = ['archived'];

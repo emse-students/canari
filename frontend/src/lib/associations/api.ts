@@ -133,10 +133,13 @@ export const BDE_ONLY_FLAGS: ReadonlySet<AssociationPermissionFlag> = new Set([
  * `AssociationsService.mayAct`, and the ONLY shape any screen should use to gate an association
  * control.
  *
- * Three tiers, widest first: the platform administrator, who holds every association right whether
- * or not they are a member; the cross-association super-admin, minus `SUPER_ADMIN_EXCLUDED_FLAGS`;
- * then the user's own bitmask in that association. `memberPermissions` is undefined for a
- * non-member - and never for the caller's own row, which `listMembers` always returns in full.
+ * Three tiers, widest first: the platform administrator, who holds the right ONLY for a platform act
+ * (`platformAct`: archiving, the Lydia account) - everywhere else they must be seated like anyone,
+ * with the flag (owner, 2026-12-24, elevation); the cross-association super-admin, minus
+ * `SUPER_ADMIN_EXCLUDED_FLAGS` and minus the entity's own reads (`membersOnly`: documents, vault,
+ * notes, exports, form answers); then the user's own bitmask in that association.
+ * `memberPermissions` is undefined for a non-member - and never for the caller's own row, which
+ * `listMembers` always returns in full.
  *
  * It exists because the same three-line expression was written out six times on the association
  * edit page alone, once WITHOUT the super-admin tier - which is how a control the API accepts came
@@ -150,11 +153,16 @@ export function mayActOnAssociation(
     memberPermissions?: number;
     /** The entity's kind: a flag its kind excludes (`TYPE_EXCLUDED_FLAGS`) is held by nobody. */
     assoType?: Association['type'];
+    /** A platform-level act the admin keeps without a seat (the server's `platformAct`). */
+    platformAct?: boolean;
+    /** The entity's own members' reads: neither the admin nor the BDE tier passes unseated. */
+    membersOnly?: boolean;
   }
 ): boolean {
   if (ctx.assoType && (TYPE_EXCLUDED_FLAGS[ctx.assoType] & flag) !== 0) return false;
-  if (ctx.isGlobalAdmin) return true;
-  if (ctx.isSuperAdmin && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0) return true;
+  if (ctx.isGlobalAdmin && ctx.platformAct && !ctx.membersOnly) return true;
+  if (ctx.isSuperAdmin && !ctx.membersOnly && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0)
+    return true;
   return hasPermissionFlag(ctx.memberPermissions ?? 0, flag);
 }
 
@@ -484,6 +492,10 @@ export interface AssociationCalendarEvent {
   rejectionReason: string | null;
   /** Same-association form (optional). */
   linkedFormId: string | null;
+  /** The organiser's "Inscription" (owner, 2026-12-24); absent from an older server = none. */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode, or null. */
+  participantLimit?: number | null;
   /** Poster/banner image URL (public, served via media-service). */
   imageUrl: string | null;
   /** The ACCEPTED co-organisers (D39); one asked and not yet answering is not here. */
@@ -535,6 +547,10 @@ export interface CreateAssociationCalendarEventPayload {
   presentation?: AssociationCalendarEventPresentation;
   /** MANDATORY when the owner is an institution, refused otherwise (owner, 2026-11-13). */
   reach?: InstitutionReach;
+  /** The organiser's "Inscription" (owner, 2026-12-24): omitted = none. */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode. */
+  participantLimit?: number | null;
 }
 
 export interface UpdateAssociationCalendarEventPayload {
@@ -548,6 +564,10 @@ export interface UpdateAssociationCalendarEventPayload {
   presentation?: AssociationCalendarEventPresentation;
   /** An institution's reach, replaced both ways; omitted leaves it as stored (organiser side). */
   reach?: InstitutionReach;
+  /** The organiser's "Inscription"; omitted leaves it as stored (an older client never resets it). */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode; `null` removes it, omitted leaves it as stored. */
+  participantLimit?: number | null;
   linkedFormId?: string | null;
   /**
    * The co-organisers the form now names, accepted and pending included (D39): a new one is asked,

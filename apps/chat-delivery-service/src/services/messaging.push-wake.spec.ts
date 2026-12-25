@@ -69,7 +69,7 @@ describe('MessagingService - the wake-up push', () => {
       apns?: { payload: Record<string, unknown>; headers: Record<string, string> };
     };
 
-  const token = (platform: 'android' | 'ios', capable: boolean, wakeCapable = capable) => ({
+  const token = (platform: 'android' | 'ios', capable: boolean) => ({
     id: 1,
     userId: 'u1',
     deviceId: 'pixel',
@@ -77,7 +77,6 @@ describe('MessagingService - the wake-up push', () => {
     platform,
     locale: 'fr',
     wakeVersion: capable ? 1 : 0,
-    wakeCapable,
   });
 
   beforeEach(async () => {
@@ -112,12 +111,6 @@ describe('MessagingService - the wake-up push', () => {
     await send();
     expect(sent().data).toEqual({ type: 'wake', queuedMessageId: queued.id, silent: 'false' });
     expect(sent().apns).toBeUndefined();
-  });
-
-  it('wakes a version-1 row whose legacy wakeCapable is false: wakeVersion alone decides (WP-W3c)', async () => {
-    pushTokenRepo.find.mockResolvedValue([token('android', true, false)]);
-    await send();
-    expect(sent().data).toEqual({ type: 'wake', queuedMessageId: queued.id, silent: 'false' });
   });
 
   it('sends an iOS wake alert that names neither the conversation nor the sender', async () => {

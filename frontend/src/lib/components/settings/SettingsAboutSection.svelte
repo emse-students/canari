@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Download, FileText, Scale, Send } from '@lucide/svelte';
+  import { Download, Eye, FileText, Scale, Send } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     getClientAppVersion,
@@ -149,7 +149,7 @@
       <p class="text-text-muted text-sm">{m.settings_about_up_to_date()}</p>
     {/if}
 
-    <div class="border-cn-border border-t pt-4">
+    <div class="border-cn-border flex flex-wrap gap-2 border-t pt-4">
       <Button
         variant="secondary"
         href="/settings/principes"
@@ -158,6 +158,16 @@
       >
         <Scale size={16} />
         {m.settings_principles_label()}
+      </Button>
+      <!-- A calm second entry: what the server can and cannot read. Never a banner or a prompt. -->
+      <Button
+        variant="secondary"
+        href="/legal/ce-que-voit-le-serveur"
+        aria-label={m.settings_server_sees_aria()}
+        data-server-sees-link
+      >
+        <Eye size={16} />
+        {m.settings_server_sees_label()}
       </Button>
     </div>
 

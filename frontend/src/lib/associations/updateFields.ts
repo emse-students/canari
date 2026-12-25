@@ -47,6 +47,13 @@ export const UPDATE_FIELD_RIGHTS: Record<UpdateField, UpdateFieldRight> = {
  */
 export const INSTITUTION_PLATFORM_ADMIN_FIELDS: readonly UpdateField[] = ['archived'];
 
+/**
+ * The fields that are a PLATFORM-LEVEL act, which the platform administrator keeps without being a
+ * member (owner, 2026-12-24: archive an entity) - the mirror of the server's `PLATFORM_ACT_FIELDS`.
+ * Every other field asks the admin to be seated with its own right, like anyone.
+ */
+export const PLATFORM_ACT_FIELDS: readonly UpdateField[] = ['archived'];
+
 /** The fields the profile form sends: what `editRights().profile` is computed from. */
 export const PROFILE_FORM_FIELDS: readonly UpdateField[] = [
   'name',
@@ -73,6 +80,9 @@ export function mayWriteFields(
     const right = UPDATE_FIELD_RIGHTS[field];
     return right === PLATFORM_ADMIN_ONLY || adminOnly
       ? ctx.isGlobalAdmin
-      : mayActOnAssociation(right, ctx);
+      : mayActOnAssociation(right, {
+          ...ctx,
+          platformAct: PLATFORM_ACT_FIELDS.includes(field),
+        });
   });
 }

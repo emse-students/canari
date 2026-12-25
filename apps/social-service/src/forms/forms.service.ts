@@ -43,7 +43,7 @@ import {
 } from './form-window';
 import { formsAskedStillOpen, keepFormOpen } from './stale-open-forms';
 import { FORM_DRAFT, FORM_PUBLISHED, respondentFormWhere, type FormStatus } from './form-status';
-import { managesForm, rewritesForm } from './form-ownership';
+import { managesForm, managesFormInside, readsFormAnswers, rewritesForm } from './form-ownership';
 import {
   FORM_CHANGED_SINCE_REVISION,
   FORM_DRAFT_CONFLICT,
@@ -1178,7 +1178,9 @@ export class FormsService {
   }
 
   private async createNew(input: CreateFormDto, isGlobalAdmin: boolean) {
-    if (input.associationId && !isGlobalAdmin) {
+    // A form is made AS an association by its own members only: a platform admin seats themselves
+    // with MANAGE_FORMS first (owner, 2026-12-24).
+    if (input.associationId) {
       await this.assertManagesAssociationForms(input.ownerId!, input.associationId, 'create');
     }
     // A DRAFT is asked for by a client that publishes separately; a client that predates drafts
@@ -1470,7 +1472,7 @@ export class FormsService {
     // Who created the form is its managers' to read: a respondent is shown the form, never its
     // creator (an anonymous post's form would otherwise name a candidate author). Asked ONCE: the
     // read verdict already holds the answer where it had to ask it (a draft, an archived association).
-    const manages = read.manages ?? (await this.managesForm(form, viewer));
+    const manages = read.manages ?? (await this.managesFormHere(form, viewer));
     const { ownerId, ...served } = form;
     return {
       ...served,
@@ -1554,7 +1556,9 @@ export class FormsService {
         where: respondentFormWhere(form.id),
       }));
     if (reachable) return { readable: true };
-    const manages = await this.managesForm(form, viewer);
+    // A draft or an archived association's form is read INSIDE the form (owner, 2026-12-24): the
+    // platform admin, unseated, regulates it (close, delete) and does not read it or its creator.
+    const manages = await this.managesFormHere(form, viewer);
     return { readable: manages, manages };
   }
 
@@ -1725,7 +1729,42 @@ export class FormsService {
   async assertFormManager(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
     if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+    if (await managesFormInside(form, { userId }, this.mayActFor)) return form;
+    this.logger.log(
+      `[FORMS] manage of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} acts inside no form of its own (admin=${isGlobalAdmin})`
+    );
+    throw new ForbiddenException(formAreaRefusal('FORM_MANAGE_FORBIDDEN'));
+  }
+
+  /**
+   * The REGULATION gate (close, reopen, keep open, delete - the platform admin's recourse, owner
+   * 2026-12-24, decision 3): `managesForm`, which the platform admin passes without membership.
+   * Returns the form.
+   */
+  async assertFormRegulator(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
+    const form = await this.formRepo.findOne({ where: { id: formId } });
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (await this.managesForm(form, { userId, isGlobalAdmin })) return form;
+    throw new ForbiddenException(formAreaRefusal('FORM_MANAGE_FORBIDDEN'));
+  }
+
+  /**
+   * The ANSWERS gate (read, export, a respondent's file; owner, 2026-12-24, decisions 3 and 5): only
+   * the form's own managers (`readsFormAnswers`) - NOT the platform admin, NOT the parent BDE's
+   * super-admin, unless they seated themselves with `MANAGE_FORMS`. Typed 403
+   * `FORM_MANAGE_FORBIDDEN`, logged. Returns the form.
+   */
+  async assertFormAnswersReader(
+    formId: string,
+    userId: string,
+    isGlobalAdmin: boolean
+  ): Promise<Form> {
+    const form = await this.formRepo.findOne({ where: { id: formId } });
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+    if (await readsFormAnswers(form, { userId }, this.mayActFor)) return form;
+    this.logger.log(
+      `[FORMS] answers of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not one of its managers (admin=${isGlobalAdmin})`
+    );
     throw new ForbiddenException(formAreaRefusal('FORM_MANAGE_FORBIDDEN'));
   }
 
@@ -1754,7 +1793,7 @@ export class FormsService {
     userId: string,
     associationId: string,
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: { isGlobalAdmin?: boolean; platformAct?: boolean; withoutGoverningBde?: boolean }
   ) => this.associationsService.mayAct(userId, associationId, flag, opts);
 
   /**
@@ -1770,6 +1809,18 @@ export class FormsService {
     return managesForm(form, viewer, (userId, associationId, flag, opts) =>
       this.associationsService.mayAct(userId, associationId, flag, opts)
     );
+  }
+
+  /**
+   * Whether `viewer` is INSIDE the form (`managesFormInside`): the read of a form no respondent
+   * reaches and of its creator (`ownerId`). Seated members and the parent BDE's super-admin, never
+   * the platform admin without a seat.
+   */
+  private async managesFormHere(
+    form: Form,
+    viewer: { userId: string; isGlobalAdmin: boolean } | undefined
+  ): Promise<boolean> {
+    return managesFormInside(form, viewer, this.mayActFor);
   }
 
   /**
@@ -1852,10 +1903,9 @@ export class FormsService {
         message: 'The association this draft is moved to does not exist.',
       });
     }
-    if (!isGlobalAdmin) {
-      for (const side of [stored, next]) {
-        if (side) await this.assertManagesAssociationForms(userId, side, `move of ${formLabel}`);
-      }
+    // Both sides ask membership with MANAGE_FORMS, the platform admin included (owner, 2026-12-24).
+    for (const side of [stored, next]) {
+      if (side) await this.assertManagesAssociationForms(userId, side, `move of ${formLabel}`);
     }
     this.logger.log(
       `[FORMS] draft ${formLabel} moved: association ${move} by user=${userId.slice(0, 8)}${isGlobalAdmin ? ' (global admin)' : ''}`
@@ -2585,7 +2635,7 @@ export class FormsService {
    * already archived form is a no-op that still answers ok.
    */
   async delete(formId: string, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRegulator(formId, userId, isGlobalAdmin);
     // ONE transaction: an anonymous form's waiting answers are released under its lock, which a plain
     // manager would drop at once (`releaseHeldAnswersUnderLock` refuses to run without one).
     await this.formRepo.manager.transaction('READ COMMITTED', (m) =>
@@ -2607,7 +2657,7 @@ export class FormsService {
    * opening is still to come is refused (`FORM_CLOSE_NOT_OPEN_YET`).
    */
   async setClosed(formId: string, closed: boolean, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRegulator(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const now = new Date();
     const alreadyClosed = !!form.closedAt && new Date(form.closedAt) <= now;
@@ -2693,7 +2743,7 @@ export class FormsService {
    * `assertFormManager`; a form nobody asked about is left as it is (`changed: false`).
    */
   async keepOpen(formId: string, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRegulator(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const changed = await keepFormOpen(this.formRepo.manager, formId, new Date());
     this.logger.log(`[FORMS] keep open form=${formId.slice(0, 8)} by=${userId.slice(0, 8)}`);
@@ -2712,7 +2762,7 @@ export class FormsService {
     const sub = await this.submissionRepo.findOne({ where: { id: submissionId } });
     if (!sub) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (sub.userId === callerId) return;
-    await this.assertFormManager(sub.formId, callerId, isGlobalAdmin);
+    await this.assertFormAnswersReader(sub.formId, callerId, isGlobalAdmin);
   }
 
   /**
@@ -7883,9 +7933,16 @@ export class FormsService {
     return { ok: true, status: promoted.status };
   }
 
-  /** Lists submissions waiting for cash validation on a given form. Requires form manager rights. */
+  /**
+   * Lists submissions waiting for cash validation on a given form. The rows carry the answers and
+   * the respondent's identity, so it is the ANSWERS gate (owner, 2026-12-24): the form's own
+   * managers, not the platform admin nor the parent BDE's super-admin unless seated.
+   */
   async listPendingCash(formId: string, callerId: string, isGlobalAdmin: boolean) {
-    await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    this.logger.debug(
+      `[FORMS] pending cash of ${formId.slice(0, 8)} asked, admin=${isGlobalAdmin}`
+    );
+    await this.assertFormAnswersReader(formId, callerId, isGlobalAdmin);
     const rows = await this.submissionRepo.find({
       where: { formId, paymentStatus: 'pending_cash' },
       order: { createdAt: 'ASC' },

@@ -274,6 +274,25 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // entry. Both are read until that entry exists, then the signed chain says them.
   'vss_dispositifs.rootUserId': { action: 'anonymise' },
   'vss_dispositifs.createdBy': { action: 'anonymise' },
+  // Migration 250: a person's participation in an agenda event (docs/wiki/event-participation.md): the
+  // row IS personal data (who takes part in what) and goes with the account, as does their default delay.
+  'event_participants.userId': { action: 'delete' },
+  'event_participants.id': NO_ACCOUNT('the row key, deleted with its row'),
+  'event_participants.eventId': NO_ACCOUNT('the event the row is about, deleted with its row'),
+  'event_participants.occurrenceKey': NO_ACCOUNT('the session of a series, deleted with its row'),
+  'event_participants.reminderMinutes': NO_ACCOUNT(
+    "the person's own reminder delay, deleted with its row"
+  ),
+  'event_participants.reminderSetAt': NO_ACCOUNT('when the delay was chosen, deleted with its row'),
+  'event_participants.reminderSentAt': NO_ACCOUNT(
+    'when the reminder was claimed, deleted with its row'
+  ),
+  'event_participants.createdAt': NO_ACCOUNT('when the person joined, deleted with its row'),
+  'user_event_reminder_default.userId': { action: 'delete' },
+  'user_event_reminder_default.reminderMinutes': NO_ACCOUNT(
+    'the delay itself, deleted with its row'
+  ),
+  'user_event_reminder_default.updatedAt': NO_ACCOUNT('a date, deleted with its row'),
   // Migration 245: the pairing mailbox of a referent's PC. SHORT-LIVED rows (expiry in minutes); the account
   // column goes with its row on the PC's acknowledgement or at expiry, and here with the account.
   'vss_pairing_owners.userId': { action: 'delete' },
@@ -942,6 +961,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     // The messages go with their owner row (ON DELETE CASCADE).
     label: 'vss_pairing_owners',
     sql: `DELETE FROM vss_pairing_owners WHERE "userId" = $1`,
+  },
+  { label: 'event_participants', sql: `DELETE FROM event_participants WHERE "userId" = $1` },
+  {
+    label: 'user_event_reminder_default',
+    sql: `DELETE FROM user_event_reminder_default WHERE "userId" = $1`,
   },
   {
     label: 'gallery_notice_invitations',
