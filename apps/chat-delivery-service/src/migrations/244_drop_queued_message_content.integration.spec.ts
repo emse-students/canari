@@ -44,6 +44,8 @@ maybe('migration 244 drops queued_message.content, against PostgreSQL', () => {
     });
     await ds.initialize();
     await ds.query(`CREATE SCHEMA ${schema}`);
+    // A hand-written table is enough: the real baseline (baseline.sql:468 is its only mention of
+    // `content`) has no index, view or constraint on the column, so nothing else can interfere.
     await ds.query(
       `CREATE TABLE queued_message (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          "recipientId" varchar(255) NOT NULL, "deviceId" varchar NOT NULL, proto varchar,

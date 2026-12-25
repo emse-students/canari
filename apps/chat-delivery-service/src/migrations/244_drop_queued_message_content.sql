@@ -11,12 +11,14 @@
 --   SELECT count(*) FROM queued_message WHERE content IS NOT NULL;
 --
 -- WHY IT IS SAFE NOW. The unmapping (#5326) is an ancestor of `prod-released` (`v1.12.3`), and dev
--- serves an image carrying it. Migrations apply BEFORE the rolling replacement, and the previous
--- image names `"content"` in its queue INSERTs and SELECTs: with the unmapping already in production
--- the old container keeps working during the window. `migration-drop-column.test.mjs` fails a drop
+-- serves an image carrying it (dev floor: `v1.12.3-alpha.6`). Migrations apply BEFORE the rolling
+-- replacement, and the image before the unmapping (before `v1.12.3-alpha.6`) names `"content"` in its
+-- queue INSERTs and SELECTs: with the unmapping already in production the old container keeps working
+-- during the window. `migration-drop-column.test.mjs` fails a drop
 -- of a column `prod-released` still maps.
 --
--- ROLLBACK FLOOR, FOR GOOD. No image older than `v1.12.3` (the stable carrying the unmapping) may
+-- ROLLBACK FLOOR, FOR GOOD. No image older than `v1.12.3` (the stable carrying the unmapping; on dev, older than
+-- `v1.12.3-alpha.6`) may
 -- serve after this has run: it would fail every queue INSERT and SELECT on the missing column. The
 -- shape comes back with
 --   ALTER TABLE queued_message ADD COLUMN IF NOT EXISTS "content" varchar NULL;
