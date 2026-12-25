@@ -6752,6 +6752,29 @@ send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<pro
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
 
+### The other push entry points answer a typed cause too (1.12.5)
+
+Seven more `Java_fr_emse_canari_*` entry points answered a bare boolean: the key-group join's
+`nativeKeyGroupJoinSettle` and `nativeFinishKeyGroupJoin`, the pending-DB sweep
+`nativeProcessBackgroundTasks`, the outbox mirror's `nativeWriteOutboxMirror`,
+`nativeAppendOutboxJournal` and `nativeFoldOutboxMirror`, and `nativeAppendPushLog`. Each now answers
+ONE token, `ok`, `declined:<cause>` or `failed:<cause>` (`mobile/native_answer.rs`, a closed cause
+enum per entry point), and the Kotlin caller logs the cause it gets (`NativePushAnswer.describe`).
+The cause is chosen where it is thrown, as a type: `finish_key_group_join` and `cleanup_pending_db`
+return a `Failure<Cause>`, and so does the ledger edit under the settle (`with_ledger`: `lock-poisoned`,
+`ledger-unreadable`, `ledger-unwritable`); the outbox mirror's and the push log's inner functions fail
+only from the file system, so their single `io` cause is named at the shim. A string the shim cannot
+build is logged in Rust too (`native_answer::jni_token`), and `NativePushLog` says each distinct
+cause once. `declined` is a refusal that is a FACT, never logged as an
+error: only the settle has one, `slot-moved` (a switch parked the ledger; the state is elsewhere).
+The SAME refusal in the finish is `failed:slot-moved`, because there the server already holds this
+device's leaf. A token outside the entry's sets (a newer build, a null, a cause of another kind or
+entry) is `Unreadable`, said at error with the raw text. The contract is
+`libs/contracts/native-push-answer.cases.json`, read by the Rust test (`native_answer.rs`) and the
+Kotlin one (`NativePushAnswerTest`); an entry point added to one side only fails both. The predicates
+(`nativeForegroundGuardHolds`, `nativePageRingsInApp`) stay booleans: they answer a fact, not a
+success.
+
 ## The Rust half of a push in a killed Android app logs (1.8.4)
 
 **The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
@@ -6786,9 +6809,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 `log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
 `set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
 
-**Still open.** The same typed answer as the Welcome join
-([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
+**Built since.** The other native entry points that answered a bare boolean answer the same typed token ([above](#the-other-push-entry-points-answer-a-typed-cause-too-1125)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
