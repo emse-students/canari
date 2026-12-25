@@ -34,6 +34,7 @@ const register = (client: MlsDeliveryApi) =>
       keyPackageBase64: 'AAAA',
       notAfterSecs: 2_000_000_000,
       deviceOs: 'web',
+      composedTitlesVersion: 0,
     })
     .catch((e: unknown) => e);
 
