@@ -2488,7 +2488,7 @@ fn apply_catch_up_commits(manager: &mut MlsManager, group_id: &str, commits: &[V
                 continue;
             }
             Ok(mls_core::pending_submission::LoggedCommitSettle::Undecided) => {
-                log::error!("[PushBG] key-based catch-up: the staged commit's record is unreadable, stopping");
+                log::error!("[PushBG] key-based catch-up: the staged commit's fate is undecided (unreadable or contradicting record), stopping");
                 break;
             }
             Ok(_) => {}
@@ -3469,7 +3469,9 @@ mod tests {
             &push,
             PushLanguage::French,
         );
-        assert_ne!(full["kind"], "EpochGap", "{full}");
+        // The frame decrypted (this test frame carries nothing to render), so MLS refused nothing.
+        assert_eq!(full["reason"], "plaintext-not-renderable", "{full}");
+        assert!(full.get("kind").is_none(), "{full}");
     }
 
     /// A COMMIT ahead of the stored state (a PublicMessage) is read from its header the same way.
