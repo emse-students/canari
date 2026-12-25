@@ -1334,7 +1334,7 @@ export async function mergeDirectConversationDuplicates(
   log: (msg: string) => void,
   mlsService: Pick<
     IMlsService,
-    'deleteGroupOnServer' | 'getUserGroups' | 'getGroupMemberIdentities'
+    'deleteGroupOnServer' | 'getUserGroups' | 'getGroupMemberIdentities' | 'getLocalGroups'
   >
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();
@@ -1365,10 +1365,16 @@ export async function mergeDirectConversationDuplicates(
     const serverDirect = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
     // THE TREE IS THE SECOND WITNESS (review of #5363): the server's list and a stored name are the
     // same server's word, so a fold - which moves rows and deletes a group on the server - also
-    // requires each candidate's own MLS tree to be this account plus THIS peer. A tree that is
-    // foreign or unreadable keeps its row out of the fold (an unreadable one is retried next boot).
+    // requires each HELD candidate's own MLS tree to be this account plus THIS peer. A tree that is
+    // not confirmed (third-party, incomplete, unreadable) keeps its row out of the fold.
     const metas: ConversationMeta[] = [];
     for (const m of serverDirect) {
+      // A candidate this device does NOT hold has no tree: it is decided by the existing rule (the
+      // server's word above), never by a read that can only fail and warn at every boot.
+      if (!holdsGroupState(mlsService, m.id)) {
+        metas.push(m);
+        continue;
+      }
       const verdict = await directTreeVerdict(mlsService, m.id, userId);
       if (verdict.state === 'confirmed' && verdict.peer === pairPeer) {
         metas.push(m);

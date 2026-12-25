@@ -10,7 +10,7 @@ import {
   selfConversationIdentity,
 } from './conversations';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
-import { directTreeVerdict, reconfirmDirectRowFromTree } from './directTree';
+import { decideDirectCandidate, directTreeVerdict, reconfirmDirectRowFromTree } from './directTree';
 import { holdsGroupState } from './groupUsability';
 import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
@@ -1017,16 +1017,17 @@ export async function ensureConversationForServerGroup(
   // takes the tree's peer; an `unreadable` tree keeps the name's reading (the verdict logs both).
   if (directPeer && holdsGroupState(mlsService, groupId)) {
     const verdict = await directTreeVerdict(mlsService, groupId, userId);
-    if (verdict.state === 'confirmed') {
-      if (verdict.peer !== directPeer) {
+    // THE SAME DECISION AS THE WELCOME (`decideDirectCandidate`), so the two paths cannot diverge.
+    const decision = decideDirectCandidate(verdict, directPeer);
+    if (decision.direct) {
+      if (verdict.state === 'confirmed' && decision.peer !== directPeer) {
         log(
-          `[DISCOVERY] ${groupIdShort(groupId)} is named for ${directPeer.slice(0, 8)}... but its tree holds ${verdict.peer.slice(0, 8)}...: the tree's peer is used`
+          `[DISCOVERY] ${groupIdShort(groupId)} is named for ${directPeer.slice(0, 8)}... but its tree holds ${decision.peer.slice(0, 8)}...: the tree's peer is used`
         );
       }
-      directPeer = verdict.peer;
-    } else if (verdict.state === 'third-party') {
-      // `directTreeVerdict` already said so: one line per event. An `incomplete` or unreadable tree
-      // proves nothing against a DM: the name's reading stands.
+      directPeer = decision.peer;
+    } else {
+      // `directTreeVerdict` already said so: one line per event.
       drawnAsGroup = true;
       directPeer = null;
     }

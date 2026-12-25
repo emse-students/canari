@@ -25,7 +25,8 @@ import type { SvelteMap } from 'svelte/reactivity';
 import { sendVisibleNotice, type NoticeWriter } from './visibleNotices';
 import { requestReAdd } from '$lib/utils/chat/recovery';
 import { captureGroupReadyAnnouncer } from './groupReadyAnnouncer';
-import { findActiveDirectGroupForPeer } from '$lib/utils/chat/groupSyncEligibility';
+import { findActiveDirectGroupsForPeer } from '$lib/utils/chat/groupSyncEligibility';
+import { directTreeVerdict } from '$lib/utils/chat/directTree';
 import {
   buildConversationRow,
   findDirectConversationByPeer,
@@ -1842,7 +1843,25 @@ async function runStartNewConversation(
   // Names can be "alice::bob" or "bob::alice" - check both orderings.
   try {
     const serverGroups = await mlsService.getUserGroups(userId);
-    const key = findActiveDirectGroupForPeer(serverGroups, userId, contact);
+    // THE SERVER'S FLAG AND NAME ONLY NAME CANDIDATES. A candidate this device HOLDS must be
+    // confirmed by its own MLS tree as a DM with THIS contact, or it is skipped (and a fresh DM is
+    // created if none remains): a foreign group named `me::alice` must never be opened as Alice.
+    // A candidate not held has no tree and keeps the recovery path below.
+    let key: string | null = null;
+    for (const candidate of findActiveDirectGroupsForPeer(serverGroups, userId, contact)) {
+      if (!holdsGroupState(mlsService, candidate)) {
+        key = candidate;
+        break;
+      }
+      const verdict = await directTreeVerdict(mlsService, candidate, userId);
+      if (verdict.state === 'confirmed' && verdict.peer === contact) {
+        key = candidate;
+        break;
+      }
+      log(
+        `[1v1] Server group ${candidate} is not opened as ${contact}: its own tree does not confirm that peer (${verdict.state})`
+      );
+    }
     if (key) {
       log(`[1v1] Existing server group found (${key}) - loading without re-creation.`);
 

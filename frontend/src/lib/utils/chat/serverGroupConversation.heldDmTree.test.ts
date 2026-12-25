@@ -6,7 +6,15 @@
 import type { Conversation } from '$lib/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
-import { forgetDirectReconfirmations, reconfirmDirectRowFromTree } from './directTree';
+import {
+  decideDirectCandidate,
+  directTreeVerdict,
+  forgetDirectReconfirmations,
+  reconfirmDirectRowFromTree,
+} from './directTree';
+import { mergeFcmMessagesIntoConversations } from './fcmMemoryMerge';
+import { Log } from '$lib/utils/Log';
+import { noteGroupTreeChanged } from './groupTreeMembers';
 
 const ME = 'u1';
 const GROUP = 'e4c1f0aa-0000-4000-8000-000000000009';
@@ -79,6 +87,8 @@ describe('discovery of a group this device holds', () => {
 });
 
 describe('reconfirmDirectRowFromTree', () => {
+  beforeEach(() => forgetDirectReconfirmations());
+
   const row = (peer: string) =>
     ({
       id: GROUP,
@@ -143,21 +153,19 @@ describe('reconfirmDirectRowFromTree', () => {
     expect(evicted.row.directPeerId).toBe('alice');
   });
 
-  it('is memoised at the epoch: an unchanged epoch is not re-read, a moved one is', async () => {
+  it('is memoised at the tree-change generation: an unchanged tree is not re-read, a noted change is', async () => {
     forgetDirectReconfirmations();
     const reads = vi.fn(async () => [ME, 'alice']);
-    let epoch = 5;
     const mls = {
       getLocalGroups: () => [GROUP],
       getGroupMemberIdentities: reads,
-      getEpoch: () => epoch,
     } as never;
     const conversations = new Map([[GROUP, row('alice')]]);
     for (let i = 0; i < 3; i++) {
       await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
     }
     expect(reads).toHaveBeenCalledTimes(1);
-    epoch = 6;
+    noteGroupTreeChanged(GROUP, 'a commit');
     await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
     expect(reads).toHaveBeenCalledTimes(2);
   });
@@ -184,6 +192,8 @@ describe('reconfirmDirectRowFromTree', () => {
 });
 
 describe('a known DM row at discovery', () => {
+  beforeEach(() => forgetDirectReconfirmations());
+
   const known = (): Map<string, Conversation> =>
     new Map([
       [
@@ -231,5 +241,58 @@ describe('a known DM row at discovery', () => {
   });
   it('control: for a group NOT held the server flag still re-types', async () => {
     expect((await sweepKnown(false, [], true))?.conversationType).toBe('group');
+  });
+});
+
+describe('the shared candidate decision (Welcome and discovery)', () => {
+  it('confirmed is a DM with the tree peer that may adopt; third-party is a group; incomplete and unreadable keep the named peer and adopt nothing', () => {
+    expect(decideDirectCandidate({ state: 'confirmed', peer: 'bob' }, 'alice')).toEqual({
+      direct: true,
+      peer: 'bob',
+      adoptOtherRows: true,
+    });
+    expect(decideDirectCandidate({ state: 'third-party' }, 'alice')).toEqual({ direct: false });
+    for (const state of ['incomplete', 'unreadable'] as const) {
+      expect(decideDirectCandidate({ state }, 'alice')).toEqual({
+        direct: true,
+        peer: 'alice',
+        adoptOtherRows: false,
+      });
+      expect(decideDirectCandidate({ state }, '')).toEqual({ direct: false });
+    }
+  });
+
+  it('an unreadable tree is warned about ONCE, not at every pass', async () => {
+    forgetDirectReconfirmations();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const mls = {
+      getGroupMemberIdentities: async () => {
+        throw new Error('no state');
+      },
+    };
+    await directTreeVerdict(mls, 'g-warn', ME);
+    await directTreeVerdict(mls, 'g-warn', ME);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('the push placeholder of a HELD group is drawn neutral, not as a DM from the flag', () => {
+    const conversations = new Map<string, Conversation>();
+    const msg = { id: 'm1', conversationId: GROUP, senderId: 'alice', content: 'hi', timestamp: 3 };
+    const placeholder = {
+      name: 'u1::alice',
+      contactName: 'alice',
+      directPeerId: 'alice',
+      conversationType: 'direct' as const,
+      updatedAt: 3,
+    };
+    mergeFcmMessagesIntoConversations(
+      [msg] as never,
+      conversations,
+      ME,
+      new Map([[GROUP, placeholder]]) as never,
+      () => true
+    );
+    expect(conversations.get(GROUP)?.conversationType).not.toBe('direct');
   });
 });

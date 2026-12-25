@@ -3033,7 +3033,8 @@ export async function loginImpl(
           fcmInjected.messages,
           cb.conversations,
           ctx.getUserId(),
-          fcmInjected.placeholders
+          fcmInjected.placeholders,
+          (groupId) => mlsService.getLocalGroups().includes(groupId)
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }

@@ -15,7 +15,11 @@ import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
-import { directTreeVerdict, reconfirmDirectRowFromTree } from '$lib/utils/chat/directTree';
+import {
+  decideDirectCandidate,
+  directTreeVerdict,
+  reconfirmDirectRowFromTree,
+} from '$lib/utils/chat/directTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -44,7 +48,7 @@ import { handleChannelEvent } from './channelEventHandler';
 import { noteUnackedFrame, refusedBacklogIsQueued } from './unackedFrames';
 import type { IStorage, StoredMessage } from '$lib/db';
 import { saveMessagesIfAbsentIsolated } from '$lib/db/rowWriteFailure';
-import type { ChatMessage } from '$lib/types';
+import type { ChatMessage, Conversation } from '$lib/types';
 import {
   frameFingerprint,
   hasFrameBeenProcessed,
@@ -2132,6 +2136,26 @@ async function rekeyStoredDirectRows(
   }
 }
 
+/**
+ * Whether `row` is KNOWN to hold no message: none in memory and a durable fact that says so. A legacy
+ * row whose `hasRealMessage` is undefined is UNKNOWN, not empty: the stored page is counted (a count
+ * that fails is "not known empty"). With no storage at all there is nothing durable to hold rows.
+ */
+async function rowIsKnownEmpty(row: Conversation, deps: MessageHandlerDeps): Promise<boolean> {
+  if ((row.messages?.length ?? 0) > 0 || row.hasRealMessage === true) return false;
+  if (row.hasRealMessage === false) return true;
+  const storage = deps.storage;
+  if (!storage) return true;
+  try {
+    return (await storage.countMessages(row.id)) === 0;
+  } catch (e) {
+    deps.log(
+      `[WELCOME] ${row.id.slice(0, 8)}... stored message count unreadable - the row is not known empty: ${String(e)}`
+    );
+    return false;
+  }
+}
+
 /** A re-key `upsertConversation` decided and the Welcome runs once the MLS lock is released. */
 interface PendingRekey {
   oldId: string;
@@ -2243,18 +2267,33 @@ async function upsertConversation(
   // the real conversation with that peer may be adopted, only when the joined group's own MLS tree
   // is this account plus exactly one peer; the peer is that tree's, not the name's. A forged
   // `me::alice` onto a tree with no leaf of Alice is a group: no existing row is re-keyed.
+  let adoptOtherRows = true;
   if (isDirect) {
     const verdict = await directTreeVerdict(deps.mlsService, joinedGroupId, userId);
-    if (verdict.state === 'confirmed') {
-      if (directPeerId && directPeerId.toLowerCase() !== verdict.peer) {
+    // THE SAME DECISION AS DISCOVERY (`decideDirectCandidate`): confirmed is a DM with the tree's
+    // peer, third-party is a group, an incomplete or unreadable tree proves nothing against the 1:1
+    // (a device welcomed into a DM whose peer holds no leaf yet) so the candidate stays a DM with
+    // the name's peer and adopts no other row.
+    const decision = decideDirectCandidate(verdict, directPeerId);
+    if (decision.direct) {
+      if (
+        verdict.state === 'confirmed' &&
+        directPeerId &&
+        directPeerId.toLowerCase() !== decision.peer
+      ) {
         deps.log(
-          `[WELCOME] ${joinedGroupId.slice(0, 8)}... the server named peer ${directPeerId.slice(0, 8)}... but the tree holds ${verdict.peer.slice(0, 8)}...: the tree's peer is used`
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... the server named peer ${directPeerId.slice(0, 8)}... but the tree holds ${decision.peer.slice(0, 8)}...: the tree's peer is used`
+        );
+      } else if (verdict.state !== 'confirmed') {
+        deps.log(
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM, its tree does not confirm it (${verdict.state}) but proves nothing against it: a DM with the named peer, no other row is adopted`
         );
       }
-      directPeerId = verdict.peer;
+      directPeerId = decision.peer;
+      adoptOtherRows = decision.adoptOtherRows;
     } else {
       deps.log(
-        `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM but its tree does not confirm it (${verdict.state}): treated as a group, no existing row is adopted`
+        `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM but its tree holds two other users (${verdict.state}): treated as a group, no existing row is adopted`
       );
       isDirect = false;
       directPeerId = '';
@@ -2290,25 +2329,34 @@ async function upsertConversation(
     const ownDm = ownKey && ownRow && isDirectConversationWith(ownRow, peer) ? ownKey : undefined;
     let existingDirect = ownDm
       ? ([ownDm, ownRow!] as const)
-      : findDirectConversationByPeer(conversations, directPeerId);
+      : adoptOtherRows
+        ? findDirectConversationByPeer(conversations, directPeerId)
+        : undefined;
     // ANOTHER GROUP'S ROW IS RE-KEYED ONLY IF ITS OWN TREE CONFIRMS THE SAME PEER (review of #5363),
     // or it holds no group here: a row drawn from a server name for a foreign group would otherwise
     // be adopted and its messages grafted into the real thread. Otherwise it is logged and left.
     if (existingDirect && !ownDm) {
+      const candidateKey = existingDirect[0];
       const candidateRow = existingDirect[1];
+      let refusal: string | null = null;
       if (holdsGroupState(deps.mlsService, candidateRow.id)) {
         const rowVerdict = await directTreeVerdict(deps.mlsService, candidateRow.id, userId);
         if (rowVerdict.state !== 'confirmed' || rowVerdict.peer !== peer) {
-          deps.log(
-            `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${candidateRow.id.slice(0, 8)}…: its own tree does not confirm the same peer (${rowVerdict.state}) - left as it is`
-          );
-          existingDirect = undefined;
+          refusal = `its own tree does not confirm the same peer (${rowVerdict.state})`;
         }
-      } else if ((candidateRow.messages?.length ?? 0) > 0 || candidateRow.hasRealMessage) {
-        // No group to read, but a row that HOLDS messages is not adopted on a name alone: its
-        // messages would be grafted into the new thread.
+      } else if (!(await rowIsKnownEmpty(candidateRow, deps))) {
+        // No group to read, and a row that holds - or may hold - messages is not adopted on a name
+        // alone: its messages would be grafted into the new thread.
+        refusal = 'no held group to confirm it and it holds, or may hold, messages';
+      }
+      // THE ROW IS RE-READ AFTER THE AWAIT: it may have been deleted, or re-typed as a group.
+      const stillThere = conversations.get(candidateKey);
+      if (refusal === null && (!stillThere || stillThere.conversationType !== 'direct')) {
+        refusal = 'it was deleted or re-typed while its tree was read';
+      }
+      if (refusal !== null) {
         deps.log(
-          `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${candidateRow.id.slice(0, 8)}…: no held group to confirm it and it holds messages - left as it is`
+          `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${candidateRow.id.slice(0, 8)}…: ${refusal} - left as it is`
         );
         existingDirect = undefined;
       }
@@ -2387,11 +2435,7 @@ async function upsertConversation(
       // batch) are routed to the new one by this fact, never dropped as removed (review of #4054).
       // An EMPTY row whose group is not held here has nothing to route: no move is recorded, so a
       // lookup by the old key never lands on the new thread.
-      if (
-        (existing.messages?.length ?? 0) > 0 ||
-        existing.hasRealMessage ||
-        holdsGroupState(deps.mlsService, oldId)
-      ) {
+      if (holdsGroupState(deps.mlsService, oldId) || !(await rowIsKnownEmpty(existing, deps))) {
         recordConversationMove(newConvoKey, joinedGroupId);
       } else {
         deps.log(

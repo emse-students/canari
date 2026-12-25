@@ -3,6 +3,7 @@ import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { Log } from '$lib/utils/Log';
 import type { Conversation } from '$lib/types';
 import { holdsGroupState } from './groupUsability';
+import { treeGenerationOf } from './groupTreeMembers';
 
 /** What the MLS tree says of a group offered as a direct conversation. */
 export type DirectTreeVerdict =
@@ -14,6 +15,9 @@ export type DirectTreeVerdict =
   | { state: 'incomplete' }
   /** The tree could not be read: nothing is confirmed. */
   | { state: 'unreadable' };
+
+/** Groups whose unreadable tree was already warned about. */
+const saidUnreadableTree = new Set<string>();
 
 /**
  * Whether the group is a DM, and with whom, decided from the group's own MLS members and never from
@@ -30,6 +34,7 @@ export async function directTreeVerdict(
   Log.d('DM_TREE', `${groupId.slice(0, 8)}... reading the tree to confirm a direct conversation`);
   try {
     const leaves = await mls.getGroupMemberIdentities(groupId);
+    saidUnreadableTree.delete(groupId);
     const shape = directTreeShape(leaves, userId);
     if (shape.kind === 'confirmed') return { state: 'confirmed', peer: shape.peer };
     if (shape.kind === 'third-party') {
@@ -41,12 +46,39 @@ export async function directTreeVerdict(
     }
     return { state: 'incomplete' };
   } catch (e) {
-    Log.w(
-      'DM_TREE',
-      `${groupId.slice(0, 8)}... tree could not be read, a direct conversation is not confirmed: ${String(e)}`
-    );
+    // Said once per group until a read succeeds: a boot or a sweep over a group without state would
+    // otherwise repeat it at every pass.
+    if (!saidUnreadableTree.has(groupId)) {
+      saidUnreadableTree.add(groupId);
+      Log.w(
+        'DM_TREE',
+        `${groupId.slice(0, 8)}... tree could not be read, a direct conversation is not confirmed: ${String(e)}`
+      );
+    }
     return { state: 'unreadable' };
   }
+}
+
+/** What a candidate DM (the server's flag or name says 1:1) is, given the tree's verdict. */
+export type DirectCandidateDecision =
+  | { direct: false }
+  | { direct: true; peer: string; adoptOtherRows: boolean };
+
+/**
+ * THE ONE DECISION for a candidate DM, shared by the Welcome and discovery so the two paths cannot
+ * disagree: `confirmed` is a DM with the tree's peer (other rows of that peer may be adopted);
+ * `third-party` is a group; `incomplete` or `unreadable` proves nothing against the 1:1, so the
+ * candidate stays a DM with the NAME's peer (when there is one) and adopts no other row.
+ */
+export function decideDirectCandidate(
+  verdict: DirectTreeVerdict,
+  namePeer: string
+): DirectCandidateDecision {
+  if (verdict.state === 'confirmed') {
+    return { direct: true, peer: verdict.peer, adoptOtherRows: true };
+  }
+  if (verdict.state === 'third-party' || !namePeer) return { direct: false };
+  return { direct: true, peer: namePeer, adoptOtherRows: false };
 }
 
 /**
@@ -62,7 +94,7 @@ export function retypedAsGroup(existing: Conversation): Conversation {
 export type DirectReconfirmOutcome =
   /** Not a direct row, or its group is not held here: there is no tree to read. */
   | 'not-applicable'
-  /** The tree (or the memo of an unchanged epoch) confirms the row as it stands. */
+  /** The tree (or the memo of an unchanged tree) confirms the row as it stands. */
   | 'confirmed'
   /** The tree confirms a DM with ANOTHER peer than the row's: the row takes the tree's peer. */
   | 'repeered'
@@ -75,13 +107,24 @@ export type DirectReconfirmOutcome =
 
 /** A row left as it is is said once per group and state, not at every sweep. */
 const saidLeft = new Set<string>();
-/** Group id -> the epoch and peer at which the tree last confirmed the row: a sweep re-reads only a moved epoch. */
-const confirmedAt = new Map<string, { epoch: number; peer: string }>();
+/** Group id -> the tree-change generation and peer at which the tree last confirmed the row. */
+const confirmedAt = new Map<string, { generation: number; peer: string }>();
 
-/** Forgets what was said and memoised (sign-out, tests). */
-export function forgetDirectReconfirmations(): void {
-  saidLeft.clear();
-  confirmedAt.clear();
+/**
+ * Forgets what was said and memoised, for one group (its state was dropped or forgotten) or for all
+ * (sign-out, tests).
+ */
+export function forgetDirectReconfirmations(groupId?: string): void {
+  if (groupId === undefined) {
+    saidLeft.clear();
+    confirmedAt.clear();
+    saidUnreadableTree.clear();
+    return;
+  }
+  confirmedAt.delete(groupId);
+  saidLeft.delete(`${groupId}|unreadable`);
+  saidLeft.delete(`${groupId}|incomplete`);
+  saidUnreadableTree.delete(groupId);
 }
 
 /**
@@ -94,14 +137,13 @@ export function forgetDirectReconfirmations(): void {
  * `incomplete` (a revoked peer device, this account's own eviction) and `unreadable` leave it,
  * logged once.
  *
- * COST: a confirmed row is memoised at the group's epoch (in memory), so a sweep re-reads only the
- * groups whose epoch moved. The row is RE-READ after the await (a live delivery may have written it,
+ * COST: a confirmed row is memoised at the group's tree-change generation (`noteGroupTreeChanged`:
+ * every commit and Welcome), so a sweep re-reads only the groups whose tree changed. The row is RE-READ after the await (a live delivery may have written it,
  * and it may have stopped being a live DM). Persistence is the caller's (`save`), called only when
  * the row changed.
  */
 export async function reconfirmDirectRowFromTree(
-  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups'> &
-    Partial<Pick<IMlsService, 'getEpoch'>>,
+  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups'>,
   conversations: Map<string, Conversation>,
   key: string,
   userId: string,
@@ -112,12 +154,11 @@ export async function reconfirmDirectRowFromTree(
   if (!row || row.conversationType !== 'direct' || !holdsGroupState(mls, row.id)) {
     return 'not-applicable';
   }
-  const epoch = typeof mls.getEpoch === 'function' ? safeEpoch(mls, row.id) : null;
+  const generation = treeGenerationOf(row.id);
   const memo = confirmedAt.get(row.id);
   if (
     memo &&
-    epoch !== null &&
-    memo.epoch === epoch &&
+    memo.generation === generation &&
     memo.peer === (row.directPeerId ?? '').toLowerCase()
   ) {
     return 'confirmed';
@@ -151,7 +192,7 @@ export async function reconfirmDirectRowFromTree(
     );
     outcome = 'retyped';
   } else {
-    if (epoch !== null) confirmedAt.set(row.id, { epoch, peer: verdict.peer });
+    confirmedAt.set(row.id, { generation, peer: verdict.peer });
     if ((latest.directPeerId ?? '').toLowerCase() === verdict.peer) return 'confirmed';
     conversations.set(key, {
       ...latest,
@@ -172,15 +213,4 @@ export async function reconfirmDirectRowFromTree(
     });
   }
   return outcome;
-}
-
-/** The group's epoch, or `null` when the engine cannot say (the memo is then not used). */
-function safeEpoch(mls: Partial<Pick<IMlsService, 'getEpoch'>>, groupId: string): number | null {
-  try {
-    const epoch = mls.getEpoch!(groupId);
-    return Number.isFinite(epoch) ? epoch : null;
-  } catch (e) {
-    Log.d('DM_TREE', `${groupId.slice(0, 8)}... epoch unavailable, the tree is read: ${String(e)}`);
-    return null;
-  }
 }

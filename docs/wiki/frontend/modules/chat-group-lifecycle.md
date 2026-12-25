@@ -153,9 +153,9 @@ An ask for a device whose leaf is already in the tree is answered by kick + re-a
 The map key is the row's `id` (MLS group id, or `channel_<id>`).
 
 - Parameters `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
-- Writers: boot restore (`meta.id`), the three creation paths, the Welcome (`upsertConversation`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, every read-modify-write.
-- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's word.** One function, `reconfirmDirectRowFromTree`: only a `third-party` tree (two other users) re-types it as a group; another peer re-peers it; `incomplete` (revoked peer device, own eviction) and `unreadable` leave it. It runs at discovery, the boot repair, READD's join, a Welcome and the held-group write. A same-peer DM is re-keyed only if its own tree confirms it (unheld: only if empty).
-- Readers use `get(groupId)`; `recovery.ts` has a private `findByGroupId`.
+- Writers: boot restore, the three creation paths, the Welcome (`upsertConversation`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, every read-modify-write.
+- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's word.** One function, `reconfirmDirectRowFromTree`: only a `third-party` tree (two other users) re-types it as a group; another peer re-peers it; `incomplete` (revoked peer device, own eviction) and `unreadable` leave it (`decideDirectCandidate`, shared by Welcome and discovery: named peer, nothing adopted). It runs at discovery, the boot repair, READD's join, a Welcome and the held-group write and opening a DM. A same-peer DM is re-keyed only if its tree confirms it (unheld: only if known empty).
+- Readers use `get(groupId)`.
 
 ### A deleted DM is not carried into the next one
 

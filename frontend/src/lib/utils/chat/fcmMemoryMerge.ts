@@ -44,7 +44,8 @@ export function mergeFcmMessagesIntoConversations(
   injected: StoredMessage[],
   conversations: Map<string, Conversation>,
   userId: string,
-  placeholders?: ReadonlyMap<string, PushPlaceholder>
+  placeholders?: ReadonlyMap<string, PushPlaceholder>,
+  holdsGroup?: (groupId: string) => boolean
 ): number {
   if (injected.length === 0) return 0;
 
@@ -78,14 +79,20 @@ export function mergeFcmMessagesIntoConversations(
       // THE WHOLE IDENTITY, NOT JUST THE LABEL. Handing `buildConversationRow` a name and no type
       // made it write `group`, which is how a DM from a brand-new correspondent arrived with a
       // square avatar and no photo - see `placeholderIdentityForPushEntry`.
+      // A HELD GROUP IS NOT DRAWN AS A DM FROM THE PUSH'S FLAG: the tree decides (`directTree.ts`),
+      // so it is drawn neutral (the group-by-default placeholder) and the boot repair or discovery,
+      // which read the tree, make it a DM when the tree confirms one.
+      const neutral = placeholder.conversationType === 'direct' && holdsGroup?.(convoId) === true;
       convo = buildConversationRow({
         id: convoId,
         lifecycle: 'pending',
-        identity: {
-          ...placeholder,
-          contactName: placeholder.contactName,
-          displayName: placeholder.name,
-        },
+        identity: neutral
+          ? { contactName: convoId, displayName: convoId }
+          : {
+              ...placeholder,
+              contactName: placeholder.contactName,
+              displayName: placeholder.name,
+            },
         lastMessageAt: placeholder.updatedAt,
       });
       conversations.set(convoId, convo);

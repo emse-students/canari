@@ -49,6 +49,17 @@ function makeMlsService(getGroupMetaImpl: (id: string) => unknown): IMlsService 
     getGroupMeta: vi.fn().mockImplementation((id: string) => Promise.resolve(getGroupMetaImpl(id))),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
     getGroupMemberIdentities: vi.fn().mockResolvedValue([ME, PEER]),
+    // Every id of this file is HELD here: the tree is the second witness of a fold.
+    getLocalGroups: vi.fn(() => [
+      PRED_ID,
+      SUCC_ID,
+      IND_A,
+      IND_B,
+      TOMB_ID,
+      FRESH_ID,
+      'cccc1111-0000-0000-0000-000000000001',
+      'cccc1111-0000-0000-0000-000000000002',
+    ]),
     // Every id of this file is a 1:1 on the server: a fold is allowed only on that word.
     getUserGroups: vi.fn().mockResolvedValue(
       [PRED_ID, SUCC_ID, IND_A, IND_B, TOMB_ID, FRESH_ID].map((groupId) => ({
@@ -171,6 +182,32 @@ describe('mergeDirectConversationDuplicates', () => {
       );
     }
     expect(lines.filter((l) => l.includes('tree does not confirm that peer')).length).toBe(2);
+  });
+
+  it('UNHELD duplicates are decided by the existing rule and never read for a tree (no warning at every boot)', async () => {
+    const A = 'dddd2222-0000-0000-0000-000000000001';
+    const B = 'dddd2222-0000-0000-0000-000000000002';
+    const storage = makeStorage();
+    const mls = makeMlsService(() => null);
+    (mls.getUserGroups as ReturnType<typeof vi.fn>).mockResolvedValue(
+      [A, B].map((groupId) => ({ groupId, name: NAME, isGroup: false }))
+    );
+    (mls.getLocalGroups as ReturnType<typeof vi.fn>).mockReturnValue([]);
+    (mls.getGroupMemberIdentities as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('no state')
+    );
+
+    const result = await mergeDirectConversationDuplicates(
+      [makeMeta(B, 500), makeMeta(A, 1000)],
+      ME,
+      'pin',
+      storage,
+      () => {},
+      mls
+    );
+
+    expect(mls.getGroupMemberIdentities).not.toHaveBeenCalled();
+    expect(result.map((c) => c.id)).toEqual([A]);
   });
 });
 

@@ -245,6 +245,7 @@ const sites: Site[] = [
               { groupId: 'g-srv', name: 'bob::u1', isGroup: false, status: 'active' },
             ]),
             getLocalGroups: vi.fn(() => ['g-srv']),
+            getGroupMemberIdentities: vi.fn(async () => ['u1', 'bob']),
             heldGroupsKnown: vi.fn(() => true),
           })
         )

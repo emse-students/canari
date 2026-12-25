@@ -13,6 +13,7 @@ import { confirmSelfRow } from '$lib/utils/chat/selfRowGuard';
 import type { AnnouncedMessage } from '$lib/utils/chat/announcedMessages';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
+import { forgetDirectReconfirmations } from '$lib/utils/chat/directTree';
 import { SvelteMap, SvelteDate, SvelteSet } from 'svelte/reactivity';
 import { getToken, signOutGeneration } from '$lib/stores/auth';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -717,6 +718,7 @@ export function useMessaging() {
     bulkIngestBuffer.clear();
     unstoredBatches.length = 0;
     unstoredRowWrites.length = 0;
+    forgetDirectReconfirmations();
     const moves = forgetConversationMoves();
     if (buffered + batches + writes + moves > 0)
       log(

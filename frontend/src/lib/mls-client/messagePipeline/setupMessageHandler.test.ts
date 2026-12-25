@@ -681,6 +681,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       const mls = deps.mlsService as any;
       mls.getGroupMeta = vi.fn().mockResolvedValue({ name: 'user-a::peer-user', isGroup: false });
       mls.getGroupMemberIdentities = vi.fn().mockResolvedValue(['user-a', 'peer-user']);
+      // The duplicate DM of these tests is HELD here and its own tree confirms the peer (an unheld
+      // row with stored messages is refused, see the pinned case); `tune` may say otherwise.
+      mls.getLocalGroups = vi.fn().mockReturnValue([olderDmGroup]);
       mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
       mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
       tune?.(mls);
@@ -980,7 +983,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('mallory');
       });
 
-      it('an unreadable tree confirms nothing: no adoption', async () => {
+      it('an unreadable tree confirms nothing: no adoption, the named peer stays a DM', async () => {
         const deps = baseDeps({
           conversations: createTestConversations([[olderDmGroup, realDm()]]),
         });
@@ -993,7 +996,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         const onMsg = mls.onMessage.mock.calls[0][0];
         await onMsg('alice', new Uint8Array([1]), dmGroup, true);
         expect(deps.conversations.get(olderDmGroup)?.directPeerId).toBe('alice');
-        expect(deps.conversations.get(dmGroup)?.conversationType).not.toBe('direct');
+        // An unreadable tree proves nothing against the 1:1: a DM with the NAMED peer, as discovery draws it.
+        expect(deps.conversations.get(dmGroup)?.conversationType).toBe('direct');
+        expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
       });
 
       it('a foreign Welcome onto a row discovery drew as a DM with alice re-types it as a group, no directPeerId', async () => {
@@ -1136,7 +1141,7 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(deps.conversations.has(olderDmGroup)).toBe(true);
         expect(deps.conversations.get(olderDmGroup)?.messages).toHaveLength(1);
         expect(deps.conversations.get(dmGroup)?.messages ?? []).toHaveLength(0);
-        expect(logged(deps, 'holds messages')).toBe(true);
+        expect(logged(deps, 'may hold, messages')).toBe(true);
       });
 
       it('an EMPTY unheld row is adopted and records NO conversation move', async () => {
@@ -1179,6 +1184,83 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           );
           expect(deps.conversations.get(dmGroup)?.conversationType).toBe(expected);
         }
+      });
+
+      it('an INCOMPLETE tree (the peer holds no leaf) with no prior row is a DM with the named peer, as discovery draws it, and adopts no other row', async () => {
+        const deps = await deliverDmWelcome(
+          [[olderDmGroup, realDm()]],
+          {},
+          forged,
+          ['user-a'],
+          true
+        );
+        expect(deps.conversations.get(dmGroup)?.conversationType).toBe('direct');
+        expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+        expect(deps.conversations.has(olderDmGroup)).toBe(true);
+      });
+
+      it('an INCOMPLETE tree with nothing else is a DM, not a group (no fork of the DM)', async () => {
+        const deps = await deliverDmWelcome([], {}, forged, ['user-a'], true);
+        expect(deps.conversations.get(dmGroup)?.conversationType).toBe('direct');
+      });
+
+      it('the candidate row is re-read after the await: one deleted meanwhile is not adopted', async () => {
+        const graft = '88888888-8888-4888-8888-888888888888';
+        const deps = baseDeps({
+          conversations: createTestConversations([
+            [
+              graft,
+              emptyConversation(graft, {
+                lifecycle: 'active',
+                conversationType: 'direct',
+                directPeerId: 'alice',
+                contactName: 'alice',
+              }),
+            ],
+          ]),
+        });
+        const mls = deps.mlsService as any;
+        mls.getGroupMeta = vi.fn().mockResolvedValue(forged);
+        mls.getLocalGroups = vi.fn().mockReturnValue([graft]);
+        mls.getGroupMemberIdentities = vi.fn(async (g: string) => {
+          if (g === graft) deps.conversations.delete(graft);
+          return ['user-a', 'alice'];
+        });
+        mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
+        mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+        setupMessageHandler(deps as any);
+        const onMsg = mls.onMessage.mock.calls[0][0];
+        await onMsg('alice', new Uint8Array([1]), dmGroup, true);
+        expect(deps.conversations.has(graft)).toBe(false);
+        expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+        expect(deps.conversations.get(dmGroup)?.messages ?? []).toHaveLength(0);
+      });
+
+      it('a LEGACY row (hasRealMessage unknown) whose stored page holds messages is not adopted', async () => {
+        const storage = { countMessages: vi.fn().mockResolvedValue(3) };
+        const deps = await deliverDmWelcome(
+          [[olderDmGroup, realDm()]],
+          { storage },
+          forged,
+          ['user-a', 'alice'],
+          true
+        );
+        expect(storage.countMessages).toHaveBeenCalledWith(olderDmGroup);
+        expect(deps.conversations.has(olderDmGroup)).toBe(true);
+      });
+
+      it('a legacy row whose stored page is empty is adopted, and no move is recorded', async () => {
+        forgetConversationMoves();
+        const storage = { countMessages: vi.fn().mockResolvedValue(0) };
+        const deps = await deliverDmWelcome(
+          [[olderDmGroup, realDm()]],
+          { storage },
+          forged,
+          ['user-a', 'alice'],
+          true
+        );
+        expect(deps.conversations.has(olderDmGroup)).toBe(false);
+        expect(movedKeyOf(olderDmGroup)).toBeNull();
       });
 
       it('control: the real peer in the tree still adopts the live row', async () => {
