@@ -52,6 +52,14 @@ import {
   OWED_COMMENT_LIKE,
 } from '$lib/posts/commentWritesOwed';
 
+import {
+  deletePostOwed,
+  editPostOwed,
+  OWED_POST_DELETE,
+  OWED_POST_EDIT,
+} from '$lib/posts/postChangeWritesOwed';
+import { deliverProfileBio, OWED_PROFILE_BIO } from '$lib/profile/profileBioWritesOwed';
+
 /** Owed kind of a salon edit; target is the edited message id. */
 export const OWED_SALON_EDIT = 'salon-edit';
 /** Owed kind of a salon reaction; target is `<message id>:<emoji>`. */
@@ -253,6 +261,21 @@ const notificationPreferences: OwedHandler = async (entry: OwedWrite, userId: st
   await deliverPreferences(entry, userId);
 };
 
+const postDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deletePostOwed(entry, userId);
+};
+
+const postEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await editPostOwed(entry, userId);
+};
+
+const profileBio: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverProfileBio(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit, salonReady);
@@ -261,6 +284,9 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_POLL, salonPoll);
   registerOwedHandler(OWED_POST_REACTION, postReaction);
   registerOwedHandler(OWED_POST_VOTE, postVote);
+  registerOwedHandler(OWED_POST_DELETE, postDelete);
+  registerOwedHandler(OWED_POST_EDIT, postEdit);
+  registerOwedHandler(OWED_PROFILE_BIO, profileBio);
   registerOwedHandler(OWED_COMMENT_LIKE, commentLike);
   registerOwedHandler(OWED_COMMENT_EDIT, commentEdit);
   registerOwedHandler(OWED_COMMENT_DELETE, commentDelete);

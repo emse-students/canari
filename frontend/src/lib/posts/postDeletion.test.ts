@@ -1,22 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const showConfirm = vi.hoisted(() => vi.fn());
-const deletePost = vi.hoisted(() => vi.fn());
+const tapPostDelete = vi.hoisted(() => vi.fn());
 vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm }));
-vi.mock('./api', () => ({ deletePost }));
+vi.mock('./postChangeWritesOwed', () => ({ tapPostDelete }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u-1' }));
 
 import { deletePostAfterConfirm } from './postDeletion';
 import { m } from '$lib/paraglide/messages';
 
 beforeEach(() => {
   showConfirm.mockReset();
-  deletePost.mockReset();
+  tapPostDelete.mockReset();
 });
 
 describe('deletePostAfterConfirm - a post is deleted only once its author confirms', () => {
-  it('asks, as a destructive action, before any request', async () => {
+  it('asks, as a destructive action, before the delete is owed', async () => {
     showConfirm.mockResolvedValueOnce(true);
-    deletePost.mockResolvedValueOnce({ ok: true });
+    tapPostDelete.mockResolvedValueOnce({ result: 'sent' });
 
     await expect(deletePostAfterConfirm('p-1')).resolves.toBe('deleted');
 
@@ -24,24 +25,31 @@ describe('deletePostAfterConfirm - a post is deleted only once its author confir
       m.post_delete_confirm(),
       expect.objectContaining({ confirmLabel: m.common_delete_button(), danger: true })
     );
-    expect(deletePost).toHaveBeenCalledWith('p-1');
+    expect(tapPostDelete).toHaveBeenCalledWith('u-1', 'p-1');
     expect(showConfirm.mock.invocationCallOrder[0]).toBeLessThan(
-      deletePost.mock.invocationCallOrder[0]
+      tapPostDelete.mock.invocationCallOrder[0]
     );
   });
 
-  it('sends nothing when the author keeps the post', async () => {
+  it('owes nothing when the author keeps the post', async () => {
     showConfirm.mockResolvedValueOnce(false);
 
     await expect(deletePostAfterConfirm('p-1')).resolves.toBe('declined');
 
-    expect(deletePost).not.toHaveBeenCalled();
+    expect(tapPostDelete).not.toHaveBeenCalled();
   });
 
-  it('rejects when the request fails, so the caller can say so', async () => {
+  it('says pending when the link is down: the delete is kept, not failed', async () => {
     showConfirm.mockResolvedValueOnce(true);
-    deletePost.mockRejectedValueOnce(new Error('503'));
+    tapPostDelete.mockResolvedValueOnce({ result: 'pending' });
 
-    await expect(deletePostAfterConfirm('p-1')).rejects.toThrow('503');
+    await expect(deletePostAfterConfirm('p-1')).resolves.toBe('pending');
+  });
+
+  it('says refused when the server said no (the handler told why)', async () => {
+    showConfirm.mockResolvedValueOnce(true);
+    tapPostDelete.mockResolvedValueOnce({ result: 'dropped', refusal: new Error('403') });
+
+    await expect(deletePostAfterConfirm('p-1')).resolves.toBe('refused');
   });
 });

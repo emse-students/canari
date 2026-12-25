@@ -4,7 +4,7 @@
  * send the reel's own video back as `media`, and the server answers that with a 400. An ordinary post
  * with media still sends its media.
  */
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import EditPostForm from './EditPostForm.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
@@ -33,11 +33,18 @@ vi.mock('$lib/associations/api', async (orig) => ({
   listLinkableValidatedCalendarEvents: () => Promise.resolve([]),
 }));
 
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+import { armOwedWrites, disarmOwedWrites } from '../../../test/armOwedWrites';
+
 afterAll(adoptTransitionAnimations());
 
 const mounted: Record<string, unknown>[] = [];
 
+beforeEach(() => armOwedWrites('user-a'));
+
 afterEach(() => {
+  disarmOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updatePost.mockClear();
