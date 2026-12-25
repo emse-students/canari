@@ -199,7 +199,7 @@ offered Google's template URL (no use without a Google account; Etar users had n
 `UID@canari` as the subscription, so import + subscribe never doubles it).
 `eventIcsAbsoluteUrl` builds the link (one day either side of the start) and, since 2026-11-02,
 carries the event's own signature `icsSig`, served with each validated event - no signature, no link
-([D40 closed](../../profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02)); a phone opens it in the
+([D40 closed](../../agenda-access.md)); a phone opens it in the
 SYSTEM BROWSER - iOS Safari answers a text/calendar response with "Add to Calendar", Android downloads
 it and the calendar app owning `.ics` takes it (Etar's `ImportActivity` resolves
 `VIEW text/calendar` on the Mi 9T, measured). iOS goes straight there; Android and desktop keep the
@@ -239,9 +239,9 @@ identity, and a key that can repeat is a crash rather than a cosmetic slip.**
 asks it, and it reaches nothing - this list, its rights, its readers' agenda - until its publishers
 accept. The form reads the states from `GET .../events/:eventId/co-organisers` after it opens and
 sends `coOwnerIds` only once they arrived (`coOwnersLoad`), because the event's own `coOwners` names
-only the accepted ones ([profiles-and-access](../../profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+only the accepted ones ([profiles-and-access](../../co-organisation.md)).
 
-**Partner side (E2, 2026-11-03).** The form reads `GET .../events/:eventId/write-side` with the states; for a `partner` the date and the co-organiser list are neither drawn nor sent, and a "withdraw" button replaces the list ([profiles-and-access](../../profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+**Partner side (E2, 2026-11-03).** The form reads `GET .../events/:eventId/write-side` with the states; for a `partner` the date and the co-organiser list are neither drawn nor sent, and a "withdraw" button replaces the list ([profiles-and-access](../../co-organisation.md#rules-in-force)).
 
 **The detail modal and the picker (2026-10-10).** The modal lists every organiser as a pill chip
 (logo, name, link to its page) and, to whoever may edit the event, one quiet "n pending" line read
@@ -261,7 +261,7 @@ matching nothing says "no other association matches" rather than drawing nothing
 (`EventFormModal.coOwners.svelte.test.ts` gives focus once, as a pointer does).
 
 **UP TO FOUR ORGANISERS, AND WHAT A ROW SHOWS OF THEM (user, 2026-10-10).** The cap is four
-associations in total ([profiles-and-access](../../profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+associations in total ([profiles-and-access](../../co-organisation.md)).
 Nothing in the interface capped at two; what LOOKED like a limit was that a pending proposal is
 invisible until accepted, and that the list and day rows drew only the organiser's logo beside the
 names joined with " + " in one truncating span. Those rows now draw `OrganiserFaces`: at most three
@@ -429,7 +429,7 @@ same six fields twice - and neither could do what the other could. They are now 
 the form draws the posts' `InstitutionReachPicker` (`subject="event"`, options from
 `getEventReachOptions`) and "Déposer" stays disabled until a space and a public are chosen
 (`canSetReach`, `offersReach`, `reachBlocksSave`). The model, the predicate and the co-organiser
-rules are in [profiles-and-access](../../profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13).
+rules are in [profiles-and-access](../../institution-reach.md#an-institutions-reach-per-calendar-event).
 
 It draws its own panel rather than the shared `Modal`, and reads the keyboard the way `Modal` does:
 `focusTrap` on the panel (Tab stays inside, the focus goes back when the form is gone), and a
@@ -920,7 +920,7 @@ shown and refuses the publish.
 
 `associations/calendar-months` (`calendar-months.controller.ts`), every route behind
 `NginxAuthGuard` - **there is no anonymous route**
-([D40 closed](../../profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02):
+([D40 closed](../../agenda-access.md):
 no event is served to an anonymous reader, and a sheet is a list of events).
 `calendar-months.controller.spec.ts` asserts the guards of every route from their metadata.
 
@@ -1000,8 +1000,8 @@ coming months a year later.
 
 `feed.ics` refuses a campus / formation / association selection without the `sig` the server made for
 it, and signs only the reader's own spaces (design and codes:
-[profiles-and-access, D40 amended](../../profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
-**Since 2026-11-14 the link is its HOLDER's** ([D40 re-decided](../../profiles-and-access.md#d40-re-decided-2026-11-14---the-link-is-its-holders)).
+[profiles-and-access, D40 amended](../../agenda-access.md)).
+**Since 2026-11-14 the link is its HOLDER's** ([D40 re-decided](../../agenda-access.md)).
 In the frontend: `requestAgendaSubscription` (`associations/api.ts`) calls `POST /api/associations/calendar/subscription`
 and answers the token; `createSubscriptionLink` (`calendar/subscriptionLink.svelte.ts`) asks ONLY on
 the reader's tap (`ask()`, the modal's "Obtenir mon lien d'abonnement"; opening the modal leaves no
@@ -1058,7 +1058,7 @@ creator's name, which no agenda surface shows anyone. The form's hint says exact
 
 **The label is "Campus"** (`calendar_neutral_label`, the same word in both locales). The UI had no
 better existing word: (the agenda's filter then said "Toutes les associations", which named
-associations; it is now the [space filter](../../profiles-and-access.md#the-agendas-space-filter-owner-2026-11-10))
+associations; it is now the [space filter](../../agenda-access.md))
 and "Campus" is already the axis of the spaces model (a reader's campus) and of the public feed
 selection. It is also the word the server can write itself, untranslated, in the anonymous `.ics`
 (`NEUTRAL_EVENT_LABEL`), which has no locale.
@@ -1261,7 +1261,7 @@ cutoff of a current promo is one `GROUP BY` nobody has run.
 ## THE PUBLIC FEED PER SELECTION (D40, 2026-10-05)
 
 `calendar/feed` and `feed.ics` accept `?campus=` / `?formation=`; see
-[profiles-and-access](../../profiles-and-access.md#d40---the-anonymous-agenda-per-selection-as-built-2026-10-05).
+[profiles-and-access](../../agenda-access.md).
 A bare anonymous feed is refused (400); the subscribe modal and the PDF export page therefore carry a
 campus/formation selector (`AgendaSelectionFields`), defaulted from the reader's own spaces.
 

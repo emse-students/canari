@@ -412,7 +412,7 @@ transfer or bulk-import path (the unused `AddMembersBatchDto` was deleted).
     audience of its campus, writes only an entity it governs, and adds or removes rules inside its
     own spaces only; a wider rule already in force stays as it is (`AUDIENCE_RULE_BEYOND_BDE_SPACES`),
     the platform admin's to change. A non-admin creator's entity starts inside its spaces
-    (`creatorDefaultRules`). [profiles-and-access](profiles-and-access.md#audiences-policy-as-built-wp-a-2026-10-08)
+    (`creatorDefaultRules`). [profiles-and-access](audiences-and-read-grants.md#rules-in-force-the-audience-policy-wp-a)
     has the mechanism.
   - **an institution's proposal** (any event's) is told to the BDE validators of the spaces it targets,
     AND to the platform admins only when no active event manager holds it (`EVENT_HAS_MANAGER_SQL`,
