@@ -6801,9 +6801,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 `log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
 `set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
 
-**Still open.** The same typed answer as the Welcome join
-([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
+**Built since.** The other native entry points that answered a bare boolean answer the same typed token ([above](#the-other-push-entry-points-answer-a-typed-cause-too-1125)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
