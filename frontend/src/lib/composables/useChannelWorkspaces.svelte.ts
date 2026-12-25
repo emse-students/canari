@@ -2383,8 +2383,9 @@ export function useChannelWorkspaces() {
           );
         }
         markCommunityListed(workspaceId);
-      } catch {
+      } catch (e) {
         // Non-fatal: channels will load on next full refresh
+        swallowed('CHANNEL', 'listing a workspace channel - the next full refresh retries')(e);
       }
     }
 

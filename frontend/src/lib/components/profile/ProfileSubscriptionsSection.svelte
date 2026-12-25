@@ -8,6 +8,7 @@
   belong to rather than beside the theme switch.
 -->
 <script lang="ts">
+  import { swallowed, routineFailure } from '$lib/utils/swallowed';
   import { onMount } from 'svelte';
   import { Tag, ShoppingBag, ChevronRight, LoaderCircle } from '@lucide/svelte';
   import { apiFetch } from '$lib/utils/apiFetch';
@@ -30,8 +31,9 @@
       if (!res.ok) return;
       const data = (await res.json()) as { activeTags?: UserTag[] };
       activeTags = data.activeTags ?? [];
-    } catch {
+    } catch (e) {
       // Non-blocking - section stays empty
+      swallowed('PROFILE', 'purchases summary', 'w', routineFailure)(e);
     } finally {
       purchasesLoading = false;
     }

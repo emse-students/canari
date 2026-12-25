@@ -1,4 +1,5 @@
 import { getLocale } from '$lib/paraglide/runtime';
+import { Log } from '$lib/utils/Log';
 import { SKIN_TONES, type SkinTone } from '$lib/utils/emojiCatalog';
 
 /** The self-hosted emojibase dataset for the current locale - never `undefined` (see git history: an
@@ -18,7 +19,8 @@ export function getRecentEmojis(): string[] {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((value): value is string => typeof value === 'string').slice(0, 12);
-  } catch {
+  } catch (e) {
+    Log.w('EMOJI', 'recent emojis unreadable - empty list', String(e).slice(0, 160));
     return [];
   }
 }
@@ -28,8 +30,9 @@ export function persistRecentEmoji(emoji: string): string[] {
   const next = [emoji, ...getRecentEmojis().filter((item) => item !== emoji)].slice(0, 12);
   try {
     localStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors - the in-memory list below still updates the caller for this session.
+  } catch (e) {
+    // The in-memory list below still updates the caller for this session.
+    Log.w('EMOJI', 'recent emojis not persisted', String(e).slice(0, 160));
   }
   return next;
 }
@@ -42,7 +45,8 @@ export function getPreferredSkinTone(): SkinTone {
   try {
     const stored = Number(localStorage.getItem(SKIN_TONE_KEY));
     return (SKIN_TONES as readonly number[]).includes(stored) ? (stored as SkinTone) : 0;
-  } catch {
+  } catch (e) {
+    Log.w('EMOJI', 'skin tone unreadable - no tone', String(e).slice(0, 160));
     return 0;
   }
 }
@@ -51,7 +55,8 @@ export function getPreferredSkinTone(): SkinTone {
 export function persistPreferredSkinTone(tone: SkinTone): void {
   try {
     localStorage.setItem(SKIN_TONE_KEY, String(tone));
-  } catch {
-    // Ignore storage errors - the picker keeps the tone for this session.
+  } catch (e) {
+    // The picker keeps the tone for this session.
+    Log.w('EMOJI', 'skin tone not persisted', String(e).slice(0, 160));
   }
 }

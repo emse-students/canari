@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Log } from '$lib/utils/Log';
   import { appPathFromPathname, safeInternalPath } from '$lib/utils/internalPath';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { onMount } from 'svelte';
@@ -117,8 +118,13 @@
         }
       }
       sessionStorage.setItem(LAST_AUTO_REDIRECT_KEY, JSON.stringify({ target, at: now }));
-    } catch {
+    } catch (e) {
       // sessionStorage unavailable (private mode): fall through and redirect as before.
+      Log.w(
+        'AUTH',
+        'redirect-loop guard unavailable - redirecting as before',
+        String(e).slice(0, 160)
+      );
     }
     return true;
   }

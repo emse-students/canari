@@ -3724,8 +3724,9 @@ export async function nativeStorageLoginImpl(
       appendLog('[PIN] Biometric configured - skipping native storage auto-login');
       return false;
     }
-  } catch {
+  } catch (e) {
     // Cannot determine the biometric state: fall through to the auto-login attempt.
+    swallowed('PIN', 'reading the biometric state before the native auto-login')(e);
   }
 
   // Read deviceKeyB64 from the device key vault (AES-GCM encrypted), never from
