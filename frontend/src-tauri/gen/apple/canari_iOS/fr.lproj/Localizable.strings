@@ -126,6 +126,8 @@
 "notif.social.gallery_new_photos.body" = "Ouvre Canari pour les retrouver sur MiGallery.";
 "notif.social.booking_reminder.title" = "Rappel de réservation";
 "notif.social.booking_reminder.body" = "Ta réservation commence bientôt";
+"notif.social.event_reminder.title" = "Rappel d'événement";
+"notif.social.event_reminder.body" = "Un événement auquel tu participes commence bientôt";
 "notif.form.opening_soon.title" = "Formulaire bientôt ouvert";
 "notif.form.opening_soon.body" = "Un formulaire que tu suis ouvre dans 5 minutes !";
 "notif.form.open.title" = "Formulaire ouvert !";

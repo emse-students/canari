@@ -361,3 +361,4 @@ replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET
 replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/246_association_creation_requests.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+skip apps/social-service/src/migrations/250_event_participation.sql CREATE OR REPLACE is not schema-only

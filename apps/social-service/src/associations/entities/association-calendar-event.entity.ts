@@ -1,4 +1,8 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 'typeorm';
+import {
+  DEFAULT_PARTICIPATION_MODE,
+  type ParticipationMode,
+} from '../../event-participation/event-participation';
 import type { InstitutionReachPublic, InstitutionReachSpace } from '../../spaces/institution-reach';
 
 export enum AssociationCalendarEventStatus {
@@ -127,6 +131,18 @@ export class AssociationCalendarEvent {
   @Column({ type: 'uuid', nullable: true })
   @Index()
   linkedFormId: string | null;
+
+  /**
+   * THE ORGANISER'S SETTING "INSCRIPTION" (owner, 2026-12-24; migration 250): `none` (no button),
+   * `simple` ("Je participe") or `form` (the linked form decides who is registered). Absent from an
+   * older client's write, so it is never reset by one (docs/wiki/event-participation.md).
+   */
+  @Column({ type: 'varchar', length: 8, default: DEFAULT_PARTICIPATION_MODE })
+  participationMode: ParticipationMode;
+
+  /** The seat limit of `simple` mode, per session; NULL = none. Held by the database (migration 250's trigger). */
+  @Column({ type: 'integer', nullable: true })
+  participantLimit: number | null;
 
   /** Public URL of the event poster/banner image (served via media-service). */
   @Column({ type: 'varchar', length: 500, nullable: true })

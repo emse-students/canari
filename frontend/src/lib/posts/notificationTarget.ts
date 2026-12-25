@@ -251,6 +251,9 @@ export function notificationHref(
       return BOOKINGS_HREF;
     case 'event_open':
       return calendarHref(notif.postId);
+    // The reminder before an event the reader joined (owner, 2026-12-24): `postId` is the EVENT.
+    case 'event_reminder':
+      return calendarHref(notif.postId);
     // A new item in a global admin's queue (owner, 2026-11-18): `postId` is the REQUEST or the
     // REPORT, which has no page of its own - the queue is where it is handled. The row is served only
     // while the item waits, so a tap never lands on an item already handled by another admin.
@@ -335,6 +338,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'booking_new',
   'booking_open',
   'event_open',
+  'event_reminder',
   'lydia_payments_active',
   'lydia_payments_paused',
   'lydia_cashier_added',

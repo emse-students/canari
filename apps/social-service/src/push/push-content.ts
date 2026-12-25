@@ -62,6 +62,7 @@ export type PushContentKey =
   | 'social_gallery_new_photos'
   | 'social_booking_open'
   | 'social_event_open'
+  | 'social_event_reminder'
   | 'form_opening_soon'
   | 'form_open'
   | 'form_paid_over_capacity'
@@ -1360,6 +1361,20 @@ export function bookingOpenContent(associationName: string, place: string): Push
     arg: place,
     legacyTitle: `${associationName} ouvre les réservations`,
     legacyBody: place || 'Retrouve-les dans Réservations',
+  };
+}
+
+/**
+ * THE REMINDER BEFORE AN EVENT THE READER JOINED (owner, 2026-12-24, docs/wiki/event-participation.md).
+ * Nobody acted: no actor, a fixed title. `arg` is the event's title and its start (`eventReminderLine`).
+ */
+export function eventReminderContent(line: string): PushContent {
+  return {
+    key: 'social_event_reminder',
+    actorName: '',
+    arg: line,
+    legacyTitle: "Rappel d'événement",
+    legacyBody: line || 'Un événement auquel tu participes commence bientôt',
   };
 }
 
