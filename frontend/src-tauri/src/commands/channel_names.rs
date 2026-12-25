@@ -284,6 +284,36 @@ pub(crate) fn lookup_channel_title(
     Ok(compose_channel_title(&held.workspace, &held.name))
 }
 
+/// What the Android reader (`nativeChannelNames`) is answered for `channel_id`: the held names and
+/// the title [`compose_channel_title`] makes of them, or the TOKEN saying why the copy holds none
+/// ([`ChannelNameAbsent::token`]). One JSON object, so the Kotlin service reads typed fields and never
+/// a reason out of prose: `{"title","workspace","channel"}` or `{"title":null,"reason":"<token>"}`.
+#[cfg_attr(
+    not(any(test, target_os = "android", target_os = "ios")),
+    allow(dead_code)
+)]
+pub(crate) fn channel_names_answer(
+    dir: &Path,
+    viewer: &str,
+    key: Option<&CacheKey>,
+    channel_id: &str,
+) -> serde_json::Value {
+    log::debug!("[CHANNEL_NAME_MIRROR] channel_names_answer");
+    let held = read_set(dir, viewer, key).and_then(|set| {
+        set.get(&salon_key(channel_id))
+            .cloned()
+            .ok_or(ChannelNameAbsent::NotHeld)
+    });
+    match held {
+        Ok(names) => serde_json::json!({
+            "title": compose_channel_title(&names.workspace, &names.name),
+            "workspace": names.workspace,
+            "channel": names.name,
+        }),
+        Err(absent) => serde_json::json!({ "title": null, "reason": absent.token() }),
+    }
+}
+
 /// What [`store_channel_names`] answers - typed, so the WebView never reads a reason out of prose.
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
@@ -378,6 +408,33 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn the_android_answer_carries_both_names_and_the_title_or_a_token() {
+        let dir = temp_dir("answer");
+        replace_channel_names(&dir, OWNER, &KEY, &salons(&[("s1", "BDE", "general")])).unwrap();
+        let held = channel_names_answer(&dir, OWNER, Some(&KEY), "channel_S1");
+        assert_eq!(held["title"], "BDE - #general");
+        assert_eq!(held["workspace"], "BDE");
+        assert_eq!(held["channel"], "general");
+        let absent = |ans: serde_json::Value| ans["reason"].as_str().unwrap().to_string();
+        assert_eq!(
+            absent(channel_names_answer(&dir, OWNER, Some(&KEY), "s9")),
+            "channel-name-not-held"
+        );
+        assert_eq!(
+            absent(channel_names_answer(&dir, "cd", Some(&KEY), "s1")),
+            "channel-names-other-account"
+        );
+        assert_eq!(
+            absent(channel_names_answer(&dir, OWNER, None, "s1")),
+            "channel-names-no-key"
+        );
+        let none = temp_dir("answer-none");
+        let nofile = channel_names_answer(&none, OWNER, Some(&KEY), "s1");
+        assert!(nofile["title"].is_null());
+        assert_eq!(nofile["reason"], "no-channel-name-file");
     }
 
     #[test]

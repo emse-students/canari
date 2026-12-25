@@ -77,11 +77,17 @@ it('offers Transcrire, then shows the text under the note with the disclaimer', 
   expect(buttonNamed(target, m.voice_transcribe_show())).toBeDefined();
 });
 
-it('shows a stored transcript at once, with no button to press', async () => {
+it('shows a stored transcript at once, with no Transcribe button but the redo', async () => {
   const target = render({ recall: async () => 'deja transcrit' });
   await settle();
   expect(target.textContent).toContain('deja transcrit');
-  expect(buttonNamed(target, m.voice_transcribe_action())).toBeUndefined();
+  // The primary action is absent (an exact match: the redo label also contains the verb)...
+  const primary = [...target.querySelectorAll('button')].filter(
+    (b) => b.textContent?.trim() === m.voice_transcribe_action()
+  );
+  expect(primary).toHaveLength(0);
+  // ...while the wrong-language redo is offered under the text.
+  expect(buttonNamed(target, m.voice_transcribe_redo_en())).toBeDefined();
 });
 
 it('shows progress with a cancel while it runs, and Transcrire again after the cancel', async () => {
