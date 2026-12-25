@@ -53,7 +53,7 @@ import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { contentDisposition } from '../common/content-disposition';
 import { FORM_FILE_MAX_BYTES, FormFilesService, type UploadedFormFile } from './form-files.service';
 import { RouteParams } from '../common/route-params';
-import { parseReviewPatch } from './answer-review';
+import { parseReviewPatch, ReviewSubmissionDto } from './answer-review';
 
 /**
  * Manages form resources including submissions, payment status, XLSX exports, and purchase history.
@@ -742,7 +742,7 @@ export class FormsController {
   reviewSubmission(
     @Param('id') id: string,
     @Param('submissionId') submissionId: string,
-    @Body() body: unknown,
+    @Body() body: ReviewSubmissionDto,
     @Headers('x-user-id') callerId: string,
     @Headers('x-global-admin') ga?: string
   ) {

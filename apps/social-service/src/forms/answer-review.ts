@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
+import { IsOptional } from 'class-validator';
 import { formAreaRefusal } from '../common/form-refusal-codes';
+import { NoStrayKeys } from '../common/loose-body';
 
 /**
  * A MANAGER'S REVIEW OF ONE ANSWER (G-REVIEW, audit of 2026-11-06 section 5): a status and a short
@@ -30,6 +32,23 @@ export interface ReviewPatch {
   note?: string | null;
 }
 
+/**
+ * The body of a review as a MEASURED class (the WAF leaf guard counts every body: two scalar leaves
+ * here). The two fields are declared so the whitelist keeps them and the guard counts them, but they
+ * are left UNTYPED to the pipe on purpose: a wrong type, an unknown status or a note too long is
+ * `parseReviewPatch`'s typed `FORM_REVIEW_INVALID`, not a generic 400. A stray key is refused here
+ * (the whitelist would otherwise drop it silently) with the same typed code.
+ */
+export class ReviewSubmissionDto {
+  @IsOptional()
+  @NoStrayKeys(['status', 'note'], () => invalid('unknown field'))
+  status?: unknown;
+
+  @IsOptional()
+  @NoStrayKeys(['status', 'note'], () => invalid('unknown field'))
+  note?: unknown;
+}
+
 function invalid(reason: string): BadRequestException {
   return new BadRequestException(
     formAreaRefusal('FORM_REVIEW_INVALID', `Invalid review: ${reason}`)
@@ -49,14 +68,15 @@ export function parseReviewPatch(body: unknown): ReviewPatch {
   const unknown = Object.keys(input).filter((key) => key !== 'status' && key !== 'note');
   if (unknown.length > 0) throw invalid(`unknown field ${unknown[0]}`);
   const patch: ReviewPatch = {};
-  if ('status' in input) {
+  // `!== undefined`: the pipe's class instance may carry a declared field as an own undefined key.
+  if (input.status !== undefined) {
     const status = input.status;
     if (status !== null && !REVIEW_STATUSES.includes(status as ReviewStatus)) {
       throw invalid('status is not a known one');
     }
     patch.status = status as ReviewStatus | null;
   }
-  if ('note' in input) {
+  if (input.note !== undefined) {
     const note = input.note;
     if (note !== null && typeof note !== 'string') throw invalid('note must be text');
     const trimmed = note === null ? '' : (note as string).trim();
