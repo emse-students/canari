@@ -40,6 +40,7 @@ import {
   LocalStateNotReadyError,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   isMlsManagerAbsent,
 } from '$lib/mls-client/IMlsService';
 import { MlsDeliveryApi } from '$lib/mls-client/mlsDeliveryApi';
@@ -1324,7 +1325,11 @@ export abstract class BaseMlsService implements IMlsService {
     // `mls-core` through the WASM constructor or `initialiser_mls` - each verdict crossed its
     // boundary as a CODE field and was typed there (`mlsStateLoadErrorOf`), never read from prose.
     if (error instanceof MlsStateVerdictError) return STATE_LOAD_FAILURE_OF_VERDICT[error.code];
-    if (isKeystoreKeyUnavailable(error) || isKeystorePromptDismissed(error)) {
+    if (
+      isKeystoreKeyUnavailable(error) ||
+      isKeystorePromptDismissed(error) ||
+      isKeystoreReadFailed(error)
+    ) {
       return 'keystore_unavailable';
     }
     // Untyped AT A BOUNDARY, which already accused it (`mlsStateLoadErrorOf` logs every untyped

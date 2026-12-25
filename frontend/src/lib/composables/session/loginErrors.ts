@@ -99,6 +99,8 @@ export type LoginErrorCode =
   | 'keystore_empty'
   /** Biometric mode, and the user dismissed the sheet: the key is in the keystore, the keypad is asked for. */
   | 'biometric_dismissed'
+  /** Biometric mode, and the keystore read FAILED (a lockout, a hardware or decrypt error): the key may be there, the keypad is asked for. */
+  | 'keystore_read_failed'
   /** This device was revoked; local state has been wiped and it must re-register. */
   | 'device_revoked'
   /**
@@ -355,6 +357,7 @@ export function isExpectedLoginOutcome(code: LoginErrorCode): boolean {
     (provesLocalStateExists(code) && code !== 'hardware_key_unavailable') ||
     code === 'keystore_empty' ||
     code === 'biometric_dismissed' ||
+    code === 'keystore_read_failed' ||
     code === 'server_unreachable' ||
     code === 'pin_attempts_throttled' ||
     code === 'pin_salt_changed' ||

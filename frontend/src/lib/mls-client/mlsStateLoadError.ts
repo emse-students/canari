@@ -10,7 +10,7 @@
  *
  *  - a verdict about the bytes -> {@link MlsStateVerdictError} (`mlsStateSeal.ts`, the same type the
  *    web's v2 opener and the deterministic reader throw);
- *  - an empty keystore -> {@link KeystoreKeyUnavailableError};
+ *  - an empty keystore -> {@link KeystoreKeyUnavailableError}; a failed read -> {@link KeystoreReadFailedError};
  *  - anything else -> {@link MlsStateLoadUntypedError}, accused here and called `unknown` by the
  *    classifier. A message that NAMES a code is still untyped: the text proves nothing.
  *
@@ -28,6 +28,9 @@ const KEYSTORE_KEY_UNAVAILABLE = 'KEYSTORE_KEY_UNAVAILABLE';
 
 /** The code a dismissed biometric sheet carries - `MlsError::KeystorePromptDismissed` in `mls-core`. */
 const KEYSTORE_PROMPT_DISMISSED = 'KEYSTORE_PROMPT_DISMISSED';
+
+/** The code a failed keystore read carries - `MlsError::KeystoreReadFailed` in `mls-core`. */
+const KEYSTORE_READ_FAILED = 'KEYSTORE_READ_FAILED';
 
 /** The code of a sign-in refused over an unfinished move between two accounts' state places. */
 const SLOT_MOVE_UNFINISHED = 'SLOT_MOVE_UNFINISHED';
@@ -87,6 +90,19 @@ export class KeystoreKeyUnavailableError extends Error {
   constructor(detail: string, cause?: unknown) {
     super(`${KEYSTORE_KEY_UNAVAILABLE}: ${detail}`, { cause });
     this.name = 'KeystoreKeyUnavailableError';
+  }
+}
+
+/**
+ * Biometric mode, and the keystore READ failed (a lockout after refused fingers, a hardware error, a
+ * decrypt failure). The key may well be there, so this is NOT {@link KeystoreKeyUnavailableError}
+ * (a real "nothing stored", the only thing `keystore_empty` may mean), and the user did not dismiss
+ * the sheet either. Same recovery: nothing destroyed, the PIN keypad.
+ */
+export class KeystoreReadFailedError extends Error {
+  constructor(detail: string, cause?: unknown) {
+    super(`${KEYSTORE_READ_FAILED}: ${detail}`, { cause });
+    this.name = 'KeystoreReadFailedError';
   }
 }
 
@@ -157,6 +173,7 @@ export function mlsStateLoadErrorOf(rejection: unknown): Error {
   if (code === KEYSTORE_KEY_UNAVAILABLE) return new KeystoreKeyUnavailableError(message, rejection);
   if (code === KEYSTORE_PROMPT_DISMISSED)
     return new KeystorePromptDismissedError(message, rejection);
+  if (code === KEYSTORE_READ_FAILED) return new KeystoreReadFailedError(message, rejection);
   if (code === SLOT_MOVE_UNFINISHED) {
     console.error(
       `[MLS] The sign-in was refused: a move of a local state between two accounts is unfinished - nothing destroyed, retried at the next sign-in: ${message.slice(0, 200)}`
