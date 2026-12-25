@@ -1737,8 +1737,11 @@ export class AssociationsService {
    * @param actorUserId The caller, from `x-user-id`. Required: the point of the line is the name.
    * @param isGlobalAdmin The platform admin: the only caller who may delete an association that
    *   governs a space or has children (`assertMayReleaseDependents`).
+   * @param overrideCashiers A platform admin's explicit "delete anyway" past `LYDIA_CASHIERS_LIVE`,
+   *   honoured only when every owed cashier number is already flagged NOT confirmed (a Lydia that
+   *   can never confirm a removal); ignored for anyone else.
    */
-  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean) {
+  async remove(id: string, actorUserId: string, isGlobalAdmin: boolean, overrideCashiers = false) {
     const [memberCount, eventCount, formCount] = await Promise.all([
       this.memberRepo.count({ where: { associationId: id } }),
       this.calendarRepo.count({ where: { associationId: id } }),
@@ -1780,8 +1783,14 @@ export class AssociationsService {
       // Lydia with nothing left to remove them, and a cashier step in flight would record on a row
       // the delete took - so the delete is refused, typed, until neither holds (review of the 1.7.1
       // flip). Read under the association's lock, with the same rows the cascade would take.
-      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE');
-      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers);
+      const override = overrideCashiers && isGlobalAdmin;
+      if (overrideCashiers && !isGlobalAdmin) {
+        this.logger.warn(
+          `[ASSO] DELETE ${sanitizeLog(id)}: the cashier override is a platform admin's, ignored`
+        );
+      }
+      const liveCashiers = await this.refuseOnCashierDebt(manager, id, 'DELETE', null, override);
+      this.sayCashiersKeptAtLydia(id, 'deleted', liveCashiers, actorUserId);
       // Every arm is cast to text: these columns are uuid in some tables and varchar in others, and
       // a UNION of the two is a type error that failed the whole delete.
       // The stored images and vault documents this association owns, read BEFORE the rows go and
@@ -7809,10 +7818,14 @@ ${rejectionReason}`
     manager: EntityManager,
     id: string,
     act: 'DELETE' | 'unlink',
-    vendorToken: string | null = null
-  ): Promise<Array<{ vendorToken: string }>> {
+    vendorToken: string | null = null,
+    overrideUnconfirmed = false
+  ): Promise<Array<{ vendorToken: string; owed?: boolean }>> {
+    this.logger.debug(
+      `[ASSO] ${act} ${sanitizeLog(id)}: cashier debt check, override=${overrideUnconfirmed}`
+    );
     try {
-      return await assertNoCashierOwed(manager, id, vendorToken);
+      return await assertNoCashierOwed(manager, id, vendorToken, overrideUnconfirmed);
     } catch (err: unknown) {
       if (err instanceof ConflictException) {
         const code = (err.getResponse() as { code?: unknown }).code;
@@ -7832,9 +7845,19 @@ ${rejectionReason}`
   private sayCashiersKeptAtLydia(
     id: string,
     act: 'deleted' | 'unlinked',
-    live: Array<{ vendorToken: string }>
+    live: Array<{ vendorToken: string; owed?: boolean }>,
+    overriddenBy?: string
   ): void {
     for (const cashier of live) {
+      if (cashier.owed === true) {
+        // One line per number left at Lydia by a platform admin's override: the durable record.
+        this.logger.error(
+          `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} by platform admin ` +
+            `${sanitizeLog(overriddenBy ?? 'unknown')} PAST an owed cashier number Lydia never ` +
+            `confirmed removed: Business ${sanitizeLog(cashier.vendorToken)}`
+        );
+        continue;
+      }
       this.logger.error(
         `[AUDIT] [LYDIA] association ${sanitizeLog(id)} ${act} with a LIVE cashier row: ` +
           `Business ${sanitizeLog(cashier.vendorToken)} - Lydia still lists that cashier`
