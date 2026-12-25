@@ -45,6 +45,12 @@ export const ALLOWLIST = [
       'the throwaway scratch PostgreSQL this script started itself (canari-restore-test-<its own pid>), removed on exit',
   },
   {
+    path: 'infrastructure/backup/restore-test.sh',
+    match: 'docker rm -f "$name"',
+    reason:
+      'stale scratch containers of earlier runs: only names with the prefix canari-restore-test-, which only this script creates (a case allowlist guards the loop)',
+  },
+  {
     path: 'infrastructure/lib/canari-housekeeping.sh',
     match: '$docker_cli image rm "$ref"',
     reason:
