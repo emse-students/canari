@@ -94,9 +94,9 @@ refused paste keeps the previous value.
    is anonymised with the account, like `actor`. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
 
-## The seed, and its removal (2026-12-24, 2026-12-25)
+## The seed decides from a vault answer, never from the boot (2026-12-24)
 
-Dev on `1.12.3-alpha.3`: core-service booted before the new social-service replica, the old replica
+**Removed 2026-12-25, see the end of this section.** Dev on `1.12.3-alpha.3`: core-service booted before the new social-service replica, the old replica
 answered 404, the one boot call gave up and the vault stayed empty (Lydia payments OFF there). The fix
 was at the cause: every reader of the pair seeded from the env when the vault ANSWERED empty, and a 404
 or transport failure threw (it is not "empty"). That seed is GONE: owner, 2026-12-25, the platform admin
