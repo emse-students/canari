@@ -570,6 +570,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/selector-selftest.mjs
 	@bun tools/cross-client-harness/archive/purgedevices-selftest.mjs
 	@bun tools/cross-client-harness/archive/caption-selftest.mjs
+	@bun tools/cross-client-harness/archive/click-recorder-selftest.mjs
+	@bun tools/cross-client-harness/archive/open-aim-selftest.mjs
 	@bun tools/cross-client-harness/archive/picker-selftest.mjs
 	@bun tools/cross-client-harness/archive/names-selftest.mjs
 	@bun tools/cross-client-harness/archive/ownedpaths-selftest.mjs

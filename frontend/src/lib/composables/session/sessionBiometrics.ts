@@ -89,7 +89,9 @@ export async function enrollBiometricImpl(): Promise<void> {
     // not re-saved on the next login (the keystore holds the key).
     try {
       await setDeviceKeyPersistence(false, null);
-    } catch {}
+    } catch (e) {
+      swallowed('BIOMETRIC', 'clearing the stay-signed-in flag after enrolment')(e);
+    }
     // The keystore copy of the device key is deliberately left alone: enrolling changes the
     // unlock method (fingerprint instead of PIN), never where the background copy lives. It
     // must stay readable or background FCM decryption breaks.

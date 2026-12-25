@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { swallowed, routineFailure } from '$lib/utils/swallowed';
   import { resolve } from '$app/paths';
   import { fetchMinesweeperUserStanding, formatDurationMs } from '$lib/minesweeper/api';
   import { m } from '$lib/paraglide/messages';
@@ -27,8 +28,9 @@
           rank = standing.rank;
           personalBestMs = standing.personalBestMs;
         }
-      } catch {
-        // Badge is optional - swallow network errors.
+      } catch (e) {
+        // Badge is optional: the loss is logged, a plain network failure at debug.
+        swallowed('PROFILE', 'minesweeper badge standing', 'w', routineFailure)(e);
       }
     })();
     return () => {

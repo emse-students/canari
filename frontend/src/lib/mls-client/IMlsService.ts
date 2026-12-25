@@ -88,7 +88,11 @@ export interface OneDeviceAddResult {
 }
 import type { ForkFinding } from './integrityFindings';
 import type { CommitInvitation } from './commitSubmission';
-import { KeystoreKeyUnavailableError, KeystorePromptDismissedError } from './mlsStateLoadError';
+import {
+  KeystoreKeyUnavailableError,
+  KeystorePromptDismissedError,
+  KeystoreReadFailedError,
+} from './mlsStateLoadError';
 import type { OwedInvitationReplanner, UnrecordedInvitationTeller } from './owedInvitations';
 
 export type { FrameDelivery };
@@ -658,6 +662,15 @@ export function isKeystoreKeyUnavailable(error: unknown): boolean {
  */
 export function isKeystorePromptDismissed(error: unknown): boolean {
   return error instanceof KeystorePromptDismissedError;
+}
+
+/**
+ * True when an MLS init failed because the keystore read itself failed (a lockout, a hardware error,
+ * a decrypt failure): the key may be there. Read from the TYPE {@link KeystoreReadFailedError}; it is
+ * NEVER {@link isKeystoreKeyUnavailable}, which alone may be called an empty keystore.
+ */
+export function isKeystoreReadFailed(error: unknown): boolean {
+  return error instanceof KeystoreReadFailedError;
 }
 
 /**

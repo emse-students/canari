@@ -150,7 +150,7 @@ a member of any age, and that push is filtered for its own reader like every oth
      in the same step and never stores that digest. Probes nobody waits for are a FIFO per asker,
      like the waiters (one slot dropped the older of two). A refusal here is logged at error BY
      NAME, classified where it is decided (`AskRefusal` in `historyAddressing.ts`:
-     `no-open-ask`, `answered-already` - the same answerer's second copy -, `not-the-inviter`,
+     `no-open-ask`, `ask-already-closed` (a late or redelivered copy), `answered-already` - the same answerer's second copy -, `not-the-inviter`,
      `answerers-full`; plus `not-addressed-to-us`, `no-sending-device`, `names-no-ask` and
      `kind-mismatch` from the envelope), so the next such line says which cause it is. An answerer still on `1.7.3` or older keeps answering twice, so one
      `answered-already` ERROR per late chunk is expected until it updates - the rollout tail, dated in
@@ -675,16 +675,26 @@ mint), so the refusal was the designed outcome reported as an accusation.
   memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to one an EARLIER page made
   cannot be opened, and is refused as `ask-no-longer-held`, said at debug as what it is: its key gone
   with that page, the next reconciliation asking again. Let go when an answerer finishes it, so an
-  answer re-sent after a restart to an ask already answered is still `no-open-ask`; and an ask THIS
+  answer re-sent after a restart to an ask already answered is `ask-already-closed` (marked closed, not deleted: see "A redelivered answer" below); and an ask THIS
   page made and pushed out is also `no-open-ask`, since nothing honest answers it here. A FIFO of 512.
   The cost of that choice: a re-elected second answerer whose answer lands only after a restart, the
-  first having finished, is refused at error - as it was before.
+  first having finished, is refused at error - as it was before. (An answer redelivered after a restart is NOT that case: [below](#a-redelivered-answer-is-the-same-answer-2026-12-25-heal-revoke-5).)
 
 **A late answer to a closed ask (2026-12-10).** When both answerers have finished an ask it is let go,
 and a later copy (the same account's other seat answering after the first two) used to read
 `no-open-ask` at error. The ask id is now kept in a bounded FIFO of closed ids (64 per group, durable
 state, no clock): a copy naming one is `ask-already-closed`, said at debug and ignored. An id never
-asked, or pushed out of that list, is still `no-open-ask`.
+asked, or pushed out of that list, is still `no-open-ask`. (The in-memory list is per page; the durable mark below survives a restart.)
+
+**A redelivered answer is the same answer (2026-12-25, HEAL-REVOKE-5).** The queue acknowledges a drain's
+frames when the drain ends, so a page that restarts mid-drain has APPLIED frames the server still holds
+unacknowledged, and hands them again to the next page (same `qId`, seen on dev: 7 refusals on a freshly
+minted device, every one a `qId` the earlier page had processed two seconds before; the sender was the
+account's own other seat answering our digests). The ask had been finished and let go, so the copy read
+`no-open-ask` at error. The durable record of a keyed ask is now MARKED `closed` when an answerer finishes
+it, not deleted: a copy naming it is `ask-already-closed` (debug), still opens nothing. Closed marks live in their own bound (128) beside the 512 open asks, so they never push an unanswered ask out. The mark is written when the `last` chunk is taken, before its rows are stored: a crash in between loses that copy, and the next reconciliation asks again (the same outcome as before the mark). An id never made,
+another device's, and a join push (whose record is the permission itself, let go on purpose) are unchanged.
+Proved by `historyAddressing.durable.test.ts` ("told from a forgery - a frame redelivered after a restart").
 
 `no-open-ask` keeps its error level. A device minted on the same account in the same browser inherits
 nothing: both records name the device. **Cost:** both lists are read from `localStorage` ONCE, at the
@@ -696,7 +706,7 @@ the session's client is let go (`mlsHolder.ts`: a sign-out, a revoked device, a 
 list read at a session's start is never written back over a wipe of that account. Proved by `historyAddressing.durable.test.ts`
 (one push, a restart, the same and a second inviter device refused; a push never marked `last`
 honoured across one restart and not two; a write after the session's end restoring nothing; an answered ask re-sent after a
-restart refused; a same-page eviction refused here and excused only on a later page),
+restart classified `ask-already-closed`, the keyed cap not pushing open asks out; a same-page eviction refused here and excused only on a later page),
 `systemMessageHandler.bundleAddressing.restart.test.ts` (six groups admitted at once, a restart,
 every push taken, no `REFUSED`) and `setupMessageHandler.test.ts` (the handler binds the account and
 device: a restarted handler takes the push), `mlsHolder.historyAsks.test.ts` (a reset and a

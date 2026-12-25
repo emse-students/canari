@@ -393,6 +393,11 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: `presentation <> 'neutral' OR "linkedFormId" IS NULL`,
     holds: (r) => (r.presentation ?? 'association') !== 'neutral' || !given(r.linkedFormId),
   },
+  // A series (migration 249) carries its rule and its end date together; the seed files no series.
+  association_calendar_events_recurrence_pair_check: {
+    sql: `(recurrence IS NULL) = ("recurrenceUntil" IS NULL)`,
+    holds: (r) => given(r.recurrence) === given(r.recurrenceUntil),
+  },
   // `kind` defaults to 'post'.
   posts_kind_shape: {
     sql: `(kind = 'post' AND "durationMs" IS NULL AND "expiresAt" IS NULL AND "liveId" IS NULL)

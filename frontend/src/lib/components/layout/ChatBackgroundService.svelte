@@ -259,6 +259,7 @@
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
   import { Log } from '$lib/utils/Log';
+  import { swallowed } from '$lib/utils/swallowed';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
@@ -1848,8 +1849,9 @@
                 messages: [...convo.messages, newMsg],
                 // A join notice is not activity: the seed does not move for it.
               });
-            } catch {
+            } catch (e) {
               // Non-blocking: system message is best-effort.
+              swallowed('CHANNEL', 'adding the join notice to the conversation')(e);
             }
           })();
         }

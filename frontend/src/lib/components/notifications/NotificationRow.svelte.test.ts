@@ -1170,3 +1170,42 @@ describe('NotificationRow unread dot slot', () => {
     expect(slot?.classList.contains('invisible')).toBe(true);
   });
 });
+
+describe('NotificationRow for the answer on ONE moved session of a series', () => {
+  const base: PostNotification = {
+    id: 'n-move',
+    type: 'event_validated',
+    postId: 'asso-1',
+    actorId: 'u1',
+    actorName: 'Marie',
+    text: 'Theatre - 26/10',
+    read: false,
+    createdAt: new Date().toISOString(),
+    meta: {
+      eventId: 'ev-1',
+      occurrenceStart: '2026-10-26T17:00:00.000Z',
+      eventTitle: 'Theatre',
+    },
+  };
+
+  it('names the session and keeps the event title, not the event as validated', () => {
+    const row = renderRow(base);
+    expect(row.textContent).toContain('Theatre');
+    expect(row.textContent).not.toContain('Theatre - 26/10');
+    expect(row.textContent).not.toContain(m.notif_event_validated_text());
+    expect(row.textContent).toContain(
+      m.notif_event_move_validated_text({
+        date: new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'long' }).format(
+          new Date('2026-10-26T17:00:00.000Z')
+        ),
+      })
+    );
+  });
+
+  it('says a refused move is refused, and an ordinary validation stays as it was', () => {
+    const refused = renderRow({ ...base, type: 'event_rejected' });
+    expect(refused.textContent).not.toContain(m.notif_event_rejected_text());
+    const plain = renderRow({ ...base, meta: { eventId: 'ev-1' }, text: 'Theatre' });
+    expect(plain.textContent).toContain(m.notif_event_validated_text());
+  });
+});
