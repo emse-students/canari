@@ -2794,3 +2794,9 @@ bar, and `adb shell dumpsys notification` shows channel `canari_mail_watch_min` 
 no `canari_mail_watch`. Tap "Régler cette notification": the system page of that channel opens. Switch
 the channel off, send the test account a mail, and confirm the new-mail notification still arrives and
 `dumpsys activity services fr.emse.canari` still lists `MailWatchService`.
+
+**The D8 reading's decisive line (2026-12-25).** Every refused `AuthRequest` logs, at info level and with no address or
+password, `the AuthRequest was answered <fault code> (<kind>)` (`mailSession.ts`, `authenticate`). To read what Partage
+answers for a mailbox that is gone, sign in once from a build with the in-app log for an `@etu.emse.fr` address that has
+no mailbox (never a real person's) and write the code seen here: `account.NO_SUCH_ACCOUNT` keeps D8 as built,
+`account.AUTH_FAILED` means D8 never fires and is redesigned on a fact that separates the two.
