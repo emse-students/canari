@@ -2175,6 +2175,24 @@ describe('outbox flusher - tab leadership (WP-MULTITAB-1)', () => {
     forgetConversationMoves();
   });
 
+  it('an existing own row wins over a recorded move: the follower patches the row it was queued under', () => {
+    isTabLeaderMock.mockReturnValue(false);
+    recordConversationMove('g1', 'g2');
+    const conversations = new SvelteMap<string, Conversation>([
+      ['g1', convoWith('g1', ['t1'])],
+      ['g2', peerConvoWith('g2', ['t1'], 'pending')],
+    ]);
+    const outbox = createOutbox(
+      makeDeps({ mlsService: makeMls(), storage: makeStorage([]), conversations })
+    );
+    const handler = tabOutboxMock.subscribeTabOutboxEvents.mock.calls.at(-1)![0];
+    handler({ type: 'outbox_entry_sent', messageId: 't1', conversationId: 'g1' });
+    expect(conversations.get('g1')!.messages[0].status).toBe('sent');
+    expect(conversations.get('g2')!.messages[0].status).toBe('pending');
+    outbox.dispose();
+    forgetConversationMoves();
+  });
+
   it('a send marks ITS row sent when a peer row of the same id sits first in another conversation', async () => {
     const conversations = new SvelteMap<string, Conversation>([
       ['other', peerConvoWith('other', ['m1'], 'pending')],

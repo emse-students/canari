@@ -293,6 +293,12 @@ export const ACCOUNT_KEY = {
    */
   deviceNotices: (userId: string) => `canari_device_notices:v1:${userId}`,
   /**
+   * `ownDeviceFingerprints.ts`: the key fingerprints this device kept of the account's own devices
+   * (`userId:deviceId|fingerprint`) and whether the one-time baseline was taken - public
+   * identifiers, no secret.
+   */
+  ownDeviceFingerprints: (userId: string) => `canari_own_device_fingerprints:v1:${userId}`,
+  /**
    * `feedStoreEpoch.ts`: the account's stored-feed epoch. Called with `''` it is the prefix a
    * sign-out enumerates to end EVERY account's epoch.
    */
@@ -539,6 +545,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.serverClock(userId),
     ACCOUNT_KEY.controlRefusals(userId),
     ACCOUNT_KEY.deviceNotices(userId),
+    ACCOUNT_KEY.ownDeviceFingerprints(userId),
     ACCOUNT_KEY.feedStoreEpoch(userId),
     ACCOUNT_KEY.peerNamesEpoch(userId),
     ACCOUNT_KEY.legacyMlsAutosave(userId),

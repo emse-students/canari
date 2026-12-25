@@ -1,6 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import {
   DeleteLiveSegmentsBodyDto,
+  InitUploadSessionBodyDto,
   MEDIA_IDS_MAX,
   MediaIdsBodyDto,
   OwnedMediaIdsBodyDto,
@@ -61,5 +62,28 @@ describe('internal media bodies are bounded where the WAF counts leaves', () => 
     await expect(
       run(DeleteLiveSegmentsBodyDto, { liveId: 'l', names: ids(LIVE_TRIM_MAX_NAMES + 1) })
     ).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('the upload session opening is a class of scalars the WAF guard can measure', () => {
+  it('keeps the five fields the controller reads (the header is a hex STRING) and drops a stray one', async () => {
+    const body = {
+      retentionClass: 'archive',
+      totalBytes: 100,
+      partBytes: 50,
+      header: 'ab'.repeat(20),
+      encoding: 'segmented-v1',
+    };
+    const out = (await run(InitUploadSessionBodyDto, { ...body, stray: 'x' })) as Record<
+      string,
+      unknown
+    >;
+    expect(JSON.parse(JSON.stringify(out))).toEqual(body);
+  });
+
+  it('lets a wrong type through to the service, which answers its own typed 400', async () => {
+    await expect(
+      run(InitUploadSessionBodyDto, { header: ['not', 'a', 'string'], totalBytes: {} })
+    ).resolves.toBeDefined();
   });
 });

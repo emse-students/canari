@@ -142,3 +142,45 @@ export function treeIsOnlyUser(leafIdentities: readonly string[], userId: string
     leafIdentities.every((leaf) => canonicalUserOf(leaf) === wanted)
   );
 }
+
+/** What a tree says of a would-be 1:1, from its leaves alone ({@link directTreeShape}). */
+export type DirectTreeShape =
+  /** This account holds a leaf and exactly ONE other user does: a DM with `peer`. */
+  | { kind: 'confirmed'; peer: string }
+  /** POSITIVE EVIDENCE of a group: two or more users other than this account hold a leaf. */
+  | { kind: 'third-party' }
+  /**
+   * A 1:1 that is only MISSING a side, which proves nothing against it: no peer leaf (a revoked or
+   * left peer device) or no leaf of this account (its own eviction), or a leaf that names nobody.
+   * `lone` is the ONE other user the tree does name, when there is exactly one: a name that points
+   * at somebody else cannot be a DM with that somebody.
+   */
+  | { kind: 'incomplete'; lone?: string };
+
+/**
+ * The shape of a would-be direct conversation, read from the MLS tree alone. ONLY `third-party`
+ * says "this is a group": a tree that is merely missing the peer's leaves (a revoked device) or this
+ * account's own (its eviction) is an `incomplete` 1:1, and a real DM must never be re-typed as a
+ * group for it. A name or a label the server attached never reaches this; the leaves are the
+ * group's own members, authenticated by MLS.
+ */
+export function directTreeShape(
+  leafIdentities: readonly string[],
+  userId: string
+): DirectTreeShape {
+  const me = canonicalUserId(userId);
+  const others = new Set<string>();
+  let holdsMe = false;
+  let nameless = false;
+  for (const leaf of leafIdentities) {
+    const user = canonicalUserOf(leaf);
+    if (user === null || user === '') nameless = true;
+    else if (user === me) holdsMe = true;
+    else others.add(user);
+  }
+  if (others.size >= 2) return { kind: 'third-party' };
+  if (others.size === 1 && holdsMe && !nameless && me !== '') {
+    return { kind: 'confirmed', peer: [...others][0] };
+  }
+  return others.size === 1 ? { kind: 'incomplete', lone: [...others][0] } : { kind: 'incomplete' };
+}

@@ -14,7 +14,7 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
 
 - **(a) Device fingerprints kept locally.** Each device keeps the fingerprints of its own account's
   devices and warns on an unknown key, without trusting the server's device list, with no added step.
-  Entry: [device fingerprints](../../backlog.d/hardening-device-fingerprints-kept-locally.md).
+  Built 2026-12-25: [device fingerprints](../../protocols/own-device-fingerprints.md).
 - **(b) Automatic device cross-signing** through an account key unlocked by the existing Canari PIN. No
   number to compare. Kept in its current order, after the sealed community names chantier. Entry:
   [cross-signing](../../backlog.d/hardening-automatic-device-cross-signing.md).

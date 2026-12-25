@@ -7,6 +7,7 @@ import {
   Logger,
   Post,
 } from '@nestjs/common';
+import { CashierErasureRevokeBodyDto } from './payment-bodies.dto';
 import { PaymentService } from './payment.service';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import type { LydiaCashierRemoval } from './lydia-payment-provider';
@@ -40,15 +41,7 @@ export class InternalLydiaCashiersController {
   @HttpCode(200)
   async revokeForErasure(
     @Headers('x-internal-secret') secret: string | undefined,
-    @Body()
-    body: {
-      associationId?: unknown;
-      vendorToken?: unknown;
-      contextPhone?: unknown;
-      cashierPhone?: unknown;
-      reason?: unknown;
-      claimToken?: unknown;
-    }
+    @Body() body: CashierErasureRevokeBodyDto
   ): Promise<LydiaCashierRemoval> {
     assertInternalSecret(secret);
     const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');

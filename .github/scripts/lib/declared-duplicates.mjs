@@ -297,6 +297,12 @@ export const DECLARED_GROUPS = [
     files: ['apps/core-service/src/users/user-id.ts', 'apps/media-service/src/media/user-id.ts'],
   },
   {
+    what: 'the body-field decorators that bound a JSON body for the WAF leaf guard (`BoundedArray`, `NestedIfObject`, `OnlyKeys`, `NoStrayKeys`)',
+    compare: 'exact',
+    why: 'social-service and core-service are two NestJS packages with no shared library, like `drain-on-sigterm.ts`; each declares its request bodies with them (docs/wiki/infrastructure/request-body-ceiling.md). `request-body-leaves-copies.test.mjs` pins the same bytes.',
+    files: ['apps/social-service/src/common/loose-body.ts', 'apps/core-service/src/common/loose-body.ts'],
+  },
+  {
     what: 'the counter that says a recurring log line once, then at each power of ten (`RepeatCounter`)',
     compare: 'exact',
     why: 'chat-gateway and call-service are two crates with no shared library; each counts its refused upgrades with it. A shared crate was judged not worth its Dockerfile, CI-filter and lockfile cost (roadmap, 2026-12-06): the byte-identity check is the guard.',

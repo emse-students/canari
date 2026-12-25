@@ -973,6 +973,15 @@ Pinned by `reelViewOutcome.test.ts`, `ReelSlide.svelte.test.ts` (one line on lea
 neighbour) and `segmentedMediaStream.test.ts` (the progress). The candidate causes of "never loads"
 and the reading that will separate them: [backlog](../../backlog.d/video-sound-sync-and-playback.md#p2---a-canareel-that-never-loads-owner-android-168-2026-11-09-the-outcome-line-is-built-the-cause-is-owed-one-reading).
 
+**The wait for a response head has its own line** (`utils/mediaHeadLog.ts`, called from
+`requestMedia` in `mediaBlobCache.ts`). A media GET that had no head when its holder left used to
+leave nothing, and a slow head looked like a slow body once the file was in. Now ONE info line is
+written when the head arrives after 3 s (`[media] <id>: slow response head, 7.2 s (status 206)`) or
+when the load is abandoned after 3 s with none (`[media] <id>: given up on after 9.0 s with NO
+response head`); a fast head writes nothing, and no timer decides anything: the clock only stamps
+what happened. Pinned by `mediaHeadLog.test.ts`. Read next to a `[reel-view]` line, it separates
+"the server never answered" from "the bytes were slow after the head".
+
 ### A double tap on a reel likes it (2026-10-19)
 
 **Asked by the user:** *"J'aimerais qu'on puisse liker un CanaReel en double cliquant dessus."* The
