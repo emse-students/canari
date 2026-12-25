@@ -58,6 +58,7 @@ import {
   OWED_POST_DELETE,
   OWED_POST_EDIT,
 } from '$lib/posts/postChangeWritesOwed';
+import { deliverReactionNotice, OWED_REACTION_NOTICE } from './reactionNoticeOwed';
 import { deliverProfileBio, OWED_PROFILE_BIO } from '$lib/profile/profileBioWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
@@ -271,6 +272,11 @@ const postEdit: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await editPostOwed(entry, userId);
 };
 
+const reactionNotice: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverReactionNotice(entry);
+};
+
 const profileBio: OwedHandler = async (entry: OwedWrite, userId: string) => {
   assertSessionIs(userId);
   await deliverProfileBio(entry, userId);
@@ -287,6 +293,7 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_POST_DELETE, postDelete);
   registerOwedHandler(OWED_POST_EDIT, postEdit);
   registerOwedHandler(OWED_PROFILE_BIO, profileBio);
+  registerOwedHandler(OWED_REACTION_NOTICE, reactionNotice);
   registerOwedHandler(OWED_COMMENT_LIKE, commentLike);
   registerOwedHandler(OWED_COMMENT_EDIT, commentEdit);
   registerOwedHandler(OWED_COMMENT_DELETE, commentDelete);

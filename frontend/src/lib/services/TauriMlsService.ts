@@ -97,7 +97,8 @@ import { beginBootSpan, endBootSpan, timeBootSpan } from '$lib/mls-client/bootBe
 import { keystoreUnlockPrompt } from './biometric';
 import { DELETE_DEVICE_KEY_COMMAND } from './keystoreCommands';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
-import { conformPluginFetch } from '$lib/utils/transportFailure';
+import { conformPluginFetch, isTransportFailure } from '$lib/utils/transportFailure';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 /**
  * The tail of the ONE queue every `initialiser_mls` of this page runs on - module-level, so two
@@ -1676,10 +1677,61 @@ export class TauriMlsService extends BaseMlsService {
       // became `store_device_identity`'s own job - months of drift with nothing in any log.
       // `String(e)`: the class names the cause (`TransportFailureError` on an offline start,
       // when no token exists), and the stack of a known throw is a dozen lines that say nothing.
-      // NOT re-attempted at the reconnect - an open item, see offline-and-weak-network section 15.
-      .catch((e) =>
-        console.warn(`[MLS][Tauri] push_context write after ${site} failed: ${String(e)}`)
+      // A failure with no ANSWER (an offline start: no token can be minted) is kept for the reconnect;
+      // any other failure is a defect and is not retried, it accuses here.
+      .catch((e) => {
+        console.warn(`[MLS][Tauri] push_context write after ${site} failed: ${String(e)}`);
+        if (isTransportFailure(e)) {
+          this.retryPushContextAtReconnect(deviceKeyB64, userId, site, generation);
+        }
+      });
+  }
+
+  /** The reconnect listener of a push context owed after an offline start, if one is armed. */
+  private stopPushContextRetry: (() => void) | null = null;
+
+  /**
+   * Owes the push context to the next reconnect, ONCE per armed listener (a second failure while one
+   * waits arms nothing). The retry writes only if nothing changed since the failed write: the same
+   * account, the same sign-out generation and the SAME device key - a key rotated meanwhile has
+   * its own write (`device key change`), and replaying the older key would put a stale entry in the
+   * keystore. Any of the three differing drops the retry with a line.
+   */
+  private retryPushContextAtReconnect(
+    deviceKeyB64: string,
+    userId: string,
+    site: string,
+    generation: number
+  ): void {
+    if (this.stopPushContextRetry) {
+      console.debug(`[MLS][Tauri] push_context retry after ${site}: one is already armed`);
+      return;
+    }
+    console.log(`[MLS][Tauri] push_context after ${site} owed to the next reconnect`);
+    const stop = connectivity.onReconnect(() => {
+      stop();
+      this.stopPushContextRetry = null;
+      if (
+        signOutGeneration() !== generation ||
+        this.userId !== userId ||
+        // An empty key is a biometric session (the native side keeps its entry): nothing to compare.
+        (deviceKeyB64.length > 0 && this._deviceKeyB64 !== deviceKeyB64)
+      ) {
+        console.log(
+          `[MLS][Tauri] push_context retry after ${site} dropped - the session or its device key changed`
+        );
+        return;
+      }
+      console.log(`[MLS][Tauri] push_context retry after ${site}: the link is back`);
+      this.storeSessionPushContext(
+        Promise.resolve(),
+        deviceKeyB64,
+        userId,
+        `${site} (reconnect)`,
+        generation
       );
+    });
+    this.stopPushContextRetry = stop;
   }
 
   /** Tauri-native `invoke` wrapper - calls `generer_key_packages_et_persister`, replenishes the OTKP pool to 50, saves state, then publishes to the delivery service. */

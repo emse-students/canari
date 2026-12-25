@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FormAutosave, AUTOSAVE_DELAY_MS, type AutosaveDeviceCopy } from './autosave.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { FormDraftConflictError } from './draftConflict';
 import type { CreateFormPayload } from './api';
 
@@ -151,7 +152,9 @@ describe('FormAutosave', () => {
     expect(autosave.status).toBe('offline');
     expect(autosave.settled).toBe(false);
     server.state.down = false;
-    window.dispatchEvent(new Event('online'));
+    // The shared signal: an answered request after an unreachable spell - not the raw `online` hint.
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
     await vi.advanceTimersByTimeAsync(0);
     expect(server.state.document?.title).toBe('Offline edit');
     expect([autosave.status, autosave.settled]).toEqual(['saved', true]);

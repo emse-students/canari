@@ -15,6 +15,9 @@ vi.mock('$lib/stores/auth', () => ({
 }));
 
 import { TauriMlsService } from './TauriMlsService';
+import { getToken } from '$lib/stores/auth';
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
@@ -109,4 +112,60 @@ describe('TauriMlsService init - the push context', () => {
       expect(invoke.mock.calls.some((c) => c[0] === 'store_push_context')).toBe(false);
     }
   );
+
+  describe('an offline start (cold-start item b)', () => {
+    const offline = () => new TransportFailureError(new TypeError('Failed to fetch'));
+    const writes = () => invoke.mock.calls.filter((c) => c[0] === 'store_push_context');
+    const reconnect = () => {
+      connectivity.notifyServerUnreachable('test');
+      connectivity.notifyServerReachable();
+    };
+
+    it('owes the context to the reconnect and writes it ONCE then, with the same key', async () => {
+      vi.mocked(getToken).mockRejectedValueOnce(offline());
+      await makeService()._initImpl('user-1', KEY);
+      await vi.waitFor(() =>
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining('owed to the next reconnect')
+        )
+      );
+      expect(writes()).toHaveLength(0);
+
+      reconnect();
+      await vi.waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0][1]).toMatchObject({ deviceKeyB64: KEY, userId: 'user-1' });
+      reconnect();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(writes()).toHaveLength(1);
+    });
+
+    it('drops the retry when a sign-out began meanwhile: nothing is written for the account that left', async () => {
+      vi.mocked(getToken).mockRejectedValueOnce(offline());
+      await makeService()._initImpl('user-1', KEY);
+      await vi.waitFor(() =>
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining('owed to the next reconnect')
+        )
+      );
+      signOuts += 1;
+      reconnect();
+      await vi.waitFor(() =>
+        expect(console.log).toHaveBeenCalledWith(
+          expect.stringContaining('push_context retry after init dropped')
+        )
+      );
+      expect(writes()).toHaveLength(0);
+    });
+
+    it('does not retry a failure that is not a missing answer (a defect accuses, it is not replayed)', async () => {
+      vi.mocked(getToken).mockRejectedValueOnce(new Error('boom'));
+      await makeService()._initImpl('user-1', KEY);
+      await vi.waitFor(() =>
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('failed: Error: boom'))
+      );
+      reconnect();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(writes()).toHaveLength(0);
+    });
+  });
 });

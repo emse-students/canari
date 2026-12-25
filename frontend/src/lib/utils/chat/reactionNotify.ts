@@ -12,6 +12,7 @@
 
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
+import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 
 /**
  * Notifies the author of a message that the current user reacted to it.
@@ -40,26 +41,18 @@ export async function notifyReaction(params: {
    */
   at: number;
 }): Promise<void> {
-  // Only the failure branches speak. A line on entry and a line on success fired on EVERY reaction,
-  // said nothing a reader could act on, and were the two most frequent lines in the chat console -
-  // the rest of the chat helpers already log failures only. The two warns below stay: a swallowed
-  // best-effort call leaves nothing else behind.
+  // THROWS: the one caller is the owed-writes handler (`reactionNoticeOwed.ts`), which decides by TYPE
+  // what a failure means - no answer keeps the notice for the reconnect, a refusal drops it. This used
+  // to swallow every failure, so a reaction made offline lost its push to the author for good.
   //
   // apiFetch attaches the Bearer token (in memory, never in a cookie) and replays once on 401
   // after refresh. A raw fetch went out without Authorization -> nginx auth_request failed -> 401.
-  try {
-    // The base is `deliveryUrl()`: a relative path resolved against the app's own asset server on
-    // Android and iOS and never reached the API (`apiFetch` now refuses a relative url).
-    const resp = await apiFetch(`${deliveryUrl()}/api/mls/notify-reaction`, {
-      method: 'POST',
-      body: JSON.stringify(params),
-    });
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      console.warn(`[notifyReaction] HTTP error ${resp.status}:`, text.slice(0, 200));
-    }
-  } catch (e) {
-    // Fire-and-forget: an expired session must not surface an error to the caller.
-    console.warn(`[notifyReaction] Failed: ${String(e)}`);
-  }
+  //
+  // The base is `deliveryUrl()`: a relative path resolved against the app's own asset server on
+  // Android and iOS and never reached the API (`apiFetch` now refuses a relative url).
+  const resp = await apiFetch(`${deliveryUrl()}/api/mls/notify-reaction`, {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) throw await refusalFromResponse(resp, `notify-reaction refused (${resp.status})`);
 }
