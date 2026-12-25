@@ -83,6 +83,7 @@
   import { enqueueFailureMessage } from '$lib/posts/publishQueue/enqueueFailure';
   import { prepareFilesBeforeQueue } from '$lib/posts/publishQueue/prepareComposerFiles';
   import { currentUserId } from '$lib/stores/userState.svelte';
+  import { tapPostEdit } from '$lib/posts/postChangeWritesOwed';
   import { queueEdit } from '$lib/posts/publishQueue/queueWrites';
   import { serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
   import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
@@ -541,6 +542,29 @@
         });
         newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
         clearLocalDraft(EDIT_DRAFT_KIND, post.id);
+        onQueued();
+        return;
+      }
+
+      // AN EDIT THAT ADDS NO FILE IS OWED TO THE DURABLE BASE (`postChangeWritesOwed.ts`): with no
+      // network it is kept, sent at the reconnect (also after a kill), and the server's own stale guard
+      // (`base`) refuses it if the post changed meanwhile. The direct upload path keeps `updatePost`:
+      // its files are blobs, not a SET write.
+      if (newFiles.length === 0) {
+        const userId = currentUserId();
+        if (!userId) throw new LocalizedError(m.post_edit_save_error());
+        const { result, refusal } = await tapPostEdit(userId, post.id, {
+          ...payload,
+          base: startedFrom,
+        });
+        Log.d('POST_EDITOR', `the edit ended ${result}`);
+        if (result === 'dropped') {
+          // The server said no: the editor stays open on what was typed, with the reason.
+          throw refusal ?? new LocalizedError(m.post_edit_save_error());
+        }
+        clearLocalDraft(EDIT_DRAFT_KIND, post.id);
+        if (result === 'pending') showToast(m.post_edit_owed(), 'info');
+        // `sent`: the card hears the answer on the post bus, as for a queued edit.
         onQueued();
         return;
       }

@@ -74,7 +74,7 @@ import { notifNav } from '$lib/stores/notifNav.svelte';
 import { m } from '$lib/paraglide/messages';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { channelMemberAddedData } from '$lib/utils/chat/channelNotice';
-import { notifyReaction } from '$lib/utils/chat/reactionNotify';
+import { forgetPushToAuthor, owePushToAuthor } from '$lib/utils/chat/reactionNoticeOwed';
 import {
   describeCommunityRefusal,
   permissionsOfRefusalBody,
@@ -2998,6 +2998,16 @@ export function useChannelWorkspaces() {
       (outcome) => {
         if (outcome.kind === 'owed') {
           ctx.log(`[CHANNEL] reaction on ${messageId.slice(0, 8)} kept, sent on reconnect`);
+          // The push to the author is owed too (its own entry): it was dropped with the link.
+          void notifyReactionAuthor(
+            channelConversationId,
+            messageId,
+            emoji,
+            at,
+            standing,
+            userId,
+            ctx
+          );
           return;
         }
         if (outcome.kind === 'sent') {
@@ -3066,8 +3076,12 @@ export function useChannelWorkspaces() {
     const author = ctx.conversations
       .get(channelConversationId)
       ?.messages.find((msg) => msg.id === messageId)?.senderId;
-    if (removed || !author || author === userId) return;
-    void notifyReaction({
+    if (removed) {
+      forgetPushToAuthor(userId, channelConversationId, messageId, emoji);
+      return;
+    }
+    if (!author || author === userId) return;
+    void owePushToAuthor(userId, {
       groupId: channelConversationId,
       targetSenderId: author,
       emoji,

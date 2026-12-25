@@ -29,7 +29,7 @@ import {
   isChannelConversationId,
 } from '$lib/utils/chat/channelCrypto';
 import { extractMentionUserIds, mentionsEveryone } from '$lib/utils/mentions';
-import { notifyReaction } from '$lib/utils/chat/reactionNotify';
+import { forgetPushToAuthor, owePushToAuthor } from '$lib/utils/chat/reactionNoticeOwed';
 import { m } from '$lib/paraglide/messages';
 import { cutReplyPreview, gifPreviewUrl } from '$lib/utils/chat/messageDisplay';
 import {
@@ -1463,10 +1463,10 @@ export async function addReaction(
   // A refused reaction reaches nobody, so nobody is notified either.
   if (!queued) return false;
 
-  // Notify the message author (fire-and-forget, non-fatal). The message's CONTENT is deliberately
+  // Notify the message author (an owed write: kept for the reconnect, never blocks the reaction). The message's CONTENT is deliberately
   // not read here - see notifyReaction: the author's own devices hold it already.
   if (targetMsg?.senderId && targetMsg.senderId !== userId) {
-    void notifyReaction({
+    void owePushToAuthor(userId, {
       groupId: conversation.id,
       targetSenderId: targetMsg.senderId,
       emoji,
@@ -1491,6 +1491,8 @@ export async function removeReaction(
   at: number,
   deps: MessageActionDeps
 ): Promise<boolean> {
+  // The reaction is taken back: a push to its author not sent yet would announce what no longer stands.
+  forgetPushToAuthor(deps.userId, deps.conversation.id, messageId, emoji);
   return enqueueControlEvent(
     'reaction_remove',
     deps.conversation.id,

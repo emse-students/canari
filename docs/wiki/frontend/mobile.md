@@ -4161,7 +4161,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
 | Foreground, THAT conversation open | **nothing, by design** | the bubble on screen carries the reaction; both triggers stand down |
-| Reactor OFFLINE when reacting | the reaction is durable, **the push is dropped** | [p3 entry](../backlog.d/owed-writes-and-offline-copies.md#p3---the-reaction-notice-to-the-author-is-dropped-when-the-reaction-is-made-offline-2026-11-30) (`notifyReaction` is fire-and-forget) |
+| Reactor OFFLINE when reacting | the reaction is durable and so is the push (1.12.6: an owed `reaction-notice` write, kept for the reconnect) | [offline](../offline.md) row 6 (`reactionNoticeOwed.ts`) |
 
 A reaction by the author on their own message notifies nobody (the server drops it, MUT-13). A removal
 notifies nobody (a second tap on the same emoji toggles it off). On the web and desktop there is no

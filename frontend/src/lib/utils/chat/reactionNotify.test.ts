@@ -25,3 +25,12 @@ describe('notifyReaction', () => {
     expect(apiFetch.mock.calls[0][0]).toBe('https://delivery.example.test/api/mls/notify-reaction');
   });
 });
+
+describe('notifyReaction failures are typed, not swallowed', () => {
+  it('throws an ApiRefusalError carrying the status when the server answers no', async () => {
+    apiFetch.mockResolvedValueOnce(new Response('{}', { status: 403 }));
+    await expect(
+      notifyReaction({ groupId: 'g', targetSenderId: 'u', emoji: 'x', messageId: 'm', at: 1 })
+    ).rejects.toMatchObject({ status: 403 });
+  });
+});

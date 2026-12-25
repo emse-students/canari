@@ -16,6 +16,13 @@ vi.mock('$lib/stores/user', async (orig) => ({
   updateMyProfile,
 }));
 
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetOwedWritesForTest } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import ProfileBioSection from './ProfileBioSection.svelte';
 
 afterAll(adoptTransitionAnimations());
@@ -27,9 +34,14 @@ const profile = { id: 'user-a', bio: 'old bio' } as unknown as UserProfile;
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('canari_saved_user', 'user-a');
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
+  setCurrentUserId('user-a');
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => {
+  setCurrentUserId(null);
+  resetOwedWritesForTest({ handlers: true });
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updateMyProfile.mockReset();
@@ -87,5 +99,30 @@ describe('ProfileBioSection - the device copy of a bio', () => {
     const target = await open();
     expect(target.querySelector('[contenteditable="true"]')).toBeNull();
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it('a save with no network is kept: the device copy is cleared, the owner shows the bio as typed', async () => {
+    const onSaved = vi.fn();
+    const target = await open(onSaved);
+    buttons(target)[0].click();
+    flushSync();
+    await tick();
+    const field = target.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    field.textContent = 'written offline';
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    flushSync();
+    await tick();
+
+    updateMyProfile.mockRejectedValueOnce(
+      new TransportFailureError(new TypeError('Failed to fetch'))
+    );
+    buttons(target)
+      .find((b) => b.textContent?.trim() === m.common_save_button())!
+      .click();
+    for (let i = 0; i < 6; i++) await tick();
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ bio: 'written offline' }));
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    // The write is on the device for the next reconnect.
+    expect(localStorage.getItem(ACCOUNT_KEY.owedWrites('user-a'))).toContain('written offline');
   });
 });
