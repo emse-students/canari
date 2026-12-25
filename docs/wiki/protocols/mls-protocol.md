@@ -196,16 +196,16 @@ two (measured on prod, 1.12.2: `exit-self` with epoch 27's commit staged) leaves
 ACCEPTED sitting staged. The next push of that group fetched the log, which holds OUR commit; openmls
 refuses it as our own (`CannotDecryptOwnMessage`), the replay stopped there, and the peer's frame -
 sealed at the epoch our commit creates - hit the epoch-gap fast-fail. That fast-fail is a
-`Process error: epoch gap`, which `decrypt_kind` files under the generic arm as `SenderRatchetGap`:
-the kind name is a misnomer for an epoch gap (the handling, queue and catch up, is right for both).
+`Process error: epoch gap`; it used to fall into the generic arm of `decrypt_kind` and read as
+`SenderRatchetGap`, a misnomer, and is now typed at the throw (`EpochGap`, same retry handling).
 `MlsManager::settle_staged_against_logged_commit` now reads each logged commit first: byte-equal to
 the recorded submission at its base epoch -> merged IN MEMORY (the log lists accepted commits only, so
 it is the answer the lost submission never delivered); another device's commit -> applied normally,
 which retires our stage; an unreadable record -> the replay stops. Nothing is written: the foreground
-still settles the stage durably by resubmission at its next connection. The field signature is the
+still settles the stage durably at its next connection, by resubmission (`settleUnresolvedCommits`) or from the commit log inside a replay (`settleUnresolvedCommitFromLog`, the same decision in TS). The field signature is the
 line `[PushBG] key-based catch-up: our staged commit is in the server's log - settled in memory`. A
 process can end at any instant, so "never leave a commit staged across a process end" cannot be
-guaranteed; the durable record plus the log decide instead.
+guaranteed; the durable record plus the log decide instead. The refusal is a typed `MlsError::EpochGap` (kind `EpochGap`, separate from the native `EpochAhead` answer, which is designed and silent: an `EpochGap` after a catch-up stays a visible warning). The background Welcome's `catch_up_bounded` does not reuse the settle: it refuses groups holding a staged commit first, so no logged commit can be ours.
 
 ## Scenarios
 

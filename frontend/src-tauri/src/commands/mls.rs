@@ -2078,7 +2078,7 @@ pub(crate) async fn recevoir_message_bytes(
 
                 // "Process error:" = OpenMLS error on the same epoch -> likely a Sender Ratchet gap
                 // (future generation received) -> queued in SQLite for retry.
-                DecryptErrorKind::SenderRatchetGap => {
+                DecryptErrorKind::SenderRatchetGap | DecryptErrorKind::EpochGap => {
                     log::warn!(
                         "[GAP] Sender Ratchet gap for group={} - message queued in SQLite",
                         group_id

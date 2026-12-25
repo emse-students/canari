@@ -50,7 +50,7 @@ fn refused(reason: &str) -> serde_json::Value {
 /// The refusal an MLS decrypt error becomes, split by the one question the native callers ask of
 /// it: can a LATER state of this group read the same bytes?
 ///
-/// `mls-refused` - perhaps: the frame names an epoch ahead of ours (`SenderRatchetGap` carries the
+/// `mls-refused` - perhaps: the frame names an epoch ahead of ours (`EpochGap` carries the
 /// gap fast-fail; on the direct path that case is read from the header first and answered
 /// `kind: EpochAhead` without asking MLS, see `MlsManager::frame_epoch_ahead`), or nothing
 /// classified it. The commit catch-up and the worker are answers to that.
@@ -66,7 +66,7 @@ fn refused_by_mls(error: &mls_core::MlsError) -> serde_json::Value {
     use mls_core::DecryptErrorKind as K;
     let kind = error.decrypt_kind();
     let reason = match kind {
-        K::SenderRatchetGap | K::Other => "mls-refused",
+        K::SenderRatchetGap | K::EpochGap | K::Other => "mls-refused",
         K::SecretReuse
         | K::GenerationTooFarAhead
         | K::PastEpochApplication
@@ -942,6 +942,10 @@ impl CatchUpRefusal {
 ///
 /// A commit that does not apply is [`CatchUpRefusal::Failed`]; one that removes this device is
 /// [`CatchUpRefusal::Evicted`]. Nothing is written on a refusal: the caller drops the manager.
+///
+/// It does NOT use [`apply_catch_up_commits`]: its caller has refused a group holding a staged commit
+/// (`prepare_welcome_background_with_key`), so no logged commit can be ours, and settling one would
+/// move the epoch by a commit the `F = E + k + 1` bound above did not count.
 fn catch_up_bounded(
     manager: &mut MlsManager,
     group_id: &str,
@@ -1773,7 +1777,8 @@ impl SendProspect {
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 
@@ -1800,7 +1805,8 @@ impl SendProspect {
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 
@@ -1826,7 +1832,8 @@ impl SendProspect {
             | E::KeystoreKeyUnavailable(_)
             | E::KeystorePromptDismissed(_)
             | E::PartialStateNotWritable(_)
-            | E::ForeignExternalRemove(_) => Self::NotYet,
+            | E::ForeignExternalRemove(_)
+            | E::EpochGap { .. } => Self::NotYet,
         }
     }
 }
@@ -2486,7 +2493,7 @@ fn apply_catch_up_commits(manager: &mut MlsManager, group_id: &str, commits: &[V
             }
             Ok(_) => {}
             Err(e) => {
-                log::warn!("[PushBG] key-based catch-up: settling the staged commit failed, stopping - {e}");
+                log::error!("[PushBG] key-based catch-up: settling the staged commit failed, stopping - {e}");
                 break;
             }
         }
@@ -3451,7 +3458,7 @@ mod tests {
             PushLanguage::French,
         );
         assert_eq!(short["reason"], "mls-refused", "{short}");
-        assert_eq!(short["kind"], "SenderRatchetGap", "{short}");
+        assert_eq!(short["kind"], "EpochGap", "{short}");
         // And the commit the catch-up was owed does close it.
         let full = decrypt_push_message_with_commits_with_key(
             &bob_behind,
@@ -3462,7 +3469,7 @@ mod tests {
             &push,
             PushLanguage::French,
         );
-        assert_ne!(full["kind"], "SenderRatchetGap", "{full}");
+        assert_ne!(full["kind"], "EpochGap", "{full}");
     }
 
     /// A COMMIT ahead of the stored state (a PublicMessage) is read from its header the same way.
@@ -3700,7 +3707,7 @@ mod tests {
     /// THE DEFECT READ ON PROD, 1.12.2: bob's process ended with his own commit staged and already
     /// accepted by the server; the peer's next frame, sealed at the epoch that commit creates, then
     /// pushed. The replay of the server's log offered bob his own commit, `process_message` refused
-    /// it, the replay stopped, and the frame came back `mls-refused` `SenderRatchetGap` (an epoch
+    /// it, the replay stopped, and the frame came back `mls-refused` kind `EpochGap` (an epoch
     /// gap) - the generic notification. The log settles the stage instead.
     #[test]
     fn a_staged_own_commit_the_log_holds_is_settled_before_the_frame() {
@@ -3722,7 +3729,7 @@ mod tests {
             &key_b64(81),
             &format!("{tag}-bob"),
             "dev-b",
-            &[sent.commit.clone()],
+            std::slice::from_ref(&sent.commit),
             &PushFrame {
                 group_id: &group_id,
                 sender_id: &format!("{tag}-alice"),
@@ -3733,6 +3740,9 @@ mod tests {
         assert_eq!(info["ok"], true, "{info}");
     }
 
+    /// Kills the mutation "match on the record alone, not the bytes": a recorded stage at the right
+    /// epoch must NOT merge when the logged commit's bytes are another device's.
+    ///
     /// The other half of the same stage: the commit that holds the epoch is ANOTHER device's, and
     /// ours lost the race. Applying it retires our stage, and the frame at the next epoch reads.
     #[test]

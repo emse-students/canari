@@ -212,6 +212,18 @@ pub enum MlsError {
     /// They go to the ERROR line only.
     #[error("FOREIGN_EXTERNAL_REMOVE: same-epoch refusal {0}")]
     ForeignExternalRemove(String),
+
+    /// A frame naming an epoch AHEAD of the group's (`msg_epoch > group_epoch`), refused before
+    /// `process_message` runs: this device missed at least one commit. Typed at the throw
+    /// (`messaging.rs`) so no consumer reads it from prose; the text keeps the `epoch gap` wording
+    /// the web classifier (`classifyIncomingDecryptError`) still reads across the WASM boundary.
+    ///
+    /// Retryable like [`DecryptErrorKind::SenderRatchetGap`] - a catch-up closes it - but a kind of
+    /// its own, SEPARATE from the native `EpochAhead` answer (read from the frame header before MLS
+    /// is asked, designed and silent): an `EpochGap` that survives a catch-up means the replay
+    /// stopped early, and is a visible defect.
+    #[error("Process error: epoch gap [msg_epoch={msg_epoch}, group_epoch={group_epoch}]")]
+    EpochGap { msg_epoch: u64, group_epoch: u64 },
 }
 
 /// Classification of an incoming decryption error. THE single source of native string-matching on
@@ -224,11 +236,13 @@ pub enum DecryptErrorKind {
     /// NEW message at a consumed generation. Only the frame's bytes tell the two apart, which is
     /// why this reaches the frontend as an error rather than as "nothing to show".
     SecretReuse,
-    /// The generic `Process error:` arm: a sender ratchet gap at our epoch, OR the epoch-gap
-    /// fast-fail (a frame naming an epoch ahead of ours, `msg_epoch > group_epoch`) - the name fits
-    /// only the first. Both are worth a catch-up and a retry -> queue/retry. A frame stuck "ahead"
-    /// after a replay may mean the replay stopped early (a staged own commit it could not settle).
+    /// The generic `Process error:` arm: an OpenMLS error at our own epoch no arm above names, read
+    /// as a sender ratchet gap -> queue/retry. A frame naming a LATER epoch is [`Self::EpochGap`].
     SenderRatchetGap,
+    /// The frame names an epoch ahead of ours ([`MlsError::EpochGap`]): a catch-up closes it -> queue
+    /// and retry, like `SenderRatchetGap`. Never the native `EpochAhead` answer: one that survives a
+    /// catch-up is a defect (the replay stopped early) and stays visible.
+    EpochGap,
     /// `TooDistantInTheFuture`: the generation is further ahead than OpenMLS will derive forward
     /// (`maximum_forward_distance`), because this device missed a long run of that sender's frames.
     /// Like `SecretReuse` it will NEVER decrypt - queueing it for retry only accumulates dead rows -
@@ -462,6 +476,7 @@ impl MlsError {
         match self {
             MlsError::Unrecoverable(_) => DecryptErrorKind::Unrecoverable,
             MlsError::Evicted(_) => DecryptErrorKind::Evicted,
+            MlsError::EpochGap { .. } => DecryptErrorKind::EpochGap,
             MlsError::ForeignExternalRemove(_) => DecryptErrorKind::SameEpochRefusal,
             MlsError::OpenMls(s) if s.contains("SecretReuseError") => DecryptErrorKind::SecretReuse,
             // Before the generic `Process error:` arm: a too-far-ahead generation IS a process

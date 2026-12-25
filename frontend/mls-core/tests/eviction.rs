@@ -294,7 +294,7 @@ fn a_later_epoch_frame_in_a_group_we_are_still_in_is_still_a_gap() {
     );
     assert_eq!(
         err.decrypt_kind(),
-        DecryptErrorKind::SenderRatchetGap,
+        DecryptErrorKind::EpochGap,
         "the gap is the retryable kind, and must stay retryable"
     );
 }
