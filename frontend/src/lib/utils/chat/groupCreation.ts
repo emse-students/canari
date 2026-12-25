@@ -1847,11 +1847,14 @@ async function runStartNewConversation(
     // confirmed by its own MLS tree as a DM with THIS contact, or it is skipped (and a fresh DM is
     // created if none remains): a foreign group named `me::alice` must never be opened as Alice.
     // A candidate not held has no tree and keeps the recovery path below.
+    // A HELD, tree-confirmed candidate wins over any unheld one whatever the list order (an unheld
+    // one is only the recovery path's fallback, taken when no held candidate is confirmed).
     let key: string | null = null;
+    let unheldFallback: string | null = null;
     for (const candidate of findActiveDirectGroupsForPeer(serverGroups, userId, contact)) {
       if (!holdsGroupState(mlsService, candidate)) {
-        key = candidate;
-        break;
+        unheldFallback ??= candidate;
+        continue;
       }
       const verdict = await directTreeVerdict(mlsService, candidate, userId);
       if (verdict.state === 'confirmed' && verdict.peer === contact) {
@@ -1862,6 +1865,7 @@ async function runStartNewConversation(
         `[1v1] Server group ${candidate} is not opened as ${contact}: its own tree does not confirm that peer (${verdict.state})`
       );
     }
+    key ??= unheldFallback;
     if (key) {
       log(`[1v1] Existing server group found (${key}) - loading without re-creation.`);
 

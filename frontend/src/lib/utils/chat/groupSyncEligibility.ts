@@ -47,7 +47,7 @@ export function isGroupEligibleForMlsRecovery(
 /**
  * Every live DM group id the server lists for a peer, in list order (empty when none). The server's
  * flag and name only make a group a CANDIDATE: a caller that opens a held group confirms it from its
- * MLS tree first ({@link findActiveDirectGroupForPeer} is the first candidate, unconfirmed).
+ * MLS tree first.
  */
 export function findActiveDirectGroupsForPeer(
   groups: UserGroupRow[],
@@ -66,16 +66,4 @@ export function findActiveDirectGroupsForPeer(
     found.push(g.groupId);
   }
   return found;
-}
-
-/**
- * Finds the live DM group id for a peer. Returns null when no matching, non-deleted direct
- * group exists on the server. A candidate only: see {@link findActiveDirectGroupsForPeer}.
- */
-export function findActiveDirectGroupForPeer(
-  groups: UserGroupRow[],
-  userId: string,
-  peerId: string
-): string | null {
-  return findActiveDirectGroupsForPeer(groups, userId, peerId)[0] ?? null;
 }

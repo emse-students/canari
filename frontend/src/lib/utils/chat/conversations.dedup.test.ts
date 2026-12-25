@@ -184,7 +184,34 @@ describe('mergeDirectConversationDuplicates', () => {
     expect(lines.filter((l) => l.includes('tree does not confirm that peer')).length).toBe(2);
   });
 
-  it('UNHELD duplicates are decided by the existing rule and never read for a tree (no warning at every boot)', async () => {
+  it('an UNHELD candidate never survives and never causes a server delete of a held 1:1 (round 6)', async () => {
+    // F: foreign, unheld, lowest id AND most recent - the survivor the old rule would have picked.
+    const F = 'aaaa9999-0000-0000-0000-000000000001';
+    const R = 'dddd2222-0000-0000-0000-000000000002';
+    const storage = makeStorage();
+    const mls = makeMlsService(() => null);
+    (mls.getUserGroups as ReturnType<typeof vi.fn>).mockResolvedValue(
+      [F, R].map((groupId) => ({ groupId, name: NAME, isGroup: false }))
+    );
+    (mls.getLocalGroups as ReturnType<typeof vi.fn>).mockReturnValue([R]);
+    const lines: string[] = [];
+
+    const result = await mergeDirectConversationDuplicates(
+      [makeMeta(F, 2000), makeMeta(R, 1000)],
+      ME,
+      'pin',
+      storage,
+      (l) => lines.push(l),
+      mls
+    );
+
+    expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
+    expect(mls.getGroupMemberIdentities).not.toHaveBeenCalledWith(F);
+    expect(result.map((c) => c.id).sort()).toEqual([F, R].sort());
+    expect(lines.some((l) => l.includes('holds no state for it'))).toBe(true);
+  });
+
+  it('an empty local group list folds nothing and says why once', async () => {
     const A = 'dddd2222-0000-0000-0000-000000000001';
     const B = 'dddd2222-0000-0000-0000-000000000002';
     const storage = makeStorage();
@@ -193,21 +220,23 @@ describe('mergeDirectConversationDuplicates', () => {
       [A, B].map((groupId) => ({ groupId, name: NAME, isGroup: false }))
     );
     (mls.getLocalGroups as ReturnType<typeof vi.fn>).mockReturnValue([]);
-    (mls.getGroupMemberIdentities as ReturnType<typeof vi.fn>).mockRejectedValue(
-      new Error('no state')
-    );
+    const lines: string[] = [];
 
-    const result = await mergeDirectConversationDuplicates(
-      [makeMeta(B, 500), makeMeta(A, 1000)],
-      ME,
-      'pin',
-      storage,
-      () => {},
-      mls
-    );
+    for (let i = 0; i < 2; i++) {
+      const result = await mergeDirectConversationDuplicates(
+        [makeMeta(B, 500), makeMeta(A, 1000)],
+        ME,
+        'pin',
+        storage,
+        (l) => lines.push(l),
+        mls
+      );
+      expect(result.map((c) => c.id).sort()).toEqual([A, B]);
+    }
 
+    expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
     expect(mls.getGroupMemberIdentities).not.toHaveBeenCalled();
-    expect(result.map((c) => c.id)).toEqual([A]);
+    expect(lines.filter((l) => l.includes('lists no local group state yet')).length).toBe(1);
   });
 });
 

@@ -152,8 +152,10 @@ export type DirectTreeShape =
   /**
    * A 1:1 that is only MISSING a side, which proves nothing against it: no peer leaf (a revoked or
    * left peer device) or no leaf of this account (its own eviction), or a leaf that names nobody.
+   * `lone` is the ONE other user the tree does name, when there is exactly one: a name that points
+   * at somebody else cannot be a DM with that somebody.
    */
-  | { kind: 'incomplete' };
+  | { kind: 'incomplete'; lone?: string };
 
 /**
  * The shape of a would-be direct conversation, read from the MLS tree alone. ONLY `third-party`
@@ -180,5 +182,5 @@ export function directTreeShape(
   if (others.size === 1 && holdsMe && !nameless && me !== '') {
     return { kind: 'confirmed', peer: [...others][0] };
   }
-  return { kind: 'incomplete' };
+  return others.size === 1 ? { kind: 'incomplete', lone: [...others][0] } : { kind: 'incomplete' };
 }

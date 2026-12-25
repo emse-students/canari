@@ -60,6 +60,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   resetReAddCooldowns: vi.fn(),
 }));
 
+import { treeGenerationOf } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationMoves, movedKeyOf } from '$lib/utils/chat/conversationMoves';
 import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
 import { setupMessageHandler } from './setupMessageHandler';
@@ -2599,6 +2600,13 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
         '[HISTORY_ADDRESSED] REFUSED an addressed history_bundle'
       );
+    });
+
+    it('a buffered commit replayed after the Welcome moves the tree generation AFTER the Welcome (round 6)', async () => {
+      const before = treeGenerationOf(groupId);
+      await bufferThenWelcome({ text: { body: 'x' }, messageId: 'mid-g' });
+      // One bump for the Welcome, one for the buffered frame replayed on top of it.
+      expect(treeGenerationOf(groupId) - before).toBe(2);
     });
 
     it('refuses an addressed frame that is not a history answer, as the live path does', async () => {

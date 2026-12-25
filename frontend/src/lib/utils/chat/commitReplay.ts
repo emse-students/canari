@@ -1,3 +1,4 @@
+import { noteGroupTreeChanged } from './groupTreeMembers';
 import { fromBase64 } from '$lib/utils/hex';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { noteFrameConsumed } from '$lib/utils/chat/historySeenLedger';
@@ -103,6 +104,8 @@ export async function attemptCommitReplay(
       // AFTER the await, so only a commit that really applied is claimed: a throw consumes nothing,
       // and claiming it would tell every later reader "already read" about a frame nobody has read.
       noteFrameConsumed(userId, groupId, bytes);
+      // The tree moved with the epoch: what memoises a read of it must hear about this path too.
+      noteGroupTreeChanged(groupId, 'a gap replay commit');
       applied++;
     } catch (e) {
       log(`[GAP] replay stopped at epoch ${c.baseEpoch}: ${String(e).slice(0, 80)}`);

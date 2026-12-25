@@ -232,4 +232,19 @@ describe('a held server group is opened as a DM only when its own tree confirms 
     ).not.toBe('direct');
     expect(d.mlsService.createRemoteGroup).not.toHaveBeenCalled();
   });
+
+  it('a HELD, tree-confirmed candidate listed AFTER an unheld one wins over it (round 6)', async () => {
+    const d = dmDeps();
+    d.mlsService.getUserGroups.mockResolvedValue([
+      { groupId: 'g-unheld', name: 'me::peer', isGroup: false },
+      { groupId: 'g-held', name: 'me::peer', isGroup: false },
+    ]);
+    d.local.add('g-held');
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue(['me', 'peer']);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: true, key: 'g-held' });
+    expect(d.mlsService.createRemoteGroup).not.toHaveBeenCalled();
+  });
 });

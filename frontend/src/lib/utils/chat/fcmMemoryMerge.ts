@@ -10,6 +10,13 @@ import { isChannelConversationId } from '$lib/utils/chat/rawId';
 import { countingReadPoint, isUnreadForUser } from '$lib/utils/chat/readState';
 
 /**
+ * The `holdsGroup` of a caller with no MLS service to ask (the landing preview, before the session):
+ * every group counts as possibly held, so a direct placeholder is drawn NEUTRAL - the tree decides
+ * later, never the push's flag.
+ */
+export const HOLDING_UNKNOWN = (): boolean => true;
+
+/**
  * Merges FCM-cached messages into the in-memory conversation map.
  * Upgrades existing FCM previews when the same message id is present.
  *
@@ -36,6 +43,8 @@ import { countingReadPoint, isUnreadForUser } from '$lib/utils/chat/readState';
  * What it must match is the row `consumeFcmCache` just committed, so that what the user sees now is
  * what a restart would have shown them.
  *
+ * @param holdsGroup REQUIRED: whether this device holds the group's MLS state. A caller that cannot
+ *   know passes {@link HOLDING_UNKNOWN}, which draws every direct placeholder neutral.
  * @param placeholders what `consumeFcmCache` wrote, keyed by group id. Absent for callers that
  *   have no cache behind them, in which case a missing conversation is still a drop - but a LOGGED
  *   one, because a message reaching here with nowhere to go is the defect above coming back.
@@ -44,8 +53,8 @@ export function mergeFcmMessagesIntoConversations(
   injected: StoredMessage[],
   conversations: Map<string, Conversation>,
   userId: string,
-  placeholders?: ReadonlyMap<string, PushPlaceholder>,
-  holdsGroup?: (groupId: string) => boolean
+  placeholders: ReadonlyMap<string, PushPlaceholder> | undefined,
+  holdsGroup: (groupId: string) => boolean
 ): number {
   if (injected.length === 0) return 0;
 
@@ -82,7 +91,7 @@ export function mergeFcmMessagesIntoConversations(
       // A HELD GROUP IS NOT DRAWN AS A DM FROM THE PUSH'S FLAG: the tree decides (`directTree.ts`),
       // so it is drawn neutral (the group-by-default placeholder) and the boot repair or discovery,
       // which read the tree, make it a DM when the tree confirms one.
-      const neutral = placeholder.conversationType === 'direct' && holdsGroup?.(convoId) === true;
+      const neutral = placeholder.conversationType === 'direct' && holdsGroup(convoId);
       convo = buildConversationRow({
         id: convoId,
         lifecycle: 'pending',
@@ -158,18 +167,26 @@ export function mergeFcmMessagesIntoConversations(
  * later, by the restore's `notifyConversationsRestored`.
  *
  * @param announce called once per created row, with its group id
+ * @param holdsGroup as {@link mergeFcmMessagesIntoConversations}
  */
 export function mergeFcmMessagesAndAnnounce(
   injected: StoredMessage[],
   conversations: Map<string, Conversation>,
   userId: string,
   placeholders: ReadonlyMap<string, PushPlaceholder>,
-  announce: (groupId: string) => void
+  announce: (groupId: string) => void,
+  holdsGroup: (groupId: string) => boolean
 ): number {
   const absentBefore = new Set(
     injected.map((m) => m.conversationId).filter((id) => !conversations.has(id))
   );
-  const merged = mergeFcmMessagesIntoConversations(injected, conversations, userId, placeholders);
+  const merged = mergeFcmMessagesIntoConversations(
+    injected,
+    conversations,
+    userId,
+    placeholders,
+    holdsGroup
+  );
   for (const id of absentBefore) {
     if (conversations.has(id)) announce(id);
   }

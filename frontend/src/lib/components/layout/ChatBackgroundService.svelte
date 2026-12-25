@@ -2370,7 +2370,8 @@
         globalConvs.conversations,
         selfId,
         injected.placeholders,
-        (groupId) => globalSession.ensureMls().notifyConversationAvailable(groupId)
+        (groupId) => globalSession.ensureMls().notifyConversationAvailable(groupId),
+        (groupId) => globalSession.ensureMls().getLocalGroups().includes(groupId)
       );
     } finally {
       globalConvs.endConversationSource();

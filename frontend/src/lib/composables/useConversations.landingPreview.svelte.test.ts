@@ -308,7 +308,13 @@ describe('the tapped message is drawn after the device is confirmed, and never t
       takePushCache: async () => injection(),
     });
 
-    mergeFcmMessagesIntoConversations([PUSHED as never], convs.conversations as never, USER);
+    mergeFcmMessagesIntoConversations(
+      [PUSHED as never],
+      convs.conversations as never,
+      USER,
+      undefined,
+      () => false
+    );
 
     const ids = convs.conversations.get(GROUP_ID)?.messages.map((m) => m.id) ?? [];
     expect(ids).toEqual(['m1', 'm2', 'm3']);
@@ -397,7 +403,13 @@ describe('the tapped message is drawn after the device is confirmed, and never t
 
     // The session's own merge of the same take finds the row and adds nothing: one row, one message.
     const { mergeFcmMessagesIntoConversations } = await import('$lib/utils/chat/fcmMemoryMerge');
-    mergeFcmMessagesIntoConversations([msg as never], convs.conversations as never, USER);
+    mergeFcmMessagesIntoConversations(
+      [msg as never],
+      convs.conversations as never,
+      USER,
+      undefined,
+      () => false
+    );
     expect(convs.conversations.get(NEW_ID)?.messages).toHaveLength(1);
 
     // A refused login removes the placeholder row it built, as it removes any preview.

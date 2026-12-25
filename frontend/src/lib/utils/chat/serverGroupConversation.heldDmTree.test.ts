@@ -31,6 +31,7 @@ async function discover(
     {
       mlsService: {
         getLocalGroups: () => (held ? [GROUP] : []),
+        getEpoch: () => 0,
         getGroupMemberIdentities: vi.fn(tree),
         getGroupUserMembers: vi.fn(async () => []),
         notifyConversationAvailable: vi.fn(),
@@ -106,6 +107,7 @@ describe('reconfirmDirectRowFromTree', () => {
     const outcome = await reconfirmDirectRowFromTree(
       {
         getLocalGroups: () => (held ? [GROUP] : []),
+        getEpoch: () => 0,
         getGroupMemberIdentities: async () => {
           if (tree instanceof Error) throw tree;
           return tree;
@@ -158,6 +160,7 @@ describe('reconfirmDirectRowFromTree', () => {
     const reads = vi.fn(async () => [ME, 'alice']);
     const mls = {
       getLocalGroups: () => [GROUP],
+      getEpoch: () => 0,
       getGroupMemberIdentities: reads,
     } as never;
     const conversations = new Map([[GROUP, row('alice')]]);
@@ -170,12 +173,31 @@ describe('reconfirmDirectRowFromTree', () => {
     expect(reads).toHaveBeenCalledTimes(2);
   });
 
+  it('the memo is keyed to the MLS epoch too: a commit that noted nothing still forces a re-read (round 6)', async () => {
+    forgetDirectReconfirmations();
+    const reads = vi.fn(async () => [ME, 'alice']);
+    let epoch = 4;
+    const mls = {
+      getLocalGroups: () => [GROUP],
+      getGroupMemberIdentities: reads,
+      getEpoch: () => epoch,
+    } as never;
+    const conversations = new Map([[GROUP, row('alice')]]);
+    await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
+    await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
+    expect(reads).toHaveBeenCalledTimes(1);
+    epoch = 5; // a path that applied a commit and told nobody
+    await reconfirmDirectRowFromTree(mls, conversations, GROUP, ME, vi.fn());
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it('does nothing when the row stopped being a live DM while the tree was read', async () => {
     forgetDirectReconfirmations();
     const conversations = new Map([[GROUP, row('alice')]]);
     const outcome = await reconfirmDirectRowFromTree(
       {
         getLocalGroups: () => [GROUP],
+        getEpoch: () => 0,
         getGroupMemberIdentities: async () => {
           conversations.set(GROUP, { ...conversations.get(GROUP)!, conversationType: 'group' });
           return [ME, 'a', 'b'];
@@ -217,6 +239,7 @@ describe('a known DM row at discovery', () => {
       {
         mlsService: {
           getLocalGroups: () => (held ? [GROUP] : []),
+          getEpoch: () => 0,
           getGroupMemberIdentities: async () => tree,
         } as unknown as IMlsService,
         userId: ME,
@@ -245,6 +268,22 @@ describe('a known DM row at discovery', () => {
 });
 
 describe('the shared candidate decision (Welcome and discovery)', () => {
+  it('an incomplete tree that names ONE other user who is not the name peer is no DM with the name peer (round 6)', async () => {
+    const verdict = await directTreeVerdict(
+      { getGroupMemberIdentities: async () => [`${ME}:d1`, 'mallory:d1', ''] } as never,
+      GROUP,
+      ME
+    );
+    expect(verdict).toEqual({ state: 'incomplete', lone: 'mallory' });
+    expect(decideDirectCandidate(verdict, 'bob')).toEqual({ direct: false });
+    // The name pointing at the tree's own lone user is still the ordinary incomplete DM.
+    expect(decideDirectCandidate(verdict, 'Mallory')).toEqual({
+      direct: true,
+      peer: 'Mallory',
+      adoptOtherRows: false,
+    });
+  });
+
   it('confirmed is a DM with the tree peer that may adopt; third-party is a group; incomplete and unreadable keep the named peer and adopt nothing', () => {
     expect(decideDirectCandidate({ state: 'confirmed', peer: 'bob' }, 'alice')).toEqual({
       direct: true,

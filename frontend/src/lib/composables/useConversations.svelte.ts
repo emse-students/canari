@@ -202,7 +202,7 @@ import {
   type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
-import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import { HOLDING_UNKNOWN, mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
 import type { FcmCacheInjection } from '$lib/utils/chat/fcmCache';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
@@ -2097,7 +2097,8 @@ export function useConversations() {
       mine,
       conversations as Map<string, Conversation>,
       input.userId,
-      taken.placeholders
+      taken.placeholders,
+      HOLDING_UNKNOWN
     );
     if (!hadRow && conversations.has(targetId) && !input.isSessionUp()) {
       landingPreviewKey = targetId;

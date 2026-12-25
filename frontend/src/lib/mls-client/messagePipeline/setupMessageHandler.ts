@@ -1038,6 +1038,8 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             // generation and the client called a message it had already displayed a permanent loss.
             // After the await: a throw consumes nothing.
             noteFrameConsumed(userId, joinedGroupId, msg.content);
+            // A buffered commit moves the tree AFTER the Welcome's own note above.
+            noteGroupTreeChanged(joinedGroupId, 'a buffered commit replayed after a Welcome');
             if (decBytes) {
               const appMsg = decodeAppMessage(decBytes);
               // Kept only on mls-core's `verified`, like any live frame - see the live path below.
@@ -2415,14 +2417,15 @@ async function upsertConversation(
     deps.log(
       `[WELCOME] group ${joinedGroupId.slice(0, 8)}... admittedAt ${rejoin ? 'rejoin takes the seed' : 'kept write-once'}`
     );
-    const updated = {
-      ...existing,
+    const joinedFrom = (base: Conversation): Conversation => ({
+      ...base,
       id: joinedGroupId,
       name: displayName,
       lifecycle: 'active' as const,
       ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
       ...(admittedAt !== undefined ? { admittedAt } : {}),
-    };
+    });
+    let updated = joinedFrom(existing);
     if (newConvoKey !== joinedGroupId) {
       // Same DM peer under a different groupId (an independent duplicate group): re-key the
       // conversation onto the group we just joined - shown and saved FIRST, so the thread never
@@ -2435,7 +2438,19 @@ async function upsertConversation(
       // batch) are routed to the new one by this fact, never dropped as removed (review of #4054).
       // An EMPTY row whose group is not held here has nothing to route: no move is recorded, so a
       // lookup by the old key never lands on the new thread.
-      if (holdsGroupState(deps.mlsService, oldId) || !(await rowIsKnownEmpty(existing, deps))) {
+      let needsMove =
+        holdsGroupState(deps.mlsService, oldId) || !(await rowIsKnownEmpty(existing, deps));
+      // THE ROW IS RE-READ AFTER THE AWAIT (round 6): a live delivery may have written to it, or
+      // replaced it, while the stored count was read. What is carried over is what is there NOW.
+      const live = conversations.get(newConvoKey);
+      if (live && live !== existing) {
+        deps.log(
+          `[WELCOME] ${oldId.slice(0, 8)}... changed while its stored message count was read - the row as it stands now is carried over`
+        );
+        updated = joinedFrom(live);
+        if ((live.messages?.length ?? 0) > 0 || live.hasRealMessage === true) needsMove = true;
+      }
+      if (needsMove) {
         recordConversationMove(newConvoKey, joinedGroupId);
       } else {
         deps.log(
@@ -2448,7 +2463,7 @@ async function upsertConversation(
       const carried = deps.messageReactions.move(
         newConvoKey,
         joinedGroupId,
-        (existing.messages ?? []).map((m) => m.id)
+        (updated.messages ?? []).map((m) => m.id)
       );
       deps.log(
         `[WELCOME] ${oldId.slice(0, 8)}… re-keyed in memory onto ${joinedGroupId.slice(0, 8)}…, ${carried} message(s)' reactions carried`
@@ -2465,7 +2480,7 @@ async function upsertConversation(
           );
           return false;
         });
-      if (saved) pendingRekey = { oldId, newId: joinedGroupId, onScreen: existing.messages ?? [] };
+      if (saved) pendingRekey = { oldId, newId: joinedGroupId, onScreen: updated.messages ?? [] };
     } else {
       conversations.set(newConvoKey, updated);
     }

@@ -80,9 +80,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
   it('a DM placeholder builds a DIRECT row, with its peer', () => {
     const convs = new Map<string, ReturnType<typeof existing>>();
 
-    expect(mergeFcmMessagesIntoConversations([message()], convs, 'me', directPlaceholder())).toBe(
-      1
-    );
+    expect(
+      mergeFcmMessagesIntoConversations([message()], convs, 'me', directPlaceholder(), () => false)
+    ).toBe(1);
 
     const row = convs.get('grp-aaaa-bbbb');
     expect(row?.conversationType).toBe('direct');
@@ -92,7 +92,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
   it('adds the message to a conversation that is already in memory', () => {
     const convs = new Map([['grp-aaaa-bbbb', existing()]]);
 
-    expect(mergeFcmMessagesIntoConversations([message()], convs, 'me')).toBe(1);
+    expect(
+      mergeFcmMessagesIntoConversations([message()], convs, 'me', undefined, () => false)
+    ).toBe(1);
     expect(convs.get('grp-aaaa-bbbb')?.messages).toHaveLength(1);
     // Untouched: this conversation has a real name and a real lifecycle, and a cached preview is
     // not evidence about either.
@@ -110,7 +112,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
   it('creates the conversation for a first message, with the label the writer committed', () => {
     const convs = new Map<string, Conversation>();
 
-    expect(mergeFcmMessagesIntoConversations([message()], convs, 'me', placeholders())).toBe(1);
+    expect(
+      mergeFcmMessagesIntoConversations([message()], convs, 'me', placeholders(), () => false)
+    ).toBe(1);
 
     const made = convs.get('grp-aaaa-bbbb');
     expect(made).toBeDefined();
@@ -138,7 +142,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
     const convs = new Map<string, Conversation>();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-    expect(mergeFcmMessagesIntoConversations([message()], convs, 'me')).toBe(0);
+    expect(
+      mergeFcmMessagesIntoConversations([message()], convs, 'me', undefined, () => false)
+    ).toBe(0);
     expect(convs.size).toBe(0);
     expect(warn).toHaveBeenCalledOnce();
     expect(String(warn.mock.calls[0]?.[0])).toContain('grp-aaaa');
@@ -161,7 +167,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
       mergeFcmMessagesIntoConversations(
         [message({ senderId: 'system', content: JSON.stringify({ type: 'memberAdded' }) })],
         convs,
-        'me'
+        'me',
+        undefined,
+        () => false
       )
     ).toBe(1);
 
@@ -170,7 +178,9 @@ describe('mergeFcmMessagesIntoConversations', () => {
 
   it('does nothing, and says nothing, when there is nothing to merge', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(mergeFcmMessagesIntoConversations([], new Map(), 'me', placeholders())).toBe(0);
+    expect(
+      mergeFcmMessagesIntoConversations([], new Map(), 'me', placeholders(), () => false)
+    ).toBe(0);
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -191,7 +201,8 @@ describe('mergeFcmMessagesAndAnnounce', () => {
       convs,
       'me',
       placeholders(),
-      announce
+      announce,
+      () => false
     );
 
     expect(announce).toHaveBeenCalledOnce();
@@ -202,7 +213,7 @@ describe('mergeFcmMessagesAndAnnounce', () => {
     const convs = new Map([['grp-aaaa-bbbb', existing()]]);
     const announce = vi.fn();
 
-    mergeFcmMessagesAndAnnounce([message()], convs, 'me', placeholders(), announce);
+    mergeFcmMessagesAndAnnounce([message()], convs, 'me', placeholders(), announce, () => false);
 
     expect(announce).not.toHaveBeenCalled();
   });
@@ -214,7 +225,9 @@ describe('a system notice from the FCM cache is not activity', () => {
     mergeFcmMessagesIntoConversations(
       [message({ id: 'n1', senderId: 'system', timestamp: 900 })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(conversations.get('grp-aaaa-bbbb')?.lastMessageAt).toBe(100);
   });
@@ -243,7 +256,9 @@ describe('the badge a push merge adds is the one the next load derives', () => {
     mergeFcmMessagesIntoConversations(
       [message({ id: 'm1', timestamp: 900, serverTimestamp: 900 })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(conversations.get('grp-aaaa-bbbb')?.unreadCount).toBe(1);
   });
@@ -255,7 +270,9 @@ describe('the badge a push merge adds is the one the next load derives', () => {
     mergeFcmMessagesIntoConversations(
       [message({ id: 'm1', timestamp: 1_495, serverTimestamp: 1_500 })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(conversations.get('grp-aaaa-bbbb')?.unreadCount).toBe(0);
   });
@@ -267,7 +284,9 @@ describe('the badge a push merge adds is the one the next load derives', () => {
     mergeFcmMessagesIntoConversations(
       [message({ id: 'm1', timestamp: 895, serverTimestamp: 900 })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(conversations.get('grp-aaaa-bbbb')?.unreadCount).toBe(0);
   });
@@ -279,7 +298,9 @@ describe('the badge a push merge adds is the one the next load derives', () => {
     mergeFcmMessagesIntoConversations(
       [message({ id: 'm1', timestamp: 900, serverTimestamp: 900 })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(conversations.get('grp-aaaa-bbbb')?.unreadCount).toBe(0);
   });
@@ -293,7 +314,8 @@ describe('a salon id is not an FCM-merge destination', () => {
       [message({ conversationId: 'channel_c1' })],
       conversations,
       'me',
-      new Map([['channel_c1', { name: 'Salon', contactName: 'Salon', updatedAt: 1 }]])
+      new Map([['channel_c1', { name: 'Salon', contactName: 'Salon', updatedAt: 1 }]]),
+      () => false
     );
     expect(merged).toBe(0);
     expect(conversations.size).toBe(0);
@@ -307,7 +329,9 @@ describe('a salon id is not an FCM-merge destination', () => {
     const merged = mergeFcmMessagesIntoConversations(
       [message({ conversationId: 'channel_c1' })],
       conversations,
-      'me'
+      'me',
+      undefined,
+      () => false
     );
     expect(merged).toBe(0);
     expect(conversations.get('channel_c1')?.messages).toEqual([]);

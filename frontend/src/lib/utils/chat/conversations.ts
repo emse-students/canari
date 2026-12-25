@@ -1360,8 +1360,21 @@ export async function mergeDirectConversationDuplicates(
   const serverKinds =
     pairs.length > 0 ? await serverKindsOf(mlsService, userId, pairs.length, log) : null;
 
+  // NO LOCAL GROUP LIST, NO FOLD: an empty answer (state not loaded yet at boot) makes every candidate
+  // look unheld, and a fold decided without any tree is the one this rule exists to refuse.
+  const localGroupsLoaded = serverKinds ? mlsService.getLocalGroups().length > 0 : false;
+  if (serverKinds && !localGroupsLoaded) {
+    const emptyKey = `${userId.toLowerCase()}|no-local-groups`;
+    if (!reportedNonCandidates.has(emptyKey)) {
+      reportedNonCandidates.add(emptyKey);
+      log(
+        `[DM_MERGE] ${pairs.length} candidate pair(s) held this boot - this device lists no local group state yet, and a fold needs each candidate's tree`
+      );
+    }
+  }
+
   const mergedAway = new Set<string>();
-  for (const [pairPeer, candidates] of serverKinds ? pairs : []) {
+  for (const [pairPeer, candidates] of localGroupsLoaded ? pairs : []) {
     const serverDirect = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
     // THE TREE IS THE SECOND WITNESS (review of #5363): the server's list and a stored name are the
     // same server's word, so a fold - which moves rows and deletes a group on the server - also
@@ -1369,10 +1382,17 @@ export async function mergeDirectConversationDuplicates(
     // not confirmed (third-party, incomplete, unreadable) keeps its row out of the fold.
     const metas: ConversationMeta[] = [];
     for (const m of serverDirect) {
-      // A candidate this device does NOT hold has no tree: it is decided by the existing rule (the
-      // server's word above), never by a read that can only fail and warn at every boot.
+      // A candidate this device does NOT hold has no tree to witness it, so it is NEVER a fold
+      // candidate (review of #5363, round 6): as a survivor it would take the real 1:1's rows and
+      // delete the real 1:1 on the server, on the server's word alone. It keeps its row.
       if (!holdsGroupState(mlsService, m.id)) {
-        metas.push(m);
+        const unheldKey = `${userId.toLowerCase()}|${m.id}|unheld`;
+        if (!reportedNonCandidates.has(unheldKey)) {
+          reportedNonCandidates.add(unheldKey);
+          log(
+            `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but this device holds no state for it - no tree to confirm the peer, not a fold candidate`
+          );
+        }
         continue;
       }
       const verdict = await directTreeVerdict(mlsService, m.id, userId);

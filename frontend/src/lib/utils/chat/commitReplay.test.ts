@@ -1,4 +1,5 @@
 import { attemptCommitReplay } from './commitReplay';
+import { treeGenerationOf } from './groupTreeMembers';
 
 // `vi.hoisted`, NOT a bare `const` plus a dynamic import. `vi.mock` is hoisted above every
 // statement in the file, so a factory closing over an ordinary `const` reads it in its temporal
@@ -140,6 +141,30 @@ describe('attemptCommitReplay', () => {
       ['user-a', 'g'],
     ]);
     expect([...(noteFrameConsumed.mock.calls[0][2] as Uint8Array)]).toEqual([1]);
+  });
+
+  it('notes a tree change for every commit it applied (the memo of a read tree must hear it)', async () => {
+    let epoch = 2;
+    const mls = makeMls({
+      getEpoch: vi.fn(() => epoch),
+      fetchCommitsSince: vi.fn().mockResolvedValue({
+        commits: [
+          { baseEpoch: 2, proto: 'AQ==' },
+          { baseEpoch: 3, proto: 'Ag==' },
+        ],
+        activeEpoch: 4,
+        belowFloor: false,
+      }),
+      processIncomingMessage: vi.fn(async () => {
+        epoch++;
+        return null;
+      }),
+    });
+    const before = treeGenerationOf('g-gap-tree');
+
+    await attemptCommitReplay(mls, 'g-gap-tree', 'user-a', noop);
+
+    expect(treeGenerationOf('g-gap-tree')).toBe(before + 2);
   });
 
   it('does NOT record a commit that threw - a refused frame consumed nothing', async () => {

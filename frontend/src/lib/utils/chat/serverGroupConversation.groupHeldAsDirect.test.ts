@@ -234,7 +234,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       (l) => first.push(l),
       {
         deleteGroupOnServer,
-        getLocalGroups: () => [],
+        getLocalGroups: () => [GROUP_ID, DM_ID],
         getGroupMemberIdentities: async () => [],
         getUserGroups: async () => [],
       }

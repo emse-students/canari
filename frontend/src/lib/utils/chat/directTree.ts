@@ -12,7 +12,7 @@ export type DirectTreeVerdict =
   /** POSITIVE evidence of a group (two users other than this account): the ONLY state that re-types a row. */
   | { state: 'third-party' }
   /** A side is missing (revoked peer device, own eviction): proves nothing against a DM, nothing is confirmed. */
-  | { state: 'incomplete' }
+  | { state: 'incomplete'; lone?: string }
   /** The tree could not be read: nothing is confirmed. */
   | { state: 'unreadable' };
 
@@ -44,7 +44,9 @@ export async function directTreeVerdict(
       );
       return { state: 'third-party' };
     }
-    return { state: 'incomplete' };
+    return shape.lone === undefined
+      ? { state: 'incomplete' }
+      : { state: 'incomplete', lone: shape.lone };
   } catch (e) {
     // Said once per group until a read succeeds: a boot or a sweep over a group without state would
     // otherwise repeat it at every pass.
@@ -68,7 +70,7 @@ export type DirectCandidateDecision =
  * THE ONE DECISION for a candidate DM, shared by the Welcome and discovery so the two paths cannot
  * disagree: `confirmed` is a DM with the tree's peer (other rows of that peer may be adopted);
  * `third-party` is a group; `incomplete` or `unreadable` proves nothing against the 1:1, so the
- * candidate stays a DM with the NAME's peer (when there is one) and adopts no other row.
+ * candidate (unless the tree names a DIFFERENT lone user) stays a DM with the NAME's peer (when there is one) and adopts no other row.
  */
 export function decideDirectCandidate(
   verdict: DirectTreeVerdict,
@@ -78,6 +80,15 @@ export function decideDirectCandidate(
     return { direct: true, peer: verdict.peer, adoptOtherRows: true };
   }
   if (verdict.state === 'third-party' || !namePeer) return { direct: false };
+  // A tree that NAMES exactly one other user who is not the name's peer is not that peer's 1:1,
+  // whatever else it is missing (me + mallory + a malformed leaf, offered as `me::bob`).
+  if (
+    verdict.state === 'incomplete' &&
+    verdict.lone !== undefined &&
+    verdict.lone !== namePeer.toLowerCase()
+  ) {
+    return { direct: false };
+  }
   return { direct: true, peer: namePeer, adoptOtherRows: false };
 }
 
@@ -107,8 +118,8 @@ export type DirectReconfirmOutcome =
 
 /** A row left as it is is said once per group and state, not at every sweep. */
 const saidLeft = new Set<string>();
-/** Group id -> the tree-change generation and peer at which the tree last confirmed the row. */
-const confirmedAt = new Map<string, { generation: number; peer: string }>();
+/** Group id -> the tree-change generation, MLS epoch and peer at which the tree last confirmed the row. */
+const confirmedAt = new Map<string, { generation: number; epoch: number; peer: string }>();
 
 /**
  * Forgets what was said and memoised, for one group (its state was dropped or forgotten) or for all
@@ -138,12 +149,12 @@ export function forgetDirectReconfirmations(groupId?: string): void {
  * logged once.
  *
  * COST: a confirmed row is memoised at the group's tree-change generation (`noteGroupTreeChanged`:
- * every commit and Welcome), so a sweep re-reads only the groups whose tree changed. The row is RE-READ after the await (a live delivery may have written it,
+ * every commit and Welcome) AND its MLS epoch, so a sweep re-reads only the groups whose tree changed. The row is RE-READ after the await (a live delivery may have written it,
  * and it may have stopped being a live DM). Persistence is the caller's (`save`), called only when
  * the row changed.
  */
 export async function reconfirmDirectRowFromTree(
-  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups'>,
+  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups' | 'getEpoch'>,
   conversations: Map<string, Conversation>,
   key: string,
   userId: string,
@@ -154,11 +165,16 @@ export async function reconfirmDirectRowFromTree(
   if (!row || row.conversationType !== 'direct' || !holdsGroupState(mls, row.id)) {
     return 'not-applicable';
   }
+  // THE MEMO IS KEYED TO BOTH WITNESSES: the generation counts the changes this device NOTED, the
+  // epoch is read from the MLS state itself, so a commit applied through a path that noted nothing
+  // still moves the key (a tree only changes with an epoch). Both are read BEFORE the tree.
   const generation = treeGenerationOf(row.id);
+  const epoch = mls.getEpoch(row.id);
   const memo = confirmedAt.get(row.id);
   if (
     memo &&
     memo.generation === generation &&
+    memo.epoch === epoch &&
     memo.peer === (row.directPeerId ?? '').toLowerCase()
   ) {
     return 'confirmed';
@@ -192,7 +208,7 @@ export async function reconfirmDirectRowFromTree(
     );
     outcome = 'retyped';
   } else {
-    confirmedAt.set(row.id, { generation, peer: verdict.peer });
+    confirmedAt.set(row.id, { generation, epoch, peer: verdict.peer });
     if ((latest.directPeerId ?? '').toLowerCase() === verdict.peer) return 'confirmed';
     conversations.set(key, {
       ...latest,

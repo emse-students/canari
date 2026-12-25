@@ -28,6 +28,7 @@ let bootSaved: Array<{ id: string; name: string }> = [];
 function mls(tree: () => Promise<string[]>) {
   return {
     getLocalGroups: vi.fn(() => [GROUP]),
+    getEpoch: vi.fn(() => 0),
     heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => [{ groupId: GROUP, name: 'u1::alice', isGroup: false }]),
     getGroupMemberIdentities: vi.fn(tree),

@@ -131,7 +131,8 @@ describe('directTreeShape', () => {
   });
   it('is incomplete, never third-party, when a side is missing (revoked peer, own eviction)', () => {
     expect(directTreeShape(['me'], 'me')).toEqual({ kind: 'incomplete' });
-    expect(directTreeShape(['a'], 'me')).toEqual({ kind: 'incomplete' });
+    expect(directTreeShape(['a'], 'me')).toEqual({ kind: 'incomplete', lone: 'a' });
+    expect(directTreeShape(['me', 'a', ''], 'me')).toEqual({ kind: 'incomplete', lone: 'a' });
     expect(directTreeShape([], 'me')).toEqual({ kind: 'incomplete' });
     expect(directTreeShape(['me', ''], 'me')).toEqual({ kind: 'incomplete' });
   });
