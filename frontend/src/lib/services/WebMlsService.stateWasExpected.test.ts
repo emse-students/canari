@@ -21,6 +21,7 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
 }));
 
 import { WebMlsService } from './WebMlsService';
+import { clearEnrolmentMark } from '$lib/mls-client/enrolmentMark';
 
 const USER = 'u';
 const KEY = 'device-key-b64';
@@ -166,5 +167,64 @@ describe('what the WASM is told about a missing state', () => {
     ).reloadClientFromState.call(ctx, snapshot, KEY);
 
     expect(loadAndInitWasm).toHaveBeenCalledWith(USER, 'web-u-returning', snapshot, KEY, true);
+  });
+});
+
+describe('an enrolment a reload interrupted completes under the same id', () => {
+  beforeEach(() => {
+    loadAndInitWasm.mockClear();
+    localStorage.clear();
+  });
+
+  const proto = WebMlsService.prototype as unknown as {
+    reenrolLostState(k: string, o?: { noFreshStart?: boolean }): Promise<boolean>;
+  };
+
+  it('writes a pending mark with the minted id, and none for a returning one', async () => {
+    await resolveDeviceId(makeCtx());
+    expect(localStorage.getItem(`mls_enrolment_pending_${USER}`)).toBe('web-u-minted');
+
+    localStorage.clear();
+    localStorage.setItem(`mls_device_id_${USER}`, 'web-u-returning');
+    await resolveDeviceId(makeCtx());
+    expect(localStorage.getItem(`mls_enrolment_pending_${USER}`)).toBeNull();
+  });
+
+  it('keeps the id and expects no state when the boot finds a marked id (no rotation)', async () => {
+    // Boot 1 mints, then the page reloads before any checkpoint wrote the first state.
+    await resolveDeviceId(makeCtx());
+    // Boot 2 finds the id beside its mark.
+    const rotate = vi.fn();
+    const ctx = makeCtx({
+      generateDeviceId: vi.fn().mockReturnValue('web-u-SHOULD-NOT-MINT'),
+      savedStateProvenAbsent: vi.fn().mockResolvedValue(true),
+      rotateDeviceIdentity: rotate,
+    });
+
+    const id = await resolveDeviceId(ctx);
+
+    expect(id).toBe('web-u-minted');
+    expect(ctx.stateWasExpected).toBe(false);
+    const rotated = await proto.reenrolLostState.call(ctx, KEY);
+    expect(rotated, 'a half-done enrolment is completed, never read as a lost state').toBe(false);
+    expect(rotate).not.toHaveBeenCalled();
+  });
+
+  it('clears the mark once a checkpoint landed, so a later loss is a loss again', async () => {
+    await resolveDeviceId(makeCtx());
+    clearEnrolmentMark(USER, 'web-u-minted');
+    expect(localStorage.getItem(`mls_enrolment_pending_${USER}`)).toBeNull();
+
+    const ctx = makeCtx();
+    await resolveDeviceId(ctx);
+    expect(ctx.stateWasExpected).toBe(true);
+  });
+
+  it('ignores a mark that names another id', async () => {
+    localStorage.setItem(`mls_device_id_${USER}`, 'web-u-returning');
+    localStorage.setItem(`mls_enrolment_pending_${USER}`, 'web-u-abandoned');
+    const ctx = makeCtx();
+    await resolveDeviceId(ctx);
+    expect(ctx.stateWasExpected).toBe(true);
   });
 });
