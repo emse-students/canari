@@ -13,3 +13,5 @@ Held migration social-service 251 drops `read_grant_readers` (#5368), first on d
 **Rollback floor meanwhile:** no image older than `v1.12.3` (dev `v1.12.3-alpha.4`) may serve after 251 ([cicd](../cicd.md)). Confirm at the `1.12.4` stable that `1.12.3` was never rolled back.
 
 Delete this entry in the pull request that removes the statements.
+
+- Delete `RETIRED_GUARDED` in `apps/social-service/src/internal/account-erasure.integration.spec.ts` with the two guards.
