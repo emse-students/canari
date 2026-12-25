@@ -89,6 +89,12 @@ export async function editPostOwed(entry: OwedWrite, userId: string): Promise<vo
     // publish queue's edits use; a replay has no form, the bus alone tells every card.
     publishPostEdited(p.postId, updated);
   } catch (error) {
+    if (error instanceof ApiRefusalError && error.status === 404) {
+      console.log(
+        `[POST-OWED] ${entry.key}: the post is gone, the edit has nothing to apply to - settled`
+      );
+      return;
+    }
     if (isTerminalRefusal(error) && isOwedEntryCurrent(userId, entry)) {
       console.warn(`[POST-OWED] ${entry.key} refused: ${String(error)}`);
       refusals.set(entry.clientId, error);

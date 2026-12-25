@@ -34,7 +34,13 @@ export async function deletePostAfterConfirm(postId: string): Promise<PostDeleti
     Log.d('postDeletion', `kept post ${postId} - declined at the confirmation`);
     return 'declined';
   }
-  const { result } = await tapPostDelete(currentUserId() ?? '', postId);
+  const userId = currentUserId();
+  if (!userId) {
+    // Never owe a delete under no account: it could not be replayed for anyone.
+    Log.d('postDeletion', `post ${postId}: no signed-in account, the delete is refused`);
+    throw new Error('postDeletion: no signed-in account');
+  }
+  const { result } = await tapPostDelete(userId, postId);
   Log.d('postDeletion', `post ${postId}: the delete ended ${result}`);
   if (result === 'dropped') return 'refused';
   // `superseded` cannot happen on a delete (nothing replaces it); read as pending, which is safe.

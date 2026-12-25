@@ -95,4 +95,25 @@ describe('withdrawing an unsent message', () => {
     expect(left).toEqual(['edit-of-other']);
     storage.close();
   });
+
+  it('keeps an unsent reply that quotes the withdrawn message: its text is not lost', async () => {
+    const { outbox, storage } = await setup();
+    const MSG = '11111111-1111-4111-8111-111111111111';
+    await storage.saveOutboxEntry(text(MSG, 100), KEY);
+    await storage.saveOutboxEntry(
+      {
+        ...text('reply-to-msg', 110),
+        kind: 'reply',
+        text: 'my answer',
+        replyTo: { id: MSG, senderId: 'u', preview: 'hello' },
+      },
+      KEY
+    );
+
+    expect(await outbox.cancelPending(MSG)).toBe(true);
+
+    const left = (await storage.getOutboxQueue(KEY)).map((e) => e.id);
+    expect(left).toEqual(['reply-to-msg']);
+    storage.close();
+  });
 });

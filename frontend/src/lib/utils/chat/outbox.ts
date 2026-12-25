@@ -5757,7 +5757,11 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     queue: OutboxEntry[]
   ): Promise<void> {
     const named = new Set([messageId]);
-    const dependents = queue.filter((e) => e.id !== messageId && dependsOnAny(e, named));
+    const dependents = queue.filter(
+      // CONTROL FRAMES ONLY: an unsent reply quoting the withdrawn message is the member's own text,
+      // never lost with it (charter principle 2); it stays and is sent with its quote as text.
+      (e) => e.id !== messageId && e.kind === 'control' && dependsOnAny(e, named)
+    );
     if (dependents.length === 0) return;
     log(
       `[OUTBOX] ${messageId.slice(0, 8)}... withdrawn: retiring ${dependents.length} queued frame(s) that name it`

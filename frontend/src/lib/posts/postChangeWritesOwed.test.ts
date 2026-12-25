@@ -66,6 +66,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a post edit replayed after the post is gone', () => {
+  it('settles quietly on a 404, with no toast and nothing left owed', async () => {
+    h.updatePost.mockImplementationOnce(unreachable);
+    expect((await tapPostEdit(ME, 'p1', { markdown: 'x', base })).result).toBe('pending');
+    h.updatePost.mockReset().mockImplementationOnce(() => refusal(404));
+    await flushOwedWrites(ME, 'reconnect');
+    expect(listOwedWrites(ME)).toEqual([]);
+    expect(h.showToast).not.toHaveBeenCalled();
+  });
+});
+
 describe('a post delete tapped with no network', () => {
   it('goes at once online', async () => {
     h.deletePost.mockResolvedValue({ ok: true });

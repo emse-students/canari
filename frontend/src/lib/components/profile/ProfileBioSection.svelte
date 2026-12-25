@@ -106,8 +106,8 @@
       const result = await tapProfileBio(userId, input);
       Log.d(`profile.saveBio ended ${result}`);
       if (result === 'dropped' || result === 'superseded') {
-        // The server refused it (the handler told why, with the text) or a later save replaced it.
-        if (result === 'dropped') error = m.profile_bio_save_error_fallback();
+        // The server refused it (the handler's toast told why, with the text) or a later save
+        // replaced it: no second message here.
         return;
       }
       if (result === 'pending') {
