@@ -9,6 +9,7 @@
   } from '$lib/forms/cotisationSettings';
   import Input from '$lib/components/ui/Input.svelte';
   import { waitlistSettable } from '$lib/forms/waitlist';
+  import { MAX_SEATS_PER_ANSWER } from '$lib/forms/seats';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import DateTimeField from '$lib/components/ui/DateTimeField.svelte';
   import { CONTROL_HINT_CLASS, CONTROL_LABEL_CLASS } from '$lib/components/ui/controlClasses';
@@ -90,6 +91,12 @@
     hasFileQuestion: boolean;
     /** Days an answer's file is kept, 1 to 30; shown only when the form asks for a file. */
     fileRetentionDays: number;
+    /** Seats one answer may take (G-SEATS); 1 or empty means one seat. Shut on an anonymous form. */
+    maxSeatsPerAnswer?: number | undefined;
+    /** Early-bird discount percent (G-DATEPRICE); read only with the date, on a charging form. */
+    earlyBirdPercent?: number | undefined;
+    /** End of the reduced price, as a `datetime-local` string; empty for none. */
+    earlyBirdEndsAt?: string;
   }
 
   let {
@@ -112,6 +119,9 @@
     associationName,
     hasFileQuestion,
     fileRetentionDays = $bindable(),
+    maxSeatsPerAnswer = $bindable(undefined),
+    earlyBirdPercent = $bindable(undefined),
+    earlyBirdEndsAt = $bindable(''),
   }: Props = $props();
 
   /** Whether the waiting list can apply as the form is set now (`waitlistSettable`). */
@@ -133,6 +143,8 @@
       (identityChoices.length > 0 ? 1 : 0) +
       (opensAt ? 1 : 0) +
       (closedAt ? 1 : 0) +
+      ((maxSeatsPerAnswer ?? 1) > 1 ? 1 : 0) +
+      (earlyBirdPercent && earlyBirdEndsAt ? 1 : 0) +
       (settings.grantsCotisation ? 1 : 0) +
       // A file question puts a deletion delay to work, which is a setting doing something.
       (hasFileQuestion ? 1 : 0)
@@ -250,6 +262,45 @@
         step="1"
       />
       <p class={CONTROL_HINT_CLASS}>{m.form_file_retention_hint()}</p>
+    {/if}
+
+    <!-- G-SEATS: several named seats in one answer. An anonymous form names nobody, so it stays at one. -->
+    {#if !anonymous}
+      <Input
+        label={m.form_seats_max_label()}
+        type="number"
+        bind:value={maxSeatsPerAnswer}
+        min="1"
+        max={MAX_SEATS_PER_ANSWER}
+        step="1"
+      />
+      <p class={CONTROL_HINT_CLASS}>{m.form_seats_max_hint()}</p>
+    {/if}
+
+    <!-- G-DATEPRICE: a reduced price until a date, only where the form charges. -->
+    {#if optionState.takesPayment}
+      <Input
+        label={m.form_early_bird_percent_label()}
+        type="number"
+        bind:value={earlyBirdPercent}
+        min="1"
+        max="90"
+        step="1"
+      />
+      <div>
+        <label for="form-early-bird-ends" class={CONTROL_LABEL_CLASS}>
+          {m.form_early_bird_ends_label()}
+        </label>
+        <DateTimeField
+          id="form-early-bird-ends"
+          value={earlyBirdEndsAt}
+          onValueChange={(v) => (earlyBirdEndsAt = v)}
+          label={m.form_early_bird_ends_label()}
+          clearable
+          density="default"
+        />
+        <p class={CONTROL_HINT_CLASS}>{m.form_early_bird_hint()}</p>
+      </div>
     {/if}
 
     <div>

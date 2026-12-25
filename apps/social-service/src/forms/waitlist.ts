@@ -122,7 +122,10 @@ export function staysWaiting(plan: PromotionPlan | PromotionStay): plan is Promo
 
 export async function planPromotion(
   manager: EntityManager,
-  row: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod' | 'answers'>,
+  row: Pick<
+    Submission,
+    'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentMethod' | 'answers' | 'seats'
+  >,
   logger: Pick<Logger, 'debug'>
 ): Promise<PromotionPlan | PromotionStay> {
   const paid = row.userId
@@ -145,7 +148,7 @@ export async function planPromotion(
     manager,
     row.formId,
     form?.items ?? [],
-    paid ?? { id: row.id, answers: row.answers },
+    paid ?? { id: row.id, answers: row.answers, seats: row.seats },
     'promotion',
     [row.id]
   );
@@ -350,7 +353,9 @@ export async function promoteFromWaitlist(
     );
     return [];
   }
-  let free = waitingCount;
+  // FREE SEATS, not free rows: an answer may take several (`seats-and-early-bird.ts`), and the list
+  // promotes a row only when ALL its seats are free. No capacity = every waiting row is promoted.
+  let free = Number.POSITIVE_INFINITY;
   if (form.maxSubmissions) {
     const held = await countSeatsTaken(manager, formId);
     free = Math.max(0, form.maxSubmissions - held);
@@ -366,7 +371,9 @@ export async function promoteFromWaitlist(
   // is read in its stead: the head of the list never blocks it. Read again, never past those seen.
   const stayed: string[] = [];
   let frozen = false;
-  while (!frozen && promoted.length < free) {
+  // The seats the promoted rows have taken so far, out of `free`.
+  let seatsGiven = 0;
+  while (!frozen && seatsGiven < free) {
     const batch = await manager.find(Submission, {
       where: {
         formId,
@@ -374,7 +381,8 @@ export async function promoteFromWaitlist(
         ...(stayed.length > 0 ? { id: Not(In(stayed)) } : {}),
       },
       order: { waitlistOrder: 'ASC' },
-      take: free - promoted.length,
+      // Every row takes at least one seat, so no more rows than free seats can be promoted.
+      take: Number.isFinite(free) ? free - seatsGiven : waitingCount,
       lock: { mode: 'pessimistic_write' },
     });
     if (batch.length === 0) break;
@@ -385,6 +393,16 @@ export async function promoteFromWaitlist(
         continue;
       }
       const status = plan.status;
+      // THE HEAD THAT DOES NOT FIT BLOCKS THE LINE (never reordered, owner 2026-11-23): nobody behind it
+      // is promoted past it, a manager may promote it by hand above the capacity.
+      if (Number(row.seats) > free - seatsGiven) {
+        logger.warn(
+          `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list BLOCKED at ${row.id.slice(0, 8)}: ` +
+            `it needs ${row.seats} seat(s), ${free - seatsGiven} free - nobody behind it is promoted past it`
+        );
+        frozen = true;
+        break;
+      }
       if (!(await promotionPayable(status, form, onlineCollects, manager))) {
         logger.warn(
           `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list FROZEN at ${row.id.slice(0, 8)}: ` +
@@ -396,6 +414,7 @@ export async function promoteFromWaitlist(
         break;
       }
       promoted.push(await promoteWaitingRow(manager, row, form, plan));
+      seatsGiven += Number(row.seats);
     }
   }
   if (promoted.length > 0) {

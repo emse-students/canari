@@ -364,3 +364,4 @@ replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeou
 replay apps/social-service/src/migrations/246_association_creation_requests.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/249_calendar_event_recurrence.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE TABLE
 skip apps/social-service/src/migrations/250_event_participation.sql CREATE OR REPLACE is not schema-only
+replay apps/social-service/src/migrations/253_forms_seats_and_early_bird.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction

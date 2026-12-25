@@ -46,6 +46,7 @@
   } from '$lib/associations/requestedAssociation';
   import FormSection from '$lib/components/forms/FormSection.svelte';
   import FormAdvancedSettings from '$lib/components/forms/FormAdvancedSettings.svelte';
+  import { seatsConfigPayload } from '$lib/forms/seats';
   import FormPaymentSection from '$lib/components/forms/FormPaymentSection.svelte';
   import FormQuestionsSection from '$lib/components/forms/FormQuestionsSection.svelte';
   import FormSaveBar from '$lib/components/forms/FormSaveBar.svelte';
@@ -127,6 +128,10 @@
   let allowOnlinePayment = $state(true);
   let cashPaymentExpiryDays = $state<number | undefined>(undefined);
   let fileRetentionDays = $state(FILE_RETENTION_DEFAULT_DAYS);
+  /** Seats per answer and the early-bird price (G-SEATS, G-DATEPRICE), as the editor holds them. */
+  let maxSeatsPerAnswer = $state<number | undefined>(undefined);
+  let earlyBirdPercent = $state<number | undefined>(undefined);
+  let earlyBirdEndsAt = $state('');
   let cotisation = $state(emptyCotisationSettings());
   let priceMatrix = $state<PriceMatrix | null>(null);
   /** Formation values in use, for the formation criterion. Loaded once. */
@@ -434,6 +439,10 @@
         ? { cashPaymentExpiryDays }
         : {}),
       ...(formHasFile ? { fileRetentionDays } : {}),
+      ...seatsConfigPayload(
+        { maxSeatsPerAnswer, earlyBirdPercent, earlyBirdEndsAt },
+        { anonymous, requiresPayment }
+      ),
     };
   }
 
@@ -675,6 +684,9 @@
       associationName={selectedAssociation?.name ?? ''}
       hasFileQuestion={formHasFile}
       bind:fileRetentionDays
+      bind:maxSeatsPerAnswer
+      bind:earlyBirdPercent
+      bind:earlyBirdEndsAt
     />
   </div>
 

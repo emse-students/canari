@@ -136,6 +136,7 @@ describe('FormsService - drafts', () => {
     };
     const submissionRepo: any = {
       count: jest.fn(() => Promise.resolve(0)),
+      sum: jest.fn(() => Promise.resolve(0)),
       manager: { transaction: jest.fn() },
     };
     const reminderRepo: any = { upsert: jest.fn(() => Promise.resolve()) };

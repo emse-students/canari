@@ -151,6 +151,7 @@ describe('form-duplicate', () => {
         'guestFields',
         'isPublic',
         'items',
+        'maxSeatsPerAnswer',
         'maxSubmissions',
         'paymentMethods',
         'priceMatrix',

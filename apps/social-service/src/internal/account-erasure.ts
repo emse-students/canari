@@ -249,6 +249,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // The names of the OTHER guests a member typed for their seats (migration 253): third parties' names
+  // kept with the member's answer, so they go with the account; the seat count stays (`seats`).
+  'submissions.seatNames': { action: 'delete', via: 'userId' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -1067,7 +1070,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL WHERE "userId" = $1`,
   },
   {
     label: 'submissions_settled_by',

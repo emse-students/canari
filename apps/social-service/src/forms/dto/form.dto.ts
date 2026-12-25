@@ -304,6 +304,25 @@ export class CreateFormDto {
   @Min(1)
   maxSubmissions?: number;
 
+  /** Seats one answer may take (1 = one, the default); capacity counts the sum (`seats-and-early-bird.ts`). */
+  @IsInt()
+  @IsOptional()
+  @Min(1)
+  @Max(10)
+  maxSeatsPerAnswer?: number;
+
+  /** The early-bird price ends at this instant; null clears it. Set with `earlyBirdPercent`. */
+  @IsOptional()
+  @IsDateString()
+  earlyBirdEndsAt?: string | null;
+
+  /** The early-bird discount on the whole answer total, 1 to 90; null clears it. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  earlyBirdPercent?: number | null;
+
   @IsDateString()
   @IsOptional()
   opensAt?: string;
@@ -591,6 +610,14 @@ export class GuestFileClaimDto {
  * back (`FormsService.submit`).
  */
 export class GuestSubmitFormDto extends DeclaredIdentityDto {
+  /** The seats this answer takes (1 when absent), judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seats?: number;
+
+  /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seatNames?: string[];
+
   @IsValidAnswers()
   answers: Record<string, FormAnswerValue>;
 
@@ -700,6 +727,14 @@ export class SubmitFormDto extends DeclaredIdentityDto {
   @ArrayMaxSize(10)
   @IsString({ each: true })
   announcedFields?: string[];
+
+  /** The seats this answer takes (1 when absent), judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seats?: number;
+
+  /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
+  @IsOptional()
+  seatNames?: string[];
 
   /**
    * THE MEMBER ASKED TO JOIN THE WAITING LIST (owner, 2026-11-23, `waitlist.ts`): sent by a page that

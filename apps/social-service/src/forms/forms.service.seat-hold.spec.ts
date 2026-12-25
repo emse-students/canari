@@ -66,6 +66,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: string;
     paymentMethod: string | null;
     totalPaid: number;
+    seats?: number;
     paymentRequestedAt: Date;
     createdAt: Date;
     stripeSessionId?: string | null;
@@ -138,6 +139,8 @@ describe('FormsService - the seat a pending payment holds', () => {
     // A seeded row naming a request was issued to the form's Business ('vendor'), as `submit` writes.
     const rows: Row[] = opts.rows.map((row) => ({
       lydiaVendorToken: row.stripeSessionId || row.paymentRequestId ? 'vendor' : null,
+      // One seat, as every answer before migration 253 (the column is never null).
+      seats: 1,
       ...row,
     }));
     let nextId = 0;
@@ -295,6 +298,10 @@ describe('FormsService - the seat a pending payment holds', () => {
         async ({ where }: { where: Record<string, unknown>[] }) =>
           rows.filter((r) => matches(r, where)).length
       ),
+      // The seats counted by SUM (migration 253): a row with no `seats` is one seat.
+      sum: jest.fn(async (_column: string, where: Record<string, unknown>[]) =>
+        rows.filter((r) => matches(r, where)).reduce((n, r) => n + ((r as any).seats ?? 1), 0)
+      ),
       find: jest.fn(async ({ where }: { where: Record<string, unknown>[] }) => {
         return rows
           .filter((r) => matches(r, where))
@@ -449,6 +456,12 @@ describe('FormsService - the seat a pending payment holds', () => {
               await roundTrip();
               return rows.filter((r) => matches(r, where)).length;
             },
+            sum: async (_entity: unknown, _column: string, where: Record<string, unknown>[]) => {
+              await roundTrip();
+              return rows
+                .filter((r) => matches(r, where))
+                .reduce((n, r) => n + ((r as any).seats ?? 1), 0);
+            },
             create: (_entity: unknown, values: Partial<Row>) => ({ ...values }),
             save: async (row: Row) => {
               await roundTrip();
@@ -459,6 +472,7 @@ describe('FormsService - the seat a pending payment holds', () => {
                   id: `new${++nextId}`,
                   paymentRequestedAt: now,
                   createdAt: now,
+                  seats: row.seats ?? 1,
                 };
                 rows.push(inserted);
                 return { ...inserted };
@@ -664,6 +678,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: 'pending',
     paymentMethod: null,
     totalPaid: 1500,
+    seats: 1,
     paymentRequestedAt: T0,
     createdAt: ago(10 * HOLD_MS),
     cotisationGrantedAt: null,

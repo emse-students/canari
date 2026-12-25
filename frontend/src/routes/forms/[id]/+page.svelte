@@ -68,6 +68,16 @@
     optionModifierOf,
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
+  import {
+    earlyBirdPercentNow,
+    partyPayload,
+    partyReady,
+    partyTotal,
+    seatsAllowed,
+    SOLO,
+    type Party,
+  } from '$lib/forms/seats';
+  import SeatsPicker from '$lib/components/forms/SeatsPicker.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { formatFormOpensAt, formOpensAtIso } from '$lib/posts/postComposerDraft';
   import {
@@ -776,8 +786,15 @@
     );
   }
 
+  /** The seats this answer takes and the guests' names (G-SEATS): one seat, no guest, by default. */
+  let party = $state<Party>(SOLO);
+  /** The seats the form lets an answer take: the picker is drawn above one. */
+  const seatsMax = $derived(form ? seatsAllowed(form) : 1);
+  /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
+  const earlyBirdNow = $derived(form ? earlyBirdPercentNow(form, Date.now()) : null);
+
   function calculateTotal(): number {
-    return form ? price.total : 0;
+    return form ? partyTotal(price.total, party.seats, earlyBirdNow) : 0;
   }
 
   /** The answer as the send would carry it: what a test of the send was run on. */
@@ -1179,6 +1196,12 @@
       return;
     }
 
+    if (!partyReady(party)) {
+      Log.d('FormView', 'send held back: a guest has no name');
+      error = m.form_seats_names_missing();
+      return;
+    }
+
     // Lydia's request/do needs the payer's address and Canari stores none, so the payer types it.
     const total = calculateTotal();
     const paysOnline = total > 0 && !(form.allowCashPayment && paymentMethodChoice === 'cash');
@@ -1194,6 +1217,7 @@
       const res = await submitFormService(form.id, {
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
+        ...partyPayload(party),
         ...declaredPayload(askedDeclared, declared),
         // What the notice above showed as joined to this answer: the server joins only that.
         announcedFields: joinedAccountFields(form.respondentFields),
@@ -2400,6 +2424,19 @@
         anonymous={form.anonymous ?? false}
         declared={askedDeclared}
       />
+    {/if}
+
+    <!-- ── Seats of the answer (G-SEATS) and the early-bird note (G-DATEPRICE) ── -->
+    {#if seatsMax > 1 && !readOnly && !editing}
+      <SeatsPicker max={seatsMax} bind:party disabled={submitting || preview} />
+    {/if}
+    {#if earlyBirdNow != null && form.earlyBirdEndsAt && !readOnly && !editing}
+      <p class="text-text-muted text-xs" data-testid="early-bird-note">
+        {m.form_early_bird_note({
+          percent: earlyBirdNow,
+          date: new Date(form.earlyBirdEndsAt).toLocaleString(),
+        })}
+      </p>
     {/if}
 
     <!-- ── Payment method (cash vs online) ── -->

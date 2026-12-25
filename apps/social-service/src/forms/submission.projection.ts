@@ -27,6 +27,10 @@ const SUBMITTER_FIELDS = [
   'createdAt',
   // When the respondent last changed the answer (migration 166): the managers' "modifiee le".
   'editedAt',
+  // The seats the answer takes, the guests' names and the early-bird percent it was charged (migration 253).
+  'seats',
+  'seatNames',
+  'earlyBirdPercent',
 ] as const;
 
 /**

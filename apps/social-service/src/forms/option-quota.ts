@@ -151,8 +151,12 @@ export const QUOTA_COUNTED_SQL = `(
  * The picks of every limited option, over the rows that hold a place, EXCEPT `exceptSubmissionId`
  * (the row being written or edited, which must not count against itself). One scan of the form's
  * answers; `itemIds` keeps the lateral expansion to the limited questions only.
+ *
+ * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 253): one answer names one option
+ * for its whole party, so a party of three taking an option takes three places of it
+ * (`seats-and-early-bird.ts`; a per-guest menu is not built). One seat is the old count of rows.
  */
-export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", count(*)::int AS n
+export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(s.seats)::int AS n
   FROM submissions s
   CROSS JOIN LATERAL jsonb_each(
     CASE WHEN jsonb_typeof(s.answers) = 'object' THEN s.answers ELSE '{}'::jsonb END
@@ -202,13 +206,14 @@ export async function overbookedOptions(
   formId: string,
   items: readonly QuotaItem[],
   answers: Record<string, unknown>,
-  exceptSubmissionId?: string | readonly string[] | null
+  exceptSubmissionId?: string | readonly string[] | null,
+  seats = 1
 ): Promise<QuotaOption[]> {
   const picked = pickedLimited(quotaOptionsOf(items), answers);
   if (picked.length === 0) return [];
   const taken = await countOptionPicks(manager, formId, picked, exceptSubmissionId);
   return picked.filter(
-    (option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) >= option.quota
+    (option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) + seats > option.quota
   );
 }
 
@@ -238,14 +243,18 @@ export async function optionsOverbookedByRow(
   manager: Pick<EntityManager, 'query'>,
   formId: string,
   items: readonly QuotaItem[],
-  row: { id: string; answers?: Record<string, unknown> | null },
+  row: { id: string; answers?: Record<string, unknown> | null; seats?: number | null },
   via: ReentryVia,
   exceptAlso: readonly string[] = []
 ): Promise<QuotaOption[]> {
-  const full = await overbookedOptions(manager, formId, items, row.answers ?? {}, [
-    row.id,
-    ...exceptAlso,
-  ]);
+  const full = await overbookedOptions(
+    manager,
+    formId,
+    items,
+    row.answers ?? {},
+    [row.id, ...exceptAlso],
+    Number(row.seats ?? 1)
+  );
   if (full.length > 0) {
     logger.log(
       `[OPTION_QUOTA] ${via}: row ${row.id.slice(0, 8)} of form ${formId.slice(0, 8)} would overbook ` +
@@ -260,12 +269,13 @@ export async function assertRowReenters(
   manager: Pick<EntityManager, 'query'>,
   formId: string,
   items: readonly QuotaItem[],
-  row: { id: string; answers?: Record<string, unknown> | null },
+  row: { id: string; answers?: Record<string, unknown> | null; seats?: number | null },
   via: ReentryVia
 ): Promise<void> {
   await assertOptionPlaces(manager, formId, items, row.answers ?? {}, {
     exceptSubmissionId: row.id,
     via,
+    seats: Number(row.seats ?? 1),
   });
 }
 
@@ -284,9 +294,18 @@ export async function assertOptionPlaces(
     alreadyHeld?: Record<string, unknown> | null;
     /** What brought the row to this count, for the log line. */
     via?: ReentryVia;
+    /** The seats of the answer: each pick takes that many places (1 when absent). */
+    seats?: number;
   }
 ): Promise<void> {
-  const full = await overbookedOptions(manager, formId, items, answers, context.exceptSubmissionId);
+  const full = await overbookedOptions(
+    manager,
+    formId,
+    items,
+    answers,
+    context.exceptSubmissionId,
+    context.seats ?? 1
+  );
   const kept = new Set(
     pickedLimited(quotaOptionsOf(items), context.alreadyHeld ?? {}).map((o) =>
       quotaKey(o.itemId, o.optionId)

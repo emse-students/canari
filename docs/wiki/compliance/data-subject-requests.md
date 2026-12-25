@@ -88,7 +88,7 @@ erasure makes for a member's answer (`submissions`: `"userId"` NULL, `answers = 
 
 ```sql
 UPDATE submissions
-   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, answers = '{}'::jsonb
+   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, "seatNames" = NULL, answers = '{}'::jsonb
  WHERE id = ANY(:'ids'::uuid[]) AND "userId" IS NULL;
 ```
 

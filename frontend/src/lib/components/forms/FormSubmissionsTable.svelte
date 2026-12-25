@@ -231,6 +231,19 @@
   {/if}
 {/snippet}
 
+<!-- G-SEATS: an answer that took several seats says how many and names the guests, so the
+     organiser reads the party and not only the person who answered. -->
+{#snippet seatsMark(sub: Submission)}
+  {#if (sub.seats ?? 1) > 1}
+    <span class="block font-sans" data-testid="answer-seats">
+      {m.form_answer_party_seats({ count: sub.seats ?? 1 })}
+      {#if sub.seatNames?.length}
+        <span class="block">{m.form_answer_party_guests({ names: sub.seatNames.join(', ') })}</span>
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet submitter(sub: Submission)}
   {#if isGuestAnswer(sub, anonymous)}
     {@const given = guestShownName(sub)}
@@ -384,7 +397,7 @@
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
           <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(sub)}
           </td>
           {#if !anonymous}
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
@@ -459,7 +472,7 @@
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">
           <p class="text-text-muted text-2xs font-mono">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(sub)}
           </p>
           {#if !anonymous}
             <p class="text-text-main truncate font-semibold">{@render submitter(sub)}</p>

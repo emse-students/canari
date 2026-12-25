@@ -49,6 +49,7 @@ describe('FormsService - cotisation configuration and granting', () => {
     };
     const submissionRepo: any = {
       count: jest.fn(() => Promise.resolve(0)),
+      sum: jest.fn(() => Promise.resolve(0)),
       findOne: jest.fn(() => Promise.resolve(opts.submission ?? null)),
       save: jest.fn((x: unknown) => Promise.resolve(x)),
       // The fulfilment flags (`claimFulfilment`): every claim is won, nothing was done before.
