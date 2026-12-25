@@ -1815,6 +1815,20 @@ outcome with the same keypad - so a log no longer says `keystore_empty` for a ke
 `mlsStateLoadError.test.ts`); the sheet itself is owed a reading on both phones
 ([device-verification](../../device-verification.md)).
 
+**A fingerprint the sensor did not recognise is not an answer.** `BiometricPrompt` has two
+kinds of callback: `onAuthenticationFailed` (this finger was not recognised; the sheet STAYS OPEN) and
+the terminal `onAuthenticationSucceeded` / `onAuthenticationError`. `KeystorePlugin.getKeyBytes`
+rejected the call in the first, untyped; Rust read any untyped rejection as an absent key
+(`keystore_bridge.rs`, `read_device_key`), `resolve_at_rest_key` raised `KeystoreKeyUnavailable` about
+1.5 s after the prompt and the login showed the PIN keypad over a sheet the user then passed (owner's
+Android log, 2026-12-25: a failed finger, then a good one, at the 12-hourly prompt). The decision is now
+`pure/SheetRead.kt` (JVM-tested by `SheetReadTest`): a failed attempt is `Wait`, only the first terminal
+callback answers, a close is the typed `PROMPT_DISMISSED`. `keystore_empty` therefore means the alias
+holds nothing, or the read ended in a lockout, a hardware error or a decrypt failure (the last three still
+land as "absent" and now log `rejection_code` and the message at warn; typing them is a follow-up if the
+reading shows any). The bound-key sheet (`authenticateWith`) already waited. Compiled, not run: the
+Mi 9T reading is owed (fail one finger, pass the next: no keypad, MLS initialises).
+
 **Owed on hardware** - nothing here has run on a phone yet: [device-verification](../../device-verification.md).
 
 ### The key is raw bytes at rest and base64 on the wire

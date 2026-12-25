@@ -106,3 +106,30 @@ describe('the biometric entry point clears the login guard', () => {
     );
   });
 });
+
+describe('the biometric sheet read answers only on a TERMINAL callback', () => {
+  // A failed finger keeps the system sheet open. Rejecting there reached Rust as an absent key,
+  // which the login called `keystore_empty` and answered with the PIN keypad, over a sheet that then
+  // succeeded (owner's Android log, 2026-12-25, 1.12.3). Native code is proven by compiling, so the
+  // JVM test (`SheetReadTest`) pins the decision and this pins that the plugin routes through it.
+  const plugin = read(
+    '../../../src-tauri/patches/tauri-plugin-keystore/android/src/main/java/KeystorePlugin.kt'
+  );
+  const getKeyBytes = plugin.slice(
+    plugin.indexOf('fun getKeyBytes(invoke: Invoke)'),
+    plugin.indexOf('fun getKeyBytesUnattended(invoke: Invoke)')
+  );
+  const onFailed = getKeyBytes.slice(getKeyBytes.indexOf('override fun onAuthenticationFailed()'));
+
+  it('does not reject from onAuthenticationFailed', () => {
+    expect(onFailed.length).toBeGreaterThan(0);
+    expect(onFailed).not.toContain('invoke.reject');
+    expect(onFailed).not.toContain('invoke.resolve');
+    expect(onFailed).toContain('sheet.onFailedAttempt()');
+  });
+
+  it('routes the terminal callbacks through SheetRead', () => {
+    expect(getKeyBytes).toContain('sheet.onSucceeded()');
+    expect(getKeyBytes).toContain('sheet.onError(errorCode)');
+  });
+});

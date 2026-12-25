@@ -305,9 +305,13 @@ impl<R: Runtime> DeviceKeyStore for PluginDeviceKeyStore<R> {
                 return DeviceKeyRead::PromptDismissed;
             }
             Err(e) => {
-                log::info!(
-                    "[KEYSTORE] read_device_key refused (unattended={}): {e}",
-                    self.unattended
+                // The plugin ends a sheet read only on a TERMINAL callback (a failed finger keeps the
+                // sheet open), so reaching here is a lockout, a hardware error or a decrypt failure:
+                // the evidence is the code and message, because this still lands as "absent".
+                log::warn!(
+                    "[KEYSTORE] read_device_key refused (unattended={}, rejection_code={:?}): {e}",
+                    self.unattended,
+                    e.rejection_code()
                 );
                 return DeviceKeyRead::Absent;
             }
