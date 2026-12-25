@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Headers,
   HttpCode,
@@ -10,6 +9,7 @@ import {
   ServiceUnavailableException,
   UseInterceptors,
 } from '@nestjs/common';
+import { OpenBody } from './open-body.decorator';
 import { NoFilesInterceptor } from '@nestjs/platform-express';
 import axios from 'axios';
 import { PaymentService } from './payment.service';
@@ -205,7 +205,7 @@ export class PaymentWebhookController {
   @UseInterceptors(NoFilesInterceptor({ limits: LYDIA_CALLBACK_BODY_LIMITS }))
   async handleLydiaRequestCallback(
     @Query('outcome') outcome: string,
-    @Body() body: Record<string, unknown>,
+    @OpenBody() body: Record<string, unknown>,
     @Headers('content-type') contentType?: string
   ) {
     if (outcome !== 'confirm' && outcome !== 'cancel' && outcome !== 'expire') {
@@ -366,7 +366,7 @@ export class PaymentWebhookController {
   @HttpCode(200)
   @UseInterceptors(NoFilesInterceptor({ limits: LYDIA_CALLBACK_BODY_LIMITS }))
   async handleLydiaBusinessWebhook(
-    @Body() body: Record<string, unknown>,
+    @OpenBody() body: Record<string, unknown>,
     @Headers('content-type') contentType?: string
   ): Promise<{ received: true }> {
     const text = (name: string): string => {

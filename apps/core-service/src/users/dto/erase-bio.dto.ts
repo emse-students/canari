@@ -5,7 +5,7 @@ import {
   type PipeTransform,
   ValidationPipe,
 } from '@nestjs/common';
-import { Transform } from 'class-transformer';
+import { Expose, Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsNotEmpty,
@@ -16,13 +16,26 @@ import {
 } from 'class-validator';
 import { BioErasureTakesNoTextError } from '../bio-erasure.errors';
 
+/** The only keys the route takes. */
+const ERASE_BIO_KEYS: readonly string[] = ['reason', 'reasonShown'];
+
 /**
  * Body of `POST /users/:id/bio/erase`: a REQUIRED reason, an optional `reasonShown`, and NOTHING else -
  * the route takes no text.
  */
 export class EraseBioDto {
   /** Why the bio was erased: REQUIRED, recorded with the erased text (`bio_erasures`). */
-  @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
+  @Expose()
+  @Transform(({ value, obj }: { value: unknown; obj: unknown }) => {
+    // The global whitelist pipe would STRIP a `bio` before any validator ran, so the refusal is made
+    // here, on a property every body is visited for (`@Expose`), and carries the typed code.
+    const stray =
+      obj !== null && typeof obj === 'object' && !Array.isArray(obj)
+        ? Object.keys(obj).filter((k) => !ERASE_BIO_KEYS.includes(k))
+        : [];
+    if (stray.length > 0) throw new BioErasureTakesNoTextError(stray);
+    return typeof value === 'string' ? value.trim() : value;
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(500)

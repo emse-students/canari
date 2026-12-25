@@ -24,7 +24,7 @@ import { PaymentService } from './payment.service';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
-import type { WireLineItem } from './payment-provider.interface';
+import { CreateCheckoutBodyDto } from './checkout-body.dto';
 import { parseLydiaOrderRef } from './lydia-order-ref';
 import axios from 'axios';
 import {
@@ -874,20 +874,7 @@ export class PaymentController {
   @Post('create-checkout-session')
   @HttpCode(200)
   async createCheckout(
-    @Body()
-    body: {
-      lineItems: WireLineItem[];
-      successUrl: string;
-      cancelUrl: string;
-      metadata?: Record<string, string>;
-      connectAccountId?: string;
-      /** Stable key for idempotency, carried to Lydia's request/do as its order_ref. */
-      idempotencyKey?: string;
-      /** The payer's address, which Lydia's request/do needs as its recipient. Never stored. */
-      payerEmail?: string;
-      /** How long the request stays payable, in whole seconds: the caller's seat hold. */
-      expireAfterSeconds?: number;
-    },
+    @Body() body: CreateCheckoutBodyDto,
     @Headers('x-internal-secret') secret?: string
   ) {
     // A 401/403 here is left UNTYPED on purpose: it is a misconfiguration of the caller (the

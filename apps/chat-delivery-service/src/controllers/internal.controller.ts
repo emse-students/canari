@@ -61,6 +61,13 @@ import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-s
 import { RouteParams } from '../common/route-params';
 import { banAndPurgeDevice } from '../utils/device-ban';
 import { isUntracedPush } from '../utils/untraced-push';
+import {
+  CreateDistributionGroupBodyDto,
+  MediaReferencesBodyDto,
+  NotifyUserBodyDto,
+  PresenceAudienceBodyDto,
+  PublishDistributionGroupInfoBodyDto,
+} from './internal-bodies.dto';
 
 /**
  * The Redis channel the chat gateways listen on to close the sockets of a suspended account; its
@@ -162,14 +169,7 @@ export class InternalController {
   @Post('push/notify')
   async notifyUser(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body()
-    body: {
-      userId: string;
-      title: string;
-      body: string;
-      data?: Record<string, string>;
-      inline?: Record<string, string>;
-    }
+    @Body() body: NotifyUserBodyDto
   ) {
     this.assertInternalSecret(headerSecret);
 
@@ -441,7 +441,7 @@ export class InternalController {
   @HttpCode(200)
   async presenceSharedConversations(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { viewerId?: unknown; userIds?: unknown }
+    @Body() body: PresenceAudienceBodyDto
   ): Promise<{ userIds: string[] }> {
     this.assertInternalSecret(headerSecret);
     const { viewerId, userIds } = parsePresenceAudienceBody(body);
@@ -503,7 +503,7 @@ export class InternalController {
   @Post('mls/distribution-groups')
   async createDistributionGroup(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { scope?: string; scopeId?: string }
+    @Body() body: CreateDistributionGroupBodyDto
   ): Promise<{ groupId: string; created: boolean }> {
     this.assertInternalSecret(headerSecret);
     const scope = this.assertDistributionScope(body?.scope);
@@ -651,7 +651,7 @@ export class InternalController {
     @Param('scope') scope: string,
     @Param('scopeId') scopeId: string,
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { groupInfo?: string; baseEpoch?: number; userId?: string; deviceId?: string }
+    @Body() body: PublishDistributionGroupInfoBodyDto
   ): Promise<{ stored: boolean; refused?: 'base_ahead_of_group'; publisherActive: boolean }> {
     this.assertInternalSecret(headerSecret);
     if (typeof body?.groupInfo !== 'string' || !Number.isFinite(body?.baseEpoch)) {
@@ -1348,7 +1348,7 @@ export class InternalController {
   @HttpCode(200)
   async mediaReferences(
     @Headers('x-internal-secret') headerSecret: string,
-    @Body() body: { ids?: unknown }
+    @Body() body: MediaReferencesBodyDto
   ): Promise<{ cited: string[] }> {
     this.assertInternalSecret(headerSecret);
     const ids = body?.ids;
