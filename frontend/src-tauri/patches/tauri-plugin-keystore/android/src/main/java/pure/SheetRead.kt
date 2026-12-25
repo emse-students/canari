@@ -71,7 +71,12 @@ class SheetRead {
         fun describe(step: Step): String = when (step) {
             is Step.Wait -> "wait"
             is Step.Resolve -> "resolve"
-            is Step.Reject -> "reject(${step.code ?: "untyped"})"
+            // Closed vocabulary: only the two typed codes are named, anything else is "untyped".
+            is Step.Reject -> when (step.code) {
+                PROMPT_DISMISSED -> "reject(PROMPT_DISMISSED)"
+                KEY_READ_FAILED -> "reject(KEY_READ_FAILED)"
+                else -> "reject(untyped)"
+            }
         }
 
         /** Kept in step with `PROMPT_DISMISSED` in `keystore_bridge.rs` and `KeystorePlugin`. */

@@ -307,20 +307,25 @@ fn classify_read(
         Ok(None) => return DeviceKeyRead::Absent,
         Err(r) => {
             let verdict = refused_read(r.code.as_deref());
+            // The plugin's free-text message is never logged: a native log carries a typed kind only
+            // (`nativeLogContent.test.ts`). The kind is one of a closed set, by construction.
+            let kind = match r.code.as_deref() {
+                Some(PROMPT_DISMISSED) => "PROMPT_DISMISSED",
+                Some("KEY_READ_FAILED") => "KEY_READ_FAILED",
+                Some(KEY_NOT_WRAPPED) => "KEY_NOT_WRAPPED",
+                Some(_) => "other_code",
+                None => "untyped",
+            };
             if verdict == DeviceKeyRead::PromptDismissed {
                 // Info: a user closing the sheet is expected, and it is not an empty keystore.
                 log::info!("[KEYSTORE] the biometric sheet was dismissed - the key was not read");
             } else if unattended {
                 log::debug!(
-                    "[KEYSTORE] unattended read refused (rejection_code={:?}) - read_failed, not absent: {}",
-                    r.code,
-                    r.message
+                    "[KEYSTORE] unattended read refused (kind={kind}) - read_failed, not absent"
                 );
             } else {
                 log::warn!(
-                    "[KEYSTORE] read_device_key failed (rejection_code={:?}) - classified read_failed, not absent: {}",
-                    r.code,
-                    r.message
+                    "[KEYSTORE] read_device_key failed (kind={kind}) - classified read_failed, not absent"
                 );
             }
             return verdict;
