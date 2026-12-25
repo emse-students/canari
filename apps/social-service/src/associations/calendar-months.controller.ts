@@ -1,4 +1,9 @@
 import { Body, Controller, Get, Headers, Post, Put, Query, UseGuards } from '@nestjs/common';
+import {
+  PublishCalendarMonthBodyDto,
+  SaveCalendarMonthBodyDto,
+  UnpublishCalendarMonthBodyDto,
+} from './calendar-month-bodies.dto';
 import { seriesModeOf } from './calendar-series-read';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminOrBdeSuperAdminGuard } from './guards/global-admin-or-bde-super-admin.guard';
@@ -106,7 +111,7 @@ export class CalendarMonthsController {
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Put('editor')
   async save(
-    @Body() body: Record<string, unknown> | undefined,
+    @Body() body: SaveCalendarMonthBodyDto | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
@@ -129,7 +134,7 @@ export class CalendarMonthsController {
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Post('editor/publish')
   async publish(
-    @Body() body: Record<string, unknown> | undefined,
+    @Body() body: PublishCalendarMonthBodyDto | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
@@ -151,7 +156,7 @@ export class CalendarMonthsController {
   @UseGuards(GlobalAdminOrBdeSuperAdminGuard)
   @Post('editor/unpublish')
   async unpublish(
-    @Body() body: Record<string, unknown> | undefined,
+    @Body() body: UnpublishCalendarMonthBodyDto | undefined,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<MonthEditorState> {
