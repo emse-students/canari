@@ -603,6 +603,49 @@ jobs:
     secrets: inherit
 
   # =================================================================================================
+  # THE WEB CLIENT'S BUILD HASHES, ATTACHED TO THE RELEASE (owner, 2026-12-24, decision (c))
+  # =================================================================================================
+  # One `sha256sum`-format file per release: the hash of every file nginx serves for this build.
+  # Invisible to an ordinary user (no banner, no step, no change to web messaging), there for an
+  # expert who wants to compare what a server hands a browser with what CI built
+  # (docs/wiki/frontend/web-build-hashes.md). It is a convenience like the notes: NOTHING depends on
+  # this job, so a refusal here can skip no estate and no store arm. The app token and not
+  # `GITHUB_TOKEN`, for the reason the notes job gives below.
+  web-hashes:
+    name: Web build hashes
+    needs: [preflight, bump, build]
+    runs-on: ubuntu-24.04
+    environment: automerge-app
+    permissions:
+      contents: read
+    steps:
+      - name: Mint the identity that may write a release
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Download the manifest the build computed
+        uses: actions/download-artifact@v8
+        with:
+          name: web-build-hashes
+          path: web-build-hashes
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          test -s web-build-hashes/web-build-hashes.txt
+          echo "manifest digest: $(sha256sum web-build-hashes/web-build-hashes.txt | cut -d' ' -f1)"
+          # `--clobber`: a re-run of the same tag replaces the file, never piles a second one up.
+          gh release upload "$TAG" web-build-hashes/web-build-hashes.txt --clobber --repo "$REPO"
+
+  # =================================================================================================
   # THE SAME NOTES ON THE GITHUB RELEASE (user, 2026-09-03: the changelog can be the same on every
   # platform, and in the GitHub console at the version bump)
   # =================================================================================================
