@@ -96,7 +96,7 @@ export class PushToken {
 
   /**
    * Which content-free wake this device's binary understands (migration 046): 0 none, 1 the MLS
-   * frame wake (the frame wake), 2 the envelope wake too (`push_envelope`). The
+   * the MLS frame wake, 2 the envelope wake too (`push_envelope`). The
    * versions are cumulative - a binary at 2 understands 1.
    *
    * Written on EVERY `POST /mls/push/register`, 0 unless the body says otherwise. The ONE reader of
