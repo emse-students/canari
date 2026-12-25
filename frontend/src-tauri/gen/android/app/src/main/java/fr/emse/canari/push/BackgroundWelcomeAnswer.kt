@@ -242,6 +242,17 @@ object BackgroundWelcomeAnswer {
         (outcome as? Outcome.Refused)?.reason?.token?.takeIf { refusalIsReported(it) }
 
     /**
+     * True only when a 2xx body of `DELETE mls/push/release-add-lock` says `{"released":true}`. A body that is
+     * not JSON, or has no boolean `released`, is NOT a release: the report must not wake devices on a guess.
+     */
+    fun releaseTookEffect(body: String): Boolean =
+        try {
+            org.json.JSONObject(body).optBoolean("released", false)
+        } catch (e: org.json.JSONException) {
+            false
+        }
+
+    /**
      * THE ORDER, as a function so a test can hold it: the add-lock is released FIRST (by this phone's own
      * token), and a [reportable][refusalIsReported] refusal is reported ONLY IF that release succeeded. The
      * report wakes other devices, which ask for the lock at once; reporting while it is held makes them read

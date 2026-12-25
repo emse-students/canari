@@ -7204,10 +7204,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
                 Log.d(TAG, "releaseAddLock: HTTP $code group=$groupId by=${if (token != null) "token" else "owner-legacy"}")
-                val ok = code in 200..299
-                // A release that did not take effect accuses HERE, whatever the caller does with it: the lock
-                // then stays held until its expiry, and a refusal waiting to be reported is not reported.
-                if (!ok) Log.w(TAG, "releaseAddLock: HTTP $code group=$groupId - the add-lock was NOT released")
+                // THE ANSWER IS THE BODY, NOT THE STATUS: the server answers 200 `{released:false}` when the
+                // token no longer matches (the hold lapsed after its expiry and another device may hold the
+                // lock now). Only `released === true` is a lock that is really free.
+                val ok = code in 200..299 && BackgroundWelcomeAnswer.releaseTookEffect(
+                    conn.inputStream.bufferedReader().use { it.readText() },
+                )
+                if (code !in 200..299) {
+                    Log.w(TAG, "releaseAddLock: HTTP $code group=$groupId - the add-lock was NOT released")
+                } else if (!ok) {
+                    Log.w(TAG, "releaseAddLock: group=$groupId - the hold had already lapsed (released=false), nothing reported")
+                }
                 ok
             } finally {
                 conn.disconnect()

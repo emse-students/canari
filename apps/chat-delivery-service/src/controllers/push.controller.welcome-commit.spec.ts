@@ -40,8 +40,9 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const sendMessage = jest.fn();
   const renotify = jest.fn();
   const redisEval = jest.fn();
-  const redisSet = jest.fn();
-  const markers = new Map<string, string>();
+  const redisSadd = jest.fn();
+  const redisExpire = jest.fn();
+  const markers = new Map<string, Set<string>>();
   let lockReleased = 1;
   const renotifyAfterPhoneRefusal = jest.fn();
   const assertCallerActsOnGroup = jest.fn();
@@ -82,13 +83,17 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     // other script (the add-lock release) answers 1 unless a test says it did not take effect.
     markers.clear();
     lockReleased = 1;
-    redisSet.mockImplementation(async (key: string, value: string) => {
-      markers.set(key, value);
-      return 'OK';
+    redisSadd.mockImplementation(async (key: string, value: string) => {
+      const set = markers.get(key) ?? new Set<string>();
+      const had = set.has(value);
+      set.add(value);
+      markers.set(key, set);
+      return had ? 0 : 1;
     });
+    redisExpire.mockResolvedValue(1);
     redisEval.mockImplementation(async (script: string, _n: number, key: string) => {
-      if (script.includes("redis.call('get', KEYS[1])") && script.includes('return v')) {
-        const v = markers.get(key) ?? null;
+      if (script.includes("redis.call('smembers', KEYS[1])")) {
+        const v = [...(markers.get(key) ?? [])];
         markers.delete(key);
         return v;
       }
@@ -104,7 +109,10 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
         { provide: getRepositoryToken(QueuedMessage), useValue: emptyRepo() },
         { provide: getRepositoryToken(KeyPackage), useValue: emptyRepo() },
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
-        { provide: 'REDIS_CLIENT', useValue: { eval: redisEval, set: redisSet } },
+        {
+          provide: 'REDIS_CLIENT',
+          useValue: { eval: redisEval, sadd: redisSadd, expire: redisExpire },
+        },
         { provide: MessagingService, useValue: messagingService },
       ],
     })
@@ -326,7 +334,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       expect(renotifyAfterPhoneRefusal).not.toHaveBeenCalled();
     });
 
-    it('a release then the new phone report both ask the service, whose once-per-epoch claim wakes once', async () => {
+    it('a release then the new phone report both ask the service with the same arguments', async () => {
       await refuse('epoch_mismatch');
       await release();
       await flush();
@@ -340,11 +348,31 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       });
       await flush();
 
-      // Both doors name the SAME (group, refuser, requester): the claim keys on the requester and the
-      // epoch the service reads, so the second asks and wakes nobody (messaging.stale-add-renotify.spec).
+      // Both doors name the SAME (group, refuser, requester). That the service then wakes ONCE (its
+      // once-per-epoch claim) is proved in messaging.stale-add-renotify.spec, not here.
       expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(2);
       const [first, second] = renotifyAfterPhoneRefusal.mock.calls as unknown[][];
       expect(first.slice(0, 3)).toEqual(second.slice(0, 3));
+    });
+
+    it('two refusals for two requesters before one release keep both: the release wakes for each', async () => {
+      await refuse('epoch_mismatch');
+      await refusalOf(
+        controller.sendWelcomeAndCommitPush(AUTH, {
+          ...body,
+          targetUserId: 'u3',
+          targetDeviceId: 'd3',
+        })
+      );
+      await release();
+      await flush();
+
+      expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(2);
+      const asked = (renotifyAfterPhoneRefusal.mock.calls as unknown[][]).map((c) => c[2]);
+      expect(asked).toEqual([
+        { userId: 'u2', deviceId: 'd2' },
+        { userId: 'u3', deviceId: 'd3' },
+      ]);
     });
 
     it('records no marker, and says so, when the refusal carries no epoch', async () => {

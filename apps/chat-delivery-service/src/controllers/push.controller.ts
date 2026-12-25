@@ -46,6 +46,7 @@ import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls
 import { cutDeviceId, cutUserId } from '../utils/log-repeat';
 import {
   STALE_REFUSAL_MARKER_GC_SECONDS,
+  STALE_REFUSAL_MAX_REQUESTERS,
   STALE_REFUSAL_TAKE_LUA,
   staleRefusalMarkerKey,
   type StaleRefusalMarker,
@@ -448,16 +449,17 @@ export class PushController {
       return;
     }
     try {
+      // ONE SET PER REFUSING DEVICE, one member per requester: a second refusal for another
+      // requester ADDS its own entry (the same requester is the same member), nothing is overwritten.
       const marker: StaleRefusalMarker = {
         requesterUserId: requester.userId,
         requesterDeviceId: requester.deviceId,
-        epoch,
       };
-      await this.redis.set(
-        staleRefusalMarkerKey(groupId, refuser.userId, refuser.deviceId),
-        JSON.stringify(marker),
-        'EX',
-        STALE_REFUSAL_MARKER_GC_SECONDS
+      const key = staleRefusalMarkerKey(groupId, refuser.userId, refuser.deviceId);
+      const size = await this.redis.sadd(key, JSON.stringify(marker));
+      await this.redis.expire(key, STALE_REFUSAL_MARKER_GC_SECONDS);
+      this.logger.debug(
+        `[BG_WELCOME][${traceId}] stale-refusal marker ${size === 1 ? 'added' : 'already held'} for epoch ${epoch}`
       );
     } catch (e) {
       this.logger.warn(
@@ -481,22 +483,27 @@ export class PushController {
         1,
         staleRefusalMarkerKey(groupId, holder.userId, holder.deviceId)
       );
-      if (typeof raw !== 'string') {
+      const members = Array.isArray(raw)
+        ? (raw as unknown[]).filter((m) => typeof m === 'string')
+        : [];
+      if (members.length === 0) {
         this.logger.debug(
           `[BG_WELCOME][${traceId}] release without a stale-refusal marker - nobody re-notified`
         );
         return;
       }
-      const marker = JSON.parse(raw) as StaleRefusalMarker;
       this.logger.log(
-        `[BG_WELCOME][${traceId}] add-lock released after a stale refusal group=${groupId} - re-notifying the current devices`
+        `[BG_WELCOME][${traceId}] add-lock released after ${members.length} stale refusal(s) group=${groupId} - re-notifying the current devices`
       );
-      await this.messagingService.renotifyAfterPhoneRefusal(
-        groupId,
-        holder,
-        { userId: marker.requesterUserId, deviceId: marker.requesterDeviceId },
-        traceId
-      );
+      for (const m of (members as string[]).slice(0, STALE_REFUSAL_MAX_REQUESTERS)) {
+        const marker = JSON.parse(m) as StaleRefusalMarker;
+        await this.messagingService.renotifyAfterPhoneRefusal(
+          groupId,
+          holder,
+          { userId: marker.requesterUserId, deviceId: marker.requesterDeviceId },
+          traceId
+        );
+      }
     } catch (e) {
       this.logger.warn(
         `[BG_WELCOME][${traceId}] re-notification after the release failed: ${String(e)}`

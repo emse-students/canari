@@ -377,4 +377,14 @@ class BackgroundWelcomeAnswerTest {
         }
         assertEquals(listOf("thrown"), order)
     }
+
+    /** The server answers 200 with released=false when the hold lapsed: that is NOT a free lock. */
+    @Test
+    fun `only a body saying released true is a release`() {
+        assertTrue(BackgroundWelcomeAnswer.releaseTookEffect("{\"released\":true}"))
+        assertTrue(!BackgroundWelcomeAnswer.releaseTookEffect("{\"released\":false}"))
+        assertTrue(!BackgroundWelcomeAnswer.releaseTookEffect("{}"))
+        assertTrue(!BackgroundWelcomeAnswer.releaseTookEffect("not json"))
+        assertTrue(!BackgroundWelcomeAnswer.releaseTookEffect(""))
+    }
 }

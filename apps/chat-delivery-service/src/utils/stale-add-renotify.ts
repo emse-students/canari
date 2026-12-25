@@ -116,15 +116,24 @@ export function staleRefusalMarkerKey(groupId: string, userId: string, deviceId:
 /** GC of the marker key only: an unreleased marker is simply never taken. */
 export const STALE_REFUSAL_MARKER_GC_SECONDS = 24 * 3600;
 
-/** Atomic get-and-delete of the marker (KEYS[1]): the value once, then nil, so two releases wake once. */
+/**
+ * Atomic take of the marker (KEYS[1], a SET of requesters): every member once, then the key is gone,
+ * so two releases wake once. A SET, not a string: two refusals of one device for two requesters before
+ * one release each keep their own entry instead of the second overwriting the first.
+ */
 export const STALE_REFUSAL_TAKE_LUA = `
-local v = redis.call('get', KEYS[1])
-if v then redis.call('del', KEYS[1]) end
+local v = redis.call('smembers', KEYS[1])
+redis.call('del', KEYS[1])
 return v`;
 
-/** What the marker carries: the request that was refused and the server epoch of the refusal. */
+/** The most requesters one release wakes for (a bound; the marker set is bounded the same way). */
+export const STALE_REFUSAL_MAX_REQUESTERS = 8;
+
+/**
+ * What one marker member carries: the request that was refused. No epoch: the service re-reads the
+ * group's epoch itself, so storing one would only invite trusting it.
+ */
 export interface StaleRefusalMarker {
   requesterUserId: string;
   requesterDeviceId: string;
-  epoch: number;
 }

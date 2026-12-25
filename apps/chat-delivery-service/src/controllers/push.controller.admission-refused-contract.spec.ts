@@ -52,13 +52,19 @@ describe('the Android wiring of the report (source shape)', () => {
     expect(service).toMatch(/refusalToReport = reason/);
   });
 
-  it('gets the release Boolean of releaseAddLock from the HTTP code, never from a bare completion', () => {
+  it('gets the release Boolean of releaseAddLock from the response BODY, not the HTTP code alone', () => {
     const fn = /private fun releaseAddLock\([^)]*\): Boolean \{([\s\S]*?)\n    \}\n/.exec(service);
     expect(fn).not.toBeNull();
     const body = fn![1];
-    expect(body).toMatch(/val ok = code in 200\.\.299/);
+    // The server answers 200 `{released:false}` when the token no longer matches.
+    expect(body).toMatch(
+      /val ok = code in 200\.\.299 && BackgroundWelcomeAnswer\.releaseTookEffect\(/
+    );
+    expect(body).toMatch(/conn\.inputStream/);
+    expect(body).toMatch(/already lapsed/);
     expect(body).toMatch(/\bok\n\s+\} finally/);
     expect(body).toMatch(/catch \(e: Exception\) \{[\s\S]*?\bfalse\n/);
+    expect(answer).toMatch(/optBoolean\("released", false\)/);
   });
 
   it('reports only through releaseThenReport, after the release', () => {
