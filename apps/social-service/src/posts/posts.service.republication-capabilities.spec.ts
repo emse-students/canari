@@ -155,6 +155,34 @@ describe('PostsService republication fields', () => {
     );
   });
 
+  describe('a platform admin is judged on their own seats (owner, 2026-12-24)', () => {
+    it('offers an UNSEATED admin no republication, proposal or withdrawal: the writes refuse them', async () => {
+      const service = makeService({ post: assoPost, republishers: [A2] });
+      expect(await service.getById('p1', { viewerId: 'admin', isGlobalAdmin: true })).toMatchObject(
+        {
+          canRepublish: false,
+          canProposeRepublication: false,
+          canUnrepublishAs: [],
+        }
+      );
+    });
+
+    it('offers a SEATED admin what their seat allows, like anyone', async () => {
+      const service = makeService({
+        post: assoPost,
+        republishAs: [A2],
+        republishers: [A2],
+        publisherOf: [A1],
+      });
+      expect(await service.getById('p1', { viewerId: 'admin', isGlobalAdmin: true })).toMatchObject(
+        {
+          canProposeRepublication: true,
+          canUnrepublishAs: [A2],
+        }
+      );
+    });
+  });
+
   it('offers neither "Republier" nor a vote on a post only a read grant shows', async () => {
     const service = makeService({ post: assoPost, republishAs: [A2], grantOnly: true });
     expect(await service.getById('p1', { viewerId: 'grantee' })).toMatchObject({

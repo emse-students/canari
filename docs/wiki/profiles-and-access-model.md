@@ -79,6 +79,7 @@ the cases are `libs/contracts/app-access.json`, run by CI on both sides.
   ([reform 2.8](spaces-and-audiences-reform.md#28-wp-d1-as-built-2026-11-03---built-its-three-migrations-held-for-the-owner)).
 - **D23** Moderation is global for the platform admin and SCOPED for a BDE's `MODERATE`; editing another
   person's post is nobody's power ([post access](post-access-rules.md#moderate-is-scoped-and-only-the-author-edits)).
+  **D23 amendment (owner, 2026-12-24): moderation stays platform-level, but a platform admin does not ACT inside an association without a seat** - hide, delete, unmask, mute and the journal stay the admin's; posting, members, products, forms, the vault and exports ask them to seat themselves with the flag, a journaled act ([decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)).
 - **D24** Rules by population, plus nominative permissions that only ADD: a grant never removes what a
   population gives (removal is moderation's job). Grants come from a global admin, or a BDE for its own
   space; cross-space rights (widening, profiles, institutions) stay with global admins

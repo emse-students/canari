@@ -28,7 +28,7 @@ sides. One pull request per area (fewer, larger pull requests).
 | 6 | Product pages at `docs/wiki/` (about 40) | 420k | `profiles-and-access` (DONE: 55.7k to 23.8k words, an index plus 13 pages; the decision ids are mapped on the index), `legacy-compatibility` (31k), `mail-client*`, `engagement`, `bookings-chantier`, `sessions`, `spaces-and-audiences-reform`, `moderation-*`. DONE: `cotisations` (17k words became an index and five pages, about 12k words: tiers, checkout, paid-not-granted, legacy seeding, Cercle top-ups) |
 | 7 | `infrastructure/` (24) and `runbooks/` | 100k | DONE (about 88k to about 41k words, excluding the two row 1 audit pages: `authentik.md` is an index plus five pages, `dev-environment-deploy.md` added) |
 | 8 | CI and quality: DONE: `testing-methodology` (49k words became an index and eight pages, about 23k words: every numbered rule kept). Left: `cicd.md` (63k), `test-suite-reform`, `workflow-migration`, `ecosystem-convergence`, `development`, `durable-rules` | 330k | `cicd.md` only after the open pull requests editing it merge. `durable-rules.md` (DONE: an index plus 49 `durable-rules-<area>.md` pages, each rule one bullet) |
-| 9 | `compliance/` (5) | 32k | Register of processing (24k) is a legal table: restructure, do not summarise away rows |
+| 9 | `compliance/` (5) | 32k | DONE: the register is an index plus nine pages (26k to 21k words, every row id kept); the other four pages were under the budget |
 | 10 | `backlog.d/` (55 entries) | 116k | Each entry shrinks to what is not done; shipped detail goes |
 | 11 | French plain-language pages per area | new | One short page per area in `docs/user-guide/` |
 

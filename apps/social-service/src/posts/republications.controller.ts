@@ -63,17 +63,11 @@ export class RepublicationsController {
   @HttpPost(':postId/republications')
   async republish(
     @Headers('x-user-id') xUserId: string,
-    @Headers('x-global-admin') xGlobalAdmin: string | undefined,
     @Param('postId') postId: string,
     @Body() body: RepublicationTargetDto
   ) {
     await this.assertNotMuted(xUserId);
-    return this.republications.republish(
-      postId,
-      body.associationId,
-      xUserId,
-      xGlobalAdmin === 'true'
-    );
+    return this.republications.republish(postId, body.associationId, xUserId);
   }
 
   /**

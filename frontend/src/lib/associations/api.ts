@@ -134,10 +134,13 @@ export const BDE_ONLY_FLAGS: ReadonlySet<AssociationPermissionFlag> = new Set([
  * `AssociationsService.mayAct`, and the ONLY shape any screen should use to gate an association
  * control.
  *
- * Three tiers, widest first: the platform administrator, who holds every association right whether
- * or not they are a member; the cross-association super-admin, minus `SUPER_ADMIN_EXCLUDED_FLAGS`;
- * then the user's own bitmask in that association. `memberPermissions` is undefined for a
- * non-member - and never for the caller's own row, which `listMembers` always returns in full.
+ * Three tiers, widest first: the platform administrator, who holds the right ONLY for a platform act
+ * (`platformAct`: archiving, the Lydia account) - everywhere else they must be seated like anyone,
+ * with the flag (owner, 2026-12-24, elevation); the cross-association super-admin, minus
+ * `SUPER_ADMIN_EXCLUDED_FLAGS` and minus the entity's own reads (`membersOnly`: documents, vault,
+ * notes, exports, form answers); then the user's own bitmask in that association.
+ * `memberPermissions` is undefined for a non-member - and never for the caller's own row, which
+ * `listMembers` always returns in full.
  *
  * It exists because the same three-line expression was written out six times on the association
  * edit page alone, once WITHOUT the super-admin tier - which is how a control the API accepts came
@@ -151,11 +154,16 @@ export function mayActOnAssociation(
     memberPermissions?: number;
     /** The entity's kind: a flag its kind excludes (`TYPE_EXCLUDED_FLAGS`) is held by nobody. */
     assoType?: Association['type'];
+    /** A platform-level act the admin keeps without a seat (the server's `platformAct`). */
+    platformAct?: boolean;
+    /** The entity's own members' reads: neither the admin nor the BDE tier passes unseated. */
+    membersOnly?: boolean;
   }
 ): boolean {
   if (ctx.assoType && (TYPE_EXCLUDED_FLAGS[ctx.assoType] & flag) !== 0) return false;
-  if (ctx.isGlobalAdmin) return true;
-  if (ctx.isSuperAdmin && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0) return true;
+  if (ctx.isGlobalAdmin && ctx.platformAct && !ctx.membersOnly) return true;
+  if (ctx.isSuperAdmin && !ctx.membersOnly && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0)
+    return true;
   return hasPermissionFlag(ctx.memberPermissions ?? 0, flag);
 }
 

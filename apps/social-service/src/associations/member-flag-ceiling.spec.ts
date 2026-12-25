@@ -480,11 +480,14 @@ describe('AssociationsService - an institution manages its own members', () => {
         permissions: MANAGE_MEMBERS | flag,
       };
       const held = { userId: 'held', associationId: SCHOOL, permissions: flag };
+      // The platform admin is SEATED with MANAGE_MEMBERS: it manages a roster as its member manager
+      // (owner, 2026-12-24), which is what keeps these writes open to it.
       const { service, update, remove } = makeService([
         superAdmin,
         holder,
         held,
         { userId: 'target', associationId: SCHOOL, permissions: 0 },
+        { userId: 'platform-admin', associationId: SCHOOL, permissions: MANAGE_MEMBERS },
       ]);
       expect(
         await settle(service.updateMemberRole(SCHOOL, 'target', undefined, flag, DIRECTOR_OPTS))
@@ -555,8 +558,11 @@ describe('AssociationsService - an institution manages its own members', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('leaves the platform administrator unrestricted, MANAGE_MEMBERS included', async () => {
-    const { service } = makeService(rows());
+  it('leaves a SEATED platform administrator unrestricted, MANAGE_MEMBERS included', async () => {
+    const { service } = makeService([
+      ...rows(),
+      { userId: 'platform-admin', associationId: SCHOOL, permissions: MANAGE_MEMBERS },
+    ]);
     expect(
       await settle(
         service.updateMemberRole(SCHOOL, 'target', undefined, MANAGE_MEMBERS | MODERATE, {
@@ -582,6 +588,8 @@ describe('AssociationsService - an institution manages its own members', () => {
 describe('AssociationsService - removing a member is a revocation of everything it holds', () => {
   const treasurer = MANAGE_PAYOUT_ACCOUNT | POST_AS_ASSO;
   const rows = (): Row[] => [
+    // The platform admin is SEATED as a member manager (owner, 2026-12-24): it manages this roster.
+    { associationId: ASSO, userId: 'platform-admin', permissions: MANAGE_MEMBERS },
     superAdmin,
     { userId: 'sec', associationId: ASSO, permissions: MANAGE_MEMBERS },
     { userId: 'treasurer', associationId: ASSO, permissions: treasurer },
@@ -878,6 +886,8 @@ describe('the ceiling covers EDIT_PROFILE', () => {
 
 describe('removeMember - a membership that ended asks the Lydia cashiers to settle their debt', () => {
   const rows = (): Row[] => [
+    // The platform admin is SEATED as a member manager (owner, 2026-12-24): it manages this roster.
+    { associationId: ASSO, userId: 'platform-admin', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'pres', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'sec', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'plain', permissions: 0 },
@@ -928,6 +938,8 @@ describe('removeMember - a membership that ended asks the Lydia cashiers to sett
 
 describe('removeMember - a Lydia Responsable hands the role over before leaving (owner, 2026-11-19)', () => {
   const rows = (): Row[] => [
+    // The platform admin is SEATED as a member manager (owner, 2026-12-24): it manages this roster.
+    { associationId: ASSO, userId: 'platform-admin', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'pres', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'sec', permissions: MANAGE_MEMBERS },
     { associationId: ASSO, userId: 'plain', permissions: 0 },
@@ -1020,5 +1032,194 @@ describe('removeMember - a Lydia Responsable hands the role over before leaving 
     expect(await settle(service.leaveAssociation(ASSO, 'pres'))).toBe('written');
     expect(remove).toHaveBeenCalledTimes(1);
     expect(query).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * OWNER, 2026-12-24: a platform admin does not manage an association's roster without being one of
+ * its members. Without a seat it may SEAT ITSELF (add or raise its own row) and RECOVER an
+ * association with no member manager; anything else asks it to seat itself with MANAGE_MEMBERS
+ * first. Every platform admin member write leaves one audit line.
+ */
+describe('AssociationsService - a platform admin and the roster (2026-12-24)', () => {
+  const ELEVATION = 'PLATFORM_ADMIN_ELEVATION_REQUIRED';
+  const managed: Row[] = [
+    { userId: 'sec', associationId: ASSO, permissions: MANAGE_MEMBERS },
+    { userId: 'target', associationId: ASSO, permissions: 0 },
+  ];
+  const memberAudit = () =>
+    logSpy.mock.calls
+      .map((c: unknown[]) => String(c[0]))
+      .filter((l: string) => l.includes('[MEMBER-AUDIT]'));
+
+  it('refuses an unseated admin changing ANOTHER member of a managed association, and removing one', async () => {
+    const { service, update, remove } = makeService(managed);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, POST_AS_ASSO, { granter: PLATFORM })
+      )
+    ).toBe(ELEVATION);
+    expect(await settle(service.removeMember(ASSO, 'target', { granter: PLATFORM }))).toBe(
+      ELEVATION
+    );
+    expect(update).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('an admin who is ALSO the parent BDE super-admin (viaBde) manages the child like a plain BDE super-admin', async () => {
+    const { service, update, remove } = makeService(managed);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, POST_AS_ASSO, {
+          granter: PLATFORM,
+          viaBde: true,
+        })
+      )
+    ).toBe('written');
+    expect(
+      await settle(service.removeMember(ASSO, 'target', { granter: PLATFORM, viaBde: true }))
+    ).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('journals the admin LEAVING its own seat like any platform-admin member write', async () => {
+    const { service } = makeService([
+      ...managed,
+      { userId: 'platform-admin', associationId: ASSO, permissions: MANAGE_FORMS },
+    ]);
+    expect(await settle(service.leaveAssociation(ASSO, 'platform-admin', true))).toBe('written');
+    const lines = memberAudit();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('platform admin leaveAssociation');
+    expect(lines[0]).toContain('self=true');
+    expect(lines[0]).toContain('removed=MANAGE_FORMS');
+  });
+
+  it('allows the admin once seated as a member manager (elevation), and journals it', async () => {
+    const { service, update } = makeService([
+      ...managed,
+      { userId: 'platform-admin', associationId: ASSO, permissions: MANAGE_MEMBERS },
+    ]);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, POST_AS_ASSO, { granter: PLATFORM })
+      )
+    ).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(memberAudit()).toEqual([expect.stringContaining('target=target')]);
+  });
+
+  it('lets an unseated admin raise ITS OWN row (self-seat) and journals it as self', async () => {
+    const { service, update } = makeService([
+      ...managed,
+      { userId: 'platform-admin', associationId: ASSO, permissions: 0 },
+    ]);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'platform-admin', undefined, MANAGE_FORMS, {
+          granter: PLATFORM,
+        })
+      )
+    ).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+    const lines = memberAudit();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('self=true');
+    expect(lines[0]).toContain('added=MANAGE_FORMS');
+    expect(lines[0]).toContain(ASSO);
+  });
+
+  it('reads the zero-holder count INSIDE the member lock, never before it', async () => {
+    const { service, memberRepo } = makeService([
+      { userId: 'target', associationId: ASSO, permissions: 0 },
+    ]);
+    const repo = memberRepo as unknown as {
+      manager: { transaction: (run: (m: unknown) => Promise<unknown>) => Promise<unknown> };
+      createQueryBuilder: (...a: unknown[]) => unknown;
+    };
+    let inLock = false;
+    const countedInLock: boolean[] = [];
+    const transaction = repo.manager.transaction.bind(repo.manager);
+    repo.manager.transaction = (run) =>
+      transaction(async (m) => {
+        inLock = true;
+        try {
+          return await run(m);
+        } finally {
+          inLock = false;
+        }
+      });
+    const createQueryBuilder = repo.createQueryBuilder.bind(repo);
+    repo.createQueryBuilder = (...a: unknown[]) => {
+      countedInLock.push(inLock);
+      return createQueryBuilder(...a);
+    };
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, MANAGE_MEMBERS, { granter: PLATFORM })
+      )
+    ).toBe('written');
+    // At least one count was made, and every one of them ran inside the lock's callback.
+    expect(countedInLock.length).toBeGreaterThan(0);
+    expect(countedInLock.every(Boolean)).toBe(true);
+  });
+
+  it('lets an unseated admin recover an association with NO member manager', async () => {
+    const { service, update } = makeService([
+      { userId: 'target', associationId: ASSO, permissions: 0 },
+    ]);
+    expect(
+      await settle(
+        service.updateMemberRole(ASSO, 'target', undefined, MANAGE_MEMBERS, { granter: PLATFORM })
+      )
+    ).toBe('written');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('journals the admin SEATING ITSELF through addMember (self=true, flags named)', async () => {
+    const { service } = makeService(managed);
+    const created = jest.fn((row: unknown) => row);
+    Object.assign((service as unknown as { memberRepo: object }).memberRepo, {
+      manager: {
+        query: jest.fn(() => Promise.resolve([])),
+        create: (_entity: unknown, row: unknown) => created(row),
+        save: jest.fn((row: unknown) => Promise.resolve(row)),
+      },
+    });
+    const qb = { select: () => qb, where: () => qb, getRawOne: () => Promise.resolve({ max: 0 }) };
+    Object.assign((service as unknown as { memberRepo: object }).memberRepo, {
+      createQueryBuilder: () => qb,
+    });
+    const outcome = await settle(
+      service.addMember(
+        {
+          associationId: ASSO,
+          userId: 'platform-admin',
+          role: 'Membre',
+          permissions: POST_AS_ASSO | MANAGE_FORMS,
+        },
+        PLATFORM
+      )
+    );
+    expect(outcome).toBe('written');
+    const lines = memberAudit();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('platform admin addMember');
+    expect(lines[0]).toContain('self=true');
+    expect(lines[0]).toContain('added=POST_AS_ASSO|MANAGE_FORMS');
+  });
+
+  it('writes no member audit line for anyone who is not a platform admin', async () => {
+    const { service } = makeService([
+      { userId: 'sec', associationId: ASSO, permissions: MANAGE_MEMBERS | MANAGE_FORMS },
+      { userId: 'target', associationId: ASSO, permissions: 0 },
+    ]);
+    await settle(
+      service.updateMemberRole(ASSO, 'target', undefined, MANAGE_FORMS, {
+        granter: { userId: 'sec', isGlobalAdmin: false },
+      })
+    );
+    expect(memberAudit()).toEqual([]);
   });
 });

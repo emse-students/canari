@@ -31,3 +31,4 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.
 - [2026-12-24, an association can file a recurring event](2026-12-24/recurring-calendar-events.md).
+- [2026-12-24, a platform admin acts inside an association only once seated](2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).

@@ -122,16 +122,47 @@ const {
 } = AssociationPermissionFlag;
 
 describe('AssociationsService.mayAct', () => {
-  it('grants a platform administrator a right they hold in no association', async () => {
+  // OWNER, 2026-12-24: the platform administrator does not act inside an association without being
+  // one of its members. `isGlobalAdmin` alone grants nothing; only a PLATFORM ACT passes it.
+  it('REFUSES a platform administrator a right they hold in no association (elevation required)', async () => {
     const { service } = makeService([]);
     await expect(
       service.mayAct('admin', 'asso1', MANAGE_MEMBERS, { isGlobalAdmin: true })
+    ).resolves.toBe(false);
+  });
+
+  it('allows the same administrator once seated with the flag, and not with another flag', async () => {
+    const { service } = makeService([
+      { userId: 'admin', associationId: 'asso1', permissions: MANAGE_MEMBERS },
+    ]);
+    await expect(
+      service.mayAct('admin', 'asso1', MANAGE_MEMBERS, { isGlobalAdmin: true })
+    ).resolves.toBe(true);
+    await expect(
+      service.mayAct('admin', 'asso1', MANAGE_PRODUCTS, { isGlobalAdmin: true })
+    ).resolves.toBe(false);
+  });
+
+  it('grants a platform administrator a PLATFORM ACT without a seat (what they keep)', async () => {
+    const { service } = makeService([]);
+    await expect(
+      service.mayAct('admin', 'asso1', MANAGE_MEMBERS, { isGlobalAdmin: true, platformAct: true })
     ).resolves.toBe(true);
   });
 
-  it('does not consult the member table for a platform administrator', async () => {
+  it('a platformAct from a caller who is not a platform administrator grants nothing', async () => {
+    const { service } = makeService([]);
+    await expect(
+      service.mayAct('u1', 'asso1', MANAGE_MEMBERS, { platformAct: true })
+    ).resolves.toBe(false);
+  });
+
+  it('does not consult the member table for a platform act', async () => {
     const { service, memberRepo } = makeService([]);
-    await service.mayAct('admin', 'asso1', MANAGE_MEMBERS, { isGlobalAdmin: true });
+    await service.mayAct('admin', 'asso1', MANAGE_MEMBERS, {
+      isGlobalAdmin: true,
+      platformAct: true,
+    });
     expect(memberRepo.findOne).not.toHaveBeenCalled();
     expect(memberRepo.createQueryBuilder).not.toHaveBeenCalled();
     expect(memberRepo.query).not.toHaveBeenCalled();
@@ -219,10 +250,16 @@ describe('AssociationsService.mayAct', () => {
     await expect(service.mayAct('u1', 'asso1', MANAGE_PAYOUT_ACCOUNT)).resolves.toBe(true);
   });
 
-  it('still grants an excluded flag to the platform administrator', async () => {
+  it('grants an excluded flag to the platform administrator only as a platform act (Lydia)', async () => {
     const { service } = makeService([]);
     await expect(
       service.mayAct('admin', 'asso1', MANAGE_PAYOUT_ACCOUNT, { isGlobalAdmin: true })
+    ).resolves.toBe(false);
+    await expect(
+      service.mayAct('admin', 'asso1', MANAGE_PAYOUT_ACCOUNT, {
+        isGlobalAdmin: true,
+        platformAct: true,
+      })
     ).resolves.toBe(true);
   });
 
@@ -242,7 +279,10 @@ describe('AssociationsService.mayAct', () => {
     );
     await expect(service.mayAct('u1', 'list1', MANAGE_PAYOUT_ACCOUNT)).resolves.toBe(false);
     await expect(
-      service.mayAct('admin', 'list1', MANAGE_PAYOUT_ACCOUNT, { isGlobalAdmin: true })
+      service.mayAct('admin', 'list1', MANAGE_PAYOUT_ACCOUNT, {
+        isGlobalAdmin: true,
+        platformAct: true,
+      })
     ).resolves.toBe(false);
     await expect(service.mayAct('u1', 'list1', MANAGE_PRODUCTS)).resolves.toBe(true);
   });
@@ -250,7 +290,7 @@ describe('AssociationsService.mayAct', () => {
   it('holds an institution shop for nobody', async () => {
     const { service } = makeService([], { inst1: 'institution' });
     await expect(
-      service.mayAct('admin', 'inst1', MANAGE_PRODUCTS, { isGlobalAdmin: true })
+      service.mayAct('admin', 'inst1', MANAGE_PRODUCTS, { isGlobalAdmin: true, platformAct: true })
     ).resolves.toBe(false);
   });
 
@@ -279,12 +319,24 @@ describe('AssociationsService.mayAct', () => {
  * divergence here is a control shown where the write is refused.
  */
 describe('AssociationsService.mayActOnAny', () => {
-  it('returns every id for a platform administrator, with no query at all', async () => {
+  it('returns every id for a PLATFORM ACT of a platform administrator, with no query at all', async () => {
     const { service, memberRepo } = makeService([]);
     await expect(
-      service.mayActOnAny('admin', ['a', 'b'], POST_AS_ASSO, { isGlobalAdmin: true })
+      service.mayActOnAny('admin', ['a', 'b'], POST_AS_ASSO, {
+        isGlobalAdmin: true,
+        platformAct: true,
+      })
     ).resolves.toEqual(new Set(['a', 'b']));
     expect(memberRepo.find).not.toHaveBeenCalled();
+  });
+
+  it('returns only the seats of a platform administrator otherwise (owner, 2026-12-24)', async () => {
+    const { service } = makeService([
+      { userId: 'admin', associationId: 'a', permissions: POST_AS_ASSO },
+    ]);
+    await expect(
+      service.mayActOnAny('admin', ['a', 'b'], POST_AS_ASSO, { isGlobalAdmin: true })
+    ).resolves.toEqual(new Set(['a']));
   });
 
   it('returns only the associations where the member holds the flag', async () => {
@@ -310,11 +362,13 @@ describe('AssociationsService.mayActOnAny', () => {
     await expect(
       service.mayActOnAny('admin', ['a', 'list1', 'inst1'], MANAGE_PAYOUT_ACCOUNT, {
         isGlobalAdmin: true,
+        platformAct: true,
       })
     ).resolves.toEqual(new Set(['a']));
     await expect(
       service.mayActOnAny('admin', ['a', 'list1', 'inst1'], MANAGE_PRODUCTS, {
         isGlobalAdmin: true,
+        platformAct: true,
       })
     ).resolves.toEqual(new Set(['a', 'list1']));
   });

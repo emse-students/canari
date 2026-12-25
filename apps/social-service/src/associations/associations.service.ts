@@ -32,7 +32,10 @@ import {
   grantCeiling,
   LAST_MEMBER_MANAGER,
   logInstitutionMemberWrite,
+  logPlatformAdminMemberWrite,
   logSuperAdminExcludedGrant,
+  platformAdminMemberScope,
+  PLATFORM_ADMIN_MEMBER_WRITE_ELEVATION,
   type GranterStanding,
   type MemberGranter,
 } from './member-flag-ceiling';
@@ -360,6 +363,23 @@ interface RequestAcceptance {
   firstAdminPermissions: number;
 }
 const ALLOWED_LOGO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+/**
+ * What a `mayAct` / `mayActOnAny` question carries besides the flag.
+ *
+ * - `isGlobalAdmin`: the caller is a platform administrator. Alone it grants NOTHING inside an
+ *   association (owner, 2026-12-24: the admin seats themselves with the flag to act); it only means
+ *   something together with `platformAct`.
+ * - `platformAct`: the act is one of the platform-level acts the admin keeps without membership
+ *   (Lydia, archiving, seating a member, a payment delegation's receiver decision).
+ * - `withoutGoverningBde`: drop the parent-BDE super-admin tier (the act is the entity's own
+ *   members' - answers, vault, exports - or the platform's).
+ */
+export interface MayActOptions {
+  isGlobalAdmin?: boolean;
+  platformAct?: boolean;
+  withoutGoverningBde?: boolean;
+}
 
 /**
  * WHICH LOGO OF A LIST IS BEING WRITTEN.
@@ -1544,6 +1564,10 @@ export class AssociationsService {
       })
     );
     logSuperAdminExcludedGrant(this.logger, standing, 0, permissions, ctx);
+    logPlatformAdminMemberWrite(this.logger, granter, 0, permissions, {
+      ...ctx,
+      targetUserId: member.userId,
+    });
     logInstitutionMemberWrite(
       this.logger,
       association.type,
@@ -2486,7 +2510,7 @@ export class AssociationsService {
     targetUserId: string,
     role: string | undefined,
     permissions: number | undefined,
-    opts: { granter: MemberGranter; bypassLastAdmin?: boolean }
+    opts: { granter: MemberGranter; bypassLastAdmin?: boolean; viaBde?: boolean }
   ) {
     const membership = await this.memberRepo.findOne({
       where: { associationId, userId: targetUserId },
@@ -2494,6 +2518,12 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
+    const needsRecoveryCount = await this.platformAdminScopeNeedsCount(
+      opts.granter,
+      associationId,
+      targetUserId,
+      opts.viaBde === true
+    );
     const kind = await this.kindOf(associationId);
     // Judged against the stored bitmask seen through the same kind filter, so a right the SERVER
     // strips from a kind that sells nothing is never counted as the granter's change.
@@ -2543,6 +2573,9 @@ export class AssociationsService {
       associationId,
       'updateMemberRole',
       async (members) => {
+        if (needsRecoveryCount) {
+          await this.assertPlatformRecovery(members, opts.granter, associationId, targetUserId);
+        }
         if (guarded) await this.assertNotLastManagerLost(members, associationId, 'demotion');
         return members.update({ id: membership.id, permissions: membership.permissions }, changes);
       }
@@ -2566,6 +2599,11 @@ export class AssociationsService {
         what: 'updateMemberRole',
       });
     }
+    logPlatformAdminMemberWrite(this.logger, opts.granter, before, permissions ?? before, {
+      associationId,
+      targetUserId,
+      what: 'updateMemberRole',
+    });
     logInstitutionMemberWrite(
       this.logger,
       kind,
@@ -2583,6 +2621,83 @@ export class AssociationsService {
   }
 
   /**
+   * What a platform admin may write on a roster WITHOUT being its member manager: seat themself or
+   * recover an association with no member manager (`platformAdminMemberScope`, owner 2026-12-24).
+   * Anyone else is judged by the route guard and the ceiling, so this is a no-op for them - and for
+   * the BDE tier (`viaBde`), judged independently of the admin flag: an admin who is ALSO the parent
+   * BDE's super-admin manages the child's roster through that tier, like a plain BDE super-admin.
+   * Settles the cheap answers here (own row, own target) and returns true when only the zero-holder
+   * count can still allow the write: that count is read under the member lock
+   * (`assertPlatformRecovery`), never before it. Refused with the typed 403
+   * `PLATFORM_ADMIN_ELEVATION_REQUIRED`, logged.
+   */
+  private async platformAdminScopeNeedsCount(
+    granter: MemberGranter,
+    associationId: string,
+    targetUserId: string,
+    viaBde: boolean,
+    lydiaRescue = false
+  ): Promise<boolean> {
+    if (!granter.isGlobalAdmin) return false;
+    // Everything Lydia is a platform rescue (owner, 2026-12-24): removing the Lydia Responsable,
+    // confirmed by typing, needs no seat. Only THAT member: any other target is judged below.
+    if (
+      lydiaRescue &&
+      (await this.isLydiaResponsable(this.memberRepo.manager, associationId, targetUserId))
+    ) {
+      this.logger.debug(
+        `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=lydia-rescue`
+      );
+      return false;
+    }
+    if (viaBde) {
+      this.logger.debug(
+        `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=bde-tier`
+      );
+      return false;
+    }
+    const own = await this.memberRepo.findOne({
+      where: { associationId, userId: granter.userId },
+    });
+    const holdsAsMember =
+      ((own?.permissions ?? 0) & AssociationPermissionFlag.MANAGE_MEMBERS) !== 0;
+    const scope = platformAdminMemberScope({
+      granterUserId: granter.userId,
+      targetUserId,
+      holdsManageMembersAsMember: holdsAsMember,
+      manageMembersHolders: Number.POSITIVE_INFINITY,
+    });
+    this.logger.debug(
+      `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} scope=${scope ?? 'recovery-pending'}`
+    );
+    return scope === null;
+  }
+
+  /** The zero-holder half of the platform admin's scope, read on the locked repository. */
+  private async assertPlatformRecovery(
+    members: Repository<AssociationMember>,
+    granter: MemberGranter,
+    associationId: string,
+    targetUserId: string
+  ): Promise<void> {
+    const holders = await this.manageMembersCount(members, associationId);
+    const scope = platformAdminMemberScope({
+      granterUserId: granter.userId,
+      targetUserId,
+      holdsManageMembersAsMember: false,
+      manageMembersHolders: holders,
+    });
+    this.logger.debug(
+      `[MEMBER-AUDIT] platform admin roster write association=${associationId.slice(0, 8)} holders=${holders} scope=${scope ?? 'refused'}`
+    );
+    if (scope) return;
+    this.logger.warn(
+      `[MEMBER-AUDIT] platform admin roster write refused: association=${associationId} is neither a seating of oneself nor a recovery`
+    );
+    throw new ForbiddenException(associationRefusal(PLATFORM_ADMIN_MEMBER_WRITE_ELEVATION));
+  }
+
+  /**
    * Removes a member from the association. Blocks removal of the last admin, unless bypassLastAdmin
    * is true (global admin or BDE). HELD TO THE GRANT CEILING like a revocation: removing a member
    * takes away every flag it holds, and a remover that could part with a member above its own rights
@@ -2597,6 +2712,8 @@ export class AssociationsService {
     opts: {
       granter: MemberGranter;
       bypassLastAdmin?: boolean;
+      /** The caller governs this association through its parent BDE (judged apart from the admin tier). */
+      viaBde?: boolean;
       /**
        * A PLATFORM ADMIN confirmed, by typing it, that the Lydia Responsable removed keeps their
        * number's rights at Lydia until it is removed (owner, 2026-11-20). Ignored for anyone else.
@@ -2610,6 +2727,13 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
+    const needsRecoveryCount = await this.platformAdminScopeNeedsCount(
+      opts.granter,
+      associationId,
+      targetUserId,
+      opts.viaBde === true,
+      opts.lydiaResponsableAcknowledged === true
+    );
     // LEAVING (the "Quitter" button, `leaveAssociation`): the ceiling judges a write on SOMEONE
     // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
     // can refuse it.
@@ -2637,6 +2761,9 @@ export class AssociationsService {
     // since its read is not the one the ceiling judged. The guard and the delete are ONE step under
     // the association's lock: two managers leaving at once would otherwise both count two.
     const deleted = await this.underMemberLock(associationId, 'removeMember', async (members) => {
+      if (needsRecoveryCount) {
+        await this.assertPlatformRecovery(members, opts.granter, associationId, targetUserId);
+      }
       if (guarded) await this.assertNotLastManagerLost(members, associationId, 'removal');
       // Under the SAME association lock a hand-over's record takes: a Responsable is never removed
       // between the hand-over's checks and its record (owner, 2026-11-19).
@@ -2657,6 +2784,12 @@ export class AssociationsService {
         message: 'This member changed meanwhile, retry.',
       });
     }
+    // The admin's own seat removal (leaving) is journaled like any other platform-admin member write.
+    logPlatformAdminMemberWrite(this.logger, opts.granter, membership.permissions, 0, {
+      associationId,
+      targetUserId,
+      what: leaving ? 'leaveAssociation' : 'removeMember',
+    });
     if (!leaving) {
       logInstitutionMemberWrite(
         this.logger,
@@ -2686,6 +2819,28 @@ export class AssociationsService {
   }
 
   /**
+   * Whether `userId` holds the live, CONFIRMED Responsable row of the association's MANAGED
+   * Business - the hand-over's own predicate. ONE question, asked by the hand-over rule and by the
+   * platform admin's Lydia rescue (`platformAdminScopeNeedsCount`).
+   */
+  private async isLydiaResponsable(
+    manager: EntityManager,
+    associationId: string,
+    userId: string
+  ): Promise<boolean> {
+    const rows = (await manager.query(
+      `SELECT 1 FROM lydia_cashiers c
+         JOIN associations a ON a.id = c."associationId"
+         ${bridgeJoinSql('a', 'b')}
+        WHERE c."associationId" = $1 AND c."userId" = $2 AND c.role = 'responsable'
+          AND c."removedAt" IS NULL AND c."confirmedAt" IS NOT NULL
+          AND c."vendorToken" = ${managedVendorTokenSql('a', 'b')}`,
+      [associationId, userId]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /**
    * A LYDIA RESPONSABLE DOES NOT LEAVE BEFORE HANDING OVER (owner, 2026-11-19: "il doit d'abord passer
    * la main lui-meme"). While the hand-over is on, removing the membership of the person holding the
    * live, CONFIRMED Responsable row of the association's MANAGED Business - the hand-over's own
@@ -2706,16 +2861,7 @@ export class AssociationsService {
   ): Promise<void> {
     if (!this.responsableHandoverEnabled()) return;
     const leaving = how.leaving;
-    const rows = (await manager.query(
-      `SELECT 1 FROM lydia_cashiers c
-         JOIN associations a ON a.id = c."associationId"
-         ${bridgeJoinSql('a', 'b')}
-        WHERE c."associationId" = $1 AND c."userId" = $2 AND c.role = 'responsable'
-          AND c."removedAt" IS NULL AND c."confirmedAt" IS NOT NULL
-          AND c."vendorToken" = ${managedVendorTokenSql('a', 'b')}`,
-      [associationId, userId]
-    )) as unknown[];
-    if (rows.length === 0) return;
+    if (!(await this.isLydiaResponsable(manager, associationId, userId))) return;
     if (how.adminAcknowledged) {
       this.logger.error(
         `removeMember on association ${sanitizeLog(associationId)}: a platform admin removed the ` +
@@ -2742,10 +2888,12 @@ export class AssociationsService {
    * it is `removeMember` with the caller as both remover and removed: no ceiling, and no BDE
    * bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
    */
-  async leaveAssociation(associationId: string, userId: string) {
-    this.logger.debug(`leaveAssociation: association=${associationId} user=${userId.slice(0, 8)}`);
+  async leaveAssociation(associationId: string, userId: string, isGlobalAdmin = false) {
+    this.logger.debug(
+      `leaveAssociation: association=${associationId} user=${userId.slice(0, 8)} admin=${isGlobalAdmin}`
+    );
     return this.removeMember(associationId, userId, {
-      granter: { userId, isGlobalAdmin: false },
+      granter: { userId, isGlobalAdmin },
     });
   }
 
@@ -4330,12 +4478,20 @@ export class AssociationsService {
    * `withoutGoverningBde` drops the middle tier for the ONE act that must be the entity's own
    * people's or the platform administrator's: accepting a payment delegation on its behalf (owner,
    * 2026-11-02) - a BDE governing the receiver does not commit its Lydia account for it.
+   *
+   * THE PLATFORM ADMINISTRATOR DOES NOT ACT INSIDE AN ASSOCIATION WITHOUT MEMBERSHIP (owner,
+   * 2026-12-24, `decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md`): `isGlobalAdmin` is
+   * honoured ONLY with `platformAct: true`, which a caller passes for the few platform-level acts
+   * the admin keeps (Lydia, archiving, seating a member). Everything else is judged on the admin's
+   * own membership row: the admin seats themselves with the flag first, a visible and journaled
+   * act. A caller passing `isGlobalAdmin` alone therefore gets the member answer, which is why the
+   * many call sites that forward it did not need to change.
    */
   async mayAct(
     userId: string,
     associationId: string,
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<boolean> {
     if ((flag & ANY_TYPE_EXCLUDED_FLAGS) !== 0) {
       const kind = await this.kindOf(associationId);
@@ -4346,7 +4502,7 @@ export class AssociationsService {
         return false;
       }
     }
-    if (opts?.isGlobalAdmin) return true;
+    if (opts?.isGlobalAdmin && opts.platformAct) return true;
     if (
       !opts?.withoutGoverningBde &&
       (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0 &&
@@ -4376,7 +4532,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<Set<string>> {
     return (await this.actOnAny(userId, associationIds, flag, opts)).granted;
   }
@@ -4425,7 +4581,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+    opts?: MayActOptions
   ): Promise<{
     granted: Set<string>;
     rows: { associationId: string; permissions: number }[];
@@ -4450,7 +4606,7 @@ export class AssociationsService {
         if (unique.length === 0) return none;
       }
     }
-    if (opts?.isGlobalAdmin) return { granted: new Set(unique), rows: [] };
+    if (opts?.isGlobalAdmin && opts.platformAct) return { granted: new Set(unique), rows: [] };
     if (!userId) return none;
 
     // The super-admin tier is scoped per association too: the associations among `unique` that a BDE
@@ -5449,9 +5605,10 @@ ${rejectionReason}`
     callerOpts?: { isGlobalAdmin?: boolean; isBde?: boolean }
   ) {
     const isValidator = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
-    // A global admin, or a BDE governing the TARGET (the controller scoped `isBde` to it), may
-    // create on behalf of another association.
-    const targetId = isValidator && dto.targetAssocId ? dto.targetAssocId : associationId;
+    // Only a BDE governing the TARGET (the controller scoped `isBde` to it) deposits on behalf of
+    // another association: the platform admin is no shortcut here (owner, 2026-12-24), a seat in A
+    // never reaches B.
+    const targetId = callerOpts?.isBde && dto.targetAssocId ? dto.targetAssocId : associationId;
     const owner = await this.findById(targetId);
     const startsAt = new Date(dto.startsAt);
     const endsAt = dto.endsAt ? new Date(dto.endsAt) : null;
@@ -6048,19 +6205,17 @@ ${rejectionReason}`
   /**
    * The spaces an institution's event may target, for the event form (owner, 2026-11-13): the SAME
    * statement the write checks a reach against (`institutionReachOptionsOffered`, shared with the
-   * composer's route). Asked of the OWNER `associationId` by whoever may file or write its events: a
-   * platform admin, `PROPOSE_EVENT` on it (the route's own right), or the BDE agenda right over it
+   * composer's route). Asked of the OWNER `associationId` by whoever may file or write its events:
+   * `PROPOSE_EVENT` on it (the route's own right), or the BDE agenda right over it
    * (a validator depositing through `targetAssocId`, or editing it) - 403 otherwise; 400
    * `institution_reach_not_offered` for an owner that is not an institution.
    */
   async listEventReachOptions(
     userId: string,
-    associationId: string,
-    isGlobalAdmin: boolean
+    associationId: string
   ): Promise<{ spaces: InstitutionReachSpace[] }> {
     const owner = await this.findById(associationId);
     const mayFile =
-      isGlobalAdmin ||
       (await this.mayAct(userId, associationId, AssociationPermissionFlag.PROPOSE_EVENT)) ||
       (await this.mayValidateEventsOf(userId, associationId));
     if (!mayFile) {
@@ -6590,6 +6745,25 @@ ${rejectionReason}`
     return Buffer.from(derived).toString('hex');
   }
 
+  /**
+   * The associations whose public documents `viewer` reviews: `'all'` for a platform admin or a
+   * holder of an explicit grant, else the associations a BDE where it holds `MANAGE_ASSO` governs.
+   */
+  private async reviewerReach(viewer: {
+    userId: string;
+    isGlobalAdmin: boolean;
+  }): Promise<'all' | string[]> {
+    if (viewer.isGlobalAdmin || (await this.isDocumentReviewer(viewer.userId))) return 'all';
+    const governed = await this.associationsUnderBdeFlag(
+      viewer.userId,
+      AssociationPermissionFlag.MANAGE_ASSO
+    );
+    this.logger.debug(
+      `[PERM] reviewer reach user=${sanitizeLog(viewer.userId.slice(0, 8))}: ${governed.length} governed association(s)`
+    );
+    return governed;
+  }
+
   /** True when the user holds a global document-reviewer grant. */
   async isDocumentReviewer(userId: string): Promise<boolean> {
     return (await this.reviewerGrantRepo.count({ where: { userId } })) > 0;
@@ -6638,10 +6812,17 @@ ${rejectionReason}`
    * with a server-derived per-document CEK (hex) so an authorized reviewer can
    * decrypt them client-side. Private and password-protected documents are
    * excluded, and the raw vault key is never exposed.
+   *
+   * SCOPED TO THE READER'S OWN REACH (owner, 2026-12-24, decision 6): a platform admin and an
+   * explicit reviewer grant (given by a platform admin only, since 2026-12-24) read every
+   * association's public documents; a BDE super-admin WITHOUT a grant reads those of the
+   * associations its BDE governs (`MANAGE_ASSO`, `associationsUnderBdeFlag`), never another BDE's.
    */
-  async listReviewerDocuments() {
+  async listReviewerDocuments(viewer: { userId: string; isGlobalAdmin: boolean }) {
+    const reach = await this.reviewerReach(viewer);
+    if (reach !== 'all' && reach.length === 0) return [];
     const docs = await this.docRepo.find({
-      where: { visibility: 'public' },
+      where: { visibility: 'public', ...(reach === 'all' ? {} : { associationId: In(reach) }) },
       order: { createdAt: 'DESC' },
     });
     if (docs.length === 0) return [];
@@ -9315,14 +9496,16 @@ ${rejectionReason}`
    * The one right that also asks whether the association EXISTS: the answer decides whether a post
    * row may name this id, and a post naming a deleted association is a row nothing can render.
    * `POST_AS_ASSO` is in `SUPER_ADMIN_EXCLUDED_FLAGS`, so a BDE super-admin does not borrow another
-   * association's voice.
+   * association's voice, and NEITHER DOES THE PLATFORM ADMIN (owner, 2026-12-24: elevation is
+   * required to publish, comment or republish as an association - the admin seats themselves with
+   * `POST_AS_ASSO` first, a journaled act). It takes no `isGlobalAdmin` for that reason: there is
+   * no tier left to name.
    */
-  async canPostAs(
-    userId: string,
-    associationId: string,
-    opts?: { isGlobalAdmin?: boolean }
-  ): Promise<boolean> {
-    if (!(await this.mayAct(userId, associationId, AssociationPermissionFlag.POST_AS_ASSO, opts))) {
+  async canPostAs(userId: string, associationId: string): Promise<boolean> {
+    if (!(await this.mayAct(userId, associationId, AssociationPermissionFlag.POST_AS_ASSO))) {
+      this.logger.debug(
+        `[PERM] canPostAs refused: user=${userId.slice(0, 8)} holds no POST_AS_ASSO on ${associationId.slice(0, 8)}`
+      );
       return false;
     }
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
@@ -9361,6 +9544,11 @@ ${rejectionReason}`
    * A LIST (and an institution) holds no Lydia account of its own: `mayAct` answers false for the
    * flag on that kind for every tier (`TYPE_EXCLUDED_FLAGS`), so no Business is ever created at
    * Lydia for it (G5); the route says why with `payoutAccountRefusal`.
+   *
+   * ALL OF LYDIA STAYS A PLATFORM ACT (owner, 2026-12-24: "J'aime que l'admin plateforme puisse
+   * gerer tout ce qui est Lydia, ne serait-ce qu'au cas ou"): this is the one predicate core-service
+   * (credentials, unlink, the Responsable, the cashiers) and the refund routes ask, so the admin
+   * passes it WITHOUT membership. Nothing else in an association shares that allowance.
    */
   async canManagePayoutAccount(
     userId: string,
@@ -9368,7 +9556,9 @@ ${rejectionReason}`
     opts?: { isGlobalAdmin?: boolean }
   ): Promise<boolean> {
     const flag = AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT;
-    if (!(await this.mayAct(userId, associationId, flag, opts))) return false;
+    if (!(await this.mayAct(userId, associationId, flag, { ...opts, platformAct: true }))) {
+      return false;
+    }
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
     return !!asso;
   }

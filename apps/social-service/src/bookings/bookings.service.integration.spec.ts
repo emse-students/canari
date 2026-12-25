@@ -2366,10 +2366,14 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
       expect((await organiser.managedSpaceView(id, as(ALICE))).opensAt).toEqual(
         new Date('2026-11-02T09:00:00Z')
       );
+      const ghost = randomUUID();
+      grants.add(`${ALICE}:${ghost}`);
       expect(
         await refusal(
           organiser.create(
-            { name: 'ghost', associationId: randomUUID() },
+            // Seated as a manager (an unseated admin manages nothing, owner 2026-12-24): the entity
+            // lookup is what refuses a ghost.
+            { name: 'ghost', associationId: ghost },
             { userId: ALICE, isGlobalAdmin: true }
           )
         )

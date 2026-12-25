@@ -89,7 +89,7 @@ describe('republishCandidates', () => {
 
   it('keeps only associations where the reader holds POST_AS_ASSO', () => {
     const mine = [asso('a', { permissions: POST_AS }), asso('b', { permissions: 0 })];
-    expect(republishCandidates(mine, post, false).map((a) => a.id)).toEqual(['a']);
+    expect(republishCandidates(mine, post).map((a) => a.id)).toEqual(['a']);
   });
 
   it('leaves out the post own association, a republisher, an archived one and an unlisted kind', () => {
@@ -100,16 +100,16 @@ describe('republishCandidates', () => {
       asso('club', { permissions: POST_AS, type: 'club' as Association['type'] }),
       asso('ok', { permissions: POST_AS }),
     ];
-    expect(republishCandidates(mine, post, false).map((a) => a.id)).toEqual(['ok']);
+    expect(republishCandidates(mine, post).map((a) => a.id)).toEqual(['ok']);
   });
 
   it('offers a campaign list, as the server accepts since 2026-10-31', () => {
     const list = asso('list', { permissions: POST_AS, type: 'list' });
-    expect(republishCandidates([list], post, false).map((a) => a.id)).toEqual(['list']);
+    expect(republishCandidates([list], post).map((a) => a.id)).toEqual(['list']);
   });
 
-  it('hands a global admin every association, flags aside', () => {
-    expect(republishCandidates([asso('x')], post, true).map((a) => a.id)).toEqual(['x']);
+  it('offers a platform admin only the associations they hold POST_AS_ASSO in (2026-12-24)', () => {
+    expect(republishCandidates([asso('x')], post).map((a) => a.id)).toEqual([]);
   });
 });
 
@@ -120,7 +120,7 @@ describe('institutions republish like associations (WP6e)', () => {
       permissions: AssociationPermissionFlag.POST_AS_ASSO,
     });
     const old = asso('old', { type: 'institution', archived: true });
-    expect(republishCandidates([inst, old], post, false).map((a) => a.id)).toEqual(['inst']);
+    expect(republishCandidates([inst, old], post).map((a) => a.id)).toEqual(['inst']);
     expect(proposalCandidates([inst, old], post).map((a) => a.id)).toEqual(['inst']);
   });
 });
