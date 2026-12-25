@@ -2,6 +2,8 @@
 
 target: 1.12.4
 
+_2026-12-25: retargeted from `1.12.3` (shipped 2026-12-25): the one production reading is still owed._
+
 _Built (writers, 2026-12-20, `SEALED_STATE_WRITER_ENABLED`) and activated in the owner's order ([decision](../decisions/2026-12-20/the-sealed-state-writer-switches-on-after-the-floor-1-12-0.md)): the floor `1.12.0` on both estates, the switch `true` on dev (READ PASS on `1.12.1-alpha.5`, [reading](../protocols/sealed-names-slice-e1-writers.md#read-on-dev-2026-12-21-1121-alpha5-the-writers-pass)) and the literal `true` in `docker-compose.prod.yml` with the privacy policy and the register, deployed by the `1.12.1` stable (2026-12-21)._
 
 **What remains is ONE reading on production (the lead's):** a rename, a role label and a creation on a test community, server rows read-only. The entry is deleted when it passes. (Measured 2026-12-23: `sealed_state_records` is still empty in production, which the [mirrored heal](sealed-community-state-server-and-held-migration-1-10-5.md) addresses.)

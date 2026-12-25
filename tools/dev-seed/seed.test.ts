@@ -259,6 +259,16 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     holds: (r) =>
       !given(r.neutralEventColor) || /^#[0-9A-Fa-f]{6}$/.test(String(r.neutralEventColor)),
   },
+  // The participation of an event (social 250): a seeded event takes the defaults ('none', no limit),
+  // so the row holds as long as it names no other mode and no limit.
+  association_calendar_events_participation_chk: {
+    sql: `"participationMode" IN ('none', 'simple', 'form')
+  AND ("participantLimit" IS NULL OR ("participationMode" = 'simple' AND "participantLimit" >= 1))`,
+    holds: (r) =>
+      (!given(r.participationMode) || ['none', 'simple', 'form'].includes(String(r.participationMode))) &&
+      (!given(r.participantLimit) ||
+        (r.participationMode === 'simple' && Number(r.participantLimit) >= 1))
+  },
   CHK_platform_config_calls_mode: {
     sql: "calls_mode IN ('off', 'audio', 'audio_video')",
     holds: oneOf('calls_mode', ['off', 'audio', 'audio_video']),

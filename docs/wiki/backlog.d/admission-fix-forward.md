@@ -2,6 +2,8 @@
 
 target: 1.12.4
 
+_2026-12-25: retargeted from `1.12.3` (shipped 2026-12-25): the reading is due on or after 2026-12-29._
+
 ### P1 - the admission fix-forward, slice 5 only: re-arm the refusal at the commit gate behind its gate (slice 4, the disarmed reading, is built and read)
 
 Slices 1 to 5 are BUILT. Slice 5 (the refusal at the commit gate, `403 EXTERNAL_ENTRY_NOT_ADMITTED`, behind `platform_config.admission_gate_mode`, default `count`) and its three prerequisites (provenance `writtenBy`, the reading under the row's lock in the advance's transaction, the witness line) are in [the design page](../protocols/admission-fix-forward-slice-5.md). The earlier readings were CONCLUDED early by the owner on 2026-12-15 ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md)).
