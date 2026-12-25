@@ -22,10 +22,12 @@ import type { PostNotificationsService } from '../posts/post-notifications.servi
 import { EventParticipationService } from './event-participation.service';
 import { EventReminderScheduler } from './event-reminder.scheduler';
 import { epochDayToDate, occurrenceKeyOf, parisWall } from '../associations/calendar-recurrence';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import {
   applyParticipationUpdate,
   rearmMovedSessions,
   rearmReminders,
+  settleRegistrationsAfterRuleChange,
 } from './participation-settings';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -523,6 +525,70 @@ maybe('event participation (PostgreSQL)', () => {
       await exception(id, starts[0], { cancelled: true });
       await scheduler.remindOnce(new Date(starts[0].getTime() - 60 * 60_000));
       expect(sentTo('c')).toHaveLength(0);
+    });
+
+    it('a person registered to a session cancelled since can leave it, and it does not come back on restore', async () => {
+      const { id, keys, starts } = await series();
+      await service.join(id, keys[1], 'gone');
+      const original = starts[1];
+      await exception(id, original, { cancelled: true });
+      await expect(service.join(id, keys[1], 'x')).rejects.toMatchObject({ status: 400 });
+      await expect(service.leave(id, keys[1], 'gone')).resolves.toMatchObject({ joined: false });
+      await ds.query(`DELETE FROM association_calendar_event_exceptions WHERE event_id = $1`, [id]);
+      const state = await service.state(id, keys[1], 'gone');
+      expect(state).toMatchObject({ joined: false, count: 0 });
+    });
+
+    it("a single event that becomes a series loses its '' rows, and an old '' row never fires on a series", async () => {
+      const { id, startsAt, recurrence } = await series();
+      await ds.query(
+        `INSERT INTO event_participants ("eventId", "userId", "reminderMinutes", "reminderSetAt") VALUES ($1, 'old', 60, now() - interval '30 days')`,
+        [id]
+      );
+      // The claim alone already ignores it (a series' '' row names no session)...
+      await scheduler.remindOnce(new Date(startsAt.getTime() - 30 * 60_000));
+      expect(sentTo('old')).toHaveLength(0);
+      // ...and the edit that made the event a series deletes it, counted.
+      const row = { id, startsAt, endsAt: null, recurrence, participationMode: 'simple' as const };
+      await ds.transaction(async (mgr) => {
+        await expect(settleRegistrationsAfterRuleChange(mgr, row, false)).resolves.toEqual({
+          deleted: 1,
+          orphaned: 0,
+        });
+      });
+      takeLogged(
+        'warn',
+        /^event [0-9a-f]{8} became a series: 1 single-event registration\(s\) deleted$/
+      );
+      const [{ n }] = await ds.query(
+        `SELECT count(*)::int AS n FROM event_participants WHERE "eventId" = $1`,
+        [id]
+      );
+      expect(n).toBe(0);
+    });
+
+    it('a new rule counts the registrations that name no session any more (kept inert, never silent)', async () => {
+      const { id, keys, startsAt } = await series();
+      await service.join(id, keys[0], 'a');
+      await service.join(id, keys[2], 'b');
+      const moved = {
+        weekdays: [parisWall(startsAt).isoWeekday],
+        intervalWeeks: 1,
+        until: epochDayToDate(parisWall(startsAt).epochDay + 1),
+      };
+      await ds.transaction(async (mgr) => {
+        await expect(
+          settleRegistrationsAfterRuleChange(
+            mgr,
+            { id, startsAt, endsAt: null, recurrence: moved, participationMode: 'simple' },
+            true
+          )
+        ).resolves.toEqual({ deleted: 0, orphaned: 1 });
+      });
+      takeLogged(
+        'warn',
+        /^event [0-9a-f]{8}: the rule or first session changed, 1 registration\(s\) now name no session$/
+      );
     });
 
     it('two replicas racing claim a session reminder once', async () => {

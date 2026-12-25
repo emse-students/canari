@@ -5,7 +5,7 @@ import { refusalBody } from '../common/refusal-body';
 import { partnerOrganiserOnlyRefusal, type EventWriteSide } from '../associations/event-write-side';
 import type { SeriesException } from '../associations/calendar-recurrence';
 import { PARTICIPATION_ERROR_CODES as CODES, type ParticipationMode } from './event-participation';
-import { changedSessionKeys, type SeriesRow } from './event-sessions';
+import { changedSessionKeys, isSeries, liveSessionsOf, type SeriesRow } from './event-sessions';
 
 const logger = new Logger('ParticipationSettings');
 
@@ -103,8 +103,10 @@ export async function rearmReminders(manager: EntityManager, eventId: string): P
  * session that moved). Called inside the event's lock transaction by every write that can change what
  * the agenda shows of a session (a move applied or undone, the BDE's verdict, the series' validation),
  * with the exceptions as they were and as they now are. The sessions are compared on the PUBLIC
- * reading, so a move waiting for the BDE re-plans nothing yet and a validated one re-plans exactly its
- * sessions. Returns the re-planned keys.
+ * reading, so a FIRST move waiting for the BDE re-plans nothing yet, and a validated one re-plans exactly
+ * its sessions. A NEW pending move on a session whose earlier move was validated replaces that row, so
+ * the agenda goes back to the original time: the session is re-planned at once (at the original time),
+ * and again when the BDE answers. Returns the re-planned keys.
  */
 export async function rearmMovedSessions(
   manager: EntityManager,
@@ -126,4 +128,55 @@ export async function rearmMovedSessions(
     `event ${row.id.slice(0, 8)}: ${keys.length} session(s) moved, ${rows.length} reminder(s) re-planned`
   );
   return keys;
+}
+
+/**
+ * WHAT A NEW RULE OR FIRST SESSION DOES TO THE REGISTRATIONS (the key of a session is its ORIGINAL instant,
+ * so changing either re-keys every session). Called in the event's lock transaction after the row's new
+ * values are known; `wasSeries` says whether the event was a series BEFORE the edit.
+ *
+ * - A single event that BECOMES a series in "simple" mode: its single-event rows (key '') name no session
+ *   and would count against the limit forever, so they are deleted (WARN, with the count). The reminder
+ *   claim also excludes a series' '' rows, so none can fire meanwhile.
+ * - A series whose sessions changed: registrations keyed by a session that no longer exists stay as
+ *   inert rows (nothing reminds them, no live count includes them); their number is logged at WARN so a
+ *   loss is never silent. Returns what was done, for the test.
+ */
+export async function settleRegistrationsAfterRuleChange(
+  manager: EntityManager,
+  row: SeriesRow & { id: string; participationMode: ParticipationMode },
+  wasSeries: boolean
+): Promise<{ deleted: number; orphaned: number }> {
+  const nowSeries = isSeries(row);
+  logger.debug(`event ${row.id.slice(0, 8)}: rule changed, series ${wasSeries} -> ${nowSeries}`);
+  let deleted = 0;
+  let orphaned = 0;
+  if (!wasSeries && nowSeries && row.participationMode === 'simple') {
+    const gone: unknown[] = await manager.query(
+      `WITH gone AS (DELETE FROM event_participants WHERE "eventId" = $1 AND "occurrenceKey" = '' RETURNING id)
+       SELECT id FROM gone`,
+      [row.id]
+    );
+    deleted = gone.length;
+    if (deleted > 0) {
+      logger.warn(
+        `event ${row.id.slice(0, 8)} became a series: ${deleted} single-event registration(s) deleted`
+      );
+    }
+  }
+  if (wasSeries) {
+    const live = nowSeries ? liveSessionsOf(row, []).map((s) => s.key) : [];
+    const [r]: Array<{ n: number }> = await manager.query(
+      `SELECT count(*)::int AS n FROM event_participants
+        WHERE "eventId" = $1 AND "occurrenceKey" <> '' AND NOT ("occurrenceKey" = ANY($2::text[]))`,
+      [row.id, live]
+    );
+    orphaned = r.n;
+    if (orphaned > 0) {
+      logger.warn(
+        `event ${row.id.slice(0, 8)}: the rule or first session changed, ${orphaned} registration(s) now name no session`
+      );
+    }
+  }
+  return { deleted, orphaned };
 }

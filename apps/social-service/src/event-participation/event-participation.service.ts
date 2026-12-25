@@ -450,6 +450,12 @@ export class EventParticipationService {
       return 'joined';
     } catch (e) {
       if (isLimitReached(e)) {
+        // The trigger refuses before the conflict check can: a person who got in meanwhile (a twin of
+        // this call) is IN, whatever the count says, and must never be told the session is full.
+        if (await this.isRegistered(this.db.manager, ev, key, userId)) {
+          this.logger.debug(`${TAG} already in event=${ev.id.slice(0, 8)} occ="${key}" (raced)`);
+          return 'already';
+        }
         this.logger.log(`${TAG} full event=${ev.id.slice(0, 8)} occ="${key}"`);
         return 'full';
       }
@@ -540,7 +546,16 @@ export class EventParticipationService {
       `${TAG} leave event=${eventId.slice(0, 8)} occ="${asked}" by=${userId.slice(0, 8)}`
     );
     const ev = await this.visibleEvent(eventId, userId, isGlobalAdmin);
-    const { key } = await this.session(this.db.manager, ev, asked);
+    // LEAVING NEEDS NO LIVE SESSION: a person registered to a session the organiser later cancelled (or
+    // that left the series) must be able to drop it, or the seat stays taken and the registration comes
+    // back with the session if it is restored. Any well-formed key deletes the reader's own row.
+    const key = asked;
+    const known = await this.isKnownSession(this.db.manager, ev, key);
+    if (!known) {
+      this.logger.log(
+        `${TAG} leave of session "${key}" of ${eventId.slice(0, 8)}: no longer a live session, the row goes anyway`
+      );
+    }
     if (ev.mode === 'form') {
       // Registration is the form's: only the reminder choice is dropped, the answer stays.
       this.logger.debug(
@@ -565,7 +580,14 @@ export class EventParticipationService {
         [ev.id, key, userId]
       );
     }
-    return this.state(eventId, key, userId, isGlobalAdmin);
+    // The state of a session that is gone cannot be read: answer about the default one instead.
+    return this.state(eventId, known ? key : '', userId, isGlobalAdmin);
+  }
+
+  /** Whether `key` names a session this event serves now (see `session`): the test, without the refusal. */
+  private async isKnownSession(m: EntityManager, ev: EventFacts, key: string): Promise<boolean> {
+    if (!isSeries(ev) || ev.mode !== 'simple') return key === '';
+    return liveSessionsOf(ev, await this.exceptionsOf(m, ev.id)).some((s) => s.key === key);
   }
 
   /** Sets the reader's own reminder delay (`null` = none) and re-arms the claim. */

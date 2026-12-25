@@ -230,6 +230,36 @@ describe('EventParticipationPanel', () => {
       expect(q('[data-participation-join]')).not.toBeNull();
     });
 
+    it('a session cancelled while the page is open: the refusal re-reads the default session, no error stays', async () => {
+      api.getParticipationState.mockResolvedValue(SERIES);
+      await render('t1000');
+      api.joinEvent.mockRejectedValue(
+        new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400)
+      );
+      api.getParticipationState.mockImplementation(async (_id: string, occ: string) => {
+        if (occ === 't1000')
+          throw new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400);
+        return { ...SERIES, occurrence: 't3000', sessions: SESSIONS.slice(1) };
+      });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.getParticipationState).toHaveBeenLastCalledWith('ev-1', '');
+      expect(q('[data-event-participation]')).not.toBeNull();
+      api.joinEvent.mockResolvedValue({ ...SERIES, occurrence: 't3000', joined: true });
+      q('[data-participation-join]')!.click();
+      await settle();
+      expect(api.joinEvent).toHaveBeenLastCalledWith('ev-1', 't3000');
+    });
+
+    it('opened on a session that no longer exists, the panel follows the default one', async () => {
+      api.getParticipationState.mockImplementation(async (_id: string, occ: string) => {
+        if (occ === 't9') throw new SocialApiError('x', 'EVENT_PARTICIPATION_BAD_OCCURRENCE', 400);
+        return SERIES;
+      });
+      await render('t9');
+      expect(q('[data-event-participation]')).not.toBeNull();
+    });
+
     it('draws no series shortcut for a single event', async () => {
       api.getParticipationState.mockResolvedValue(STATE);
       await render();

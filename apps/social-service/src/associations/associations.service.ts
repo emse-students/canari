@@ -352,6 +352,7 @@ import {
   applyParticipationUpdate,
   rearmMovedSessions,
   rearmReminders,
+  settleRegistrationsAfterRuleChange,
 } from '../event-participation/participation-settings';
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
@@ -5952,8 +5953,10 @@ ${rejectionReason}`
           pendingMove = true;
         }
       }
-      // ONLY THE SESSION THAT MOVED re-plans its reminders: compared on the public reading, so a move
-      // still waiting for the BDE re-plans nothing yet.
+      // ONLY THE SESSION THAT MOVED re-plans its reminders: compared on the public reading. A first move
+      // waiting for the BDE re-plans nothing yet; a new pending move over an earlier VALIDATED one replaces
+      // it, so the agenda reverts to the original time and the session re-plans at once (the owner's
+      // "asks again"), then again at the BDE's answer.
       await this.rearmSessionsAfter(manager, ev, existing);
       return ev;
     });
@@ -6217,6 +6220,21 @@ ${rejectionReason}`
     }
     // A MOVED START RE-PLANS EVERY REMINDER, in the same transaction as the move.
     if (toMillis(ev.startsAt) !== previousStartsAt) await rearmReminders(manager, ev.id);
+    // A CHANGED RULE OR FIRST SESSION RE-KEYS EVERY SESSION (the key is the original instant): what that
+    // does to the registrations is settled and logged, never silent.
+    if (ruleChanged || dropExceptions) {
+      await settleRegistrationsAfterRuleChange(
+        manager,
+        {
+          id: ev.id,
+          startsAt: new Date(ev.startsAt),
+          endsAt: ev.endsAt ? new Date(ev.endsAt) : null,
+          recurrence: ev.recurrence,
+          participationMode: ev.participationMode,
+        },
+        previousRule !== null
+      );
+    }
 
     // D39: the list is turned into proposals BEFORE the event is saved, so a refusal (a co-organiser
     // trying to change anything but its own presence, 403) leaves the event as it was found.

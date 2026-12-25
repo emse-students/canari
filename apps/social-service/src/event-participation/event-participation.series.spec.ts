@@ -20,6 +20,8 @@ function build(opts: {
   exceptions?: (first: Date) => Array<Record<string, unknown>>;
   /** Indexes of the sessions the "database" refuses as full. */
   full?: number[];
+  /** The refused insert comes from a TWIN of the same person: their row exists once the trigger has spoken. */
+  twinOnFull?: boolean;
   /** [session index, user] registrations that already exist. */
   already?: Array<[number, string]>;
 }) {
@@ -55,10 +57,16 @@ function build(opts: {
     ) {
       const [, key, user] = args as [string, string, string];
       if (fullKeys.includes(key)) {
+        if (opts.twinOnFull) rows.add(`${key}|${user}`);
         throw Object.assign(new Error('event_participant_limit_reached'), { code: '23514' });
       }
       rows.add(`${key}|${user}`);
       log.push(`insert ${key}`);
+      return [];
+    }
+    if (sql.includes('DELETE FROM event_participants') && !sql.includes('ANY')) {
+      const [, key, user] = args as [string, string, string];
+      rows.delete(`${key}|${user}`);
       return [];
     }
     if (sql.includes('DELETE FROM event_participants') && sql.includes('ANY')) {
@@ -214,6 +222,42 @@ describe('EventParticipationService on a series', () => {
     const r = await service.leaveSeries('e', keys[0], 'u');
     expect(r.left).toBe(3);
     expect(rows).toEqual(new Set([`${keys[1]}|other`]));
+  });
+
+  it('lets a person leave a session that was cancelled after they joined, and answers about the default session', async () => {
+    const { service, keys, rows } = build({
+      already: [
+        [0, 'u'],
+        [1, 'u'],
+      ],
+      exceptions: (first) => [
+        {
+          originalStart: first,
+          scope: 'one',
+          cancelled: true,
+          title: null,
+          description: null,
+          shiftMinutes: null,
+          durationMinutes: null,
+          moveStatus: null,
+          moveRejectionReason: null,
+        },
+      ],
+    });
+    const state = await service.leave('e', keys[0], 'u');
+    expect(rows).toEqual(new Set([`${keys[1]}|u`]));
+    expect(state.occurrence).toBe(keys[1]);
+    // A malformed key is still refused before anything is read.
+    await expect(service.leave('e', 'nope', 'u')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('a person who got in through a twin call is "already in", never told the session is full', async () => {
+    const { service, keys } = build({ full: [1], twinOnFull: true });
+    await expect(service.joinSeries('e', keys[0], 'u')).resolves.toMatchObject({
+      joined: 2,
+      alreadyIn: 1,
+      full: 0,
+    });
   });
 
   it('judges "started" on the SESSION, not on the first session of the series', async () => {

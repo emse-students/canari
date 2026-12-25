@@ -16,7 +16,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import { m } from '$lib/paraglide/messages';
-  import { swallowed } from '$lib/utils/swallowed';
+  import { SocialApiError } from '$lib/associations/api';
   import { Log } from '$lib/utils/Log';
   import {
     eventReminderFromValue,
@@ -53,13 +53,34 @@
   let listOpen = $state(false);
   let rows = $state<ParticipantRow[] | null>(null);
 
+  /**
+   * Reads the state of the shown session. A session cancelled (or gone) while the page was open answers
+   * the typed `BAD_OCCURRENCE`: the page then asks again with NO session, which the server answers about
+   * the next upcoming one, and follows it - never an error that only a reload clears.
+   */
+  async function reread() {
+    try {
+      const s = await getParticipationState(eventId, shown);
+      view = s;
+      shown = s.occurrence;
+    } catch (e: unknown) {
+      if (e instanceof SocialApiError && e.code === 'EVENT_PARTICIPATION_BAD_OCCURRENCE') {
+        Log.i('EventParticipationPanel', `session ${shown} is gone: reading the default one`);
+        try {
+          const s = await getParticipationState(eventId, '');
+          view = s;
+          shown = s.occurrence;
+        } catch (e2: unknown) {
+          Log.i('EventParticipationPanel', `default session read failed: ${String(e2)}`);
+        }
+        return;
+      }
+      Log.i('EventParticipationPanel', `state read failed: ${String(e)}`);
+    }
+  }
+
   onMount(() => {
-    getParticipationState(eventId, shown)
-      .then((s) => {
-        view = s;
-        shown = s.occurrence;
-      })
-      .catch((e: unknown) => Log.i('EventParticipationPanel', `state read failed: ${String(e)}`));
+    void reread();
   });
 
   /** Runs one call, shows the server's answer or the sentence its refusal reads as. */
@@ -74,12 +95,8 @@
     } catch (e: unknown) {
       Log.i('EventParticipationPanel', `call failed: ${String(e)}`);
       error = participationErrorMessage(e);
-      // A refusal (full, over) means the page was stale: read it again.
-      void getParticipationState(eventId, shown)
-        .then((s) => (view = s))
-        .catch(
-          swallowed('EventParticipationPanel', 're-reading the participation state after a refusal')
-        );
+      // A refusal (full, over, a session gone) means the page was stale: read it again.
+      await reread();
     } finally {
       busy = false;
     }

@@ -67,7 +67,7 @@ const CLAIM_ROWS = `
       JOIN association_calendar_events e ON e.id = p."eventId"
      WHERE p."reminderSentAt" IS NULL AND p."reminderMinutes" IS NOT NULL AND p."userId" <> $2
        AND p."occurrenceKey" = ''
-       AND (e."participationMode" = 'simple'
+       AND ((e."participationMode" = 'simple' AND e.recurrence IS NULL)
             OR (e."participationMode" = 'form' AND EXISTS (
                   SELECT 1 FROM submissions s
                    WHERE s."formId" = e."linkedFormId" AND s."userId" = p."userId" AND ${seatHoldingSql('s')})))
