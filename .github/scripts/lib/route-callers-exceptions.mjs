@@ -209,7 +209,7 @@ export const EXCEPTIONS = [
     route,
     category: 'built-ahead',
     callerSlice: 'slice 4 of docs/wiki/protocols/vss-referent-pc-slices.md (the gesture and the web opening)',
-    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc.md', includes: `\`${route}\`` },
+    evidence: { file: 'docs/wiki/backlog.d/p2-vss-referents-on-a-pc-opening.md', includes: `\`${route}\`` },
     reason:
       'the pairing mailbox of a referent PC, built ahead of slice 4, which draws the QR and scans it',
   })),
