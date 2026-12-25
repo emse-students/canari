@@ -38,6 +38,7 @@ import fr.emse.canari.bridge.BRIDGE_PORT
 import fr.emse.canari.bridge.PageBridgeCall
 import fr.emse.canari.bridge.PageBridgeMessage
 import fr.emse.canari.bridge.answerScript
+import fr.emse.canari.bridge.matchesSignature
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
 import fr.emse.canari.bridge.pageBridgeScript
 import fr.emse.canari.bridge.parsePageBridgeMessage
@@ -519,7 +520,7 @@ class MainActivity : TauriActivity() {
             is PageBridgeMessage.Refused -> Log.e("MainActivity", "page bridge message refused: ${parsed.why}") // log-safe: a fixed reason naming no input
             is PageBridgeMessage.Call -> {
                 val call = parsed.call
-                if (!dispatchPageBridgeCall(call)) {
+                if (!call.matchesSignature() || !dispatchPageBridgeCall(call)) {
                     Log.e("MainActivity", "page bridge call refused: unknown or malformed ${call.bridge}.${call.method}") // log-safe: names the page's own bridge and method
                 }
             }
@@ -574,16 +575,35 @@ class MainActivity : TauriActivity() {
                     "dndRegrantAnswered" -> call.dndRegrantAnswered(c.str(0) ?: return false)
                     "openCallChannelSettings" -> call.openCallChannelSettings()
                     "pageLoaded" -> call.pageLoaded()
-                    "isDndRegrantOwed" -> {
-                        val id = c.id ?: return false
-                        runOnPage(answerScript(id, call.isDndRegrantOwed()))
-                    }
+                    "isDndRegrantOwed" -> answerDndRegrantOwed(call, c.id ?: return false)
                     else -> return false
                 }
             }
             else -> return false
         }
         return true
+    }
+
+    /** Runs the one page-bridge call that reads the system off the UI thread (see [answerDndRegrantOwed]). */
+    private val bridgeIo: java.util.concurrent.ExecutorService by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    /**
+     * `canariCall.isDndRegrantOwed`: a SharedPreferences first load and a notification-channel binder call
+     * ([CanariApplication.isDndRegrantOwed]), so NOT on the UI thread the listener runs on. The answer
+     * goes back to the page from the UI thread. A read that throws is logged at error level and answered
+     * `false` (nothing is asked; the next launch asks again), so the page's Promise never hangs.
+     */
+    private fun answerDndRegrantOwed(call: CallBridge.JsInterface, id: Int) {
+        Log.d("MainActivity", "canariCall.isDndRegrantOwed: reading off the UI thread")
+        bridgeIo.execute {
+            val owed = try {
+                call.isDndRegrantOwed()
+            } catch (e: Exception) {
+                Log.e("MainActivity", "canariCall.isDndRegrantOwed: the read failed, answered false: ${e.javaClass.simpleName}") // log-safe: class name only
+                false
+            }
+            runOnUiThread { runOnPage(answerScript(id, owed)) }
+        }
     }
 
     /** Evaluates [script] in the live page (UI thread); a page that cannot be told is logged. */
@@ -612,6 +632,12 @@ class MainActivity : TauriActivity() {
         } catch (e: Exception) {
             Log.e("MainActivity", "canariAudio: reading the ringer mode failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
             -1
+        }
+        if (liveWebView == null) {
+            // A tone asked on a page that was never told waits for this push (`androidRinger.ts`), so a
+            // push with no page to receive it is the one case where that wait can never end.
+            Log.e("MainActivity", "canariAudio: the ringer mode could not be told, no page is attached")
+            return
         }
         runOnPage(ringerModeScript(mode))
     }
@@ -1530,6 +1556,7 @@ class MainActivity : TauriActivity() {
     override fun onDestroy() {
         super.onDestroy()
         SaveDocumentBridge.unregister(this)
+        bridgeIo.shutdown()
         ringerReceiver?.let {
             try {
                 unregisterReceiver(it)

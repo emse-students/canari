@@ -78,8 +78,15 @@ fun parsePageBridgeMessage(data: String?): PageBridgeMessage {
 fun pageBridgeScript(source: String, names: List<String>): String =
     source.trimEnd() + "\ncanariBridgesInstall(window," + JSONArray(names).toString() + ");\n"
 
-/** The script that hands the page the phone's ringer mode (`canariAudio.ringerMode()` reads it). */
-fun ringerModeScript(mode: Int): String = "window.__canariRinger=$mode;"
+/**
+ * The script that hands the page the phone's ringer mode (`canariAudio.ringerMode()` reads it), then
+ * tells the page it is KNOWN ([RINGER_EVENT]): a tone asked before the first push waits for it.
+ */
+fun ringerModeScript(mode: Int): String =
+    "window.__canariRinger=$mode;window.dispatchEvent(new CustomEvent('$RINGER_EVENT'));"
+
+/** The DOM event dispatched after every ringer push; its twin is `RINGER_EVENT` in `androidRinger.ts`. */
+const val RINGER_EVENT = "canari:ringer"
 
 /** The script that answers the page's request [id] with a boolean (a number and a boolean only). */
 fun answerScript(id: Int, value: Boolean): String = "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$value);"

@@ -2711,13 +2711,17 @@ posts `{b, m, a}`. Three things cannot be a call over a one-way message, and eac
 (reversible, written here):
 
 - `canariAudio.ringerMode()` stays synchronous (`toneOutput` needs it inside a tone): it returns a value the shell PUSHES,
-  at the page's `hello` (the shim's first message) and at every `RINGER_MODE_CHANGED_ACTION`.
-  Before the first push it is `RINGER_MODE_UNTOLD` (-2): the tone plays and the page says so once at
-  error level. The window is the time of one message round trip at document start.
+  at the page's `hello` (the shim's first message) and at every `RINGER_MODE_CHANGED_ACTION`, each push followed by a
+  `canari:ringer` event. Before the first push it is `RINGER_MODE_UNTOLD` (-2) and **an app tone asked in that window
+  WAITS**: `playTone` registers a one-shot listener for `canari:ringer` and decides then (no timer, no error log; the
+  call ring never waits). A push with no WebView to receive it is the one accusation (`Log.e`, `pushRingerMode`).
 - `canariAudio.mediaVolume()` became `pullMediaVolume()`: it posts, and the shell answers with the
   `canari-device-volume` event the iOS pull already uses ([video-player](modules/video-player.md#the-sound-state)).
 - `canariCall.isDndRegrantOwed()` returns a Promise settled by `window.__canariBridgeAnswer(id, value)`
   ([calls-screen-and-sounds](modules/calls-screen-and-sounds.md)).
+  It reads SharedPreferences and a notification channel, so the shell runs it OFF the UI thread (`bridgeIo`) and answers from there.
+
+**One contract** (`libs/contracts/android-page-bridges.json`: bridge, method, argument types, asks) is read by the shim's spec, by the Kotlin table `PageBridgeTable.kt` (a call is dispatched only when `matchesSignature` holds) and by the text of `MainActivity`'s dispatch (each `c.str(i)` / `c.int(i)` / `c.bool(i)` must match it), so they cannot drift. The shim installs in the TOP frame only (a same-origin iframe also receives a document-start script).
 
 **A WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` gets NO bridge, and an error
 line** (`page bridges: this WebView lacks a feature they need`); there is no fallback to

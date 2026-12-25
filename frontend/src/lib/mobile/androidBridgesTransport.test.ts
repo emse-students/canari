@@ -20,6 +20,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(here, '../../../src-tauri/gen/android/app/src/main');
 const shimSource = readFileSync(resolve(APP, 'assets/canari-bridges.js'), 'utf8');
 const mainActivity = readFileSync(resolve(APP, 'java/fr/emse/canari/MainActivity.kt'), 'utf8');
+const contract = JSON.parse(
+  readFileSync(resolve(here, '../../../../libs/contracts/android-page-bridges.json'), 'utf8')
+) as {
+  port: string;
+  bridges: Record<string, Record<string, { args: string[]; ask?: boolean; internal?: boolean }>>;
+};
 
 type Install = (win: Record<string, unknown>, names: string[]) => void;
 const load = new Function(
@@ -233,5 +239,75 @@ describe('the Kotlin side agrees with the shim (read as text)', () => {
     expect(body).toContain('WebViewFeature.DOCUMENT_START_SCRIPT');
     expect(body).toMatch(/if \(!listener \|\| !documentStart\) \{\s*Log\.e\([\s\S]*?return\s*\}/);
     expect(body).not.toContain('addJavascriptInterface(');
+  });
+});
+
+describe('one contract (libs/contracts/android-page-bridges.json) for the shim and the dispatch', () => {
+  it('the shim defines exactly the bridges and methods of the contract, asks included', () => {
+    expect(Object.keys(CANARI_BRIDGE_SPEC).sort()).toEqual(Object.keys(contract.bridges).sort());
+    for (const [bridge, methods] of Object.entries(contract.bridges)) {
+      const callable = Object.entries(methods).filter(([, m]) => !m.internal);
+      const fire = callable.filter(([, m]) => !m.ask).map(([n]) => n);
+      const ask = callable.filter(([, m]) => m.ask).map(([n]) => n);
+      expect([...(CANARI_BRIDGE_SPEC[bridge].fire ?? [])].sort(), `${bridge} fire`).toEqual(
+        fire.sort()
+      );
+      expect([...(CANARI_BRIDGE_SPEC[bridge].ask ?? [])].sort(), `${bridge} ask`).toEqual(
+        ask.sort()
+      );
+    }
+  });
+
+  it('the dispatch reads every argument at the contract index with the contract type', () => {
+    const accessor: Record<string, string> = { string: 'str', int: 'int', bool: 'bool' };
+    for (const [bridge, methods] of Object.entries(contract.bridges)) {
+      const start = mainActivity.indexOf(`"${bridge}" -> `);
+      const next = mainActivity.indexOf('\n            "canari', start + 1);
+      const block = mainActivity.slice(start, next === -1 ? undefined : next);
+      for (const [method, spec] of Object.entries(methods)) {
+        if (spec.internal) continue;
+        const line = block.split('\n').find((l) => l.trim().startsWith(`"${method}" ->`));
+        expect(line, `${bridge}.${method} has a dispatch line`).toBeDefined();
+        const read = [...line!.matchAll(/\bc\.(str|int|bool)\((\d+)\)/g)].map(
+          (m) => `${m[1]}(${m[2]})`
+        );
+        expect(read, `${bridge}.${method} arguments`).toEqual(
+          spec.args.map((t, i) => `${accessor[t]}(${i})`)
+        );
+      }
+    }
+  });
+
+  it('a call is dispatched only after its signature was checked against the table', () => {
+    expect(mainActivity).toContain('!call.matchesSignature() || !dispatchPageBridgeCall(call)');
+  });
+
+  it('the port is the contract\u0027s', () => {
+    expect(contract.port).toBe('canariBridge');
+    expect(shimSource).toContain('win.canariBridge');
+  });
+});
+
+describe('the shim stays out of every frame but the top one', () => {
+  it('a same-origin iframe gets no bridge, posts nothing and says nothing', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const posted: string[] = [];
+    const parent = {};
+    const frame: Record<string, unknown> = {
+      top: parent,
+      canariBridge: { postMessage: (s: string) => posted.push(s) },
+    };
+    canariBridgesInstall(frame, ALL);
+    expect(frame.canariTheme).toBeUndefined();
+    expect(frame.__canariBridgeAnswer).toBeUndefined();
+    expect(posted).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('the top frame (top === itself) installs as usual', () => {
+    const win: Record<string, unknown> = { canariBridge: { postMessage: () => {} } };
+    win.top = win;
+    canariBridgesInstall(win, ALL);
+    expect(win.canariTheme).toBeDefined();
   });
 });

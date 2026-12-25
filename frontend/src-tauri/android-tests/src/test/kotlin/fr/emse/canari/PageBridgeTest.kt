@@ -1,12 +1,18 @@
 package fr.emse.canari
 
+import fr.emse.canari.bridge.ArgType
+import fr.emse.canari.bridge.PAGE_BRIDGE_ASKS
+import fr.emse.canari.bridge.PAGE_BRIDGE_METHODS
 import fr.emse.canari.bridge.PageBridgeMessage
 import fr.emse.canari.bridge.answerScript
 import fr.emse.canari.bridge.pageBridgeMessageAccepted
+import fr.emse.canari.bridge.matchesSignature
 import fr.emse.canari.bridge.pageBridgeScript
 import fr.emse.canari.bridge.parsePageBridgeMessage
 import fr.emse.canari.bridge.ringerModeScript
 import fr.emse.canari.mail.mailBridgeOrigins
+import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -87,8 +93,87 @@ class PageBridgeTest {
 
     @Test
     fun theScriptsTheShellRunsInThePageCarryNumbersAndBooleansOnly() {
-        assertEquals("window.__canariRinger=2;", ringerModeScript(2))
-        assertEquals("window.__canariRinger=-1;", ringerModeScript(-1))
+        assertEquals("window.__canariRinger=2;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(2))
+        assertEquals("window.__canariRinger=-1;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(-1))
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(3,true);", answerScript(3, true))
+    }
+
+    // ---- the shared contract: libs/contracts/android-page-bridges.json ----
+
+    private fun contract(): JSONObject =
+        JSONObject(File(System.getProperty("user.dir"), "../../../libs/contracts/android-page-bridges.json").readText())
+
+    private fun typeOf(name: String): ArgType = when (name) {
+        "string" -> ArgType.STRING
+        "int" -> ArgType.INT
+        "bool" -> ArgType.BOOL
+        else -> throw AssertionError("unknown argument type $name")
+    }
+
+    private fun sample(t: ArgType): String = when (t) {
+        ArgType.STRING -> "\"x\""
+        ArgType.INT -> "7"
+        ArgType.BOOL -> "true"
+    }
+
+    private fun wrong(t: ArgType): String = when (t) {
+        ArgType.STRING -> "1"
+        ArgType.INT -> "\"x\""
+        ArgType.BOOL -> "\"true\""
+    }
+
+    private fun message(bridge: String, method: String, args: List<String>, ask: Boolean) =
+        """{"b":"$bridge","m":"$method","a":[${args.joinToString(",")}]${if (ask) ""","i":5""" else ""}}"""
+
+    private fun call(text: String) = (parsePageBridgeMessage(text) as PageBridgeMessage.Call).call
+
+    @Test
+    fun theKotlinTableIsTheContract() {
+        val bridges = contract().getJSONObject("bridges")
+        assertEquals(bridges.keySet(), PAGE_BRIDGE_METHODS.keys)
+        for (bridge in bridges.keySet()) {
+            val methods = bridges.getJSONObject(bridge)
+            assertEquals("methods of $bridge", methods.keySet(), PAGE_BRIDGE_METHODS.getValue(bridge).keys)
+            for (method in methods.keySet()) {
+                val spec = methods.getJSONObject(method)
+                val types = (0 until spec.getJSONArray("args").length()).map { typeOf(spec.getJSONArray("args").getString(it)) }
+                assertEquals("$bridge.$method", types, PAGE_BRIDGE_METHODS.getValue(bridge).getValue(method))
+                assertEquals("$bridge.$method asks", spec.optBoolean("ask", false), (bridge to method) in PAGE_BRIDGE_ASKS)
+            }
+        }
+    }
+
+    @Test
+    fun everyContractMethodDecodesWithItsTypesAndOnlyWithThem() {
+        val bridges = contract().getJSONObject("bridges")
+        var checked = 0
+        for (bridge in bridges.keySet()) {
+            val methods = bridges.getJSONObject(bridge)
+            for (method in methods.keySet()) {
+                val spec = methods.getJSONObject(method)
+                val types = (0 until spec.getJSONArray("args").length()).map { typeOf(spec.getJSONArray("args").getString(it)) }
+                val ask = spec.optBoolean("ask", false)
+                assertTrue("$bridge.$method", call(message(bridge, method, types.map(::sample), ask)).matchesSignature())
+                // An id on a notification, or none on a request, is refused.
+                assertFalse("$bridge.$method id", call(message(bridge, method, types.map(::sample), !ask)).matchesSignature())
+                // One argument short or over.
+                if (types.isNotEmpty()) assertFalse("$bridge.$method short", call(message(bridge, method, types.dropLast(1).map(::sample), ask)).matchesSignature())
+                assertFalse("$bridge.$method over", call(message(bridge, method, types.map(::sample) + "1", ask)).matchesSignature())
+                // Each argument of another type, one at a time: refused, never coerced.
+                for (i in types.indices) {
+                    val args = types.mapIndexed { j, t -> if (j == i) wrong(t) else sample(t) }
+                    assertFalse("$bridge.$method arg $i", call(message(bridge, method, args, ask)).matchesSignature())
+                }
+                checked++
+            }
+        }
+        assertTrue("the contract is not empty", checked > 20)
+    }
+
+    @Test
+    fun anIntegerIsNeverAFractionAndAnUnknownMethodIsRefused() {
+        assertFalse(call("""{"b":"canariBack","m":"setOverlayDepth","a":[1.5]}""").matchesSignature())
+        assertFalse(call("""{"b":"canariBack","m":"nope","a":[]}""").matchesSignature())
+        assertFalse(call("""{"b":"canariMail","m":"set","a":["x"]}""").matchesSignature())
     }
 }

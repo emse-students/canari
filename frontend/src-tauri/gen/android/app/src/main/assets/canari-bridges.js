@@ -11,7 +11,7 @@
  * THREE THINGS ARE NOT A PLAIN CALL, because a web message is one-way:
  * - `canariAudio.ringerMode()` returns the value the shell PUSHED (`window.__canariRinger`, set by
  *   `MainActivity` at the page's `hello` and at every ringer change). Before the first push it is
- *   RINGER_UNTOLD (-2): the page plays the tone and says so once, it never guesses a mode.
+ *   RINGER_UNTOLD (-2): an app tone asked then WAITS for the `canari:ringer` event that follows each push.
  * - `canariAudio.pullMediaVolume()` asks the shell to dispatch the `canari-device-volume` event
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
  * - `canariCall.isDndRegrantOwed()` returns a Promise<boolean>, answered by the shell through
@@ -47,6 +47,9 @@ var CANARI_BRIDGE_SPEC = {
 // It is called by the script `MainActivity` appends (`pageBridgeScript`), not from this file.
 // oxlint-disable-next-line no-unused-vars
 function canariBridgesInstall(win, names) {
+  // THE TOP FRAME ONLY: document-start scripts match an origin, not a frame, so a same-origin iframe
+  // also receives this file. It gets no bridge and posts nothing (the shell would drop it and log).
+  if (win.top !== undefined && win.top !== win) return;
   var portSaid = false;
   var nextId = 1;
   var pending = {};
