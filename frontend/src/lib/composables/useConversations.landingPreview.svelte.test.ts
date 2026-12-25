@@ -449,4 +449,35 @@ describe('the tapped message is drawn after the device is confirmed, and never t
     expect(row?.conversationType).toBe('direct');
     expect(row?.directPeerId).toBe('peer-1');
   });
+
+  it('a login that ends while the stored row is read gets no row back (round 8)', async () => {
+    const convs = useConversations();
+    const ID = 'e4c1f0aa-0000-4000-8000-0000000000f4';
+    let current = true;
+    const storage = {
+      getConversation: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockImplementation(async () => {
+          // The login is withdrawn (a discard already ran) while this read is in flight.
+          current = false;
+          return { id: ID, name: `${USER}::peer-1`, lifecycle: 'pending', updatedAt: 1_000 };
+        }),
+      getMessagesPage: vi.fn(async () => []),
+    } as never;
+    const msg = { ...PUSHED, id: 'p2', conversationId: ID };
+    notifNav.navigate(ID, 'tap');
+
+    await convs.previewLandingTarget({
+      ...previewInput(storage),
+      isCurrent: () => current,
+      takePushCache: async () => ({
+        messages: [msg as never],
+        placeholders: new Map([[ID, { name: ID, contactName: ID, updatedAt: 3_000 } as never]]),
+      }),
+    });
+
+    expect(convs.conversations.has(ID)).toBe(false);
+    expect(convs.landingPreviewKey).not.toBe(ID);
+  });
 });

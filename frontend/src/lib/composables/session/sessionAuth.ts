@@ -254,7 +254,7 @@ import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
 import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
 import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
 import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
-import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import { holdsOrUnknown, mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/openExternal';
@@ -1713,7 +1713,7 @@ export async function loginImpl(
       storage,
       ctx.getUserId(),
       mayWritePlaintext,
-      (groupId) => ctx.ensureMls().getLocalGroups().includes(groupId)
+      (groupId) => holdsOrUnknown(ctx.ensureMls(), groupId)
     ).catch((e: unknown) => {
       // The push cache is best effort, but a failed take is the whole reason the tapped message is
       // not on screen: said, not swallowed.
@@ -3035,7 +3035,7 @@ export async function loginImpl(
           cb.conversations,
           ctx.getUserId(),
           fcmInjected.placeholders,
-          (groupId) => mlsService.getLocalGroups().includes(groupId)
+          (groupId) => holdsOrUnknown(mlsService, groupId)
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }

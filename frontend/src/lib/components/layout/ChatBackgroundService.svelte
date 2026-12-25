@@ -250,7 +250,7 @@
   import IncomingShareHost from './IncomingShareHost.svelte';
   import { warnIfSiblingDeviceInCall } from '$lib/utils/callPresence';
   import { callsAvailableAnswered } from '$lib/utils/callsAvailability';
-  import { mergeFcmMessagesAndAnnounce } from '$lib/utils/chat/fcmMemoryMerge';
+  import { holdsOrUnknown, mergeFcmMessagesAndAnnounce } from '$lib/utils/chat/fcmMemoryMerge';
   import { subscribeTabMessageUpdates } from '$lib/mls-client/tabMessageSync';
   import { serveDelegatedCommits } from '$lib/utils/chat/tabCommitDelegation';
   import { frameHandoverExecutors } from '$lib/mls-client/frameFromAnyTab';
@@ -2358,7 +2358,7 @@
         storage,
         selfId,
         () => true,
-        (groupId) => globalSession.ensureMls().getLocalGroups().includes(groupId)
+        (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
       ).catch((e: unknown) => {
         // Acknowledged only after its writes: what was taken is handed over again at the next take.
         console.error(`[FCM_CACHE] ${reason} - the take failed, handed over again at the next:`, e);
@@ -2377,7 +2377,7 @@
         selfId,
         injected.placeholders,
         (groupId) => globalSession.ensureMls().notifyConversationAvailable(groupId),
-        (groupId) => globalSession.ensureMls().getLocalGroups().includes(groupId)
+        (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
       );
     } finally {
       globalConvs.endConversationSource();

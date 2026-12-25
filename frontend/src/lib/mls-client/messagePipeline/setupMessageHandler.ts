@@ -2303,7 +2303,8 @@ async function upsertConversation(
   }
   // A stored DM row of the joined group is put right by the one direct-row invariant
   // (`reconfirmDirectRowFromTree`) WHATEVER the Welcome's flag says (`isGroup: true` included): only
-  // a third-party tree re-types it as a group, an incomplete or unreadable one leaves it.
+  // a third-party tree re-types it as a group, as does an incomplete one naming ONE other user than
+  // its peer; any other incomplete or unreadable tree leaves it.
   if (!isDirect) {
     await reconfirmDirectRowFromTree(
       deps.mlsService,
@@ -2446,18 +2447,26 @@ async function upsertConversation(
         deps.log(
           `[WELCOME] ${oldId.slice(0, 8)}... was deleted or re-typed while its stored message count was read - not re-keyed`
         );
+        // A row already drawn under the joined group (a placeholder) keeps its messages and watermarks.
+        const prior = conversations.get(joinedGroupId);
         conversations.set(
           joinedGroupId,
           buildConversationRow({
             id: joinedGroupId,
             lifecycle: 'active',
+            ...(prior ? { existing: prior } : {}),
             identity: {
               conversationType: 'direct',
               contactName: displayName,
               displayName,
               directPeerId,
             },
-            ...(seed !== undefined ? { lastMessageAt: seed, admittedAt: seed } : {}),
+            ...((prior?.lastMessageAt || seed) !== undefined
+              ? { lastMessageAt: prior?.lastMessageAt || seed }
+              : {}),
+            ...((prior?.admittedAt ?? seed) !== undefined
+              ? { admittedAt: prior?.admittedAt ?? seed }
+              : {}),
           })
         );
         await saveConversation(joinedGroupId).catch((e: unknown) => {

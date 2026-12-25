@@ -2119,6 +2119,18 @@ export function useConversations() {
         });
         holds = () => false;
       }
+      // THE READ WAS AN AWAIT: the login may have ended (a discard already ran) or the landing been
+      // left meanwhile, and a merge now would put decrypted plaintext back with nobody to remove it.
+      if (
+        (input.isCurrent && !input.isCurrent()) ||
+        notifNav.pending !== targetId ||
+        conversations.has(targetId)
+      ) {
+        input.log(
+          `[LANDING_PREVIEW] ${targetId.slice(0, 8)} pushed message(s) not drawn: the login or the landing moved on while the stored row was read`
+        );
+        return;
+      }
     }
     const merged = mergeFcmMessagesIntoConversations(
       mine,

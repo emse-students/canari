@@ -194,7 +194,7 @@ describe('the preview writes plaintext only once the device is confirmed', () =>
       'if (!(await deviceConfirmation) || !mayWritePlaintext()) return null;'
     );
     expect(loginBody).toContain(
-      'mayWritePlaintext,\n      (groupId) => ctx.ensureMls().getLocalGroups().includes(groupId)\n    ).catch('
+      'mayWritePlaintext,\n      (groupId) => holdsOrUnknown(ctx.ensureMls(), groupId)\n    ).catch('
     );
   });
 

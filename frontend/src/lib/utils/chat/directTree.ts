@@ -9,7 +9,7 @@ import { treeGenerationOf } from './groupTreeMembers';
 export type DirectTreeVerdict =
   /** The tree is this account plus exactly one peer: a DM with `peer`. */
   | { state: 'confirmed'; peer: string }
-  /** POSITIVE evidence of a group (two users other than this account): the ONLY state that re-types a row. */
+  /** POSITIVE evidence of a group (two users other than this account): re-types a row (as does an incomplete tree naming one OTHER user). */
   | { state: 'third-party' }
   /** A side is missing (revoked peer device, own eviction): proves nothing against a DM, nothing is confirmed. */
   | { state: 'incomplete'; lone?: string }
@@ -116,7 +116,7 @@ export type DirectReconfirmOutcome =
   | 'confirmed'
   /** The tree confirms a DM with ANOTHER peer than the row's: the row takes the tree's peer. */
   | 'repeered'
-  /** The tree holds two users besides this account: the row is a group. */
+  /** The tree holds two users besides this account, or names ONE user who is not the row's peer: the row is a group. */
   | 'retyped'
   /** A side of the 1:1 is missing, or the tree could not be read: the row is left as it is. */
   | 'left'
@@ -151,9 +151,9 @@ export function forgetDirectReconfirmations(groupId?: string): void {
  * server's name or `isGroup` flag. Every place a held direct row is known, or becomes held, calls this
  * (discovery of a known row, the boot repair, the READD join, the Welcome and the held-group row
  * write, see chat-group-lifecycle.md): `confirmed` keeps the row, or takes the tree's peer (keeping
- * its watermarks); ONLY `third-party` (two users besides this account) re-types it as a group;
- * `incomplete` (a revoked peer device, this account's own eviction) and `unreadable` leave it,
- * logged once.
+ * its watermarks); ONLY `third-party` (two users besides this account) or an `incomplete` tree
+ * naming ONE user who is not the row's peer re-types it as a group; any other `incomplete` (a revoked
+ * peer device, this account's own eviction) and `unreadable` leave it, logged once.
  *
  * COST: a confirmed row is memoised at the group's tree-change generation (`noteGroupTreeChanged`:
  * every commit and Welcome) AND its MLS epoch, so a sweep re-reads only the groups whose tree changed. The row is RE-READ after the await (a live delivery may have written it,

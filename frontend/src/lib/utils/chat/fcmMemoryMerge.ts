@@ -1,5 +1,6 @@
 import type { StoredMessage } from '$lib/db';
 import type { Conversation } from '$lib/types';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { advanceLastMessageAt, compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { mapStoredMessagesToChatMessages } from '$lib/utils/chat/history';
 import { shouldUpgradeMessage, mergeMessageUpgrade } from '$lib/utils/chat/messageMerge';
@@ -15,6 +16,18 @@ import { countingReadPoint, isUnreadForUser } from '$lib/utils/chat/readState';
  * later, never the push's flag.
  */
 export const HOLDING_UNKNOWN = (): boolean => true;
+
+/**
+ * Whether a group counts as held for the push placeholders: an UNKNOWN held list (the state is not
+ * loaded yet) is treated as held, so the placeholder is neutral and the tree decides later - the same
+ * answer in memory and in storage.
+ */
+export function holdsOrUnknown(
+  mls: Pick<IMlsService, 'heldGroupsKnown' | 'getLocalGroups'>,
+  groupId: string
+): boolean {
+  return !mls.heldGroupsKnown() || mls.getLocalGroups().includes(groupId);
+}
 
 /**
  * Merges FCM-cached messages into the in-memory conversation map.

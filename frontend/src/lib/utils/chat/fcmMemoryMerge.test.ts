@@ -27,7 +27,11 @@ vi.mock('$lib/utils/sessionLog', async (importOriginal) => ({
   appendLog: vi.fn(),
 }));
 
-import { mergeFcmMessagesAndAnnounce, mergeFcmMessagesIntoConversations } from './fcmMemoryMerge';
+import {
+  holdsOrUnknown,
+  mergeFcmMessagesAndAnnounce,
+  mergeFcmMessagesIntoConversations,
+} from './fcmMemoryMerge';
 
 /** A cached message as `consumeFcmCache` hands it over, with a real serialized envelope. */
 const message = (over: Partial<StoredMessage> = {}): StoredMessage => ({
@@ -335,5 +339,15 @@ describe('a salon id is not an FCM-merge destination', () => {
     );
     expect(merged).toBe(0);
     expect(conversations.get('channel_c1')?.messages).toEqual([]);
+  });
+});
+
+describe('holdsOrUnknown', () => {
+  it('treats an UNKNOWN held list as held (neutral), and otherwise asks the list', () => {
+    const mls = (known: boolean, held: string[]) =>
+      ({ heldGroupsKnown: () => known, getLocalGroups: () => held }) as never;
+    expect(holdsOrUnknown(mls(false, []), 'g')).toBe(true);
+    expect(holdsOrUnknown(mls(true, ['g']), 'g')).toBe(true);
+    expect(holdsOrUnknown(mls(true, ['x']), 'g')).toBe(false);
   });
 });
