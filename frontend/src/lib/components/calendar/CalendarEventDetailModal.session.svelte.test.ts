@@ -25,6 +25,25 @@ vi.mock('$lib/associations/api', async (orig) => {
   };
 });
 
+// The modal reads the participation state and the reminder default (#5334): mocked, as the
+// neighbouring modal tests do, so no test dials the network (the no-real-network guard).
+vi.mock('$lib/calendar/eventParticipation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/calendar/eventParticipation')>()),
+  getReminderDefault: vi.fn(async () => ({ reminderMinutes: null })),
+  getParticipationState: vi.fn(async () => ({
+    mode: 'none',
+    limit: null,
+    count: 0,
+    full: false,
+    joined: false,
+    reminderMinutes: null,
+    defaultReminderMinutes: null,
+    canSeeList: false,
+    over: false,
+    linkedFormId: null,
+  })),
+}));
+
 import CalendarEventDetailModal from './CalendarEventDetailModal.svelte';
 
 // happy-dom's Web Animations reject when cancelled (the modal's leave transition): a stand-in whose
