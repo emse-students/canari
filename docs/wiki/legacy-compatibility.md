@@ -2132,3 +2132,8 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 (#5222) made the client read a community by its id; builds before it still ask by slug.
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
+
+### 2026-12-24 - the full push path, for a device below `wakeVersion` 2 (WP-W7)
+
+**Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`), the `legacyTitle` / `legacyBody` shim and `platform_config.push_mode = 'full'` in chat-delivery; every send takes them for a token below the version its wake needs.
+**Not retired (decided 2026-12-24, the owner's every-push-in-wake decision):** the 2026-12-22 production counts were android 86 at version 1 and ios 165 at version 0, against 77 and 65 at version 2, and the floor reaches only the client. **Removal condition:** both readings of [content-free-push section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) hold, written dated below, run with `tools/read-only-sql/push-wake-floor.sql`; then WP-W7 deletes the builders, the shim and the switch.

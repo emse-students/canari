@@ -51,10 +51,7 @@ who wrote it. Social text is not end-to-end encrypted at all (the server holds i
 the push is the ONLY place a third party reads it. The register's section 8 lists the same
 ([register-of-processing](../compliance/register-of-processing.md#8-processors-and-recipients)).
 
-**The step-1 wake changes only the first row.** A device on `push_mode=wake` still receives every
-salon, social, reaction, join-ask, welcome-request-pending and call push in full - so the "Google and Apple see nothing" claim is
-true for DMs and group conversations only, and the register update (reading 5 of the backlog entry)
-must say so.
+**This table is the 2026-11-04 reading; today (2026-12-24) the wake covers every row but the rings.** Since WP-W3 (envelopes) and WP-W3b, a device at `wakeVersion >= 2` on `push_mode=wake` is sent a wake for salons, social, reactions, join asks and the welcome nudge too (section 12); only the call rings and ring ends keep leaving as ids (section 6), and a device below version 2 keeps the full push until the full path is retired (section 8.1).
 
 ## 2. The target
 
@@ -598,7 +595,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 | WP-W4 | **BUILT 2026-12-16, not yet read on a phone** ([as built](#wp-w4-as-built-2026-12-16)). Android: envelope wakes (`envelopeId` -> fetch -> `dispatchPush`), the notification tag = `envelopeId` so a repeat answer redraws and never adds, the account bound at arrival and checked at dispatch, `PUSH_WAKE_DECLARED.android = 2` | `:app:compileArmDebugKotlin`; JVM tests (`WakeAnswerTest` for `push`, a repeated answer for one `envelopeId` drawing one notification, `WakeOrderTest` for an envelope ticket between a Welcome and its salon, a switch between arrival and dispatch); vitest `pushWakeCompiled.test.ts` extended; then on the Mi 9T: a salon text, a comment, a chat reaction, each with content; the blind-banner `not-inlined` reason reads zero on wake |
 | WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet read| **BUILT 2026-12-19, switch untouched, not yet read on an iPhone** ([as built](content-free-push-wp-w5.md)). iOS: envelope wakes in the extension and in `canari_push.mm`, applying the answer's `presentation` (thread, sound, interruption level), the first-unlock cause evidence, `PUSH_WAKE_DECLARED.ios = 2`; as built there is no identifier = `envelopeId` (the extension cannot set it: the post replaces in place by `collapseId` removal) and the run's trace kind is the fetched type | the compile-only iOS job ([p2](../cicd.md#a-pull-request-compiles-the-ios-app-unsigned-compile-ios-app-2026-11-04)) green; iPhone 12: reading 2 of the backlog entry for DMs, then salons and social, `[NSE_OUTCOME] kind=channel outcome=decrypted` (the kind is the fetched type), `peakMB` read for the largest salon; two reactions to one post and two salon messages stack under ONE thread each with their own sounds (the grouping a full push gives today) |
 | WP-W6 | **BUILT 2026-11-17** (section 6): `call_ring_end` drops `groupId` (N2: the ring itself is unchanged) | jest: the ring-end payload's keys are exactly `type`, `callId`, `reason`; the Android and iOS ring-end handlers find the ring by `callId` alone (a test that would fail if either still read `groupId`); one ring hung up by the caller, read on both phones locked |
-| WP-W7 | Retire the `full` path (N3): raise `minClientVersion` to the first stable declaring version 2 on both platforms; the register and the privacy policy say "a wake-up and an opaque id" for every push but a ring | the two readings of section 8.1 under their thresholds, written into the `legacy-compatibility.md` row; then the full builders, `push_mode` and the legacy-sentence shim deleted in one pull request |
+| WP-W7 | (readings: `tools/read-only-sql/push-wake-floor.sql`, section 12) Retire the `full` path (N3): raise `minClientVersion` to the first stable declaring version 2 on both platforms; the register and the privacy policy say "a wake-up and an opaque id" for every push but a ring | the two readings of section 8.1 under their thresholds, written into the `legacy-compatibility.md` row; then the full builders, `push_mode` and the legacy-sentence shim deleted in one pull request |
 
 ## 11. Open questions
 
@@ -629,3 +626,14 @@ install on the shared host, so the host owner's written agreement comes first (b
 ## A reaction push from a native app used to go to the app itself (fixed 2026-12-11)
 
 `notifyReaction` called `apiFetch('/api/mls/notify-reaction')` with a relative url. On the web that is same-origin and worked; on Android (`http://tauri.localhost`) and iOS (`tauri://localhost`) it resolved against the local asset server, which answers 200 (SPA fallback) in a few ms, so the client logged a success while no request reached nginx or the controller. Every reaction push in production therefore came from a web reactor. The call now uses `deliveryUrl()`, and `apiFetch` throws `RelativeApiUrlError` (and logs an error naming the url) for any url without a scheme, so the class cannot recur silently. Test: `apiFetch.test.ts` and `chat/reactionNotify.test.ts`.
+
+## 12. Every push in wake mode (owner, 2026-12-24)
+
+**Decision:** all pushes go to wake mode, salons and social (posts, comments, mentions) included, on Android and iOS, so Google and Apple see no content and the preview stays identical for the user ([decisions](../decisions/2026-12-24/hardening-decisions-of-2026-12-24.md), item f). **What the code already did, read 2026-12-24:** both locks of section 8 cover every `sendPushToUser` push (`envelopesForWake`), both clients declare version 2 (`PUSH_WAKE_DECLARED`), and the preview comes from the envelope fetch, so nothing was left to build for a current client.
+
+**What this change built:**
+
+- **A new estate is born in `wake`**: migration 054 sets the column default to `wake`, core's `DEFAULT_ROW` and the entity agree, and chat-delivery reads an absent row as `wake` (the value the row is created with, still accused once at ERROR). The existing rows are untouched: production and dev keep what the admin picker holds, and `/admin/platform` still reverts to `full` at once.
+- **The retirement readings are one file**: `tools/read-only-sql/push-wake-floor.sql` holds the section 8.1 token count, the day-by-day share of sends that still left in full (read from `push_delivery_daily`, `accepted - woken`, so it survives a deploy where the log grep did not) and the G6 query with the `foreground` term.
+
+**What stays, and why (the full path is NOT removed).** A device below version 2 is sent the full push, and that population is not few: on 2026-12-22 the production rows were android 86 at version 1 (below the `1.12.0` floor, still registering because the floor is enforced in the client only) against 77 at version 2, and ios 165 at version 0 against 65 at version 2. Removing the builders now would silence those devices, so WP-W7 waits for the two readings of section 8.1 on seven consecutive days, run with the file above. The rings stay ids-only (N2).
