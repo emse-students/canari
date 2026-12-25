@@ -35,7 +35,7 @@ vi.mock('$lib/associations/api', async (orig) => ({
 
 vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
 vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
-import { armOwedWrites, disarmOwedWrites } from '../../../test/armOwedWrites';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 
 afterAll(adoptTransitionAnimations());
 
@@ -43,14 +43,14 @@ const mounted: Record<string, unknown>[] = [];
 const DRAFT_KEY = ACCOUNT_KEY.localDraft('user-a', 'post-edit:p1');
 
 beforeEach(() => {
-  armOwedWrites('user-a');
+  signInForOwedWrites('user-a');
   localStorage.setItem('canari_saved_user', 'user-a');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
-  disarmOwedWrites();
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updatePost.mockReset();

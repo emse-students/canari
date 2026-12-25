@@ -85,7 +85,7 @@ vi.mock('$lib/associations/api', async (orig) => ({
 
 vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
 vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
-import { armOwedWrites, disarmOwedWrites } from '../../../test/armOwedWrites';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 
 afterAll(adoptTransitionAnimations());
 
@@ -100,7 +100,7 @@ const KEPT = {
 };
 
 beforeEach(() => {
-  armOwedWrites('user-a');
+  signInForOwedWrites('user-a');
   localStorage.setItem('canari_saved_user', 'user-a');
   URL.createObjectURL = vi.fn(() => 'blob:preview');
   URL.revokeObjectURL = vi.fn();
@@ -109,7 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  disarmOwedWrites();
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   env.updatePost.mockReset();

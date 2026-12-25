@@ -35,16 +35,16 @@ vi.mock('$lib/associations/api', async (orig) => ({
 
 vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
 vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
-import { armOwedWrites, disarmOwedWrites } from '../../../test/armOwedWrites';
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
 
 afterAll(adoptTransitionAnimations());
 
 const mounted: Record<string, unknown>[] = [];
 
-beforeEach(() => armOwedWrites('user-a'));
+beforeEach(() => signInForOwedWrites('user-a'));
 
 afterEach(() => {
-  disarmOwedWrites();
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updatePost.mockClear();
