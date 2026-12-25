@@ -142,3 +142,29 @@ export function treeIsOnlyUser(leafIdentities: readonly string[], userId: string
     leafIdentities.every((leaf) => canonicalUserOf(leaf) === wanted)
   );
 }
+
+/**
+ * The ONE peer of a direct conversation, read from the MLS tree alone: `userId` plus exactly one other
+ * user, every leaf one of the two, and `userId` itself holding a leaf. Any other shape (a third user,
+ * no peer, a leaf that names nobody, a tree without this account) is `null`: the tree does not confirm
+ * a DM. A name or a label the server attached never reaches this; the leaves are the group's own
+ * members, authenticated by MLS.
+ */
+export function directPeerOfTree(leafIdentities: readonly string[], userId: string): string | null {
+  const me = canonicalUserId(userId);
+  if (me === '') return null;
+  let peer: string | null = null;
+  let holdsMe = false;
+  for (const leaf of leafIdentities) {
+    const user = canonicalUserOf(leaf);
+    if (user === null || user === '') return null;
+    if (user === me) {
+      holdsMe = true;
+    } else if (peer === null) {
+      peer = user;
+    } else if (peer !== user) {
+      return null;
+    }
+  }
+  return holdsMe ? peer : null;
+}

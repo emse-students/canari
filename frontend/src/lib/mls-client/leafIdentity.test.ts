@@ -4,6 +4,7 @@ import {
   canonicalUserId,
   canonicalUserOf,
   deviceIdOfLeaf,
+  directPeerOfTree,
   sameDeviceIdentity,
   treeHoldsDevice,
   treeHoldsUser,
@@ -114,5 +115,18 @@ describe('leafIdentity - whether a tree holds any leaf of a user', () => {
   it('holds nobody for an empty user id or an empty tree', () => {
     expect(treeHoldsUser(['me:self'], '')).toBe(false);
     expect(treeHoldsUser([], 'peer')).toBe(false);
+  });
+});
+
+describe('directPeerOfTree', () => {
+  it('names the one peer of a me-plus-peer tree, several devices each', () => {
+    expect(directPeerOfTree(['ME', 'me:dev1', 'Peer', 'peer:dev2'], 'me')).toBe('peer');
+  });
+  it('is null for a third user, no peer, no leaf of this account, or an empty tree', () => {
+    expect(directPeerOfTree(['me', 'a', 'b'], 'me')).toBeNull();
+    expect(directPeerOfTree(['me'], 'me')).toBeNull();
+    expect(directPeerOfTree(['a'], 'me')).toBeNull();
+    expect(directPeerOfTree([], 'me')).toBeNull();
+    expect(directPeerOfTree(['me', ''], 'me')).toBeNull();
   });
 });

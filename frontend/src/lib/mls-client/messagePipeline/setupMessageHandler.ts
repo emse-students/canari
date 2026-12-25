@@ -6,7 +6,6 @@ import {
   isDirectConversationWith,
   moveDirectConversationRows,
   parseDirectPeerFromName,
-  resolveDirectPeerId,
   restoredConversationRow,
   retypedAsGroup,
   selfConversationIdentity,
@@ -16,6 +15,7 @@ import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
+import { directTreeVerdict } from '$lib/utils/chat/directTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -2238,28 +2238,26 @@ async function upsertConversation(
     directPeerId = peerFromName;
   }
 
-  // Guard against DM with oneself (missing metadata + sender === self, or a malformed
-  // self-only group name). Try the migrated convo's known peer first, then the authoritative
-  // MLS roster; only give up (treat as group) when the peer truly cannot be resolved.
-  if (isDirect && (!directPeerId || directPeerId === userId.toLowerCase())) {
-    const migrated = conversations.get(joinedGroupId);
-    const existing = (migrated?.directPeerId ?? migrated?.contactName ?? '').toLowerCase();
-    if (existing && existing !== userId.toLowerCase()) {
-      directPeerId = existing;
-    } else {
-      const fromRoster = await resolveDirectPeerId(
-        deps.mlsService,
-        joinedGroupId,
-        directKey,
-        userId,
-        deps.log
-      );
-      if (fromRoster) {
-        directPeerId = fromRoster;
-      } else {
-        isDirect = false;
-        directPeerId = '';
+  // THE TREE DECIDES, NEVER THE NAME (review of #5283). What the server supplied - the `isGroup`
+  // flag and the `self::peer` name - only says a DM is a candidate. It becomes a DM, and the row of
+  // the real conversation with that peer may be adopted, only when the joined group's own MLS tree
+  // is this account plus exactly one peer; the peer is that tree's, not the name's. A forged
+  // `me::alice` onto a tree with no leaf of Alice is a group: no existing row is re-keyed.
+  if (isDirect) {
+    const verdict = await directTreeVerdict(deps.mlsService, joinedGroupId, userId);
+    if (verdict.state === 'confirmed') {
+      if (directPeerId && directPeerId.toLowerCase() !== verdict.peer) {
+        deps.log(
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... the server named peer ${directPeerId.slice(0, 8)}... but the tree holds ${verdict.peer.slice(0, 8)}...: the tree's peer is used`
+        );
       }
+      directPeerId = verdict.peer;
+    } else {
+      deps.log(
+        `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM but its tree does not confirm it (${verdict.state}): treated as a group, no existing row is adopted`
+      );
+      isDirect = false;
+      directPeerId = '';
     }
   }
 
