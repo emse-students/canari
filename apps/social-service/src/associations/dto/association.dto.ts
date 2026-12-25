@@ -18,6 +18,10 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import {
+  PARTICIPATION_MODES,
+  type ParticipationMode,
+} from '../../event-participation/event-participation';
 import { Type } from 'class-transformer';
 import { InstitutionReachDto } from '../../spaces/institution-reach.dto';
 import {
@@ -417,6 +421,18 @@ export class CreateAssociationCalendarEventDto {
   @ArrayMaxSize(10)
   @IsUUID('all', { each: true })
   coOwnerIds?: string[];
+
+  /** The organiser's setting "Inscription" (migration 250): `none`, `simple` or `form`. */
+  @IsOptional()
+  @IsIn(PARTICIPATION_MODES)
+  participationMode?: ParticipationMode;
+
+  /** The seat limit of "simple" mode, per session. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  participantLimit?: number;
 }
 
 export class UpdateAssociationCalendarEventDto {
@@ -487,6 +503,19 @@ export class UpdateAssociationCalendarEventDto {
   @IsOptional()
   @IsEnum(AssociationCalendarEventPresentation)
   presentation?: AssociationCalendarEventPresentation;
+
+  /** The organiser's "Inscription" (migration 250); absent leaves it unchanged (an older client). */
+  @IsOptional()
+  @IsIn(PARTICIPATION_MODES)
+  participationMode?: ParticipationMode;
+
+  /** The seat limit of "simple" mode; `null` removes it, absent leaves it unchanged. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  participantLimit?: number | null;
 }
 
 /**

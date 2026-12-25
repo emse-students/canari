@@ -98,6 +98,7 @@
     toUpdatePayload,
     type EventFormValues,
   } from '$lib/calendar/eventForm';
+  import { getParticipationState } from '$lib/calendar/eventParticipation';
   import { daySquareDate } from '$lib/calendar/feedEvents';
   import { isToday } from '$lib/utils/dates';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
@@ -741,7 +742,8 @@
     const fields = await loadCoOrganiserFields(
       depositValues,
       () => listEventCoOrganisers(via, ev.id),
-      () => getEventWriteSide(via, ev.id)
+      () => getEventWriteSide(via, ev.id),
+      () => getParticipationState(ev.id)
     );
     if (editingEventId === ev.id) depositValues = { ...depositValues, ...fields };
   }

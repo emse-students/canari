@@ -493,6 +493,10 @@ export interface AssociationCalendarEvent {
   rejectionReason: string | null;
   /** Same-association form (optional). */
   linkedFormId: string | null;
+  /** The organiser's "Inscription" (owner, 2026-12-24); absent from an older server = none. */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode, or null. */
+  participantLimit?: number | null;
   /** Poster/banner image URL (public, served via media-service). */
   imageUrl: string | null;
   /** The ACCEPTED co-organisers (D39); one asked and not yet answering is not here. */
@@ -577,6 +581,10 @@ export interface CreateAssociationCalendarEventPayload {
   reach?: InstitutionReach;
   /** Makes the event a series; `startsAt` is its first session, `until` is mandatory. */
   recurrence?: RecurrenceRule;
+  /** The organiser's "Inscription" (owner, 2026-12-24): omitted = none. */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode. */
+  participantLimit?: number | null;
 }
 
 export interface UpdateAssociationCalendarEventPayload {
@@ -590,6 +598,10 @@ export interface UpdateAssociationCalendarEventPayload {
   presentation?: AssociationCalendarEventPresentation;
   /** An institution's reach, replaced both ways; omitted leaves it as stored (organiser side). */
   reach?: InstitutionReach;
+  /** The organiser's "Inscription"; omitted leaves it as stored (an older client never resets it). */
+  participationMode?: 'none' | 'simple' | 'form';
+  /** The seat limit of "simple" mode; `null` removes it, omitted leaves it as stored. */
+  participantLimit?: number | null;
   linkedFormId?: string | null;
   /**
    * The repetition, replaced (a rule) or removed (`null`). A change sends a validated series back to

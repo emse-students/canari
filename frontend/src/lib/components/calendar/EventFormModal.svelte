@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
-  import { X, ImagePlus, Link2 } from '@lucide/svelte';
+  import { X, ImagePlus, Link2, UserCheck } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
@@ -18,6 +18,7 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import { associationPickerOptions } from '$lib/associations/selectGroups';
   import { calendarErrorMessage } from '$lib/calendar/calendarErrors';
+  import type { ParticipationMode } from '$lib/calendar/eventParticipation';
   import {
     isNeutralForm,
     offersReach,
@@ -150,6 +151,17 @@
             : m.calendar_recurrence_interval_n({ weeks }),
     }))
   );
+
+  /**
+   * THE ORGANISER'S "INSCRIPTION" (owner, 2026-12-24): offered on the organiser side of a non-neutral
+   * event, "Par formulaire" only once a form is linked (the form is what decides who is registered).
+   */
+  const registrationOffered = $derived(!neutral && values.writeSide === 'organiser');
+  const registrationOptions = $derived<PickerOption[]>([
+    { value: 'none', label: m.event_registration_none() },
+    { value: 'simple', label: m.event_registration_simple() },
+    ...(values.linkedFormId.trim() ? [{ value: 'form', label: m.event_registration_form() }] : []),
+  ]);
 
   /** Clears the refusal left by the previous attempt whenever the modal is reopened. */
   $effect(() => {
@@ -519,6 +531,42 @@
             variant="field"
           />
         </div>
+      </div>
+    {/if}
+
+    {#if registrationOffered}
+      <div
+        class="border-cn-border/70 bg-cn-bg/30 space-y-3 rounded-xl border p-3"
+        data-event-registration
+      >
+        <p class="text-text-muted flex items-center gap-1 text-xs font-bold">
+          <UserCheck size={14} />
+          {m.event_registration_label()}
+        </p>
+        {#if values.registrationLoad === 'loading'}
+          <p class="text-text-muted text-xs">{m.event_registration_loading()}</p>
+        {:else if values.registrationLoad === 'failed'}
+          <p class="text-text-muted text-xs">{m.event_registration_failed()}</p>
+        {:else}
+          <Picker
+            id="event-registration-mode"
+            label={m.event_registration_label()}
+            value={values.registrationMode}
+            options={registrationOptions}
+            onValueChange={(v) => (values.registrationMode = v as ParticipationMode)}
+            variant="field"
+          />
+          {#if values.registrationMode === 'simple'}
+            <Input
+              label={m.event_registration_limit_label()}
+              hint={m.event_registration_limit_hint()}
+              type="number"
+              bind:value={values.registrationLimit}
+            />
+          {:else if values.registrationMode === 'form'}
+            <p class="text-text-muted text-xs">{m.event_registration_hint_form()}</p>
+          {/if}
+        {/if}
       </div>
     {/if}
 

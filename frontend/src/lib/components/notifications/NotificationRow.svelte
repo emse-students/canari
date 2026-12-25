@@ -341,7 +341,10 @@
       // The reminder carries the booked space's owning association (owner, 2026-10-30). A reminder
       // written before that, or for a link-only / personal space, has none: it keeps the neutral
       // avatar - a data gap in old rows, not a fallback path (logged below).
-      notif.type === 'booking_reminder') &&
+      notif.type === 'booking_reminder' ||
+      // The event reminder carries the owning association, except a neutral ("Campus") event, which
+      // names none: that row keeps the platform's avatar by design.
+      notif.type === 'event_reminder') &&
       !!notif.associationId
   );
   $effect(() => {
@@ -431,6 +434,29 @@
   /** An association refunded the reader (system actor): a whole sentence naming the association. */
   const isLydiaRefundNotif = $derived(notif.type === 'lydia_refund_issued');
   const isBookingReminder = $derived(notif.type === 'booking_reminder');
+  /**
+   * THE REMINDER BEFORE AN EVENT THE READER JOINED (owner, 2026-12-24): worded from `meta` (title and
+   * start), in the reader's language and clock; a row without usable `meta` reads the title alone.
+   */
+  const isEventReminder = $derived(notif.type === 'event_reminder');
+  const eventReminderSentence = $derived.by(() => {
+    if (!isEventReminder) return null;
+    const meta = notif.meta ?? {};
+    const title = typeof meta.title === 'string' && meta.title ? meta.title : notif.text;
+    const start = typeof meta.startsAt === 'string' ? new Date(meta.startsAt) : null;
+    if (!start || Number.isNaN(start.getTime())) {
+      Log.d('NOTIF', 'event reminder without a usable start: the title alone', { id: notif.id });
+      return m.notif_event_reminder_text_plain({ title });
+    }
+    const when = new Intl.DateTimeFormat(intlLocale(), {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(start);
+    return m.notif_event_reminder_text({ title, when });
+  });
   const isBookingNotif = $derived(isBookingReminder || Object.hasOwn(BOOKING_TEXT, notif.type));
   /** The place and slot of a cancellation / withdrawal / booking; null (drawn as before) when `meta` is absent. */
   const bookingNotice = $derived(
@@ -674,7 +700,7 @@
         <CalendarClock size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'booking_removed'}
         <CalendarMinus size={glyph} strokeWidth={2.75} />
-      {:else if isBookingReminder}
+      {:else if isBookingReminder || isEventReminder}
         <Clock size={glyph} strokeWidth={2.75} />
       {:else if isPostNotif}
         <Newspaper size={glyph} strokeWidth={2.75} />
@@ -710,6 +736,8 @@
         <span class="font-semibold">{liveModerationText}</span>
       {:else if isBookingReminder}
         <span class="font-semibold">{reminderSentence ?? m.notif_booking_reminder_text()}</span>
+      {:else if isEventReminder}
+        <span class="font-semibold"><EmojiText text={eventReminderSentence ?? ''} /></span>
       {:else if isLydiaPaymentsNotif}
         <span class="font-semibold"><EmojiText text={lydiaNoticeText} /></span>
       {:else if isLydiaRefundNotif}
@@ -725,7 +753,7 @@
           <EmojiText text={actorNames[0] || m.notif_actor_unknown()} />
         </span>
       {/if}
-      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
+      {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isEventReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
         <!-- Neutral and unlinked: nothing more to say about a type this build cannot read. -->
       {:else if otherActorCount === 1}
         {m.notif_grouped_one_other()}
@@ -890,7 +918,7 @@
       {:else if isOpeningNotif}
         {OPENING_TEXT[notif.type]()}
         {#if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
-      {:else if !isUnknownNotif}
+      {:else if !isUnknownNotif && !isEventReminder}
         {m.notif_comment_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
       {/if}

@@ -4,6 +4,7 @@
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import NeutralEventMark from './NeutralEventMark.svelte';
   import AddEventToCalendarButton from '$lib/components/calendar/AddEventToCalendarButton.svelte';
+  import EventParticipationPanel from '$lib/components/calendar/EventParticipationPanel.svelte';
   import InstitutionReachChip from '$lib/components/posts/InstitutionReachChip.svelte';
   import {
     associationLogoSrc,
@@ -285,6 +286,8 @@
       {m.calendar_event_linked_form()}
     </a>
   {/if}
+
+  <EventParticipationPanel eventId={event.id} />
 
   {#if linkedPost}
     <a

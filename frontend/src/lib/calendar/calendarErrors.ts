@@ -1,6 +1,7 @@
 import { SocialApiError } from '$lib/associations/api';
 import { m } from '$lib/paraglide/messages';
 import { describeApiRefusal } from '$lib/utils/apiRefusal';
+import { PARTICIPATION_FORM_CODES } from '$lib/calendar/eventParticipation';
 import {
   CO_ORGANISER_CAP_CODE,
   MAX_CO_ORGANISERS,
@@ -61,6 +62,7 @@ const BY_CODE: Record<string, () => string> = {
   [INSTITUTION_REACH_NOT_OFFERED]: m.event_reach_not_offered,
   [INSTITUTION_REACH_INVALID]: m.event_reach_invalid,
   [INSTITUTION_REACH_OUTSIDE_AUDIENCE]: m.event_reach_outside_audience,
+  ...PARTICIPATION_FORM_CODES,
   [CO_ORGANISER_CAP_CODE]: () =>
     m.calendar_error_coorganiser_cap({
       total: MAX_ORGANISING_ASSOCIATIONS,

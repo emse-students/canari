@@ -47,6 +47,7 @@
     toUpdatePayload,
     type EventFormValues,
   } from '$lib/calendar/eventForm';
+  import { getParticipationState } from '$lib/calendar/eventParticipation';
   import { toDatetimeLocalValue } from '$lib/utils/dates';
   import { daySquareDate, formatEventDateTimeRange } from '$lib/calendar/feedEvents';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
@@ -281,7 +282,8 @@
     const fields = await loadCoOrganiserFields(
       formValues,
       () => listEventCoOrganisers(associationId, ev.id),
-      () => getEventWriteSide(associationId, ev.id)
+      () => getEventWriteSide(associationId, ev.id),
+      () => getParticipationState(ev.id)
     );
     if (editingId === ev.id) formValues = { ...formValues, ...fields };
     await ensureLinkCandidates();

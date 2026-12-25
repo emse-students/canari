@@ -113,6 +113,8 @@
 "notif.social.gallery_new_photos.body" = "Open Canari to find them on MiGallery.";
 "notif.social.booking_reminder.title" = "Booking reminder";
 "notif.social.booking_reminder.body" = "Your booking starts soon";
+"notif.social.event_reminder.title" = "Event reminder";
+"notif.social.event_reminder.body" = "An event you are taking part in starts soon";
 "notif.form.opening_soon.title" = "Form opening soon";
 "notif.form.opening_soon.body" = "A form you are watching opens in 5 minutes!";
 "notif.form.open.title" = "Form now open!";

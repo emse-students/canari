@@ -414,6 +414,13 @@ class NotificationService: UNNotificationServiceExtension {
         Self.localized("notif.social.booking_reminder.title", locale: locale),
         arg.isEmpty ? Self.localized("notif.social.booking_reminder.body", locale: locale) : arg
       )
+    // The reminder before an event the reader joined (owner, 2026-12-24): nobody acted, a fixed title;
+    // the body is the event's title and its start.
+    case "social_event_reminder":
+      composed = (
+        Self.localized("notif.social.event_reminder.title", locale: locale),
+        arg.isEmpty ? Self.localized("notif.social.event_reminder.body", locale: locale) : arg
+      )
     // The strike ladder's three notices to a broadcaster (WP-L8b): fixed sentences, no actor and
     // no fragment.
     // The two notices of a new item in a global admin's queue (owner, 2026-11-18) take the same
