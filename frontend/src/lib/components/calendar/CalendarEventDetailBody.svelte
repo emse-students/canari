@@ -21,11 +21,22 @@
     isNeutralEvent,
     type EventOwnerIdentity,
   } from '$lib/calendar/feedEvents';
-  import { CalendarDays, ClipboardList, Newspaper, Pencil, Trash2 } from '@lucide/svelte';
+  import {
+    CalendarClock,
+    CalendarDays,
+    ClipboardList,
+    Newspaper,
+    Pencil,
+    Trash2,
+  } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { describeRecurrence } from '$lib/calendar/recurrence';
+  import { eventKey } from '$lib/calendar/eventKey';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { Log } from '$lib/utils/Log';
+  import OccurrenceEditModal from './OccurrenceEditModal.svelte';
+  import { isSession } from '$lib/calendar/occurrenceChange';
 
   interface Props {
     /** The event shown. The host mounts this only while one is open. */
@@ -43,6 +54,12 @@
     onClose: () => void;
     onEdit?: (ev: AssociationCalendarFeedEvent) => void;
     onDelete?: (id: string) => void;
+    /**
+     * Called after a SESSION of a series was changed from here (moved, reworded, cancelled,
+     * restored): the host reloads its agenda. Without it the session editor is not offered, because a
+     * list that cannot reload would keep showing the old session.
+     */
+    onOccurrenceChanged?: () => void | Promise<void>;
   }
 
   let {
@@ -53,7 +70,10 @@
     onClose,
     onEdit,
     onDelete,
+    onOccurrenceChanged,
   }: Props = $props();
+
+  let sessionEditorOpen = $state(false);
 
   /**
    * Owning association (unless suppressed) then co-owners, in display order - the same list the
@@ -132,7 +152,9 @@
   function toAgendaExport(ev: AssociationCalendarFeedEvent): AgendaExportEvent {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return {
-      id: ev.id,
+      // One session exported alone keeps its own UID: two sessions sharing the series id would
+      // overwrite each other in the calendar app.
+      id: eventKey(ev),
       title: eventSummary(ev),
       description: ev.description,
       startsAt: ev.startsAt,
@@ -213,6 +235,27 @@
     <CalendarDays size={16} class="shrink-0" />
     {formatEventRange(event)}
   </p>
+  {#if event.recurrence}
+    <!-- A session of a series says so: the rule in words, so "every Monday" is read, not guessed. -->
+    <p class="text-text-muted -mt-2 ml-6 text-xs" data-event-recurrence-summary>
+      {describeRecurrence(event.recurrence, intlLocale())}
+    </p>
+    {#if event.movePending}
+      <p class="text-text-muted -mt-2 ml-6 text-xs font-semibold" data-occurrence-move-pending>
+        {m.calendar_occurrence_move_pending()}
+      </p>
+    {:else if event.moveRejected}
+      <p class="text-red-err -mt-2 ml-6 text-xs font-semibold" data-occurrence-move-rejected>
+        {event.moveRejectionReason
+          ? m.calendar_occurrence_move_rejected_reason({ reason: event.moveRejectionReason })
+          : m.calendar_occurrence_move_rejected()}
+      </p>
+    {:else if event.occurrenceChanged}
+      <p class="text-text-muted -mt-2 ml-6 text-xs font-semibold" data-occurrence-changed>
+        {m.calendar_occurrence_changed_badge()}
+      </p>
+    {/if}
+  {/if}
 
   {#if associationLogoSrc(event.imageUrl)}
     <!-- THE POSTER IS THE INFORMATION, so it is shown whole. `object-cover` in a 13rem box cut
@@ -271,6 +314,17 @@
         {m.common_edit_label()}
       </Button>
     {/if}
+    {#if canEdit && onOccurrenceChanged && event.recurrence && isSession(event)}
+      <Button
+        variant="secondary"
+        size="compact"
+        onclick={() => (sessionEditorOpen = true)}
+        data-occurrence-edit
+      >
+        <CalendarClock size={14} />
+        {m.calendar_occurrence_edit_button()}
+      </Button>
+    {/if}
     {#if canDelete && onDelete}
       <Button variant="danger-outline" size="compact" onclick={() => onDelete?.(event.id)}>
         <Trash2 size={14} />
@@ -279,3 +333,12 @@
     {/if}
   </div>
 </div>
+
+{#if onOccurrenceChanged && event.recurrence && isSession(event)}
+  <OccurrenceEditModal
+    open={sessionEditorOpen}
+    {event}
+    onClose={() => (sessionEditorOpen = false)}
+    onChanged={onOccurrenceChanged}
+  />
+{/if}
