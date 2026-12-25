@@ -11,6 +11,8 @@ Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](bre
 [data-subject-requests](data-subject-requests.md), [`SECURITY.md`](../../../SECURITY.md#what-the-server-knows)
 (what the Canari server holds in clear, and why).
 
+**Wording of encryption, 2026-12-24 (owner):** the policy and every user-facing text say "chiffre" only where the server holds no key. Post and booking-poster images carry their key in the row, the association vault and its shared notepad, the timetable link and the Lydia key sit under a server-held key: the policy (sections 2 and 8) says so, and links the plain-words page `/legal/ce-que-voit-le-serveur` ([user guide](../../user-guide/ce-que-voit-le-serveur.md)), which lists what the server can and cannot read. A change to one is a change to the other.
+
 ## 1. Controllers
 
 | Service | Controller | Contact | Note |
