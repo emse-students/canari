@@ -2643,8 +2643,12 @@ export async function loginImpl(
               );
               appendLog('⚠️ Push notifications degraded - restart the app to re-enable them.');
             }
-          } catch {
-            /* non-blocking */
+          } catch (error) {
+            Log.w(
+              'sessionAuth',
+              'the push keystore health check could not run - no warning shown',
+              error
+            );
           }
         })
         .catch((e) => cb.log(`[WARN] Push registration failed: ${String(e)}`));
@@ -3330,8 +3334,12 @@ export async function loginImpl(
             '⚠️ You have not logged in for more than 3 months. Some older messages may no longer be available.'
           );
         }
-      } catch {
-        /* non-blocking */
+      } catch (error) {
+        Log.w(
+          'sessionAuth',
+          'the native last-active read failed - no stale-session notice shown',
+          error
+        );
       }
     }
     stopIfSignedOut('last-active');

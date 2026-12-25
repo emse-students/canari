@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -391,8 +392,8 @@ export class WebMlsService extends BaseMlsService {
     } catch {
       try {
         ws.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.d('WebMls', 'closing the socket failed twice - it is already closing', error);
       }
     }
   }
@@ -455,8 +456,8 @@ export class WebMlsService extends BaseMlsService {
         this.ws.onerror = null;
         this.ws.onmessage = null;
         this.ws.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.d('WebMls', 'closing the previous socket failed - it is replaced anyway', error);
       }
       this.ws = null;
     }
@@ -820,8 +821,8 @@ export class WebMlsService extends BaseMlsService {
         // Recorded only once the browser took the frame: `send` is synchronous here, so a send that
         // threw leaves the socket free for the next sender to try.
         this.noteDepartureSaid(ws);
-      } catch {
-        // Best-effort - ignore if the socket is already closing
+      } catch (error) {
+        Log.d('WebMls', 'disconnect frame not sent - the socket is already closing', error);
       }
     }
   }
@@ -855,8 +856,8 @@ export class WebMlsService extends BaseMlsService {
         this.ws.send(
           JSON.stringify({ type: 'typing', groupId, state: isTyping ? 'start' : 'stop' })
         );
-      } catch {
-        // Best-effort - typing is non-critical
+      } catch (error) {
+        Log.d('WebMls', 'typing frame not sent - non-critical', error);
       }
     }
   }

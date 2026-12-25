@@ -38,8 +38,9 @@ export function useFormReminder(formId: () => string) {
         await subscribeFormReminder(formId());
         subscribed = true;
       }
-    } catch {
-      /* non-fatal */
+    } catch (err) {
+      // Non-fatal: the bell keeps its previous state - said, never swallowed.
+      console.warn('[formReminder] could not change the reminder:', err);
     } finally {
       toggling = false;
     }

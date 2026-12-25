@@ -30,6 +30,7 @@
  * feature must always be "the media expires as it would have before", never "the media expires
  * sooner".
  */
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { appendLog } from './sessionLog';
 
 /** Where the per-day dedup marker lives. Not sensitive: opaque ids and a date. */
@@ -70,12 +71,13 @@ function readTouched(): TouchedToday {
 }
 
 function writeTouched(record: TouchedToday): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
-  } catch {
-    // Storage full or blocked (private mode). The report still happened; only the dedup is lost,
-    // which costs one extra request per view and nothing else.
-  }
+  // The report still happened; only the dedup is lost, which costs one extra request per view.
+  guardedStorage(
+    'mediaTouch',
+    'saving the touched-today record',
+    'one extra request per view',
+    () => localStorage.setItem(STORAGE_KEY, JSON.stringify(record))
+  );
 }
 
 /** Ids waiting to be reported, and the base URL they belong to. */

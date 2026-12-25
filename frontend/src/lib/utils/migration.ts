@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import type { IStorage } from '../db';
 import { ACCOUNT_KEY } from './accountLocalKeys';
 
@@ -64,8 +65,8 @@ export async function migrateFromLocalStorage(
           },
           deviceKeyB64
         );
-      } catch {
-        // skip invalid rows
+      } catch (error) {
+        Log.w('migration', 'a stored row could not be migrated - skipped', error);
       }
     }
 

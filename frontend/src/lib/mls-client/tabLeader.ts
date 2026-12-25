@@ -17,6 +17,8 @@
 // localStorage. Falls back to the heartbeat approach on platforms where
 // navigator.locks is unavailable (Tauri WebKitGTK, very old browsers).
 
+import { guardedStorage } from '../utils/browserStorage';
+import { Log } from '../utils/Log';
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
 import { onPageDeparture } from '../utils/pageUnload';
@@ -440,16 +442,22 @@ function ensureTabChannelForLocalStorage(log: (msg: string) => void): void {
         if (leadership === 'leader') return;
         const current = localStorage.getItem(LEADER_KEY);
         if (current && current !== ev.data.tabId) return;
-        try {
-          localStorage.setItem(LEADER_KEY, TAB_ID);
-        } catch {
-          /* quota */
-        }
-        try {
-          localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
-        } catch {
-          /* quota */
-        }
+        guardedStorage(
+          'tabLeader',
+          'claiming the leader key',
+          'the claim is not visible to other tabs',
+          () => {
+            localStorage.setItem(LEADER_KEY, TAB_ID);
+          }
+        );
+        guardedStorage(
+          'tabLeader',
+          'writing the leader heartbeat',
+          'other tabs may judge this lead stale',
+          () => {
+            localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
+          }
+        );
         decide('leader');
         startHeartbeat();
         log('[TAB] Previous leader closed - promoted to leader.');
@@ -509,11 +517,14 @@ export function markPromotionReload(): void {
 
 /** Drops the mark: a document that hands the lead over has no promotion left to reclaim. */
 function clearPromotionReload(): void {
-  try {
-    sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
-  } catch {
-    /* no storage: there is no mark to clear either */
-  }
+  guardedStorage(
+    'tabLeader',
+    'clearing the promotion mark',
+    'a stale mark may stay until the tab closes',
+    () => {
+      sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
+    }
+  );
 }
 
 /** Reads and clears the mark: one reload reclaims once, never for the rest of the tab's life. */
@@ -667,11 +678,14 @@ function markPredecessor(): void {
 
 /** Removes the mark from this tab's storage. */
 function clearPredecessorMark(): void {
-  try {
-    sessionStorage.removeItem(PREDECESSOR_KEY);
-  } catch {
-    /* no storage: there is no mark to clear either */
-  }
+  guardedStorage(
+    'tabLeader',
+    'clearing the predecessor mark',
+    'a stale mark may stay until the tab closes',
+    () => {
+      sessionStorage.removeItem(PREDECESSOR_KEY);
+    }
+  );
 }
 
 /** Reads and removes the mark: one successor reads it, never a later page of this tab. */
@@ -1239,11 +1253,14 @@ function startHeartbeat(): void {
       if (heartbeatInterval) clearInterval(heartbeatInterval);
       return;
     }
-    try {
-      localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
-    } catch {
-      /* quota */
-    }
+    guardedStorage(
+      'tabLeader',
+      'writing the leader heartbeat',
+      'other tabs may judge this lead stale',
+      () => {
+        localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
+      }
+    );
   }, 4_000);
 }
 
@@ -1264,16 +1281,22 @@ function startFollowerPoll(log: (msg: string) => void): void {
         if (leadership === 'leader') return;
         const hbNow = parseInt(localStorage.getItem(HEARTBEAT_KEY) ?? '0', 10);
         if (Date.now() - hbNow <= HEARTBEAT_STALE_MS) return;
-        try {
-          localStorage.setItem(LEADER_KEY, TAB_ID);
-        } catch {
-          /* quota */
-        }
-        try {
-          localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
-        } catch {
-          /* quota */
-        }
+        guardedStorage(
+          'tabLeader',
+          'claiming the leader key',
+          'the claim is not visible to other tabs',
+          () => {
+            localStorage.setItem(LEADER_KEY, TAB_ID);
+          }
+        );
+        guardedStorage(
+          'tabLeader',
+          'writing the leader heartbeat',
+          'other tabs may judge this lead stale',
+          () => {
+            localStorage.setItem(HEARTBEAT_KEY, String(Date.now()));
+          }
+        );
         decide('leader');
         startHeartbeat();
         log('[TAB] Crashed leader detected (stale heartbeat) - promoted to leader.');
@@ -1291,16 +1314,22 @@ async function initWithLocalStorage(log: (msg: string) => void): Promise<boolean
   const currentLeader = localStorage.getItem(LEADER_KEY);
 
   if (!currentLeader || now - lastHeartbeat > HEARTBEAT_STALE_MS) {
-    try {
-      localStorage.setItem(LEADER_KEY, TAB_ID);
-    } catch {
-      /* quota */
-    }
-    try {
-      localStorage.setItem(HEARTBEAT_KEY, String(now));
-    } catch {
-      /* quota */
-    }
+    guardedStorage(
+      'tabLeader',
+      'claiming the leader key',
+      'the claim is not visible to other tabs',
+      () => {
+        localStorage.setItem(LEADER_KEY, TAB_ID);
+      }
+    );
+    guardedStorage(
+      'tabLeader',
+      'writing the leader heartbeat',
+      'other tabs may judge this lead stale',
+      () => {
+        localStorage.setItem(HEARTBEAT_KEY, String(now));
+      }
+    );
     await new Promise((r) => setTimeout(r, 30));
     if (localStorage.getItem(LEADER_KEY) === TAB_ID) {
       decide('leader');
@@ -1560,8 +1589,9 @@ export function resetTabLeaderStateForTests(): void {
   }
   try {
     tabChannel?.close();
-  } catch {
-    /* ignore */
+  } catch (error) {
+    // The reference is dropped just below either way; a channel that refuses to close is a defect to see.
+    Log.w('tabLeader', 'closing the tab channel failed - the reference is dropped anyway', error);
   }
   tabChannel = null;
   leaderPromotedHandler = null;
@@ -1599,17 +1629,23 @@ export function resetTabLeaderStateForTests(): void {
   handoverAsked = false;
   // The channel is closed above: the next election's channel needs its own listener.
   handoverWatched = false;
-  try {
-    sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
-  } catch {
-    /* ignore */
-  }
-  try {
-    localStorage.removeItem(LEADER_KEY);
-    localStorage.removeItem(HEARTBEAT_KEY);
-  } catch {
-    /* ignore */
-  }
+  guardedStorage(
+    'tabLeader',
+    'clearing the promotion mark',
+    'a stale mark may stay until the tab closes',
+    () => {
+      sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
+    }
+  );
+  guardedStorage(
+    'tabLeader',
+    'releasing the leader keys',
+    'the heartbeat goes stale and another tab takes over',
+    () => {
+      localStorage.removeItem(LEADER_KEY);
+      localStorage.removeItem(HEARTBEAT_KEY);
+    }
+  );
 }
 
 /** @internal Tab id used in leader election (for multi-tab assertions). */

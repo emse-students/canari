@@ -2787,8 +2787,12 @@ export function useConversations() {
           });
           console.log(`[VERIFY] Direct conversation ${convo.id} recovery triggered`);
           return true;
-        } catch {
-          // Recovery failed - fall through to show removal notice
+        } catch (error) {
+          Log.w(
+            'useConversations',
+            `recovery of the direct conversation ${convo.id} failed - showing the removal notice`,
+            error
+          );
         }
       }
       return await surfaceRemoval(contactName, convo, 'server-refusal', ctx);

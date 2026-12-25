@@ -34,6 +34,7 @@
  * everywhere else (iOS and desktop never recreate the WebView under a running process).
  */
 
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 
 const STORAGE_KEY = 'canari:deeplink:handled';
@@ -111,11 +112,12 @@ export function createDeepLinkClaims(
     claim(url: string): boolean {
       if (read() === url) return false;
       memo = url;
-      try {
-        store?.setItem(STORAGE_KEY, url);
-      } catch {
-        // Memory-only from here; the guard still holds until the next reload.
-      }
+      guardedStorage(
+        'deepLinkClaims',
+        'persisting a claim',
+        'memory-only; the guard holds until the next reload',
+        () => store?.setItem(STORAGE_KEY, url)
+      );
       // The process-scoped claim, asked AFTER the local one is recorded so a refusal here is also
       // remembered by this WebView. A bridge that throws is accused and treated as no claim held:
       // the local guard above already decided, and a replay is the lesser harm than a lost link.

@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { swallowed } from '$lib/utils/swallowed';
 import type { DelegationRefusal } from '$lib/utils/chat/tabCommitDelegation';
 import type { IMlsService } from '$lib/mlsService';
@@ -2074,8 +2075,12 @@ async function runStartNewConversation(
     if (groupId) {
       try {
         await mlsService.deleteGroupOnServer(groupId);
-      } catch {
-        // Non-blocking: orphan will be cleaned up on next server-side GC
+      } catch (error) {
+        Log.w(
+          'groupCreation',
+          `orphan remote group ${groupId} not deleted - the server-side GC takes it`,
+          error
+        );
       }
     }
     return { ok: false, reason: creationRefusal(_e) };

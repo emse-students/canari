@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { Log } from '$lib/utils/Log';
 import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
@@ -2506,8 +2507,8 @@ export async function hasStoredSession(): Promise<boolean> {
       try {
         await recoverSessionWithoutSavedUser();
         uid = currentUserId();
-      } catch {
-        /* cookie absent or expired */
+      } catch (error) {
+        Log.d('auth', 'no silent recovery without a saved user - cookie absent or expired', error);
       }
     }
     if (!uid) {
