@@ -80,8 +80,8 @@
     "@inlang/paraglide-js": "^3.5.1",
     "@inlang/plugin-m-function-matcher": "2.4.6",
     "@inlang/plugin-message-format": "4.6.4",
-    "@sveltejs/adapter-node": "^6.0.7",
-    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/adapter-node": "^6.0.8",
+    "@sveltejs/adapter-static": "^4.0.2",
     "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
@@ -101,10 +101,10 @@
     "protobufjs-cli": "^2.7.1",
     "sharp": "^0.35.6",
     "svelte": "^5.61.1",
-    "svelte-check": "^4.8.1",
+    "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   },
   "overrides": {
