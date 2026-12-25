@@ -1740,6 +1740,8 @@ export async function fileAssociationRequest(payload: {
   name: string;
   description?: string;
   type: AssociationRequestKind;
+  /** The own-media address of a logo uploaded while filing (`uploadRequestLogo`). */
+  logoUrl?: string;
   bdeId?: string;
 }): Promise<AssociationCreationRequest> {
   return request<AssociationCreationRequest>('/api/associations/requests', {

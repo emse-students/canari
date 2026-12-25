@@ -5294,6 +5294,20 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         declaredKind: Int
     ): String
 
+    /**
+     * The community and salon names this phone holds for a salon (`channel_names.json`, sealed,
+     * written by the WebView), for a salon push that names its channel by id only (sealed community
+     * state, E2c: `commands/channel_names.rs`). [cacheKeyB64] is the install's native cache key.
+     * Answers `{"title","workspace","channel"}`, or `{"title": null, "reason": "<token>"}` when the
+     * phone holds none - see [heldChannelNames].
+     */
+    external fun nativeChannelNames(
+        dataDir: String,
+        userId: String,
+        channelId: String,
+        cacheKeyB64: String
+    ): String
+
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
     // the seed mirror in `dataDir`, sealed under `cacheKeyB64`. Rust reads the session itself and
     // applies every rule the app applies to a row - the floor, and under a v2 session the author,
@@ -10328,9 +10342,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ): Long {
         val res         = appLocaleContext(this)
         val channelId   = data["channelId"] ?: ""
-        val channelName = data["channelName"]?.takeIf { it.isNotEmpty() }
+        // THE NAMES COME FROM THE PAYLOAD WHEN IT CARRIES THEM (a server that still composes), and
+        // ONLY WHEN IT CARRIES NONE from this phone's own sealed copy (sealed community state, E2c:
+        // the server names the channel by id only to a build that composes the title itself). The
+        // payload's absence is the signal, so there is no lookup (and no line) for a push that has
+        // its names; a miss in the copy is the accused case, said in [heldChannelNames].
+        val payloadChannel = data["channelName"]?.takeIf { it.isNotEmpty() }
+        val payloadWorkspace = data["workspaceName"]?.takeIf { it.isNotEmpty() }
+        val held = if (payloadChannel == null && payloadWorkspace == null) {
+            heldChannelNames(channelId, cacheKey)
+        } else null
+        val channelName = payloadChannel ?: held?.second
             ?: res.getString(R.string.notif_channel_unnamed)
-        val workspaceName = data["workspaceName"]?.takeIf { it.isNotEmpty() } ?: ""
+        val workspaceName = payloadWorkspace ?: held?.first ?: ""
         val sessionId   = data["senderSessionId"] ?: ""
         val messageIndex = data["messageIndex"]?.toIntOrNull()
         val ciphertext  = data["ciphertext"]?.takeIf { it.isNotEmpty() }
@@ -10889,6 +10913,43 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} ERROR the silent name frame was not learned: ${e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * The (community, salon) names this phone holds for the salon [channelId], or null when it holds
+     * none (`channel_names.json`, sealed, written by the app; Rust's `channel_names_answer`). Called
+     * only for a push that carries no names, so a miss is a defect upstream (the WebView has not
+     * restated the names yet, the account differs, the seal does not open) and is logged at WARN with
+     * the fixed Rust token saying why; the banner then reads "a salon" rather than a wrong name.
+     */
+    private fun heldChannelNames(channelId: String, cacheKey: String): Pair<String, String>? {
+        val ctx = MlsContextLoader.loadPushContext(this)
+        if (ctx == null) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} no push context - the push named nothing")
+            return null
+        }
+        val answer = try {
+            JSONObject(nativeChannelNames(
+                MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, channelId, cacheKey,
+            ))
+        } catch (e: Exception) {
+            Log.e(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} ERROR the names answer is unreadable: ${e.javaClass.simpleName}")
+            return null
+        }
+        if (answer.isNull("title")) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} the push named nothing and no name is held (${answer.optString("reason")})") // log-safe: reason is a fixed Rust token, never a name
+            return null
+        }
+        Log.d(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} named by the names the device holds")
+        // An empty value is an ABSENT name, never a blank one: `optString` answers "" for a missing or
+        // null key, and a banner titled " - #" would be worse than the unnamed-salon word.
+        val workspace = answer.optString("workspace").takeIf { it.isNotEmpty() }
+        val channel = answer.optString("channel").takeIf { it.isNotEmpty() }
+        if (workspace == null || channel == null) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} the names answer carries an empty name (workspace=${workspace != null} channel=${channel != null})")
+            return null
+        }
+        return Pair(workspace, channel)
     }
 
     /**

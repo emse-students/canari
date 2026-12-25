@@ -50,5 +50,5 @@ for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
   const bad = offenders(text);
   check(bad.length === 0, `${f}: every job minting the App token declares ${ENV_NAME}${bad.length ? ` (missing: ${bad.join(', ')})` : ''}`);
 }
-check(minting === 6, `six jobs mint the App token (found ${minting}); a new one must declare the environment and update this count`);
+check(minting === 7, `seven jobs mint the App token (found ${minting}); a new one must declare the environment and update this count`);
 process.exit(failures ? 1 : 0);

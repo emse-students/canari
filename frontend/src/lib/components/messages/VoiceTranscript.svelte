@@ -132,6 +132,18 @@
             {flow.text}
           </p>
           <p class="mt-1.5 opacity-70">{m.voice_transcribe_disclaimer()}</p>
+          <Button
+            variant="bare"
+            onclick={(e) => {
+              e.stopPropagation();
+              void flow.start(flow.otherLanguage);
+            }}
+            class="mt-1 mr-3 font-bold underline opacity-70 hover:opacity-100"
+          >
+            {flow.otherLanguage === 'en'
+              ? m.voice_transcribe_redo_en()
+              : m.voice_transcribe_redo_fr()}
+          </Button>
           {#if flow.kitOnDevice}
             <Button
               variant="bare"

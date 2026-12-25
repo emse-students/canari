@@ -632,6 +632,30 @@ pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesErase<'a>(
     })
 }
 
+/// A Java string of `answer`, else of the fixed `fallback`, else a NULL `jstring`: a panic inside an
+/// `extern "system"` function aborts the process, so a string that cannot be built is logged and
+/// answered null (Kotlin's try/catch around the call reads it as unreadable) and never unwrapped.
+#[cfg(target_os = "android")]
+fn jstring_or_null<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    answer: &str,
+    fallback: &str,
+) -> jni::objects::JString<'a> {
+    match env.new_string(answer) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("[JNI_ANSWER] answer string not built ({e}) - sending the fixed fallback");
+            match env.new_string(fallback) {
+                Ok(s) => s,
+                Err(e2) => {
+                    log::error!("[JNI_ANSWER] fallback string not built ({e2}) - answering null");
+                    jni::objects::JString::from(jni::objects::JObject::null())
+                }
+            }
+        }
+    }
+}
+
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
 /// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
 /// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
@@ -681,8 +705,43 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         )
     })()
     .unwrap_or_else(|| unreadable.to_string());
-    env.new_string(&answer)
-        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
+    jstring_or_null(&mut env, &answer, unreadable)
+}
+
+/// The names this phone holds for a salon (`channel_names.json`, sealed, written by the WebView),
+/// for a salon push that names its channel by id only (sealed community state, E2c): `dataDir`, the
+/// account in `push_context.json`, the salon's id as the push carries it, and `cacheKeyB64`, the
+/// install's native cache key. Answers `{"title","workspace","channel"}` or `{"title":null,"reason":
+/// "<token>"}` (`commands::channel_names::channel_names_answer`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeChannelNames<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    channel_id: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let unreadable = r#"{"title":null,"reason":"jni-arguments"}"#;
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let channel: String = env.get_string(&channel_id).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
+        Some(
+            commands::channel_names::channel_names_answer(
+                std::path::Path::new(&dir),
+                &user,
+                key.as_ref(),
+                &channel,
+            )
+            .to_string(),
+        )
+    })()
+    .unwrap_or_else(|| unreadable.to_string());
+    jstring_or_null(&mut env, &answer, unreadable)
 }
 
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one

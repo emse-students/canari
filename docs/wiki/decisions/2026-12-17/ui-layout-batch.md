@@ -74,3 +74,15 @@ viewer (a close action, not a link), the admin, forms, mail and chat-area files.
   is for a list whose pick is a route, as in settings; the next list of that shape takes it. The 1280 and 1920 px reading of the
   placeholder change is the lead's, on the web build.
 - **Charter** ([principes](../../../principes.md), 7 "Simple, leger, agreable"): one token and one guard instead of a strength per file; the borderless fields (`Input quiet`, the mail body) keep full muted, 4.5:1, pinned by `quietContrast.test.ts`. The danger-zone field uses `red-err` at full strength (3:1 or better).
+
+## 2026-12-25: three more forms became phone pages (lead, reversible)
+
+The owner's rule of 2026-12-24 (a form is full screen on a phone, never a card with visible edges) is carried by ONE component,
+`Modal variant="form"` ([durable rules](../../durable-rules-ui-components-and-text.md)). A sweep of the 59 `Modal` call sites and the
+`ModalOverlay` ones found three forms still drawn as a dialog or a hand-built sheet: the community poll composer (question, options,
+deadline; it was a `ModalOverlay` with its own header and footer), the recurring-event occurrence editor (title, description, two
+dates) and the republish dialog (a searchable list). They now pass `variant="form"` and put their buttons in the `footer` snippet;
+the shape, the back arrow, Escape and the one history entry come from the shared component, nothing per call site.
+`Modal.formCallSites.svelte.test.ts` pins the overlay class of the two that mount cheaply. Left as dialogs on purpose: a single
+reason field (suspension, refusal, mute, report), a choice (avatar, share) and the people-list bottom sheets. The document manager's
+three small `ModalOverlay` sheets (a file name, a password, a rename) are one-field flush bottom sheets and stay.
