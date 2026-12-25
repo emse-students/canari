@@ -877,7 +877,7 @@ pub extern "C" fn canari_outbox_queued_count(data_dir: *const std::ffi::c_char) 
 }
 
 /// Android: [`write_durably`] of the mirror, for `rewriteOutboxMirror` under `OUTBOX_LOCK` - an
-/// empty `body` deletes it. THE ONE DURABLE WRITE for Kotlin too: a JVM directory sync is refused
+/// empty `body` deletes it. Answers a `mobile::native_answer` token (`ok` or `failed:<cause>`). THE ONE DURABLE WRITE for Kotlin too: a JVM directory sync is refused
 /// on Android (`FileChannel.open` on a directory is `EISDIR` there), and Rust's works on Unix.
 #[cfg(target_os = "android")]
 #[no_mangle]
@@ -888,21 +888,32 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
     _companion: jni::objects::JObject<'a>,
     data_dir: jni::objects::JString<'a>,
     body: jni::objects::JString<'a>,
-) -> jni::sys::jboolean {
-    let (Some(dir), Some(body)) = (
-        jni_arg(&mut env, &data_dir, "mirror write"),
-        jni_arg(&mut env, &body, "mirror write"),
-    ) else {
-        return jni::sys::JNI_FALSE;
-    };
-    let path = std::path::Path::new(&dir).join(OUTBOX_PENDING_FILE);
-    match write_durably(&path, (!body.is_empty()).then_some(body.as_str())) {
-        Ok(()) => jni::sys::JNI_TRUE,
-        Err(e) => {
+) -> jni::objects::JString<'a> {
+    use crate::mobile::native_answer::MirrorWriteCause as C;
+    let result = (|| {
+        let (Some(dir), Some(body)) = (
+            jni_arg(&mut env, &data_dir, "mirror write"),
+            jni_arg(&mut env, &body, "mirror write"),
+        ) else {
+            return Err(C::Jni);
+        };
+        let path = std::path::Path::new(&dir).join(OUTBOX_PENDING_FILE);
+        // `write_durably` errs only from the file system.
+        write_durably(&path, (!body.is_empty()).then_some(body.as_str())).map_err(|e| {
             log::error!("[OUTBOX_MIRROR] native mirror write NOT done: {e}");
-            jni::sys::JNI_FALSE
-        }
-    }
+            C::Io
+        })
+    })();
+    jni_token(&mut env, crate::mobile::native_answer::answer(result))
+}
+
+/// The JNI string of an answer token (null, logged, when it cannot be built).
+#[cfg(target_os = "android")]
+fn jni_token<'a>(env: &mut jni::JNIEnv<'a>, token: String) -> jni::objects::JString<'a> {
+    env.new_string(&token).unwrap_or_else(|e| {
+        log::error!("[OUTBOX_MIRROR] answer token {token} not returned: {e}");
+        jni::objects::JString::from(jni::objects::JObject::null())
+    })
 }
 
 /// Reads a JNI string argument, `None` (logged) when it cannot be read.
@@ -914,8 +925,8 @@ fn jni_arg(env: &mut jni::JNIEnv<'_>, s: &jni::objects::JString<'_>, what: &str)
         .map(Into::into)
 }
 
-/// Android: [`append_journal`] (`CanariFirebaseMessagingService.enqueueOutboxMirror`) - true when the
-/// line is queued.
+/// Android: [`append_journal`] (`CanariFirebaseMessagingService.enqueueOutboxMirror`) - `ok` when the
+/// line is queued, else `failed:<cause>` (`mobile::native_answer`).
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024Companion_nativeAppendOutboxJournal<
@@ -925,20 +936,22 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
     _companion: jni::objects::JObject<'a>,
     data_dir: jni::objects::JString<'a>,
     line: jni::objects::JString<'a>,
-) -> jni::sys::jboolean {
-    let (Some(dir), Some(line)) = (
-        jni_arg(&mut env, &data_dir, "journal append"),
-        jni_arg(&mut env, &line, "journal append"),
-    ) else {
-        return jni::sys::JNI_FALSE;
-    };
-    match append_journal(std::path::Path::new(&dir), &line) {
-        Ok(()) => jni::sys::JNI_TRUE,
-        Err(e) => {
+) -> jni::objects::JString<'a> {
+    use crate::mobile::native_answer::JournalAppendCause as C;
+    let result = (|| {
+        let (Some(dir), Some(line)) = (
+            jni_arg(&mut env, &data_dir, "journal append"),
+            jni_arg(&mut env, &line, "journal append"),
+        ) else {
+            return Err(C::Jni);
+        };
+        // `append_journal` errs only from the file system.
+        append_journal(std::path::Path::new(&dir), &line).map_err(|e| {
             log::error!("[OUTBOX_MIRROR] journal append NOT done: {e}");
-            jni::sys::JNI_FALSE
-        }
-    }
+            C::Io
+        })
+    })();
+    jni_token(&mut env, crate::mobile::native_answer::answer(result))
 }
 
 /// Android: [`read_journal_text`], for Kotlin's `readOutboxQueuedOrNull` - the text, or null
@@ -970,8 +983,9 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
     }
 }
 
-/// Android: [`fold_into_mirror`], for a caller holding `OUTBOX_LOCK` - true when folded; false
-/// (logged): the caller sends nothing on it, and the journal waits for the next holder.
+/// Android: [`fold_into_mirror`], for a caller holding `OUTBOX_LOCK` - `ok` when folded, else
+/// `failed:<cause>` (`mobile::native_answer`): the caller sends nothing on it, and the journal waits
+/// for the next holder.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024Companion_nativeFoldOutboxMirror<
@@ -980,19 +994,23 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_00024C
     mut env: jni::JNIEnv<'a>,
     _companion: jni::objects::JObject<'a>,
     data_dir: jni::objects::JString<'a>,
-) -> jni::sys::jboolean {
-    let Some(dir) = jni_arg(&mut env, &data_dir, "fold") else {
-        return jni::sys::JNI_FALSE;
-    };
-    match fold_into_mirror(std::path::Path::new(&dir)) {
-        Ok(_) => jni::sys::JNI_TRUE,
-        Err(e) => {
-            log::error!(
-                "[OUTBOX_MIRROR] fold NOT done: {e} - the journal waits for the next holder"
-            );
-            jni::sys::JNI_FALSE
-        }
-    }
+) -> jni::objects::JString<'a> {
+    use crate::mobile::native_answer::MirrorFoldCause as C;
+    let result = (|| {
+        let Some(dir) = jni_arg(&mut env, &data_dir, "fold") else {
+            return Err(C::Jni);
+        };
+        // `fold_into_mirror` errs only from the file system.
+        fold_into_mirror(std::path::Path::new(&dir))
+            .map(|_| ())
+            .map_err(|e| {
+                log::error!(
+                    "[OUTBOX_MIRROR] fold NOT done: {e} - the journal waits for the next holder"
+                );
+                C::Io
+            })
+    })();
+    jni_token(&mut env, crate::mobile::native_answer::answer(result))
 }
 
 #[cfg(test)]

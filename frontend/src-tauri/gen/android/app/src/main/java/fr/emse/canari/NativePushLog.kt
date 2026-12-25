@@ -1,6 +1,7 @@
 package fr.emse.canari
 
 import android.util.Log
+import fr.emse.canari.push.NativePushAnswer
 import fr.emse.canari.push.NativePushLogLine
 import java.time.ZoneId
 
@@ -22,10 +23,10 @@ object NativePushLog {
     @Volatile private var failureSaid = false
 
     /**
-     * Appends one line under `dataDir`; true when written. [info] stores it in the recorded-INFO
+     * Appends one line under `dataDir`; answers a [NativePushAnswer] token, `ok` when written. [info] stores it in the recorded-INFO
      * stream, whose own budget can never evict a WARN or ERROR line. See `lib.rs`.
      */
-    private external fun nativeAppendPushLog(dataDir: String, line: String, info: Boolean): Boolean
+    private external fun nativeAppendPushLog(dataDir: String, line: String, info: Boolean): String?
 
     /** Records one service line when its level is one the in-app log carries ([NativePushLogLine.records]). */
     fun record(level: Char, tag: String, message: String, error: Throwable?) {
@@ -54,8 +55,12 @@ object NativePushLog {
         }
         return try {
             val line = NativePushLogLine.format(System.currentTimeMillis(), level, tag, message, error, ZoneId.systemDefault())
-            val written = nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I')
-            if (!written) sayOnce("the native writer refused a line")
+            val answer = NativePushAnswer.parse(
+                NativePushAnswer.PUSH_LOG,
+                nativeAppendPushLog(MlsContextLoader.tauriDataDir(context).absolutePath, line, level == 'I'),
+            )
+            val written = answer == NativePushAnswer.Outcome.Ok
+            if (!written) sayOnce("the native writer refused a line: ${NativePushAnswer.describe(answer)}")
             written
         } catch (e: Throwable) {
             // UnsatisfiedLinkError included: a library without the symbol must not take the push with it.

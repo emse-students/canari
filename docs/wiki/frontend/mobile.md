@@ -6747,6 +6747,26 @@ send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<pro
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
 
+### The other push entry points answer a typed cause too (1.12.5)
+
+Seven more `Java_fr_emse_canari_*` entry points answered a bare boolean: the key-group join's
+`nativeKeyGroupJoinSettle` and `nativeFinishKeyGroupJoin`, the pending-DB sweep
+`nativeProcessBackgroundTasks`, the outbox mirror's `nativeWriteOutboxMirror`,
+`nativeAppendOutboxJournal` and `nativeFoldOutboxMirror`, and `nativeAppendPushLog`. Each now answers
+ONE token, `ok`, `declined:<cause>` or `failed:<cause>` (`mobile/native_answer.rs`, a closed cause
+enum per entry point), and the Kotlin caller logs the cause it gets (`NativePushAnswer.describe`).
+The cause is chosen where it is thrown, as a type: `finish_key_group_join` and `cleanup_pending_db`
+return a `Failure<Cause>`; the others' inner functions fail only from the file system or the ledger,
+so their single cause is named at the shim. `declined` is a refusal that is a FACT, never logged as an
+error: only the settle has one, `slot-moved` (a switch parked the ledger; the state is elsewhere).
+The SAME refusal in the finish is `failed:slot-moved`, because there the server already holds this
+device's leaf. A token outside the entry's sets (a newer build, a null, a cause of another kind or
+entry) is `Unreadable`, said at error with the raw text. The contract is
+`libs/contracts/native-push-answer.cases.json`, read by the Rust test (`native_answer.rs`) and the
+Kotlin one (`NativePushAnswerTest`); an entry point added to one side only fails both. The predicates
+(`nativeForegroundGuardHolds`, `nativePageRingsInApp`) stay booleans: they answer a fact, not a
+success.
+
 ## The Rust half of a push in a killed Android app logs (1.8.4)
 
 **The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls

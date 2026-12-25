@@ -46,6 +46,7 @@ use crate::concurrency::{
     background_write_mls_bin_if_unchanged_and_cold, foreground_is_active, live_manager_in_process,
     mls_bin_digest,
 };
+use crate::mobile::native_answer::{Failure, FinishCause};
 use crate::native_cache::{open_file, seal_file, CacheKey, Opened, Purpose};
 
 /// The ledger of joins attempted from a push, in the app data directory. SEALED at rest under the
@@ -531,7 +532,11 @@ pub fn prepare_key_group_join(
 /// unless the slot is no longer `account`'s: the stage in it is then another account's, and is left.
 ///
 /// An error here is a [`Settlement::Lost`]: the server holds a leaf this device has no secrets for.
-pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, String> {
+pub fn finish_key_group_join(
+    data_dir: &Path,
+    account: &str,
+) -> Result<usize, Failure<FinishCause>> {
+    log::debug!("[KG_PUSH_JOIN] finish_key_group_join: installing the staged state");
     let staged_path = data_dir.join(STAGED_STATE_FILE);
     // Read and removed under the state files' lock: a switch parks the stage with its state, so
     // these two steps must see one slot. The install below takes the lock again for its own swap,
@@ -539,11 +544,19 @@ pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, St
     let staged = {
         let _state_files = crate::concurrency::mls_bin_write_lock()
             .lock()
-            .map_err(|_| "mls_bin write lock poisoned".to_string())?;
+            .map_err(|_| Failure::new(FinishCause::LockPoisoned, "mls_bin write lock poisoned"))?;
         if !slot_is_accounts_held(data_dir, account) {
-            return Err("the slot is no longer the push's account's - nothing installed".into());
+            return Err(Failure::new(
+                FinishCause::SlotMoved,
+                "the slot is no longer the push's account's - nothing installed",
+            ));
         }
-        let staged = std::fs::read(&staged_path).map_err(|e| format!("read staged state: {e}"));
+        let staged = std::fs::read(&staged_path).map_err(|e| {
+            Failure::new(
+                FinishCause::StagedUnreadable,
+                format!("read staged state: {e}"),
+            )
+        });
         if let Err(e) = std::fs::remove_file(&staged_path) {
             log::warn!("[KG_PUSH_JOIN] staged state not deleted after the finish: {e}");
         }
@@ -551,11 +564,17 @@ pub fn finish_key_group_join(data_dir: &Path, account: &str) -> Result<usize, St
     };
     let staged = staged?;
     if staged.len() <= 32 {
-        return Err("staged state is truncated".into());
+        return Err(Failure::new(
+            FinishCause::StagedUnreadable,
+            "staged state is truncated",
+        ));
     }
     let (digest, sealed) = staged.split_at(32);
-    let digest: [u8; 32] = digest.try_into().map_err(|_| "staged digest".to_string())?;
-    background_write_mls_bin_if_unchanged_and_cold(&data_dir.join("mls.bin"), &digest, sealed)?;
+    let digest: [u8; 32] = digest
+        .try_into()
+        .map_err(|_| Failure::new(FinishCause::StagedUnreadable, "staged digest"))?;
+    background_write_mls_bin_if_unchanged_and_cold(&data_dir.join("mls.bin"), &digest, sealed)
+        .map_err(|e| Failure::new(FinishCause::WriteRefused, e))?;
     log::info!(
         "[KG_PUSH_JOIN] joined state installed (mls.bin {} bytes)",
         sealed.len()
@@ -766,7 +785,8 @@ mod tests {
         crate::concurrency::foreground_load_mls_bin(&f.dir.join("mls.bin")).unwrap();
         crate::concurrency::mark_foreground_inactive();
         let err = finish_key_group_join(&f.dir, USER).unwrap_err();
-        assert!(err.contains("foreground manager is loaded"), "{err}");
+        assert_eq!(err.cause, FinishCause::WriteRefused, "{err}");
+        assert!(err.detail.contains("foreground manager is loaded"), "{err}");
         assert_eq!(std::fs::read(f.dir.join("mls.bin")).unwrap(), f.state);
 
         let answer = prepare(&f, &inputs(&f, &gid, &f.sender));
@@ -805,7 +825,10 @@ mod tests {
             .unwrap();
         // Even with the heartbeat lapsed, the warm mark holds.
         crate::concurrency::mark_foreground_inactive();
-        assert!(finish_key_group_join(&g.dir, USER).is_err());
+        assert_eq!(
+            finish_key_group_join(&g.dir, USER).unwrap_err().cause,
+            FinishCause::WriteRefused
+        );
         assert_eq!(std::fs::read(g.dir.join("mls.bin")).unwrap(), before);
         mark_foreground_inactive();
     }
@@ -832,7 +855,8 @@ mod tests {
         // Another writer (the foreground, between two heartbeats) moved the file.
         std::fs::write(f.dir.join("mls.bin"), b"a newer state").unwrap();
         let err = finish_key_group_join(&f.dir, USER).unwrap_err();
-        assert!(err.contains("changed since it was loaded"), "{err}");
+        assert_eq!(err.cause, FinishCause::WriteRefused, "{err}");
+        assert!(err.detail.contains("changed since it was loaded"), "{err}");
         assert_eq!(
             std::fs::read(f.dir.join("mls.bin")).unwrap(),
             b"a newer state"
@@ -882,7 +906,11 @@ mod tests {
 
         // The other account's own stage is never deleted by this account's finish or abandon.
         std::fs::write(f.dir.join(STAGED_STATE_FILE), b"another account's stage").unwrap();
-        assert!(finish_key_group_join(&f.dir, USER).is_err());
+        assert_eq!(
+            finish_key_group_join(&f.dir, USER).unwrap_err().cause,
+            FinishCause::SlotMoved,
+            "a slot that moved is classified as such, not as a failed write"
+        );
         abandon_key_group_join(&f.dir, USER);
         assert_eq!(
             std::fs::read(f.dir.join(STAGED_STATE_FILE)).unwrap(),
