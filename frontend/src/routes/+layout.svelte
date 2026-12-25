@@ -446,7 +446,7 @@
   $effect(() => {
     if (inAppBrowser || dndAskDone || !isAndroidTauriRuntime() || !globalSession.isLoggedIn) return;
     dndAskDone = true;
-    askCallChannelDndIfOwed(window, (message, action, onClose) =>
+    void askCallChannelDndIfOwed(window, (message, action, onClose) =>
       showToast(message, 'error', { durationMs: DND_REGRANT_TOAST_MS, action, onDismiss: onClose })
     );
   });

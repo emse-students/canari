@@ -8,7 +8,7 @@ import { Log } from '$lib/utils/Log';
  * The WebView plays Web Audio on the MEDIA stream (`usage MEDIA`, measured 2026-10-09 with `dumpsys
  * audio`, `toneOutput.ts`), and the media stream does not follow the ringer: a send trill sounded
  * on a phone set to silent or vibrate. No web API exposes the ringer mode, so `MainActivity`
- * registers `window.canariAudio.ringerMode()` (`AudioManager.getRingerMode()`, read at each tone -
+ * defines `window.canariAudio.ringerMode()` (`AudioManager.getRingerMode()`, PUSHED by the shell at load and at each change -
  * the user changes it at any moment) and an app tone plays only at `RINGER_MODE_NORMAL`. The rule
  * is the one the in-app incoming ring already keeps natively (`IncomingRing.plan`).
  */
@@ -19,8 +19,13 @@ export const RINGER_MODE_VIBRATE = 1;
 export const RINGER_MODE_NORMAL = 2;
 /** What the bridge answers when `AudioManager` could not be read (it logs the cause natively). */
 export const RINGER_MODE_UNREADABLE = -1;
+/**
+ * What the shim answers before the shell has pushed the mode (`assets/canari-bridges.js`: a web
+ * message is one-way, so the value arrives a moment after the document starts). The tone plays, said once.
+ */
+export const RINGER_MODE_UNTOLD = -2;
 
-/** `window.canariAudio`, registered by `MainActivity.onWebViewCreate`. */
+/** `window.canariAudio`, defined by the shim `MainActivity` injects (the mode is PUSHED by the shell). */
 interface CanariAudioBridge {
   ringerMode(): number;
 }
@@ -59,6 +64,8 @@ export function ringerSilencesAppTones(): boolean {
     unknownSaid.add(mode);
     if (mode === RINGER_MODE_UNREADABLE) {
       console.error('[AUDIO] the ringer mode could not be read natively - tones play');
+    } else if (mode === RINGER_MODE_UNTOLD) {
+      console.error('[AUDIO] the shell has not told the ringer mode yet - tones play');
     } else {
       Log.i('AUDIO', `unknown ringer mode ${mode} - tones play`);
     }

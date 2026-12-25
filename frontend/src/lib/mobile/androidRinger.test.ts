@@ -15,6 +15,7 @@ import {
   RINGER_MODE_NORMAL,
   RINGER_MODE_SILENT,
   RINGER_MODE_UNREADABLE,
+  RINGER_MODE_UNTOLD,
   RINGER_MODE_VIBRATE,
   resetAndroidRingerForTest,
   ringerSilencesAppTones,
@@ -65,7 +66,16 @@ it('a mode the native side could not read plays the tone, said once at error lev
   expect(error).toHaveBeenCalledTimes(1);
 });
 
-it('reads the mode at every tone, never a cached value', () => {
+it('a mode the shell has not pushed yet plays the tone, said once at error level', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  bridge(() => RINGER_MODE_UNTOLD);
+  expect(ringerSilencesAppTones()).toBe(false);
+  expect(ringerSilencesAppTones()).toBe(false);
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(String(error.mock.calls[0][0])).toContain('has not told the ringer mode yet');
+});
+
+it('asks the bridge at every tone (the bridge holds the pushed value; this side caches nothing)', () => {
   let mode = RINGER_MODE_NORMAL;
   const read = bridge(() => mode);
   expect(ringerSilencesAppTones()).toBe(false);

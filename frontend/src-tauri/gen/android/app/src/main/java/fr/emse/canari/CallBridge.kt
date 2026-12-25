@@ -10,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import fr.emse.canari.call.CallServiceCommand
@@ -132,13 +131,13 @@ object CallBridge {
     private class Described(val callId: String, val spec: OngoingCallSpec)
 
     /**
-     * `window.canariCall`. Called on a JavaScript binder thread; every method returns at once and
+     * `window.canariCall`, reached through the page bridge listener (`bridge/PageBridge.kt`, dispatched by
+     * `MainActivity.dispatchPageBridgeCall`) on the UI thread; every method returns at once and
      * reports through [emit].
      */
     class JsInterface(private val context: Context) {
         private val mainHandler = Handler(Looper.getMainLooper())
 
-        @JavascriptInterface
         fun start(json: String) {
             val described = parse(json, "start") ?: return
             val callId = described.callId
@@ -174,13 +173,11 @@ object CallBridge {
             }
         }
 
-        @JavascriptInterface
         fun update(json: String) {
             val described = parse(json, "update") ?: return
             deliver(CallServiceCommand.Update(described.callId, described.spec), "update")
         }
 
-        @JavascriptInterface
         fun stop(callId: String, reason: String) {
             if (callId.isBlank()) {
                 // The page always names its call; a blank one is a defect there, never "stop anything".
@@ -194,7 +191,6 @@ object CallBridge {
          * The member tapped mute or unmute while the call is held for a focus loss: ask the audio
          * focus again (`CallFocusHold`, D056). The answer comes back as a `focus` event.
          */
-        @JavascriptInterface
         fun askFocus(callId: String, why: String) {
             if (callId.isBlank()) {
                 Log.e(TAG, "focus ask refused: no call id ($why)")
@@ -208,7 +204,6 @@ object CallBridge {
          * ring ([CallRingPlayer]). [json] is `{callId, groupId, callerId, hasVideo, appSounds}` - the
          * facts the native CallStyle ring needs when the app leaves the screen while it rings.
          */
-        @JavascriptInterface
         fun ringStart(json: String) {
             val ring = try {
                 val o = JSONObject(json)
@@ -235,7 +230,6 @@ object CallBridge {
          * The incoming call left the ringing state (answered, declined, ended): stop its ring - the
          * player, and the native ring it may have been handed over to off screen.
          */
-        @JavascriptInterface
         fun ringStop(callId: String, reason: String) {
             if (callId.isBlank()) {
                 Log.e(TAG, "ringStop refused: no call id (reason: $reason)")
@@ -252,15 +246,12 @@ object CallBridge {
          * Whether the user must still be asked to grant Do Not Disturb to the new calls channel again
          * (the old `canari_calls` had it, and no app can grant it). True until [dndRegrantAnswered].
          */
-        @JavascriptInterface
         fun isDndRegrantOwed(): Boolean = CanariApplication.isDndRegrantOwed(context)
 
         /** The user answered the ask ([how]: `settings` or `dismissed`): it is not asked again. */
-        @JavascriptInterface
         fun dndRegrantAnswered(how: String) = CanariApplication.dndRegrantAnswered(context, how.ifBlank { "unspecified" })
 
         /** Opens the calls channel's system settings, where "override Do Not Disturb" is granted. */
-        @JavascriptInterface
         fun openCallChannelSettings() {
             val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -280,7 +271,6 @@ object CallBridge {
          * notification, wake lock, mode and route would outlive the call they were for. Called once
          * per page load; nothing is sent when no service runs, so a normal boot is silent.
          */
-        @JavascriptInterface
         fun pageLoaded() {
             // A ring of the page before rings for a call no page shows any more.
             mainHandler.post {

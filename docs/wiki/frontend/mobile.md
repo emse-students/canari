@@ -2692,6 +2692,43 @@ Diagnose from `docker logs canari-local-nginx-1` (the plugin's user agent is
 
 ## Android specifics
 
+### The Android bridges: six objects became one origin-checked message port (2026-12-25)
+
+`MainActivity` used to register `canariTheme`, `canariGestures`, `canariBack`, `canariAudio`,
+`canariOrientation` and `canariCall` with `addJavascriptInterface`, so ANY frame the WebView loaded
+could call them. The WebView loads only the embedded frontend, and each method does no more than the
+app itself could, so it was hardening, not an open hole. The six now share ONE
+`WebViewCompat.addWebMessageListener` named `canariBridge`, restricted to the app's own origin
+(`mailBridgeOrigins`: `http://tauri.localhost`, and the dev server in a DEBUG build, never a wildcard),
+and `onPageBridgeMessage` also drops any message not from the TOP frame
+(`bridge/PageBridge.kt`, tested on a plain JVM by `PageBridgeTest`). The same origin rules gate the
+shim: `assets/canari-bridges.js` is injected by `addDocumentStartJavaScript` for that origin only, so a
+frame of any other origin has neither the objects nor the port.
+
+**The page API is unchanged for fire-and-forget methods** (`canariTheme.set(...)`,
+`canariGestures.setRightBand(...)`, `canariCall.start(json)`, ...): the shim defines each one and
+posts `{b, m, a}`. Three things cannot be a call over a one-way message, and each was decided
+(reversible, written here):
+
+- `canariAudio.ringerMode()` stays synchronous (`toneOutput` needs it inside a tone): it returns a value the shell PUSHES,
+  at the page's `hello` (the shim's first message) and at every `RINGER_MODE_CHANGED_ACTION`.
+  Before the first push it is `RINGER_MODE_UNTOLD` (-2): the tone plays and the page says so once at
+  error level. The window is the time of one message round trip at document start.
+- `canariAudio.mediaVolume()` became `pullMediaVolume()`: it posts, and the shell answers with the
+  `canari-device-volume` event the iOS pull already uses ([video-player](modules/video-player.md#the-sound-state)).
+- `canariCall.isDndRegrantOwed()` returns a Promise settled by `window.__canariBridgeAnswer(id, value)`
+  ([calls-screen-and-sounds](modules/calls-screen-and-sounds.md)).
+
+**A WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` gets NO bridge, and an error
+line** (`page bridges: this WebView lacks a feature they need`); there is no fallback to
+`addJavascriptInterface`, which would reopen the hole. The page says a missing port once
+(`window.canariBridge is absent`). Messages now run on the UI thread, where they ran on a binder thread.
+The native half is compiled only by CI's Android build; `androidBridgesTransport.test.ts` runs the real
+shim against a recording port and reads `MainActivity` as text for the dispatch table. **Still
+`addJavascriptInterface`, a follow-up with the same recipe:** `canariIme`, `canariDeepLink`,
+`canariDeviceLock`, `canariWakes`, `canariProcessExit`, `canariPrivacyScreen`, `canariCamera`,
+`canariTurn`.
+
 ### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
 
 A microphone or camera permission granted "only this time" is revoked by the system when the app
