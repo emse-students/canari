@@ -15,7 +15,9 @@
 # endroit ou la configuration OIDC existe. C est la perte silencieuse que cette
 # ligne rend impossible - elle manquait jusqu au 2026-09-24, ou le nom n a tenu
 # que parce que les deux dossiers successifs s appelaient "miconnect" par chance.
-name: miconnect
+# One file serves both stacks: the test stack sets MICONNECT_PROJECT in its `.env`, which compose reads
+# before it names the project; unset is the production name, declared here and never deduced.
+name: ${MICONNECT_PROJECT:-miconnect}
 
 # Every service carries this block (asserted by compose-logging.test.sh under the CI scripts tests).
 # Without it json-file keeps a container log with NO ceiling for as long as the container lives. The
@@ -79,7 +81,7 @@ services:
       AUTHENTIK_POSTGRESQL__USER: ${PG_USER:-authentik}
       AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS}
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?secret key required}
-      AUTHENTIK_URL_DOMAIN: auth.canari-emse.fr
+      AUTHENTIK_URL_DOMAIN: ${AUTHENTIK_URL_DOMAIN:-auth.canari-emse.fr}
       # NO CACHED DECISION (2026-11-29): a flow plan is cached per flow and account (not per session), a
       # policy result per session and account, 300 s each by default, and saving the account
       # invalidates neither. The authorization flow decides at PLAN time whether the terms or the Alumni
