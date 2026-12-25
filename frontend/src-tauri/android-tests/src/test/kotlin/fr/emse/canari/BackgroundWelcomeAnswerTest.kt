@@ -329,4 +329,40 @@ class BackgroundWelcomeAnswerTest {
             assertTrue("$it", !BackgroundWelcomeAnswer.prepareRefusalIsReported(it))
         }
     }
+
+    /** THE BLOCKER OF #5360: the report must come after the release, or a woken device meets the lock held. */
+    @Test
+    fun `a reportable refusal is reported only after the add-lock is released`() {
+        val order = mutableListOf<String>()
+        BackgroundWelcomeAnswer.releaseThenReport(
+            release = { order += "release" },
+            reason = "catch-up-too-far",
+            report = { order += "report:$it" },
+        )
+        assertEquals(listOf("release", "report:catch-up-too-far"), order)
+    }
+
+    @Test
+    fun `nothing is reported for an ordinary refusal or none, but the lock is still released`() {
+        listOf("newcomer", null).forEach { reason ->
+            val order = mutableListOf<String>()
+            BackgroundWelcomeAnswer.releaseThenReport({ order += "release" }, reason) { order += "report" }
+            assertEquals("$reason", listOf("release"), order)
+        }
+    }
+
+    @Test
+    fun `the report still goes out when the release throws`() {
+        val order = mutableListOf<String>()
+        try {
+            BackgroundWelcomeAnswer.releaseThenReport(
+                release = { order += "release"; throw IllegalStateException("net") },
+                reason = "queued-frame-would-strand",
+                report = { order += "report" },
+            )
+        } catch (e: IllegalStateException) {
+            order += "thrown"
+        }
+        assertEquals(listOf("release", "report", "thrown"), order)
+    }
 }

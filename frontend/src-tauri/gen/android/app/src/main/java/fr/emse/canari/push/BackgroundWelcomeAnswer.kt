@@ -233,6 +233,21 @@ object BackgroundWelcomeAnswer {
     fun prepareRefusalIsReported(token: String?): Boolean = token in REPORTED_PREPARE_REFUSALS
 
     /**
+     * THE ORDER, as a function so a test can hold it: the add-lock is released FIRST, and only then is a
+     * [reportable][prepareRefusalIsReported] refusal reported. The report wakes other devices, which ask for the
+     * lock at once; reporting while it is still held makes them read `acquired=false` and drop the request, with
+     * the server's once-per-epoch claim spent. The report runs even if the release throws (the exception then
+     * propagates): the lock's TTL bounds a stuck lock, and the woken device is told by its own acquire.
+     */
+    fun releaseThenReport(release: () -> Unit, reason: String?, report: (String) -> Unit) {
+        try {
+            release()
+        } finally {
+            if (reason != null && prepareRefusalIsReported(reason)) report(reason)
+        }
+    }
+
+    /**
      * The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. Said
      * at WARN, NOT ERROR: a freshly signed-in device writes its push context at sign-in and its first
      * mls.bin at the first checkpoint (a kill before it is possible, mls-desync-prevention), so a

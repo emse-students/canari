@@ -6962,6 +6962,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
 
+        var refusalToReport: String? = null
         try {
             // 2. Fetch the requester's key package (HTTP) - outside MlsStateLock
             val fetched = fetchKeyPackage(ctx, secret, requesterUserId, requesterDeviceId)
@@ -7010,11 +7011,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     BackgroundWelcomeAnswer.Level.WARN -> Log.w(TAG, line)
                     BackgroundWelcomeAnswer.Level.ERROR -> Log.e(TAG, line)
                 }
-                // A phone behind its group refused before any commit: the server saw nothing, so it is told,
-                // and the group's current devices answer this request now (best effort, logged either way).
-                if (BackgroundWelcomeAnswer.prepareRefusalIsReported(reason)) {
-                    reportAdmissionRefused(ctx, secret, groupId, requesterUserId, requesterDeviceId, reason)
-                }
+                // A phone behind its group refused before any commit: the server saw nothing, so it must
+                // be told - but only AFTER this phone releases the add-lock (the `finally` below): a device
+                // woken while it is still held reads `acquired=false` and drops the request.
+                refusalToReport = reason
                 // The app may have opened since the pre-lock read: the same two tokens keep the request.
                 return AdmissionHold.afterPrepareRefusal(reason, ctx.userId)
             }
@@ -7079,7 +7079,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             return AdmissionHold.End.Done
         } finally {
             // 6. Release the Redis lock in all cases
-            releaseAddLock(ctx, secret, groupId, hold.token)
+            BackgroundWelcomeAnswer.releaseThenReport(
+                release = { releaseAddLock(ctx, secret, groupId, hold.token) },
+                reason = refusalToReport,
+                report = { reportAdmissionRefused(ctx, secret, groupId, requesterUserId, requesterDeviceId, it) },
+            )
             Log.d(TAG, "processWelcomeRequestBackground: Redis lock released for group=$groupId")
             // 7. Opportunistic: this device may also have pending messages - try to send them
             //    now that the app is awake, and notify if any remain.

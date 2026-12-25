@@ -43,6 +43,7 @@ import { parseVoipTokenField } from '../utils/voip-token';
 import { PAYLOAD_RELATION, materializeDeliveries } from '../utils/queued-payload';
 import { parseSessionId } from '../utils/session-id';
 import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls-frame-epoch';
+import { cutDeviceId, cutUserId } from '../utils/log-repeat';
 import { MessagingService, activationRefusalException } from '../services/messaging.service';
 import {
   buildEnvelopeAnswer,
@@ -52,7 +53,6 @@ import {
 import { parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
-import { cutDeviceId } from '../utils/log-repeat';
 import { parseWakeDeviceReport, WAKE_DEVICE_REPORT_HEADER } from '../utils/wake-device-report';
 import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
 import { coreUrl, mediaUrl, socialUrl } from '../internal/service-urls';
@@ -418,12 +418,55 @@ export class PushController {
   }
 
   /**
+   * Frees the refusing device's add-lock, THEN re-notifies the group's current devices - the order
+   * is the whole point (see the call site in `sendWelcomeAndCommitPush`). Never rejects: every
+   * failure is logged and the refusal the phone reads does not depend on it.
+   */
+  private async renotifyOnceRefuserReleased(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    serverEpoch: number | undefined,
+    traceId: string
+  ): Promise<void> {
+    this.logger.debug(
+      `[BG_WELCOME][${traceId}] freeing the refuser's add-lock before the re-notification group=${groupId}`
+    );
+    try {
+      await releaseAddLock(this.redis, this.logger, { groupId, ...refuser }, 'push');
+    } catch (e) {
+      // Not releasing is not fatal (the lock's TTL bounds it) but the wake could meet it held:
+      // skipped rather than raced, and the claim stays untaken for a later refusal.
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] could not free the refuser's add-lock, stale-Add re-notification skipped: ${String(e)}`
+      );
+      return;
+    }
+    try {
+      await this.messagingService.renotifyCurrentMembersOfStaleAdd(
+        groupId,
+        refuser,
+        requester,
+        serverEpoch,
+        traceId
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
+      );
+    }
+  }
+
+  /**
    * A SHUT PHONE REFUSING A WELCOME REQUEST ON ITS OWN, BEFORE ANY COMMIT IS SENT, tells the server
    * (2026-12-25). The native prepare refuses `catch-up-too-far` (the stale base cannot be caught up
    * without stranding a queued frame) or `queued-frame-would-strand`; the server saw nothing, so
    * the request waited for that phone's app, which may stay shut for days (charter principle 2).
    * The report wakes the group's other CURRENT devices exactly as a server-side stale refusal does
-   * (`renotifyCurrentMembersOfStaleAdd`: only while the ask is open, once per server epoch).
+   * (`renotifyCurrentMembersOfStaleAdd`: only while the ask is open, once per server epoch). The
+   * phone sends it AFTER releasing its add-lock (a woken device would otherwise find it held and
+   * drop the request). A wake that reached nobody releases its claim, so a later report at the same
+   * epoch may wake again; that is bounded by the route's throttler.
    *
    * `refusal` is an ALLOWLIST (anything else is a 400: a client cannot name the line it likes), and
    * the caller must be an admitted member of the group. Not awaited, never rejecting: the phone
@@ -460,15 +503,24 @@ export class PushController {
     }
     await this.messagingService.assertCallerActsOnGroup('ADMISSION_REFUSED_PUSH', groupId, userId);
     this.logger.log(
-      `[BG_WELCOME][${traceId}] phone refused ${body.refusal} group=${groupId} refuser=${userId}:${deviceId} requester=${requesterUserId}:${requesterDeviceId}`
+      `[BG_WELCOME][${traceId}] phone refused ${body.refusal} group=${groupId} refuser=${cutUserId(userId)}:${cutDeviceId(deviceId)} requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)}`
     );
-    const result = await this.messagingService.renotifyAfterPhoneRefusal(
-      groupId,
-      { userId, deviceId },
-      { userId: requesterUserId, deviceId: requesterDeviceId },
-      traceId
-    );
-    return { status: 'reported', woken: result.woken, reason: result.reason };
+    // Answered at once and woken in the background (as the commit path does): a slow push provider
+    // must not make the phone log a false "no answer". The service never rejects; the catch is the
+    // last line against an unhandled rejection.
+    void this.messagingService
+      .renotifyAfterPhoneRefusal(
+        groupId,
+        { userId, deviceId },
+        { userId: requesterUserId, deviceId: requesterDeviceId },
+        traceId
+      )
+      .catch((e: unknown) =>
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] phone-refusal re-notification failed: ${String(e)}`
+        )
+      );
+    return { status: 'reported' };
   }
 
   /**
@@ -1590,23 +1642,24 @@ export class PushController {
       // cannot be the one to answer): the group's other CURRENT devices are asked the same
       // question, once per epoch (the claim lives in the service). Not awaited - the phone reads
       // its 409 at once - and never rejecting.
+      //
+      // THE REFUSING PHONE STILL HOLDS THE GROUP'S ADD-LOCK while it settles this 409 (it releases
+      // after). A woken device that asked for the lock now would read `acquired=false` and DROP the
+      // request, with the once-per-epoch claim already spent. So the lock is freed HERE first, in
+      // the same background task and strictly before the wake: an ORDER, not a delay. Safe because
+      // the refused commit changed nothing on the server, and the phone's own release (by token)
+      // then finds nothing to free.
       if (
         validation.reason === 'epoch_mismatch' ||
         validation.reason === QUEUED_FRAME_WOULD_STRAND_REASON
       ) {
-        void this.messagingService
-          .renotifyCurrentMembersOfStaleAdd(
-            groupId,
-            { userId, deviceId },
-            { userId: targetUserId, deviceId: targetDeviceId },
-            validation.currentEpoch,
-            traceId
-          )
-          .catch((e: unknown) =>
-            this.logger.warn(
-              `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
-            )
-          );
+        void this.renotifyOnceRefuserReleased(
+          groupId,
+          { userId, deviceId },
+          { userId: targetUserId, deviceId: targetDeviceId },
+          validation.currentEpoch,
+          traceId
+        );
       }
       throw backgroundWelcomeRefusal({
         status: 'rejected',

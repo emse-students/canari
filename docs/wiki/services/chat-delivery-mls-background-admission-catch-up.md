@@ -95,6 +95,16 @@ stale phone's app (charter principle 2).
   an allowlist, `PHONE_ADMISSION_REFUSALS` here and `BackgroundWelcomeAnswer.REPORTED_PREPARE_REFUSALS` there).
   The route calls `renotifyAfterPhoneRefusal`, which reads the server epoch from the group row (never from the
   phone, so the once-per-epoch claim cannot be forged open) and calls the same `renotifyCurrentMembersOfStaleAdd`.
+  **The order is the guarantee.** The refusing phone holds the group's add-lock while it settles, and a woken
+  device that asks for it meanwhile reads `acquired=false` and DROPS the request, with the claim already spent.
+  So the phone sends the report only AFTER its release (`BackgroundWelcomeAnswer.releaseThenReport`, tested on
+  the JVM), and for the refusals the SERVER sees (`epoch_mismatch`, `queued_frame_would_strand`) the route frees
+  the refuser's add-lock itself, by owner, strictly before the wake, in one background task. Chosen over
+  "the woken device retries once after the holder's release", which needs a wait with no signal to end it (a
+  clock); freeing is safe because the refused commit changed nothing and the phone's later release by token
+  finds nothing to free. If the free fails the wake is skipped and the claim stays untaken. The route answers
+  at once and wakes in the background; a wake that reached nobody releases its claim, so a later report at the
+  same epoch may wake again, bounded by the throttler.
   The report is best effort and not retried: a lost one leaves the request to the phone's app, as before; the
   phone repeats it only when the ask is replayed, and the claim makes that at most one wake per epoch.
 - **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a

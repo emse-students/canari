@@ -39,6 +39,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const sendWelcome = jest.fn();
   const sendMessage = jest.fn();
   const renotify = jest.fn();
+  const redisEval = jest.fn();
   const renotifyAfterPhoneRefusal = jest.fn();
   const assertCallerActsOnGroup = jest.fn();
   const messagingService = {
@@ -74,6 +75,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     sendWelcome.mockResolvedValue(undefined);
     sendMessage.mockResolvedValue(undefined);
     renotify.mockResolvedValue({ woken: 0, reason: 'woken' });
+    redisEval.mockResolvedValue(1);
     renotifyAfterPhoneRefusal.mockResolvedValue({ woken: 1, reason: 'woken' });
     assertCallerActsOnGroup.mockResolvedValue(undefined);
 
@@ -84,7 +86,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
         { provide: getRepositoryToken(QueuedMessage), useValue: emptyRepo() },
         { provide: getRepositoryToken(KeyPackage), useValue: emptyRepo() },
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
-        { provide: 'REDIS_CLIENT', useValue: {} },
+        { provide: 'REDIS_CLIENT', useValue: { eval: redisEval } },
         { provide: MessagingService, useValue: messagingService },
       ],
     })
@@ -249,6 +251,43 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       9,
       expect.any(String)
     );
+  });
+
+  it('frees the refuser add-lock BEFORE waking anyone (a woken device must not find it held)', async () => {
+    const order: string[] = [];
+    redisEval.mockImplementation(async () => {
+      order.push('release');
+      return 1;
+    });
+    renotify.mockImplementation(async () => {
+      order.push('wake');
+      return { woken: 1, reason: 'woken' };
+    });
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'epoch_mismatch',
+      currentEpoch: 9,
+    });
+
+    await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+    await new Promise((r) => setImmediate(r));
+
+    expect(order).toEqual(['release', 'wake']);
+  });
+
+  it('wakes nobody when the refuser add-lock could not be freed (it would be met held)', async () => {
+    redisEval.mockRejectedValue(new Error('redis down'));
+    validateCommit.mockResolvedValue({
+      accepted: false,
+      reason: 'epoch_mismatch',
+      currentEpoch: 9,
+    });
+
+    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+    await new Promise((r) => setImmediate(r));
+
+    expect(refusal.status).toBe(409);
+    expect(renotify).not.toHaveBeenCalled();
   });
 
   it('answers the 409 all the same when the re-notification rejects unexpectedly', async () => {
@@ -432,7 +471,8 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       async (refusal) => {
         const res = await controller.reportAdmissionRefusedPush(AUTH, { ...report, refusal });
 
-        expect(res).toEqual({ status: 'reported', woken: 1, reason: 'woken' });
+        expect(res).toEqual({ status: 'reported' });
+        await new Promise((r) => setImmediate(r));
         expect(assertCallerActsOnGroup).toHaveBeenCalledWith(expect.any(String), 'g1', 'u1');
         expect(renotifyAfterPhoneRefusal).toHaveBeenCalledWith(
           'g1',
@@ -442,6 +482,14 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
         );
       }
     );
+
+    it('answers at once while the wake is still pending', async () => {
+      renotifyAfterPhoneRefusal.mockReturnValue(new Promise(() => {}));
+
+      await expect(controller.reportAdmissionRefusedPush(AUTH, report)).resolves.toEqual({
+        status: 'reported',
+      });
+    });
 
     it('refuses a refusal kind off the allowlist and wakes nobody', async () => {
       await expect(
