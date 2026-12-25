@@ -9472,7 +9472,7 @@
   "vss_ref_life_extend_confirm": "Extend the retention to {years} years? This decision is recorded in the dossier.",
   "vss_ref_rekey_first": "The dossier must be updated first. Refresh it, then try again.",
   "vss_ref_key_lost": "This phone lost its referent access. Reopen the space to set it up again.",
-  "vss_ref_locked": "The referents' space closed. Reopen it, then try again.",
+  "vss_ref_space_closed": "The referents' space closed. Reopen it, then try again.",
   "vss_ref_life_extend_min": "The duration must exceed the {years} years already planned.",
   "vss_ref_life_extend_range": "Enter a whole number of years, from {min} to {max}.",
   "vss_ref_life_export": "Export as PDF",
