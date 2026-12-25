@@ -46,7 +46,7 @@ import {
   type CommentViewer,
   type StoredComment,
 } from '../posts/comment-identity';
-import { managesForm, rewritesForm, type MayAct } from '../forms/form-ownership';
+import { managesForm, readsFormAnswers, rewritesForm, type MayAct } from '../forms/form-ownership';
 import { MAY_PIN_IN_SPACE_SQL } from '../posts/space-pins';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -607,6 +607,13 @@ const ROWS: GridRow[] = [
     cells: { AP: true, SA: true, MF: true, BM: false, RD: false },
     ask: (role, f) =>
       managesForm(ASSO_FORM, { userId: userOf(role), isGlobalAdmin: role === 'AP' }, mayActOf(f)),
+  },
+  {
+    grid: 'forms',
+    action: 'Read or export its answers',
+    // The members' tier alone (owner, 2026-12-24): the admin and the parent BDE seat themselves first.
+    cells: { AP: false, SA: false, MF: true, BM: false, RD: false },
+    ask: (role, f) => readsFormAnswers(ASSO_FORM, { userId: userOf(role) }, mayActOf(f)),
   },
   {
     grid: 'forms',

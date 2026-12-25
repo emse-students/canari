@@ -26,13 +26,19 @@ beforeEach(() => {
 });
 
 describe('listActableAssociations', () => {
-  it('offers the whole directory to a global admin', async () => {
+  it('offers a global admin only the associations where they hold the flag (2026-12-24)', async () => {
     admin.global = true;
-    expect((await listActableAssociations(BOOKINGS)).map((a) => a.id)).toEqual([
-      'mine',
-      'other',
-      'child',
-    ]);
+    vi.mocked(getMyBdeReach).mockResolvedValue({ validateEvents: [], manageAsso: [] });
+    expect((await listActableAssociations(BOOKINGS)).map((a) => a.id)).toEqual(['mine']);
+    expect((await listActableAssociations(1)).map((a) => a.id)).toEqual(['other']);
+    expect(listAssociations).not.toHaveBeenCalled();
+  });
+
+  it('offers a global admin holding the flag nowhere an empty sheet, never the directory', async () => {
+    admin.global = true;
+    vi.mocked(listMyAssociations).mockResolvedValue([asso('mine', 0)]);
+    expect(await listActableAssociations(1)).toEqual([]);
+    expect(listAssociations).not.toHaveBeenCalled();
   });
 
   it('adds the associations under the BDE reach for a flag the super-admin inherits', async () => {

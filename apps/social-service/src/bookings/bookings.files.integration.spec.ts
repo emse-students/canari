@@ -930,10 +930,13 @@ maybe('bookings files, retention, poster and export against PostgreSQL (WP-B6)',
     it('a claim whose save then fails is released, not kept', async () => {
       const mine = poster(ORGA);
       posterCalls.length = 0;
-      // A global admin naming an entity that does not exist: claimed, then the row's key refuses.
+      // A seated manager (the admin tier opens nothing unseated, owner 2026-12-24) naming an entity
+      // that does not exist: claimed, then the row's key refuses.
+      const ghost = randomUUID();
+      grants.add(`${ORGA}:${ghost}`);
       expect(
         await code(
-          organiser.create({ name: 'Ghost', associationId: randomUUID(), poster: mine } as never, {
+          organiser.create({ name: 'Ghost', associationId: ghost, poster: mine } as never, {
             userId: ORGA,
             isGlobalAdmin: true,
           })

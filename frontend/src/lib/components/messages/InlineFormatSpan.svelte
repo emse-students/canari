@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { INLINE_CODE_CLASS } from '$lib/utils/inlineCodeClass';
   import { isPlainStyle, type InlineStyle } from '$lib/utils/chat/inlineFormat';
 
   /**
@@ -8,9 +9,9 @@
    *
    * A plain run gets NO element, so an unformatted message renders exactly as before. The style is
    * also written as a `data-inline-format` list so a test (and a reader of the DOM) can see it.
-   * NO TINT behind code: a `bg-current/..` fill falls back to the text's own colour at full opacity
-   * where `color-mix` is missing (see `MessageInlineText`), hiding the word; the monospace face is
-   * what tells it apart.
+   * Code takes the posts' inline-code look (`INLINE_CODE_CLASS`): a black/white alpha tint, NEVER a
+   * `bg-current/..` fill, which falls back to the text's own colour at full opacity where
+   * `color-mix` is missing (see `MessageInlineText`), hiding the word.
    */
   interface Props {
     style: InlineStyle;
@@ -32,8 +33,7 @@
     class:font-bold={style.bold}
     class:italic={style.italic}
     class:line-through={style.strike}
-    class:font-mono={style.code}
-    class:text-[0.92em]={style.code}
+    class={style.code ? INLINE_CODE_CLASS : ''}
   >
     {@render children()}
   </span>

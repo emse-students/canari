@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { adminElevationMessage } from '$lib/associations/adminElevationRefusal';
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { draggableCard } from '$lib/actions/draggableCard';
@@ -100,6 +101,9 @@
     if (code === LEAVE_REFUSAL.RESPONSABLE_MUST_HAND_OVER) {
       return m.asso_member_lydia_responsable_error();
     }
+    // A platform admin writing a roster they hold no seat in: the typed elevation sentences.
+    const elevation = adminElevationMessage(err);
+    if (elevation) return elevation;
     console.error('[ASSO] member write failed', err);
     return fallback;
   }

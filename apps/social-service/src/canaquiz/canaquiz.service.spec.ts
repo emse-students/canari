@@ -138,7 +138,10 @@ describe('CanaquizService authority (the forms authority, reused)', () => {
     const { service } = build();
     await expect(service.get('q1', 'stranger', false)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.get('q1', 'owner', false)).resolves.toMatchObject({ id: 'q1' });
-    await expect(service.get('q1', 'admin', true)).resolves.toMatchObject({ id: 'q1' });
+    // The read carries the correct answers: an UNSEATED platform admin does not pass (owner,
+    // 2026-12-24), while it still retires a quiz as a regulator.
+    await expect(service.get('q1', 'admin', true)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.remove('q1', 'admin', true)).resolves.toBeUndefined();
   });
 
   it('answers 404 for a retired or unknown quiz', async () => {

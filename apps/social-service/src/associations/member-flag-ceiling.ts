@@ -214,3 +214,57 @@ export function logSuperAdminExcludedGrant(
     `[MEMBER-CEILING] ${ctx.what}: a BDE super-admin granted ${flagNames(granted).join('|')} on association ${ctx.associationId}`
   );
 }
+
+/** The typed code of a platform admin's member write that is neither a seating nor a recovery. */
+export const PLATFORM_ADMIN_MEMBER_WRITE_ELEVATION = 'PLATFORM_ADMIN_ELEVATION_REQUIRED';
+
+/** What `assertPlatformAdminMemberScope` reads: the facts, never a repository. */
+export interface PlatformMemberScope {
+  granterUserId: string;
+  targetUserId: string;
+  /** The admin holds `MANAGE_MEMBERS` on its OWN row here: it acts as a member, like anyone. */
+  holdsManageMembersAsMember: boolean;
+  /** How many members hold `MANAGE_MEMBERS` now: 0 means a last admin to recover. */
+  manageMembersHolders: number;
+}
+
+/**
+ * WHAT A PLATFORM ADMIN MAY DO TO A ROSTER WITHOUT BEING ITS MEMBER MANAGER (owner, 2026-12-24):
+ * seat themself (adding oneself, or raising one's own row, so that elevation stays possible) and
+ * recover an association left with NO member manager (seating someone to hold the right). Anything
+ * else on a roster is the member managers' - the admin makes themself one first.
+ *
+ * Returns the reason the write is allowed (`member`, `self`, `recovery`) so the audit line names it,
+ * or null when it is refused. Pure: the service reads the facts and judges nothing else.
+ */
+export function platformAdminMemberScope(
+  scope: PlatformMemberScope
+): 'member' | 'self' | 'recovery' | null {
+  if (scope.holdsManageMembersAsMember) return 'member';
+  if (scope.granterUserId === scope.targetUserId) return 'self';
+  if (scope.manageMembersHolders === 0) return 'recovery';
+  return null;
+}
+
+/**
+ * THE JOURNAL OF A PLATFORM ADMIN'S MEMBER WRITE (owner, 2026-12-24): a BDE super-admin's grant of a
+ * right its tier does not inherit was audited (`logSuperAdminExcludedGrant`) while the admin's own
+ * member writes were exempt. They are not any more: at INFO, after the write landed, the actor, the
+ * target (first eight characters, who a platform admin is is not secret and WHO seated WHOM is the
+ * point), whether it is the admin's own row, the scope that allowed it and the flags added and
+ * removed. The roster itself shows the seating; this line is what survives a later removal of it.
+ */
+export function logPlatformAdminMemberWrite(
+  logger: Logger,
+  granter: MemberGranter,
+  before: number,
+  after: number,
+  ctx: { associationId: string; targetUserId: string; what: string }
+): void {
+  if (!granter.isGlobalAdmin) return;
+  const added = after & ~before;
+  const removed = before & ~after;
+  logger.log(
+    `[MEMBER-AUDIT] platform admin ${ctx.what}: association=${ctx.associationId} actor=${granter.userId.slice(0, 8)} target=${ctx.targetUserId.slice(0, 8)} self=${granter.userId === ctx.targetUserId} added=${flagNames(added).join('|') || '-'} removed=${flagNames(removed).join('|') || '-'}`
+  );
+}
