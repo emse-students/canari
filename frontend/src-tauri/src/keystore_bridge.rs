@@ -275,6 +275,77 @@ impl<R: Runtime> PluginDeviceKeyStore<R> {
     }
 }
 
+/// What a REFUSED keystore read is, from its typed rejection code alone: a dismissed sheet is
+/// [`DeviceKeyRead::PromptDismissed`]; every other refusal (a lockout, a hardware error, a decrypt
+/// failure, the plugin's own `KEY_READ_FAILED`) is [`DeviceKeyRead::ReadFailed`]. NEVER `Absent`: that
+/// is only a resolved "nothing stored", and `keystore_empty` is read from it.
+fn refused_read(rejection_code: Option<&str>) -> DeviceKeyRead {
+    if rejection_code == Some(PROMPT_DISMISSED) {
+        DeviceKeyRead::PromptDismissed
+    } else {
+        DeviceKeyRead::ReadFailed
+    }
+}
+
+/// What ONE plugin read of the device key MEANS, decided on its typed answer alone:
+///
+/// - a resolved `keyBytes: null` is [`DeviceKeyRead::Absent`] - the only "nothing stored", and the
+///   only thing `keystore_empty` may be read from;
+/// - a 32-byte key is [`DeviceKeyRead::Found`];
+/// - a rejection is [`refused_read`] (a dismissal, or a failed read);
+/// - a value that is not 32 base64 bytes is a failed read, not an absent key: something IS stored.
+///
+/// A refusal is accused (warn) for an INTERACTIVE read, which happens once per login. The unattended
+/// read is polled (`native_cache::app_cache_key` reports through `KeyPresence` transitions only), so
+/// its refusal is a debug line here and the caller says what it means.
+fn classify_read(
+    plugin: Result<Option<String>, PluginRejection>,
+    unattended: bool,
+) -> DeviceKeyRead {
+    let b64 = match plugin {
+        Ok(Some(b64)) => b64,
+        Ok(None) => return DeviceKeyRead::Absent,
+        Err(r) => {
+            let verdict = refused_read(r.code.as_deref());
+            // The plugin's free-text message is never logged: a native log carries a typed kind only
+            // (`nativeLogContent.test.ts`). The kind is one of a closed set, by construction.
+            let kind = match r.code.as_deref() {
+                Some(PROMPT_DISMISSED) => "PROMPT_DISMISSED",
+                Some("KEY_READ_FAILED") => "KEY_READ_FAILED",
+                Some(KEY_NOT_WRAPPED) => "KEY_NOT_WRAPPED",
+                Some(_) => "other_code",
+                None => "untyped",
+            };
+            if verdict == DeviceKeyRead::PromptDismissed {
+                // Info: a user closing the sheet is expected, and it is not an empty keystore.
+                log::info!("[KEYSTORE] the biometric sheet was dismissed - the key was not read");
+            } else if unattended {
+                log::debug!(
+                    "[KEYSTORE] unattended read refused (kind={kind}) - read_failed, not absent"
+                );
+            } else {
+                log::warn!(
+                    "[KEYSTORE] read_device_key failed (kind={kind}) - classified read_failed, not absent"
+                );
+            }
+            return verdict;
+        }
+    };
+    match base64::engine::general_purpose::STANDARD.decode(&b64) {
+        Ok(bytes) if bytes.len() == 32 => {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&bytes);
+            DeviceKeyRead::Found(key)
+        }
+        _ => {
+            log::warn!(
+                "[KEYSTORE] read_device_key: the stored value is not a 32-byte base64 key - read_failed, not absent"
+            );
+            DeviceKeyRead::ReadFailed
+        }
+    }
+}
+
 impl<R: Runtime> DeviceKeyStore for PluginDeviceKeyStore<R> {
     /// Through [`PluginDeviceKeyStore::store_guarded`]: no write reaches the plugin unguarded.
     fn store_device_key(&self, key: &[u8; 32], alias: &str) -> Result<(), String> {
@@ -296,34 +367,11 @@ impl<R: Runtime> DeviceKeyStore for PluginDeviceKeyStore<R> {
                 prompt: self.prompt.clone(),
             })
         };
-        let resp = match read {
-            Ok(resp) => resp,
-            // THE DISMISSAL IS TYPED AT THE PLUGIN (a rejection code), never read from its message.
-            // Info: a user closing the sheet is expected, and it is not an empty keystore.
-            Err(e) if e.rejection_code() == Some(PROMPT_DISMISSED) => {
-                log::info!("[KEYSTORE] the biometric sheet was dismissed - the key was not read");
-                return DeviceKeyRead::PromptDismissed;
-            }
-            Err(e) => {
-                log::info!(
-                    "[KEYSTORE] read_device_key refused (unattended={}): {e}",
-                    self.unattended
-                );
-                return DeviceKeyRead::Absent;
-            }
-        };
-
-        let Some(b64) = resp.key_bytes else {
-            return DeviceKeyRead::Absent;
-        };
-        match base64::engine::general_purpose::STANDARD.decode(&b64) {
-            Ok(bytes) if bytes.len() == 32 => {
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&bytes);
-                DeviceKeyRead::Found(key)
-            }
-            _ => DeviceKeyRead::Absent,
-        }
+        classify_read(
+            read.map(|resp| resp.key_bytes)
+                .map_err(|e| PluginRejection::of(&e)),
+            self.unattended,
+        )
     }
 
     /// Through [`PluginDeviceKeyStore::delete_guarded`]: no delete reaches the plugin unguarded.
@@ -339,6 +387,62 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     const K: [u8; 32] = [5u8; 32];
+
+    /// THE ERR ARM ITSELF: an `Absent` put back there (the pre-fix behaviour) fails these.
+    #[test]
+    fn a_rejected_plugin_read_is_read_failed_and_a_null_is_the_only_absent() {
+        use base64::Engine as _;
+        for unattended in [false, true] {
+            assert_eq!(
+                classify_read(
+                    Err(rejected(Some("KEY_READ_FAILED"), "lockout")),
+                    unattended
+                ),
+                DeviceKeyRead::ReadFailed
+            );
+            assert_eq!(
+                classify_read(Err(rejected(None, "OSStatus -34018")), unattended),
+                DeviceKeyRead::ReadFailed
+            );
+            assert_eq!(
+                classify_read(
+                    Err(rejected(Some(PROMPT_DISMISSED), "dismissed")),
+                    unattended
+                ),
+                DeviceKeyRead::PromptDismissed
+            );
+            assert_eq!(classify_read(Ok(None), unattended), DeviceKeyRead::Absent);
+            let b64 = base64::engine::general_purpose::STANDARD.encode(K);
+            assert_eq!(
+                classify_read(Ok(Some(b64)), unattended),
+                DeviceKeyRead::Found(K)
+            );
+            // Something IS stored, but not a key: a failed read, never "nothing stored".
+            let short = base64::engine::general_purpose::STANDARD.encode([1u8; 16]);
+            assert_eq!(
+                classify_read(Ok(Some(short)), unattended),
+                DeviceKeyRead::ReadFailed
+            );
+            assert_eq!(
+                classify_read(Ok(Some("not base64!".into())), unattended),
+                DeviceKeyRead::ReadFailed
+            );
+        }
+    }
+
+    /// A lockout (or any refusal that is not a dismissal) is a failed READ, never an absent key:
+    /// `Absent` is what the login calls `keystore_empty`.
+    #[test]
+    fn a_refused_read_is_never_absent() {
+        assert_eq!(
+            refused_read(Some(PROMPT_DISMISSED)),
+            DeviceKeyRead::PromptDismissed
+        );
+        for code in [Some("KEY_READ_FAILED"), Some("LOCKOUT"), None] {
+            assert_eq!(refused_read(code), DeviceKeyRead::ReadFailed);
+            assert_ne!(refused_read(code), DeviceKeyRead::Absent);
+        }
+    }
 
     /// A failed keychain read (iOS `errSecInteractionNotAllowed`, `-34018`; an Android decrypt
     /// failure) reaches Rust as a rejected call, and must stay an error: read as "absent" it would

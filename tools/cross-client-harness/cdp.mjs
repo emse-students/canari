@@ -977,11 +977,29 @@ export async function realClick(cx, selector, { park = true } = {}) {
  * miss alike. Resolved once here, compared inside the listener, and reported as `expected`.
  */
 export async function armClickRecorder(cx, expect = null) {
-  await evaluate(
-    cx,
-    `(function () {
+  await evaluate(cx, clickRecorderSource(expect));
+}
+
+/**
+ * The page-side script `armClickRecorder` evaluates, exported so a self-test can run it against a
+ * stand-in document (`click-recorder-selftest.mjs`).
+ *
+ * THE ELEMENT RESOLVED AT ARM TIME CAN BE GONE AT CLICK TIME, AND THAT IS NOT A MISS. A keyed list
+ * row is re-rendered when what it is keyed on or drawn from changes (a group row whose name
+ * resolves, a preview that arrives), and the replacement sits at the very same point. The click
+ * then lands on the right row - the new node - while the recorder still holds the old, detached
+ * one and reports `expected: false` (HEAL-REVOKE-5, 2026-12-25: "click missed its target ...
+ * taken by a SPAN" of the tile the rig had just aimed at). So a `want` that is no longer in the
+ * document is re-resolved by its CSS selector at click time, and the report says so
+ * (`rerendered: true`) - a recorded fact, never a silent rescue. A `text=` selector has no such
+ * second reading and keeps the arm-time answer.
+ */
+export function clickRecorderSource(expect) {
+  const sel = expect === null ? null : String(expect);
+  return `(function () {
       window.__lastClick = null;
-      window.__clickExpect = ${expect === null ? 'null' : `${RESOLVE}(${JSON.stringify(expect)})`};
+      window.__clickExpect = ${sel === null ? 'null' : `${RESOLVE}(${JSON.stringify(sel)})`};
+      var selector = ${JSON.stringify(sel)};
       if (window.__clickRec) document.removeEventListener('click', window.__clickRec, true);
       window.__clickRec = function (e) {
         var t = e.target;
@@ -991,6 +1009,14 @@ export async function armClickRecorder(cx, expect = null) {
         // control took the event - the only question this recorder exists to answer. The enclosing
         // button's accessible name is that answer, and a caller can assert on it.
         var b = t.closest ? t.closest('button') : null;
+        var expected = want ? (t === want || want.contains(t)) : null;
+        var rerendered = false;
+        if (want && !expected && selector !== null && selector.indexOf('text=') !== 0 && !document.contains(want)) {
+          rerendered = true;
+          expected = [].some.call(document.querySelectorAll(selector), function (el) {
+            return el === t || el.contains(t);
+          });
+        }
         window.__lastClick = {
           x: e.clientX,
           y: e.clientY,
@@ -998,13 +1024,13 @@ export async function armClickRecorder(cx, expect = null) {
           label: t.getAttribute('aria-label') || '',
           text: (t.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40),
           btn: b ? (b.getAttribute('aria-label') || b.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40) : '',
-          expected: want ? (t === want || want.contains(t)) : null
+          expected: expected,
+          rerendered: rerendered
         };
       };
       document.addEventListener('click', window.__clickRec, true);
       return true;
-    })()`
-  );
+    })()`;
 }
 
 /**

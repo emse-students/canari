@@ -6,6 +6,7 @@ import { AssociationsService } from './associations.service';
 import { ALL_CARTE_SPACES_SQL, MANAGED_CARTE_SPACES_SQL } from './poster-scope';
 import { AGENDA_REACHED_SPACES_SQL } from '../spaces/reader-spaces';
 import { CalendarMonthMedia } from './calendar-month-media';
+import type { SeriesReadMode } from './calendar-series-read';
 import type { SpaceSelection } from './directory-query';
 import {
   CALENDAR_MONTH_ERROR,
@@ -243,11 +244,18 @@ export class CalendarMonthsService {
    * editor's own agenda may hold more (a members-only event of their association, a staff reach) or
    * less; neither belongs on a poster for the whole space.
    */
-  async spaceEvents(spaces: MonthSpace[], window: { from: string; to: string }) {
+  async spaceEvents(
+    spaces: MonthSpace[],
+    window: { from: string; to: string },
+    /** `expand` for an editor that keys its lists by `occurrenceKey ?? id`: a poster draws EVERY session. */
+    occurrences: SeriesReadMode = 'next'
+  ) {
     const byId = new Map<string, Awaited<ReturnType<typeof this.spaceFeed>>[number]>();
     for (const space of spaces) {
-      for (const event of await this.spaceFeed(space, window)) {
-        if (!byId.has(event.id)) byId.set(event.id, event);
+      for (const event of await this.spaceFeed(space, window, occurrences)) {
+        // A session is its series id plus its own key: one id alone would keep only the first.
+        const key = `${event.id}~${(event as { occurrenceKey?: string }).occurrenceKey ?? ''}`;
+        if (!byId.has(key)) byId.set(key, event);
       }
     }
     const events = [...byId.values()].sort(
@@ -260,8 +268,13 @@ export class CalendarMonthsService {
   }
 
   /** One space's own feed (see {@link spaceEvents}). */
-  private spaceFeed(space: MonthSpace, window: { from: string; to: string }) {
+  private spaceFeed(
+    space: MonthSpace,
+    window: { from: string; to: string },
+    occurrences: SeriesReadMode
+  ) {
     return this.associations.listAggregatedCalendarFeed(window.from, window.to, undefined, {
+      occurrences,
       // A space row holds values of the same vocabulary the selection parses (`spaces` CHECKs).
       selection: {
         campus: space.campus as SpaceSelection['campus'],

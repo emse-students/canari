@@ -3678,6 +3678,7 @@ class NotificationService: UNNotificationServiceExtension {
     return dict["reason"] as? String
   }
 
+  /// `EpochGap` (MLS's typed refusal) is a different kind from `EpochAhead` and stays a warning.
   /// The `kind` Rust put beside a refusal (`DecryptErrorKind`, or `EpochAhead` for a frame read
   /// ahead of the stored state) - a type the layer that KNOWS classified, never re-derived from a
   /// message here. Nil for an answer that is not a refusal or carries no kind.

@@ -53,6 +53,7 @@
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
   import OrganiserFaces from '$lib/components/calendar/OrganiserFaces.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { eventKey } from '$lib/calendar/eventKey';
 
   interface Props {
     /** The whole feed; this component takes its own window out of it. */
@@ -232,7 +233,7 @@
                 </div>
 
                 <ul class="min-w-0 flex-1 space-y-0.5">
-                  {#each group.events as event (event.id)}
+                  {#each group.events as event (eventKey(event))}
                     {@const owners = eventOwnersLabel(event, ownAssociationId)}
                     {@const ownerList = eventOwners(event)}
                     {@const pending = event.status === 'pending'}

@@ -65,6 +65,25 @@ describe('adminQueueCounts', () => {
     expect(readAdminQueueCounts({ counts: 'x' })).toEqual({});
   });
 
+  it('keeps the creation requests count, malformed ones dropped', () => {
+    expect(readAdminQueueCounts({ counts: { 'association-requests': 3 } })).toEqual({
+      'association-requests': 3,
+    });
+    expect(readAdminQueueCounts({ counts: { 'association-requests': -1 } })).toEqual({});
+  });
+
+  it('the creation requests light the navigation bar by their WHOLE count: no page marks them seen', async () => {
+    apiFetch.mockResolvedValueOnce(
+      answer(200, {
+        counts: { agenda: 1, 'association-requests': 2 },
+        unseen: { agenda: 0 },
+      })
+    );
+    await loadAdminQueueCounts();
+    expect(adminQueueCounts.total).toBe(3);
+    expect(adminQueueCounts.news).toBe(2);
+  });
+
   it('asks the one endpoint, and the Administration entry is the sum of the queues held', async () => {
     apiFetch.mockResolvedValueOnce(
       answer(200, {

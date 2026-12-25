@@ -56,6 +56,7 @@ import {
   UpdateAssociationDocumentDto,
   UpdateAssociationNotesDto,
   CreateAssociationCalendarEventDto,
+  SetCalendarOccurrenceDto,
   CreateProductDto,
   GrantCotisantDto,
   ClosePaidNotGrantedDto,
@@ -79,6 +80,8 @@ import { UserTagService } from '../users/user-tag.service';
 import { UserProfileService } from './user-profile.service';
 import { CreateRoleHistoryDto, UpdateRoleHistoryDto } from './dto/user-profile.dto';
 import { buildAggregatedCalendarIcs } from './calendar-ics.util';
+import { occurrenceScopeOf } from './occurrence-scope';
+import { seriesModeOf } from './calendar-series-read';
 import { sanitizeLog } from '../common/log.utils';
 import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
@@ -143,6 +146,8 @@ export const INSTITUTION_DELETE_ADMIN_ONLY = 'INSTITUTION_DELETE_ADMIN_ONLY';
   docId: 'uuid',
   entryId: 'uuid',
   eventId: 'uuid',
+  // An occurrence key (a stamped start the agenda serves): parsed by `parseOccurrenceKey`, no row key.
+  key: 'opaque',
   productId: 'uuid',
   purchaseId: 'uuid',
   tagId: 'uuid',
@@ -394,7 +399,8 @@ export class AssociationsController {
     @Query('campus') campus?: string,
     @Query('formation') formation?: string,
     @Query('sig') sig?: string,
-    @Query('token') token?: string
+    @Query('token') token?: string,
+    @Query('occurrences') occurrences?: string
   ) {
     if (token?.trim()) {
       this.logger.warn(`${AGENDA_SUBSCRIPTION_REFUSED_TAG} a token on the JSON feed: refused`);
@@ -418,6 +424,7 @@ export class AssociationsController {
         includePending: include,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
         selection,
+        occurrences: seriesModeOf(occurrences),
       })
     );
     // A read with no holder (a legacy `sig` link) is answered the events and no account.
@@ -438,19 +445,25 @@ export class AssociationsController {
    * ONE EVENT BY ID, as the reader's own agenda shows it (a notification or a push names an event by
    * id and the calendar opens it in the month it falls in): the feed's rules decide, never the link,
    * so an event the reader may not see and an event that is gone answer the same 404. Pending events
-   * are returned to whoever the feed would return them to.
+   * are returned to whoever the feed would return them to. A recurring event is returned as its next
+   * session, or as the one `?occurrence=t<ms>` names (the key a notification or a link carries).
    */
   @UseGuards(NginxAuthGuard)
   @Get('calendar/events/:eventId')
   async calendarEventById(
     @Param('eventId') eventId: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrence') occurrence?: string
   ) {
-    const event = await this.service.findCalendarEventForViewer(eventId, {
-      includePending: await this.mayIncludePending(userId, ga),
-      viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
-    });
+    const event = await this.service.findCalendarEventForViewer(
+      eventId,
+      {
+        includePending: await this.mayIncludePending(userId, ga),
+        viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
+      },
+      occurrence?.trim() || undefined
+    );
     if (!event) throw new NotFoundException(eventNotFoundBody());
     return withOneEventIcsSig(event);
   }
@@ -487,6 +500,8 @@ export class AssociationsController {
     return this.service.listAggregatedCalendarFeed(from, to, holder.associationId ?? undefined, {
       viewer: { userId: holder.userId },
       selection: subscriptionNarrowing(holder),
+      // The calendar app expands a series itself, from its RRULE.
+      occurrences: 'raw',
     });
   }
 
@@ -588,6 +603,7 @@ export class AssociationsController {
     const all = await this.service.listAggregatedCalendarFeed(from, to, associationId, {
       selection,
       signedEvent: Boolean(wanted),
+      occurrences: 'raw',
     });
     // `eventId` narrows the feed to ONE event: the link a phone's browser opens to hand a single
     // evening to the calendar app (iOS Safari shows its "Add to Calendar" sheet for a text/calendar
@@ -752,7 +768,8 @@ export class AssociationsController {
     @Query('includePending') includePending?: string,
     @Query('includeRejected') includeRejected?: string,
     @Headers('x-user-id') userId?: string,
-    @Headers('x-global-admin') ga?: string
+    @Headers('x-global-admin') ga?: string,
+    @Query('occurrences') occurrences?: string
   ) {
     // A member allowed to propose (any asso), a BDE admin, or a global admin
     // can see pending events on the calendar of ALL associations.
@@ -778,6 +795,7 @@ export class AssociationsController {
         includePending: include,
         includeRejected: includeRej,
         viewer: { userId: userId?.trim(), isGlobalAdmin: ga === 'true' },
+        occurrences: seriesModeOf(occurrences),
       })
     );
   }
@@ -1329,6 +1347,47 @@ export class AssociationsController {
   }
 
   /**
+   * Changes ONE SESSION of a recurring event, or it and the following ones (owner, 2026-12-24):
+   * reword, move (at most a week), change the length, cancel. `:key` is the session's `t<ms>` key
+   * (the `occurrenceKey` the agenda serves). The rewrite right, like the PATCH beside it.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Put(':id/events/:eventId/occurrences/:key')
+  async setCalendarOccurrence(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Body() dto: SetCalendarOccurrenceDto
+  ) {
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId, dto);
+    return this.service.setCalendarOccurrence(id, eventId, key, dto, {
+      isGlobalAdmin,
+      isBde,
+      callerUserId: userId,
+    });
+  }
+
+  /** Puts a session back as the rule says: removes the exception of `scope` (default `one`) keyed by `:key`. */
+  @UseGuards(NginxAuthGuard)
+  @Delete(':id/events/:eventId/occurrences/:key')
+  async clearCalendarOccurrence(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Query('scope') scope?: string
+  ) {
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId);
+    return this.service.clearCalendarOccurrence(id, eventId, key, occurrenceScopeOf(scope), {
+      isGlobalAdmin,
+      isBde,
+    });
+  }
+
+  /**
    * Deletes a calendar event - REGULATING, not rewriting: the organiser's members, a BDE governing
    * the event, and the platform admin as recourse.
    */
@@ -1397,6 +1456,56 @@ export class AssociationsController {
   ) {
     await this.assertMayDecideEvent(userId, ga, eventId);
     return this.service.rejectCalendarEvent(id, eventId, userId, dto.reason);
+  }
+
+  /**
+   * Validates a MOVED session of a validated series (owner, 2026-12-24): only that session waited, the
+   * rest of the series stayed visible. `scope` (default `one`) names the exception row. Same right as
+   * validating the event.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/validate')
+  async validateCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      occurrenceScopeOf(scope),
+      'validate',
+      userId
+    );
+  }
+
+  /** Refuses a moved session: it stays at its original time and the organiser reads the reason. */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/events/:eventId/occurrences/:key/reject')
+  async rejectCalendarOccurrenceMove(
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga: string | undefined,
+    @Param('id') id: string,
+    @Param('eventId') eventId: string,
+    @Param('key') key: string,
+    @Body() dto: RejectCalendarEventDto,
+    @Query('scope') scope?: string
+  ) {
+    await this.assertMayDecideEvent(userId, ga, eventId);
+    return this.service.decideCalendarOccurrenceMove(
+      id,
+      eventId,
+      key,
+      occurrenceScopeOf(scope),
+      'reject',
+      userId,
+      dto.reason
+    );
   }
 
   // ── Calendar event image ─────────────────────────────────────────────────

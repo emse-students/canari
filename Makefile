@@ -491,6 +491,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun test tools/sfu-e2ee-probe
 	@bun test tools/cas-pin-probe
 	@bun test tools/transcription-assets
+	@bun test tools/web-build-hashes
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at
 # all until 2026-09-07. `bun run lint` is scoped to `frontend/`; this recipe ran the self-tests and
@@ -569,6 +570,8 @@ test-harness:
 	@bun tools/cross-client-harness/archive/selector-selftest.mjs
 	@bun tools/cross-client-harness/archive/purgedevices-selftest.mjs
 	@bun tools/cross-client-harness/archive/caption-selftest.mjs
+	@bun tools/cross-client-harness/archive/click-recorder-selftest.mjs
+	@bun tools/cross-client-harness/archive/open-aim-selftest.mjs
 	@bun tools/cross-client-harness/archive/picker-selftest.mjs
 	@bun tools/cross-client-harness/archive/names-selftest.mjs
 	@bun tools/cross-client-harness/archive/ownedpaths-selftest.mjs
