@@ -38,12 +38,12 @@ unset MICONNECT_PROJECT AUTHENTIK_URL_DOMAIN
 render() { docker compose -f "$FILE" config 2>&1; }
 
 default="$(render)"
-if printf '%s\n' "$default" | grep -q '^name: miconnect$'; then ok "unset: the project is miconnect"; else bad "unset: the project is not miconnect"; fi
-if printf '%s\n' "$default" | grep -q 'AUTHENTIK_URL_DOMAIN: auth.canari-emse.fr'; then ok "unset: the domain is production's"; else bad "unset: the domain is not production's"; fi
+if grep -q '^name: miconnect$' <<<"$default"; then ok "unset: the project is miconnect"; else bad "unset: the project is not miconnect"; fi
+if grep -q 'AUTHENTIK_URL_DOMAIN: auth.canari-emse.fr' <<<"$default"; then ok "unset: the domain is production's"; else bad "unset: the domain is not production's"; fi
 
 other="$(MICONNECT_PROJECT=miconnect-test AUTHENTIK_URL_DOMAIN=auth.example.test render)"
-if printf '%s\n' "$other" | grep -q '^name: miconnect-test$'; then ok "MICONNECT_PROJECT names the project"; else bad "MICONNECT_PROJECT is ignored"; fi
-if printf '%s\n' "$other" | grep -q 'AUTHENTIK_URL_DOMAIN: auth.example.test'; then ok "AUTHENTIK_URL_DOMAIN sets the domain"; else bad "AUTHENTIK_URL_DOMAIN is ignored"; fi
+if grep -q '^name: miconnect-test$' <<<"$other"; then ok "MICONNECT_PROJECT names the project"; else bad "MICONNECT_PROJECT is ignored"; fi
+if grep -q 'AUTHENTIK_URL_DOMAIN: auth.example.test' <<<"$other"; then ok "AUTHENTIK_URL_DOMAIN sets the domain"; else bad "AUTHENTIK_URL_DOMAIN is ignored"; fi
 
 volumes() { grep -E '^    name: ' | sort; }
 if [ "$(printf '%s\n' "$default" | sed -n '/^volumes:/,$p' | volumes)" = "$(printf '%s\n' "$other" | sed -n '/^volumes:/,$p' | volumes | sed 's/miconnect-test_/miconnect_/')" ]; then
