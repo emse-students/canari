@@ -3,85 +3,102 @@ import { FormsService } from './forms.service';
 
 /**
  * A MANAGER'S REVIEW OF AN ANSWER (G-REVIEW): the service writes it only after the answers-reader
- * gate, never on an anonymous form, never on another form's answer, and says who and when.
+ * gate, never on an anonymous form, never on another form's answer, writes ONLY the keys sent in one
+ * statement (no read-merge-write), and never on a row whose account changed since the read.
  */
 describe('FormsService.reviewSubmission', () => {
   function makeService(opts: {
     form?: Record<string, unknown>;
     row?: Record<string, unknown> | null;
     deny?: boolean;
+    affected?: boolean;
   }) {
-    const update = jest.fn(() => Promise.resolve());
+    const query = jest.fn(() =>
+      Promise.resolve([
+        opts.affected === false
+          ? []
+          : [{ reviewStatus: 'shortlisted', reviewNote: 'asked twice', reviewedAt: new Date() }],
+        opts.affected === false ? 0 : 1,
+      ])
+    );
     const findOne = jest.fn(() =>
-      Promise.resolve(
-        opts.row === undefined ? { id: 's1', reviewStatus: null, reviewNote: null } : opts.row
-      )
+      Promise.resolve(opts.row === undefined ? { id: 's1', userId: 'u1' } : opts.row)
     );
     const service: any = Object.create(FormsService.prototype);
     service.logger = { debug: jest.fn(), log: jest.fn(), warn: jest.fn(), error: jest.fn() };
-    service.submissionRepo = { findOne, update };
+    service.submissionRepo = { findOne, manager: { query } };
     service.assertFormAnswersReader = jest.fn(() =>
       opts.deny
         ? Promise.reject(new ForbiddenException())
         : Promise.resolve({ id: 'f1', anonymous: false, ...opts.form })
     );
-    return { service: service as FormsService, update, findOne };
+    return { service: service as FormsService, query, findOne };
   }
 
   it('refuses a non-manager and writes nothing', async () => {
-    const { service, update } = makeService({ deny: true });
+    const { service, query } = makeService({ deny: true });
     await expect(
       service.reviewSubmission('f1', 's1', 'stranger', false, { status: 'accepted' })
     ).rejects.toThrow(ForbiddenException);
-    expect(update).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('refuses an anonymous form with its typed 409 and writes nothing', async () => {
-    const { service, update } = makeService({ form: { anonymous: true } });
+    const { service, query } = makeService({ form: { anonymous: true } });
     await expect(
       service.reviewSubmission('f1', 's1', 'm1', false, { status: 'accepted' })
     ).rejects.toThrow(ConflictException);
-    expect(update).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('refuses an answer that is not on this form', async () => {
-    const { service, update, findOne } = makeService({ row: null });
+    const { service, query, findOne } = makeService({ row: null });
     await expect(
       service.reviewSubmission('f1', 's1', 'm1', false, { status: 'accepted' })
     ).rejects.toThrow(NotFoundException);
     expect(findOne).toHaveBeenCalledWith({ where: { id: 's1', formId: 'f1' } });
-    expect(update).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 
-  it('writes the status with who and when, keeping the note it was not given', async () => {
-    const { service, update } = makeService({
-      row: { id: 's1', reviewStatus: null, reviewNote: 'asked twice' },
-    });
+  it('writes the status alone: the note column is not in the statement', async () => {
+    const { service, query } = makeService({});
     const out = await service.reviewSubmission('f1', 's1', 'm1', false, { status: 'shortlisted' });
-    expect(update).toHaveBeenCalledWith(
-      { id: 's1', formId: 'f1' },
-      expect.objectContaining({
-        reviewStatus: 'shortlisted',
-        reviewNote: 'asked twice',
-        reviewedBy: 'm1',
-        reviewedAt: expect.any(Date),
-      })
-    );
-    expect(out).toMatchObject({ reviewStatus: 'shortlisted', reviewNote: 'asked twice' });
+    const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toContain('"reviewStatus" = $1::varchar');
+    expect(sql).not.toContain('"reviewNote" =');
+    expect(sql).toContain('"reviewedBy"');
+    expect(params).toContain('m1');
+    expect(out).toMatchObject({ reviewStatus: 'shortlisted' });
   });
 
-  it('clearing both parts leaves no reviewer and no date', async () => {
-    const { service, update } = makeService({
-      row: { id: 's1', reviewStatus: 'accepted', reviewNote: 'ok' },
-    });
-    const out = await service.reviewSubmission('f1', 's1', 'm1', false, {
-      status: null,
-      note: null,
-    });
-    expect(update).toHaveBeenCalledWith(
-      { id: 's1', formId: 'f1' },
-      { reviewStatus: null, reviewNote: null, reviewedBy: null, reviewedAt: null }
-    );
-    expect(out.reviewedAt).toBeNull();
+  it('writes the note alone: the status column is not in the statement', async () => {
+    const { service, query } = makeService({});
+    await service.reviewSubmission('f1', 's1', 'm1', false, { note: 'call back' });
+    const [sql] = query.mock.calls[0] as unknown as [string];
+    expect(sql).toContain('"reviewNote" = $1::text');
+    expect(sql).not.toContain('"reviewStatus" =');
+  });
+
+  it('pins the row to the account it read, so an erasure in between writes nothing', async () => {
+    const { service, query } = makeService({});
+    await service.reviewSubmission('f1', 's1', 'm1', false, { status: 'accepted' });
+    const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
+    expect(sql).toMatch(/"userId" IS NOT DISTINCT FROM \$\d+::varchar/);
+    expect(params).toContain('u1');
+  });
+
+  it('refuses with a typed 409 when the row changed between the read and the write', async () => {
+    const { service } = makeService({ affected: false });
+    await expect(
+      service.reviewSubmission('f1', 's1', 'm1', false, { status: 'accepted' })
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('empties the reviewer and the date in the same statement when both parts end empty', async () => {
+    const { service, query } = makeService({});
+    await service.reviewSubmission('f1', 's1', 'm1', false, { status: null, note: null });
+    const [sql] = query.mock.calls[0] as unknown as [string];
+    expect(sql).toMatch(/"reviewedBy" = CASE WHEN \(.* IS NULL AND .* IS NULL\) THEN NULL/);
+    expect(sql).toMatch(/"reviewedAt" = CASE WHEN .* THEN NULL ELSE now\(\)/);
   });
 });

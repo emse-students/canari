@@ -30,6 +30,11 @@ the rest of the forms module is in [forms](forms.md).
    `reviewStatus`, `reviewNote` and `reviewedAt` are NULLed; the manager who wrote it - `reviewedBy` becomes
    the deleted-account marker. The coverage spec classifies all four columns.
 
+5. **One statement, only the keys sent** (review of #5384): the write is a single `UPDATE` that sets the keys of
+   the request and pins the row to the account it read (`"userId" IS NOT DISTINCT FROM`), so two managers saving
+   the status and the note never overwrite each other, and a review never lands on a seat the erasure anonymised
+   in between (`409 FORM_REVIEW_ROW_CHANGED`). `answer-review.integration.spec.ts` proves it on PostgreSQL.
+
 ## The route and the screen
 
 `PATCH /api/forms/:id/submissions/:submissionId/review` with `{ status?, note? }`: a key left out is kept, `null`
@@ -45,7 +50,10 @@ else, otherwise a one-word answer could never be reviewed. Words: Paraglide `for
 The export does not carry the review (a sheet leaves the app; a note about a person should not), and a duplicated
 form copies no answer so no review. **Not read on a phone or on dev.**
 
-Tests: `answer-review.spec.ts` (the body rules), `forms.service.review.spec.ts` (gate, anonymous, wrong form,
+Data-subject requests: the note is excluded from the respondent's views, so an Art. 15 request for it is answered by hand
+([data-subject-requests](../../compliance/data-subject-requests.md)).
+
+Tests: `answer-review.integration.spec.ts` (database), `answer-review.spec.ts` (the body rules), `forms.service.review.spec.ts` (gate, anonymous, wrong form,
 who and when, clear), `forms.controller.review.spec.ts`, `submission.projection.review.spec.ts`,
 `account-erasure.integration.spec.ts` (needs the database), `FormSubmissionsTable.review.svelte.test.ts`,
 `answerReview.test.ts`.

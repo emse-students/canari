@@ -8520,26 +8520,46 @@ export class FormsService {
       );
       throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     }
-    const reviewedAt = new Date();
-    const next = {
-      reviewStatus: 'status' in patch ? (patch.status ?? null) : sub.reviewStatus,
-      reviewNote: 'note' in patch ? (patch.note ?? null) : sub.reviewNote,
+    // ONE statement, only the keys sent: a status saved while another manager saves the note keeps
+    // both (no read-merge-write), and the row's account must still be the one just read, so a review
+    // never lands on a seat the account erasure anonymised in between (`account-erasure.ts`).
+    const params: unknown[] = [];
+    const bind = (value: unknown): string => {
+      params.push(value);
+      return `$${params.length}`;
     };
+    const statusExpr =
+      'status' in patch ? `${bind(patch.status ?? null)}::varchar` : '"reviewStatus"';
+    const noteExpr = 'note' in patch ? `${bind(patch.note ?? null)}::text` : '"reviewNote"';
+    const sets: string[] = [];
+    if ('status' in patch) sets.push(`"reviewStatus" = ${statusExpr}`);
+    if ('note' in patch) sets.push(`"reviewNote" = ${noteExpr}`);
     // A review emptied of both parts is no review: nobody is shown as "reviewed" with nothing in it.
-    const empty = next.reviewStatus === null && next.reviewNote === null;
-    await this.submissionRepo.update(
-      { id: submissionId, formId },
-      {
-        ...next,
-        reviewedBy: empty ? null : callerId,
-        reviewedAt: empty ? null : reviewedAt,
-      }
-    );
+    const emptyExpr = `(${statusExpr} IS NULL AND ${noteExpr} IS NULL)`;
+    const caller = bind(callerId);
+    sets.push(`"reviewedBy" = CASE WHEN ${emptyExpr} THEN NULL ELSE ${caller}::varchar END`);
+    sets.push(`"reviewedAt" = CASE WHEN ${emptyExpr} THEN NULL ELSE now() END`);
+    const where = `id = ${bind(submissionId)} AND "formId" = ${bind(formId)} AND "userId" IS NOT DISTINCT FROM ${bind(sub.userId)}::varchar`;
+    const [rows] = (await this.submissionRepo.manager.query(
+      `UPDATE submissions SET ${sets.join(', ')} WHERE ${where} RETURNING "reviewStatus", "reviewNote", "reviewedAt"`,
+      params
+    )) as [
+      { reviewStatus: string | null; reviewNote: string | null; reviewedAt: Date | null }[],
+      number,
+    ];
+    if (rows.length === 0) {
+      // Erased, moved or deleted between the read and the write: nothing is written.
+      this.logger.warn(
+        `[FORMS] review of submission ${submissionId.slice(0, 8)} lost a race: the row changed since it was read`
+      );
+      throw new ConflictException(formAreaRefusal('FORM_REVIEW_ROW_CHANGED'));
+    }
+    const stored = rows[0];
     this.logger.log(
       `[FORMS] submission ${submissionId.slice(0, 8)} of form ${formId.slice(0, 8)} reviewed by ${callerId.slice(0, 8)}: ` +
-        `status=${next.reviewStatus ?? 'none'} note=${next.reviewNote ? 'yes' : 'no'}`
+        `status=${stored.reviewStatus ?? 'none'} note=${stored.reviewNote ? 'yes' : 'no'}`
     );
-    return { ...next, reviewedAt: empty ? null : reviewedAt };
+    return stored;
   }
 
   /**
