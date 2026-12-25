@@ -220,7 +220,7 @@ pub(crate) async fn mail_socket_open(
     })?;
     let stream = match tokio::time::timeout(
         CONNECT_DEADLINE,
-        crate::happy_eyeballs::connect(MAIL_HOST.to_string(), MAIL_PORT),
+        crate::happy_eyeballs::connect(MAIL_HOST.to_string(), MAIL_PORT, false),
     )
     .await
     {
