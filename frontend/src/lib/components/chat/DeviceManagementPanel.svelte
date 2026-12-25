@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { keptOwnDeviceKeys } from '$lib/utils/chat/ownDeviceFingerprints';
+  import { keyFingerprintOf } from '$lib/mls-client/deviceTrust';
   import Input from '$lib/components/ui/Input.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -86,6 +88,22 @@
    */
   let devicesKnown = $state(false);
   let loading = $state(false);
+  /** The fingerprints this device kept of the account's devices, read on each (re)load. */
+  let keptFingerprints = $state<Array<{ deviceId: string; fingerprint: string }>>([]);
+  /** THIS device's own fingerprints (its pinned keys, read locally), to compare on the other side. */
+  let ownFingerprints = $state<string[]>([]);
+  async function loadOwnFingerprints(): Promise<void> {
+    console.debug('[DevicePanel] reading this device own key fingerprint');
+    try {
+      const pin = await mlsService.pinnedSignatureKeys(userId, myDeviceId);
+      ownFingerprints = pin ? await Promise.all(pin.keys.map((k) => keyFingerprintOf(k))) : [];
+    } catch (e) {
+      console.warn('[DevicePanel] own key fingerprint unreadable:', e);
+      ownFingerprints = [];
+    }
+  }
+  const deviceNameOf = (deviceId: string): string =>
+    devices.find((d) => d.deviceId === deviceId)?.deviceName?.trim() || deviceId;
   let error = $state('');
   let sessionError = $state('');
   let editingDeviceId = $state<string | null>(null);
@@ -190,6 +208,8 @@
   function applyLoad(result: PanelLoadResult<DeviceInfo, AuthSessionInfo>) {
     const state = panelStateFrom(result);
     devices = state.devices;
+    keptFingerprints = keptOwnDeviceKeys(userId);
+    void loadOwnFingerprints();
     devicesKnown = state.devicesKnown;
     sessions = state.sessions;
     sessionsKnown = state.sessionsKnown;
@@ -560,6 +580,27 @@
             </div>
           {/each}
         </div>
+
+        <!-- EXPERTS ONLY: collapsed, never pushed. What THIS device kept itself of the account's
+             devices' keys (`ownDeviceFingerprints.ts`), not what the server lists. -->
+        <details class="text-text-muted text-xs" data-testid="device-fingerprints">
+          <summary class="cursor-pointer font-semibold">
+            {m.chat_device_fingerprints_summary()}
+          </summary>
+          <p class="mt-2 leading-relaxed">{m.chat_device_fingerprints_note()}</p>
+          {#each ownFingerprints as fingerprint (fingerprint)}
+            <p class="mt-1 font-mono">{m.chat_device_fingerprints_own({ fingerprint })}</p>
+          {/each}
+          {#if keptFingerprints.length === 0}
+            <p class="mt-1">{m.chat_device_fingerprints_empty()}</p>
+          {:else}
+            <ul class="mt-1 space-y-0.5 font-mono">
+              {#each keptFingerprints as kept (kept.deviceId + kept.fingerprint)}
+                <li>{deviceNameOf(kept.deviceId)} - {kept.fingerprint}</li>
+              {/each}
+            </ul>
+          {/if}
+        </details>
 
         {#if rows.length === 0}
           <EmptyState layout="inline" titleLevel="p" title={m.chat_no_devices_registered()} />

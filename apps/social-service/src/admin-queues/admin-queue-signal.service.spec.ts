@@ -48,6 +48,18 @@ describe('AdminQueueSignal', () => {
     expect(query.mock.calls[0][0]).toContain('admin = true');
   });
 
+  it('tells the MANAGE_ASSO holders of the request BDE, and the platform admins only when it has none', async () => {
+    const { signal, query, publishChannelEvent } = make([{ uid: 'mgr' }]);
+    await signal.changed({ queue: 'association-requests', bdeId: 'bde' });
+    expect(query.mock.calls[0][1]).toEqual(['bde']);
+    const sql = query.mock.calls[0][0] as string;
+    expect(sql).toContain('association_members ar_m');
+    expect(sql).toContain('admin = true');
+    // The rescue arm: admins only while no manager holds the BDE.
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM association_members nm');
+    expect(publishChannelEvent).toHaveBeenCalledWith(ADMIN_QUEUES_CHANGED_EVENT, {}, ['mgr']);
+  });
+
   it('asks nothing for no report, and sends nothing to nobody', async () => {
     const none = make([{ uid: 'a' }]);
     await none.signal.changed({ queue: 'moderation', reportIds: [] });

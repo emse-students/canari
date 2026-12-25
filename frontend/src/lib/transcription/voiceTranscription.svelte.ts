@@ -152,8 +152,19 @@ export class VoiceTranscription {
     );
   }
 
-  /** Starts (or retries) the transcription. A second call while busy is ignored. */
-  async start(): Promise<void> {
+  /**
+   * The other of the two languages the model is told about: the one a "wrong language" redo uses.
+   */
+  get otherLanguage(): 'fr' | 'en' {
+    return this.deps.language() === 'en' ? 'fr' : 'en';
+  }
+
+  /**
+   * Starts (or retries) the transcription. A second call while busy is ignored. `language` overrides
+   * the interface language for THIS run: a note spoken in the other one is wrong in its sound, and the
+   * model is told which language to hear (the stored text is replaced only when the run succeeds).
+   */
+  async start(language?: string): Promise<void> {
     if (this.busy || this.phase === 'asking') {
       console.debug('[transcription] start ignored, already in progress', this.phase);
       return;
@@ -198,7 +209,13 @@ export class VoiceTranscription {
         console.warn('[transcription] the note could not be prepared', err);
         throw err instanceof AudioDecodeError ? err : new AudioDecodeError('unreadable note');
       }
-      const raw = await this.deps.transcribe(samples, this.deps.language(), {
+      const spoken = language ?? this.deps.language();
+      console.debug(
+        '[transcription] transcribing in',
+        spoken,
+        language ? '(chosen)' : '(interface)'
+      );
+      const raw = await this.deps.transcribe(samples, spoken, {
         signal: controller.signal,
         onStage: (stage) => {
           this.phase = stage;
