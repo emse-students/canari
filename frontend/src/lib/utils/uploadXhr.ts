@@ -252,11 +252,17 @@ export function xhrUpload(
         // The Content-Type is carried so a caller can tell the application's JSON answer from a
         // gateway's HTML page (a WAF's ban page) by HEADER, never by reading prose.
         const contentType = xhr.getResponseHeader('Content-Type');
+        // The marker a service puts on a non-JSON answer of its own, so one on these routes is not
+        // misread as an edge's (`responseOrigin`).
+        const apiMarker = xhr.getResponseHeader('x-canari-api');
+        const headers: Record<string, string> = {};
+        if (contentType) headers['Content-Type'] = contentType;
+        if (apiMarker !== null) headers['x-canari-api'] = apiMarker;
         resolve(
           new Response(nullBody ? null : xhr.responseText, {
             status: xhr.status,
             statusText: xhr.statusText,
-            headers: contentType ? { 'Content-Type': contentType } : undefined,
+            headers: Object.keys(headers).length ? headers : undefined,
           })
         );
       });

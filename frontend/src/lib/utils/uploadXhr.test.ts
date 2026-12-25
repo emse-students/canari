@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { responseOrigin } from '$lib/utils/apiJson';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import {
   UploadAbortedError,
@@ -29,8 +30,11 @@ class FakeXhr {
   }
   open() {}
   contentType: string | null = 'application/json';
+  apiMarker: string | null = null;
   getResponseHeader(name: string) {
-    return name.toLowerCase() === 'content-type' ? this.contentType : null;
+    const n = name.toLowerCase();
+    if (n === 'content-type') return this.contentType;
+    return n === 'x-canari-api' ? this.apiMarker : null;
   }
   setRequestHeader(name: string, value: string) {
     this.headers[name] = value;
@@ -61,6 +65,17 @@ describe('xhrUpload', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('carries the x-canari-api marker, so a non-JSON 2xx of ours is not read as the edge', async () => {
+    const p = xhrUpload('https://x.test/api/media/upload', { body: 'payload' });
+    const xhr = FakeXhr.last;
+    xhr.contentType = 'application/octet-stream';
+    xhr.apiMarker = '1';
+    xhr.answer(200, 'x');
+    const res = await p;
+    expect(res.headers.get('x-canari-api')).toBe('1');
+    expect(responseOrigin(res)).toBe('gateway');
   });
 
   it('reports the bytes sent and resolves with a Response a fetch caller can read', async () => {

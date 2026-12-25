@@ -481,10 +481,7 @@ export async function uploadResumable(
             if (!res.ok) await answer(res, `upload part ${i + 1}/${parts} failed`);
             // A portal's 200 stored nothing: counting the part as held would complete a session
             // the server never filled. The header proves who answered; the part is re-sent.
-            if (responseOrigin(res) === 'edge')
-              log(
-                `[UPLOAD-RESUME] part ${i} answered ${res.status} by something in front of the API - not held`
-              );
+            // The thrown NotFromApiError carries the status and content type: the one log line.
             assertAnsweredByApi(res, 'PUT /api/media/upload/session/:id/parts/:index');
             held += end - start;
             received.add(i);

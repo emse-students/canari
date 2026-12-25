@@ -54,8 +54,8 @@ class FakeXhr {
     this.url = url;
   }
   setRequestHeader() {}
-  getResponseHeader() {
-    return this.contentType;
+  getResponseHeader(name: string) {
+    return name.toLowerCase() === 'content-type' ? this.contentType : null;
   }
   abort() {}
   send() {

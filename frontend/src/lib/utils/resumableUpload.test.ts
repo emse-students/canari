@@ -947,17 +947,21 @@ describe('uploadResumable under a captive portal (a 2xx that is not the API)', (
     const plaintext = plaintextOf();
     server.fault = (method, path, n) =>
       method === 'PUT' && path.endsWith('/parts/1') && n === 1 ? { edge: 200 } : undefined;
+    const committedSeen: number[] = [];
     const err = await up({
       plaintext,
       retentionClass: 'chat-reel',
       persist: row.persist,
       port: server.port(),
+      transport: { onProgress: (p) => committedSeen.push(p.committed ?? 0) },
     }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFromApiError);
     expect(isTransportFailure(err)).toBe(true);
     // The server never held part 1, and the session is kept for the next attempt.
     const id = row.last!.uploadId!;
     expect(server.sessions.get(id)!.received.has(1)).toBe(false);
+    // ...and the client did not count it either: progress never reached part 1's bytes.
+    expect(committedSeen.at(-1)).toBe(server.sessions.get(id)!.received.size * PART);
     expect(server.sessions.get(id)!.closed).not.toBe(true);
     const done = await up({
       plaintext,
