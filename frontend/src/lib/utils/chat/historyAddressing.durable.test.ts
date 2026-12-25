@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {
+  DURABLE_CLOSED_IDS_LIMIT,
   DURABLE_JOIN_ASKS_LIMIT,
   MAX_OPEN_ASKS_PER_GROUP,
   forgetHistoryAsks,
@@ -214,6 +215,38 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     // Another device of the account inherits nothing.
     restartPage('ann-minted');
     expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).refused).toBe('no-open-ask');
+  });
+
+  it('closed marks have a bound of their own - they never push an unanswered ask out of its window', () => {
+    noteHistoryAsk(
+      GROUP,
+      'req-open-0000',
+      { kind: 'digest', since: 0, askedAt: ASKED_AT },
+      askSecret()
+    );
+    for (let i = 0; i < DURABLE_CLOSED_IDS_LIMIT + 20; i++) {
+      const id = `req-closed-${i}-0000`;
+      noteHistoryAsk(
+        'g-' + (i % 7),
+        id,
+        { kind: 'digest', since: 0, askedAt: ASKED_AT },
+        askSecret()
+      );
+      takeAddressedAsk('g-' + (i % 7), id, 'bob:p1', true);
+    }
+    restartPage();
+
+    // The unanswered ask survives 148 closed ones, and the oldest closed marks are the ones let go.
+    expect(takeAddressedAsk(GROUP, 'req-open-0000', 'bob:p1', true).refused).toBe(
+      'ask-no-longer-held'
+    );
+    expect(takeAddressedAsk('g-0', 'req-closed-0-0000', 'bob:p1', true).refused).toBe(
+      'no-open-ask'
+    );
+    const last = DURABLE_CLOSED_IDS_LIMIT + 19;
+    expect(
+      takeAddressedAsk('g-' + (last % 7), `req-closed-${last}-0000`, 'bob:p1', true).refused
+    ).toBe('ask-already-closed');
   });
 
   it('an ask THIS page pushed out stays an accusation here - only a later page excuses it', () => {

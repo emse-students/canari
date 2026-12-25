@@ -30,9 +30,10 @@
  *   sets the floor, the read marks, the pins), so no later page re-opens it for a second one;
  * - **the request id of every keyed ask, with the page that made it** (the id only - the secret that
  *   opens its answer never leaves page memory): an answer to one an EARLIER page made, and that no
- *   answerer had finished, is refused as `ask-no-longer-held`, the designed outcome of a restart,
- *   and said apart from `no-open-ask` - an id never made, an ask already answered, or one THIS page
- *   made and pushed out - which stays an accusation.
+ *   answerer had finished, is refused as `ask-no-longer-held`, the designed outcome of a restart;
+ *   one an answerer DID finish stays on record as closed, so a copy the server redelivers after a
+ *   restart is `ask-already-closed`. Both are said apart from `no-open-ask` - an id never made, or
+ *   one THIS page made and pushed out - which stays an accusation.
  *
  * Both lists are read from `localStorage` once, when the session starts, and written through from
  * memory: an ask costs one serialisation of its list (at most {@link DURABLE_JOIN_ASKS_LIMIT}
@@ -114,7 +115,8 @@ export const MAX_ANSWERERS_PER_ASK = 2;
 /**
  * How many closed ask ids one conversation remembers, so a late answer to an ask every answerer
  * finished is told from an id never made ({@link AskRefusal}). A FIFO of ids only - no secret, no
- * ask, state and never a clock; an id pushed out reads `no-open-ask` again, the accusation.
+ * ask, state and never a clock; an id pushed out reads `no-open-ask` again, the accusation. (The
+ * in-page list; the durable closed marks are bounded by {@link DURABLE_CLOSED_IDS_LIMIT}.)
  */
 export const MAX_CLOSED_ASKS_PER_GROUP = 64;
 
@@ -131,11 +133,18 @@ const JOIN_ASK = '__join__';
 export const DURABLE_JOIN_ASKS_LIMIT = 256;
 
 /**
- * How many request ids of open keyed asks the account keeps. Every reconciliation pass asks at most
+ * How many request ids of OPEN keyed asks the account keeps. Every reconciliation pass asks at most
  * a digest and a handful of pulls per group; an id pushed out only loses its classification - its
  * answer is refused either way, since no page holds its key.
  */
 const DURABLE_ASK_IDS_LIMIT = 512;
+
+/**
+ * How many CLOSED ask ids the account keeps beside them, in a bound of their own so a finished ask
+ * never pushes an unanswered one out of its window. One reconciliation pass of a mint closes a few
+ * dozen; a mark pushed out only turns a redelivered copy back into `no-open-ask`.
+ */
+export const DURABLE_CLOSED_IDS_LIMIT = 128;
 
 /**
  * One admission whose inviter's push is still awaited, as {@link noteJoinSolicited} wrote it - of
@@ -297,8 +306,17 @@ function saveJoins(): void {
 /** Writes the bound ask ids through, keeping the newest. */
 function saveAsked(): void {
   if (bound === null) return;
-  bound.asked = bound.asked.slice(-DURABLE_ASK_IDS_LIMIT);
-  writeDurable(ACCOUNT_KEY.historyAsksMade(bound.account), bound.asked, DURABLE_ASK_IDS_LIMIT);
+  // TWO BOUNDS, ONE LIST: open asks and closed marks are trimmed apart, oldest first.
+  const open = new Set(bound.asked.filter((a) => a.closed !== true).slice(-DURABLE_ASK_IDS_LIMIT));
+  const closed = new Set(
+    bound.asked.filter((a) => a.closed === true).slice(-DURABLE_CLOSED_IDS_LIMIT)
+  );
+  bound.asked = bound.asked.filter((a) => (a.closed === true ? closed.has(a) : open.has(a)));
+  writeDurable(
+    ACCOUNT_KEY.historyAsksMade(bound.account),
+    bound.asked,
+    DURABLE_ASK_IDS_LIMIT + DURABLE_CLOSED_IDS_LIMIT
+  );
 }
 
 /**
@@ -322,7 +340,7 @@ function releaseDurable(groupId: string, id: string): void {
   if (record && record.closed !== true) {
     record.closed = true;
     console.debug(
-      `[HISTORY_ADDRESSED] ask ${id.slice(0, 8)} in ${groupId.slice(0, 8)}... closed durably - a redelivered copy is told apart`
+      `[HISTORY_ADDRESSED] ask ${id.slice(0, 8)} in ${groupId.slice(0, 8)}... closed durably - a redelivered copy is told apart and ignored (a crash before its rows landed is healed by the next reconciliation asking again)`
     );
     saveAsked();
   }
@@ -516,8 +534,9 @@ export function takeAddressedAsk(
     open.answerers.add(answerer);
   }
   if (last) {
-    // THE FIRST FINISHED ANSWER ENDS THE DURABLE RECORD: a restarted page then takes no second push
-    // (the push sets state no other answer may) and excuses no repeated answer. This page keeps the
+    // THE FIRST FINISHED ANSWER ENDS THE DURABLE RECORD OF A JOIN AND CLOSES THAT OF A KEYED ASK: a
+    // restarted page takes no second push (the push sets state no other answer may) and tells a
+    // redelivered copy of a keyed answer from a forgery. This page keeps the
     // ask in memory for the one re-elected answerer it still allows.
     releaseDurable(groupId, id);
     open.closedBy.add(answerer);

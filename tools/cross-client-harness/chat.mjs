@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { GATE_EXPR } from './gate-probe.mjs';
+import { aimUntilOpen, headerNamesTitle } from './open-aim.mjs';
 import { isWebKitAgent } from './webkit-console.mjs';
 import { contentTypeOf, fileInjectionExpression } from './webkit-files.mjs';
 import { IS_MOVING_FN, RESOLVE, activate, clickAtPoint, connect, dragTo, evaluate, listTargets, parkPointer, pressKey, realClick, reloadAndWait, stablePoint, until } from './cdp.mjs';
@@ -1508,31 +1509,9 @@ export async function openConversation(cx, name) {
   // attribute, which worked but had to be cleaned up afterwards or the next call would pick up the
   // stray marker. `data-conversation-tile` is the app's own identity for the row, so it needs
   // neither a round-trip nor a teardown.
-  // ONE RE-AIM, SAID LOUDLY. A tile that has just arrived (a Welcome, a name resolving, a preview
-  // landing) is re-rendered or re-sorted under the pointer, so the first dispatch can land beside
-  // it - or on it with the row replaced a frame later (HEAL-REVOKE-5, 2026-12-25: on the returned
-  // device "click missed its target", on the reference "the click was received and not handled",
-  // for the one group that had arrived while the device was away). The retry is a SIGNAL, never a
-  // path: it prints what the first attempt saw, and a conversation that stays closed after the
-  // second aim is the application's to explain, with both observations in the message.
-  const aims = [];
-  for (let aim = 1; aim <= 2; aim += 1) {
-    let landed = null;
-    try {
-      landed = await realClick(cx, `[data-conversation-tile="${found.id}"]`);
-    } catch (e) {
-      if (!String(e && e.message).startsWith('click missed its target')) throw e;
-      aims.push(`aim ${aim}: ${String(e.message).split('\n')[0].slice(0, 200)}`);
-      console.error(`[rig] openConversation: ${aims[aims.length - 1]} - aiming again`);
-      continue;
-    }
-    aims.push(
-      `aim ${aim}: landed on the tile=${landed.received ? landed.received.expected : 'unseen'}` +
-        (landed.received && landed.received.rerendered ? ', the row was re-rendered under the pointer' : '')
-    );
-    if (await until(cx, PANE_HAS_CONVERSATION, 15000).then(() => true, () => false)) break;
-    console.error(`[rig] openConversation: ${aims[aims.length - 1]}, nothing opened in 15 s - aiming again`);
-  }
+  // THE LOOP IS `aimUntilOpen` (open-aim.mjs): a second aim only after a MISS or a RE-RENDER, never
+  // after a click that landed and opened nothing - that one is the application's to explain.
+  const opensRequested = `(${PANE_HAS_CONVERSATION}) && (${headerNamesTitle.toString()})(${HEADER_NAME}, ${JSON.stringify(hit)})`;
   // THE POST-CONDITION MUST SAY WHAT IT SAW, and this one said nothing for as long as it existed.
   //
   // `openChannel` above learnt this the hard way and got a sentence naming the port, the target and
@@ -1547,19 +1526,18 @@ export async function openConversation(cx, name) {
   // something the product deliberately does not draw - the fault that cost READ-10 its verdict for a
   // fortnight, in `groupnav.mjs` this time. Waiting for "the pane rendered something" keeps the
   // deadline where it belongs, on the render, and lets the sentence below name the state.
-  const state = await evaluate(cx, PANE_STATE);
-  if (state !== 'composer') {
-    const openAs = await evaluate(cx, HEADER_NAME).catch(() => '(unreadable)');
-    throw new Error(
-      `openConversation: no composer for ${JSON.stringify(name)} on port ${cx.port} - ` +
-        (state === 'removed'
-          ? 'the pane IS showing a conversation, and it is one the peer DELETED - which draws a notice ' +
-            'and "Supprimer localement" where the composer would be. That is the product working: a ' +
-            'check that needs to type here has been handed a dead conversation.'
-          : 'nothing is open at all - the click was received and not handled.') +
-        ` header=${JSON.stringify(openAs)} clickedRow=${JSON.stringify(hit)} ${aims.join('; ')}`
-    );
-  }
+  const { aims } = await aimUntilOpen({
+    click: () => realClick(cx, `[data-conversation-tile="${found.id}"]`),
+    opened: () => until(cx, opensRequested, 15000).then(() => true, () => false),
+    readState: () => evaluate(cx, PANE_STATE),
+    readHeader: () => evaluate(cx, HEADER_NAME),
+    title: hit,
+    name,
+    port: cx.port,
+    log: (line) => console.error(line),
+  });
+  // A pass that needed a second aim keeps the first observation, not only stderr.
+  cx.lastOpenAims = aims;
   return hit;
 }
 
