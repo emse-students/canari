@@ -73,6 +73,7 @@ replay apps/chat-delivery-service/src/migrations/066_group_endings_feed.sql SET 
 skip apps/chat-delivery-service/src/migrations/225_queued_message_pull_keyset_index.sql DO $$ is not schema-only
 replay apps/chat-delivery-service/src/migrations/241_mls_group_info_written_by.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/242_queued_message_queue_epoch_index.sql DO $$ is not schema-only
+replay apps/chat-delivery-service/src/migrations/243_key_package_composed_titles_version.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only

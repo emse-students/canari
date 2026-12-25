@@ -1,4 +1,5 @@
 import { parseSelfConversationVersion } from '../utils/self-conversation';
+import { parseComposedTitlesVersion } from '../utils/device-composed-titles';
 import {
   Controller,
   Get,
@@ -352,6 +353,8 @@ export class DevicesController {
       notificationState?: unknown;
       /** The "Mes notes" capability of the build (`parseSelfConversationVersion`). Absent from old clients. */
       selfConversationVersion?: unknown;
+      /** The "composed titles" capability of the build (`parseComposedTitlesVersion`). Absent from every build before E2c. */
+      composedTitlesVersion?: unknown;
     },
     @Headers('x-user-id') headerUserId?: string
   ) {
@@ -397,6 +400,7 @@ export class DevicesController {
 
     const traceId = this.makeTraceId('reg-device');
     const selfConversationVersion = parseSelfConversationVersion(body.selfConversationVersion);
+    const composedTitlesVersion = parseComposedTitlesVersion(body.composedTitlesVersion);
     if (notification.state === 'invalid') {
       // A client stated something outside the allowlist: stored as unknown, said once per call.
       this.logger.warn(
@@ -407,7 +411,7 @@ export class DevicesController {
 
     this.logger.log(
       `[REGISTER_DEVICE][${traceId}] START user=${userId} device=${deviceId} kpLen=${keyPackagePayload.length}` +
-        ` notAfter=${notAfter ? notAfter.toISOString() : 'unknown'} selfConversation=${selfConversationVersion}`
+        ` notAfter=${notAfter ? notAfter.toISOString() : 'unknown'} selfConversation=${selfConversationVersion} composedTitles=${composedTitlesVersion}`
     );
     // ONE STATEMENT, NOT A READ THEN A WRITE: two registrations of one device in the same
     // millisecond both read "no row" and the second insert answered 500 on the unique pair
@@ -493,6 +497,7 @@ export class DevicesController {
               : notification.state,
           notificationChannels: notification.channels,
           selfConversationVersion,
+          composedTitlesVersion,
         },
         crypto.randomUUID()
       );
