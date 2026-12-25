@@ -208,6 +208,10 @@ struct Outlet {
     /// The read task ended while frames were still held: the entry stays until the page's
     /// `listening` delivers them (a server that closes at once must still be heard to close).
     ended: bool,
+    /// The page CLOSED the connection (a `send` of a Close) before it listened: nothing is owed
+    /// to it, whatever is held. An abandoned open (a pause during the connect, a late socket, a
+    /// refused `listening`) ends here instead of keeping its Channel for the life of the window.
+    page_closed: bool,
     window: String,
 }
 
@@ -219,7 +223,17 @@ impl Outlets {
     /// (retired) forwards nothing.
     async fn offer(&self, id: Id, frame: serde_json::Value) {
         let mut map = self.0.lock().await;
-        if let Some(Outlet { channel, gate, .. }) = map.get_mut(&id) {
+        if let Some(Outlet {
+            channel,
+            gate,
+            page_closed,
+            ..
+        }) = map.get_mut(&id)
+        {
+            if *page_closed {
+                log::debug!("[WS-PLUGIN] connection {id}: frame after the page's close dropped");
+                return;
+            }
             gate.offer(frame, |f| {
                 if let Err(e) = channel.send(f) {
                     log::debug!("[WS-PLUGIN] connection {id}: frame not delivered: {e}");
@@ -266,6 +280,31 @@ impl Outlets {
         }
     }
 
+    /// The page closed connection `id`: if it never listened, nothing is owed to it any more. The
+    /// outlet is dropped at once when the reader already ended, and flagged otherwise so
+    /// [`Outlets::finish`] drops it. A listening page's outlet is left to `finish` as before.
+    async fn page_closed(&self, id: Id) {
+        let mut map = self.0.lock().await;
+        let Some(o) = map.get_mut(&id) else {
+            return;
+        };
+        if o.gate.released {
+            return;
+        }
+        if o.ended {
+            log::debug!(
+                "[WS-PLUGIN] connection {id}: page closed an ended connection, outlet dropped"
+            );
+            map.remove(&id);
+        } else {
+            log::debug!(
+                "[WS-PLUGIN] connection {id}: page closed before listening, outlet flagged"
+            );
+            o.page_closed = true;
+            o.gate.held.clear();
+        }
+    }
+
     /// Forgets every outlet of the window labelled `window`.
     async fn remove_window(&self, window: &str) {
         self.0.lock().await.retain(|_, o| o.window != window);
@@ -287,6 +326,23 @@ const GOING_AWAY: u16 = 1001;
 async fn mark_leaving(leaving: &LeavingConnections, id: Id, message: &WebSocketMessage) {
     if is_going_away(message) {
         leaving.0.lock().await.insert(id);
+    }
+}
+
+/// CANARI PATCH: [`mark_leaving`] for a connection the registry still holds. The reader's
+/// `retire` removes the writer THEN the mark; this inserts the mark THEN re-checks the writer, so
+/// whichever order the two interleave in, the retired id's mark is removed by one of them and the
+/// set never keeps an id nothing will remove.
+async fn mark_leaving_held<W>(
+    manager: &Connections<W>,
+    leaving: &LeavingConnections,
+    id: Id,
+    message: &WebSocketMessage,
+) {
+    mark_leaving(leaving, id, message).await;
+    if manager.writer(id).await.is_none() {
+        log::debug!("[WS-PLUGIN] connection {id}: retired while marking, mark removed");
+        leaving.0.lock().await.remove(&id);
     }
 }
 
@@ -447,13 +503,24 @@ async fn connect<R: Runtime>(
             channel: on_message,
             gate: FrameGate::default(),
             ended: false,
+            page_closed: false,
             window: label.clone(),
         },
     );
     window
         .state::<ConnectionManager>()
-        .insert(id, label, write)
+        .insert(id, label.clone(), write)
         .await;
+    // CANARI PATCH: the window may have been destroyed while this connect was in flight - its
+    // `Destroyed` event already ran and found nothing of ours. Registered after the fact, the
+    // connection would outlive every page: release it here.
+    if window.app_handle().get_webview_window(&label).is_none() {
+        log::warn!(
+            "[WS-PLUGIN] connection {id}: window {label} destroyed during the connect, releasing"
+        );
+        release_window(window.app_handle(), &label).await;
+        return Err(Error::ConnectionNotFound(id));
+    }
     log::debug!("[WS-PLUGIN] connection {id} open, frames held until the page listens");
 
     tauri::async_runtime::spawn(async move {
@@ -569,8 +636,17 @@ async fn release_window<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
     let writers = app.state::<ConnectionManager>().remove_window(label).await;
     app.state::<Outlets>().remove_window(label).await;
     for (id, writer) in writers {
-        if let Err(e) = writer.lock().await.close().await {
-            log::debug!("[WS-PLUGIN] connection {id}: close on window destroy failed: {e}");
+        // A writer busy in a stalled send is DROPPED, not waited for: this handle goes, and the
+        // connection ends with its last holder. Waiting would park this task behind a dead peer.
+        match writer.try_lock() {
+            Ok(mut w) => {
+                if let Err(e) = w.close().await {
+                    log::debug!("[WS-PLUGIN] connection {id}: close on window destroy failed: {e}");
+                }
+            }
+            Err(_) => {
+                log::debug!("[WS-PLUGIN] connection {id}: writer busy on window destroy, dropped");
+            }
         }
     }
 }
@@ -598,9 +674,16 @@ async fn listening(outlets: State<'_, Outlets>, id: Id) -> Result<()> {
 async fn send(
     manager: State<'_, ConnectionManager>,
     leaving: State<'_, LeavingConnections>,
+    outlets: State<'_, Outlets>,
     id: Id,
     message: WebSocketMessage,
 ) -> Result<()> {
+    // CANARI PATCH: a page that closes a connection it never listened to has abandoned it; nothing
+    // is owed to it, and the echoed Close must not be held (see [`Outlets::page_closed`]). Decided
+    // BEFORE the writer lookup, so a connection already retired is dropped at once too.
+    if matches!(message, WebSocketMessage::Close(_)) {
+        outlets.page_closed(id).await;
+    }
     // CANARI PATCH: the registry lock is released BEFORE the await (see [`Connections`]): only this
     // connection's own writer lock is held while the frame is written.
     let Some(writer) = manager.writer(id).await else {
@@ -610,7 +693,7 @@ async fn send(
     // CANARI PATCH: marked BEFORE the close is written, so the server's answer cannot beat it,
     // and only for a connection that still HAS a writer: a close on one the server already
     // ended would leave an id nothing ever removes.
-    mark_leaving(&leaving, id, &message).await;
+    mark_leaving_held(&manager, &leaving, id, &message).await;
     writer
         .lock()
         .await
@@ -872,6 +955,7 @@ mod tests {
                 channel,
                 gate: FrameGate::default(),
                 ended: false,
+                page_closed: false,
                 window: window.into(),
             },
             seen,
@@ -926,6 +1010,66 @@ mod tests {
             outlets.remove_window("main").await;
             let map = outlets.0.lock().await;
             assert!(!map.contains_key(&2) && map.contains_key(&3));
+        });
+    }
+
+    /// CANARI PATCH (abandoned open): a page that closes a connection it never listened to leaves no
+    /// outlet behind, whether the reader is still running or already ended, and frames after its
+    /// close are not held.
+    #[test]
+    fn a_page_that_closes_before_listening_leaves_no_outlet() {
+        let outlets = Outlets::default();
+        tauri::async_runtime::block_on(async {
+            // Reader still running: flagged, held frames cleared, later frames dropped, finish drops.
+            let (o, seen) = outlet("main");
+            outlets.0.lock().await.insert(1, o);
+            outlets.offer(1, serde_json::json!("welcome")).await;
+            outlets.page_closed(1).await;
+            outlets.offer(1, serde_json::json!("echoed close")).await;
+            outlets.finish(1).await;
+            assert!(
+                outlets.0.lock().await.is_empty(),
+                "nothing kept for an abandoned open"
+            );
+            assert!(seen.lock().unwrap().is_empty());
+
+            // Reader already ended with frames held: the page's close drops it at once.
+            let (o, _) = outlet("main");
+            outlets.0.lock().await.insert(2, o);
+            outlets.offer(2, serde_json::json!("close")).await;
+            outlets.finish(2).await;
+            assert!(outlets.0.lock().await.contains_key(&2));
+            outlets.page_closed(2).await;
+            assert!(outlets.0.lock().await.is_empty());
+
+            // A listening page is untouched by its own close (finish retires it).
+            let (o, _) = outlet("main");
+            outlets.0.lock().await.insert(3, o);
+            outlets.release(3).await;
+            outlets.page_closed(3).await;
+            assert!(outlets.0.lock().await.contains_key(&3));
+            // An unknown id is a no-op.
+            outlets.page_closed(99).await;
+        });
+    }
+
+    /// CANARI PATCH: marking a connection that was retired meanwhile leaves no mark behind.
+    #[test]
+    fn marking_a_retired_connection_leaves_no_mark() {
+        let manager = Connections::<u8>::default();
+        let leaving = LeavingConnections::default();
+        let close = WebSocketMessage::Close(Some(CloseFrame {
+            code: 1001,
+            reason: String::new(),
+        }));
+        tauri::async_runtime::block_on(async {
+            manager.insert(1, "main".into(), 0).await;
+            mark_leaving_held(&manager, &leaving, 1, &close).await;
+            assert!(leaving.0.lock().await.contains(&1), "held: marked");
+            manager.remove(1).await;
+            leaving.0.lock().await.clear();
+            mark_leaving_held(&manager, &leaving, 1, &close).await;
+            assert!(leaving.0.lock().await.is_empty(), "retired: retire wins");
         });
     }
 

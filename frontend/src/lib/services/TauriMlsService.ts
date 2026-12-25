@@ -581,6 +581,14 @@ export class TauriMlsService extends BaseMlsService {
     try {
       await startNativeFrames(socket);
     } catch (e) {
+      // A PAUSE BETWEEN `addListener` AND `listening` CLOSED THIS SOCKET FIRST, and the plugin
+      // forgets a connection the page closed before it listened: the refusal is the pause's
+      // doing, not a gateway failure. The pause already released everything; the open is simply
+      // abandoned (and never reaches the accusing failure path or the suspension probe).
+      if (this.ws !== socket || !open.isCurrent()) {
+        console.log(`[WS] the native socket was released before its frames were: ${String(e)}`);
+        throw new GatewayOpenAbandonedError('paused before the native socket listened');
+      }
       this.wsUnlisten?.();
       this.wsUnlisten = null;
       if (this.ws === socket) this.ws = null;
@@ -590,6 +598,14 @@ export class TauriMlsService extends BaseMlsService {
       throw e;
     }
 
+    // A pause that landed while `listening` was in flight released this socket and nulled `ws`: a
+    // heartbeat started now would beat on nothing.
+    if (this.ws !== socket) {
+      console.log(
+        '[WS] the native socket was released while its frames were released - no heartbeat'
+      );
+      return;
+    }
     this.startHeartbeat();
 
     // Pending queue fetch is handled by initializeConnection() to keep

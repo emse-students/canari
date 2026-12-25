@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows connecting, sending data and receiving its frames to a WebSocket server
+Allows connecting to a WebSocket server, sending data and receiving its frames
 
 #### This default permission set includes the following:
 

@@ -139,6 +139,27 @@ describe('TauriMlsService - the native socket across a rotation and a pause', ()
     await expect(svc.connect('token', svc.socketFence())).rejects.toBe('refused');
     expect(deaf.disconnect).toHaveBeenCalledTimes(1);
     expect(internals.ws).toBeNull();
+
+    // A PAUSE between `addListener` and `listening`: the page closed the socket first, so the plugin
+    // refuses `listening`. That is the pause's doing - the open is abandoned, nothing accuses.
+    const closedFirst = { ...nativeSocket(), id: 79 };
+    NativeWebSocket.connect.mockResolvedValueOnce(closedFirst);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(invoke).mockImplementation(async (command: string) => {
+      if (command === 'plugin:websocket|listening') {
+        internals.ws = null; // the pause released the socket while `listening` was in flight
+        throw 'connection not found for the given id: 79';
+      }
+      return undefined;
+    });
+    await expect(svc.connect('token', svc.socketFence())).rejects.toBeInstanceOf(
+      GatewayOpenAbandonedError
+    );
+    expect(closedFirst.disconnect).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalledWith(
+      '[WS] Gateway connection failed:',
+      expect.anything()
+    );
     // The next tests answer the page ring as before.
     const { answerPageRing } = await import('../../test/mocks/pageRingInvoke');
     vi.mocked(invoke).mockImplementation(answerPageRing as never);

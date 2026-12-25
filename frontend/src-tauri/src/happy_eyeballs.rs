@@ -217,7 +217,10 @@ pub(crate) fn verdict(report: &RaceReport) -> RaceVerdict {
 
 /// Resolves `host` and connects to it with [`race`]: the TCP connect `tauri-plugin-websocket`
 /// (patched, `patches/tauri-plugin-websocket`) runs before its TLS and WebSocket handshakes.
-pub(crate) async fn connect(host: String, port: u16) -> io::Result<TcpStream> {
+///
+/// `accuse`: log a failure of every address as a WARN here (the chat socket, whose page reports it
+/// at info); false when the caller reports it with its own decision.
+pub(crate) async fn connect(host: String, port: u16, accuse: bool) -> io::Result<TcpStream> {
     log::debug!("[WS-NET] connect {host}:{port}");
     let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
         .await
@@ -259,10 +262,15 @@ pub(crate) async fn connect(host: String, port: u16) -> io::Result<TcpStream> {
             Ok(stream)
         }
         Err(e) => {
-            // The name resolved and every address failed. The error carries each address's detail
-            // to the caller, which reports it with ITS decision (the page's reconnect rung, the
-            // mail socket's `connect failed`): a WARN here said the same thing twice.
-            log::debug!("[WS-NET] {host}:{port} could not connect: {e}");
+            // The name resolved and every address failed: the link is up enough to resolve, so
+            // this is the ONLY line on the chat path that accuses (the page reports the rejection
+            // at info, as a transport failure). The mail socket reports it itself with its own
+            // decision (`connect failed`), so it passes `accuse = false`: one WARN, never two.
+            if accuse {
+                log::warn!("[WS-NET] {host}:{port} could not connect: {e}");
+            } else {
+                log::debug!("[WS-NET] {host}:{port} could not connect: {e}");
+            }
             Err(e)
         }
     }
@@ -274,7 +282,7 @@ pub(crate) fn tcp_connector() -> tauri_plugin_websocket::TcpConnectFn {
         |host: String,
          port: u16|
          -> std::pin::Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send>> {
-            Box::pin(connect(host, port))
+            Box::pin(connect(host, port, true))
         },
     )
 }

@@ -331,10 +331,10 @@
           "markdownDescription": "Denies the send command without any pre-configured scope."
         },
         {
-          "description": "Allows connecting, sending data and receiving its frames to a WebSocket server\n#### This default permission set includes:\n\n- `allow-connect`\n- `allow-send`\n- `allow-listening`",
+          "description": "Allows connecting to a WebSocket server, sending data and receiving its frames\n#### This default permission set includes:\n\n- `allow-connect`\n- `allow-send`\n- `allow-listening`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows connecting, sending data and receiving its frames to a WebSocket server\n#### This default permission set includes:\n\n- `allow-connect`\n- `allow-send`\n- `allow-listening`"
+          "markdownDescription": "Allows connecting to a WebSocket server, sending data and receiving its frames\n#### This default permission set includes:\n\n- `allow-connect`\n- `allow-send`\n- `allow-listening`"
         }
       ]
     }
