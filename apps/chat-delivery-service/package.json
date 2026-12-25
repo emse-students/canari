@@ -22,7 +22,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "firebase-admin": "^14.7.0",
-    "html-entities": "^2.6.0",
+    "html-entities": "^2.6.1",
     "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
