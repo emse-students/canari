@@ -5705,6 +5705,7 @@
   "auth_local_state_unopenable": "Your messages saved here will not open. Changed your PIN on another device? Tap \"My PIN changed on another device\". Otherwise, tap \"Start fresh on this device\".",
   "auth_local_state_unreadable_now": "Your messages could not be read right now; nothing is lost. Close the other tabs, restart the browser, then try again. Do not use \"Reset my PIN\": it would erase them.",
   "auth_local_state_unknown": "Your messages could not be opened this time; nothing is lost. Close and reopen the app.",
+  "auth_identity_renewal_failing": "This device cannot renew its identity, and another PIN would not change that; nothing is lost or erased. Sign out and sign back in, and if it happens again, write to us.",
   "auth_local_state_move_unfinished": "A tidy-up of your messages on this device was interrupted; nothing is lost. Close and reopen the app.",
   "auth_local_state_owner_unrecorded": "This device's storage refused a write; nothing is lost. Free up some space, then try again.",
   "auth_local_state_old_pin": "Your messages saved here are locked with your old PIN. Tap \"My PIN changed on another device\" to recover them.",

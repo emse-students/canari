@@ -45,6 +45,7 @@
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
   import { formatRelative } from '$lib/utils/time';
   import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
+  import { stripInlineFormat } from '$lib/utils/chat/messageDisplay';
   import { mentionTokenInTextRegex, normalizeMentionUserId } from '$lib/utils/mentions';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { PostNotification } from '$lib/posts/api';
@@ -173,7 +174,7 @@
    */
   const bodyText = $derived.by(() => {
     void resolveVersion; // reactive dependency: re-run after names resolve
-    return formatMentionsForPreview(notif.text);
+    return formatMentionsForPreview(stripInlineFormat(notif.text));
   });
 
   // Warm the display-name cache for anyone mentioned in this row, then re-render.

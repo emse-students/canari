@@ -48,24 +48,6 @@ epoch fork, so 1 and 2 are P1 at flip time). State on 2026-12-17, each with its 
 hidden or frozen tab changes nothing, a gesture from either tab runs once, and the deploy window
 keeps one writer (read on dev with the web rig).
 
-### P2 - a leave whose checkpoint failed still releases the guard, over a live manager ahead of `mls.bin`
-
-**Wrong.** `runLeave` (`screenLifecycle.ts`) releases the foreground guard in a `finally`, also after
-a FAILED checkpoint. The live manager then holds a ratchet advance `mls.bin` does not
-(`has_unsaved_ratchet_advance`), and every background `mls.bin` writer (iOS quick reply, outbox
-retry, Android `OutboxRetryWorker`) loads a file that is behind: the frame re-issues a spent
-generation and peers refuse it (`SecretReuseError`). Rare (a failed seal or write at the leave).
-Only `BackgroundWriteRefused::WarmProcess` exists in `src-tauri/src/concurrency.rs` today.
-
-**Build.** The background writer refuses while a live manager in this process is ahead of the file:
-a process-global atomic kept by the manager's flag setters (never a lock: `mls_bin_write_lock` ranks
-after the manager mutex), checked by `background_write_mls_bin_compare_and_swap` and typed as its own
-refusal. The iOS route asks the same fact and hands such a reply to the page.
-
-**Check.** A Rust test: export, failed write, then a background send is refused; the route's shape
-test. Page:
-[mobile](../frontend/mobile.md#one-notification-delegate-and-a-tap-that-waits-for-the-page-2026-11-01).
-
 ### P2 - a passing computer keeps no readable metadata after a close
 
 **Wrong.** The passing-computer sign-in ([visitor-sign-in](../visitor-sign-in.md#what-a-closed-browser-leaves-until-the-next-visit))
@@ -99,19 +81,6 @@ the new PIN).
 
 **Check.** A test that kills the move between the stores and the MLS step. Not supported, stated: a
 SECOND reset elsewhere while a re-seal is interrupted (stores under `K_old` and `K_partial`).
-
-### P2 - a reload in the instant after a first PIN interrupts the enrolment, and the next load rotates the device identity
-
-**Wrong.** A navigation right after the first PIN reloads the page while the enrolment is in flight;
-the next document finds a device id with no saved MLS state and rotates it (`[MLS] Rotating device
-identity (saved state lost ...)`), the abandoned id retired server-side. The admission rig waits for
-the KeyPackage, which hides it from the rig, not from a person ([admission-fix-forward](../protocols/admission-fix-forward.md)).
-
-**Build.** Make the enrolment resumable from durable state: the device id is written only with the
-state it names, or a half-done enrolment is completed instead of read as "saved state lost".
-
-**Check.** A test that reloads between the two writes and asserts the same device id and no rotation
-line.
 
 ### P2 - An old-PIN recovery installs bytes it read before the PIN check, with no compare under the lock (review of #2782)
 
@@ -220,42 +189,6 @@ foreground's own writes; `live-ahead` grading keeps its persist. Opus-reviewed.
 **Check.** A Rust test of the skip and of a background write between two resumes. On the Mi 9T, 10
 back-to-back resumes with no push show no `register-device` and no `mls.bin reloaded on resume`
 beyond the first, and a resume after a background-decrypted push still reloads.
-
-### P3 - A leader taken over in the middle of its own PIN change reloads and tears the change (review of #2058)
-
-**Wrong.** Another tab's "Take over" makes the changing leader `releaseLeadership`; the demotion
-handler (`setTabLeaderDemotedHandler`, `useChatSession.svelte.ts`) reloads it 50 ms later whatever it
-is doing. The recovery finishes the move, at the cost of a recovery prompt
-([auth](../frontend/modules/auth.md#the-other-tabs-of-the-account)).
-
-**Build** (design from two reviews of a first attempt, 2026-12-13, which widened in MLS-critical
-code): the marker is taken where the change really runs, by `performPinChange`,
-`moveSealedStoresOnly` and `holdOtherRealmsForKeyChange`, one token per call (nesting is safe); a
-marker only in `changePinImpl` would drop the cover the other key-change paths have today
-(`resealAfterResetElsewhereImpl`, the hardware-key migration, `finishMigrationAtUnlock`, the PIN
-recovery). Waiters are per token, snapshotting the tokens active when they begin to wait. The outer
-window re-checks `thisTabMayChangeDeviceKey` right before the `pin-change` POST and refuses cleanly
-if demoted (else a demoted tab POSTs as a follower and rotates the verifier). The demotion handler
-waits on the snapshot gate, then reloads. The residual (a follower refused after the server took the
-new PIN) ends in a recovery prompt: safe, no fork.
-
-**Check.** Two realms, a takeover in the early window (derivations) and the late window (re-seal),
-one test per path above.
-
-### P3 - A rotation that fails every time loops through the PIN gate (2026-10-28)
-
-**Wrong.** A device identity rotation that fails on every attempt (a disk refusing every checkpoint)
-loops: PIN gate -> unlock -> key-package round answered "revoked" -> rotation fails -> session lost
-(`reportMlsSessionLost`, ERROR) -> PIN gate. Each lap costs one PIN entry; nothing is revoked or
-erased ([mls-protocol](../protocols/mls-protocol.md#the-native-manager-does-not-outlive-its-account-2026-10-27)).
-
-**Build.** A durable count of consecutive failed rotations for this install, stored beside the MLS
-state and reset by the first success; past a bound decided in the PR, the unlock answers its own typed
-outcome (a screen saying the device cannot renew its identity, with sign-out) instead of another lap.
-Termination from the durable proof, never a clock. MLS and native: Opus review, PR born `--draft`.
-
-**Check.** N failures stop the loop; one success resets the count; a count from another account is
-not read.
 
 ### P3 - The native command boundary carries its error codes as string prefixes (2026-10-28)
 

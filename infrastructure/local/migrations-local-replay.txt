@@ -73,6 +73,7 @@ replay apps/chat-delivery-service/src/migrations/066_group_endings_feed.sql SET 
 skip apps/chat-delivery-service/src/migrations/225_queued_message_pull_keyset_index.sql DO $$ is not schema-only
 replay apps/chat-delivery-service/src/migrations/241_mls_group_info_written_by.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/242_queued_message_queue_epoch_index.sql DO $$ is not schema-only
+replay apps/chat-delivery-service/src/migrations/243_key_package_composed_titles_version.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
@@ -124,6 +125,7 @@ skip apps/core-service/src/migrations/049_platform_config_media_max_mb.sql ADD C
 skip apps/core-service/src/migrations/050_platform_config_admission_gate_mode.sql ADD CONSTRAINT outside a transaction, or not after its own DROP IF EXISTS, is not schema-only
 replay apps/core-service/src/migrations/051_account_suspension.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE INDEX
 replay apps/core-service/src/migrations/052_avatar_access_daily.sql SET timeout, transaction wrapper, CREATE TABLE
+skip apps/core-service/src/migrations/054_platform_config_push_mode_default_wake.sql ALTER TABLE platform_config is not schema-only
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS

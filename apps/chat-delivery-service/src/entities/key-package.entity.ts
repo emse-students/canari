@@ -48,6 +48,15 @@ export class KeyPackage {
   selfConversationVersion: number;
 
   /**
+   * The "composed titles" capability the device's build states on every `register-device` (migration
+   * 243, `COMPOSED_TITLES_VERSION`): 0 for a build that states nothing. A device at or above it
+   * composes channel push titles itself, so the server may send it a content-free title and no names
+   * (`utils/device-composed-titles.ts`, behind `PUSH_DEVICE_COMPOSED_TITLES`).
+   */
+  @Column({ type: 'smallint', default: 0 })
+  composedTitlesVersion: number;
+
+  /**
    * What the device's last push registration came to, as stated on its latest `register-device`
    * (`parsePushOutcome`); null from a build that does not state it (migration 052). Read by the
    * daily `[PUSH_COVERAGE]` count only.

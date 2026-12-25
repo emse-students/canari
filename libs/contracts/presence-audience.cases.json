@@ -9,9 +9,13 @@
     "This file is that number, and the cases the two services' validator must answer the same way.",
     "Read by `presence.rs` (the gateway's constant) and by chat-delivery's `presence-audience.spec.ts`,",
     "which proves both services' copy since the module is pinned byte-identical. `expected: null` is a",
-    "refusal (a 400), never an empty audience."
+    "refusal (a 400), never an empty audience.",
+    "",
+    "WHY 999 AND NOT 1000: the gateway asks each service with `{ viewerId, userIds }`, which is 1 + N JSON",
+    "leaves, and the shared host's WAF refuses a body above 1000 leaves (request-body-ceiling.md). 999 ids",
+    "plus the viewer is exactly 1000, which passes."
   ],
-  "maxUserIds": 1000,
+  "maxUserIds": 999,
   "cases": [
     {
       "name": "trims, lowercases, drops blanks and duplicates, keeps the order",

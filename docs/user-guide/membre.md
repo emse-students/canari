@@ -55,6 +55,7 @@ Le serveur ne voit que des donnees chiffrees.
 | Repondre a un message | Appui long -> "Repondre" (ou fleche de reponse) |
 | Modifier un message envoye | Appui long -> "Modifier" |
 | Supprimer un message | Appui long -> "Supprimer" (le message disparait pour tous) |
+| Mettre un mot en forme | Tape les signes autour du mot, sans espace : `*gras*`, `_italique_`, `~barre~`, `` `code` ``. Les autres voient la mise en forme dans la bulle (une ancienne version de l'app verrait les signes) |
 | Rechercher dans une conversation | Icone loupe dans l'en-tete de la conversation |
 
 ### Multi-appareils
