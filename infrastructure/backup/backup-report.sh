@@ -20,7 +20,7 @@
 #   | no crontab line for the script                   | nothing schedules it                     |
 #   | newest archive older than the last scheduled run | the run failed, or never happened        |
 #   | a member missing, or a dump without its trailer  | an archive a restore would find partial  |
-#   | offsite copy absent or a different size          | one disk holds the only copy             |
+#   | offsite copy absent or smaller                 | one disk holds the only copy             |
 #   | newest snapshot older than the last run          | the media run failed, or never happened  |
 #   | a snapshot with no garage_data file              | it backed up the wrong volumes (09-24)   |
 #   | a snapshot without node_key                      | Garage would restore as another node     |
@@ -217,7 +217,7 @@ gather() {
 
   local offsite_archive_size="disabled" offsite_snapshot="disabled"
   if [ -n "$BACKUP_SSH_HOST" ] && [ -n "$archive" ]; then
-    offsite_archive_size="$(remote "stat -c %s '$BACKUP_SSH_PATH/$archive' 2>/dev/null || echo absent")"
+    offsite_archive_size="$(remote "stat -c %s '$BACKUP_SSH_PATH/$archive.gpg' 2>/dev/null || echo absent")"
   fi
 
   # THE NEWEST MEDIA SNAPSHOT, read-only: no lock, so a report can never block a backup.
@@ -354,11 +354,17 @@ judge() {
     case " $members " in
       *" media_meta.tar.gz "*) [ "$media_meta_ok" = "yes" ] || finding "${archive}: media_meta.tar.gz does not decompress" ;;
     esac
+    # THE OFFSITE COPY IS THE ENCRYPTED ONE (${archive}.gpg, 2026-12-24): never smaller than the
+    # plain archive it holds (gpg adds a few bytes and the archive is already compressed), so a
+    # smaller one is a cut copy and an absent one is no copy.
     case "$offsite_archive_size" in
       disabled) : ;;
-      "$archive_size") : ;;
       unreachable) finding "the offsite host cannot be reached from ${host} - ${archive} may be the only copy" ;;
-      *) finding "${archive} offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy" ;;
+      ''|*[!0-9]*) finding "${archive}.gpg offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy" ;;
+      *)
+        [ "$offsite_archive_size" -ge "$archive_size" ] ||
+          finding "${archive}.gpg offsite is '${offsite_archive_size}' against ${archive_size} bytes here - one disk holds the only whole copy"
+        ;;
     esac
   fi
 

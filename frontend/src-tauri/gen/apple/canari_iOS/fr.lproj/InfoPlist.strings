@@ -3,9 +3,9 @@
    language is French. Keep in sync with en.lproj/InfoPlist.strings and the base
    Info.plist. Wired into the pbxproj as an InfoPlist.strings PBXVariantGroup
    (app Resources phase, `fr` in knownRegions). */
-"NSCameraUsageDescription" = "Canari utilise l'appareil photo pour vos appels vidéo, pour prendre des photos à partager dans vos conversations, des photos et vidéos pour vos publications, pour filmer vos CanaReels et pour diffuser vos directs.";
-"NSMicrophoneUsageDescription" = "Canari utilise le microphone pour vos appels audio et vidéo, pour enregistrer des messages vocaux, le son des vidéos que vous filmez pour vos publications et vos CanaReels, et le son de vos directs.";
-"NSSpeechRecognitionUsageDescription" = "Canari reconnaît la parole sur votre appareil pour transcrire un message vocal quand vous le demandez. Le son ne quitte jamais l'appareil.";
-"NSPhotoLibraryUsageDescription" = "Canari accède à vos photos pour les partager dans vos conversations.";
-"NSPhotoLibraryAddUsageDescription" = "Canari enregistre vos CanaReels dans vos photos quand vous le demandez.";
+"NSCameraUsageDescription" = "Canari utilise l'appareil photo pour tes appels vidéo, pour prendre des photos à partager dans tes conversations, des photos et vidéos pour tes publications, pour filmer tes CanaReels et pour diffuser tes directs.";
+"NSMicrophoneUsageDescription" = "Canari utilise le microphone pour tes appels audio et vidéo, pour enregistrer des messages vocaux, le son des vidéos que tu filmes pour tes publications et tes CanaReels, et le son de tes directs.";
+"NSSpeechRecognitionUsageDescription" = "Canari reconnaît la parole sur ton appareil pour transcrire un message vocal quand tu le demandes. Le son ne quitte jamais l'appareil.";
+"NSPhotoLibraryUsageDescription" = "Canari accède à tes photos pour les partager dans tes conversations.";
+"NSPhotoLibraryAddUsageDescription" = "Canari enregistre tes CanaReels dans tes photos quand tu le demandes.";
 "NSFaceIDUsageDescription" = "Canari utilise Face ID pour déverrouiller l'application de façon sécurisée.";

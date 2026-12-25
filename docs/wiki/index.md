@@ -20,6 +20,7 @@ reason, no history (the changelog and git keep that).
 - chat-delivery ([index](services/chat-delivery.md)): queue, groups, devices, jobs, MLS routes, push, link preview
 - chat-gateway: [WebSocket and gateway](services/chat-gateway.md), [presence](services/chat-gateway-presence.md)
 - core-service: [overview](services/core-service.md), [users](services/core-service-users.md), [avatars](services/core-service-avatars.md)
+- [association-creation-requests](association-creation-requests.md): a student asks for an association, the BDE decides
 - social-service: [index](services/social-service.md), [channels](services/social-service-channels.md), [communities](services/social-service-communities.md), [posts](services/social-service-posts.md), [associations](services/social-service-associations.md), [reels](services/reels.md)
 - media-service: [overview](services/media-service.md), [retention](services/media-retention.md), [reclaim and erasure](services/media-reclaim-and-erasure.md), [Postgres state](services/media-state-postgres.md), [segmented format](services/media-segmented-format.md), [streaming upload](services/media-streaming-upload.md), [client download](services/media-client-download.md)
 - lives: [overview](services/lives.md), [viewers](services/lives-viewers.md), [preview](services/lives-preview.md), [chat](services/lives-chat.md), [moderation](services/lives-moderation.md), [replays](live-replays.md)

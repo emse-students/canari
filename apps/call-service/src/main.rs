@@ -48,6 +48,7 @@ mod origin;
 mod p2p;
 mod room_end;
 mod sfu_seats;
+mod suspension;
 
 use p2p::{
     count_relayed, Departure, JoinOutcome, OtherSeat, P2pPeer, P2pRoom, Pairing, RelayedKind,
@@ -269,6 +270,9 @@ struct AppState {
     /// Where the emptied-room statement of a GROUP call goes ([`room_end`]); `None` when
     /// `CHAT_DELIVERY_URL` is not set, which the boot says.
     room_end: Option<room_end::RoomEndSink>,
+    /// The open signalling sockets, and the signal that closes those of a suspended account
+    /// ([`suspension`]): the same event and catch-up as chat-gateway's chat sockets.
+    suspension: Arc<suspension::Suspension<SignalMessage>>,
 }
 
 struct Room {
@@ -362,6 +366,8 @@ enum Disposition {
     /// P2P: this replica was told to stop while the room had never paired, and handed the seat to
     /// the replica that replaces it - the socket was closed with a token that seats it there.
     HandedOff,
+    /// The account was suspended while the socket was open: closed with 4403, the seat released.
+    AccountSuspended,
 }
 
 impl Disposition {
@@ -378,6 +384,7 @@ impl Disposition {
             Disposition::Resumed => "resumed",
             Disposition::KeepaliveLost => "keepalive-lost",
             Disposition::HandedOff => "handed-off",
+            Disposition::AccountSuspended => "account-suspended",
         }
     }
 
@@ -391,6 +398,7 @@ impl Disposition {
                 | Disposition::SiblingEvicted
                 | Disposition::Resumed
                 | Disposition::HandedOff
+                | Disposition::AccountSuspended
         )
     }
 
@@ -890,6 +898,10 @@ enum SignalMessage {
     /// the seat it held was resumed by the same device on a new socket.
     #[serde(skip)]
     Shutdown,
+    /// Server-internal, never on the wire: tells a socket loop to send a Close frame 4403
+    /// `ACCOUNT_SUSPENDED` and end - the account was suspended while the socket was open.
+    #[serde(skip)]
+    AccountSuspended,
     Offer {
         sdp: String,
         /// Mesh: the user this frame is FOR, named by its sender. Absent on the 1:1 wire, where a
@@ -941,6 +953,7 @@ impl SignalMessage {
             SignalMessage::IceRestartRequest { .. } => "ice-restart-request",
             SignalMessage::MicSuspended { .. } => "mic-suspended",
             SignalMessage::Shutdown => "shutdown",
+            SignalMessage::AccountSuspended => "account-suspended",
             SignalMessage::Refused { .. } => "refused",
         }
     }
@@ -1076,6 +1089,36 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    // Who is suspended: heard on Redis and asked of core-service, like chat-gateway. Missing wiring
+    // is accused AT BOOT (the service keeps serving calls): the sockets of an account suspended
+    // meanwhile would stay open.
+    let core_suspensions = match (
+        std::env::var("CORE_SERVICE_URL")
+            .ok()
+            .filter(|v| !v.is_empty()),
+        std::env::var("INTERNAL_SECRET")
+            .ok()
+            .filter(|v| !v.is_empty()),
+    ) {
+        (Some(url), Some(secret)) => Some(suspension::CoreSuspensions::new(url, secret)),
+        _ => {
+            error!(
+                "CORE_SERVICE_URL or INTERNAL_SECRET is not set - the open sockets of an account suspended while this replica is cut off from Redis stay open"
+            );
+            None
+        }
+    };
+    let suspension = Arc::new(suspension::Suspension::new(
+        core_suspensions,
+        SignalMessage::AccountSuspended,
+    ));
+    match std::env::var("REDIS_URL").ok().filter(|v| !v.is_empty()) {
+        Some(url) => suspension::spawn_subscriber(url, suspension.clone()),
+        None => error!(
+            "REDIS_URL is not set - the signalling sockets of a suspended account are NOT closed by its suspension"
+        ),
+    }
+
     let state = Arc::new(AppState {
         rooms: DashMap::new(),
         p2p_rooms: DashMap::new(),
@@ -1088,6 +1131,7 @@ async fn main() -> anyhow::Result<()> {
         draining: std::sync::RwLock::new(false),
         handing_off: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         room_end: room_end_sink,
+        suspension,
     });
 
     // Background task: evict rooms idle for more than 30 minutes.
@@ -1260,6 +1304,15 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
     let (tx, mut rx) = mpsc::channel::<SignalMessage>(100);
 
     info!("[call] socket open peer={}", peer_id);
+    // Registered where the suspension signal reaches it, and a socket ADMISSION is an event: it
+    // retries a catch-up whose question failed (no timer).
+    let _socket_guard = state.suspension.register(&user_id, tx.clone());
+    if state.suspension.is_pending() {
+        let retrying = state.suspension.clone();
+        tokio::spawn(async move {
+            retrying.retry_if_pending().await;
+        });
+    }
 
     // Rate limiter: max 50 signal frames per second per peer.
     let mut rate_count: u32 = 0;
@@ -1328,6 +1381,32 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
                 }
             }
             Some(msg) = rx.recv() => {
+                if matches!(msg, SignalMessage::AccountSuspended) {
+                    // The account was suspended while this socket was open: end it with the code
+                    // that says why. The compliant client already closed it.
+                    info!("[call] {} closing - its account is suspended", peer_id);
+                    match bounded_write(
+                        period,
+                        writer_socket.send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                            code: suspension::SUSPENDED_CLOSE_CODE,
+                            reason: suspension::SUSPENDED_CLOSE_REASON.into(),
+                        }))),
+                    )
+                    .await
+                    {
+                        WriteOutcome::Sent => {}
+                        WriteOutcome::Failed(e) => {
+                            info!("[call] {} Close 4403 failed: {}", peer_id, e)
+                        }
+                        WriteOutcome::NotTaken => info!(
+                            "[call] {} Close 4403 not taken within {} ms - dropped unsent",
+                            peer_id,
+                            period.as_millis()
+                        ),
+                    }
+                    end_session(&session, Disposition::AccountSuspended);
+                    break;
+                }
                 if matches!(msg, SignalMessage::Shutdown) {
                     // Our seat moved: resumed on another socket (this one is the same device's
                     // stale connection) or handed to the next replica. Its record already says
@@ -2245,6 +2324,7 @@ async fn handle_signal(
         | SignalMessage::PeerLeft { .. }
         | SignalMessage::PeerAway { .. }
         | SignalMessage::Shutdown
+        | SignalMessage::AccountSuspended
         | SignalMessage::Refused { .. } => {
             // Server -> client only. A client sending one is confused, and the line says which.
             warn!(
@@ -3840,6 +3920,7 @@ async fn create_peer_connection() -> anyhow::Result<RTCPeerConnection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::StreamExt as _;
 
     /// An empty room, as a first SFU Join creates it.
     fn sfu_room() -> Arc<Room> {
@@ -4074,6 +4155,10 @@ mod tests {
             draining: std::sync::RwLock::new(true),
             handing_off: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             room_end: None,
+            suspension: Arc::new(suspension::Suspension::new(
+                None,
+                SignalMessage::AccountSuspended,
+            )),
         })
     }
 
@@ -4451,6 +4536,161 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&peer_away(None, None)).unwrap(),
             r#"{"type":"PeerAway"}"#
+        );
+    }
+
+    /// A state with a real JWT secret and the given suspension, serving `/ws` on a free port.
+    async fn serve_calls(
+        suspension: Arc<suspension::Suspension<SignalMessage>>,
+    ) -> (Arc<AppState>, impl Fn(&str) -> String) {
+        let state = Arc::new(AppState {
+            rooms: DashMap::new(),
+            p2p_rooms: DashMap::new(),
+            jwt_secret: "jwt-secret".to_string(),
+            call_room_secret: "secret".to_string(),
+            p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
+            keepalive: std::time::Duration::from_secs(30),
+            upgrade_origins: origin::UpgradeOrigins::Wildcard,
+            refused_origins: log_repeat::RepeatCounter::new(4),
+            draining: std::sync::RwLock::new(false),
+            handing_off: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            room_end: None,
+            suspension,
+        });
+        let app = Router::new()
+            .route("/ws", get(ws_handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (state, move |user: &str| {
+            let token = encode(
+                &Header::default(),
+                &serde_json::json!({ "sub": user, "exp": 4_000_000_000u64 }),
+                &EncodingKey::from_secret(b"jwt-secret").unwrap(),
+            )
+            .unwrap();
+            format!("ws://{addr}/ws?token={token}")
+        })
+    }
+
+    /// The close frame a socket ends on, `None` when it ended any other way.
+    async fn close_of(
+        socket: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> Option<(u16, String)> {
+        use tokio_tungstenite::tungstenite::Message as M;
+        loop {
+            match socket.next().await {
+                Some(Ok(M::Close(Some(frame)))) => {
+                    return Some((u16::from(frame.code), frame.reason.to_string()))
+                }
+                Some(Ok(_)) => continue,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Waits until `n` sockets of `user` are registered (the upgrade callback runs after the
+    /// handshake completes on the client side).
+    async fn registered(state: &AppState, user: &str, n: usize) {
+        for _ in 0..200 {
+            if state.suspension.sockets.count(user) >= n {
+                return;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("{user} never registered a socket");
+    }
+
+    /// THE EVENT: a suspended account's open signalling socket ends with 4403 and its reason, is
+    /// forgotten by the registry (nothing left to reconnect through), and a neighbour's stays open.
+    #[tokio::test]
+    async fn a_suspended_accounts_signalling_socket_is_closed_with_4403_and_a_neighbours_is_not() {
+        let suspension = Arc::new(suspension::Suspension::new(
+            None,
+            SignalMessage::AccountSuspended,
+        ));
+        let (state, url) = serve_calls(suspension).await;
+        let (mut suspended, _) = tokio_tungstenite::connect_async(url("user-1"))
+            .await
+            .unwrap();
+        let (mut neighbour, _) = tokio_tungstenite::connect_async(url("user-2"))
+            .await
+            .unwrap();
+        registered(&state, "user-1", 1).await;
+        registered(&state, "user-2", 1).await;
+
+        assert_eq!(state.suspension.on_event("user-1"), 1);
+
+        assert_eq!(
+            close_of(&mut suspended).await,
+            Some((4403, "ACCOUNT_SUSPENDED".to_string()))
+        );
+        for _ in 0..200 {
+            if !state
+                .suspension
+                .sockets
+                .accounts()
+                .contains(&"user-1".to_string())
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            state.suspension.sockets.accounts(),
+            vec!["user-2".to_string()]
+        );
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), neighbour.next())
+                .await
+                .is_err(),
+            "a live account's socket was sent something"
+        );
+    }
+
+    /// THE CATCH-UP: a replica cut off from Redis missed the event; asking core-service on its
+    /// re-subscription closes the socket of the account suspended meanwhile, with the same 4403.
+    #[tokio::test]
+    async fn the_catch_up_closes_the_signalling_socket_of_an_account_suspended_while_cut_off() {
+        use axum::routing::post;
+        let core_app = Router::new().route(
+            "/api/internal/users/suspended-among",
+            post(
+                |headers: HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| async move {
+                    assert_eq!(headers["x-internal-secret"], "core-secret");
+                    assert_eq!(body["userIds"], serde_json::json!(["user-1"]));
+                    axum::Json(serde_json::json!({ "suspendedIds": ["user-1"] }))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, core_app).await.unwrap() });
+
+        let suspension = Arc::new(suspension::Suspension::new(
+            Some(suspension::CoreSuspensions::new(
+                format!("http://{core_addr}"),
+                "core-secret".to_string(),
+            )),
+            SignalMessage::AccountSuspended,
+        ));
+        let (state, url) = serve_calls(suspension).await;
+        let (mut socket, _) = tokio_tungstenite::connect_async(url("user-1"))
+            .await
+            .unwrap();
+        registered(&state, "user-1", 1).await;
+
+        let outcome = state.suspension.catch_up().await;
+        assert!(outcome.complete);
+        assert_eq!(outcome.closed, 1);
+        assert!(!state.suspension.is_pending());
+        assert_eq!(
+            close_of(&mut socket).await,
+            Some((4403, "ACCOUNT_SUSPENDED".to_string()))
         );
     }
 }
