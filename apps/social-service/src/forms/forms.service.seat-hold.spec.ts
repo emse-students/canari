@@ -302,6 +302,11 @@ describe('FormsService - the seat a pending payment holds', () => {
       sum: jest.fn(async (_column: string, where: Record<string, unknown>[]) =>
         rows.filter((r) => matches(r, where)).reduce((n, r) => n + ((r as any).seats ?? 1), 0)
       ),
+      // The widest party of a status (`assertCapacityHoldsWaitingParties`); null when none.
+      maximum: jest.fn(async (_column: string, where: Record<string, unknown>) => {
+        const seats = rows.filter((r) => matches(r, [where])).map((r) => (r as any).seats ?? 1);
+        return seats.length > 0 ? Math.max(...seats) : null;
+      }),
       find: jest.fn(async ({ where }: { where: Record<string, unknown>[] }) => {
         return rows
           .filter((r) => matches(r, where))
@@ -714,6 +719,26 @@ describe('FormsService - the seat a pending payment holds', () => {
       const branches = seatHoldingWhere('f1').map((clause) => clause.paymentStatus);
       // `payment_due`: a waiting answer promoted on a paid form, held by the online hold (waitlist.ts).
       expect(branches).toEqual(['paid', 'free', 'pending', 'pending_cash', 'payment_due']);
+    });
+  });
+
+  describe('a capacity under a waiting party', () => {
+    it('is refused (400 FORM_SEATS_CONFIG): that party could never fit and would block the line', async () => {
+      const { service } = makeStore({
+        maxSubmissions: 8,
+        rows: [row({ id: 'w', paymentStatus: 'waiting', seats: 6 } as any)],
+      });
+      await expect((service as any).assertCapacityHoldsWaitingParties('f1', 4)).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_CONFIG' }),
+        })
+      );
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties('f1', 6)
+      ).resolves.toBeUndefined();
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties('f1', null)
+      ).resolves.toBeUndefined();
     });
   });
 

@@ -101,3 +101,38 @@ describe('the form configuration', () => {
     expect(() => assertSeatsAndEarlyBirdConfig(form as any)).toThrow(BadRequestException);
   });
 });
+
+describe('a party can never exceed the whole capacity', () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `Guest ${i + 1}`);
+
+  it('refuses seats above the capacity at submit, whatever the form allows', () => {
+    const form = { maxSeatsPerAnswer: 10, maxSubmissions: 4 };
+    expect(() => parseSeatsRequest(form, { seats: 6, seatNames: names(5) })).toThrow(
+      expect.objectContaining({ response: expect.objectContaining({ code: 'FORM_SEATS_INVALID' }) })
+    );
+    expect(parseSeatsRequest(form, { seats: 4, seatNames: names(3) }).seats).toBe(4);
+  });
+
+  it('puts no bound on a form without capacity', () => {
+    expect(
+      parseSeatsRequest(
+        { maxSeatsPerAnswer: 10, maxSubmissions: null },
+        { seats: 10, seatNames: names(9) }
+      ).seats
+    ).toBe(10);
+  });
+
+  it('refuses a capacity under the seats one answer may take, at the form save', () => {
+    expect(() =>
+      assertSeatsAndEarlyBirdConfig({ maxSeatsPerAnswer: 6, maxSubmissions: 4 })
+    ).toThrow(
+      expect.objectContaining({ response: expect.objectContaining({ code: 'FORM_SEATS_CONFIG' }) })
+    );
+    expect(() =>
+      assertSeatsAndEarlyBirdConfig({ maxSeatsPerAnswer: 4, maxSubmissions: 4 })
+    ).not.toThrow();
+    expect(() =>
+      assertSeatsAndEarlyBirdConfig({ maxSeatsPerAnswer: 6, maxSubmissions: 0 })
+    ).not.toThrow();
+  });
+});

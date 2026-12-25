@@ -393,10 +393,23 @@ export async function promoteFromWaitlist(
         continue;
       }
       const status = plan.status;
-      // THE HEAD THAT DOES NOT FIT BLOCKS THE LINE (never reordered, owner 2026-11-23): nobody behind it
-      // is promoted past it, a manager may promote it by hand above the capacity.
-      if (Number(row.seats) > free - seatsGiven) {
+      // A party larger than the WHOLE capacity can never fit: blocking the line on it would stick the
+      // list for good. It is skipped (it stays waiting for a manager's hand) and the line goes on. The
+      // submit and the capacity save refuse that state, so reaching it means one of them failed: WARN.
+      if (form.maxSubmissions && Number(row.seats) > form.maxSubmissions) {
         logger.warn(
+          `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} answer ${row.id.slice(0, 8)} needs ${row.seats} ` +
+            `seat(s), more than the whole capacity ${form.maxSubmissions} - skipped, the line goes on; a manager must act`
+        );
+        stayed.push(row.id);
+        continue;
+      }
+      // THE HEAD THAT DOES NOT FIT BLOCKS THE LINE (never reordered, owner 2026-11-23): nobody behind it
+      // is promoted past it, a manager may promote it by hand above the capacity. A head waiting for its
+      // seats is the EXPECTED state of a party in line, not a fault, so it is a DEBUG decision line: a WARN
+      // here fired on every release and every save while the head waited.
+      if (Number(row.seats) > free - seatsGiven) {
+        logger.debug(
           `[WAITLIST] ${trigger}: form ${formId.slice(0, 8)} list BLOCKED at ${row.id.slice(0, 8)}: ` +
             `it needs ${row.seats} seat(s), ${free - seatsGiven} free - nobody behind it is promoted past it`
         );

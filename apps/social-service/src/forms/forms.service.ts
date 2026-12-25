@@ -1571,6 +1571,31 @@ export class FormsService {
   }
 
   /**
+   * A capacity below the seats of a party already WAITING is refused: that party could never fit, and
+   * the head of the line blocks everyone behind it, so the line would be stuck for good. The manager
+   * promotes or removes that answer first (typed 400 `FORM_SEATS_CONFIG`).
+   */
+  private async assertCapacityHoldsWaitingParties(
+    formId: string,
+    capacity: number | null | undefined
+  ): Promise<void> {
+    if (!capacity) return;
+    const seats =
+      (await this.submissionRepo.maximum('seats', { formId, paymentStatus: WAITING })) ?? 0;
+    if (seats > capacity) {
+      this.logger.warn(
+        `[WAITLIST] capacity ${capacity} refused on form ${formId.slice(0, 8)}: a waiting answer needs ${seats} seat(s)`
+      );
+      throw new BadRequestException(
+        formAreaRefusal(
+          'FORM_SEATS_CONFIG',
+          `a waiting answer needs ${seats} seats, more than the capacity ${capacity}`
+        )
+      );
+    }
+  }
+
+  /**
    * A paid form's ONLINE payment is PAUSED while it is not offered now (`onlineOffered`,
    * `payment-offer.ts`): its editor took online off (a cash-only form), or its association cannot
    * collect online now (`collectsNow`: a list whose payment delegation was revoked or never
@@ -2192,12 +2217,15 @@ export class FormsService {
       basePrice: input.basePrice ?? form.basePrice,
       // Seats and the early-bird, as the form WILL be saved (`!== undefined`: an explicit null clears).
       maxSeatsPerAnswer: input.maxSeatsPerAnswer ?? form.maxSeatsPerAnswer,
+      maxSubmissions:
+        input.maxSubmissions !== undefined ? input.maxSubmissions : form.maxSubmissions,
       earlyBirdEndsAt:
         input.earlyBirdEndsAt !== undefined ? input.earlyBirdEndsAt : form.earlyBirdEndsAt,
       earlyBirdPercent:
         input.earlyBirdPercent !== undefined ? input.earlyBirdPercent : form.earlyBirdPercent,
     } as CreateFormDto & { anonymous: boolean };
     assertSeatsAndEarlyBirdConfig(effective);
+    await this.assertCapacityHoldsWaitingParties(form.id, effective.maxSubmissions);
     this.assertFormOptionsCoherent(effective, form as unknown as CreateFormDto);
     this.assertPublicConfigValid(effective);
     const keptSplits = assertMultipleChoiceGridOneGroup(

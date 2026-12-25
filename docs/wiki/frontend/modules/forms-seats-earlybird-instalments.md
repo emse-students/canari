@@ -17,8 +17,14 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   SAME predicate (`seatHoldingWhere`). A submit fits when `taken + seats <= maxSubmissions`; with `seats = 1` that is
   exactly the old `taken < max`.
 - **The waiting list holds seats too**: a waiting answer keeps its `seats`; a promotion needs ALL of them free. The line
-  is never reordered (owner, 2026-11-23): when the head does not fit, **nobody behind is promoted past it** (logged at
-  WARN, the manager sees it and may promote by hand above capacity). A newcomer is told "full" when its seats do not fit.
+  is never reordered (owner, 2026-11-23): when the head does not fit, **nobody behind is promoted past it** (a quiet
+  DEBUG decision line: a party waiting for its seats is the expected state, so it does not accuse on every release; the
+  manager sees it and may promote by hand above capacity).
+- **A party can never exceed the WHOLE capacity**: a submit asking more seats than `maxSubmissions` is a typed 400
+  (`FORM_SEATS_INVALID`), a form save with a capacity under `maxSeatsPerAnswer` or under the seats of an answer already
+  waiting is a typed 400 (`FORM_SEATS_CONFIG`), so no head can be unable to ever fit. A waiting row that nonetheless
+  exceeds the capacity (the two refusals failed) is SKIPPED by the promotion loop with a WARN each run (a signal, never a
+  path) and the line goes on; a manager must act on it. A newcomer is told "full" when its seats do not fit.
 - **Price**: the whole answer total (`priceAnswer`) is multiplied by `seats`, in ONE seam shared by `submit` and
   `resumePayment`, from the STORED `seats` on a resume - a resume never re-prices a different order. One Lydia request for
   the total.
@@ -32,6 +38,10 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   the applied percent on the row (`submissions."earlyBirdPercent"`, NULL when not applied). `resumePayment` and every later
   quote use the STORED percent, so a late payment, a resume or a retry never moves the price, and a form edited
   afterwards changes nothing already sent.
+- **A waiting row keeps the percent frozen at the JOIN** (the send): promoted later, it pays that price, never the
+  full price of the day it is promoted. A payment retry of the SAME answer (`resumePayment`, the Lydia return) re-quotes
+  from the STORED percent and seats, so the amount never moves under the payer; only a NEW answer (after a cancel or an
+  expiry) is judged again at its own send.
 - **The page says when it ends** and shows the reduced total while it runs; the page's quote is only a display, the send
   is judged by the server. A payer who sent after the instant is charged the full price and told (the answer's total is
   what the payment shows). No re-quote at the send is needed because the SEND is the freeze.

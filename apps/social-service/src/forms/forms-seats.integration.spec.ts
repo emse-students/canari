@@ -163,7 +163,7 @@ maybe('seats per answer and the early-bird price, against PostgreSQL', () => {
   const names = (n: number) => Array.from({ length: n }, (_, i) => `Guest ${i + 1}`);
   /** Takes the warn and error lines these scenarios are ABOUT (the guard fails any other). */
   const settleLogs = () => {
-    takeLogged('warn', /^\[WAITLIST\] .* list BLOCKED at /, { min: 0, max: 50 });
+    takeLogged('warn', /more than the whole capacity/, { min: 0, max: 50 });
     takeLogged('warn', /landed OVER CAPACITY/, { min: 0, max: 50 });
     takeLogged('error', /NO Business/, { min: 0, max: 50 });
     takeLogged('error', /OVER CAPACITY|over capacity/, { min: 0, max: 50 });
@@ -201,6 +201,40 @@ maybe('seats per answer and the early-bird price, against PostgreSQL', () => {
       code: 'FORM_SEATS_INVALID',
     });
     expect(await seatsOf(formId)).toBe(0);
+  });
+
+  it('refuses a party larger than the whole capacity, as a typed 400, whatever the form allows', async () => {
+    const formId = await makeForm({
+      maxSubmissions: 4,
+      maxSeatsPerAnswer: 10,
+      waitlistEnabled: true,
+    });
+    expect(
+      await refusal(send(formId, U(1), { seats: 6, seatNames: names(5), joinWaitlist: true }))
+    ).toEqual({ status: 400, code: 'FORM_SEATS_INVALID' });
+    expect(await seatsOf(formId)).toBe(0);
+  });
+
+  it('a waiting party larger than the capacity never blocks the line behind it', async () => {
+    const formId = await makeForm({
+      maxSubmissions: 8,
+      maxSeatsPerAnswer: 6,
+      waitlistEnabled: true,
+    });
+    const first = await send(formId, U(1), { seats: 6, seatNames: names(5) });
+    await send(formId, U(2), { seats: 6, seatNames: names(5), joinWaitlist: true });
+    const tail = await send(formId, U(3), { joinWaitlist: true });
+    // The capacity falls under the waiting party (a row older than the save-time refusal), then seats free.
+    await ds.query(`UPDATE forms SET "maxSubmissions" = 4 WHERE id = $1`, [formId]);
+    await ds.query(`UPDATE submissions SET "paymentStatus" = 'cancelled' WHERE id = $1`, [
+      (first as any).submissionId,
+    ]);
+    const promoted = await ds.transaction((m) =>
+      promoteFromWaitlist(m, formId, 'submit', quiet, async () => true)
+    );
+    // The party of 6 can never fit 4 seats: skipped. The single answer behind it is promoted.
+    expect(promoted.map((p) => p.submissionId)).toEqual([(tail as any).submissionId]);
+    settleLogs();
   });
 
   it('concurrent parties never take more seats than the form has', async () => {

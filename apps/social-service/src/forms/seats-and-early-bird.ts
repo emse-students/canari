@@ -26,6 +26,8 @@ export interface SeatsForm {
   anonymous?: boolean | null;
   requiresPayment?: boolean | null;
   maxSeatsPerAnswer?: number | null;
+  /** The capacity in seats; empty or 0 for none. */
+  maxSubmissions?: number | null;
   earlyBirdEndsAt?: Date | string | null;
   earlyBirdPercent?: number | null;
 }
@@ -45,6 +47,13 @@ export function assertSeatsAndEarlyBirdConfig(form: SeatsForm): void {
   const max = form.maxSeatsPerAnswer ?? 1;
   if (!Number.isInteger(max) || max < 1 || max > MAX_SEATS_PER_ANSWER) {
     throw bad('FORM_SEATS_CONFIG', `maxSeatsPerAnswer must be 1 to ${MAX_SEATS_PER_ANSWER}`);
+  }
+  // A party larger than the whole capacity could never fit: it would head the waiting list forever.
+  if (form.maxSubmissions && max > form.maxSubmissions) {
+    throw bad(
+      'FORM_SEATS_CONFIG',
+      `the capacity (${form.maxSubmissions}) is below the seats one answer may take (${max})`
+    );
   }
   if (max > 1 && form.anonymous) {
     throw bad('FORM_SEATS_CONFIG', 'an anonymous form takes one seat per answer');
@@ -81,10 +90,12 @@ export interface SeatsRequest {
  * single seat are a typed 400 `FORM_SEATS_INVALID`. Names are trimmed.
  */
 export function parseSeatsRequest(
-  form: Pick<SeatsForm, 'maxSeatsPerAnswer'>,
+  form: Pick<SeatsForm, 'maxSeatsPerAnswer' | 'maxSubmissions'>,
   input: { seats?: unknown; seatNames?: unknown }
 ): SeatsRequest {
-  const allowed = form.maxSeatsPerAnswer ?? 1;
+  // Never more than the whole capacity: such a party could not fit even an empty form, and as the
+  // head of the waiting list it would block the line for good.
+  const allowed = Math.min(form.maxSeatsPerAnswer ?? 1, form.maxSubmissions || Infinity);
   const seats = input.seats === undefined || input.seats === null ? 1 : input.seats;
   if (typeof seats !== 'number' || !Number.isInteger(seats) || seats < 1 || seats > allowed) {
     throw bad('FORM_SEATS_INVALID', `seats must be a whole number from 1 to ${allowed}`);
