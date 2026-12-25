@@ -22,6 +22,8 @@ import {
   registerDecorator,
   ValidationOptions,
 } from 'class-validator';
+import { BoundedArray } from '../../common/loose-body';
+import { MAX_SEATS_PER_ANSWER } from '../seats-and-early-bird';
 import { Transform, Type } from 'class-transformer';
 import {
   FILE_RETENTION_MAX_DAYS,
@@ -616,6 +618,7 @@ export class GuestSubmitFormDto extends DeclaredIdentityDto {
 
   /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
   @IsOptional()
+  @BoundedArray(MAX_SEATS_PER_ANSWER - 1)
   seatNames?: string[];
 
   @IsValidAnswers()
@@ -734,6 +737,7 @@ export class SubmitFormDto extends DeclaredIdentityDto {
 
   /** The other guests' names, one per extra seat, judged by `parseSeatsRequest`. */
   @IsOptional()
+  @BoundedArray(MAX_SEATS_PER_ANSWER - 1)
   seatNames?: string[];
 
   /**
