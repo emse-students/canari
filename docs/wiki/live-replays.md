@@ -298,7 +298,7 @@ are its own constant whatever the reels' retention becomes.
 
 | Service | File | What | Held? |
 | --- | --- | --- | --- |
-| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern; now a dead column, its drop is [planned](backlog.d/drop-live-replays-mode-column.md) ([removal](#the-platform-switch-is-removed-2026-12-24)) | plain (additive) |
+| core | `021_platform_config_live_replays_mode.sql` | `live_replays_mode varchar(16) NOT NULL DEFAULT 'off'` + CHECK, the calls/lives pattern; dropped by core `055_drop_platform_config_live_replays_mode.sql` ([removal](#the-platform-switch-is-removed-2026-12-24)) | plain (additive) |
 | social | `156_live_replays.sql` | `lives."keepsReplay"`; `posts."liveId"` (FK to `lives`, no cascade) + its UNIQUE partial index; `posts_kind_shape` re-created with `replay`; the expiry index re-created on every row with an `expiresAt` (`idx_posts_expiry`, read by the worker for reels and replays alike); `live_replay_cap_evictions` | plain - every statement on the allowlist of `migration-hold.sh` |
 
 (`154` and `155` are taken by open drafts #3233 and #3237.) **No held migration**: nothing is
@@ -954,4 +954,4 @@ client from `1.7.0` up reads an absent field as `off` and would hide every repla
 with the first follow-up, `platform-config-live-replays-unmapped.spec.ts` pins it): a drop shipped in the same release as the
 unmapping would fail every `platform_config` statement of the image still serving, because TypeORM names every mapped column
 (`migration-drop-column.test.mjs` refuses it, against the `prod-released` tag). The drop is a HELD migration, a LATER release
-than the unmapping, the [backlog entry](backlog.d/drop-live-replays-mode-column.md). Test: `version.service.spec.ts`.
+than the unmapping: core migration `055_drop_platform_config_live_replays_mode.sql` (HELD, its approval line merged only after `1.12.4` is the stable). Test: `version.service.spec.ts`.
