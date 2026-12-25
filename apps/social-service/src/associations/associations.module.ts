@@ -22,6 +22,9 @@ import { Space } from '../spaces/space.entity';
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { SpacesController, AssociationAudiencesController } from '../spaces/spaces.controller';
 import { AdminAssociationsController } from './admin-associations.controller';
+import { AssociationCreationRequest } from './entities/association-creation-request.entity';
+import { AssociationCreationRequestsService } from './association-creation-requests.service';
+import { AssociationCreationRequestsController } from './association-creation-requests.controller';
 import { SpacesService } from '../spaces/spaces.service';
 import { ReadGrantsController } from '../read-grants/read-grants.controller';
 import { ReadGrantsService } from '../read-grants/read-grants.service';
@@ -89,6 +92,7 @@ import { RefundsController } from './refunds/refunds.controller';
       AssociationAudience,
       LydiaRefund,
       AgendaSubscription,
+      AssociationCreationRequest,
     ]),
     FollowsModule,
     UserTagModule,
@@ -99,6 +103,7 @@ import { RefundsController } from './refunds/refunds.controller';
     SpacesService,
     ReadGrantsService,
     AssociationsService,
+    AssociationCreationRequestsService,
     AssociationDocumentRetentionService,
     UserProfileService,
     ProductsService,
@@ -137,6 +142,7 @@ import { RefundsController } from './refunds/refunds.controller';
     ReadGrantsController,
     AssociationAudiencesController,
     AdminAssociationsController,
+    AssociationCreationRequestsController,
     PosterController,
     CalendarMonthsController,
     AssociationsController,
