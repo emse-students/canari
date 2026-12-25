@@ -274,9 +274,9 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={editing ? m.bookings_edit_title() : m.bookings_sheet_title()}
-  topAnchored
   footerEdge
   onClose={() => onClose(false)}
 >

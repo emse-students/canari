@@ -83,7 +83,7 @@ export interface AssociationRow {
 }
 
 /**
- * REPUBLICATION (D38, decided by the user on 2026-10-04, docs/wiki/profiles-and-access.md).
+ * REPUBLICATION (D38, decided by the user on 2026-10-04, docs/wiki/republication-and-proposals.md).
  *
  * A post reaches the audience of its association plus the audience of every association that
  * republishes it, like a LinkedIn repost; the original cannot forbid it. A PERSONAL post is never
@@ -348,7 +348,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
    * told-once ledger `post_told` does not hold - the newly reached and the readers who already saw
    * the post - selected AND recorded by one statement under this lock; the bell rows and the push
    * follow the commit (`tellAudience`), so the lock is held for that statement only
-   * (docs/wiki/profiles-and-access.md, "The repost audience").
+   * (docs/wiki/republication-and-proposals.md, "The repost audience").
    *
    * A PERSONAL post (D38b) is announced to its author's FOLLOWERS only, never to everyone who sees
    * it, so "the sweep will tell them" holds for the followers alone: before the first announce, the
@@ -610,7 +610,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
   /**
    * The pull path's "a post one's association already sees": the actor is in its audience as an
    * ORDINARY READER - a platform admin included: the admin's by-id widening is the moderation read,
-   * and a republication is participation, never moderation (2026-11-14, profiles-and-access.md).
+   * and a republication is participation, never moderation (2026-11-14, republication-and-proposals.md).
    *
    * GRANT-FREE (`readGrants: false`): a nominative read grant opens a post to READ, never to
    * republish it - publishing goes through an institution (user, 2026-10-07).

@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { check } from './cli.mjs';
 import { deadCandidates, statementKinds } from './churn.mjs';
 import {
-  EMPTY_DATABASE_NOOPS, REPO, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
+  EMPTY_DATABASE_NOOPS, REPO, RETIRED_COLUMNS, SERVICES, buildCutReference, buildHeadReference, canonArrayCasts, cleanBuilds, compileService,
   cutOf, filesAtTag, tagCommit, verifyCutCommit, generateBaselines, listMigrations, newDb, newerFiles, normaliseDump, ORM_SERVICES, parseDump,
   readBaselines, replacedFiles, seedBlocks, splitStatements
 } from './lib.mjs';
@@ -179,6 +179,20 @@ describe('equivalence with the whole chain, and the proof the test can fail', ()
     expect(forgotten).toBeDefined();
     const diffs = await check({ baselines, newer: newer.filter((f) => f !== forgotten), reference });
     expect(diffs.length).toBeGreaterThan(0);
+  }, 15 * MINUTES);
+
+  test('a retired column (unmapped, its drop held) is no difference, and is one without its RETIRED_COLUMNS entry', async () => {
+    // Every entry must name a column the baselines still hold, else the list is stale.
+    for (const { table, column } of RETIRED_COLUMNS) {
+      expect(Object.values(baselines).some((sql) => new RegExp(`CREATE TABLE public\\.${table} \\([^;]*\\n    "?${column}"? `).test(sql))).toBe(true);
+    }
+    const bare = await buildHeadReference({ baselines, retired: [] });
+    try {
+      const diffs = await check({ baselines, reference: bare });
+      for (const { table } of RETIRED_COLUMNS) expect(diffs.some((d) => d.includes(`TABLE|${table}`))).toBe(true);
+    } finally {
+      await bare.db.close();
+    }
   }, 15 * MINUTES);
 
   test('MUTATION: a missing baseline (its files not replayed either) is reported', async () => {

@@ -1,12 +1,12 @@
 ## P2 - Alumni: merge across the sites, duplicate notices and directory
 
-target: 1.12.4
+target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
+_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../alumni-merge.md). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
 
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 
-Built (the fourth admin queue, [admin](../frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)); the native side (`social_admin_alumni_duplicate`, the `admin-alumni-duplicates` deep link) is read on a pre-release. Lead reading, on dev, the Mi 9T and the iPhone 12 each signed in as a test admin account, ONE `alumni_duplicate_flags` row seeded on dev (a reversible dev write; the Mi 9T reading of 2026-11-30 was NOT taken: its account was not an admin):
+Built (the fourth admin queue, [admin](../frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)); the native side (`social_admin_alumni_duplicate`, the `admin-alumni-duplicates` deep link) is read on a pre-release. Lead reading, on dev, the Mi 9T signed in as a test admin account (the iPhone leg is dropped, 2026-12-24: the bench iPhone is not detected; the page reconciler completes the backfill at any admin visit, so that one-off gesture is dropped too), ONE `alumni_duplicate_flags` row seeded on dev (a reversible dev write; the Mi 9T reading of 2026-11-30 was NOT taken: its account was not an admin):
 
 1. Each admin phone rings ONE push "Doublon Alumni à rattacher" (no name) on the `social_admin_alumni_duplicate` channel; its tap opens `/admin/alumni-duplicates`; the bell, the dashboard tab, the Administration row and the queue row show the count.
 2. One admin marks it for a merge: the other phone's count does not move, the bell row is gone at its next load, the page lists it under the open merges. Cancelling the mark rings NO new push.
@@ -29,7 +29,6 @@ Built in `1.8.3` (D54, D55, D57). Still owed, by the lead:
 
 - **The secret**: `MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET`, ONE value, as the GitHub production secret (core-service) and in the MiConnect stack's `.env`, then the worker recreated ([MIGRATION](../../../infrastructure/MIGRATION.md)). Until both hold it every push is refused (401, error) and the page's reconciler completes the merges (warning).
 - **The one-off repair**: the TWO merges completed before `1.8.3` (2026-11-26) have no MiConnect subject left; their three site jobs each are written once by hand under [the four conditions](../decisions/owner-decisions-of-2026-11-18.md). Until then the daily report says `jobless=2` at error.
-- **The backfill**: open `/admin/alumni-duplicates` once after the deploy (the merge still waiting from 2026-11-26 has no subject on its row).
 - **The reading, in production** (dev and production share ONE MiConnect and dev holds no editor token): at the next Alumni sign-in of a marked duplicate, ONE `custom_alumni_merge` Event whose user is the target and the row closed `completedBy = push` with no reconciler warning. A manual merge is read on the admin page (search, reason counter, mode and reason on the open merge). Site jobs turn from UNREADY to done at the next daily `[ALUMNI_MERGE_SITE]` call (see the three site entries).
 
 ### P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased

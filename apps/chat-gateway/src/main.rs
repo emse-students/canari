@@ -1,3 +1,4 @@
+mod access_token;
 mod addressing;
 mod audience;
 mod census;
@@ -223,7 +224,17 @@ async fn main() {
             None
         }
     };
-    let mut app_state = AppState::new(redis_client.clone(), jwt_secret, audience);
+    // The keys an access token is verified with (docs/wiki/sessions.md, "Access tokens are signed
+    // with a private key"): refused at boot when this estate could verify nothing.
+    let access_keys =
+        match access_token::AccessKeys::from_env(&jwt_secret, access_token::now_secs()) {
+            Ok(keys) => keys,
+            Err(e) => {
+                tracing::error!("{e}");
+                std::process::exit(1);
+            }
+        };
+    let mut app_state = AppState::new(redis_client.clone(), jwt_secret, access_keys, audience);
     app_state.upgrade_origins = origin::UpgradeOrigins::parse(&allow_origin);
     app_state.catchup = core_suspensions.clone();
     if app_state.upgrade_origins == origin::UpgradeOrigins::Wildcard {
@@ -294,6 +305,7 @@ async fn main() {
         app_state.connected_users.clone(),
         app_state.session_caps.clone(),
         core_suspensions,
+        app_state.suspendable_sockets(),
     );
 
     // ── Anonymous census: one sample a minute, idempotent across replicas ─

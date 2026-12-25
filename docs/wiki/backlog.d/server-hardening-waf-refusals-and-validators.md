@@ -1,6 +1,6 @@
 ## P2 - Server hardening: WAF body leaves, id validators and standing readers
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -13,7 +13,7 @@ poll and calendar-event bodies (images, media, polls, poll options, both `reach`
 hours onto the availability `PUT`, which needs a client change); `UpdatePosterProjectDto.layout` (builds before
 1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,
 `FormItemDto`, `SaveFormDraftDto`: another open pull request owns that file); and the bodies typed inline
-or as `unknown`, which the guard cannot measure (give each a DTO): 69 in `chat-delivery-service`, 26 in `social-service`, 22 in `core-service` (the Lydia webhooks, the account and profile bodies), 1 in `media-service`. **2026-12-24:** the whole `ChannelsController` (27 handlers, `channels/dto/`) and 13 `Internal*` handlers of `social-service` are classes (`internal/internal-bodies.dto.ts`); 26 untyped remain there. **Also 2026-12-24:** the Lydia cashier (8) and enrolment (6) routes, the two profile notifications and the legacy cotisation claim are classes (`internal/internal-lydia-bodies.dto.ts`, scalars only). The next slice is `InternalPresenceController` (its audience is 1000 ids plus `viewerId`, 1001 leaves, so the bound, `MAX_PRESENCE_USERS`, `libs/contracts/presence-audience.cases.json` and the client's split move together), then the `Associations`, `Lives`, `LiveChat` and `Calendar` bodies. Each fix deletes its
+or as `unknown`, which the guard cannot measure (give each a DTO): 69 in `chat-delivery-service`, 26 in `social-service`, 22 in `core-service` (the Lydia webhooks, the account and profile bodies), 1 in `media-service`. **2026-12-24:** the whole `ChannelsController` (27 handlers, `channels/dto/`) and 13 `Internal*` handlers of `social-service` are classes (`internal/internal-bodies.dto.ts`); 26 untyped remain there. **Also 2026-12-24:** the Lydia cashier (8) and enrolment (6) routes, the two profile notifications and the legacy cotisation claim are classes (`internal/internal-lydia-bodies.dto.ts`, scalars only). `InternalPresenceController` is done: the shared bound is 999 (2026-12-24). The next slice is the `Associations`, `Lives`, `LiveChat` and `Calendar` bodies. Each fix deletes its
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 

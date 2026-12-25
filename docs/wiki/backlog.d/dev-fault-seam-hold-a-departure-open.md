@@ -1,6 +1,6 @@
 ## P2 - The held-departure seam is built; read the `departure in progress` refusal on dev once an alpha carries it
 
-target: 1.12.4
+target: 1.12.5
 
 _2026-12-24: the seam is BUILT (social-service `src/dev-fault/dev-fault-hold-departure.ts`, harness `archive/salon.mjs --row RM-5 --order held-departure`, [fault table](../../../tools/cross-client-harness/README.md)); what is left is a reading, which needs a dev deploy carrying it. **Convert this entry to a `Reading owed - ` one (bucket C) in the pull request that follows an alpha carrying the seam onto dev**, not before: a reading targeting 1.12.3 would make gate 9 refuse that stable while the seam is not deployed. Split on 2026-12-23 from the reading "a key-group grant racing a kick", closed with criteria (1) to (4) PASSED (`kick-first` and `between`, five cycles each, see [the protocol](../protocols/mls-protocol.md#an-add-enrols-its-people-with-the-accepted-commit-2026-10-25))._
 

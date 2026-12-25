@@ -24,6 +24,10 @@ vi.mock('$lib/utils/appVersion', () => ({
   isAndroidTauriRuntime: () => runtime.android,
   isIosTauriRuntime: () => false,
 }));
+const openChannel = vi.hoisted(() => ({ fn: (() => true) as () => boolean }));
+vi.mock('$lib/mobile/androidMailWatch', () => ({
+  openAndroidMailWatchChannelSettings: () => openChannel.fn(),
+}));
 vi.mock('$lib/mail/mailNotify', () => ({
   askMailNotificationPermission: vi.fn(async () => true),
 }));
@@ -115,6 +119,19 @@ describe('MailNotificationsSetting', () => {
     expect(root.querySelector('[data-mail-notifications-hide]')?.textContent).toContain(
       m.mail_notif_setting_hide_android()
     );
+  });
+
+  it('on Android, a button opens the watch channel settings through the bridge', async () => {
+    const open = vi.fn(() => true);
+    openChannel.fn = open;
+    runtime.android = true;
+    localStorage.setItem(ACCOUNT_KEY.mailNotifications('u1'), '1');
+    const root = render();
+    await settle();
+    const button = root.querySelector<HTMLButtonElement>('[data-mail-notifications-channel]')!;
+    expect(button.textContent).toContain(m.mail_notif_setting_channel_button());
+    button.click();
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it('on Android with the password not remembered, says alerts come only while Canari is open', async () => {

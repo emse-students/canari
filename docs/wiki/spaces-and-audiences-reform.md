@@ -539,7 +539,7 @@ keeps its name), and MINITEL (`minitel`, governing one gardanne space on 2026-11
 spaces AND a public (everyone, students, staff) of each post, with NO default - so the "defaults to
 the whole audience" below no longer holds for a new post - stored as two columns on `posts`
 (migration 162) rather than a `post_audiences` table
-([as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)). The
+([as built](institution-reach.md#an-institutions-reach-per-post)). The
 EVENTS half below (`association_calendar_event_audiences`) is not built: an event a post announces
 keeps its own visibility.
 
@@ -557,7 +557,7 @@ the composer does not offer it).
   edit are not re-notified. The composer's **"Visible par"** defaults to "Toute l'audience de X".
 - Cost: one `NOT EXISTS (row) OR EXISTS (row reaching a reader space)` per candidate, indexed; the
   shape WP-C measured at +10 %
-  ([WP-C](profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)); `EXPLAIN` owed
+  ([WP-C](audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)); `EXPLAIN` owed
   with WP-I.
 
 ## 4. Events validated per space slice (B6, D3, D4)
@@ -693,7 +693,7 @@ different things today.
 - **Audience shape**: keep the rule rows; the item audience reuses them.
 - **The review cohort** stays outside the model: it seals messaging, search, calls and the people
   directory, which spaces do not bound (52 call sites in 13 files)
-  ([review cohort](profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)).
+  ([review cohort](review-cohort.md)).
 - **Staff with no cursus**: `campusWideReaderCampus` is a decision (D34-D36), left as is.
 
 ## 8. Target and path

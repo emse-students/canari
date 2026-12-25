@@ -513,6 +513,7 @@ async fn serve_shared(relay: Option<Arc<MailRelay>>) -> impl Fn(&str) -> String 
     let mut state = AppState::new(
         redis::Client::open("redis://127.0.0.1:1/").unwrap(),
         SECRET.to_string(),
+        crate::access_token::AccessKeys::legacy_for_tests(SECRET),
         PresenceAudience::new(String::new(), String::new(), String::new()),
     );
     state.upgrade_origins = crate::origin::UpgradeOrigins::parse("https://app.example");
@@ -871,13 +872,19 @@ async fn the_upstream_closing_ends_the_socket_with_its_code() {
 
 #[tokio::test]
 async fn an_upstream_that_refuses_the_connect_is_a_502() {
-    // Bound, then dropped: nothing listens on this port any more.
-    let addr = {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        listener.local_addr().unwrap().to_string()
-    };
+    // Port 0 is never listening and no other test can ever bind it: the connect fails by
+    // construction (`Upstream::parse` refuses it, so the struct is built directly). The previous
+    // shape bound a port and dropped it, and a parallel test could take that port in between.
     let core = fake_core(&[("student", Some("student"))]).await;
-    let url = serve(Some(relay_to(&addr, core))).await;
+    let relay = MailRelay::new(RelayConfig {
+        upstream: Upstream {
+            host: "127.0.0.1".into(),
+            port: 0,
+        },
+        core_url: core,
+        internal_secret: INTERNAL.into(),
+    });
+    let url = serve(Some(relay)).await;
     assert_eq!(
         open(&url("student")).await.err(),
         Some(StatusCode::BAD_GATEWAY)
@@ -922,4 +929,123 @@ fn a_socket_tag_joins_the_log_name_only_when_well_formed() {
     for bad in ["", "0123456789abc", "a/b", "a b", "x\nWARN"] {
         assert_eq!(log_name(account, Some(bad)), "01234567", "tag {bad:?}");
     }
+}
+
+// ── Suspension ───────────────────────────────────────────────────────────────────────────────────
+
+/// A state whose relay is on, with its real socket URL builder: the test keeps the state to send the
+/// suspension signal exactly as `subscribers.rs` and the catch-up do (`suspendable_sockets`).
+async fn serve_state(relay: MailRelay) -> (Arc<AppState>, impl Fn(&str) -> String) {
+    let mut state = AppState::new(
+        redis::Client::open("redis://127.0.0.1:1/").unwrap(),
+        SECRET.to_string(),
+        crate::access_token::AccessKeys::legacy_for_tests(SECRET),
+        PresenceAudience::new(String::new(), String::new(), String::new()),
+    );
+    state.upgrade_origins = crate::origin::UpgradeOrigins::parse("https://app.example");
+    state.mail_relay = Some(Arc::new(relay));
+    let state = Arc::new(state);
+    let app = Router::new()
+        .route("/api/mail/relay", get(mail_relay_handler))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (state, move |user: &str| {
+        format!("ws://{addr}/api/mail/relay?token={}", token_of(user))
+    })
+}
+
+/// THE EVENT: an open relay socket of a suspended account ends with 4403 and `ACCOUNT_SUSPENDED`,
+/// its entry leaves the registry (so nothing is left to reconnect through), and a neighbour's
+/// socket is untouched and still carries bytes.
+#[tokio::test]
+async fn a_suspended_accounts_relay_socket_is_closed_with_4403_and_a_neighbours_is_not() {
+    let core = fake_core(&[("student", Some("student")), ("other", Some("staff"))]).await;
+    let (state, url) = serve_state(relay_to(&echo_upstream().await, core)).await;
+    let mut suspended = open(&url("student")).await.unwrap();
+    let mut neighbour = open(&url("other")).await.unwrap();
+    let relay = state.mail_relay.clone().unwrap();
+    // Both sockets are registered once the echo proves they are piped.
+    for socket in [&mut suspended, &mut neighbour] {
+        socket
+            .send(WsMessage::Binary(vec![1u8].into()))
+            .await
+            .unwrap();
+        assert_eq!(next_binary_or_close(socket).await.unwrap(), vec![1u8]);
+    }
+    assert_eq!(relay.sockets.lock().unwrap().len(), 2);
+
+    let ordered = crate::state::close_sockets_of_suspended(&state.suspendable_sockets(), "student");
+    assert_eq!(ordered, 1, "only the suspended account's socket is ordered");
+
+    match suspended.next().await {
+        Some(Ok(WsMessage::Close(Some(frame)))) => {
+            assert_eq!(u16::from(frame.code), crate::state::SUSPENDED_CLOSE_CODE);
+            assert_eq!(frame.reason.as_str(), crate::state::SUSPENDED_CLOSE_REASON);
+        }
+        other => panic!("a suspended account's relay socket must end on its Close, got {other:?}"),
+    }
+    // The task ended: its place and its registry entry are given back (a proof, not a clock).
+    relay.freed.notified().await;
+    assert!(
+        !relay.sockets.lock().unwrap().contains_key("student:mail"),
+        "the ended socket is still registered"
+    );
+    neighbour
+        .send(WsMessage::Binary(vec![2u8].into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_binary_or_close(&mut neighbour).await.unwrap(),
+        vec![2u8]
+    );
+}
+
+/// THE CATCH-UP: a gateway cut off from Redis missed the event; on its re-subscription it asks
+/// core-service which held accounts are suspended, and the mail relay's accounts are among those it
+/// holds, so the relay socket is closed with 4403 too.
+#[tokio::test]
+async fn the_catch_up_closes_the_relay_socket_of_an_account_suspended_while_cut_off() {
+    use axum::routing::post;
+    let asked: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let seen = asked.clone();
+    let core_app = Router::new().route(
+        "/api/internal/users/suspended-among",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(body);
+                Json(serde_json::json!({ "suspendedIds": ["student"] }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, core_app).await.unwrap() });
+
+    let core = fake_core(&[("student", Some("student"))]).await;
+    let (state, url) = serve_state(relay_to(&echo_upstream().await, core)).await;
+    let mut socket = open(&url("student")).await.unwrap();
+    socket
+        .send(WsMessage::Binary(vec![1u8].into()))
+        .await
+        .unwrap();
+    assert_eq!(next_binary_or_close(&mut socket).await.unwrap(), vec![1u8]);
+
+    let client =
+        crate::suspended::CoreSuspensions::new(format!("http://{core_addr}"), INTERNAL.to_string());
+    let outcome =
+        crate::suspended::close_suspended_held(&state.suspendable_sockets(), &client).await;
+    assert!(outcome.complete);
+    assert_eq!(outcome.closed, 1);
+    assert_eq!(
+        asked.lock().unwrap()[0]["userIds"],
+        serde_json::json!(["student"]),
+        "the relay's account is among the held ones asked about"
+    );
+    assert_eq!(
+        next_binary_or_close(&mut socket).await,
+        Err(Some(crate::state::SUSPENDED_CLOSE_CODE))
+    );
 }

@@ -1338,6 +1338,38 @@ describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
     expect(urls[2]).toMatch(/\/api\/business\/getpermission\.json$/);
   });
 
+  it('the fence runs after the preconditions and BEFORE removecashier; a throw sends nothing', async () => {
+    const order: string[] = [];
+    mockedAxios.post.mockImplementation((url: string) => {
+      order.push(String(url).split('/').pop() ?? '');
+      return Promise.resolve(
+        String(url).includes('removecashier')
+          ? { data: { error: '0' } }
+          : {
+              data: {
+                error: '0',
+                data:
+                  String(url).includes('getpermission') && order.length > 1
+                    ? none
+                    : rightsOf(LYDIA_CASHIER_PERMISSIONS),
+              },
+            }
+      );
+    });
+    await withKey().removeCashier('asso-1', 'vendor-1', CONTEXT_PHONE, PHONE, async () => {
+      order.push('fence');
+    });
+    expect(order.slice(0, 3)).toEqual(['getpermission.json', 'fence', 'removecashier.json']);
+    mockedAxios.post.mockReset();
+    mockedAxios.post.mockResolvedValueOnce(preconditionsMet);
+    await expect(
+      withKey().removeCashier('asso-1', 'vendor-1', CONTEXT_PHONE, PHONE, async () => {
+        throw new Error('claim lost');
+      })
+    ).rejects.toThrow('claim lost');
+    expect(mockedAxios.post.mock.calls).toHaveLength(1);
+  });
+
   it('a precondition not met: the typed 409 REMOVAL_PRECONDITION, and nothing is removed', async () => {
     mockedAxios.post.mockResolvedValueOnce({
       data: {

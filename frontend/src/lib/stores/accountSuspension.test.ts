@@ -6,6 +6,7 @@ import {
   isAccountSuspended,
   noteAccountSuspended,
   noteSuspensionFromBody,
+  noteSuspensionFromCloseCode,
   onAccountSuspended,
 } from '$lib/stores/accountSuspension';
 
@@ -91,5 +92,17 @@ describe('the account suspension store', () => {
     noteAccountSuspended();
 
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('a 4403 marks only the account that owned the socket', () => {
+    // A socket of the account that is still active: noted.
+    expect(noteSuspensionFromCloseCode(4403, { opened: 'a', active: 'a' })).toBe(true);
+    expect(isAccountSuspended()).toBe(true);
+    clearAccountSuspension();
+    // A late close of a socket whose account signed out and another signed in: ignored.
+    expect(noteSuspensionFromCloseCode(4403, { opened: 'a', active: 'b' })).toBe(true);
+    expect(isAccountSuspended()).toBe(false);
+    // Another code is never the suspension.
+    expect(noteSuspensionFromCloseCode(1006, { opened: 'a', active: 'a' })).toBe(false);
   });
 });

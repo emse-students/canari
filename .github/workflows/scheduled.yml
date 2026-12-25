@@ -57,7 +57,8 @@ on:
     # Adding a job here means editing this line too: a schedule serves whichever `if:` names it, and
     # a comment naming one hides the rest.
     - cron: '0 4 * * 1'
-    # Every 15 minutes, as a request GitHub may delay or drop, and ONE job reads it: do the public
+    # Every 15 minutes, as a request GitHub may delay or drop, and TWO jobs read it (the second,
+    # `macos-rerun`, asks again for a macOS job GitHub never started): do the public
     # names the estate depends on answer? The deliberate exception to "a daily floor" - see the
     # header and the `upstream` job. OFF the hour on purpose (2026-11-09): GitHub's own advice is
     # that the start of every hour is when slots are delayed and dropped, and `*/15` asked for
@@ -70,13 +71,13 @@ on:
         description: 'Which one to run by hand'
         type: choice
         default: all
-        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images]
+        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, macos-rerun]
       upstream_targets:
         description: "upstream only: replace the probed targets (name|url lines) - for a drill; with dry_run unchecked it really opens and closes issues"
         type: string
         default: ''
       dry_run:
-        description: 'dev-reset, upstream, deployed-images and stores: report what would happen and change nothing'
+        description: 'dev-reset, upstream, deployed-images, macos-rerun and stores: report what would happen and change nothing'
         type: boolean
         default: false
 
@@ -499,6 +500,46 @@ jobs:
           UPSTREAM_RESULTS: ${{ runner.temp }}/upstream-results.tsv
           UPSTREAM_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash .github/scripts/upstream-issues.sh
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  # ASK AGAIN FOR THE macOS JOBS GITHUB NEVER STARTED (owner, 2026-12-25)
+  #
+  # Hosted macOS capacity runs out in bursts and GitHub cancels the queued `xcode-27` job with no
+  # runner and zero steps. It cancelled the iOS release build of `v1.12.3-alpha.4` and `-alpha.5`.
+  # This sweep reruns ONLY that signature on the two iOS jobs, at most three attempts per run (the
+  # run's own `run_attempt`, never a clock); every rerun is a `::warning::`. Why it lives here and
+  # not at the end of `release.yml`/`ci.yml`: a run cannot rerun itself once it has completed, and a
+  # fifth visible workflow is refused. A late or dropped slot is a late rerun, never a wrong outcome.
+  # docs/wiki/cicd.md, "The macOS jobs GitHub never started are rerun".
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  macos-rerun:
+    name: Rerun macOS jobs GitHub never started
+    if: >
+      github.event.schedule == '4,19,34,49 * * * *' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all", "macos-rerun"]'), inputs.job))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: macos-rerun
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      # The one write: POST .../actions/jobs/<id>/rerun.
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Rerun the never-started iOS jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: bun .github/scripts/macos-never-started-rerun.mjs
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE NIGHTLY SECURITY PASS

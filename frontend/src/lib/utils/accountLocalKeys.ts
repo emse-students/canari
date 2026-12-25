@@ -32,6 +32,18 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `BaseMlsService.resolveDeviceId`: the device id this install MINTED and whose first MLS state
+   * no checkpoint has yet written - an enrolment in flight. A reload that finds the id beside it
+   * completes the enrolment under the same id instead of reading the missing state as a loss (and
+   * rotating the identity). Cleared by the first checkpoint that lands. Not a secret.
+   */
+  enrolmentPending: (userId: string) => `mls_enrolment_pending_${userId}`,
+  /**
+   * `identityRotationFailures.ts`: the identity rotations that failed in a row for this account on
+   * this install - the durable count that ends the PIN-gate loop. A small integer, not a secret.
+   */
+  rotationFailures: (userId: string) => `mls_rotation_failures_${userId}`,
+  /**
    * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
    * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
    */
@@ -59,6 +71,11 @@ export const ACCOUNT_KEY = {
    * group ids, epochs and the invited user ids, emptied as each re-plan concludes.
    */
   owedInvitations: (userId: string) => `mls_owed_invitations:v1:${userId}`,
+  /**
+   * `selfArriving.ts`: the "Mes notes" group this device already asked the server about and was told
+   * another device holds - so a silent caller answers locally until a Welcome lands or an explicit open asks again.
+   */
+  selfArriving: (userId: string) => `canari_self_arriving:v1:${userId}`,
   /**
    * `owedRemovalNotices.ts`: the groups whose "you were removed" line is owed - the removal recorded,
    * its instant not answered yet (a route this server does not serve, or no answer) - a JSON array.
@@ -474,12 +491,15 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.enrolmentPending(userId),
+    ACCOUNT_KEY.rotationFailures(userId),
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
+    ACCOUNT_KEY.selfArriving(userId),
     ACCOUNT_KEY.owedRemovalNotices(userId),
     ACCOUNT_KEY.addLockMarkers(userId),
     ACCOUNT_KEY.deviceKeyEpoch(userId),

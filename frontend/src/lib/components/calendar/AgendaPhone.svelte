@@ -204,10 +204,7 @@
 
 <div data-agenda-phone>
   <!-- THE WEEK STAYS ON SCREEN while the list scrolls under it. Opaque, so a row never shows through. -->
-  <div
-    class="bg-cn-bg sticky top-(--phone-top-bar-inset) z-10 pb-2"
-    bind:clientHeight={stickyHeight}
-  >
+  <div class="bg-cn-bg sticky top-0 z-10 pb-2" bind:clientHeight={stickyHeight}>
     <div class="flex items-center justify-between gap-1" data-agenda-phone-head>
       <div class="flex min-w-0 items-center">
         <Button

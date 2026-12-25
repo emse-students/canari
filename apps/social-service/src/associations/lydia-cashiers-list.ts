@@ -115,3 +115,50 @@ export async function listLydiaCashiers(
     departureUntried: row.departureUntried === true,
   }));
 }
+
+/** How many associations the cashier debt report names (the rest are counted, not listed). */
+export const CASHIER_DEBT_LISTED = 10;
+
+/** The cashier debt of the whole platform: what no manager may ever open the card to see. */
+export interface LydiaCashierDebtReport {
+  /** Live rows with a number whose removal was asked and NOT confirmed (`revokeUnconfirmedAt`). */
+  flagged: number;
+  /** Live rows of a person who left the association and whose owed number was never tried. */
+  departed: number;
+  /** Associations holding at least one of the two. */
+  associations: number;
+  /** Up to {@link CASHIER_DEBT_LISTED} association ids, the largest debts first. */
+  listed: string[];
+}
+
+/**
+ * COUNTS, PER ASSOCIATION, THE CASHIER ROWS NOBODY MAY EVER OPEN THE CARD TO SEE (backlog 2026-11-18,
+ * item 5): a removal Lydia did not confirm leaves the row flagged, and a departure's removal is paid
+ * on a departure, a card read or a claim release - an association whose managers never open the
+ * payments card keeps both with only an ERROR line to name them. Read only, ids and counts: never a
+ * phone, never a person. The platform admins' hourly report prints it.
+ */
+export async function countCashierDebt(query: LydiaCashierQuery): Promise<LydiaCashierDebtReport> {
+  const rows = (await query(
+    `SELECT c."associationId" AS id,
+            count(*) FILTER (WHERE c."revokeUnconfirmedAt" IS NOT NULL
+                                OR c."previousRevokeUnconfirmedAt" IS NOT NULL)::int AS flagged,
+            count(*) FILTER (WHERE ${CASHIER_DEPARTED_SQL}
+                                AND (${CURRENT_UNTRIED_SQL} OR ${PREVIOUS_UNTRIED_SQL}))::int AS departed
+       FROM lydia_cashiers c
+      WHERE c."removedAt" IS NULL
+      GROUP BY c."associationId"
+     HAVING count(*) FILTER (WHERE c."revokeUnconfirmedAt" IS NOT NULL
+                                OR c."previousRevokeUnconfirmedAt" IS NOT NULL) > 0
+         OR count(*) FILTER (WHERE ${CASHIER_DEPARTED_SQL}
+                                AND (${CURRENT_UNTRIED_SQL} OR ${PREVIOUS_UNTRIED_SQL})) > 0
+      ORDER BY 2 + 3 DESC, 1`,
+    []
+  )) as Array<{ id: string; flagged: number; departed: number }>;
+  return {
+    flagged: rows.reduce((sum, row) => sum + Number(row.flagged), 0),
+    departed: rows.reduce((sum, row) => sum + Number(row.departed), 0),
+    associations: rows.length,
+    listed: rows.slice(0, CASHIER_DEBT_LISTED).map((row) => String(row.id)),
+  };
+}

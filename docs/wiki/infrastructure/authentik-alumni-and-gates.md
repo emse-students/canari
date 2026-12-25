@@ -143,4 +143,4 @@ tests); `.github/scripts/tests/held-blueprints.test.sh`; core-service `alumni-ac
 
 [authentik](authentik.md) · [blueprints](authentik-blueprints.md) · [terms](authentik-terms-of-use.md) ·
 [identity-sources](identity-sources.md) · [miconnect-sign-in-paths](miconnect-sign-in-paths.md) ·
-[profiles-and-access](../profiles-and-access.md) · [mino-access](mino-access.md)
+[profiles-and-access](../miconnect-alumni-link.md) · [mino-access](mino-access.md)
