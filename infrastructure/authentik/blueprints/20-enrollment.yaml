@@ -210,7 +210,7 @@ entries:
         data = context.get("prompt_data", {})
         plan = request.http_request.session.get("authentik/flows/plan") if request.http_request is not None else None
         earlier = plan.context.get("prompt_data", {}) if plan is not None else {}
-        campus = data.get("campus") or earlier.get("campus")
+        campus = earlier.get("campus") or data.get("campus")
         formation = data.get("attributes", {}).get("formation")
         grid = load_grid()
         for item in grid["formations"]:
