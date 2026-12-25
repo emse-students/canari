@@ -5,10 +5,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const platform = vi.hoisted(() => ({ android: true }));
+const platform = vi.hoisted(() => ({ android: true, ios: false }));
 vi.mock('$lib/utils/appVersion', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/appVersion')>()),
   isAndroidTauriRuntime: () => platform.android,
+  isIosTauriRuntime: () => platform.ios,
 }));
 
 function shell(answer: () => number) {
@@ -22,6 +23,7 @@ describe('page attaches after native', () => {
     localStorage.clear();
     vi.resetModules();
     platform.android = true;
+    platform.ios = false;
   });
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).canariAudio;
@@ -64,5 +66,79 @@ describe('page attaches after native', () => {
     const { pullDeviceVolume } = await fresh();
     expect(pullDeviceVolume()).toBe(false);
     expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('iOS pull is a message the shell answers with an event', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.resetModules();
+    platform.android = false;
+    platform.ios = true;
+  });
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).webkit;
+    vi.restoreAllMocks();
+  });
+
+  function iosShell(postMessage: (body: unknown) => void) {
+    const spy = vi.fn(postMessage);
+    Object.defineProperty(window, 'webkit', {
+      configurable: true,
+      value: { messageHandlers: { canariDeviceVolume: { postMessage: spy } } },
+    });
+    return spy;
+  }
+
+  it('attach posts one pull, and the shell answer (an event) is taken', async () => {
+    iosShell(() => {
+      window.dispatchEvent(new CustomEvent('canari-device-volume', { detail: { volume: 0 } }));
+    });
+    const { videoSound } = await import('$lib/stores/videoSound.svelte');
+    const { attachDeviceVolumeBridge } = await import('./deviceVolumeBridge');
+    const detach = attachDeviceVolumeBridge();
+    expect(videoSound.deviceVolume).toBe(0);
+    expect(videoSound.effectiveMuted).toBe(true);
+    detach();
+  });
+
+  it('posts the pull message once per ask', async () => {
+    const post = iosShell(() => {});
+    const { pullDeviceVolume } = await import('./deviceVolumeBridge');
+    expect(pullDeviceVolume()).toBe(true);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('pull');
+  });
+
+  it('a missing handler and a throwing one say so and leave null', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { videoSound } = await import('$lib/stores/videoSound.svelte');
+    const { pullDeviceVolume } = await import('./deviceVolumeBridge');
+    expect(pullDeviceVolume()).toBe(false);
+    iosShell(() => {
+      throw new Error('boom');
+    });
+    expect(pullDeviceVolume()).toBe(false);
+    expect(videoSound.deviceVolume).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-pulls on a video play and on return to view, and says an absent handler once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { attachDeviceVolumeBridge } = await import('./deviceVolumeBridge');
+    const detach = attachDeviceVolumeBridge();
+    // The handler appears only after the first pull (a cold launch): the later pulls reach it.
+    const post = iosShell(() => {});
+    const video = document.createElement('video');
+    document.body.appendChild(video);
+    video.dispatchEvent(new Event('play'));
+    expect(post).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(post).toHaveBeenCalledTimes(2);
+    detach();
+    video.dispatchEvent(new Event('play'));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    video.remove();
   });
 });

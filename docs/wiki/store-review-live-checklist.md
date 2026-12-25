@@ -48,7 +48,7 @@ frame. Target 2-3 minutes, English captions added after capture, under 20 % of t
 **Accounts needed** (decided 2026-10-31): the review account A the reviewer signs in with (it serves
 Google Play's review too), and a fictional counterpart B that posts, broadcasts and calls. Both are in
 the **review cohort**, a space of its own: A reads only what the cohort writes, and no member ever
-reads it ([profiles-and-access](profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)),
+reads it ([profiles-and-access](review-cohort.md)),
 so B's live reaches A and nobody else. **No moderator account is given to a reviewer**: every
 moderator reads the GLOBAL queue (D23), real reports and real reporters included, so the moderation
 scene is the video's, recorded by a real moderator and blurred. B's sign-in and PIN go in the notes for
@@ -110,7 +110,7 @@ form)_, so the UGC statement goes in an attachment and the Notes point at it.
 4. The build the reviewer gets: an external TestFlight pre-release (Beta App Review, the exposure of the 2.5.4 refusal, [mobile](frontend/mobile.md)) or a stable with lives flipped on.
 5. A private link for the video, and a look at every frame.
 6. Confirmation that the broadcaster's strike screens and the live-chat report control are in the review build.
-7. The review cohort's secret changed in its order: the release ships with the CURRENT value, then - once no community seat, association membership or booking crosses the full list - the secret becomes the full list, then the same release is redeployed ([profiles-and-access](profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)). The counterpart's posts are seeded before any of it.
+7. The review cohort's secret changed in its order: the release ships with the CURRENT value, then - once no community seat, association membership or booking crosses the full list - the secret becomes the full list, then the same release is redeployed ([profiles-and-access](review-cohort.md)). The counterpart's posts are seeded before any of it.
 
 ## See also
 

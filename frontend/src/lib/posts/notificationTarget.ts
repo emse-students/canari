@@ -130,6 +130,12 @@ export function notificationHref(
     // the month view where a pending event is a grey square among thirty.
     case 'event_proposed':
       return '/admin/agenda';
+    // A student's association request waits for the BDE's managers: the decision queue.
+    case 'association_request_pending':
+      return '/admin/association-requests';
+    // The answer to the reader's own request: the page that lists their requests.
+    case 'association_request_decided':
+      return '/associations/request';
     // The proposer was told what happened to theirs. A refusal or a deletion leaves no event to
     // open: the agenda shows it gone.
     case 'event_rejected':
@@ -310,6 +316,8 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'profile_correction_applied',
   'profile_correction_refused',
   'alumni_merge_done',
+  'association_request_pending',
+  'association_request_decided',
   'live_cut',
   'live_suspended',
   'live_withdrawn',

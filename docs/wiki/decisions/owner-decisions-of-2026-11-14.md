@@ -94,7 +94,7 @@ répéter"*). Each line names where its detail lives.
   duration should live in the admin settings, kept in line with the privacy policy.
 - **An institution's "Personnel" public reaches every staff account of the ticked spaces' campuses**
   (staff by campus) - closes that open question
-  ([profiles-and-access](../profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+  ([profiles-and-access](../institution-reach.md#an-institutions-reach-per-post)).
 - **A device that dropped a frame says nothing to the user** - the loss stays reported on the
   server and in the logs; closes "Should a device that dropped a frame say so?".
 - **Read receipts keep today's shape** (the first mark at once, the next ones coalesced over 2 s) -
@@ -147,7 +147,7 @@ répéter"*). Each line names where its detail lives.
 - **A nominative read grant opens everything of its cell**: beside the posts and the agenda, the
   association directory, the shop and the partnerships of the ticked cell - *"elle pourrait même
   payer le tarif cotisant si elle cotisait"*. No per-person switch. Built
-  ([as built](../profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)):
+  ([as built](../audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)):
   a partnership card listed to a named reader is one they may claim (confirmed by the owner: *"Oui,
   comme un etudiant"*, limited stock included), and an association's booking spaces open the same
   way (*"Ouvrir aussi"*).

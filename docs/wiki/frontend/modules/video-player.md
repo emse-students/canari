@@ -495,7 +495,14 @@ like the theme: not per account, not wiped by a sign-out.
   0 the speaker AND the tap's "sound on" pop (`VideoFeedbackGlyph`) both draw the struck speaker: the
   tap still answers, but never promises a sound the phone cannot make. The device half
   (`deviceSilent`) is what a local-scope video's speaker reads; `effectiveMuted` adds the app-wide
-  answer. iOS has no producer yet, so there the value stays `null` and nothing changes.
+  answer. **iOS** (`canari_ios.mm`, `CanariObserveDeviceVolume`): KVO on `AVAudioSession.outputVolume`
+  (Initial option, main queue) pushes the same event; the page's pull is a message
+  (`webkit.messageHandlers.canariDeviceVolume`) the shell answers with one event. The handler is
+  registered at `didBecomeActive` and at page load, and the page re-pulls on every video `play` and
+  on return to view. **The limit**: `outputVolume` is delivered reliably only while the audio session
+  is active (WebKit, for playback); native code NEVER calls `setActive` (it would fight the call
+  category), so a paused video may show a stale glyph until its first `play`. Shape pinned by
+  `iosDeviceVolume.test.ts`; the reading is in the backlog entry `video-sound-sync-and-playback`.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for
@@ -531,7 +538,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-does-not-follow-the-device-volume-on-ios-owner-2026-11-09).
+  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-follows-the-device-volume-both-producers-built-owed-the-phones-readings).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness

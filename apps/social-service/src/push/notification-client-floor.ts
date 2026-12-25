@@ -109,6 +109,13 @@ export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
 
 /**
+ * The first build that draws the two association-request notices (owner, 2026-12-24): a request
+ * waiting for the BDE's managers (`association_request_pending`) and its answer to the requester
+ * (`association_request_decided`). Bell rows only: no push, so no push key.
+ */
+export const ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION = '1.12.4';
+
+/**
  * The first build that draws the notice told to the global admins when Lydia refuses a stored
  * credential (`admin_lydia_credential_refused`, owner, 2026-12-23). A bell row only: no push, so no
  * push key. An older build draws the neutral unknown-type row, a wrong sentence no server change can
@@ -144,6 +151,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   profile_correction_applied: null,
   profile_correction_refused: null,
   alumni_merge_done: ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
+  association_request_pending: ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION,
+  association_request_decided: ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION,
   repost_personal_requested: '1.3.1',
   repost_personal_accepted: '1.3.1',
   repost_personal_refused: '1.3.1',

@@ -898,6 +898,101 @@ static void CanariObserveTheme(void) {
   NSLog(@"[CanariIOS] listening for the app theme");
 }
 
+/// THE DEVICE VOLUME, for the video speaker (backlog video-sound-sync-and-playback). The page shows a
+/// phone at volume 0 as a muted speaker without touching the reader's stored choice, so it needs the
+/// hardware volume: `AVAudioSession.outputVolume`, observed by KVO, pushed as the
+/// `canari-device-volume` event (`detail {volume}`, a fraction; `deviceVolumeBridge.ts`, the same
+/// event Android's `DeviceVolumeWatch` sends). The page also PULLS at attach, through
+/// `webkit.messageHandlers.canariDeviceVolume.postMessage('pull')`, so the order of shell and page
+/// never matters (a cold start at volume 0 would otherwise wait for a key press).
+static void CanariPushDeviceVolume(NSString *why) {
+  float volume = [AVAudioSession sharedInstance].outputVolume;
+  if (!isfinite(volume) || volume < 0.0f || volume > 1.0f) {
+    NSLog(@"[CanariIOS] device volume unreadable (%f) on %@ - not sent", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
+    return;
+  }
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil) {
+    NSLog(@"[CanariIOS] device volume %f on %@ with no WebView - dropped", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
+    return;
+  }
+  NSLog(@"[CanariIOS] device volume %f sent (%@)", volume, why);  // log-safe: a float in [0,1] read from the audio session and a fixed caller label, no content
+  NSString *js = [NSString
+      stringWithFormat:@"window.dispatchEvent(new CustomEvent('canari-device-volume',{detail:{volume:%f}}));",
+                       volume];
+  [webView evaluateJavaScript:js
+            completionHandler:^(__unused id result, NSError *error) {
+              if (error != nil) {
+                NSLog(@"[CanariIOS] ERROR device volume not delivered to the page: %@", CanariErrorReason(error));
+              }
+            }];
+}
+
+@interface CanariDeviceVolumeHandler : NSObject <WKScriptMessageHandler>
+@end
+@implementation CanariDeviceVolumeHandler
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+  CanariPushDeviceVolume(@"page pull");
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context {
+  if ([keyPath isEqualToString:@"outputVolume"]) {
+    // KVO fires on whatever thread changed the value; WKWebView wants the main queue.
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CanariPushDeviceVolume(@"volume changed");
+    });
+  }
+}
+@end
+
+/// ONE handler for the life of the process; the KVO registration alone comes and goes. `didBecomeActive`
+/// fires at every return to the foreground, and a second `addObserver` would double every event while
+/// a `removeObserver` of an observer never added throws, so `g_canariVolumeObserving` is the one
+/// truth: add only when not observing, remove only when observing (`willResignActive`).
+static CanariDeviceVolumeHandler *g_canariVolumeHandler = nil;
+static BOOL g_canariVolumeObserving = NO;
+
+/// KVO on `outputVolume` is reliably delivered only while the audio session is active, which WebKit
+/// does for playback; this code NEVER calls `setActive` (it would fight the call category). So the
+/// page re-pulls on a video `play`, and `NSKeyValueObservingOptionInitial` pushes the value once at
+/// registration. A video paused with no playback since launch may show a stale glyph: documented in
+/// video-player.md.
+static void CanariObserveDeviceVolume(void) {
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil) {
+    NSLog(@"[CanariIOS] device volume not observed: no WebView yet");
+    return;
+  }
+  if (g_canariVolumeHandler == nil) {
+    g_canariVolumeHandler = [CanariDeviceVolumeHandler new];
+    [webView.configuration.userContentController addScriptMessageHandler:g_canariVolumeHandler
+                                                                    name:@"canariDeviceVolume"];
+  }
+  if (g_canariVolumeObserving) {
+    return;
+  }
+  [[AVAudioSession sharedInstance] addObserver:g_canariVolumeHandler
+                                    forKeyPath:@"outputVolume"
+                                       options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial
+                                       context:NULL];
+  g_canariVolumeObserving = YES;
+  NSLog(@"[CanariIOS] listening for the device volume");
+}
+
+/// Stops the KVO when the app leaves the foreground: nothing shows a speaker in the background, and
+/// `didBecomeActive` re-registers and the page pulls again at its own attach.
+static void CanariUnobserveDeviceVolume(void) {
+  if (!g_canariVolumeObserving || g_canariVolumeHandler == nil) {
+    return;
+  }
+  [[AVAudioSession sharedInstance] removeObserver:g_canariVolumeHandler forKeyPath:@"outputVolume"];
+  g_canariVolumeObserving = NO;
+  NSLog(@"[CanariIOS] stopped listening for the device volume");
+}
+
 /// WHICH WAY THE APP MAY TURN (owner, 2026-11-09; docs/wiki/frontend/screen-orientation.md). The
 /// iPhone is portrait everywhere except the video and camera screens, which ask through
 /// `webkit.messageHandlers.canariOrientation` (`screenOrientation.svelte.ts`):
@@ -1605,6 +1700,9 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
                        context:(void *)context {
   if ([keyPath isEqualToString:@"loading"] && ![(WKWebView *)object isLoading]) {
     CanariRegisterCallPageHandlers(@"page load");
+    // A cold launch may not have found the WebView at didBecomeActive: the page that just loaded
+    // pulls right away, so its handler must exist now.
+    CanariObserveDeviceVolume();
     CanariPublishSafeAreaInsets();
     CanariPublishDynamicType();
     CanariPublishForeground(nil);
@@ -2202,6 +2300,7 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
   CanariApplyWebViewTransparency();
   CanariObserveDocumentScrollRange();
   CanariObserveTheme();
+  CanariObserveDeviceVolume();
   CanariObserveOrientation();
   CanariObserveCamera();
   CanariRegisterCallPageHandlers(@"activation");
@@ -2246,6 +2345,7 @@ static void CanariOnWillResignActive(__unused NSNotification *note) {
   CanariPublishActive();
   CanariSetAppGroupForegroundFlag(NO);
   canari_ios_on_pause();
+  CanariUnobserveDeviceVolume();
   // Snapshot the push context and secret into the App Group container before suspending
   // (mls.bin already follows each of its writes - see didBecomeActive).
   CanariMirrorPushStateToAppGroup();
