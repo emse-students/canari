@@ -61,7 +61,7 @@ answers `410`; it never starts a sweep.
 **Tombstones.** Every purge writes one through `tombstoneOf`: `purgedAt` and a `purgeReason`
 (`retention_expired`, `reel_expired`, `reel_deleted`, `reel_moderated`, `manual_delete`), kept 90 days then
 trimmed. A purge BY TIME of a pending reel upload keeps `ownerId` and `retentionClass` for those 90 days,
-so a late claim can answer the uploader `expired`; a purge BY TIME also keeps the ciphertext `size` (a byte count); no other tombstone keeps personal data. `retention_expired`,
+so a late claim can answer the uploader `expired`; a purge BY TIME also keeps the ciphertext `size` and `sha256` (no personal data); no other tombstone keeps personal data. `retention_expired`,
 `reel_expired`, `reel_deleted` and `reel_moderated` answer `410`; `manual_delete` answers `404`.
 `remove()` keeps an existing tombstone's date and reason.
 
@@ -157,22 +157,38 @@ message shows it again.
 - **Trigger: the touch answer, not a 410.** A copy served from the local cache never reaches the media route, so no
   device holding one ever sees a `410`. Its one request is the cache-hit report (`mediaTouch.ts`); `POST /media/touch`
   now also answers `restorable`: the ids whose tombstone says TIME took them (`retention_expired`, `reel_expired`) and
-  whose delete is not owed. The reason is read from the tombstone, never from a message. The report is once per id per
+  whose delete is not owed and that carry the hash. The reason is read from the tombstone, never from a message. The report is once per id per
   day, so a restore is attempted at the first open after the day's report.
 - **Client** (`mediaRestore.ts`): for each id, read the copy from the ciphertext cache, post it to
   `POST /media/restore/:id` (one request: a copy over 8 MiB is logged `too-large` and stays "no longer available").
   Every outcome is one `[MEDIA_RESTORE]` line; a refusal or a failure is logged and changes nothing on screen.
-- **Server** (`MediaService.restoreExpired`), the allowlist in one row of facts: a tombstone exists (90 days after the
-  purge); its reason is BY TIME (a `manual_delete`, `reel_deleted` or `reel_moderated` is `403`, never restored); no
-  delete is owed (`deletePending`); the bytes have the length the tombstone recorded (`422`; a purge by time now keeps
-  the ciphertext `size`, a byte count with no personal data). No tombstone is `404`. A live entry answers
-  `restored: false` and writes nothing (idempotent); the store is asked just before the write, so a blob another replica
-  put back is never overwritten, and a per-process set closes the same-replica overlap.
+- **Server** (`MediaService.restoreExpired`), the allowlist (`restoreRefusal`) judged TWICE, before the bytes are stored
+  and again in the registering section (a moderation landing between the two must not come back: the stored object is
+  deleted and the answer is `403`): a tombstone exists (90 days after the purge, else `404`); its reason is BY TIME (a
+  `manual_delete`, `reel_deleted` or `reel_moderated` is `403`); no delete is owed (`deletePending`); the tombstone
+  carries the SHA-256 of the ciphertext and the bytes hash to it (`422`). A live entry answers `restored: false` and
+  writes nothing (idempotent).
+- **The hash.** `deleteExpired` streams the object through SHA-256 BEFORE deleting it and stamps the tombstone
+  (`stampPurgedHash`; a read failure is logged and the purge goes on). A tombstone WITHOUT a hash - every one written
+  before this shipped, a purge whose read failed, and a `reel_expired` written by the chat-reel age purge - is not
+  restorable and `touch` does not list it: those copies stay cache-only (the safe direction). So nothing is restorable
+  until a sweep purge has run on a build carrying this. The cost is one extra read of each purged object (at most 500
+  a run).
+- **One restorer at a time, across replicas, from durable state.** The first section reserves the id in the upload
+  ledger (kind `restore`, keyed by a digest of the id, no migration: `kind` has no CHECK); a second restorer meets the
+  row and gets `409` before it writes. A dead process's row is removed by every later section, so no clock decides.
+  The store is also asked before the put (never overwrite).
+- **Wrong bytes at a reader.** If bytes still reached a reader and AES-GCM refused them, `decryptByEncoding` fails,
+  `mediaBlobCache` evicts the cached copy and throws the typed `MediaDecryptError` (`mediaFailureCause` = `corrupt`,
+  rendered as damaged, never as "unavailable"). The hash check makes that unreachable for a restored media.
 - **The restored entry** is `ephemeral` with NO owner and a fresh idle window: the tombstone minimised the original owner
-  away, and attributing the object to the uploader would let THEIR account erasure delete a file other members use.
-  Membership of the conversation is not checked, exactly as a download is not
-  (`media.controller.download-access.spec.ts`): the id is a capability and the bytes are ciphertext. A hash is not
-  checked: the tombstone keeps none, and AES-GCM at the reader rejects wrong bytes.
+  away, and attributing the object to the uploader would let THEIR account erasure delete a file other members use. It
+  is charged to no per-owner quota and bypasses none: the daily bounds sum entries by `ownerId`, and a restore only
+  returns what a member already uploaded once. Membership of the conversation is not checked, exactly as a download is
+  not (`media.controller.download-access.spec.ts`): the id is a capability and the bytes are ciphertext.
+- **Body size.** The client caps a restore at 8 MiB (`MEDIA_REQUEST_BODY_BUDGET_BYTES`); the route accepts 10 MiB plus
+  envelope (`SingleRequestBodyGuard`); the frontend nginx `client_max_body_size` is 100m, so the client cap is the
+  tightest.
 - **Not built:** a restore of a copy over one request (a session-based restore); a `chat-reel` comes back `ephemeral`
   (the 30-day reel hold is not re-placed).
 - Verify: `media.service.restore.spec.ts`, `mediaRestore.test.ts`, `mediaTouch.test.ts`. On dev: purge a test media by
