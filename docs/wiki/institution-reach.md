@@ -174,6 +174,27 @@ notification and does NOT send the event back to validation.
   (`calendarErrors.ts`). An old app on a new server meets `400 institution_reach_required` on an institution's
   create (accepted; [legacy-compatibility](legacy-compatibility.md)).
 
+## An institution as a whole opens to the staff of its campuses (owner, 2026-11-19, built 2026-12-25)
+
+The per-item door above covers posts and events. The association-level surfaces asked "do I see the
+ASSOCIATION?" and gave a staff account (a campus, no cursus) nothing. Decided ("Oui, par campus"): an
+**institution** opens to every staff account (`isCampusStaffSql`: a post EMSE or ME) whose campus is one
+its own audience rules reach.
+
+- **One fragment**: `institutionStaffCampusReachesAssociationSql` (`spaces/reader-spaces.ts`), the same campus
+  test as the posts' door, read over the institution's rules; `type = 'institution'` only, so an ordinary
+  association is unchanged, and it shrinks with the rules.
+- **One switch, on the READ paths only**: `ReadOpts.institutionStaffCampus`, set by `associationVisibleToViewerSql`
+  and `liveVisibleToViewerSql`: the directory, the shop, the partnerships, the association booking spaces, the
+  bell-row gates and the institution's lives. `associationVisibleToUserSql` without it (who is notified, who is
+  suggested an association) is untouched, so the door lists and sells, it never pushes.
+- **Legacy no-reach posts and events** still open nothing through the per-item door (their readers are what they
+  were); only the association-level surfaces widened.
+- **Proof**: `reader-spaces.spec.ts` (the door is on the viewer predicates and on no other; removing the disjunct
+  fails it) and `reader-spaces.integration.spec.ts` (real PostgreSQL: staff of a reached campus sees the
+  institution and not an ordinary association with the same rules; staff of another campus, an alumnus and a
+  student by that door see nothing more; narrowing the rules closes the door).
+
 ## Rules in force
 
 - A visibility narrowing belongs in the ONE predicate and is restated on the "after" side of each newly-reached

@@ -662,7 +662,7 @@ calendar event with "Personnel" still reaches only the staff who already have a 
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
 
-**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/social-spaces-audience-and-communities.md#an-institution-reaches-the-staff-of-its-campuses-beyond-posts-shop-partnerships-directory-lives-owner-2026-11-19). **What it was:** The door is per ITEM: it needs a chosen
+**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25), BUILT 2026-12-25. **What it was:** The door is per ITEM: it needs a chosen
 public. The association-level readers that the audiences audit of 2026-11-14 found with the same
 dead zone for staff - the shop (`ProductsService`, `associationVisibleToViewerSql`), the partnerships
 (`PartnershipsService`, a claim answering 404), the association directory, an institution's lives,
@@ -866,3 +866,10 @@ The client prunes a bundle at its `not_after` (84 days). A queued Welcome lives 
 ## Should a named reader see the chat of a grant-only live? (lead decision, 2026-12-23, reversible)
 
 The owner's one rule of 2026-12-23 ("une regle pour tous") is about POSTS: a link opens a post with every right, so the read grants' switch "voit les commentaires" was retired. A LIVE has no link door and no "Entre etudiants" option, and for an association's live the read grant is the only door of a named reader. The lead decided, under the owner's standing delegation, to KEEP the live chat withheld from such a viewer, FIXED and with no switch (`liveChatWithheldFromViewerSql`: a grant, not a platform admin, visible with grants and not without): they watch the video and send floating reactions, never read, write or report a line. It is reversible in one predicate. **To answer (owner)**: should a grant-only viewer read and write the chat of such a live, like a student of its audience? If yes, delete `liveChatWithheldFromViewerSql` and its four consumers (`LivesService.assertMayWatch`, `mayChat`, `replayChat`, `ModerationService.reportableLive`) and the client's withheld branch; if no, delete this entry. See [the decision](decisions/2026-12-23/posts-open-by-link.md).
+
+## The community journal: places and readers (open, 2026-12-25)
+
+The journal of a community's own moderation is decided ([above](#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)). Building it leaves two points the decision does not settle; nothing is built or assumed for either until the owner answers (the lead's reversible reading is listed first):
+
+1. **Who reads it, once a moderator stops being one.** A co-moderator reads the journal while they hold the moderator role; the open point is whether the rows written WHILE they were a moderator stay readable to them after they leave (the peers' journal, decision 13, hides nothing from a former holder because it is scoped by the place's current flags). Reading: current moderators only.
+2. **How long a community's rows live.** The other journals keep a row 90 days (the handled reports' window). A community has no handled reports; whether it follows the same 90 days or the community's own life is open. Reading: 90 days, the same weekly purge.

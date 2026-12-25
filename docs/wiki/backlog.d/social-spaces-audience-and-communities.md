@@ -4,26 +4,17 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### An institution reaches the staff of its campuses beyond posts: shop, partnerships, directory, lives (owner, 2026-11-19)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner on 2026-11-19** (*"Oui, par campus, comme les posts"*,
-[decisions](../decisions/owner-decisions-of-2026-11-19.md)). The audience audit of 2026-11-14 found a staff account
-(a campus, no cursus) sees nothing of an institution beyond its targeted posts: the shop
-(`ProductsService`, `associationVisibleToViewerSql`), the partnerships (`PartnershipsService`), the
-association directory and the institution's lives. They open to every staff account whose campus is
-one the institution's audience rules reach - the same campus test as the posts' door
-(`institutionReachStaffCampusDoorSql`), one SQL fragment shared, never a copy.
-
-**Owed:** the association-level visibility predicate gains that staff-by-campus disjunct for
-INSTITUTIONS only (an ordinary association is unchanged); integration specs per reader (staff of a
-reached campus sees it, staff of another campus does not); re-read the agenda subscription and the
-legacy no-reach posts and events against it; the as-built section of
-[profiles-and-access](../profiles-and-access.md). Reversible: one disjunct.
+**Narrowed 2026-12-25.** Built and removed from this entry: the institution staff-by-campus door of the
+association-level surfaces ([institution-reach](../institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25)),
+the `MANAGE_ASSO` comment (E3), the community-autonomy wording
+([decision](../decisions/2026-12-24/communities-are-autonomous.md)), the platform-admin elevation
+([decision](../decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)), the homonym rule and
+label ([homonyms](../association-homonyms.md)) and association creation requests
+([requests](../association-creation-requests.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
+**Left, decided, each owner's-yes or held-migration work:** the community journal below; of the reform
+([reform](../spaces-and-audiences-reform.md)) WP-E (events per
+slice, held migration) and WP-R5's `openedAt` drop. Two points of the community journal are open, in
+[open-questions](../open-questions.md#the-community-journal-places-and-readers-open-2026-12-25).
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
