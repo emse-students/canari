@@ -136,6 +136,11 @@ services:
       # Where it states that a group room emptied (docs/wiki/services/call-service.md): signed with CALL_ROOM_SECRET (the
       # estates reach it through the mesh). Unset, the statement is not made (logged at boot).
       CHAT_DELIVERY_URL: http://chat-delivery-service:3010
+      # The suspension signal (docs/wiki/services/account-suspension.md): the Redis event and the question to
+      # core-service that close the signalling sockets of a suspended account, as chat-gateway does.
+      REDIS_URL: redis://redis:6379
+      CORE_SERVICE_URL: http://core-service:3012
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-dev-internal-secret-change-me}
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
