@@ -46,12 +46,11 @@ describe('EventParticipationService refusals', () => {
     expect(queries).toEqual([]);
   });
 
-  it('refuses any session key until the series wiring lands, before touching anything', async () => {
-    const { service, queries } = build(row());
+  it('refuses a session key on an event that is no series', async () => {
+    const { service } = build(row());
     await expect(service.join('e', 't1000', 'u')).rejects.toMatchObject({
       response: { code: 'EVENT_PARTICIPATION_BAD_OCCURRENCE' },
     });
-    expect(queries).toEqual([]);
   });
 
   it('refuses a delay that is not one of the offered four', async () => {

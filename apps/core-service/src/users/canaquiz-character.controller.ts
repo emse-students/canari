@@ -8,6 +8,7 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { CanaquizCharacterBodyDto } from './users-bodies.dto';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { CanaquizCharacterStore } from './canaquiz-character.store';
 import {
@@ -42,7 +43,7 @@ export class CanaquizCharacterController {
   @Put('me/canaquiz-character')
   async save(
     @Headers('x-user-id') userId: string,
-    @Body() body: unknown
+    @Body() body: CanaquizCharacterBodyDto
   ): Promise<{ character: CanaquizCharacter }> {
     const checked = validateCharacter(body);
     if (!checked.ok) {

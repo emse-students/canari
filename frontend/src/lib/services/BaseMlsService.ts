@@ -3906,6 +3906,8 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   notifyCommitsApplied(groupId: string): void {
+    // The tree moved with the epoch: the page re-reads who it holds and drops what memoised a read.
+    this.environment.groupTreeChanged(groupId, 'commits applied');
     this.replanOwedInvitationsIn(groupId, 'commit applied');
   }
 

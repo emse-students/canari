@@ -124,7 +124,11 @@ export function queueNativeInit<T>(attempt: () => Promise<T>): Promise<T> {
 }
 import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
-import { connectNativeSocket, NATIVE_CONNECT_TIMEOUT_MS } from './nativeSocketConnect';
+import {
+  connectNativeSocket,
+  NATIVE_CONNECT_TIMEOUT_MS,
+  startNativeFrames,
+} from './nativeSocketConnect';
 import { nextPageRingHolder, reportPageGatewaySocket } from './pageGatewaySocket';
 
 /** Native batch result for key package generation plus immediate `mls.bin` persistence. */
@@ -570,6 +574,38 @@ export class TauriMlsService extends BaseMlsService {
       })();
     });
 
+    // THE PLUGIN HOLDS THE SOCKET'S FRAMES UNTIL NOW: the listener above is registered, so the
+    // frames read since `connect` returned (the connect-time welcome drain) are delivered, in order.
+    // A refusal means this socket can never deliver: it is dropped and the open fails, to be
+    // retried on the reconnect ladder like any failed open.
+    try {
+      await startNativeFrames(socket);
+    } catch (e) {
+      // A PAUSE BETWEEN `addListener` AND `listening` CLOSED THIS SOCKET FIRST, and the plugin
+      // forgets a connection the page closed before it listened: the refusal is the pause's
+      // doing, not a gateway failure. The pause already released everything; the open is simply
+      // abandoned (and never reaches the accusing failure path or the suspension probe).
+      if (this.ws !== socket || !open.isCurrent()) {
+        console.log(`[WS] the native socket was released before its frames were: ${String(e)}`);
+        throw new GatewayOpenAbandonedError('paused before the native socket listened');
+      }
+      this.wsUnlisten?.();
+      this.wsUnlisten = null;
+      if (this.ws === socket) this.ws = null;
+      socket.disconnect().catch((err: unknown) => {
+        console.warn(`[WS] releasing the deaf native socket failed: ${String(err)}`);
+      });
+      throw e;
+    }
+
+    // A pause that landed while `listening` was in flight released this socket and nulled `ws`: a
+    // heartbeat started now would beat on nothing.
+    if (this.ws !== socket) {
+      console.log(
+        '[WS] the native socket was released while its frames were released - no heartbeat'
+      );
+      return;
+    }
     this.startHeartbeat();
 
     // Pending queue fetch is handled by initializeConnection() to keep
@@ -1336,6 +1372,11 @@ export class TauriMlsService extends BaseMlsService {
         // The installed manager may be AHEAD of the live one (a background engine advanced the
         // file), so the epochs are re-read with the groups - a stale-low epoch reads as "behind".
         await this.syncGroupCachesFromNative();
+        // The installed state may hold commits no page noted: each held group's memoised tree read is
+        // stale, so each is noted (the epoch key of the memo is the second witness).
+        for (const held of this.getLocalGroups()) {
+          this.environment.groupTreeChanged(held, 'a state reload on resume');
+        }
         console.log('[MLS][Tauri] mls.bin reloaded on resume (C2) - group cache refreshed.');
         // The installed state may hold a commit a background engine staged and could not settle (a
         // background Welcome whose answer it never read): settled like this session's own.

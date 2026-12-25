@@ -240,3 +240,23 @@ describe('SqliteStorage - the admission instant (`admitted_at`)', () => {
     expect((await storage.getConversation('a3'))?.admittedAt).toBeUndefined();
   });
 });
+
+describe('SqliteStorage - the neutral placeholder marker (`neutral_placeholder`)', () => {
+  afterEach(() => {
+    vi.doUnmock('@tauri-apps/plugin-sql');
+  });
+
+  it('a save and a merge keep the marker, a re-save without it clears it, and a row with none reads none', async () => {
+    const storage = await initialisedSqlite();
+    await storage.saveConversation({ ...conversation('n1'), neutralPlaceholder: true });
+    await storage.mergeConversation({ ...conversation('n2'), neutralPlaceholder: true });
+    await storage.saveConversation(conversation('n3'));
+
+    expect((await storage.getConversation('n1'))?.neutralPlaceholder).toBe(true);
+    expect((await storage.getConversation('n2'))?.neutralPlaceholder).toBe(true);
+    expect((await storage.getConversation('n3'))?.neutralPlaceholder).toBeUndefined();
+
+    await storage.saveConversation(conversation('n1'));
+    expect((await storage.getConversation('n1'))?.neutralPlaceholder).toBeUndefined();
+  });
+});

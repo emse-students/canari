@@ -1,0 +1,517 @@
+{
+  "comment": "What the push entry points that used to answer a bare boolean now answer across the JNI: `ok`, `declined:<cause>` (a fact, never an error) or `failed:<cause>`. Written by Rust (mobile/native_answer.rs), read by NativePushAnswer.kt; both sides' tests read this file. Each entry's cause set is CLOSED; any other token, a null, or a cause of another kind or entry is `unreadable`.",
+  "entries": {
+    "nativeKeyGroupJoinSettle": {
+      "failed": [
+        "ledger-unwritable",
+        "ledger-unreadable",
+        "lock-poisoned",
+        "bad-settlement",
+        "jni"
+      ],
+      "declined": [
+        "slot-moved"
+      ]
+    },
+    "nativeFinishKeyGroupJoin": {
+      "failed": [
+        "slot-moved",
+        "staged-unreadable",
+        "write-refused",
+        "lock-poisoned",
+        "jni"
+      ],
+      "declined": []
+    },
+    "nativeProcessBackgroundTasks": {
+      "failed": [
+        "runtime",
+        "database",
+        "jni"
+      ],
+      "declined": []
+    },
+    "nativeWriteOutboxMirror": {
+      "failed": [
+        "io",
+        "jni"
+      ],
+      "declined": []
+    },
+    "nativeAppendOutboxJournal": {
+      "failed": [
+        "io",
+        "jni"
+      ],
+      "declined": []
+    },
+    "nativeFoldOutboxMirror": {
+      "failed": [
+        "io",
+        "jni"
+      ],
+      "declined": []
+    },
+    "nativeAppendPushLog": {
+      "failed": [
+        "io",
+        "jni"
+      ],
+      "declined": []
+    }
+  },
+  "cases": [
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:ledger-unwritable",
+      "outcome": "failed",
+      "cause": "ledger-unwritable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:ledger-unreadable",
+      "outcome": "failed",
+      "cause": "ledger-unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:lock-poisoned",
+      "outcome": "failed",
+      "cause": "lock-poisoned"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:bad-settlement",
+      "outcome": "failed",
+      "cause": "bad-settlement"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "declined:slot-moved",
+      "outcome": "declined",
+      "cause": "slot-moved"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeKeyGroupJoinSettle",
+      "token": "failed:slot-moved",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:slot-moved",
+      "outcome": "failed",
+      "cause": "slot-moved"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:staged-unreadable",
+      "outcome": "failed",
+      "cause": "staged-unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:write-refused",
+      "outcome": "failed",
+      "cause": "write-refused"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:lock-poisoned",
+      "outcome": "failed",
+      "cause": "lock-poisoned"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed:runtime",
+      "outcome": "failed",
+      "cause": "runtime"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed:database",
+      "outcome": "failed",
+      "cause": "database"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeProcessBackgroundTasks",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "failed:io",
+      "outcome": "failed",
+      "cause": "io"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeWriteOutboxMirror",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "failed:io",
+      "outcome": "failed",
+      "cause": "io"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendOutboxJournal",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "failed:io",
+      "outcome": "failed",
+      "cause": "io"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFoldOutboxMirror",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "ok",
+      "outcome": "ok"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "failed:io",
+      "outcome": "failed",
+      "cause": "io"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "failed:jni",
+      "outcome": "failed",
+      "cause": "jni"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "true",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "false",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "failed:bogus",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "failed",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "failed:io:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "ok:extra",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeAppendPushLog",
+      "token": "declined:io",
+      "outcome": "unreadable"
+    },
+    {
+      "entry": "nativeFinishKeyGroupJoin",
+      "token": "declined:slot-moved",
+      "outcome": "unreadable"
+    }
+  ]
+}

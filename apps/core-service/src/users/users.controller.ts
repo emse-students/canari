@@ -18,6 +18,12 @@ import {
   HttpException,
   Logger,
 } from '@nestjs/common';
+import {
+  MailSendersBodyDto,
+  MergeAlumniDuplicateBodyDto,
+  ProfileCorrectionRefuseBodyDto,
+  ProfileCorrectionRequestBodyDto,
+} from './users-bodies.dto';
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
@@ -244,7 +250,7 @@ export class UsersController {
   @Post('me/profile-correction')
   async requestProfileCorrection(
     @Headers('x-user-id') userId: string,
-    @Body() body: { message?: unknown }
+    @Body() body: ProfileCorrectionRequestBodyDto
   ) {
     return { request: await this.corrections.create(userId, body?.message) };
   }
@@ -373,7 +379,7 @@ export class UsersController {
   @Post('mail-senders')
   @HttpCode(200)
   async mailSenders(
-    @Body() body: { addresses?: unknown },
+    @Body() body: MailSendersBodyDto,
     @Headers('x-user-id') requesterId: string
   ): Promise<{ senders: Record<string, string>; unknown?: true }> {
     const addresses = body?.addresses;
@@ -876,7 +882,7 @@ export class UsersController {
   async refuseProfileCorrection(
     @Param('requestId') requestId: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: { note?: unknown }
+    @Body() body: ProfileCorrectionRefuseBodyDto
   ) {
     return this.corrections.refuse(requestId, actorId, body?.note);
   }
@@ -991,7 +997,7 @@ export class UsersController {
   mergeAlumniDuplicate(
     @Param('duplicateUuid') duplicateUuid: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: { targetUuid?: unknown; reason?: unknown }
+    @Body() body: MergeAlumniDuplicateBodyDto
   ) {
     const targetUuid = body?.targetUuid;
     if (typeof targetUuid !== 'string' || !UUID_RE.test(targetUuid)) {

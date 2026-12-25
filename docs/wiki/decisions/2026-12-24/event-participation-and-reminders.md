@@ -42,7 +42,9 @@ default delay exists only if the person set it), **principle 1** (the list of wh
   `social_event_reminder`, client floor **1.12.4**.
 - A pending or refused event sends no reminder; it resumes when the event is validated.
 
-## Series wiring (left for after #5331)
+## Series wiring (built after #5331)
 
-The shortcut "toutes les seances" and the per-session re-plan on a series move wait for #5331 to merge:
-[backlog entry](../../backlog.d/event-participation-series-wiring.md).
+The shortcut "toutes les seances", the session picker and the per-session re-plan of a moved session are built
+([event-participation](../../event-participation.md#series-recurring-events-5331)). Reversible defaults taken without the owner:
+a write names its session (no silent "next session"); a full session is skipped by the shortcut and reported, never an
+all-or-nothing refusal; a "form" series keeps its one registration.

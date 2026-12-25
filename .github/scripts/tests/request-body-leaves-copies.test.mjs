@@ -8,7 +8,7 @@
  * baseline JSON beside it differs between apps. A copy that drifted would be a guard that judges less
  * than the others, so this fails on any byte of difference.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -25,6 +25,14 @@ if (drifted.length > 0) {
   console.error(
     `request-body-leaves.spec.ts of ${drifted.join(', ')} differs from the one of ${APPS[0]}: copy it again`
   );
+  process.exit(1);
+}
+// `common/loose-body.ts` (the body-field decorators) is one file too, in every app that has it.
+const looseCopies = APPS.map((app) => join(ROOT, 'apps', app, 'src', 'common', 'loose-body.ts'))
+  .filter((file) => existsSync(file))
+  .map((file) => createHash('sha256').update(readFileSync(file)).digest('hex'));
+if (new Set(looseCopies).size > 1) {
+  console.error('common/loose-body.ts differs between the apps that carry it: copy it again');
   process.exit(1);
 }
 for (const app of APPS) {

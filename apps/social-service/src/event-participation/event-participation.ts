@@ -61,7 +61,9 @@ export const PARTICIPATION_ERROR_CODES = {
   FORM_REQUIRED: 'EVENT_PARTICIPATION_FORM_REQUIRED',
   /** The reminder delay is not one of the offered ones. */
   BAD_DELAY: 'EVENT_PARTICIPATION_BAD_DELAY',
-  /** The occurrence key is malformed. */
+  /** "Toutes les seances" on an event that is no series. */
+  NOT_A_SERIES: 'EVENT_PARTICIPATION_NOT_A_SERIES',
+  /** The occurrence key is malformed, names no live session, or is missing where a session is needed. */
   BAD_OCCURRENCE: 'EVENT_PARTICIPATION_BAD_OCCURRENCE',
 } as const;
 
