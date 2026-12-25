@@ -290,6 +290,15 @@ async fn main() {
                 mail_relay::ACCOUNT_BYTE_BUDGET,
                 mail_relay::BYTE_BUDGET_WINDOW.as_secs()
             );
+            // Spawned: a report, never a delay of the start nor a gate on it.
+            let upstream = config.upstream.clone();
+            let control = env("CORE_SERVICE_URL")
+                .as_deref()
+                .and_then(mail_relay::host_of_url)
+                .map(str::to_owned);
+            tokio::spawn(async move {
+                let _ = mail_relay::report_startup_lookup(&upstream, control.as_deref()).await;
+            });
             app_state.mail_relay = Some(Arc::new(mail_relay::MailRelay::new(config)));
         }
         Err(refusal) => {

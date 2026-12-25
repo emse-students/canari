@@ -2729,6 +2729,42 @@ the stop between two slices, the stop while queued, a short source), `mailApi.te
 the progress), `mailUploadBody.test.ts`, `MailCompose.svelte.test.ts` (the `File` is passed, never read whole; the
 percentage).
 
+## The upstream name fails to resolve for minutes after a deploy (2026-12-24, open)
+
+**Measured** (1.12.2 deploy, production, read-only): the replica started and its first lookup
+failed 10 s later; eight connects failed, the last ~5 min after the start, then every connect
+succeeded. Every failure was `EAI_NONAME` ("Name or service not known"), never a timeout. The
+container uses Docker's embedded DNS (127.0.0.11) with a `search` domain and `ndots:0`. Queried
+directly from the host, every upstream resolver of the host answers the name with a record, so it is
+not split-horizon and not a dead resolver. The cause is NOT named; the suspect is the embedded
+resolver's first minutes.
+
+**What the relay does about it, and what it must not.** It resolves at every connect (nothing cached),
+so it is never stale. A first design gated `/api/health` on the lookup so the rotation would wait; it
+was refused: `wait_healthy` allows 180 s, the window is ~5 min, so it would roll back the next release,
+a stable included. **A mail relay detail must never be able to fail a release.**
+
+**The report instead** (no gate, no retry): `report_startup_lookup` runs ONE lookup when the gateway
+starts with the relay ON (spawned, it delays nothing) and logs INFO on success or WARN with the error
+and its kind; `dial_upstream` separates the lookup from the connect (a `DialError`, a type, never read
+from text), and every lookup failure at a connect logs the seconds since the process started. The next
+deploy therefore yields the time to the first resolution.
+
+**Separating the causes** (the lookup error alone is `EAI_NONAME` for all of them): (1) UPSTREAM
+DOWN is a `DialError::Connect`, so it never reads as a name failure. (2) RESOLVER NOT READY versus
+NAME NOT PUBLISHED: when the startup lookup fails, the report also resolves a CONTROL name, the host of
+`CORE_SERVICE_URL` (a name of our own estate, answered by the same embedded resolver). The control
+resolving means the resolver is up and the upstream name is the missing one; the control failing too
+means the resolver itself is not ready. (3) NEVER RESOLVED versus FLAPPING: every connect-time lookup
+failure says either "no lookup has succeeded since the process started" or "the last lookup succeeded
+N s ago". The verdict assumes the control host is a DNS name served by the embedded resolver: an IP literal (bracketed IPv6 included) or `localhost` is skipped and logged "no verdict" (`ControlVerdict::NotAName`). The control runs once, at start, so it adds no traffic and no log line per connect.
+
+**Root cause: not fixed here, deliberately.** The evidence (one deploy, read-only) shows the failure
+inside the container's resolver path only; nothing in the compose files or nginx of this repo sets a
+resolver, `dns`, `dns_search` or `ndots` for the gateway, so any change there would be a guess, and a
+guess that shipped as a fix would close the entry without a measurement. The reading at the next deploy
+(startup line plus the control verdict) names where the cause lives. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_returns_what_it_concluded`, `an_ip_control_host_gives_no_verdict`, `a_successful_lookup_sets_the_marker_even_when_the_connect_fails`, `the_lookup_history_separates_never_resolved_from_resolved_then_failed`, `the_control_host_is_read_from_the_service_url`.
+
 ### The watch notification is minimum importance (2026-12-24)
 
 A user asked to hide the "Receiving mail" notification, always in the shade. **New mail cannot be
