@@ -2847,7 +2847,8 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
    and the one token `--phone-top-bar-inset` is the room it covers: the page wrapper pads by it (so the
    first row starts below the bar and the chat shell, whose `.app-layout` is `height: 100%`, shrinks by
    it instead of running under), `scroll-padding-top` keeps a focused field or an anchor clear of it, and
-   every `sticky top-0` inside a page reads the same token. Everything is 0 outside this rule: a banner
+   sticky rows inside a page use `top-0`: the scroller already pads by the token and a sticky box measures from its
+   content box, so the token as `top` would count the bar twice. Everything is 0 outside this rule: a banner
    up (the bar is a plain 3.5rem in the flow again), the website, the desktop, a conversation open (no bar).
    The token is the bar's own height expression, so the safe-area inset is counted once, here. */
 :root {
