@@ -604,6 +604,7 @@ mode_ci_definition() {
   local t=.github/scripts/tests
   bun "$t/changes-outputs.test.mjs"
   bun "$t/ios-compile-job.test.mjs"
+  bun "$t/macos-never-started-rerun.test.mjs"
   bun "$t/ci-passed-gate.test.mjs"
   bun "$t/action-pins.test.mjs"
   bun "$t/app-token-permissions.test.mjs"
