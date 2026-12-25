@@ -914,7 +914,7 @@ export const SELF_CONVERSATION_VERSION = 1;
  * build reinstalled on the same id reads 0 again.
  * docs/wiki/protocols/sealed-names-slice-e2-cd.md
  */
-export const COMPOSED_TITLES_VERSION_ANDROID_NATIVE = 1;
+const COMPOSED_TITLES_VERSION_ANDROID_NATIVE = 1;
 
 /** The capability a build running on `deviceOs` states: see {@link COMPOSED_TITLES_VERSION_ANDROID_NATIVE}. Native builds only: a web caller passes 0 itself. */
 export function composedTitlesVersionForNative(deviceOs: string): number {
