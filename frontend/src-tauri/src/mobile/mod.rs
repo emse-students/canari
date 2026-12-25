@@ -39,6 +39,7 @@ pub mod key_group_join;
 pub mod navigation;
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
+pub mod inline_format;
 pub mod proto_fields;
 
 #[cfg(any(target_os = "android", target_os = "ios", test))]
