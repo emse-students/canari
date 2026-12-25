@@ -43,7 +43,7 @@ class SheetReadTest {
         // ERROR_LOCKOUT (7), ERROR_LOCKOUT_PERMANENT (9), ERROR_HW_UNAVAILABLE (1), ERROR_TIMEOUT (3).
         for (code in listOf(7, 9, 1, 3)) {
             val step = SheetRead().onError(code)
-            assertEquals(Step.Reject("Authentication error: $code", null), step)
+            assertEquals(Step.Reject("Authentication error: $code", "KEY_READ_FAILED"), step)
         }
     }
 

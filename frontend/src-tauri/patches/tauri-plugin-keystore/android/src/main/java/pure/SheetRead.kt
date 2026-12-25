@@ -43,8 +43,8 @@ class SheetRead {
 
     /**
      * The sheet ended. A close by the user or the system is [PROMPT_DISMISSED] (the key IS in the
-     * keystore, it was not read); every other end (a lockout, no hardware) keeps its number in a plain
-     * rejection. Terminal, once.
+     * keystore, it was not read); every other end (a lockout, no hardware) keeps its number in a rejection
+     * typed [KEY_READ_FAILED]. Terminal, once.
      */
     fun onError(errorCode: Int): Step {
         if (answered) return Step.Wait
@@ -52,13 +52,17 @@ class SheetRead {
         return if (isDismissal(errorCode)) {
             Step.Reject("Authentication dismissed: $errorCode", PROMPT_DISMISSED)
         } else {
-            Step.Reject("Authentication error: $errorCode", null)
+            // Typed, so Rust never reads a lockout as an empty keystore.
+            Step.Reject("Authentication error: $errorCode", KEY_READ_FAILED)
         }
     }
 
     companion object {
         /** Kept in step with `PROMPT_DISMISSED` in `keystore_bridge.rs` and `KeystorePlugin`. */
         const val PROMPT_DISMISSED = "PROMPT_DISMISSED"
+
+        /** A read that ended without the key (lockout, hardware, decrypt): the key may be there. */
+        const val KEY_READ_FAILED = "KEY_READ_FAILED"
 
         // BiometricPrompt.ERROR_CANCELED, ERROR_USER_CANCELED, ERROR_NEGATIVE_BUTTON.
         private const val ERROR_CANCELED = 5

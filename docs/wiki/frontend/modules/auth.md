@@ -1823,10 +1823,14 @@ rejected the call in the first, untyped; Rust read any untyped rejection as an a
 1.5 s after the prompt and the login showed the PIN keypad over a sheet the user then passed (owner's
 Android log, 2026-12-25: a failed finger, then a good one, at the 12-hourly prompt). The decision is now
 `pure/SheetRead.kt` (JVM-tested by `SheetReadTest`): a failed attempt is `Wait`, only the first terminal
-callback answers, a close is the typed `PROMPT_DISMISSED`. `keystore_empty` therefore means the alias
-holds nothing, or the read ended in a lockout, a hardware error or a decrypt failure (the last three still
-land as "absent" and now log `rejection_code` and the message at warn; typing them is a follow-up if the
-reading shows any). The bound-key sheet (`authenticateWith`) already waited. Compiled, not run: the
+callback answers, a close is the typed `PROMPT_DISMISSED`, and every other end (a lockout, a hardware
+error, a decrypt failure) is the typed `KEY_READ_FAILED`. That one crosses as `DeviceKeyRead::ReadFailed`
+(`keystore_bridge.rs`, `refused_read`), `MlsError::KeystoreReadFailed` (`KEYSTORE_READ_FAILED`, a
+state-load code), `KeystoreReadFailedError` in the page and `LoginFailure('keystore_read_failed')`: the
+same PIN keypad and the same text, an expected outcome, and a log that says what it was. So
+`keystore_empty` is reachable ONLY from a resolved "nothing stored" (`DeviceKeyRead::Absent`); a
+background drain reads the new variant as NOT_YET (a lockout ends). The bound-key sheet
+(`authenticateWith`) already waited. Compiled, not run: the
 Mi 9T reading is owed (fail one finger, pass the next: no keypad, MLS initialises).
 
 **Owed on hardware** - nothing here has run on a phone yet: [device-verification](../../device-verification.md).

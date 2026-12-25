@@ -83,6 +83,7 @@ import {
   SavedStateOfAnotherAccountError,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,
   type IMlsService,
@@ -2359,7 +2360,16 @@ export async function loginImpl(
       if (isBiometric && isKeystorePromptDismissed(reason)) {
         throw new LoginFailure('biometric_dismissed', m.auth_keystore_empty_enter_pin());
       }
+      // A LOCKOUT, A HARDWARE OR A DECRYPT FAILURE is not an empty keystore either: the key may be
+      // there. Its own code, the same keypad, and the log says which (never `keystore_empty`).
+      if (isBiometric && isKeystoreReadFailed(reason)) {
+        cb.log(
+          '[BIOMETRIC] the keystore read failed (lockout, hardware or decrypt) - PIN keypad, not an empty keystore'
+        );
+        throw new LoginFailure('keystore_read_failed', m.auth_keystore_empty_enter_pin());
+      }
       if (isBiometric && isKeystoreKeyUnavailable(reason)) {
+        cb.log('[BIOMETRIC] the keystore holds no key under the alias - keystore_empty');
         throw new LoginFailure('keystore_empty', m.auth_keystore_empty_enter_pin());
       }
       throw mlsInitSettled.reason;

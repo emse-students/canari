@@ -80,6 +80,18 @@ describe('biometric login pulls the key into the session', () => {
     expect(block).not.toContain('deviceKeyB64 = sessionKey');
   });
 
+  it('a failed keystore read is its own login code, so `keystore_empty` is only a real empty keystore', () => {
+    const src = read('../composables/session/sessionAuth.ts');
+    const readFailed = src.indexOf('isKeystoreReadFailed(reason)');
+    const empty = src.indexOf('isKeystoreKeyUnavailable(reason)');
+    expect(readFailed).toBeGreaterThan(-1);
+    // The lockout branch is tested BEFORE the empty one and throws its own code.
+    expect(readFailed).toBeLessThan(empty);
+    const branch = src.slice(readFailed, empty);
+    expect(branch).toContain("new LoginFailure('keystore_read_failed'");
+    expect(branch).not.toContain("'keystore_empty'");
+  });
+
   it('fails the login rather than continuing with no key', () => {
     // Continuing means a whole session whose messages are never persisted, with nothing in the
     // log. Failing sends the user to the PIN modal, which derives a working key.

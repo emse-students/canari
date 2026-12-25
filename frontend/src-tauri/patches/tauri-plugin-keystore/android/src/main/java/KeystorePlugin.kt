@@ -193,7 +193,7 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
                         ret.put("keyBytes", keyB64)
                         invoke.resolve(ret)
                     } catch (e: Exception) {
-                        invoke.reject("Decryption failed: ${e.message}")
+                        invoke.reject("Decryption failed: ${e.message}", SheetRead.KEY_READ_FAILED)
                     }
                 }
 

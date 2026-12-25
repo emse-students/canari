@@ -1765,6 +1765,8 @@ impl SendProspect {
             | E::KeystorePromptDismissed(_)
             | E::Serialization(_)
             | E::Unrecoverable(_) => Self::Never,
+            // A lockout ends; a later drain may read the key.
+            E::KeystoreReadFailed(_) => Self::NotYet,
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::InvalidData
@@ -1792,7 +1794,8 @@ impl SendProspect {
             | E::StateSealedUnderAnotherKey(_)
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
-            | E::KeystorePromptDismissed(_) => Self::of_state_load(error),
+            | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_) => Self::of_state_load(error),
             E::OpenMls(_)
             | E::GroupNotFound(_)
             | E::AlreadyMember(_)
@@ -1825,6 +1828,7 @@ impl SendProspect {
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
             | E::KeystorePromptDismissed(_)
+            | E::KeystoreReadFailed(_)
             | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }

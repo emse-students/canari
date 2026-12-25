@@ -1,6 +1,6 @@
 ## P2 - Android reading: a failed finger at the biometric sheet does not raise the PIN keypad
 
-target: 1.12.3
+target: 1.12.4
 
 reading-bucket: A
 reading-when: next-alpha
