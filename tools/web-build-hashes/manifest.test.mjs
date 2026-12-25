@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildManifest, manifestDigest } from './manifest.mjs';
@@ -51,6 +51,19 @@ describe('buildManifest', () => {
     } finally {
       rmSync(a, { recursive: true, force: true });
       rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a symlink in the served tree', () => {
+    const root = tree({ 'a.js': 'abc' });
+    try {
+      symlinkSync(join(root, 'a.js'), join(root, 'link.js'));
+      expect(() => buildManifest([root])).toThrow('neither a regular file');
+    } catch (e) {
+      if (e.code === 'EPERM') return; // no symlink right on this machine
+      throw e;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -637,7 +637,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: v${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
           test -s web-build-hashes/web-build-hashes.txt

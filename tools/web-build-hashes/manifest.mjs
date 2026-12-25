@@ -8,7 +8,7 @@
  * wins over a client file of the same path). The server-rendered HTML is NOT in it: it is computed
  * per request, so no stable hash exists; every script and style it loads IS in the manifest.
  *
- * OUTPUT: `sha256sum` format (`<64 hex>  <path>`), paths relative to the served root, sorted bytewise,
+ * OUTPUT: `sha256sum` format (`<64 hex>  <path>`), paths relative to the served root, sorted by code-unit order (exact for the ASCII names a build emits),
  * LF line ends. Deterministic: the same tree always gives the same bytes, so the manifest itself can be
  * hashed and compared.
  *
@@ -31,7 +31,11 @@ export function listFiles(root, log = noop, prefix = '') {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) out.push(...listFiles(root, log, rel));
     else if (entry.isFile()) out.push(rel);
-    else log(`skipping ${rel}: neither a file nor a directory`);
+    else {
+      // A symlink or special file in the served tree is a fact the manifest cannot vouch for.
+      log(`refusing ${rel}: neither a regular file nor a directory`);
+      throw new Error(`web build hashes: ${rel} is neither a regular file nor a directory`);
+    }
   }
   return out;
 }

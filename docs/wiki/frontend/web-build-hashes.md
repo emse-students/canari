@@ -16,7 +16,7 @@ Every release (pre-release or stable) carries one asset, `web-build-hashes.txt`,
 
 It lists every file nginx serves for that build: `frontend/build/client` overlaid by
 `frontend/build/prerendered`, in the order `Dockerfile.frontend` copies them (a prerendered file wins),
-dotfiles included (`.well-known`). Sorted bytewise, LF line ends, so the same build always gives the
+dotfiles included (`.well-known`). Sorted in code-unit order (exact for the ASCII names a build emits), LF line ends, so the same build always gives the
 same bytes. **Not in it:** the server-rendered HTML pages (computed per request, so no stable hash) and
 the on-device transcription kit (staged later, pinned by its own manifest). Every script and style a
 page loads IS in it.
@@ -31,13 +31,15 @@ version the estate runs.
    (`gh release download <tag> -p web-build-hashes.txt`).
 2. Fetch a served file and hash it, for example one entry of the list:
 
+   Use curl without `--compressed`:
+
    ```sh
    curl -s https://<site>/_app/immutable/<file> | sha256sum
    grep ' _app/immutable/<file>$' web-build-hashes.txt
    ```
 
-3. To check every file at once, loop over the list (fetching each path from the site root, no
-   `Accept-Encoding` so the bytes are the stored ones) and compare. A file the site serves that the
+3. To check every file at once, loop over the list (fetching each path from the site root,
+   with no `--compressed`, so the bytes are the stored ones) and compare. A file the site serves that the
    list does not name, or a hash that differs, is the thing to report.
 
 One value for the whole build: `sha256sum web-build-hashes.txt`; the release run prints it in the
