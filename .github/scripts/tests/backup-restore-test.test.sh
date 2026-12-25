@@ -35,6 +35,13 @@ echo "docker $*" >>"$STUB_LOG"
 case "$1" in
   run) exit "${STUB_RUN_RC:-0}" ;;
   rm) exit 0 ;;
+  image) exit "${STUB_IMAGE_RC:-0}" ;;
+  ps)
+    case "$*" in
+      *" -a "*) for n in ${STUB_STALE:-}; do echo "$n"; done ;;
+      *) [ -n "${STUB_DEAD:-}" ] || echo abc123 ;;
+    esac
+    exit 0 ;;
   exec)
     shift
     while [ "$1" != psql ] && [ "$1" != pg_isready ]; do shift; done
@@ -45,6 +52,13 @@ case "$1" in
     if [ -z "$sql" ]; then
       cat >/dev/null
       if [ -n "${STUB_BAD_RESTORE:-}" ]; then echo 'ERROR: syntax error at or near "xyz"' >&2; exit 3; fi
+      if [ -n "${STUB_PII_RESTORE:-}" ]; then
+        printf '%s\n' 'ERROR:  23505: duplicate key value violates unique constraint "users_email_key"' \
+          'DETAIL:  Key (email)=(jane.doe@example.invalid) already exists.' \
+          'CONTEXT:  COPY users, line 3: "u3	jane.doe@example.invalid	Jane Doe"' >&2
+        exit 3
+      fi
+      if [ -n "${STUB_FULL_DISK:-}" ]; then echo 'ERROR:  could not extend file: No space left on device' >&2; exit 3; fi
       exit 0
     fi
     case "$sql" in
@@ -71,12 +85,14 @@ make_archive() {
     printf 'CREATE TABLE public.users (id text);\nCREATE TABLE public.queued_message (id text);\n'
     printf 'CREATE TABLE public.account_erasure_jobs (id text);\n'
     printf 'ALTER TABLE public.users OWNER TO canari_user;\n'
-    if [ -n "${USERS_EMPTY:-}" ]; then
+    if [ -n "${NO_COPY:-}" ]; then
+      :
+    elif [ -n "${USERS_EMPTY:-}" ]; then
       printf 'COPY public.users (id) FROM stdin;\n\\.\n'
     else
       printf 'COPY public.users (id) FROM stdin;\na\nb\n\\.\n'
     fi
-    printf 'COPY public.queued_message (id) FROM stdin;\nm1\n\\.\n'
+    [ -n "${NO_COPY:-}" ] || printf 'COPY public.queued_message (id) FROM stdin;\nm1\n\\.\n'
     printf '\n-- PostgreSQL database dump complete\n'
   } | gzip >"$stage/postgres_auth_db.sql.gz"
   {
@@ -163,6 +179,62 @@ must_fail "no archive at all" "no readable canari-backup"
 run_case norun STUB_RUN_RC=1
 must_fail "a scratch PostgreSQL that cannot start" "cannot start the scratch PostgreSQL"
 if ! grep -q 'psql' "$CASE/docker.log"; then pass "and nothing is restored when it did not start"; else fail "restore attempted without a database"; fi
+
+run_case pii STUB_PII_RESTORE=1
+must_fail "a failed restore keeps its SQLSTATE and message in the result" "23505"
+if ! grep -rqE 'jane\.doe|Jane Doe|users_email_key|CONTEXT|DETAIL' "$CASE/restore-test.result"; then
+  pass "no row, key or CONTEXT/DETAIL text reaches the result file (public Actions annotation)"
+else
+  fail "personal data reached the result: $(cat "$CASE/restore-test.result")"
+fi
+if grep -q 'jane.doe' "$CASE/out.log"; then pass "the full psql stderr stays in the host-local log"; else fail "the cron log lost psql's stderr"; fi
+run_case fulldisk STUB_FULL_DISK=1
+must_fail "a restore that exceeds the scratch size limit fails with a classified reason" "scratch limits were exceeded"
+run_case died STUB_BAD_RESTORE=1 STUB_DEAD=1
+must_fail "a scratch container that died (memory limit) is named as such" "died during the restore"
+run_case noimage STUB_IMAGE_RC=1
+must_fail "an absent image fails clearly and is never pulled" "is not on the host"
+if ! grep -q 'docker run' "$CASE/docker.log"; then pass "and nothing is run when the image is absent"; else fail "docker run attempted without the image"; fi
+run_case healthy2
+if grep -q -- '--pull=never' "$CASE/docker.log" && grep -q -- '--memory' "$CASE/docker.log" &&
+  grep -q -- '--cpus' "$CASE/docker.log" && grep -q 'size=' "$CASE/docker.log"; then
+  pass "the scratch container is run with --pull=never, memory, cpu and tmpfs size limits"
+else
+  fail "limits missing: $(cat "$CASE/docker.log")"
+fi
+run_case stale STUB_STALE="canari-restore-test-111 canari-restore-test-222 other-container"
+if grep -q 'docker rm -f canari-restore-test-111' "$CASE/docker.log" &&
+  grep -q 'docker rm -f canari-restore-test-222' "$CASE/docker.log" &&
+  ! grep -q 'docker rm -f other-container' "$CASE/docker.log"; then
+  pass "stale scratch containers are swept by name-prefix allowlist, and nothing else is touched"
+else
+  fail "sweep scope wrong: $(cat "$CASE/docker.log")"
+fi
+run_case nofree RESTORE_TEST_UNPACK_FACTOR=1000000000
+must_fail "too little free space to unpack fails with a classified reason" "not enough free space"
+NO_COPY=1 run_case nocopy
+must_fail "a restore that compared no COPY block is no proof" "no COPY block compared"
+# an unwritable result file is a non-zero exit (the cron mail is then the only witness)
+mkdir -p "$TMP/ro"
+if touch "$TMP/ro/probe" 2>/dev/null && ! { chmod 555 "$TMP/ro" && touch "$TMP/ro/probe2" 2>/dev/null; }; then
+  make_archive "$TMP/ro" all
+  chmod 555 "$TMP/ro"
+  : >"$TMP/ro-docker.log"
+  env PATH="$TMP/bin:$PATH" STUB_LOG="$TMP/ro-docker.log" HOME="$TMP" BACKUP_DIR="$TMP/ro" \
+    BACKUP_SSH_HOST="" MICONNECT_PG_CONTAINER="authentik-db" \
+    STUB_COUNT_users=2 STUB_COUNT_queued_message=1 STUB_COUNT_authentik_core_user=1 \
+    bash "$SCRIPT" >"$TMP/ro.out" 2>&1
+  RO_RC=$?
+  chmod 755 "$TMP/ro"
+  if [ "$RO_RC" -ne 0 ] && grep -q 'cannot write' "$TMP/ro.out"; then
+    pass "a result file that cannot be written exits non-zero and says so"
+  else
+    fail "unwritable result: rc=$RO_RC $(tail -3 "$TMP/ro.out")"
+  fi
+else
+  chmod 755 "$TMP/ro" 2>/dev/null
+  printf '  skip  unwritable-result case (directory permissions are not enforced here)\n'
+fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

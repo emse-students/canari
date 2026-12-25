@@ -195,6 +195,11 @@ export class AccountErasureService implements OnModuleInit, OnModuleDestroy {
       // subject lock to its commit and clears every successor naming it as it goes, so taking that
       // lock here means either its users row is already gone (no successor), or it commits after
       // this job exists and clears it.
+      // LOCK ORDER: the caller already holds the duplicate's subject lock, and this takes the
+      // target's (dup, then target). A deadlock needs the target's erasure to hold its own lock
+      // and wait for the duplicate's, which no erasure path does (an erasure locks only its own
+      // subject, then clears rows naming it); were one to occur, Postgres aborts one transaction
+      // and the job retries, so it cannot wedge.
       await lockSubject(manager, successor.userId);
       const live = (await manager.query(`SELECT 1 FROM users WHERE id = $1`, [
         successor.userId,

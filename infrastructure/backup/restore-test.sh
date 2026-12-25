@@ -35,15 +35,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 RESTORE_TEST_PG_IMAGE="${RESTORE_TEST_PG_IMAGE:-postgres:18-alpine}"
 RESTORE_TEST_REQUIRED_TABLES="${RESTORE_TEST_REQUIRED_TABLES:-users queued_message account_erasure_jobs}"
+RESTORE_TEST_MEMORY="${RESTORE_TEST_MEMORY:-1g}"
+RESTORE_TEST_CPUS="${RESTORE_TEST_CPUS:-1}"
+RESTORE_TEST_TMPFS_SIZE="${RESTORE_TEST_TMPFS_SIZE:-2g}"
+# The unpacked archive needs room: the free space of the scratch directory must be this many times
+# the archive's size (the members are already gzip, so it is a small factor).
+RESTORE_TEST_UNPACK_FACTOR="${RESTORE_TEST_UNPACK_FACTOR:-3}"
+CONTAINER_PREFIX="canari-restore-test-"
 RESULT_FILE="$BACKUP_DIR/restore-test.result"
 
 log() { printf '%s [restore-test] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
 ARCHIVE_NAME=""
 WORK=""
-CONTAINER="canari-restore-test-$$"
+CONTAINER="${CONTAINER_PREFIX}$$"
 
-# `write_result STATUS DETAIL` records the verdict atomically; a failed write is itself loud.
+# `write_result STATUS DETAIL` records the verdict atomically; a failed write is itself loud and
+# returns non-zero (the caller exits non-zero too: the cron mail is the only other witness).
 write_result() {
   local status="$1" detail="$2" tmp
   tmp="$RESULT_FILE.tmp.$$"
@@ -57,7 +65,36 @@ write_result() {
   else
     log "ERROR: cannot write $RESULT_FILE - the report will see a stale or missing result"
     rm -f "$tmp"
+    return 1
   fi
+}
+
+# `sweep_stale_containers` removes scratch containers a killed run left behind. The allowlist is the
+# name prefix this script owns; nothing else on the shared host is listed, let alone removed.
+sweep_stale_containers() {
+  local name
+  while read -r name; do
+    case "$name" in
+      "$CONTAINER_PREFIX"*)
+        [ "$name" != "$CONTAINER" ] || continue
+        log "sweep: removing the stale scratch container $name"
+        docker rm -f "$name" >/dev/null 2>&1 || log "sweep: cannot remove $name (left for the next run)"
+        ;;
+    esac
+  done < <(docker ps -a --filter "name=$CONTAINER_PREFIX" --format '{{.Names}}' 2>/dev/null)
+}
+
+# `classify_psql_error FILE` prints a REASON safe for a public log: the first ERROR line (it carries
+# the SQLSTATE under VERBOSITY=verbose) with every quoted value removed and nothing from the DETAIL
+# or CONTEXT lines, which quote rows and keys (personal data). The full stderr stays in the cron log.
+classify_psql_error() {
+  local line
+  line="$(grep -m1 '^ERROR:' "$1" 2>/dev/null)"
+  if [ -z "$line" ]; then
+    printf 'no SQL error line (see the host cron log)'
+    return 0
+  fi
+  printf '%s' "$line" | sed -e 's/"[^"]*"/"?"/g' -e "s/'[^']*'/'?'/g" | tr -s ' ' | cut -c1-120
 }
 
 cleanup() {
@@ -78,7 +115,7 @@ fail() {
 psql_in() {
   local db="$1"
   shift
-  docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"
+  docker exec -i "$CONTAINER" psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d "$db" "$@"
 }
 
 # `carried_counts DUMP_GZ` prints "TABLE ROWS" for every COPY block of a plain pg_dump: the rows the
@@ -97,11 +134,21 @@ restore_member() {
   # The dump names its owner role (`ALTER ... OWNER TO x`): created first, or every ALTER fails.
   owner="$(gzip -dc "$file" | grep -o 'OWNER TO [^;]*' | sed -n '1s/OWNER TO //; 1s/"//g; 1p')"
   if [ -n "$owner" ]; then
-    psql_in postgres -c "CREATE ROLE \"$owner\" SUPERUSER" >/dev/null 2>&1 || true
+    psql_in postgres -c "CREATE ROLE \"$owner\" SUPERUSER" >/dev/null 2>&1 ||
+      log "decision: the owner role $owner was not created (already there, or refused); the restore decides"
   fi
   psql_in postgres -c "CREATE DATABASE \"$db\"" >/dev/null || fail "cannot create the scratch database $db"
   if ! gzip -dc "$file" | psql_in "$db" >/dev/null 2>"$WORK/psql-$db.err"; then
-    fail "$member did not restore: $(head -c 200 "$WORK/psql-$db.err")"
+    # The full stderr may quote rows (CONTEXT, DETAIL): host-local cron log only, never the result.
+    log "psql stderr for $member (host-local, never in the result):"
+    cat "$WORK/psql-$db.err" >&2
+    if grep -qiE 'No space left|could not extend|out of memory' "$WORK/psql-$db.err"; then
+      fail "$member: the scratch limits were exceeded (memory $RESTORE_TEST_MEMORY, data $RESTORE_TEST_TMPFS_SIZE)"
+    fi
+    if [ -z "$(docker ps -q --filter "name=^${CONTAINER}\$" 2>/dev/null)" ]; then
+      fail "$member: the scratch container died during the restore (memory limit $RESTORE_TEST_MEMORY?)"
+    fi
+    fail "$member did not restore: $(classify_psql_error "$WORK/psql-$db.err")"
   fi
   tables_carried="$(gzip -dc "$file" | grep -c '^CREATE TABLE ')"
   tables_made="$(psql_in "$db" -At -c "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')")"
@@ -115,11 +162,13 @@ restore_member() {
     fi
     checked=$((checked + 1))
   done < <(carried_counts "$file")
+  [ "$checked" -ge 1 ] || fail "$member: no COPY block compared, the dump carries no table data to verify"
   log "$member: $tables_made tables, $checked row counts equal to the dump's"
 }
 
 main() {
   log "start: BACKUP_DIR=$BACKUP_DIR image=$RESTORE_TEST_PG_IMAGE"
+  sweep_stale_containers
   local archive
   archive="${RESTORE_TEST_ARCHIVE:-$(find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f 2>/dev/null | sort | tail -1)}"
   if [ -z "$archive" ] || [ ! -r "$archive" ]; then
@@ -130,6 +179,11 @@ main() {
   log "decision: testing the newest archive $ARCHIVE_NAME"
 
   WORK="$(mktemp -d)" || fail "cannot create a scratch directory"
+  local need_kb free_kb
+  need_kb=$(( ($(stat -c %s "$archive") / 1024 + 1) * RESTORE_TEST_UNPACK_FACTOR ))
+  free_kb="$(df -Pk "$WORK" | awk 'NR==2 {print $4}')"
+  log "decision: unpacking needs ${need_kb} KB, ${free_kb:-unknown} KB free in $WORK"
+  [ "${free_kb:-0}" -ge "$need_kb" ] || fail "not enough free space to unpack the archive (${need_kb} KB needed, ${free_kb:-0} KB free)"
   tar -xzf "$archive" -C "$WORK" 2>"$WORK/tar.err" || fail "the archive does not unpack: $(head -c 200 "$WORK/tar.err")"
   [ -s "$WORK/postgres_auth_db.sql.gz" ] || fail "the archive has no postgres_auth_db.sql.gz"
   local want_authentik=no
@@ -139,9 +193,15 @@ main() {
   fi
 
   log "starting the scratch PostgreSQL (no network, memory-backed data)"
-  docker run -d --rm --name "$CONTAINER" --network none --tmpfs /var/lib/postgresql \
+  # The image must already be on the host: a pull on the shared host is an install, which needs the
+  # IT department's agreement. `--pull=never` makes a floating tag unable to cause one.
+  docker image inspect "$RESTORE_TEST_PG_IMAGE" >/dev/null 2>&1 ||
+    fail "the scratch image $RESTORE_TEST_PG_IMAGE is not on the host (it is never pulled here)"
+  docker run -d --rm --pull=never --name "$CONTAINER" --network none \
+    --memory "$RESTORE_TEST_MEMORY" --cpus "$RESTORE_TEST_CPUS" \
+    --tmpfs "/var/lib/postgresql:size=$RESTORE_TEST_TMPFS_SIZE" \
     -e POSTGRES_HOST_AUTH_METHOD=trust "$RESTORE_TEST_PG_IMAGE" >/dev/null 2>"$WORK/run.err" ||
-    fail "cannot start the scratch PostgreSQL: $(head -c 200 "$WORK/run.err")"
+    fail "cannot start the scratch PostgreSQL (docker said: $(head -c 120 "$WORK/run.err" | tr '\n' ' '))"
   local ready=no
   for _ in $(seq 1 90); do
     if docker exec "$CONTAINER" pg_isready -U postgres >/dev/null 2>&1; then ready=yes; break; fi
@@ -169,7 +229,8 @@ main() {
     fail "the archive has no media_meta.tar.gz"
   fi
 
-  write_result ok "auth_db restored (users=$users)$([ "$want_authentik" = yes ] && printf ', authentik restored')"
+  write_result ok "auth_db restored (users=$users)$([ "$want_authentik" = yes ] && printf ', authentik restored')" ||
+    exit 1
   log "done: $ARCHIVE_NAME restored and verified"
 }
 
