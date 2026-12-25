@@ -61,7 +61,7 @@ answers `410`; it never starts a sweep.
 **Tombstones.** Every purge writes one through `tombstoneOf`: `purgedAt` and a `purgeReason`
 (`retention_expired`, `reel_expired`, `reel_deleted`, `reel_moderated`, `manual_delete`), kept 90 days then
 trimmed. A purge BY TIME of a pending reel upload keeps `ownerId` and `retentionClass` for those 90 days,
-so a late claim can answer the uploader `expired`; no other tombstone keeps personal data. `retention_expired`,
+so a late claim can answer the uploader `expired`; a purge BY TIME also keeps the ciphertext `size` (a byte count); no other tombstone keeps personal data. `retention_expired`,
 `reel_expired`, `reel_deleted` and `reel_moderated` answer `410`; `manual_delete` answers `404`.
 `remove()` keeps an existing tombstone's date and reason.
 
@@ -147,6 +147,37 @@ social-service). Plaintext is kept away from every client route:
 - It cannot become anything else (no reel claim, no promotion) and `DELETE /media/:id` refuses it (`403`).
 - The sweep keeps it; `internal/form-file-purge` deletes, allowlisted on class `form-file` AND the
   `ownerId` the caller names, one outcome per id, tombstone `retention_expired`.
+
+### Re-upload after a retention purge
+
+Owner, 2026-12-10 ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md), charter principle 2): a device
+that still holds the ciphertext of a media the server's window took puts it back under the SAME id, and the original
+message shows it again.
+
+- **Trigger: the touch answer, not a 410.** A copy served from the local cache never reaches the media route, so no
+  device holding one ever sees a `410`. Its one request is the cache-hit report (`mediaTouch.ts`); `POST /media/touch`
+  now also answers `restorable`: the ids whose tombstone says TIME took them (`retention_expired`, `reel_expired`) and
+  whose delete is not owed. The reason is read from the tombstone, never from a message. The report is once per id per
+  day, so a restore is attempted at the first open after the day's report.
+- **Client** (`mediaRestore.ts`): for each id, read the copy from the ciphertext cache, post it to
+  `POST /media/restore/:id` (one request: a copy over 8 MiB is logged `too-large` and stays "no longer available").
+  Every outcome is one `[MEDIA_RESTORE]` line; a refusal or a failure is logged and changes nothing on screen.
+- **Server** (`MediaService.restoreExpired`), the allowlist in one row of facts: a tombstone exists (90 days after the
+  purge); its reason is BY TIME (a `manual_delete`, `reel_deleted` or `reel_moderated` is `403`, never restored); no
+  delete is owed (`deletePending`); the bytes have the length the tombstone recorded (`422`; a purge by time now keeps
+  the ciphertext `size`, a byte count with no personal data). No tombstone is `404`. A live entry answers
+  `restored: false` and writes nothing (idempotent); the store is asked just before the write, so a blob another replica
+  put back is never overwritten, and a per-process set closes the same-replica overlap.
+- **The restored entry** is `ephemeral` with NO owner and a fresh idle window: the tombstone minimised the original owner
+  away, and attributing the object to the uploader would let THEIR account erasure delete a file other members use.
+  Membership of the conversation is not checked, exactly as a download is not
+  (`media.controller.download-access.spec.ts`): the id is a capability and the bytes are ciphertext. A hash is not
+  checked: the tombstone keeps none, and AES-GCM at the reader rejects wrong bytes.
+- **Not built:** a restore of a copy over one request (a session-based restore); a `chat-reel` comes back `ephemeral`
+  (the 30-day reel hold is not re-placed).
+- Verify: `media.service.restore.spec.ts`, `mediaRestore.test.ts`, `mediaTouch.test.ts`. On dev: purge a test media by
+  retention, reopen it from a device holding the copy (the message shows it again); reopen a manually deleted one (it
+  stays gone).
 
 ### Claim families
 

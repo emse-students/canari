@@ -8,6 +8,7 @@ import {
   BadRequestException,
   UnprocessableEntityException,
   ForbiddenException,
+  NotFoundException,
   HttpException,
   HttpStatus,
   InternalServerErrorException,
@@ -432,7 +433,7 @@ const PURGED_BY_TIME: ReadonlySet<PurgeReason> = new Set<PurgeReason>([
  */
 function tombstoneOf(
   entry:
-    | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass'>
+    | Pick<MediaMetaEntry, 'createdAt' | 'lastAccessAt' | 'ownerId' | 'retentionClass' | 'size'>
     | undefined,
   now: number,
   purgeReason: PurgeReason
@@ -446,12 +447,16 @@ function tombstoneOf(
     PURGED_BY_TIME.has(purgeReason) &&
     !!ownerId &&
     EXPIRABLE_REEL_UPLOAD_CLASSES.has(retentionClass ?? '');
+  // A purge BY TIME also keeps the ciphertext SIZE (a byte count, no personal data): the re-upload of
+  // an expired media ({@link MediaService.restoreExpired}) is refused when its bytes are another length.
+  const keepsSize = PURGED_BY_TIME.has(purgeReason) && typeof entry?.size === 'number';
   return {
     createdAt: entry?.createdAt ?? now,
     lastAccessAt: entry?.lastAccessAt ?? now,
     purgedAt: now,
     purgeReason,
     ...(keeps ? { ownerId, retentionClass } : {}),
+    ...(keepsSize ? { size: entry?.size } : {}),
   };
 }
 
@@ -1262,6 +1267,112 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * RE-UPLOAD UNDER THE SAME ID of a media the RETENTION took (owner, 2026-12-10, charter principle 2:
+   * a copy a device still holds must not be lost to the server's window). The allowlist of what may be
+   * restored is ONE row of facts, all read in the index:
+   *  - a tombstone exists for the id (it lives 90 days after the purge);
+   *  - its reason is BY TIME (`retention_expired`, `reel_expired`): a manual delete, a reel the sender
+   *    took back and a moderated one are DELIBERATE and never restored (`403`);
+   *  - no delete of the object is still owed (`deletePending`): the store may still hold it;
+   *  - the bytes are exactly the length the tombstone recorded, when it recorded one (`422`).
+   * A live entry answers `already` with NO second write (idempotent); no entry, or a tombstone gone by
+   * trimming, is `404`. The entry is re-created `ephemeral` with NO owner: the tombstone minimised the
+   * original owner away, and attributing the object to whoever re-uploads would let THEIR account
+   * erasure delete a file other conversation members use. Membership of the conversation is not
+   * checked, exactly as a download is not (see `media.controller.download-access.spec.ts`): the id is
+   * a capability and the bytes are ciphertext.
+   *
+   * @param issuedAt the credential's mint time, to refuse an erased account like every upload
+   */
+  async restoreExpired(
+    mediaId: string,
+    encryptedBytes: Buffer,
+    uploaderId: string,
+    issuedAt?: number
+  ): Promise<'restored' | 'already'> {
+    this.logger.log(`[RESTORE] ${mediaId}: a re-upload of ${encryptedBytes.length} bytes asked`);
+    if (!UUID_REGEX.test(mediaId)) {
+      throw new BadRequestException('Invalid mediaId');
+    }
+    return this.admitUploader(uploaderId, issuedAt, 'restore', async () => {
+      const judge = (): 'already' | 'go' => {
+        const entry = this.meta.items[mediaId];
+        if (!entry) {
+          this.logger.warn(`[RESTORE] ${mediaId}: refused, no entry (never stored, or trimmed)`);
+          throw new NotFoundException('Nothing to restore');
+        }
+        if (!entry.purgedAt) {
+          this.logger.log(`[RESTORE] ${mediaId}: already live - nothing written`);
+          return 'already';
+        }
+        if (!entry.purgeReason || !PURGED_BY_TIME.has(entry.purgeReason)) {
+          this.logger.warn(
+            `[RESTORE] ${mediaId}: refused, the purge was deliberate (${entry.purgeReason ?? 'no reason'})`
+          );
+          throw new ForbiddenException('This media was deleted on purpose');
+        }
+        if (entry.deletePending) {
+          this.logger.warn(`[RESTORE] ${mediaId}: refused, its delete is still owed`);
+          throw new ForbiddenException('This media is still being deleted');
+        }
+        if (typeof entry.size === 'number' && entry.size !== encryptedBytes.length) {
+          this.logger.warn(
+            `[RESTORE] ${mediaId}: refused, ${encryptedBytes.length} bytes is not the ${entry.size} the tombstone recorded`
+          );
+          throw new UnprocessableEntityException('The bytes are not the purged media');
+        }
+        return 'go';
+      };
+      if ((await this.meta.section(judge)) === 'already') return 'already';
+      if (this.restoring.has(mediaId)) {
+        this.logger.log(`[RESTORE] ${mediaId}: another re-upload is in flight - nothing written`);
+        return 'already';
+      }
+      this.restoring.add(mediaId);
+      try {
+        // The store is asked LAST before the write: a blob already there means another replica
+        // restored it between the judgement and now, and its bytes are not overwritten.
+        if ((await this.storage.size(mediaId)) !== null) {
+          this.logger.log(
+            `[RESTORE] ${mediaId}: the object is already in the store - nothing written`
+          );
+          return 'already';
+        }
+        const stamp = this.retentionStampFor('ephemeral');
+        await this.storage.put(mediaId, encryptedBytes, encryptedBytes.length);
+        let outcome: 'restored' | 'already' = 'restored';
+        await this.registerUnlessErased(mediaId, uploaderId, issuedAt, 'restore', () => {
+          const current = this.meta.items[mediaId];
+          // Re-judged in the registering section: a deletion or a trim may have landed meanwhile.
+          if (current && !current.purgedAt) {
+            outcome = 'already';
+            return;
+          }
+          const now = Date.now();
+          this.meta.putItem(mediaId, {
+            createdAt: now,
+            lastAccessAt: now,
+            retentionClass: 'ephemeral',
+            size: encryptedBytes.length,
+            ...(stamp.idleRetentionMs !== undefined
+              ? { idleRetentionMs: stamp.idleRetentionMs }
+              : {}),
+          });
+        });
+        this.logger.log(
+          `[RESTORE] ${mediaId}: restored, ${encryptedBytes.length} bytes, ephemeral`
+        );
+        return outcome;
+      } finally {
+        this.restoring.delete(mediaId);
+      }
+    });
+  }
+
+  /** Ids with a re-upload in flight in THIS process ({@link restoreExpired}). */
+  private readonly restoring = new Set<string>();
+
+  /**
    * Store a small public image (association logos, etc.); not encrypted; no retention purge.
    * `uploaderId` (the token's subject) is NOT recorded - a public asset outlives its uploader - but an
    * erased account is refused here like everywhere else: such an image would be cited by nothing.
@@ -1566,6 +1677,32 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    */
   holdWindows(mediaIds: string[], now = Date.now()): Promise<Record<string, number | null>> {
     return this.meta.section(() => this.holdWindowsOf(mediaIds, now));
+  }
+
+  /**
+   * Which of `mediaIds` the retention took and a device holding the copy may put back
+   * ({@link restoreExpired}): a tombstone left BY TIME, its delete not owed. The touch answer carries
+   * them, because a device serving a media from its own cache never reaches the media route (a `410`
+   * there is only seen by a device WITHOUT the copy), and the touch is the one request such a device
+   * makes. The reason is read from the tombstone, never from a message.
+   */
+  restorableIds(mediaIds: string[]): Promise<string[]> {
+    return this.meta.section(() => {
+      const restorable = mediaIds.filter((mediaId) => {
+        if (!UUID_REGEX.test(mediaId)) return false;
+        const entry = this.meta.items[mediaId];
+        return (
+          !!entry?.purgedAt &&
+          !entry.deletePending &&
+          !!entry.purgeReason &&
+          PURGED_BY_TIME.has(entry.purgeReason)
+        );
+      });
+      if (restorable.length > 0) {
+        this.logger.debug(`[RESTORE] touch: ${restorable.length} purged by time, restorable`);
+      }
+      return restorable;
+    });
   }
 
   /** The body of {@link holdWindows}: reads the index, so it runs inside a section. */

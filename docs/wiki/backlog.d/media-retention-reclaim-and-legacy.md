@@ -2,21 +2,15 @@
 
 target: 1.12.6
 
-### P2 - a media reopened after its retention expiry is re-uploaded from the device
+### P2 - read the media re-upload on dev
 
-**Decided by the owner, 2026-12-10** ([decision](../decisions/2026-12-10/media-cache-follows-the-cap.md#the-second-half-a-reopened-media-that-expired-is-re-uploaded-owner-2026-12-10-planned-for-1102)); charter principle 2. The local cache follows the cap (#4713) and the touch-on-read half exists (`mediaTouch.ts`); nothing re-uploads yet (no client code reads the `retention_expired` / `reel_expired` tombstone reasons, defined in `apps/media-service/src/media/media.service.ts`). Facts: [media-service](../services/media-retention.md).
-
-- **Trigger:** the member opens a media from the local ciphertext cache and the media route answers 410 with reason `retention_expired` or `reel_expired`. Never for `manual_delete`, `reel_deleted`, `reel_moderated`; the reason is read from the tombstone, never from a message string.
-- **Server:** a re-upload-under-same-id route gated on a retention tombstone for that id (exists 90 days after the purge), conversation membership (or the reel's audience), and idempotence (a second upload for a restored id answers success with no second write). Size and hash check against the tombstone if it keeps one. Logs at entry, each refusal and the restore.
-- **Client:** on a 410 with a local copy, classify the reason as a type at the throw, call the route, render from the copy. A refusal is logged and shown as the existing "media unavailable" state; one log line per restore.
-- **Tests:** server: restore after purge succeeds; each deliberate-deletion reason, a non-member and a missing tombstone are refused; a double upload is idempotent. Client: 410 plus copy triggers one upload under the same id, the other reasons do not, a failed upload is logged. Prove each refusal with a mutation.
-- **Reading on dev:** purge a test media by retention, reopen it from a device holding the copy (the original message shows it again); reopen a manually deleted one (it stays gone).
+Built ([re-upload](../services/media-retention.md#re-upload-after-a-retention-purge)); the lead reads it the day its pre-release is on dev: purge a test media by retention, reopen it from a device holding the copy (the original message shows it again), then reopen a manually deleted one (it stays gone). Left unbuilt there: a restore of a copy over one request (8 MiB), by a session route.
 
 ### P2 - Media deletes: the pre-flip checklist, what is left before `MEDIA_DELETE_OUTBOX_APPLY`
 
 Runbook: [Switching on the reconciler and the classification pass](../runbooks/media-reclaim-switch-on.md). `MEDIA_ORPHAN_RECLAIM_APPLY` and `MEDIA_CLASSIFY_APPLY` are unblocked. Two items still gate ONLY `MEDIA_DELETE_OUTBOX_APPLY` and `MEDIA_RECLAIM_APPLY`:
 
-- **(c) `groups.controller.ts` ~588-616**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write.
+- **(c) `setGroupImage` in `apps/chat-delivery-service/src/controllers/groups.controller.ts`**: cite, write, re-cite, revert is a designed heal; reserve through media-service BEFORE the write. NOT built: it needs a new pin protocol between media-service and the delete drain (a design question, not a code slice), parked for the lead.
 - **(e) Per-table scan cost**: the generic reference scan casts every non-`bytea` column to text and runs one query per table (sequential scan, unmeasured, can run minutes). Measure on production's first dry run (the pass logs per-table timings) or scan once per batch.
 
 Documented residual of (g): the reconciler registers an object no entry names as ownerless, unclassified and private; an account erasure cannot reach it, only the idle sweep once a class is decided.
@@ -38,7 +32,7 @@ Left: every duration a SWEEP applies ("now minus N"): salon messages (365 d) and
 
 ### P3 - media-service drops its legacy index import, the `media_meta` mount and the orphan volumes
 
-The stable carrying slice 5 has run on production, so this can start. Delete: the import and merge code in `apps/media-service/src/media/media-index.ts`, the `media_meta:/app/media_meta:ro` mount in the three compose files, the `snapshot` mark read, and the backup scripts' `media_meta` archive (with `backup-sources.test.sh`). Then the media-service image can run non-root with no volume to re-own (see the root-images entry).
+The stable carrying slice 5 has run on production, so this can start. NOT built in the media-reclaim PR: it spans the index core (`media-index*.ts`, ~90 references in two backends and their rollback specs), the backup, restore and rolling scripts with their monitoring tests, and the tolerance of old archives that still hold `media_meta.tar.gz`, so it is one focused pull request with its own deep review. Delete: the import and merge code in `apps/media-service/src/media/media-index.ts`, the `media_meta:/app/media_meta:ro` mount in the three compose files, the `snapshot` mark read, and the backup scripts' `media_meta` archive (with `backup-sources.test.sh`). Then the media-service image can run non-root with no volume to re-own (see the root-images entry).
 
 **Measured 2026-12-17 on both estates (coordinator): `/app/media_meta` is root:root, directory 755, files 644** - readable by any user, writable by none but root. So a non-root media-service can READ the legacy index today, which is all the `:ro` mount asks of it: the image change needs no ownership step while the mount stays read-only, and a `chown` of the volume would be wrong (it would write to a volume the service must never modify). The one real blocker is not the volume: the image must own `/app/media` or the data volume the service WRITES to, and that is a different ownership step on an existing volume (an init `chown -R` at start needs root). It is left until this entry removes the mount, then the only volume is the data one and a one-time re-own by the deploy, not the service, is clean.
 

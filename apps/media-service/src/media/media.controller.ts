@@ -1459,6 +1459,41 @@ export class MediaController {
   }
 
   // ---------------------------------------------------------------------------
+  // POST /media/restore/:id - a device holding the ciphertext puts back a media the RETENTION took
+  // ---------------------------------------------------------------------------
+  /**
+   * The client opened a media from its local copy and the download answered `410`: it re-uploads the
+   * SAME ciphertext under the SAME id (`MediaService.restoreExpired` holds the allowlist: a tombstone
+   * left by time, never a deletion). Single request, so a ciphertext over the single-request ceiling
+   * is `413` and stays "unavailable" (a session-based restore is not built). `200` carries
+   * `restored: false` when the object was already live, so the caller never counts a second write.
+   */
+  @Post('restore/:id')
+  @UseGuards(SingleRequestBodyGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: SINGLE_REQUEST_MAX_BYTES },
+      storage: undefined,
+    })
+  )
+  async restore(
+    @Param('id') id: string,
+    @UploadedFile() file: unknown,
+    @Req() req: Request
+  ): Promise<{ restored: boolean }> {
+    const { sub: uploaderId, issuedAt } = this.verifyCredential(req);
+    let upload: ReturnType<typeof requireUploadedFile>;
+    try {
+      upload = requireUploadedFile(file);
+    } catch {
+      this.logger.warn(`[RESTORE] ${id}: refused for ${uploaderId.slice(0, 8)}..., no usable file`);
+      throw new PayloadTooLargeException('No file provided or file exceeds size limit');
+    }
+    const outcome = await this.mediaService.restoreExpired(id, upload.buffer, uploaderId, issuedAt);
+    return { restored: outcome === 'restored' };
+  }
+
+  // ---------------------------------------------------------------------------
   // POST /media/touch - refresh the retention clock for locally-cached media
   // ---------------------------------------------------------------------------
   /**
@@ -1477,7 +1512,11 @@ export class MediaController {
   async touch(
     @Body() body: MediaIdsBodyDto,
     @Req() req: Request
-  ): Promise<{ refreshed: number; windows: Record<string, number | null> }> {
+  ): Promise<{
+    refreshed: number;
+    windows: Record<string, number | null>;
+    restorable: string[];
+  }> {
     this.verifyToken(req);
 
     const ids = body?.mediaIds;
@@ -1495,7 +1534,13 @@ export class MediaController {
     const refreshed = await this.mediaService.touch(strings);
     // Per id, how long the server keeps the object from now (`null`: no sweep takes it), so the
     // client's cache cap compares a copy's confirmation to the window it was really given.
-    return { refreshed, windows: await this.mediaService.holdWindows(strings) };
+    // `restorable`: the ids the retention took that this device may put back (it re-uploads the copy
+    // it holds, `POST /media/restore/:id`).
+    return {
+      refreshed,
+      windows: await this.mediaService.holdWindows(strings),
+      restorable: await this.mediaService.restorableIds(strings),
+    };
   }
 
   // ---------------------------------------------------------------------------
