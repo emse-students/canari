@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { refusedPublicMediaOf } from '../internal/public-media-ownership';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { AssociationCreationRequestsService } from './association-creation-requests.service';
 import {
   ASSOCIATION_REQUEST_PENDING_LIMIT,
@@ -8,9 +8,9 @@ import {
 import { AssociationPermissionFlag } from './entities/association-member.entity';
 
 jest.mock('../internal/public-media-ownership', () => ({
-  refusedPublicMediaOf: jest.fn(async () => []),
+  citePublicMediaInTx: jest.fn(async () => undefined),
 }));
-const refusedMock = refusedPublicMediaOf as jest.Mock;
+const citeMock = citePublicMediaInTx as jest.Mock;
 const MEDIA = '44444444-4444-4444-8444-444444444444';
 const OWN_LOGO = `/api/media/public/${MEDIA}`;
 
@@ -237,22 +237,36 @@ describe('AssociationCreationRequestsService', () => {
   });
 
   describe('the logo chosen while filing', () => {
-    beforeEach(() => refusedMock.mockReset().mockResolvedValue([]));
+    beforeEach(() => citeMock.mockReset().mockResolvedValue(undefined));
 
-    it('stores an own-media logo the requester uploaded, after the ownership proof', async () => {
-      const { service, requests } = make();
+    it('cites the media INSIDE the filing transaction, on its manager, before the row is written', async () => {
+      const { service, requests, requestsManager } = make();
+      const order: string[] = [];
+      citeMock.mockImplementation(async () => {
+        order.push('cite');
+      });
+      requestsManager.save.mockImplementationOnce(async (v: object) => {
+        order.push('save');
+        return { ...row(), ...v, id: REQ_ID };
+      });
       await service.file('student-1', { name: 'X', type: 'association', logoUrl: ` ${OWN_LOGO} ` });
-      expect(refusedMock).toHaveBeenCalledWith([MEDIA], 'student-1');
+      // The manager handed to the citation is the TRANSACTION's, never the plain repository: a
+      // citation outside it is not under the media-reference lock a drain takes.
+      expect(citeMock).toHaveBeenCalledTimes(1);
+      expect(citeMock.mock.calls[0][0]).toBe(requestsManager);
+      expect(citeMock.mock.calls[0].slice(2)).toEqual([[MEDIA], 'student-1', 'request logo']);
+      expect(order).toEqual(['cite', 'save']);
       expect(requests.create).toHaveBeenCalledWith(expect.objectContaining({ logoUrl: OWN_LOGO }));
     });
 
     it('refuses a logo naming an image someone else uploaded, and writes nothing', async () => {
-      refusedMock.mockResolvedValue([MEDIA]);
-      const { service, requests } = make();
+      const { ForbiddenException } = await import('@nestjs/common');
+      citeMock.mockRejectedValue(new ForbiddenException({ code: 'IMAGE_NOT_YOURS' }));
+      const { service, requestsManager } = make();
       expect(
         await code(service.file('student-1', { name: 'X', type: 'association', logoUrl: OWN_LOGO }))
       ).toBe('IMAGE_NOT_YOURS');
-      expect(requests.create).not.toHaveBeenCalled();
+      expect(requestsManager.save).not.toHaveBeenCalled();
     });
 
     it('asks no ownership of an https address (it names no object of ours) and none without a logo', async () => {
@@ -263,7 +277,7 @@ describe('AssociationCreationRequestsService', () => {
         logoUrl: 'https://example.org/logo.png',
       });
       await service.file('student-1', { name: 'Y', type: 'association' });
-      expect(refusedMock).not.toHaveBeenCalled();
+      expect(citeMock).not.toHaveBeenCalled();
     });
 
     it('lets go of the logo when the request ends without an entity, so the reclaim can collect it', async () => {

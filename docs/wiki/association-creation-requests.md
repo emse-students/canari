@@ -104,7 +104,7 @@ request exists, as a PUBLIC media object through `MediaService.uploadRaw` (the w
 `uploadRequestLogo`, resized server-side to 512px WebP): the entity route `POST :id/logo` needs an existing
 association, this one needs none. The request carries the own-media address as `logoUrl`
 (`/api/media/public/<id>`, inside the existing allowlist). Filing proves the requester uploaded that
-object (`refusedPublicMediaOf`, `403 IMAGE_NOT_YOURS`: ids are not secrets); an https address names no
+object INSIDE the filing transaction, under the media-reference lock (`citePublicMediaInTx`, `403 IMAGE_NOT_YOURS`: ids are not secrets; the ownership check is also the citation that clears a drain's reservation, so lock, cite, write); an https address names no
 object of ours and asks nothing. Accepting copies the address onto the entity, which cites the image from
 then on. **A request that ends without an entity (refused, withdrawn) clears its `logoUrl`**, so nothing
 cites the image and the daily public-image reclaim collects it
@@ -132,8 +132,8 @@ row of `/admin/association-requests` carries the same count.
 ## Left out, on purpose
 
 - **A membership change moves no badge by itself.** The badge is told when a request is filed, accepted,
-  refused or withdrawn; a `MANAGE_ASSO` seat granted or lost elsewhere is read at the next count (app
-  open, socket reopen), as the bell gate already does.
+  refused or withdrawn; adding or removing a `MANAGE_ASSO` holder, and an account erasure, send NO signal:
+  the counts refresh at the next fetch (app open, socket reopen), as the bell gate already does.
 - **Name uniqueness**: owned by `feat/association-homonyms`, reached through `create`.
 
 Proof: `association-creation-requests.service.spec.ts` (file, accept, refuse, withdraw, who decides, a

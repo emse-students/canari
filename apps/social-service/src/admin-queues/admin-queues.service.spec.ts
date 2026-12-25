@@ -165,6 +165,11 @@ describe('AdminQueuesService', () => {
       expect(await admin.service.pendingCounts('adm', true)).toMatchObject({
         'association-requests': 1,
       });
+      // An admin holding no seat with nothing to rescue has no queue: absent, not zero.
+      const idle = make({ row: { 'association-requests': 0, moderation: 0 } });
+      expect(await idle.service.pendingCounts('adm', true)).not.toHaveProperty(
+        'association-requests'
+      );
       // A student, or a moderator who holds no MANAGE_ASSO: the queue is ABSENT, never zero.
       const mod = make({ moderates: true, row: { moderation: 3 } });
       expect(await mod.service.pendingCounts('mod', false)).toEqual({ moderation: 3 });

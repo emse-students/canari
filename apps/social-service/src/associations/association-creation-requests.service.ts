@@ -27,7 +27,7 @@ import {
 import { ALL_CORE_FLAGS, AssociationPermissionFlag } from './entities/association-member.entity';
 import { assertAssociationImageUrl, publicMediaIdOf } from './association-image-url';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
-import { refusedPublicMediaOf } from '../internal/public-media-ownership';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 
 /** The notice told to the deciders when a request is filed (a bell row, no push). */
 export const ASSOCIATION_REQUEST_PENDING_NOTICE = 'association_request_pending';
@@ -149,10 +149,11 @@ export class AssociationCreationRequestsService {
       throw new BadRequestException(associationRefusal('ASSOCIATION_REQUEST_NAME_REQUIRED'));
     }
     const logoUrl = input.logoUrl?.trim() ? input.logoUrl.trim() : null;
-    if (logoUrl !== null) {
-      assertAssociationImageUrl(logoUrl);
-      await this.assertLogoIsTheirs(userId, logoUrl);
-    }
+    if (logoUrl !== null) assertAssociationImageUrl(logoUrl);
+    // A logo naming a public media object must be one THIS account uploaded (ids are not secrets).
+    // The ownership check IS the citation (it clears a delete reservation a drain may have made), so
+    // it runs INSIDE the filing transaction, under the media-reference lock: lock, cite, write.
+    const logoMediaId = logoUrl === null ? null : publicMediaIdOf(logoUrl);
 
     const bdeId = await this.chooseBde(userId, input.bdeId);
     // THE LIMIT AND THE INSERT ARE ONE STEP under the requester's advisory lock (a count then an
@@ -161,6 +162,9 @@ export class AssociationCreationRequestsService {
     // account's filing never waits on it; the lock is released with the transaction.
     const saved = await this.requests.manager.transaction(async (manager) => {
       await manager.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [userId]);
+      if (logoMediaId !== null) {
+        await citePublicMediaInTx(manager, this.logger, [logoMediaId], userId, 'request logo');
+      }
       const [{ n }] = (await manager.query(
         `SELECT COUNT(*)::int AS n FROM association_creation_requests WHERE "requesterId" = $1 AND status = 'pending'`,
         [userId]
@@ -365,23 +369,6 @@ export class AssociationCreationRequestsService {
     if (!result.affected) {
       this.logger.warn(`[REQUEST] ${request.id} already decided: ${status} lost the race`);
       throw alreadyDecided();
-    }
-  }
-
-  /**
-   * A logo that names a public media object must be one THIS account uploaded (ids are not secrets):
-   * the same ownership proof every client-named public image goes through. An address outside our
-   * own media route (an https URL) names no object of ours and needs none.
-   */
-  private async assertLogoIsTheirs(userId: string, logoUrl: string): Promise<void> {
-    const mediaId = publicMediaIdOf(logoUrl);
-    if (mediaId === null) return;
-    const refused = await refusedPublicMediaOf([mediaId], userId);
-    if (refused.length > 0) {
-      this.logger.warn(
-        `[REQUEST] refused: logo media ${mediaId.slice(0, 8)} is not ${sanitizeLog(userId.slice(0, 8))}'s upload`
-      );
-      throw new ForbiddenException(associationRefusal('IMAGE_NOT_YOURS'));
     }
   }
 
