@@ -1,10 +1,18 @@
 import { Logger } from '@nestjs/common';
+import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { AssociationCreationRequestsService } from './association-creation-requests.service';
 import {
   ASSOCIATION_REQUEST_PENDING_LIMIT,
   type AssociationCreationRequest,
 } from './entities/association-creation-request.entity';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
+
+jest.mock('../internal/public-media-ownership', () => ({
+  citePublicMediaInTx: jest.fn(async () => undefined),
+}));
+const citeMock = citePublicMediaInTx as jest.Mock;
+const MEDIA = '44444444-4444-4444-8444-444444444444';
+const OWN_LOGO = `/api/media/public/${MEDIA}`;
 
 /**
  * ANY STUDENT ASKS, THE BDE DECIDES (owner, 2026-12-24). The service is driven with a fake
@@ -89,12 +97,14 @@ function make(world: World = {}) {
     isAssociationSuperAdmin: jest.fn(async () => world.mayAct ?? false),
   };
   const notifications = { createNotifications: jest.fn(async () => 1) };
+  const adminQueues = { changed: jest.fn(async () => undefined) };
   const service = new AssociationCreationRequestsService(
     requests as never,
     associations as never,
-    notifications as never
+    notifications as never,
+    adminQueues as never
   );
-  return { service, requests, requestsManager, associations, notifications, query };
+  return { service, requests, requestsManager, associations, notifications, query, adminQueues };
 }
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -223,6 +233,94 @@ describe('AssociationCreationRequestsService', () => {
       await expect(
         w.service.file('student-1', { name: 'X', type: 'association' })
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('the logo chosen while filing', () => {
+    beforeEach(() => citeMock.mockReset().mockResolvedValue(undefined));
+
+    it('cites the media INSIDE the filing transaction, on its manager, before the row is written', async () => {
+      const { service, requests, requestsManager } = make();
+      const order: string[] = [];
+      citeMock.mockImplementation(async () => {
+        order.push('cite');
+      });
+      requestsManager.save.mockImplementationOnce(async (v: object) => {
+        order.push('save');
+        return { ...row(), ...v, id: REQ_ID };
+      });
+      await service.file('student-1', { name: 'X', type: 'association', logoUrl: ` ${OWN_LOGO} ` });
+      // The manager handed to the citation is the TRANSACTION's, never the plain repository: a
+      // citation outside it is not under the media-reference lock a drain takes.
+      expect(citeMock).toHaveBeenCalledTimes(1);
+      expect(citeMock.mock.calls[0][0]).toBe(requestsManager);
+      expect(citeMock.mock.calls[0].slice(2)).toEqual([[MEDIA], 'student-1', 'request logo']);
+      expect(order).toEqual(['cite', 'save']);
+      expect(requests.create).toHaveBeenCalledWith(expect.objectContaining({ logoUrl: OWN_LOGO }));
+    });
+
+    it('refuses a logo naming an image someone else uploaded, and writes nothing', async () => {
+      const { ForbiddenException } = await import('@nestjs/common');
+      citeMock.mockRejectedValue(new ForbiddenException({ code: 'IMAGE_NOT_YOURS' }));
+      const { service, requestsManager } = make();
+      expect(
+        await code(service.file('student-1', { name: 'X', type: 'association', logoUrl: OWN_LOGO }))
+      ).toBe('IMAGE_NOT_YOURS');
+      expect(requestsManager.save).not.toHaveBeenCalled();
+    });
+
+    it('asks no ownership of an https address (it names no object of ours) and none without a logo', async () => {
+      const { service } = make();
+      await service.file('student-1', {
+        name: 'X',
+        type: 'association',
+        logoUrl: 'https://example.org/logo.png',
+      });
+      await service.file('student-1', { name: 'Y', type: 'association' });
+      expect(citeMock).not.toHaveBeenCalled();
+    });
+
+    it('lets go of the logo when the request ends without an entity, so the reclaim can collect it', async () => {
+      const refused = make({ mayAct: true });
+      await refused.service.refuse('mgr-1', false, REQ_ID);
+      expect(refused.requests.update).toHaveBeenCalledWith(
+        { id: REQ_ID, status: 'pending' },
+        expect.objectContaining({ status: 'refused', logoUrl: null })
+      );
+      const withdrawn = make();
+      await withdrawn.service.withdraw('student-1', REQ_ID);
+      expect(withdrawn.requests.update).toHaveBeenCalledWith(
+        { id: REQ_ID, status: 'pending' },
+        expect.objectContaining({ status: 'withdrawn', logoUrl: null })
+      );
+    });
+  });
+
+  describe('the navigation badge is told', () => {
+    const told = { queue: 'association-requests', bdeId: BDE };
+
+    it('when a request is filed, accepted, refused or withdrawn - for the request BDE', async () => {
+      const filed = make();
+      await filed.service.file('student-1', { name: 'X', type: 'association' });
+      expect(filed.adminQueues.changed).toHaveBeenCalledWith(told);
+      const accepted = make({ mayAct: true });
+      await accepted.service.accept('mgr-1', false, REQ_ID);
+      expect(accepted.adminQueues.changed).toHaveBeenCalledWith(told);
+      const refused = make({ mayAct: true });
+      await refused.service.refuse('mgr-1', false, REQ_ID);
+      expect(refused.adminQueues.changed).toHaveBeenCalledWith(told);
+      const withdrawn = make();
+      await withdrawn.service.withdraw('student-1', REQ_ID);
+      expect(withdrawn.adminQueues.changed).toHaveBeenCalledWith(told);
+    });
+
+    it('not when the decision is refused or lost the race: nothing left the queue', async () => {
+      const forbidden = make({ mayAct: false });
+      await code(forbidden.service.refuse('other', false, REQ_ID));
+      const lost = make({ mayAct: true, updateAffected: 0 });
+      await code(lost.service.refuse('mgr-1', false, REQ_ID));
+      expect(forbidden.adminQueues.changed).not.toHaveBeenCalled();
+      expect(lost.adminQueues.changed).not.toHaveBeenCalled();
     });
   });
 

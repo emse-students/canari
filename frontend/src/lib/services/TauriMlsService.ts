@@ -34,7 +34,7 @@ import {
   type BatchDecryptRow,
 } from '$lib/mls-client/mlsBatchDecrypt';
 import { assertVerifiedSender, type EnvelopeSender } from '$lib/mls-client/verifiedSender';
-import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
+import { composedTitlesVersionForNative, type AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
 import type { ForkFinding } from '$lib/mls-client/integrityFindings';
 import type {
   DecryptedApplication,
@@ -2292,6 +2292,7 @@ export class TauriMlsService extends BaseMlsService {
       deviceName: storedName,
       deviceOs,
       deviceAppVersion,
+      composedTitlesVersion: composedTitlesVersionForNative(deviceOs),
       ...(pushes ? { pushOutcome: pushOutcomeForReport() } : {}),
       ...(notificationState ? { notificationState } : {}),
     });

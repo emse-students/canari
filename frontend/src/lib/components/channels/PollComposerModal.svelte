@@ -3,7 +3,6 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { SalonLaneHeldError, SalonTurnAbandonedError } from '$lib/utils/chat/messaging';
-  import { X, ChartColumn } from '@lucide/svelte';
   import PollOptionsEditor from '$lib/components/posts/PollOptionsEditor.svelte';
   import {
     emptyPollOptions,
@@ -13,7 +12,7 @@
   } from '$lib/posts/pollDraft';
   import type { ChannelPollDraft } from '$lib/utils/chat/channelCrypto';
   import { m } from '$lib/paraglide/messages';
-  import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
+  import Modal from '$lib/components/shared/Modal.svelte';
   import DateTimeField from '$lib/components/ui/DateTimeField.svelte';
   import { toDatetimeLocalValue } from '$lib/utils/dates';
 
@@ -99,36 +98,13 @@
 </script>
 
 <!--
-  THIS WAS THE GIF PICKER'S DEFECT, STILL IN PLACE. Like `GifPickerModal` before #585 it was a
-  `fixed inset-0` overlay that was NOT portalled, so any transformed ancestor became its containing
-  block and confined it to that ancestor's rectangle. It is opened from the channel composer today,
-  which is near the root - so nobody had seen it yet. That is a latent defect, not a working one,
-  and the fused overlay portals unconditionally.
-
-  Its scrim also carried a raw `aria-label="Fermer"` - a French literal in a repo where every
-  user-visible string is a Paraglide key, ten lines above a `m.common_close_label()` doing the same
-  job correctly.
+  A FORM IS A PAGE ON A PHONE (owner, 2026-12-24): the shared `Modal variant="form"` owns the
+  portal, the overlay stack, the history entry, Escape and the edge-to-edge phone shape, so this
+  file draws only the fields. It was a hand-built `ModalOverlay` sheet with its own header and
+  footer, a floating card with visible edges on a phone.
 -->
-<ModalOverlay
-  {open}
-  onClose={close}
-  label={m.channel_poll_title()}
-  panelClass="flex max-h-[min(85vh,100%)] w-full flex-col rounded-t-2xl bg-(--cn-surface) shadow-2xl sm:max-w-lg sm:rounded-2xl"
->
-  <div class="border-cn-border flex items-center gap-2 border-b p-4">
-    <ChartColumn size={18} strokeWidth={2.5} class="text-accent-icon shrink-0" />
-    <h2 class="text-text-main flex-1 text-base font-bold">{m.channel_poll_title()}</h2>
-    <Button
-      variant="bare"
-      onclick={close}
-      class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/10"
-      aria-label={m.common_close_label()}
-    >
-      <X size={18} />
-    </Button>
-  </div>
-
-  <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+<Modal {open} onClose={close} title={m.channel_poll_title()} variant="form" maxWidth="max-w-lg">
+  <div class="space-y-4">
     <div>
       <label for="poll-question" class="text-text-main mb-1.5 block text-sm font-semibold">
         {m.post_poll_question_label()}
@@ -170,22 +146,12 @@
       <p class="text-sm font-medium text-red-500">{error}</p>
     {/if}
   </div>
-
-  <div class="border-cn-border flex justify-end gap-2 border-t p-4">
-    <Button
-      variant="bare"
-      onclick={close}
-      class="text-text-muted rounded-xl px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10"
-    >
+  {#snippet footer()}
+    <Button variant="secondary" onclick={close}>
       {m.common_cancel_button()}
     </Button>
-    <Button
-      variant="bare"
-      onclick={submit}
-      disabled={!canSubmit || submitting}
-      class="bg-accent text-on-accent rounded-xl px-5 py-2 text-sm font-bold transition-all hover:brightness-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
-    >
+    <Button variant="primary" onclick={submit} disabled={!canSubmit || submitting}>
       {submitting ? m.common_sending_label() : m.channel_poll_submit_button()}
     </Button>
-  </div>
-</ModalOverlay>
+  {/snippet}
+</Modal>

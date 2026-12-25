@@ -71,7 +71,7 @@ Fail closed is kept on purpose: an unreadable lineage never becomes an exemption
 `AUTOMERGE_APP_PRIVATE_KEY` are held by the `automerge-app` environment, whose deployment policy admits only
 `main`, the `release/v*` branches and the `v*` tags. **The property holds only together with two rulesets**
 that restrict who may create those refs: an environment policy matches names, so the names must be ones that only
-admins and the App may create. Every job that mints the token (`arm`; `bump`, `land`, `notes`; `arming-bypass`,
+admins and the App may create. Every job that mints the token (`arm`; `bump`, `land`, `notes`, `web-hashes`; `arming-bypass`,
 `cargo-lock-refresh`) declares `environment: automerge-app`, and `app-token-environment.test.mjs` fails when a
 job that uses `create-github-app-token` does not. Triggers: the `pull_request_target` and `schedule` events run
 on `main`, a `release` event on its tag, a `workflow_dispatch` on the branch chosen (so only from `main` or a
