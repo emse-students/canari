@@ -154,7 +154,7 @@ The `conversations` map key is the row's `id` (the MLS group id, or `channel_<id
 
 - Parameters still spelled `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
 - Writers: boot restore (`meta.id`), the three creation paths, the Welcome's early placeholder and `upsertConversation` (`setupMessageHandler.ts`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, and every read-modify-write of an existing key.
-- The one writer that computes a key is `upsertConversation`: a LIVE DM matched by peer under another group is deleted and re-keyed onto `joinedGroupId`, and only when the joined tree is this account plus ONE peer (`directTreeVerdict`); the peer is the tree's, never the server's name. The boot repair and merge ask it too; a foreign tree re-types a drawn DM as a group.
+- The one writer that computes a key is `upsertConversation`: a LIVE DM matched by peer under another group is deleted and re-keyed onto `joinedGroupId`, and only when the joined tree is this account plus ONE peer (`directTreeVerdict`); the peer is the tree's, never the server's name. Discovery of a held group, the boot repair and merge ask it too, and a Welcome re-keys another row only if that row's own tree confirms the peer; a foreign tree re-types a drawn DM as a group.
 - Readers use `get(groupId)`; `recovery.ts` keeps a private `findByGroupId` that reads by `id`.
 
 ### A deleted DM is not carried into the next one

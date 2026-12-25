@@ -1372,9 +1372,13 @@ export async function mergeDirectConversationDuplicates(
       if (verdict.state === 'confirmed' && verdict.peer === pairPeer) {
         metas.push(m);
       } else {
-        log(
-          `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but its tree does not confirm that peer (${verdict.state}) - not a fold candidate`
-        );
+        const treeKey = `${userId.toLowerCase()}|${m.id}|tree|${verdict.state}`;
+        if (!reportedNonCandidates.has(treeKey)) {
+          reportedNonCandidates.add(treeKey);
+          log(
+            `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but its tree does not confirm that peer (${verdict.state}) - not a fold candidate`
+          );
+        }
       }
     }
     for (const m of candidates) {

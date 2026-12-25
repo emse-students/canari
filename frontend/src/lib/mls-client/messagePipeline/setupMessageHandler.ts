@@ -2285,9 +2285,21 @@ async function upsertConversation(
     const ownKey = findConversationKeyByGroupId(conversations, joinedGroupId);
     const ownRow = ownKey ? conversations.get(ownKey) : undefined;
     const ownDm = ownKey && ownRow && isDirectConversationWith(ownRow, peer) ? ownKey : undefined;
-    const existingDirect = ownDm
+    let existingDirect = ownDm
       ? ([ownDm, ownRow!] as const)
       : findDirectConversationByPeer(conversations, directPeerId);
+    // ANOTHER GROUP'S ROW IS RE-KEYED ONLY IF ITS OWN TREE CONFIRMS THE SAME PEER (review of #5363),
+    // or it holds no group here: a row drawn from a server name for a foreign group would otherwise
+    // be adopted and its messages grafted into the real thread. Otherwise it is logged and left.
+    if (existingDirect && !ownDm && holdsGroupState(deps.mlsService, existingDirect[1].id)) {
+      const rowVerdict = await directTreeVerdict(deps.mlsService, existingDirect[1].id, userId);
+      if (rowVerdict.state !== 'confirmed' || rowVerdict.peer !== peer) {
+        deps.log(
+          `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${existingDirect[1].id.slice(0, 8)}…: its own tree does not confirm the same peer (${rowVerdict.state}) - left as it is`
+        );
+        existingDirect = undefined;
+      }
+    }
     if (existingDirect) {
       newConvoKey = existingDirect[0];
       matchedExisting = true;
@@ -2404,8 +2416,12 @@ async function upsertConversation(
           displayName,
           ...(isDirect ? { directPeerId } : {}),
         },
-        lastMessageAt: seed,
-        admittedAt: seed,
+        ...((prior?.lastMessageAt || seed) !== undefined
+          ? { lastMessageAt: prior?.lastMessageAt || seed }
+          : {}),
+        ...((prior?.admittedAt ?? seed) !== undefined
+          ? { admittedAt: prior?.admittedAt ?? seed }
+          : {}),
       })
     );
   }

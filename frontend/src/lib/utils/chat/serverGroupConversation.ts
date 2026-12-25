@@ -10,6 +10,7 @@ import {
   selfConversationIdentity,
 } from './conversations';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { directTreeVerdict } from './directTree';
 import { holdsGroupState } from './groupUsability';
 import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
@@ -990,10 +991,36 @@ export async function ensureConversationForServerGroup(
   // (legacy groups can carry a self-only name -> a bogus "conversation with yourself").
   // When it is unusable, fall back to the server roster. A DM whose peer cannot be resolved yet
   // (transport error, or roster transiently self-only mid re-add) is skipped, not shown as self.
-  const directPeer = group.isGroup
+  let drawnAsGroup = group.isGroup;
+  let directPeer = group.isGroup
     ? null
     : await resolveDirectPeerId(mlsService, groupId, group.name || '', userId, log);
-  if (!group.isGroup && !directPeer) {
+  // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
+  // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
+  // with Alice, or a later real Welcome would re-key that row. `foreign` draws a group; `confirmed`
+  // takes the tree's peer; an `unreadable` tree keeps the name's reading, logged by the verdict.
+  if (directPeer && holdsGroupState(mlsService, groupId)) {
+    const verdict = await directTreeVerdict(mlsService, groupId, userId);
+    if (verdict.state === 'confirmed') {
+      if (verdict.peer !== directPeer) {
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} is named for ${directPeer.slice(0, 8)}... but its tree holds ${verdict.peer.slice(0, 8)}...: the tree's peer is used`
+        );
+      }
+      directPeer = verdict.peer;
+    } else if (verdict.state === 'foreign') {
+      log(
+        `[DISCOVERY] ${groupIdShort(groupId)} is listed as a 1:1 but its held tree is not this account plus one peer - drawn as a group`
+      );
+      drawnAsGroup = true;
+      directPeer = null;
+    } else {
+      log(
+        `[DISCOVERY] ${groupIdShort(groupId)} held but its tree is unreadable - drawn from the server's reading for now`
+      );
+    }
+  }
+  if (!drawnAsGroup && !directPeer) {
     log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
     return 'peer-unresolved';
   }
@@ -1030,7 +1057,7 @@ export async function ensureConversationForServerGroup(
       id: groupId,
       lifecycle: joinedLocally ? 'active' : 'pending',
       identity: {
-        conversationType: group.isGroup ? 'group' : 'direct',
+        conversationType: drawnAsGroup ? 'group' : 'direct',
         contactName: displayName,
         displayName,
         ...(directPeer ? { directPeerId: directPeer } : {}),

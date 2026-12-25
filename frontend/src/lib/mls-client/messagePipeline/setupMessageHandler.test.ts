@@ -1048,6 +1048,36 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(mls.getGroupMemberIdentities).not.toHaveBeenCalledWith(dmGroup);
       });
 
+      it('a Welcome does not adopt a live DM row whose own held tree is foreign (the graft by a drawn row)', async () => {
+        const graft = '77777777-7777-4777-8777-777777777777';
+        const deps = baseDeps({
+          conversations: createTestConversations([
+            [
+              graft,
+              emptyConversation(graft, {
+                lifecycle: 'active',
+                conversationType: 'direct',
+                directPeerId: 'alice',
+                contactName: 'alice',
+              }),
+            ],
+          ]),
+        });
+        const mls = deps.mlsService as any;
+        mls.getGroupMeta = vi.fn().mockResolvedValue(forged);
+        mls.getLocalGroups = vi.fn().mockReturnValue([graft]);
+        mls.getGroupMemberIdentities = vi.fn(async (g: string) =>
+          g === graft ? ['user-a', 'mallory', 'eve'] : ['user-a', 'alice']
+        );
+        mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
+        mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+        setupMessageHandler(deps as any);
+        const onMsg = mls.onMessage.mock.calls[0][0];
+        await onMsg('alice', new Uint8Array([1]), dmGroup, true);
+        expect(deps.conversations.has(graft)).toBe(true);
+        expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+      });
+
       it('control: the real peer in the tree still adopts the live row', async () => {
         const deps = await deliverDmWelcome([[olderDmGroup, realDm()]], {}, forged, [
           'user-a',

@@ -128,6 +128,27 @@ describe('mergeDirectConversationDuplicates', () => {
     expect(storage.deleteConversation).not.toHaveBeenCalled();
     expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
   });
+
+  it('folds and deletes nothing when a candidate tree cannot be read', async () => {
+    const storage = makeStorage();
+    const mls = makeMlsService(() => null);
+    (mls.getGroupMemberIdentities as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('no state')
+    );
+
+    const result = await mergeDirectConversationDuplicates(
+      [makeMeta(IND_B, 500), makeMeta(IND_A, 1000)],
+      ME,
+      'pin',
+      storage,
+      () => {},
+      mls
+    );
+
+    expect(result.map((c) => c.id).sort()).toEqual([IND_A, IND_B].sort());
+    expect(storage.deleteConversation).not.toHaveBeenCalled();
+    expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
+  });
 });
 
 /**
