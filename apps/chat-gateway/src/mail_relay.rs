@@ -35,6 +35,7 @@ use axum::{
 use futures::{sink::SinkExt, stream::StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 
 use crate::handlers::{SocketEnd, admit_origin, classify_socket_error, socket_token};
 use crate::models::{TokenRejection, decode_access_claims};
@@ -515,6 +516,34 @@ pub struct MailRelay {
     /// test learns that a connection's task ENDED (a proof), instead of polling for a free place
     /// against a clock. `notify_one` keeps a permit when nobody waits yet, so no signal is lost.
     freed: tokio::sync::Notify,
+    /// The open sockets, by `"account:mail"`, so the ONE suspension signal reaches them like the chat
+    /// sockets ([`crate::state::close_sockets_of_suspended`], [`crate::suspended`]): each holds the
+    /// receiving end of the sender registered here ([`SocketSlot`]).
+    pub sockets: crate::state::ConnectedUsers,
+    next_socket: std::sync::atomic::AtomicU64,
+}
+
+/// One open socket's entry in [`MailRelay::sockets`]: the receiving end of the order channel, and
+/// the removal of the entry when the socket's task ends, whatever the cause.
+struct SocketSlot {
+    relay: Arc<MailRelay>,
+    key: String,
+    id: u64,
+    /// Held so the channel never reads as closed while the socket runs.
+    _tx: mpsc::Sender<String>,
+    orders: mpsc::Receiver<String>,
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        let mut map = self.relay.sockets.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(held) = map.get_mut(&self.key) {
+            held.remove(&self.id);
+            if held.is_empty() {
+                map.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// A held place: given back when dropped, whether the socket ran or was never upgraded.
@@ -560,6 +589,30 @@ impl MailRelay {
             accounts: Mutex::new(HashMap::new()),
             refusals: crate::log_repeat::RepeatCounter::new(4_096),
             freed: tokio::sync::Notify::new(),
+            sockets: Arc::new(Mutex::new(HashMap::new())),
+            next_socket: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Registers one open socket of `account` where the suspension signal can reach it.
+    fn register_socket(self: &Arc<Self>, account: &str) -> SocketSlot {
+        let (tx, orders) = mpsc::channel(1);
+        let id = self
+            .next_socket
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = format!("{account}:mail");
+        self.sockets
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(key.clone())
+            .or_default()
+            .insert(id, tx.clone());
+        SocketSlot {
+            relay: self.clone(),
+            key,
+            id,
+            _tx: tx,
+            orders,
         }
     }
 
@@ -851,7 +904,8 @@ pub async fn mail_relay_handler(
     ws.max_frame_size(SOCKET_READ_CEILING_BYTES)
         .max_message_size(SOCKET_READ_CEILING_BYTES)
         .on_upgrade(move |socket| async move {
-            pipe(socket, stream, &relay, &account, purpose, short).await;
+            let slot = relay.register_socket(&account);
+            pipe(socket, stream, &relay, &account, purpose, short, slot).await;
             drop(place);
         })
 }
@@ -914,6 +968,8 @@ pub enum RelayEnd {
     UpstreamClosed,
     /// Nothing crossed for the idle deadline: ordinary, the relay ended it before nginx would.
     Idle,
+    /// The account was suspended while the socket was open: ended with 4403 `ACCOUNT_SUSPENDED`.
+    Suspended,
     /// The connection carried its byte cap.
     ByteCap,
     /// The account moved its byte budget over the rolling window, on this and its other connections.
@@ -950,6 +1006,7 @@ async fn pipe(
     account: &str,
     purpose: RelayPurpose,
     short: String,
+    mut slot: SocketSlot,
 ) {
     let max_bytes = relay.max_bytes;
     let idle_after = relay.idle;
@@ -1068,12 +1125,24 @@ async fn pipe(
                 cause = "idle deadline".into();
                 break RelayEnd::Idle;
             }
+            order = slot.orders.recv() => {
+                // The slot holds a sender, so the channel cannot read closed: `None` is a defect.
+                if order.as_deref() == Some(crate::state::CLOSE_ACCOUNT_SUSPENDED) {
+                    tracing::info!(
+                        "[suspension] closing the mail relay socket of {short} - its account is suspended"
+                    );
+                    cause = "account suspended".into();
+                    break RelayEnd::Suspended;
+                }
+                tracing::warn!("[mail-relay] {short}: an unknown order {order:?} on the socket's channel - ignored");
+            }
         }
     };
 
     // The client is told WHY by a close code it classifies on (`close_code`); a client that left
     // is told nothing. The upstream's half is shut either way.
     let code = match end {
+        RelayEnd::Suspended => Some(crate::state::SUSPENDED_CLOSE_CODE),
         RelayEnd::ClientClosed | RelayEnd::ClientFault | RelayEnd::ClientVanished => None,
         RelayEnd::UpstreamClosed => Some(close_code::UPSTREAM_CLOSED),
         RelayEnd::Idle => Some(close_code::IDLE),
@@ -1084,10 +1153,16 @@ async fn pipe(
         RelayEnd::TooLarge => Some(close_code::TOO_LARGE),
     };
     if let Some(code) = code {
+        // The suspension close carries its reason text (the client keys on the code, as on /api/ws).
+        let reason = if end == RelayEnd::Suspended {
+            crate::state::SUSPENDED_CLOSE_REASON
+        } else {
+            ""
+        };
         let _ = ws_tx
             .send(Message::Close(Some(CloseFrame {
                 code,
-                reason: "".into(),
+                reason: reason.into(),
             })))
             .await;
     }
@@ -1108,7 +1183,10 @@ async fn pipe(
         relay.byte_budget_window.as_secs()
     );
     match end {
-        RelayEnd::ClientClosed | RelayEnd::UpstreamClosed | RelayEnd::Idle => {
+        RelayEnd::ClientClosed
+        | RelayEnd::UpstreamClosed
+        | RelayEnd::Idle
+        | RelayEnd::Suspended => {
             tracing::info!("{line}")
         }
         RelayEnd::ByteCap

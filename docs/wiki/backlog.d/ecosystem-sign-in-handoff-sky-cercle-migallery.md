@@ -47,7 +47,7 @@ push opens the notification list for now.
   opt-out others). Text composed on the device from `contentKey` and counts (Paraglide fr and en).
 - **Tap route**: `/ecosystem/[site]?dest=` in the frontend: mints through `openEcosystemSite` and opens; the push
   `deepLink` is `/ecosystem/migallery?dest=/mes-photos` (never `/mes-photos/confirmer`, off the dest allowlist).
-- **C1, DONE on Canari's side 2026-12-21 (owner delegated it to the lead): register row C43 and section 4, the privacy policy, the DPIA rows. Still before N2's switch: MiGallery's `/cgu`** ([register](../compliance/register-of-processing.md#4-migallery-controller-mitv),
+- **C1, DONE on Canari's side 2026-12-21 (owner delegated it to the lead): register row C43 and section 4, the privacy policy, the DPIA rows. Still before N2's switch: MiGallery's `/cgu`** ([register](../compliance/register-of-processing-migallery-sky-cercle.md#4-migallery-controller-mitv),
   [dpia](../compliance/dpia-migallery-faces.md)).
 - **How to check**: integration tests: same key twice -> one push; unknown `sub` -> counted, no push; category off -> no
   push; full-mode device -> no push; a two-tick import -> one outbox row; withdrawal deletes the ledger rows; a retried

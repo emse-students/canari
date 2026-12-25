@@ -442,6 +442,22 @@ The user name, the directory and the host are kept in the operators' private not
 
 Test: `sudo -u canari ssh <backup-user>@<offsite-host> 'echo ok'`.
 
+### The offsite copy is encrypted: a public key on the host (owner, 2026-12-24)
+
+`backup.sh` encrypts the archive to a gpg PUBLIC key BEFORE it leaves the host and refuses the offsite
+copy (the run fails, nothing is sent) when that key is missing; there is no plain fallback. The
+private key is held off the host and is needed only to restore.
+
+| Item | Where | Notes |
+| --- | --- | --- |
+| `BACKUP_GPG_RECIPIENT_FILE` | the backup account's environment or crontab line; default `$HOME/.config/canari/backup-recipient.pub` (the deploy account's home) | the PUBLIC key only, armored; a file holding a private key is refused |
+| `BACKUP_GPG_RECIPIENT_PUB` | GitHub repository VARIABLE (not a secret), the armored public key | written to the path above by the `Install the backup encryption public key` step of `serve-prod.yml` on every production deploy (refused when empty, not a public key block, or naming a private one; rewritten only on a change). Rotation: replace the variable, then deploy |
+| the key pair | generated OFF the host by the owner | public half set as the variable above; private half stored in two off-host places, never in the repository or a GitHub secret |
+|  `canari-backup-gpg:<hash>` image | built on the host by `docker build` (stdin) from `infrastructure/backup/Dockerfile.gpg`, tag = hash of that file, automatically on first use and after a change | needs registry access once for `alpine` and its `gnupg` package; no host package |
+| `RESTORE_GPG_KEY_FILE`, `RESTORE_GPG_PASSPHRASE_FILE` | exported at restore time only, deleted after | the private key (and its passphrase) for `restore.sh` |
+
+Procedure and key lifecycle: [backup](../docs/wiki/infrastructure/backup.md#encrypted-offsite-copy-2026-12-24).
+
 ## 5. First deployment
 
 **Publish a GitHub Release.** That is the only thing that starts a deploy: `deploy.yml` has no
@@ -497,11 +513,12 @@ restore over a baseline-built database collides (tables exist, and the seeded `s
 
 ## 6. Data restore
 
-From the latest offsite backup:
+From the latest offsite backup (encrypted since 2026-12-24: export `RESTORE_GPG_KEY_FILE`, the
+off-host private key, first, see section 4):
 
 ```bash
 cd /home/canari/canari
-./infrastructure/backup/restore.sh --latest-from-mitv --yes
+RESTORE_GPG_KEY_FILE=<private key file> ./infrastructure/backup/restore.sh --latest-from-mitv --yes
 ```
 
 Restores PostgreSQL (`auth_db`), Garage (media, in `garage_data`/`garage_meta`), media_meta,

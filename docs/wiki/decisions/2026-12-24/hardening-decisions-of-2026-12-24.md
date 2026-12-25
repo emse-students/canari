@@ -22,8 +22,9 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
   messaging. Entry: [build hashes](../../backlog.d/hardening-published-web-build-hashes.md).
 - **(d) Access tokens signed with an asymmetric key**, only the auth service holding the private key.
   Entry: [asymmetric tokens](../../backlog.d/hardening-asymmetric-access-token-signing.md).
-- **(e) Database backups encrypted before leaving the host**, the key held off the host. Entry:
-  [encrypted backups](../../backlog.d/hardening-encrypted-backups-key-off-host.md).
+- **(e) Database backups encrypted before leaving the host**, the key held off the host. Built for `1.12.4`:
+  [encrypted offsite copy](../../infrastructure/backup.md#encrypted-offsite-copy-2026-12-24). The
+  local archive stays plain, by the owner's word ("Chiffrer avant la copie").
 - **(f) Every push in wake mode** (salons and social too, Android and iOS), wake mode becoming the
   client default, so push providers carry no content. Entry:
   [wake mode everywhere](../../backlog.d/hardening-wake-mode-push-everywhere.md).
