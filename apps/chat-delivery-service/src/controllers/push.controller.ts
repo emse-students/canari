@@ -21,6 +21,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import { IsString, MaxLength } from 'class-validator';
 import Redis from 'ioredis';
 import { PushToken } from '../entities/push-token.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
@@ -139,6 +140,37 @@ export const BLIND_BANNER_REFUSALS: ReadonlySet<string> = new Set([
   'exception',
   'unstated',
 ]);
+
+/**
+ * The body of `mls/push/admission-refused`: six short strings (six leaves), so the request-body
+ * budget reads a bound from here. `refusal` is still checked against `PHONE_ADMISSION_REFUSALS` by
+ * the handler (an allowlist, a 400 otherwise).
+ */
+export class AdmissionRefusedPushRequest {
+  @IsString()
+  @MaxLength(256)
+  userId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  deviceId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  groupId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  requesterUserId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  requesterDeviceId!: string;
+
+  @IsString()
+  @MaxLength(64)
+  refusal!: string;
+}
 
 /**
  * The refusals `mls/push/admission-refused` accepts, all saying "this phone is behind its group and
@@ -552,15 +584,7 @@ export class PushController {
   @Post('mls/push/admission-refused')
   async reportAdmissionRefusedPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      requesterUserId: string;
-      requesterDeviceId: string;
-      refusal: string;
-    }
+    @Body() body: AdmissionRefusedPushRequest
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
