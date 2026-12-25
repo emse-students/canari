@@ -938,6 +938,13 @@ jobs:
       - name: Lint Frontend
         run: bash .github/scripts/checks.sh frontend-lint
 
+      # The A/V sync rig on the COMMITTED AAC source (tools/video-av-sync/sources), three runs that must
+      # agree: this job runs on the hosted ubuntu image (google-chrome, no AAC encoder), so only the
+      # copied-audio row runs. It fails when a flash and its beep are more than one output frame apart,
+      # a frame leaves the 30 fps grid, or audio and video end apart.
+      - name: A/V sync rig (committed AAC source)
+        run: bash .github/scripts/checks.sh av-sync
+
       # THE DEAD-CODE RATCHET (2026-11-07): knip's unused files, exports and types, and the
       # translation keys no source names, may only go DOWN against `frontend/dead-code-baseline.json`.
       # A new unused export fails here; a gain must be locked with `--update`. docs/wiki/dead-code.md.
