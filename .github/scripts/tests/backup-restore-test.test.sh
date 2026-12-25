@@ -106,7 +106,7 @@ run_case() {
     "$@" bash "$SCRIPT" >"$CASE/out.log" 2>&1
   RC=$?
 }
-result() { grep "^$1=" "$CASE/restore-test.result" 2>/dev/null | head -1 | cut -d= -f2-; }
+result() { sed -n "s/^$1=//p" "$CASE/restore-test.result" 2>/dev/null; }
 
 # `must_fail NAME PATTERN` - the case must exit non-zero, record `failed`, and name PATTERN.
 must_fail() {

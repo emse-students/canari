@@ -95,7 +95,7 @@ restore_member() {
   local member="$1" db="$2" file="$WORK/$1" owner tables_carried tables_made t carried held
   log "restoring $member into scratch database $db"
   # The dump names its owner role (`ALTER ... OWNER TO x`): created first, or every ALTER fails.
-  owner="$(gzip -dc "$file" | grep -m1 -o 'OWNER TO [^;]*' | sed 's/OWNER TO //; s/"//g')"
+  owner="$(gzip -dc "$file" | grep -o 'OWNER TO [^;]*' | sed -n '1s/OWNER TO //; 1s/"//g; 1p')"
   if [ -n "$owner" ]; then
     psql_in postgres -c "CREATE ROLE \"$owner\" SUPERUSER" >/dev/null 2>&1 || true
   fi

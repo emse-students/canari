@@ -274,10 +274,10 @@ gather() {
   # newest archive last restored into a scratch database, and whether it did. Absent = never run.
   local rt_state="absent" rt_epoch=0 rt_archive="" rt_detail="" rt_file="$BACKUP_DIR/restore-test.result"
   if [ -r "$rt_file" ]; then
-    rt_state="$(sed -n 's/^status=//p' "$rt_file" | head -1)"
-    rt_epoch="$(sed -n 's/^epoch=//p' "$rt_file" | head -1)"
-    rt_archive="$(sed -n 's/^archive=//p' "$rt_file" | head -1)"
-    rt_detail="$(sed -n 's/^detail=//p' "$rt_file" | head -1)"
+    rt_state="$(sed -n 's/^status=//p' "$rt_file")"
+    rt_epoch="$(sed -n 's/^epoch=//p' "$rt_file")"
+    rt_archive="$(sed -n 's/^archive=//p' "$rt_file")"
+    rt_detail="$(sed -n 's/^detail=//p' "$rt_file")"
     case "$rt_state" in ok | failed) : ;; *) rt_state="unreadable" ;; esac
     case "$rt_epoch" in '' | *[!0-9]*) rt_epoch=0 ;; esac
   fi
