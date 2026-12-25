@@ -98,12 +98,14 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
     }) as Conversation;
 
   const deps = (conversations: Map<string, Conversation>, saveConversation = vi.fn()) => ({
-    // Nothing below the early return is reached in these cases, so the MLS service is never asked
-    // anything: a stub that THROWS is the assertion that it is not.
+    // Nothing below the early return is reached in these cases, so the MLS service is asked nothing
+    // beyond which groups are held (a held DM row is confirmed from its tree): a stub that THROWS on
+    // anything else is the assertion that it is not.
     mlsService: new Proxy(
-      {},
+      { getLocalGroups: () => [] as string[] },
       {
-        get() {
+        get(target, prop) {
+          if (prop in target) return target[prop as keyof typeof target];
           throw new Error('the MLS service must not be consulted for a group already known');
         },
       }

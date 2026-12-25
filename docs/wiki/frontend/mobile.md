@@ -399,14 +399,19 @@ readings).
   connection BEFORE writing it and the reader drops every later frame. An ordinary `disconnect()` (1000) still
   reports its `Close` to a live page. The number is the contract between `TauriMlsService.ts` and `GOING_AWAY` in
   the patch.
+- **The plugin's own lifecycle is fixed, not inherited** (2026-12-25, four upstream behaviours found by the review of #2167, all in the `CANARI PATCH` hunks):
+  1. **`send` never holds the registry across an await.** Each writer sits behind its own lock (`Connections`), `send` clones it out and releases the registry before writing, so a stalled send (dead peer, full buffer) blocks only that connection.
+  2. **No frame is lost before the page listens.** `connect` returns the id, the page then calls `addListener`, and the read task was already running: frames read in that gap reached a Channel with no listener, among them the connect-time `pending_welcome_notify` drain (the gateway deletes the key once the send succeeded). The reader now passes every frame through a `FrameGate` that HOLDS it, and the page releases them with one `listening` command (`startNativeFrames`, called right after the first `addListener` in `TauriMlsService`), delivered in order, live afterwards. A refused `listening` means the socket can never deliver: the page drops it and the open fails onto the reconnect ladder. A server that closes before the page listens keeps its frames (the close among them) until `listening`. A page that CLOSES a connection it never listened to (a pause during the connect, a late socket, a refused `listening`) abandons it: `send` of a Close drops the outlet and its held frames (`Outlets::page_closed`), so nothing outlives the abandoned open. `listening` on a connection the page already closed is refused, which `TauriMlsService` reads as the pause's doing (`GatewayOpenAbandonedError`), never as a gateway failure.
+  3. **The writer is removed when the connection ends, not only on `Close`.** A read error or the end of the read stream retires the writer, the leaving mark and the outlet; a destroyed window closes and forgets every connection it opened (`on_window_ready`; a writer stuck in a stalled send is dropped, not waited for; a connect that finishes after its window died releases itself). A leaving mark is re-checked against the registry so a retired id is never re-marked. A page reload is covered by the leaving close above plus the read end.
+  4. **One WARN for a connect that failed**: the caller's, which carries the decision (see the line below).
 - **The line says what the race PROVES, not who won.** The preferred address won: `debug`. Another
   address won while the preferred attempt was still PENDING: `INFO` (`... while the preferred address
   was still pending - lost: ...`) - one lost SYN on a healthy link looks exactly like this, and the
   attempt is dropped before it could fail, so it accuses nothing. The preferred attempt FAILED with an
   error: `WARN` (`... the preferred address FAILED - lost: ...`). A blackholed IPv6, the CALL-WS-V6
   network, therefore shows as one INFO line per connect, and a WARN appears only where the preferred
-  path refused or errored. Every address failing is a WARN; a name that does not resolve (offline) is
-  `debug`, since the page already reports the rejection with its retry.
+  path refused or errored. Every address failing is a WARN on the CHAT path only (`connect(.., accuse = true)`): the name resolved, so the link is up enough, and the page reports the rejection at info as a transport failure - this is the one accusing line. The mail socket passes `accuse = false` and WARNs with its own decision (`connect failed`): one WARN each, never two (2026-12-25). A name that does not resolve (offline) is
+  `debug`.
 - **A connect the page abandoned is CLOSED when it completes** ([nativeSocketConnect.ts](../../../frontend/src/lib/services/nativeSocketConnect.ts)).
   The plugin's `connect` cannot be cancelled: before this, each late completion left an open,
   authenticated socket whose frames reached a listener set nobody would ever add to, and the gateway
@@ -6747,6 +6752,29 @@ send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<pro
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
 
+### The other push entry points answer a typed cause too (1.12.5)
+
+Seven more `Java_fr_emse_canari_*` entry points answered a bare boolean: the key-group join's
+`nativeKeyGroupJoinSettle` and `nativeFinishKeyGroupJoin`, the pending-DB sweep
+`nativeProcessBackgroundTasks`, the outbox mirror's `nativeWriteOutboxMirror`,
+`nativeAppendOutboxJournal` and `nativeFoldOutboxMirror`, and `nativeAppendPushLog`. Each now answers
+ONE token, `ok`, `declined:<cause>` or `failed:<cause>` (`mobile/native_answer.rs`, a closed cause
+enum per entry point), and the Kotlin caller logs the cause it gets (`NativePushAnswer.describe`).
+The cause is chosen where it is thrown, as a type: `finish_key_group_join` and `cleanup_pending_db`
+return a `Failure<Cause>`, and so does the ledger edit under the settle (`with_ledger`: `lock-poisoned`,
+`ledger-unreadable`, `ledger-unwritable`); the outbox mirror's and the push log's inner functions fail
+only from the file system, so their single `io` cause is named at the shim. A string the shim cannot
+build is logged in Rust too (`native_answer::jni_token`), and `NativePushLog` says each distinct
+cause once. `declined` is a refusal that is a FACT, never logged as an
+error: only the settle has one, `slot-moved` (a switch parked the ledger; the state is elsewhere).
+The SAME refusal in the finish is `failed:slot-moved`, because there the server already holds this
+device's leaf. A token outside the entry's sets (a newer build, a null, a cause of another kind or
+entry) is `Unreadable`, said at error with the raw text. The contract is
+`libs/contracts/native-push-answer.cases.json`, read by the Rust test (`native_answer.rs`) and the
+Kotlin one (`NativePushAnswerTest`); an entry point added to one side only fails both. The predicates
+(`nativeForegroundGuardHolds`, `nativePageRingsInApp`) stay booleans: they answer a fact, not a
+success.
+
 ## The Rust half of a push in a killed Android app logs (1.8.4)
 
 **The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
@@ -6781,9 +6809,7 @@ plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`
 `log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
 `set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
 
-**Still open.** The same typed answer as the Welcome join
-([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
-entry points that answer a bare boolean ([entry](../backlog.d/android-native-and-the-tauri-shell.md#p2---the-other-native-entry-points-of-a-push-still-answer-a-bare-boolean-so-kotlin-cannot-say-why-one-failed)).
+**Built since.** The other native entry points that answered a bare boolean answer the same typed token ([above](#the-other-push-entry-points-answer-a-typed-cause-too-1125)).
 
 Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
 a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely

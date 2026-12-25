@@ -1,4 +1,10 @@
 import { Throttle } from '@nestjs/throttler';
+import {
+  CalendarFeedSelectionBodyDto,
+  LydiaAccountBodyDto,
+  PurchaseCompletedBodyDto,
+  ShopCheckoutBodyDto,
+} from './association-bodies.dto';
 import { mayCollect } from './collection-policy';
 import {
   BadRequestException,
@@ -625,7 +631,7 @@ export class AssociationsController {
   @Post('calendar/feed-signature')
   async signCalendarFeedSelection(
     @Headers('x-user-id') userId: string,
-    @Body() body: { campus?: string; formation?: string; associationId?: string }
+    @Body() body: CalendarFeedSelectionBodyDto
   ) {
     const { selection, associationId } = this.subscriptionSelection(body);
     return this.service.signAgendaFeedSelection(userId, selection, associationId);
@@ -642,7 +648,7 @@ export class AssociationsController {
   @Post('calendar/subscription')
   async subscribeCalendarFeed(
     @Headers('x-user-id') userId: string,
-    @Body() body: { campus?: string; formation?: string; associationId?: string }
+    @Body() body: CalendarFeedSelectionBodyDto
   ) {
     const { selection, associationId } = this.subscriptionSelection(body);
     return this.service.subscribeAgenda(userId, selection, associationId);
@@ -659,11 +665,10 @@ export class AssociationsController {
   }
 
   /** The parsed body of a subscription request, or the 400 an empty one gets. */
-  private subscriptionSelection(body: {
-    campus?: string;
-    formation?: string;
-    associationId?: string;
-  }): { selection: SpaceSelection; associationId: string | null } {
+  private subscriptionSelection(body: CalendarFeedSelectionBodyDto): {
+    selection: SpaceSelection;
+    associationId: string | null;
+  } {
     const selection = parseSpaceSelection({ campus: body?.campus, formation: body?.formation });
     // Lower-cased HERE, the one place a selection is built: an upper-case uuid names the same
     // association, and must meet the same `selectionKey` (so the same row, the same link).
@@ -2013,13 +2018,7 @@ export class AssociationsController {
     @Param('id') id: string,
     @Param('productId') productId: string,
     @Headers('x-user-id') userId: string,
-    @Body()
-    body?: {
-      customAmountCents?: unknown;
-      successUrl?: string;
-      cancelUrl?: string;
-      payerEmail?: string;
-    }
+    @Body() body?: ShopCheckoutBodyDto
   ) {
     // Read as `unknown` and checked HERE: an inline body type is never validated, so a fraction or
     // a string reached the bounds check (NaN passes it) and the charge (rounded by `toFixed(2)`).
@@ -2351,8 +2350,7 @@ export class AssociationsController {
   @Post(':id/lydia-account')
   async setLydiaAccount(
     @Param('id') id: string,
-    @Body()
-    body: { lydiaAccountId?: unknown; lydiaDashboardUrl?: unknown; businessPrivateToken?: unknown },
+    @Body() body: LydiaAccountBodyDto,
     @Headers('x-internal-secret') internalSecret: string
   ) {
     assertInternalSecret(internalSecret);
@@ -2409,7 +2407,7 @@ export class AssociationsController {
   @HttpCode(200)
   purchaseCompleted(
     @Param('productId') productId: string,
-    @Body() body: { checkoutId?: unknown; requestId?: unknown; vendorToken?: unknown },
+    @Body() body: PurchaseCompletedBodyDto,
     @Headers('x-internal-secret') internalSecret: string
   ) {
     assertInternalSecret(internalSecret);

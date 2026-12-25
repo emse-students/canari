@@ -30,6 +30,7 @@ function makeMls(overrides: Partial<IMlsService> = {}): IMlsService {
   const built: Record<string, unknown> = {
     getUserGroups: vi.fn().mockResolvedValue([]),
     getLocalGroups: vi.fn().mockReturnValue([]),
+    getEpoch: vi.fn().mockReturnValue(0),
     forgetGroup: vi.fn(),
     persistCheckpoint: vi.fn().mockResolvedValue(undefined),
     getDismissedGroups: vi.fn().mockResolvedValue({ kind: 'listed', groupIds: [] }),

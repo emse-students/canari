@@ -31,6 +31,7 @@
  *   next load already knows nothing of the group.
  */
 
+import { forgetDirectReconfirmations } from './directTree';
 import { MlsStateWriteRefusedError, isCheckpointDeferredByHandOff } from '$lib/utils/hex';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { persistMlsStructuralCheckpoint } from '$lib/mls-client/mlsStatePersisterRegistry';
@@ -85,6 +86,8 @@ export async function dropGroupState(
   // both platforms `forgetGroup` swallows its own failures, so a throw here means the state was
   // never reachable to begin with.
   clearEpochGap(groupId);
+  // The memo of a confirmed direct row describes a tree this device no longer holds.
+  forgetDirectReconfirmations(groupId);
 
   if (checkpoint === 'never-persisted') return;
 

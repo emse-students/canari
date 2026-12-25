@@ -4,26 +4,13 @@
   "unbounded": [],
   "untyped": [
     "AccountErasureRestoreController.replay",
-    "AlumniMergeHookController.accountCreated",
-    "AlumniMergeHookController.push",
-    "AuthController.bindCurrentSessionDevice",
-    "AuthController.oidcCallback",
     "AuthController.restoreAssertion",
     "AuthController.restoreRegistration",
     "BioErasureController.erase",
-    "CanaquizCharacterController.save",
-    "InternalLydiaCashiersController.revokeForErasure",
-    "PaymentController.cancelRequest",
     "PaymentController.createCheckout",
-    "PaymentController.createOnboarding",
-    "PaymentController.requestState",
     "PaymentWebhookController.handleLydiaBusinessWebhook",
     "PaymentWebhookController.handleLydiaRequestCallback",
     "PlatformAdminController.putLydiaContract",
-    "UsersController.mailSenders",
-    "UsersController.mergeAlumniDuplicate",
-    "UsersController.refuseProfileCorrection",
-    "UsersController.requestProfileCorrection",
     "UsersController.setProfile"
   ]
 }

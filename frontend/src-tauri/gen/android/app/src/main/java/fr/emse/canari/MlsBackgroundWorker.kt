@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import fr.emse.canari.push.NativePushAnswer
 import fr.emse.canari.push.SweepFailureLedger
 
 /**
@@ -72,9 +73,10 @@ class MlsBackgroundWorker(context: Context, workerParams: WorkerParameters) :
     /**
      * Prunes `mls_pending.db` under [filesDir] (`background.rs` `cleanup_pending_db`), the same call
      * as iOS's `canari_native_cleanup_pending_db`. It reads neither `mls.bin` nor the push context,
-     * so it is handed neither. True when the sweep completed.
+     * so it is handed neither. Answers a [NativePushAnswer] token: `ok` when the sweep completed, else
+     * `failed:<cause>`.
      */
-    external fun nativeProcessBackgroundTasks(filesDir: String): Boolean
+    external fun nativeProcessBackgroundTasks(filesDir: String): String?
 
     /**
      * Required for expedited workers: provides the foreground notification shown
@@ -102,10 +104,11 @@ class MlsBackgroundWorker(context: Context, workerParams: WorkerParameters) :
         // work reads. Both used to return `Result.retry()`, and three of those raised the "open the
         // app" notice with the app open ([SweepFailureLedger]).
         val outcome: SweepFailureLedger.Outcome = try {
-            if (nativeProcessBackgroundTasks(filesDir)) {
+            val answer = NativePushAnswer.parse(NativePushAnswer.SWEEP, nativeProcessBackgroundTasks(filesDir))
+            if (answer == NativePushAnswer.Outcome.Ok) {
                 SweepFailureLedger.Outcome.Swept
             } else {
-                SweepFailureLedger.Outcome.Failed("native sweep answered false")
+                SweepFailureLedger.Outcome.Failed("native sweep ${NativePushAnswer.describe(answer)}")
             }
         } catch (e: UnsatisfiedLinkError) {
             Log.e(TAG, "doWork: native library not loaded: ${e.message}") // log-safe: message of a system or native call (UnsatisfiedLinkError); this try parses and names no user input

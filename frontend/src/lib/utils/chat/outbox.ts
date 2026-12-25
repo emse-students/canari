@@ -1778,7 +1778,11 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     }
     // THE MAP KEY IS THE ROW'S `id` (chat.md, "One key per conversation"): the key the thread was
     // queued under, or the one a re-key moved it to - no other form of it exists to try.
-    const key = movedKeyOf(conversationId) ?? conversationId;
+    // An EXISTING own row wins over a recorded move (as `homeOfRows` does): a move is only for a key
+    // that no longer has a row.
+    const key = conversations.has(conversationId)
+      ? conversationId
+      : (movedKeyOf(conversationId) ?? conversationId);
     const convo = conversations.get(key);
     if (!convo) return null;
     const idx = convo.messages.findIndex((m) => m.id === messageId && (!requireOwn || m.isOwn));

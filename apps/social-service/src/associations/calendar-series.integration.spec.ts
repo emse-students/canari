@@ -112,6 +112,8 @@ maybe('recurring calendar events against PostgreSQL', () => {
     );
     await q(migration('249_calendar_event_recurrence.sql'));
     await q(migration('249_calendar_event_recurrence.sql'));
+    // Participation (migration 250): the reminders a moved session re-plans live in its table.
+    await q(migration('250_event_participation.sql'));
 
     // A student of N's space (ICM x Saint-Etienne, promo 2024): the agenda is read as a reader reads it.
     await q(
@@ -447,6 +449,39 @@ maybe('recurring calendar events against PostgreSQL', () => {
         (e: { id: string }) => e.id === ev.id
       )
     ).toBe(false);
+  });
+
+  it("a validated move re-plans the reminders of THAT session only; a pending one and a sibling's stay as they were", async () => {
+    const ev = await create({ title: 'Theatre reminders' });
+    await validate(ev.id);
+    const key = (iso: string) => `t${new Date(iso).getTime()}`;
+    const k1 = key('2026-10-19T16:00:00Z');
+    const k2 = key('2026-10-26T17:00:00Z');
+    const sentOf = async (k: string) =>
+      (
+        await q(
+          `SELECT "reminderSentAt" IS NOT NULL AS sent FROM event_participants WHERE "eventId" = $1 AND "occurrenceKey" = $2`,
+          [ev.id, k]
+        )
+      )[0].sent as boolean;
+    for (const k of [k1, k2]) {
+      await q(
+        `INSERT INTO event_participants ("eventId", "occurrenceKey", "userId", "reminderMinutes", "reminderSentAt")
+         VALUES ($1, $2, 'u', 60, now())`,
+        [ev.id, k]
+      );
+    }
+    await service.setCalendarOccurrence(
+      N,
+      ev.id,
+      k2,
+      { scope: 'one', shiftMinutes: 90 },
+      { isGlobalAdmin: true }
+    );
+    // Waiting for the BDE: the agenda still shows the old time, so nothing is re-planned yet.
+    expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, true]);
+    await service.decideCalendarOccurrenceMove(N, ev.id, k2, 'one', 'validate', 'v');
+    expect([await sentOf(k1), await sentOf(k2)]).toEqual([true, false]);
   });
 
   it('validating a pending series validates its moves with it; a series still pending needs no second ask', async () => {

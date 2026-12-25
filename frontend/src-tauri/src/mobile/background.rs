@@ -427,6 +427,7 @@ pub fn decrypt_media_blob(raw_key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Optio
 use crate::commands::storage::{
     BACKGROUND_JOINS_FILE, BACKGROUND_STAGES_FILE, STALE_WELCOME_LEDGER_FILE,
 };
+use crate::mobile::native_answer::{Failure, SweepCause};
 
 /// The most groups the background-join ledger names - far above the joins of one absence. A
 /// capacity, not a clock: a join beyond it is not noted, said at error, and its conversation asks
@@ -2050,8 +2051,10 @@ pub fn parse_outbox_entries_json(json: &str) -> Result<Vec<OutboxEntry>, String>
 }
 
 /// Prunes `mls_pending.db` (exhausted / expired messages). Mirrors `MlsBackgroundWorker`.
-pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
-    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), Failure<SweepCause>> {
+    log::debug!("cleanup_pending_db: sweeping the pending DB");
+    let rt = tokio::runtime::Runtime::new()
+        .map_err(|e| Failure::new(SweepCause::Runtime, e.to_string()))?;
     rt.block_on(async {
         let db_path = files_dir.join("mls_pending.db");
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -2063,7 +2066,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
                     .busy_timeout(std::time::Duration::from_secs(5)),
             )
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Failure::new(SweepCause::Database, e.to_string()))?;
 
         // The app's startup creates the table (`lib.rs`); a sweep that runs before any start on this
         // install has nothing to prune, which is a fact to read, not a DELETE to watch fail.
@@ -2072,7 +2075,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
         )
         .fetch_optional(&pool)
         .await
-        .map_err(|e| format!("schema read: {e}"))?;
+        .map_err(|e| Failure::new(SweepCause::Database, format!("schema read: {e}")))?;
         if has_table.is_none() {
             log::debug!("cleanup_pending_db: no pending table yet - nothing to prune");
             return Ok(());
@@ -2089,7 +2092,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
             .bind(cutoff_attempt_ns)
             .execute(&pool)
             .await
-            .map_err(|e| format!("exhausted-row prune: {e}"))?;
+            .map_err(|e| Failure::new(SweepCause::Database, format!("exhausted-row prune: {e}")))?;
 
         let cutoff_ns: i64 = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2100,9 +2103,9 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
             .bind(cutoff_ns)
             .execute(&pool)
             .await
-            .map_err(|e| format!("expired-row prune: {e}"))?;
+            .map_err(|e| Failure::new(SweepCause::Database, format!("expired-row prune: {e}")))?;
 
-        Ok::<(), String>(())
+        Ok::<(), Failure<SweepCause>>(())
     })
 }
 

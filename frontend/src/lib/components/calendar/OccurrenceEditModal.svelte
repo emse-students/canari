@@ -109,7 +109,13 @@
   }
 </script>
 
-<Modal {open} title={m.calendar_occurrence_modal_title()} maxWidth="max-w-lg" {onClose}>
+<Modal
+  {open}
+  title={m.calendar_occurrence_modal_title()}
+  variant="form"
+  maxWidth="max-w-lg"
+  {onClose}
+>
   <div class="flex flex-col gap-4" data-occurrence-form>
     <div class="space-y-1.5">
       <span class="text-text-main ml-1 block text-sm font-bold">
@@ -167,8 +173,9 @@
     {#if error}
       <p class="text-red-err text-sm" role="alert" data-occurrence-error>{error}</p>
     {/if}
-
-    <div class="flex flex-wrap items-center justify-between gap-2">
+  </div>
+  {#snippet footer()}
+    <div class="flex w-full flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap gap-2">
         <Button variant="danger-outline" size="compact" onclick={cancelSessions} disabled={saving}>
           {scope === 'following'
@@ -185,5 +192,5 @@
         {m.calendar_occurrence_save_button()}
       </Button>
     </div>
-  </div>
+  {/snippet}
 </Modal>

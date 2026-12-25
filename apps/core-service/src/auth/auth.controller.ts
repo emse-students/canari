@@ -20,6 +20,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { BindDeviceBodyDto, OidcCallbackBodyDto } from './auth-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -80,24 +81,6 @@ import { RefusalCode, refusalBody } from '../common/refusal-codes';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
 import { isAccessTokenType } from './access-token-type';
-
-interface OidcCallbackDto {
-  code: string;
-  redirect_uri: string;
-  /**
-   * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
-   * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  code_verifier?: string;
-  /**
-   * The person ticked "ordinateur de passage" before leaving for MiConnect (owner decision of
-   * 2026-12-03): this computer is not theirs, so the session is a passing one and its device ends with
-   * it (`AuthSession.visitor`, docs/wiki/visitor-sign-in.md). Absent or false: an ordinary sign-in.
-   */
-  visitor?: boolean;
-}
 
 /**
  * The typed refusals of `POST /auth/oidc/callback` when MiConnect will not redeem the code. The
@@ -164,11 +147,6 @@ interface SessionDto {
   deviceId: string | null;
   /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
   visitor: boolean;
-}
-
-/** Body of `PUT /auth/sessions/current/device`. */
-interface BindDeviceDto {
-  deviceId?: unknown;
 }
 
 /** Body of `POST /auth/restore/registration`. */
@@ -733,7 +711,7 @@ export class AuthController {
   @Post('oidc/callback')
   @HttpCode(200)
   async oidcCallback(
-    @Body() body: OidcCallbackDto,
+    @Body() body: OidcCallbackBodyDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<
@@ -1574,7 +1552,7 @@ export class AuthController {
   @HttpCode(200)
   async bindCurrentSessionDevice(
     @Req() req: Request,
-    @Body() body: BindDeviceDto
+    @Body() body: BindDeviceBodyDto
   ): Promise<{ bound: true }> {
     const { userId } = await this.requireAccessToken(req);
     const sessionId = this.currentSessionId(req);

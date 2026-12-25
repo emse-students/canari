@@ -2689,7 +2689,7 @@ The notice `lydia_refund_issued` is switched on: its floor (`1.5.3`) is below `m
 
 ### Fixed - the media cache obeys the limit the member chose, and Settings shows used / limit
 
-Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-client-download.md). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)).
+Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-client-download.md). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/services/media-retention.md#re-upload-after-a-retention-purge)).
 
 ### Docs - the Mi 9T readings of 1.10.1 are taken
 

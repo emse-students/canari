@@ -9,6 +9,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { AlumniAccountCreatedBodyDto, AlumniMergePushBodyDto } from './users-bodies.dto';
 import { timingSafeEqual } from 'node:crypto';
 import { ALUMNI_MERGE_SUBJECT_RE } from '../auth/handoff/handoff-token';
 import { AlumniMergeService } from './alumni-merge.service';
@@ -62,16 +63,7 @@ export class AlumniMergeHookController {
   @HttpCode(200)
   push(
     @Headers(ALUMNI_MERGE_HOOK_SECRET_HEADER) secret: string | undefined,
-    @Body()
-    body:
-      | {
-          duplicateUuid?: unknown;
-          targetUuid?: unknown;
-          mergeId?: unknown;
-          duplicateSubject?: unknown;
-          targetSubject?: unknown;
-        }
-      | undefined
+    @Body() body: AlumniMergePushBodyDto
   ) {
     assertAlumniMergeHookSecret(secret);
     const { duplicateUuid, targetUuid, mergeId, duplicateSubject, targetSubject } = body ?? {};
@@ -113,7 +105,7 @@ export class AlumniMergeHookController {
   @HttpCode(200)
   async accountCreated(
     @Headers(ALUMNI_MERGE_HOOK_SECRET_HEADER) secret: string | undefined,
-    @Body() body: { accountUuid?: unknown } | undefined
+    @Body() body: AlumniAccountCreatedBodyDto
   ) {
     assertAlumniMergeHookSecret(secret);
     const accountUuid = body?.accountUuid;
