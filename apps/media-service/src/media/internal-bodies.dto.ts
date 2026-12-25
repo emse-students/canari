@@ -136,6 +136,21 @@ export class InitChunkedUploadBodyDto extends RetentionClassBodyDto {
   totalBytes?: unknown;
 }
 
+/**
+ * `{ retentionClass, totalBytes, partBytes, header, encoding }`: the opening of a streamed upload
+ * session. `header` is the 20 public header bytes as a hex string, a scalar the service parses.
+ */
+export class InitUploadSessionBodyDto extends InitChunkedUploadBodyDto {
+  @IsOptional()
+  partBytes?: unknown;
+
+  @IsOptional()
+  header?: unknown;
+
+  @IsOptional()
+  encoding?: unknown;
+}
+
 /** `{ chatReelDays, idleFileDays }`: the retention durations social-service hands over. */
 export class RetentionChangedBodyDto {
   @IsOptional()
