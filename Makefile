@@ -422,6 +422,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/image-scan-allowlist.test.mjs
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
+	@bash .github/scripts/tests/backup-encryption.test.sh
+	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh
 	@bash .github/scripts/tests/backup-sources.test.sh
 	@bun .github/scripts/tests/no-nul-in-source.test.mjs
