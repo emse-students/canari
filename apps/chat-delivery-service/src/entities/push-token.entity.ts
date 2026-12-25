@@ -95,27 +95,14 @@ export class PushToken {
   sessionId: string | null;
 
   /**
-   * Whether this device's binary understands a content-free wake-up push (migration 045).
-   *
-   * Written on EVERY `POST /mls/push/register`, false unless `wakeVersion >= 1` (a `wake: true`-only body writes false since WP-W3c step 1): an old build
-   * and a downgrade are never sent a frame they would drop.
-   *
-   * READ BY NOTHING since WP-W3c step 1 (2026-12-22): `wakeVersion` replaced it (migration 046).
-   * Still written (`wakeVersion >= 1`) for one release, so a rollback to `1.12.1` (which reads it)
-   * sends the same pushes; dropped by its own held migration, once that release has shipped.
-   */
-  @Column({ type: 'boolean', default: false })
-  wakeCapable: boolean;
-
-  /**
    * Which content-free wake this device's binary understands (migration 046): 0 none, 1 the MLS
-   * frame wake (what `wakeCapable = true` says), 2 the envelope wake too (`push_envelope`). The
+   * the MLS frame wake, 2 the envelope wake too (`push_envelope`). The
    * versions are cumulative - a binary at 2 understands 1.
    *
    * Written on EVERY `POST /mls/push/register`, 0 unless the body says otherwise. The ONE reader of
    * the capability: an MLS frame is sent as a wake at `>= 1`, a `sendPushToUser` push at `>= 2`,
-   * both only while `platform_config.push_mode = 'wake'`. `wakeCapable` is still written beside it,
-   * for a rollback to a server that reads it, until its own held migration drops it (WP-W3c).
+   * both only while `platform_config.push_mode = 'wake'`. The legacy boolean column `wakeCapable` (migration 045) is no longer
+   * mapped nor written (WP-W3c step 2); its held drop migration follows.
    */
   @Column({ type: 'integer', default: 0 })
   wakeVersion: number;

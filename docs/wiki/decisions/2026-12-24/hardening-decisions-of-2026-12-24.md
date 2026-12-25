@@ -30,7 +30,7 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
   [wake mode everywhere, built 2026-12-24](../../protocols/content-free-push.md#12-every-push-in-wake-mode-owner-2026-12-24); the full-path retirement stays in [WP-W7](../../backlog.d/push-payloads-w7-retire-the-full-path.md).
 - **(g) A discreet "Ce que voit le serveur" page** linked from the privacy policy, never pushed to
   users, and no user-facing text says "chiffre" where the server holds the key. Entry:
-  [what the server sees](../../backlog.d/hardening-what-the-server-sees-page.md).
+  [what the server sees](../../../user-guide/ce-que-voit-le-serveur.md), built 2026-12-24.
 - **(h) Kept as they are:** the association vault, the personal notepad, the Lydia key storage. The
   notepad key stays server-side by design so a forgotten PIN never loses notes (principle 2); its code
   comment and the vault description now say exactly that.

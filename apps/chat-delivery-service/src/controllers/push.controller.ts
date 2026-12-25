@@ -49,7 +49,7 @@ import {
   buildWakeFrameAnswer,
   type WakeAnswer,
 } from '../services/push-payload';
-import { MLS_WAKE_VERSION, parseWakeVersion } from '../utils/push-mode';
+import { parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { cutDeviceId } from '../utils/log-repeat';
@@ -654,8 +654,8 @@ export class PushController {
 
     // WHICH WAKE THIS BINARY UNDERSTANDS, written on every registration and 0 unless said: unlike
     // the locale, an absent field is a statement - the build predates the wake handler (or is a
-    // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`. `wakeCapable`
-    // is still written beside it for one release, read by nothing (WP-W3c step 1).
+    // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`, the only column
+    // (the old boolean `wakeCapable` is no longer written, WP-W3c step 2).
     const declared = parseWakeVersion(body);
     if (declared.malformed) {
       this.logger.warn(
@@ -674,7 +674,6 @@ export class PushController {
       );
     }
     const wakeVersion = declared.version;
-    const wakeCapable = wakeVersion >= MLS_WAKE_VERSION;
 
     // WHICH GROUP CALL THIS BINARY SPEAKS (migration 050), written on every registration and 0
     // unless said, like the wake: an old build is never rung for a group call it would break.
@@ -712,7 +711,6 @@ export class PushController {
             platform,
             pushSecret,
             sessionId,
-            wakeCapable,
             wakeVersion,
             groupCallVersion,
             ...(voipToken !== undefined ? { voipToken } : {}),

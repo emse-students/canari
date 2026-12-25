@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount } from 'svelte';
+import { INLINE_CODE_CLASS } from '$lib/utils/inlineCodeClass';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
@@ -60,6 +61,7 @@ describe('MessageTextBody inline formatting', () => {
     expect(el.querySelector('p')!.textContent).toBe('gras ital barre code fin');
     expect(el.querySelector('[data-inline-format="bold"]')!.className).toContain('font-bold');
     expect(el.querySelector('[data-inline-format="code"]')!.className).toContain('font-mono');
+    expect(el.querySelector('[data-inline-format="code"]')!.className).toContain(INLINE_CODE_CLASS);
   });
 
   it('nests: one element carrying both styles', () => {
