@@ -496,7 +496,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'user-42', undefined);
 
     expect(service.isAssociationSuperAdminOf).toHaveBeenCalledWith('user-42', 'asso1');
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false, false);
   });
 
   it('refuses MANAGE_ASSO in the BDE of a space the association does not reach', async () => {
@@ -514,7 +514,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'admin', 'true');
 
     expect(service.isAssociationSuperAdminOf).not.toHaveBeenCalled();
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true, false);
   });
 
   // Owner, 2026-11-02: an institution is the global admin's to delete, as it is theirs to create.
@@ -535,7 +535,7 @@ describe('AssociationsController delete tier', () => {
 
     await controller.remove('asso1', 'user-42', undefined);
 
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false, false);
   });
 
   it('lets a global admin delete an institution', async () => {
@@ -544,7 +544,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'admin', 'true');
 
     expect(service.findById).not.toHaveBeenCalled();
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true, false);
   });
 });
 
