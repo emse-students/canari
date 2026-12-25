@@ -61,14 +61,12 @@ snapshot="$TMP/prod.env"
 for n in $(printf '%s\n%s\n' "$manifest_prod" "$classified" | sort -u); do
   printf '%s=value-of-%s\n' "$n" "$n" >>"$snapshot"
 done
-# The three that matter here, with values that must not survive.
+# LYDIA_ENV matters here; the Provider pair is no variable any more (it lives in the database).
 # (grep and mv rather than `sed -i`, whose in-place flag differs between GNU and BSD sed.)
-grep -vE '^(LYDIA_ENV|LYDIA_PROVIDER_TOKEN|LYDIA_PROVIDER_PRIVATE_TOKEN)=' "$snapshot" >"$snapshot.new"
+grep -vE '^LYDIA_ENV=' "$snapshot" >"$snapshot.new"
 mv "$snapshot.new" "$snapshot"
 {
   printf 'LYDIA_ENV=production\n'
-  printf 'LYDIA_PROVIDER_TOKEN=SECRET-PUBLIC-PAIR\n'
-  printf 'LYDIA_PROVIDER_PRIVATE_TOKEN=SECRET-PRIVATE-PAIR\n'
 } >>"$snapshot"
 
 log="$TMP/run.log"
@@ -78,18 +76,6 @@ else
   fail "the script refused the snapshot: $(tail -3 "$log" | tr '\n' ' ')"
 fi
 out="$TMP/infrastructure/.env"
-
-if [ -f "$out" ] && grep -q '^LYDIA_PROVIDER_TOKEN=$' "$out" && grep -q '^LYDIA_PROVIDER_PRIVATE_TOKEN=$' "$out"; then
-  pass "both Lydia Provider tokens are written EMPTY"
-else
-  fail "a Lydia Provider token was carried from production into the local .env"
-fi
-
-if [ -f "$out" ] && ! grep -q 'SECRET-PUBLIC-PAIR\|SECRET-PRIVATE-PAIR' "$out" "$TMP/frontend/.env" "$log"; then
-  pass "no production Lydia token value appears in either .env or in the script's output"
-else
-  fail "a production Lydia token value reached a local file or the log"
-fi
 
 if [ -f "$out" ] && grep -q '^LYDIA_ENV=homologation$' "$out" && [ "$(grep -c '^LYDIA_ENV=' "$out")" -eq 1 ]; then
   pass "LYDIA_ENV is homologation locally, once, whatever production's .env says"

@@ -22,14 +22,11 @@ refused paste keeps the previous value.
 2. **Masked + verified.** A stored secret is never shown again: the screen draws its last four
    characters, when it was changed, by whom, and the result and date of the last check against Lydia.
    (The vendor token is public and drawn whole.)
-3. **The database is the ONE source** of the Provider pair. The first READ of the pair that the
-   vault ANSWERS as empty moves the current env pair into it (`LydiaVault.healedProviderPair`, see the
-   deploy-race paragraph below; the boot call of `seedFromEnv` is only an early attempt, and the vault writes the pair
-   together, under a table lock, only when it holds NO Provider row - so a pasted public token is never
-   paired with the env private token, and two instances booting together seed once);
-   from then on nothing reads the env values: `LydiaPaymentProvider` takes a credentials source and asks
-   the vault at EVERY call. There is no fallback from the vault to the env (a fallback is a signal, never
-   a path). Sealed like the Business keys: AES-256-GCM, `common/secret-box.ts`, HKDF from
+3. **The database is the ONE source** of the Provider pair. `LydiaPaymentProvider` takes a credentials
+   source and asks the vault at EVERY call; nothing reads the `LYDIA_PROVIDER_*` environment values
+   (the one-shot seed that moved them into an empty vault was deleted on
+   2026-12-25, see the last section). There is no fallback from the vault to the env (a fallback is a
+   signal, never a path). Sealed like the Business keys: AES-256-GCM, `common/secret-box.ts`, HKDF from
    `LYDIA_KEY_ENCRYPTION_SECRET`, additional data `platform:<kind>`.
 4. **Tested before taken.** A pasted value is checked against Lydia with a call that changes nothing;
    a refused value is stored nowhere and the previous one stays (typed 422 `LYDIA_CREDENTIAL_REFUSED`,
@@ -97,29 +94,20 @@ refused paste keeps the previous value.
    is anonymised with the account, like `actor`. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
 
-## The seed decides from a vault answer, never from the boot (2026-12-24)
+## The seed, and its removal (2026-12-24, 2026-12-25)
 
-Dev on `1.12.3-alpha.3`: core-service booted 10 s before the new social-service replica, the old replica
-(no `provider-pair` route yet) answered 404, the one boot call logged and ended, and the vault stayed
-empty (`isConfigured()` is false on an empty vault, so Lydia payments were OFF there). Production would
-have raced the same way: the two services roll independently. The fix is at the cause: EVERY reader of
-the pair (a payment, the daily check, the admin screen) goes through `LydiaVault.healedProviderPair`,
-which seeds from the env when the vault ANSWERS "no public token" and an env pair exists. A 404 or a
-transport failure THROWS (it is not "empty") and ends nothing: the next read asks again, with no timer
-and no retry loop. The vault still writes under its lock only when it holds no Provider row, so two
-instances, or a read racing an admin paste, never overwrite. Only the caller whose seed WROTE logs the accusing line (N concurrent readers log it once). A seed refused while the vault still has no public token means a private-only row exists (a private token pasted alone): that definite answer is remembered, ONE error says payments are off until an admin pastes the public token, and no further seed is posted until a read shows a public token (filling only the public half would pair the env public token with another Provider's private one). Chosen over moving the seed into
-social-service because the env pair lives in core-service's environment only.
-
-## What the lead removes next (owner-only files untouched here)
-
-The env lines are still rendered (they feed the one-shot seed). After production and dev have seeded
-(the screen shows each token "set", last four visible), the follow-up
-([backlog](../../backlog.d/lydia-credentials-follow-up.md)) deletes `seedFromEnv`, the
-`LYDIA_PROVIDER_TOKEN` and `LYDIA_PROVIDER_PRIVATE_TOKEN` rows of `infrastructure/deploy/env-manifest.tsv`
-(and the `DEV_` twins), the compose lines, `render-env.sh`'s mentions, the `serve-prod.yml` and
-`serve-dev.yml` secret lines, `.env.example` and the MIGRATION.md rows, and the GitHub secrets. If any
-owner-only file (`deploy-environment.sh`, `release-preflight.sh`, `migration-approvals.txt`...) names
-them, the follow-up PR body says exactly which line.
+Dev on `1.12.3-alpha.3`: core-service booted before the new social-service replica, the old replica
+answered 404, the one boot call gave up and the vault stayed empty (Lydia payments OFF there). The fix
+was at the cause: every reader of the pair seeded from the env when the vault ANSWERED empty, and a 404
+or transport failure threw (it is not "empty"). That seed is GONE: owner, 2026-12-25, the platform admin
+manages everything Lydia (keys, dissociation, validation, Responsable) directly, as a recovery power,
+and this change removed `seedFromEnv`, `LydiaVault.healedProviderPair`, social-service's
+`seedProviderPair` and its `provider-seed` route, and every `LYDIA_PROVIDER_TOKEN` /
+`LYDIA_PROVIDER_PRIVATE_TOKEN` line (manifest rows, compose, `serve-*.yml`, `.env.example`, MIGRATION,
+`env-from-prod.sh`, their tests). The boot now only READS the vault: no Provider public token stored
+is one ERROR (payments are off until an admin pastes the pair on Admin > Plateforme). An estate whose
+vault is still empty needs that paste before payments work. The owner-only files name none of the
+variables (checked 2026-12-24).
 
 ## Not done here, and why
 
