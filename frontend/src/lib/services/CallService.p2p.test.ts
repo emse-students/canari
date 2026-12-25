@@ -23,6 +23,7 @@ import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { cappedReconnectDelayMs } from '$lib/utils/reconnectBackoff';
 import { CallE2eSetupError, CallE2eUnsupportedError } from '$lib/utils/callFailure';
 import { m } from '$lib/paraglide/messages';
+import { clearAccountSuspension, isAccountSuspended } from '$lib/stores/accountSuspension';
 import { announceConversationRetired } from '$lib/utils/chat/conversationRetiredEvents';
 import { announceGroupRemoved } from '$lib/utils/chat/groupFollowers';
 import { flushMacrotask } from '../../test/flush';
@@ -337,6 +338,11 @@ class FakeSocket {
   }
   deliver(frame: unknown) {
     this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+  /** The relay closes the socket with `code` and a Close frame. */
+  shut(code: number) {
+    this.readyState = 3;
+    this.onclose?.({ code });
   }
   /** The network drops the socket: no Close frame from either side, the browser reports 1006. */
   drop() {
@@ -3756,6 +3762,23 @@ describe('a network blip does not end the call', () => {
     expect(FakeSocket.instances).toHaveLength(1 + CALL_SIGNALLING_RESUME_ATTEMPTS);
   });
 
+  it('a 4403 close from the relay notes the suspension and dials no resume', async () => {
+    const service = new CallService(fakeMls);
+    await connectedCaller(service);
+    try {
+      FakeSocket.instances[0].shut(4403);
+      await settle();
+
+      expect(isAccountSuspended()).toBe(true);
+      expect(['ended', 'idle']).toContain(get(service.callState));
+      // The same drop with any other code resumes (above); the suspension dials nothing.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeSocket.instances).toHaveLength(1);
+    } finally {
+      clearAccountSuspension();
+    }
+  });
+
   it('ends the call at once when the relay ANSWERS that the seat is gone', async () => {
     const service = new CallService(fakeMls);
     await connectedCaller(service);
@@ -5658,7 +5681,7 @@ describe('the call report (port of #2011, 2026-10-21)', () => {
 });
 
 /**
- * AN ANSWER ON THE NATIVE RING JOINS WITH NO INVITE (calls.md, "An answer from the ring joins on the
+ * AN ANSWER ON THE NATIVE RING JOINS WITH NO INVITE (calls-answer-from-ring.md, "An answer from the ring joins on the
  * ring's facts", "The answer joins on its own group"). Driven through the real `pendingCallAccept`
  * gate and the real `acceptCall`: the screen at once, the room token / ICE / microphone once MLS is
  * up, and the keys and the "answered" notice once the call's own group is at the server's epoch.

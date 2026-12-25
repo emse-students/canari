@@ -653,7 +653,7 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
       expect(byReader.get('s2')).toEqual(
         expect.objectContaining({
           actorName: '',
-          legacyBody: 'Une publication qui fait réagir votre espace',
+          legacyBody: 'Une publication qui fait réagir ton espace',
         })
       );
       expect(byReader.get('s2')?.count).toBeUndefined();

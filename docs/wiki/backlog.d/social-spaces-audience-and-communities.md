@@ -1,6 +1,6 @@
 ## P2 - Social spaces: audience, governance, community locks and moderation journal
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -42,19 +42,14 @@ Moved out of `1.7.0` by the owner on 2026-11-16
 ([decisions](../decisions/owner-decisions-of-2026-11-16.md#decided-the-evening-of-2026-11-16)): the "Envoyer à..."
 list can draw salon rows (the share picker's rows,
 [reels-in-chat section 22](../frontend/modules/reels-in-chat.md#22-the-two-paths-owner-2026-11-16)),
-but the reel sheet lists none and a salon's camera takes photos only until this ships
+which the reel sheet did not list and a salon's camera could not film until the build below
 ([2.3](../frontend/modules/reels-in-chat.md#23-salons), [15.4](../frontend/modules/reels-in-chat.md#154-a-moderators-delete-in-one-place-erases-the-file-everywhere)).
 
-**Built since (RC-14, #2898):** migration `122_channel_message_reel_media_id.sql` (the salon row declares `reelMediaId`, `channel.service.ts:5992`) and the moderator's delete purging through `chat-reel-purge` with the ownership allowlist (`ChatReelMediaClient`, `channel.service.ts:7841`).
+**Built since (RC-14, #2898):** migration `122_channel_message_reel_media_id.sql` (the salon row declares `reelMediaId`) and the moderator's delete purging through `chat-reel-purge` with the ownership allowlist.
 
-What is left:
+**Built (2026-12-24, [section 23](../frontend/modules/reels-in-chat.md#23-what-the-salon-package-rc-8-built-2026-12-24)):** the client salon send of a reel (a salon attachment, its raw take encoded once, uploaded as `chat-reel`, the file declared on the post), the salon rows of the sheet where the member may post, the salon's own camera, and the download question settled (any signed-in account may fetch the opaque blob, accepted and pinned by a spec).
 
-- **The client salon send of a reel** (RC-8): a reel `MediaMsg` into a salon, the `chat-reel` class, the salon declaration the server already accepts. `ChatArea.svelte:2913` still passes `reelMessages={!isChannel}`.
-- **The salon media-download access check**: a salon reel is served only to a member of that salon (not verified in code; RC-0 left it open).
-- **The salon rows in the sheet** (15.8): listed where the member holds `SEND_MESSAGES`, is not muted
-  in the community and the salon is not read-only for them; `reelMessages = !isChannel` lifted for a
-  salon that passes; the salon readings of 21.4 (a salon target, a salon moderator's purge read as a
-  tombstone in a DM).
+**Reading owed, on the first pre-release carrying it (Mi 9T and dev web; prose, not a stable gate):** a salon target, and a salon moderator's purge - the steps are the last paragraph of section 23. Left after it: one file shared between the salons, the DMs and the feed of a single press (a salon uploads its own today).
 
 ### P2 - a community's own moderation leaves no trace its co-moderators can read
 

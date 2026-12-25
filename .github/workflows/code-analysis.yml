@@ -61,16 +61,6 @@ on:
         default: full
         type: string
 
-      # WHERE THE SHORT JOBS OF THIS FILE RUN (the secret scan, the lockfile guards, the npm audits):
-      # a JSON runner label, decided ONCE by `ci-runner.sh` in `ci.yml`'s `changes` job and passed
-      # in. The default is hosted, so `scheduled.yml` (a cron, never routed) needs no change. The long
-      # jobs here (CodeQL, cargo audit, the image scan) keep a literal `ubuntu-24.04`.
-      runner:
-        description: 'JSON runner label of the short jobs, from ci-runner.sh.'
-        required: false
-        default: '"ubuntu-24.04"'
-        type: string
-
 jobs:
   codeql:
     name: CodeQL Security Analysis
@@ -144,7 +134,7 @@ jobs:
   secret-scan:
     name: Scan for Secrets
     if: inputs.scope == 'all' || inputs.scope == 'code'
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -162,13 +152,6 @@ jobs:
         with:
           path: ./
           extra_args: --debug --only-verified
-
-      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
-      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
-      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
-      - name: Clean the box (tool cache and home)
-        if: ${{ always() && runner.environment == 'self-hosted' }}
-        run: bash .github/scripts/box-cleanup.sh
 
   # This job could not fail until 2026-08-26: every step carried `continue-on-error: true`,
   # including the audits themselves, so a vulnerable dependency produced a green tick. It was
@@ -190,7 +173,7 @@ jobs:
   guards:
     name: Guard the committed lockfiles
     if: inputs.scope == 'all' || inputs.scope == 'code'
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -230,14 +213,6 @@ jobs:
       - name: Guard the Tauri JS/Rust version parity
         run: bash .github/scripts/checks.sh tauri-parity
 
-      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
-      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
-      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
-      - name: Clean the box (tool cache and home)
-        if: ${{ always() && runner.environment == 'self-hosted' }}
-        run: bash .github/scripts/box-cleanup.sh
-
-
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # ONE JOB PER TREE, AND THAT IS THE WHOLE PERFORMANCE FIX
   #
@@ -264,7 +239,7 @@ jobs:
   npm-audit:
     name: npm audit (${{ matrix.tree }})
     if: inputs.scope == 'all' || inputs.scope == 'dependencies'
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
@@ -473,13 +448,6 @@ jobs:
           fi
           # shellcheck disable=SC2086
           bash .github/scripts/ignored-advisories-still-reported.sh "$unignored" $ignored
-
-      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
-      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
-      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
-      - name: Clean the box (tool cache and home)
-        if: ${{ always() && runner.environment == 'self-hosted' }}
-        run: bash .github/scripts/box-cleanup.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE CONTAINER IMAGES, WHICH NO AUDIT ABOVE READS (2026-10-23)

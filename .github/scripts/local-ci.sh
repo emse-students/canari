@@ -65,7 +65,7 @@ boot-nest-apps                     ci-only   boots each service on PostgreSQL, R
 test-social-integration            ci-only   integration specs on PostgreSQL and Redis
 test-chat-delivery-integration     ci-only   integration specs on PostgreSQL
 test-typescript-backend            split     tsc --noEmit (typecheck, specs included) per service at push; lint, build and the jest suites in CI only
-test-frontend                      split     frontend-lint-changed (the files of the range) at push; the whole-tree lint, svelte-check, vitest, dead-code and frontend-build in CI only
+test-frontend                      split     frontend-lint-changed (the files of the range) at push; the whole-tree lint, svelte-check, vitest, av-sync (one run in the full plan, three in CI), dead-code and frontend-build in CI only
 test-frontend-shards               ci-only   the whole vitest suite in shards (no local run: the push no longer reaches vitest)
 test-android                       ci-only   android-unit-tests.sh: a Gradle run
 compile-android-app                ci-only   needs the Android SDK and NDK
@@ -384,6 +384,7 @@ push_plan() {
   elif [ "$(scope frontend)" = "true" ]; then
     echo "frontend-generated|bash .github/scripts/local-ci.sh generated"
     echo "frontend-lint|bash .github/scripts/checks.sh frontend-lint"
+    echo "av-sync|AV_SYNC_RUNS=1 bash .github/scripts/checks.sh av-sync"
     if [ -n "$base" ]; then
       echo "frontend-test|bash .github/scripts/checks.sh frontend-test-related $base"
     else
@@ -590,6 +591,7 @@ push_path_rules() {
   rule '^(\.github/|Makefile$)' "$all_changed" ci-definition bash .github/scripts/local-ci.sh ci-definition
   rule '^(frontend/src|apps/[^/]+/src)/.*\.ts$' "$staged" duplicates bash .github/scripts/local-ci.sh duplicates
   rule '^apps/[^/]+/src/migrations/' "$all_changed" migration-numbers bun "$t/migration-numbers.test.mjs"
+  rule '^apps/[^/]+/src/(migrations/|.*\.entity\.ts$)' "$all_changed" migration-drop-column bun "$t/migration-drop-column.test.mjs"
   rule '^infrastructure/|Dockerfile' "$staged" image-scan-allowlist bun "$t/image-scan-allowlist.test.mjs"
   return 0
 }
@@ -602,6 +604,7 @@ mode_ci_definition() {
   local t=.github/scripts/tests
   bun "$t/changes-outputs.test.mjs"
   bun "$t/ios-compile-job.test.mjs"
+  bun "$t/macos-never-started-rerun.test.mjs"
   bun "$t/ci-passed-gate.test.mjs"
   bun "$t/action-pins.test.mjs"
   bun "$t/app-token-permissions.test.mjs"

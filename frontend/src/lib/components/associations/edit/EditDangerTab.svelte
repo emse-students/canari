@@ -6,9 +6,11 @@
   import { m } from '$lib/paraglide/messages';
   import { wordingFor, type AssociationKind } from '$lib/associations/kindWording';
   import { dependencyRefusalMessage } from '$lib/associations/dependencies';
+  import { audienceRefusalMessage } from '$lib/associations/audienceRefusal';
   import { SocialApiError } from '$lib/associations/api';
   import { LYDIA_CASHIER_SOCIAL_REFUSAL } from '$lib/associations/lydiaCashierCodes';
   import { Log } from '$lib/utils/Log';
+  import { isGlobalAdmin } from '$lib/stores/user';
 
   interface Props {
     asso: Association;
@@ -54,7 +56,9 @@
     try {
       onUpdated(await updateAssociation(asso.id, { archived: next }));
     } catch (err) {
-      error = m.common_save_error();
+      Log.d('asso.danger.archive failed', err);
+      // Unarchiving can be refused as "name taken": the sentence says so.
+      error = audienceRefusalMessage(err) ?? m.common_save_error();
     } finally {
       archiving = false;
     }
@@ -73,6 +77,14 @@
       onDeleted();
     } catch (err) {
       Log.d('asso.danger.delete failed', err);
+      if (
+        err instanceof SocialApiError &&
+        err.code === LYDIA_CASHIER_SOCIAL_REFUSAL.LIVE_ON_DELETE &&
+        isGlobalAdmin()
+      ) {
+        await handleDeleteOverride();
+        return;
+      }
       // A BDE with dependents is the platform admin's to delete (`DEPENDENCY_DELETE_ADMIN_ONLY`).
       // A Lydia Business that still lists cashiers to remove (`LYDIA_CASHIERS_LIVE`): remove them first.
       error =
@@ -82,6 +94,34 @@
           : err instanceof SocialApiError && err.code === LYDIA_CASHIER_SOCIAL_REFUSAL.IN_FLIGHT
             ? m.asso_lydia_cashier_err_in_flight()
             : m.common_delete_error());
+    }
+  }
+
+  /**
+   * A platform admin met `LYDIA_CASHIERS_LIVE`: offers "delete anyway" once, after a
+   * confirmation dialog. The server lifts the refusal only when every owed number is already flagged not
+   * confirmed at Lydia, and writes one [AUDIT] ERROR per number left; otherwise the 409 comes back.
+   */
+  async function handleDeleteOverride() {
+    Log.d('asso.danger.delete: offering the cashier override to a platform admin');
+    if (
+      !(await showConfirm(m.asso_lydia_cashiers_override_confirm(), {
+        danger: true,
+        confirmLabel: m.asso_lydia_cashiers_override_button(),
+      }))
+    ) {
+      error = m.asso_lydia_cashiers_live_on_delete();
+      return;
+    }
+    try {
+      await deleteAssociation(asso.id, true);
+      onDeleted();
+    } catch (err) {
+      Log.d('asso.danger.delete override refused', err);
+      error =
+        err instanceof SocialApiError && err.code === LYDIA_CASHIER_SOCIAL_REFUSAL.LIVE_ON_DELETE
+          ? m.asso_lydia_cashiers_override_refused()
+          : m.common_delete_error();
     }
   }
 </script>

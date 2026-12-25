@@ -1012,6 +1012,24 @@ dead would produce, and the third row proves the claim is the thing holding the 
 an all-zero UUID matching no post - `/posts/<unknown>` stays on its route and renders "Publication
 introuvable", so the assertion is about ROUTING and touches nobody's data.
 
+#### A failed leave checkpoint refuses the background writers (2026-12-24)
+
+A leave whose checkpoint FAILED (a seal or a write refused) still releases the foreground guard
+(`runLeave`: holding it would strand delivery), over a live manager whose ratchet is ahead of `mls.bin`.
+`concurrency.rs` keeps a process-global atomic mirror of that fact (`live_manager_ahead_of_file`): raised
+where the failed write re-raises the manager's own flag, AND COPIED FROM THE MANAGER'S OWN FLAG AT THE
+RELEASE ITSELF (`release_foreground_over`, called by `pause_mls_foreground`, the manager mutex only, set
+BEFORE the guard drops). The second is what covers a checkpoint that failed BEFORE its export (the page's
+`rows` refusal, a poisoned manager lock, `save_state`): none of them attempted a write, so none raised
+the mirror, yet the manager is ahead - and iOS, which reads the same mirror, is covered by the same line
+(review of the pull request, 2026-12-24). Lowered by a write that lands, by a resume reload that installs
+the file and by the end of the session - an atomic, never a lock, because `mls_bin_write_lock` ranks after
+the manager mutex. `background_write_mls_bin_compare_and_swap` refuses
+under the write lock, typed `BackgroundWriteRefused::LiveAhead` (the Welcome writer answers its token
+`foreground-active`), and the iOS route reads the same fact (`canari_ios_foreground_guard_holds`), so a
+quick reply goes to the page. The resume's `live-ahead` persist is what frees it. Chosen over a flag in
+`mls-core`: the shared crate keeps no process state.
+
 #### One notification delegate, and a tap that waits for the page (2026-11-01)
 
 **Measured on `v1.5.4-alpha.1` (iPhone 12, TestFlight build 100500401).** A tap on a push banner opened
@@ -1176,8 +1194,8 @@ Notification Center over an open app was lost. The fix:
   return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
   `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
   checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
-  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
-  seal or write at the leave), not closed here: [entry](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-leave-whose-checkpoint-failed-still-releases-the-guard-over-a-live-manager-ahead-of-mlsbin).
+  manager ahead of the file - and the background writer then REFUSES (`LiveAhead`) and this route reads
+  the guard as held, so the page sends the reply ([the refusal](#a-failed-leave-checkpoint-refuses-the-background-writers-2026-12-24)).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
   a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
   lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
@@ -5266,7 +5284,7 @@ The native drain classifies each `POST /api/mls/push/send` answer where its stat
   while the activity is resumed, never from the background; every end path (hang-up, page reload,
   Recents, activity destroyed) releases it without waiting on the page. `android.yml` fails a build whose manifest
   disagrees with `CALLS_COMPILED`. Design, Play declaration and the readings owed:
-  [calls](modules/calls.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20).
+  [calls](modules/calls-background.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20).
 
 **THE WORKER LOOKS AT THE QUEUE FIRST, AND ONLY A DRAIN THAT RAN IS AN ATTEMPT (2026-10-01).** It
 used to test WorkManager's `runAttemptCount` before anything else, and that counts every
@@ -6377,7 +6395,7 @@ could not obtain an FCM token either, and therefore received no message notifica
 builds only (2026-10-20, WP-C-BG-I) and is in the COMMITTED plist since the flip PR (2026-10-22).** WKWebView mutes a page's microphone the moment the app is hidden or the
 screen locks unless `UIBackgroundModes` holds `audio` (measured on the iPhone: the process and its
 WebRTC stack kept running, only the capture stopped -
-[calls](modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)). The
+[calls](modules/calls-background.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)). The
 flip made every build able to call, so the committed `Info.plist` declares it and the `ios.yml` patch is
 deleted; the iOS job prints the built app's `UIBackgroundModes` and microphone string, read-only
 (`callsCompiled.test.ts` asserts no build step writes them). **A TestFlight build for EXTERNAL
@@ -6387,7 +6405,7 @@ direct conversation between them, so the reviewer may again find a declared mode
 cannot locate. Internal testers are not reviewed. If an external group is ever added, the answer
 must be ready before submission: a demo pair of dev accounts in the review notes, or the mode left
 out of that group's build. The microphone purpose string names calls since the flip; the stable's review notes are drafted in
-[calls, B14](modules/calls.md#the-drafts-still-owed-2026-10-21).
+[calls, B14](modules/calls-store-answers.md#the-store-answers-b14).
 
 ### Where the three channels actually are - READ THEM, NEVER READ THIS
 
@@ -6833,7 +6851,7 @@ Each line was either explained and made one honest line, or fixed where it start
 
 ## The six logs members submitted (2026-12-19)
 
-Six production logs (android 1.10.1, 1.10.2, 1.11.1 x2; ios 1.10.1; web 1.11.1), read as aggregated patterns. Changed: the web mail relay token ([mail](../mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)); `staleBuild.takeNavigationReload` (a tab behind a deploy loads the new build with its next navigation, once per build, even after the reload prompt was declined; `routes/+layout.svelte` `beforeNavigate`); an untitled attached form with no answer and an FCM registration with no answer are `warn` (a transport failure is no defect); the WebKit stream loudness sentence is said for the session's first stream and counted for the rest (`LoudnessAudio.noteWebKitStream`). Read, not changed: `[QUEUE] ... arrived twice` (`pull:done`) came from clients paging the pull by a ms-truncated date, which #4998 (keyset cursor, in 1.11.2) replaced, so the 1.10.x counts are expected to vanish and the 1.11.1 ones are the reading to take against 1.11.2; the boxless-row line is already once per row (#4866) and its cause is still the open one above; `[GROUP_LABEL] ... undated stored name` repairs the row once per group; `idbConnection.closedBySystem` is WebKit closing a connection, reopened by the next transaction ([offline](offline-and-weak-network.md)); `keystore_empty` is the saved unlock being unusable and lands on the PIN keypad; `[WS] N pings without server response` is the zombie detector. Filed: [mail cut](../backlog.d/p2-web-mail-relay-cut-mid-session.md) (the relay never ties a socket to its token, so the hourly expiry is refuted). **Also fixed (second round, with the PROCESS_EXIT reasons of the same logs: user-requested/cached 102, other/cached 72, low-memory/cached 70, exit-self/foreground-service 12, package-updated 9, exit-self/cached 1; no crash, no ANR):** the 78 "ended while on screen" were all cached or service deaths, so the page's marker was wrong, not the process. `reportPreviousSessionEnd` now takes the native verdict (`window.canariProcessExit.take()`, once per process; `ProcessExitLine.diedInFront` decides: a crash, native crash, ANR, initialisation failure or excessive-resource death, or any death at foreground/visible importance) and says an `I` "ended in the background" line otherwise; only a death in front still accuses. The 12 `exit-self` from a foreground service are tao ending its event loop with `std::process::exit` when the activity is destroyed (see "Back at a root tab goes to the background"): the app does not call exit itself, and the service keeps the process importance at foreground-service until then. The unreadable attached forms are withheld by the server (`PostsService.serveReadableForms`, the rule of `FormsService.readVerdict`), so the client line only remains for an older server (a form made draft or deleted can still show on a cached feed page for its 30 s: form changes do not sweep the feed cache, and the summaries answer is the client's own fallback). **Third round:** a deleted form is absent for managers and admins too (`deletedAt: IsNull()`, as `FormsService.get`); the forced document load of a stale tab is for a link or a goto that changes the page (a hash-only link keeps its guard); the WebKit stream sentences are said again when a later stream's outcome differs; `play() refused` with `NotAllowedError` on a MUTED ambient video is the engine's standing refusal (Low Power Mode, data saving), said for the first of the session and counted (`isStandingAutoplayRefusal`), while `NotSupportedError` and an unexplained `AbortError` stay a warning each; the relay's end line names its cause and lifetime ([entry](../backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+Six production logs (android 1.10.1, 1.10.2, 1.11.1 x2; ios 1.10.1; web 1.11.1), read as aggregated patterns. Changed: the web mail relay token ([mail](../mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)); `staleBuild.takeNavigationReload` (a tab behind a deploy loads the new build with its next navigation, once per build, even after the reload prompt was declined; `routes/+layout.svelte` `beforeNavigate`); an untitled attached form with no answer and an FCM registration with no answer are `warn` (a transport failure is no defect); the WebKit stream loudness sentence is said for the session's first stream and counted for the rest (`LoudnessAudio.noteWebKitStream`). Read, not changed: `[QUEUE] ... arrived twice` (`pull:done`) came from clients paging the pull by a ms-truncated date, which #4998 (keyset cursor, in 1.11.2) replaced, so the 1.10.x counts are expected to vanish and the 1.11.1 ones are the reading to take against 1.11.2; the boxless-row line is already once per row (#4866) and its cause is still the open one above; `[GROUP_LABEL] ... undated stored name` repairs the row once per group; `idbConnection.closedBySystem` is WebKit closing a connection, reopened by the next transaction ([offline](offline-and-weak-network.md)); `keystore_empty` is the saved unlock being unusable and lands on the PIN keypad; `[WS] N pings without server response` is the zombie detector. Filed: [mail cut](../mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24) (the relay never ties a socket to its token, so the hourly expiry is refuted). **Also fixed (second round, with the PROCESS_EXIT reasons of the same logs: user-requested/cached 102, other/cached 72, low-memory/cached 70, exit-self/foreground-service 12, package-updated 9, exit-self/cached 1; no crash, no ANR):** the 78 "ended while on screen" were all cached or service deaths, so the page's marker was wrong, not the process. `reportPreviousSessionEnd` now takes the native verdict (`window.canariProcessExit.take()`, once per process; `ProcessExitLine.diedInFront` decides: a crash, native crash, ANR, initialisation failure or excessive-resource death, or any death at foreground/visible importance) and says an `I` "ended in the background" line otherwise; only a death in front still accuses. The 12 `exit-self` from a foreground service are tao ending its event loop with `std::process::exit` when the activity is destroyed (see "Back at a root tab goes to the background"): the app does not call exit itself, and the service keeps the process importance at foreground-service until then. The unreadable attached forms are withheld by the server (`PostsService.serveReadableForms`, the rule of `FormsService.readVerdict`), so the client line only remains for an older server (a form made draft or deleted can still show on a cached feed page for its 30 s: form changes do not sweep the feed cache, and the summaries answer is the client's own fallback). **Third round:** a deleted form is absent for managers and admins too (`deletedAt: IsNull()`, as `FormsService.get`); the forced document load of a stale tab is for a link or a goto that changes the page (a hash-only link keeps its guard); the WebKit stream sentences are said again when a later stream's outcome differs; `play() refused` with `NotAllowedError` on a MUTED ambient video is the engine's standing refusal (Low Power Mode, data saving), said for the first of the session and counted (`isStandingAutoplayRefusal`), while `NotSupportedError` and an unexplained `AbortError` stay a warning each; the relay's end line names its cause and lifetime ([entry](../mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
 

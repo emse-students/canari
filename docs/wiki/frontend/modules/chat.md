@@ -34,10 +34,12 @@ Conversation state lives in a `SvelteMap<string, Conversation>` local to the com
 | Question | Page |
 |---|---|
 | How an inbound message is drained, deduplicated and applied | [inbound pipeline](chat-inbound-pipeline.md) |
+| Why the opened conversation draws first after a long background, and what a catch-up no longer pays for | [catch-up, open conversation first](chat-catch-up-open-conversation-first.md) |
 | Why a decrypted row is stored before the ratchet advance | [rows before ratchet](chat-rows-before-ratchet.md), [the archive walk and poison rows](chat-rows-walk-and-poison.md) |
 | How a send is queued, which tab flushes, how failures are classified | [outbox: leader tab](chat-outbox-leader.md), [tab commit delegation](chat-tab-commit-delegation.md), [outbox: sending](chat-outbox-sending.md) |
 | The message envelope, system events, reactions, edits, deletes | [envelope and events](chat-envelope-and-events.md) |
 | Channels, deep links, joining, leaving, role names | [channels and membership](chat-channels-and-membership.md) |
+| How a bubble draws `*bold*`, `_italic_`, `~strike~`, `` `code` `` typed by hand, and the lines that strip them | [inline formatting](../../decisions/2026-12-24/message-inline-formatting.md) |
 | The new discussion panel, group names, nicknames, Mes notes | [new conversations](chat-new-conversations.md) |
 | Group creation, retirement, the orphan purge, welcome requests, exits | [group lifecycle](chat-group-lifecycle.md) |
 | How devices of one user repair each other's history | [history pooling](chat-history-pooling.md) |

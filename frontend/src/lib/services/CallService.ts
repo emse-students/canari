@@ -55,7 +55,12 @@ import {
 } from './callGroupCurrent';
 import { getToken } from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension';
+import { currentUserId } from '$lib/stores/userState.svelte';
+import {
+  isAccountSuspended,
+  noteSuspensionFromCloseCode,
+  onAccountSuspended,
+} from '$lib/stores/accountSuspension';
 import {
   buildCallAudioConstraints,
   configureCallAudioSenders,
@@ -954,7 +959,7 @@ export class CallService {
     // THE CALL THIS PAGE RINGS, told to the native side (`page_ring.rs`): the iPhone's handover ends
     // an unanswered CallKit ring only when the page rings THAT call. Holding the socket does not
     // say it: the invite of a call rung at the PIN gate was skipped, and the socket the unlock then
-    // opens rings nothing (calls.md, "The handover ends an unanswered ring only when the page rings
+    // opens rings nothing (calls-answer-from-ring.md, "The handover ends an unanswered ring only when the page rings
     // that call").
     if (isTauriRuntime()) {
       this.reportsPageRinging = true;
@@ -1347,7 +1352,7 @@ export class CallService {
    * whichever comes second; the intent is taken once ({@link takePendingCallAccept}). The call
    * screen shows at once, connecting; only the join waits, and only for the call's OWN group to be
    * proven current ({@link waitForCallGroupCurrent}) - never for the catch-up of every conversation,
-   * which was 10.7 s of a 1.8.2 answer (calls.md, "The answer joins on its own group").
+   * which was 10.7 s of a 1.8.2 answer (calls-answer-group-current.md, "The answer joins on its own group").
    *
    * @param why What called it, for the log.
    */
@@ -3339,8 +3344,20 @@ export class CallService {
         appendLog('[Call] signalling WebSocket error');
       };
 
+      // The account this socket was opened for: a late 4403 must mark that one only.
+      const socketAccount = currentUserId();
       ws.onclose = (ev) => {
         clearTimers();
+        // THE RELAY SAYS WHY: 4403 is "this account was suspended while the socket was open". The
+        // suspension path runs now (it ends the call and stops every reconnect), and no resume is
+        // dialled just to be refused with a 403.
+        if (
+          noteSuspensionFromCloseCode(ev.code, { opened: socketAccount, active: currentUserId() })
+        ) {
+          appendLog('[Call] signalling closed 4403: the account is suspended');
+          if (!joined) fail(new Error('call signalling closed: account suspended'));
+          return;
+        }
         if (!joined) {
           fail(new Error(`call signalling WebSocket closed before ready (code=${ev.code})`));
         } else if (this.signaledWs === ws && get(this.callState) !== 'idle') {

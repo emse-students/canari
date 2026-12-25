@@ -258,7 +258,7 @@ A pending pull whose response head never came is asked again at the same size be
 
 ### Changed - web mail: a relay cut is matched to its relay line exactly
 
-Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+Every relay socket now carries a short tag shared by the page log and the relay log, so a mid-session cut is matched to its own relay end line instead of by minute ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Fixed - the in-app news and store notes follow 1.12.2 (main was red since the version bump)
 
@@ -386,7 +386,7 @@ On Android the notification of a new school mail now draws the sender's Canari p
 
 ### Changed - web mail: a relay socket that fails says whether the page was awake
 
-The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md)).
+The web Mail log of a cut relay socket now carries how long it was quiet and whether the tab had just changed screen, to tell a cut in flight from a socket that died while the tab slept ([entry](docs/wiki/mail-client-transport.md#the-web-relay-cut-is-the-school-servers-reset-2026-12-24)).
 
 ### Changed - Mail: the search field is the header
 
@@ -689,7 +689,7 @@ month published for the wrong space looked published for everyone
 On a caller whose photo the phone already had, the call notification was posted twice in 20 ms and
 Android stopped the ring after under a second: the call screen came, the phone stayed silent. The
 ring is now posted once, with the photo if it is already cached
-([calls](docs/wiki/frontend/modules/calls.md#the-native-ring-ships-in-152-owner-2026-10-30)).
+([calls](docs/wiki/frontend/modules/calls-native-ring.md#the-decision-and-its-switches)).
 
 ### Added - Android takes the envelope wake (`wakeVersion` 2), so salon, social and welcome-request pushes can go content-free
 
@@ -756,7 +756,7 @@ On a push, the CI change-set is measured from the nearest main commit whose own 
 
 The seven npm audits, the secret scan, the two lockfile guards and the harness self-tests join the jobs
 routed to the `canari-pve` runners, and the router now reads the queues of the boxes and of hosted at
-decision time instead of routing blind, and `Detect changes` itself runs on the box from the event alone ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+decision time instead of routing blind, and `Detect changes` itself runs on the box from the event alone ([cicd](docs/wiki/cicd.md#self-hosted-runners-removed-2026-12-24)).
 
 ### Fixed - Concentric rounded corners on nested web UI containers
 
@@ -813,14 +813,14 @@ like a full form; an expired or cancelled answer paid again, or switched to cash
 A member who missed or declined the ring, or joined the group after it, can now join the call from a
 bar in the conversation; and a group call answered while a release moves its caller no longer ends as
 an empty room
-([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)).
 
 ### Fixed - a group call's ring stops when the last two participants hang up together
 
 Each read the other as still seated, so neither said the room was empty and every member still
 ringing (CallKit, the full-screen ring, the in-app ring) ran to the end of its window. The call
 relay now states the empty room itself
-([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)).
 
 ### Changed - one kind-aware read of a caller's standing on a group
 
@@ -1051,7 +1051,7 @@ Under a caption the stack's folder tabs were blank grey strips; each now draws i
 
 ### Fixed - CI: a flaky live-announcement spec ordered by construction, only the short jobs on the self-hosted runners
 
-The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+The lives specs that read the "not announced" warning now wait for the announcement's read before they end the live, so the sweep can no longer win the race. With `CANARI_SELF_HOSTED` on, only the short Linux jobs take the self-hosted runners, never for a fork nor for an event outside an allowlist; the long ones stay hosted. The TS backend jest runs take an explicit worker count, and the SSR route self-test no longer needs node on the machine ([cicd](docs/wiki/cicd.md#self-hosted-runners-removed-2026-12-24)).
 
 ### Added - hold the heart of a comment to see who liked it
 
@@ -1302,7 +1302,7 @@ Migration 213 drops the column nothing reads or writes any more; approved 2026-1
 
 ### Fixed - answering a call after switching accounts in the same session
 
-A sign-out then a sign-in as another account without restarting the app left the session holding the previous account's call service, so answering a group call failed; the session now brings the call service of the account that signs in ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+A sign-out then a sign-in as another account without restarting the app left the session holding the previous account's call service, so answering a group call failed; the session now brings the call service of the account that signs in ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - the Rust dependency audit is green again (ecdsa 0.17.1, serde 1.0.230, pin-project-lite 0.2.19)
 
@@ -1540,7 +1540,7 @@ The rhythm page of a Minesweeper game ("Rythme de la partie") now uses the share
 
 ### Fixed - a group call's media key follows the group's epoch
 
-A member admitted during a group call now hears it, and a member removed from it no longer holds the key new frames are sealed under: every participant derives the key again at each MLS epoch move, frames name their key in the IV, and the old key is dropped by the first frame under the new one ([calls](docs/wiki/frontend/modules/calls.md#the-call-key-follows-the-groups-epoch-2026-12-10)). Group-call builds before this one are refused tokens and rings (wire version 2), and a roll that fails withdraws the send key instead of keeping the old one.
+A member admitted during a group call now hears it, and a member removed from it no longer holds the key new frames are sealed under: every participant derives the key again at each MLS epoch move, frames name their key in the IV, and the old key is dropped by the first frame under the new one ([calls](docs/wiki/frontend/modules/calls-group-key-rollover.md#the-call-key-follows-the-groups-epoch-2026-12-10)). Group-call builds before this one are refused tokens and rings (wire version 2), and a roll that fails withdraws the send key instead of keeping the old one.
 
 ### Changed - the pending-send ticks and the silent kinds are closed by tests, the iPhone parts keep a named lever
 
@@ -1701,7 +1701,7 @@ The local replay skips data files, so `spaces` stayed empty and nothing reached 
 
 ### Fixed - Calls: the polite side rolls back its own unanswered offer when the pair resumes
 
-A camera turned on just before a signalling drop left the polite side in `have-local-offer`, healed only by colliding with the initiator's next offer. It is rolled back on the resume, see [calls](docs/wiki/frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix).
+A camera turned on just before a signalling drop left the polite side in `have-local-offer`, healed only by colliding with the initiator's next offer. It is rolled back on the resume, see [calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call).
 
 ### Fixed - the association that took a delegate's payment can refund it from its delegation section
 
@@ -1726,7 +1726,7 @@ The old WebView's client kept reporting its history to the activity it belonged 
 
 ### Fixed - a group call dialled by the client that is adding a member no longer seals its invite behind that add
 
-A call set up while this client was still building its invitation sealed its invite at the epoch before the add, where the new member is not a member. It now waits for the invitation's end. This is NOT the reproduced peer case (a peer dialling across someone else's add, 8 of 16 on dev), which is its own entry ([calls](docs/wiki/frontend/modules/calls.md#a-call-is-not-sealed-behind-its-own-membership-commit-2026-12-10)).
+A call set up while this client was still building its invitation sealed its invite at the epoch before the add, where the new member is not a member. It now waits for the invitation's end. This is NOT the reproduced peer case (a peer dialling across someone else's add, 8 of 16 on dev), which is its own entry ([calls](docs/wiki/frontend/modules/calls-group-key-rollover.md#a-call-is-not-sealed-behind-its-own-membership-commit-2026-12-10)).
 
 ### Fixed - a late history answer and the notepad check on a new device no longer log errors
 
@@ -1734,7 +1734,7 @@ A third answer to an already-closed history ask is classified `ask-already-close
 
 ### Fixed - a member admitted while a group call rings now rings, from the server's own call state
 
-The delivery service tells a member admitted to a group while a group call rings that the call is there (ids only, no MLS content), so the ring no longer depends on an invite sealed before they joined; the call's media key across an add is a separate entry ([calls](docs/wiki/frontend/modules/calls.md#a-member-admitted-while-a-group-call-rings-is-rung-by-the-server-2026-12-10)).
+The delivery service tells a member admitted to a group while a group call rings that the call is there (ids only, no MLS content), so the ring no longer depends on an invite sealed before they joined; the call's media key across an add is a separate entry ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#a-member-admitted-while-a-group-call-rings-is-rung-by-the-server)).
 
 ### Documented - how a reaction notifies its author, read on the phone
 
@@ -2381,7 +2381,7 @@ The sibling-device check cleared nothing and swallowed its failures, so a stale 
 
 ### Added - the call service joins a Cloudflare relay room (dark, `groupCallVersion` unchanged)
 
-A room token signing `mode: "cloudflare"` is now joined through the relay's proxy with no call socket, tiles, seat count and E2E evidence included; no server signs it for this build yet, so nothing changes for a user. [calls](docs/wiki/frontend/modules/calls.md#callservice-joins-the-cloudflare-relay-wp-gc4-client-2026-12-08)
+A room token signing `mode: "cloudflare"` is now joined through the relay's proxy with no call socket, tiles, seat count and E2E evidence included; no server signs it for this build yet, so nothing changes for a user. [calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-leg-of-the-app-and-its-wiring-in-callservice)
 
 ### Changed - the chat list has its own search field again
 
@@ -2451,7 +2451,7 @@ The build no longer prints the openExternal INEFFECTIVE_DYNAMIC_IMPORT warning: 
 
 ### Changed - the own profile is the same view as anyone's
 
-The own profile now draws the same cards as another person's (about, associations, career, information, publications) with a pencil beside each field you can edit, and lists your own posts. [profiles-and-access](docs/wiki/profiles-and-access.md#the-own-profile-is-the-same-view-with-pencils)
+The own profile now draws the same cards as another person's (about, associations, career, information, publications) with a pencil beside each field you can edit, and lists your own posts. [profiles-and-access](docs/wiki/miconnect-profile-pipeline.md#the-own-profile)
 
 ### Fixed - the notification prompt stops after two "Plus tard"
 
@@ -2483,7 +2483,7 @@ A lone product on `/shop` and on an association page no longer stretches across 
 
 ### Added - the app's Cloudflare leg of a group call, as a module (not yet wired)
 
-`CallCloudflareLeg` and its HTTP client speak the Cloudflare relay's proxy (seat, push, pull by roster, leave) with every frame still encrypted by the per-sender transforms; no switch changes and `groupCallVersion` stays 1 ([calls](docs/wiki/frontend/modules/calls.md#the-cloudflare-leg-of-the-app-wp-gc4-client-cloudflare-flavour-2026-12-08)).
+`CallCloudflareLeg` and its HTTP client speak the Cloudflare relay's proxy (seat, push, pull by roster, leave) with every frame still encrypted by the per-sender transforms; no switch changes and `groupCallVersion` stays 1 ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-leg-of-the-app-and-its-wiring-in-callservice)).
 
 ### Fixed - the Gravatar relay no longer reads as "not proven to be the API" on every face
 
@@ -2491,7 +2491,7 @@ A lone product on `/shop` and on an association page no longer stretches across 
 
 ### Added - MiConnect is read every 24 h, so a profile no longer goes stale between sign-ins
 
-A core-service job now reads every MiConnect-linked account (read-only) every 24 h from boot and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect states a different value; a value MiConnect does not hold never erases a stored one (no campus, cursus, digest or class is blanked from absence). It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/profiles-and-access.md#the-miconnect-profile-sync-every-24-h-from-boot-owner-2026-12-08), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
+A core-service job now reads every MiConnect-linked account (read-only) every 24 h from boot and overwrites Canari's copy of the names, campus, cursus, posts, Alumni link and school-mail class when MiConnect states a different value; a value MiConnect does not hold never erases a stored one (no campus, cursus, digest or class is blanked from absence). It also writes the school-mail digest of the 122 of 132 accounts that had none, so a school sender's Canari photo shows ([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md#the-24-hour-sync), [mail-client D13](docs/wiki/mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)).
 
 ### Added - the open Mail list refreshes itself when new mail arrives, and offers the notification switch once
 
@@ -2619,7 +2619,7 @@ On MIUI the swipe killed the process and the restarted service ignored the dead 
 
 ### Documented - the Android `AppOps: attributionTag not declared` line and a call's TURN `CreatePermission` errors are named
 
-The first is the system's audio service starting its audio-control ops with an empty tag for every app that plays sound, so there is no tag for Canari to declare ([mobile](docs/wiki/frontend/mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)); the second is the October CALL-TURN cause at its October rate, with nothing to change on the server ([calls](docs/wiki/frontend/modules/calls.md#the-native-lines-of-a-call-on-the-mi-9t-re-read-2026-12-05)).
+The first is the system's audio service starting its audio-control ops with an empty tag for every app that plays sound, so there is no tag for Canari to declare ([mobile](docs/wiki/frontend/mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)); the second is the October CALL-TURN cause at its October rate, with nothing to change on the server ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#native-lines-of-a-call-on-android-explained)).
 
 ### Fixed - an animated WebP or APNG leaves without its EXIF, XMP and text chunks
 
@@ -2671,7 +2671,7 @@ The global validation pipe stripped a `bio` field before the route's own pipe co
 
 ### Added - a call answered on the phone's native ring connects before the app lock, the messages staying behind the keypad
 
-Behind `call_answer_unlock_mode` (off until read on both phones); the answer also reaches the server at the tap, so a slow unlock no longer loses it ([calls](docs/wiki/frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+Behind `call_answer_unlock_mode` (off until read on both phones); the answer also reaches the server at the tap, so a slow unlock no longer loses it ([calls](docs/wiki/frontend/modules/calls-answer-without-app-lock.md#why-the-lock-is-not-cryptographic-on-a-phone)).
 
 ### Fixed - a catch-up no longer rings or notifies message by message
 
@@ -3127,11 +3127,11 @@ The cause (a DM header teardown re-evaluating the pane's derived) was fixed in #
 The page warned that a closed merge with no job toward the other sites was "signalée dans les
 journaux du serveur", but nothing logged it; the daily report now names each one at error. The two
 merges completed before `1.8.3` are its first population
-([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Changed - an association's repost also tells the readers who saw the post but were not told
 
-A repost of an association's post now tells the republisher's readers whom nothing has told about it, not only the readers it newly reaches, and never anyone twice: a durable ledger (migration 196) records who the announcement and each repost told, the push addresses exactly the rows written, the author and the reposting member are never told ([repost audience](docs/wiki/profiles-and-access.md#the-repost-audience-owner-2026-12-03-amending-d38)).
+A repost of an association's post now tells the republisher's readers whom nothing has told about it, not only the readers it newly reaches, and never anyone twice: a durable ledger (migration 196) records who the announcement and each repost told, the push addresses exactly the rows written, the author and the reposting member are never told ([repost audience](docs/wiki/republication-and-proposals.md#the-repost-audience-at-most-one-announce-family-notice-per-person-per-post)).
 
 ### Fixed - the backup report reads Le Cercle's archive too
 
@@ -3139,7 +3139,7 @@ Le Cercle's nightly offsite copy, on the same crontab, failed silently for 36 ni
 
 ### Fixed - the pull an answered call asks for ends at its listing, not at every conversation's drain
 
-Answering on the call ring already showed the screen at once and joined on the call's own group; the one pull that wait may still ask (`pullForGroup`) resolved only when the WHOLE mailbox had drained, so a group behind the server still waited for every other conversation's catch-up. It now resolves when the listing lands, and the group's own drain wakes the wait ([calls](docs/wiki/frontend/modules/calls.md#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
+Answering on the call ring already showed the screen at once and joined on the call's own group; the one pull that wait may still ask (`pullForGroup`) resolved only when the WHOLE mailbox had drained, so a group behind the server still waited for every other conversation's catch-up. It now resolves when the listing lands, and the group's own drain wakes the wait ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - CI installs no longer die after a 5-minute stall with "Fail extracting tarball" (bun 1.4.0 -> 1.4.5)
 
@@ -3204,7 +3204,7 @@ Le Cercle stayed down 16 h on 2026-11-30 with nobody alerted. The 15-minute `ups
 
 ### Fixed - a call answered on the ring proves its group current by the server's epoch again
 
-The group status read dropped the server's `activeEpoch`, so every answer fell back to "the server sends no epoch"; both group readers now share one mapping, and the two states that would have been misjudged once it went live (an external join of ours in flight, a server epoch read before the frames moved) are read as such ([calls](docs/wiki/frontend/modules/calls.md#the-status-read-carries-the-servers-epoch-187-2026-12-04)).
+The group status read dropped the server's `activeEpoch`, so every answer fell back to "the server sends no epoch"; both group readers now share one mapping, and the two states that would have been misjudged once it went live (an external join of ours in flight, a server epoch read before the frames moved) are read as such ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Fixed - the dependency audit, red on every pull request on 2026-12-04
 
@@ -3267,11 +3267,11 @@ The page's departure and the screen's pause both sent the frame on one socket, a
 
 ### Fixed - a group call answered after everyone left ends, and the last hangup stops the rings still sounding
 
-A member who answers a group call that every other participant already left is told so and the call ends; the last participant's hangup tells members still rung IN THE APP that the room is empty, and their ring stops (a killed app's native ring still runs to its 60 s window unless the caller was last). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls.md#an-empty-room-is-a-fact-wp-gc6-2026-11-16)).
+A member who answers a group call that every other participant already left is told so and the call ends; the last participant's hangup tells members still rung IN THE APP that the room is empty, and their ring stops (a killed app's native ring still runs to its 60 s window unless the caller was last). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#an-empty-room-is-a-fact-wp-gc6)).
 
 ### Fixed - a group call's last participant says the room is empty to the server, and a participant's second device is proven to replace the first
 
-The last participant to leave an answered group call now sends the `room-empty` ring-end the server already reads (it stops that participant's own devices; the caller's reaches every member), and the client's replacement of a participant's leg is pinned on the relay's real wire (one user id, no `resumed`). Behaviour change: the `connectedLegCount()` heuristic is gone, so a group call that ends on the ICE failure of its last leg no longer sends the `ended` ring-end while the relay still shows that participant seated (the room, not the legs, decides). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls.md#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)).
+The last participant to leave an answered group call now sends the `room-empty` ring-end the server already reads (it stops that participant's own devices; the caller's reaches every member), and the client's replacement of a participant's leg is pinned on the relay's real wire (one user id, no `resumed`). Behaviour change: the `connectedLegCount()` heuristic is gone, so a group call that ends on the ICE failure of its last leg no longer sends the `ended` ring-end while the relay still shows that participant seated (the room, not the legs, decides). Behind `group_calls_mode` ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-device-per-user-the-wire)).
 
 ### Changed - the group panel mutes a member who has no device in the conversation, and labels one still being added
 
@@ -3423,7 +3423,7 @@ A `user` report in the moderation queue now offers "Effacer la bio" beside the m
 
 ### Fixed - after an administrator corrected a profile, the person's feed kept the pages of the old campus or cursus for up to 30 seconds
 
-The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+The correction now drops that reader's cached feed pages, and nobody else's ([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Fixed - a reply to a reply showed `text@[64 hex]` instead of a mention
 
@@ -3455,7 +3455,7 @@ Slice 3 of the admission fix-forward: in a group conversation, a device whose se
 
 ### Fixed - an Alumni merge no longer strands a Le Cercle top-up the duplicate paid
 
-The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183) (D52).
+The duplicate's erasure now names the merge target as its successor, and social-service re-points the top-ups not yet delivered to Le Cercle onto it in the transaction that used to anonymise them. See [profiles-and-access](docs/wiki/alumni-merge.md#how-it-works-today) (D52).
 
 ### Fixed - the phones no longer read the keystore every five seconds
 
@@ -3485,7 +3485,7 @@ Settling, accepting or refusing a request now removes the author's bell row, a m
 
 "Republier en tant que..." on one's own personal post: an author holding `POST_AS_ASSO` makes the
 republication at once on the request's route, with every other D38b check and the D38 announce
-unchanged ([D38b amended](docs/wiki/profiles-and-access.md#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
+unchanged ([D38b amended](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - a background join that fails now says why, from the typed error
 
@@ -3493,7 +3493,7 @@ The native Welcome join answers a closed, typed cause (shared Rust/Kotlin contra
 
 ### Changed - an answer on the call ring shows the call at once and joins without waiting for every conversation
 
-Answering on the ring now shows the call screen straight away, connecting, and the call's keys wait only for its own conversation to reach the server's epoch - that conversation caught up first - instead of every conversation's messages (10.7 s on a resumed Android phone) ([calls](docs/wiki/frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28)).
+Answering on the ring now shows the call screen straight away, connecting, and the call's keys wait only for its own conversation to reach the server's epoch - that conversation caught up first - instead of every conversation's messages (10.7 s on a resumed Android phone) ([calls](docs/wiki/frontend/modules/calls-answer-group-current.md)).
 
 ### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
 
@@ -3827,7 +3827,7 @@ The blue top banner is gone: the reminder is now the same one-line card as "Votr
 
 ### Added - the Alumni merge completes on MiConnect's push, can be done by hand, and follows on the sibling sites
 
-MiConnect now pushes each completed merge to Canari, and its journal line survives the duplicate's deletion. An admin can attach an Alumni account to an account of another name with a written reason. A completed merge queues one job per sibling site, which a later erasure of the person never drops: it erases the duplicate there instead ([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+MiConnect now pushes each completed merge to Canari, and its journal line survives the duplicate's deletion. An admin can attach an Alumni account to an account of another name with a written reason. A completed merge queues one job per sibling site, which a later erasure of the person never drops: it erases the duplicate there instead ([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Fixed - a campus trend push names its post again, so a post already displayed on the device stays silent and the banner opens the post
 
@@ -3941,7 +3941,7 @@ Every accepted commit now logs how long it waited for the MLS mutex and where it
 
 ### Fixed - a duplicate waiting for its Alumni merge is in no person picker, and homonyms are told apart
 
-The user search and the directory leave out the account of a duplicate that is waiting for its Alumni merge. The pickers and the mention list show the promo, or the formation, beside two people who have the same name ([profiles-and-access](docs/wiki/profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)).
+The user search and the directory leave out the account of a duplicate that is waiting for its Alumni merge. The pickers and the mention list show the promo, or the formation, beside two people who have the same name ([profiles-and-access](docs/wiki/alumni-merge.md)).
 
 ### Fixed - post display polish: full text on the post page, one date, a viewer titled and downloadable, audio in the voice-note player
 
@@ -4450,7 +4450,7 @@ the app and, under battery saver, cut its network mid-upload ([reels](docs/wiki/
 
 The call audio is handed over to the new call, keeping its mode, output and focus, so its focus
 events carry the new call's id and a cellular call ending during it gives the microphone back
-([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Fixed - a second tab was refused "Nouvelle discussion" while the main tab sat locked or signed out
 
@@ -4467,7 +4467,7 @@ make it by a dismissible banner; global admins see the accounts an Alumni sign-i
 an existing one, and "Rattacher" marks the duplicate after naming what it holds in Canari, MiConnect
 moving its Alumni link onto the real account at its next Alumni sign-in - only if that account holds
 a CAS link and the name the Alumni SSO asserts - before the duplicate's Canari account is erased
-([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+([profiles-and-access](docs/wiki/alumni-merge.md#rules-in-force)).
 
 ### Added - MiConnect: the Alumni SSO on the login page, the link due mid second year, the cotisant gate
 
@@ -4523,7 +4523,7 @@ A 1:1 call answered but never connected showed "Connexion..." while the other pa
 recorded as answered: the screen now says "<name> a perdu la connexion...", the record reads
 "Appel non abouti" with a call-back button, and `[CALL_REPORT]` counts the ICE candidates each way
 while the relay's `PeerAway` says how the other socket ended
-([calls](docs/wiki/frontend/modules/calls.md#a-call-that-never-connected-is-said-and-written-so-2026-11-22)).
+([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-call-that-never-connected-is-said-and-written-so)).
 
 ### Fixed - the call path line names the path the call ended on
 
@@ -4829,7 +4829,7 @@ now say it, and a test holds it
 
 ### Changed - "Personnel" reaches every EMSE or ME post holder, students included
 
-An institution's "Personnel" public now reaches an account holding the MiConnect post EMSE or ME, with or without a cursus, instead of every account without a cursus; an alumnus who works at the School reads both student and staff posts. A form's "Personnel" status follows the same rule, so an ALUMNI post alone no longer counts ([profiles-and-access](docs/wiki/profiles-and-access.md#staff-is-a-post-emse-or-me-owner-2026-11-24)).
+An institution's "Personnel" public now reaches an account holding the MiConnect post EMSE or ME, with or without a cursus, instead of every account without a cursus; an alumnus who works at the School reads both student and staff posts. A form's "Personnel" status follows the same rule, so an ALUMNI post alone no longer counts ([profiles-and-access](docs/wiki/institution-reach.md#who-is-a-student-who-is-staff)).
 
 ### Fixed - drag zones, tab-row observers and the focus moves no longer depend on Svelte's action order
 
@@ -5354,19 +5354,19 @@ The binary links no HTTP code, and no fixed image exists upstream yet ([cicd](do
 
 ### Group calls - the relay's one-device-per-user wire is written and proven in a mesh
 
-A user's second device replaces the first with one `PeerReady` per participant under the same user id, and a relayed frame is now handed on under the room's lock so the replaced device's frames never land after it ([calls](docs/wiki/frontend/modules/calls.md#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16)).
+A user's second device replaces the first with one `PeerReady` per participant under the same user id, and a relayed frame is now handed on under the room's lock so the replaced device's frames never land after it ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-device-per-user-the-wire)).
 
 ### Added - a group call's caller can end every ring with `room-empty` (server half)
 
-`ring-end` takes the reason `room-empty`: from the caller it ends every member's ring; from a participant it stops only their own devices, since their view of a mesh is not evidence the room is empty ([calls](docs/wiki/frontend/modules/calls.md#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16)).
+`ring-end` takes the reason `room-empty`: from the caller it ends every member's ring; from a participant it stops only their own devices, since their view of a mesh is not evidence the room is empty ([calls](docs/wiki/frontend/modules/calls-group-rings-and-rooms.md#an-emptied-room-ends-every-ring-wp-gc7)).
 
 ### Added - group calls: the app's SFU leg, one connection to the relay (WP-GC4 client)
 
-`CallSfuLeg` carries a group call through call-service's relay with the per-sender E2E keys, the room's mode is read from its token, and the relay's `Joined` now states `others`; not yet wired into the call screen ([calls](docs/wiki/frontend/modules/calls.md#the-apps-sfu-leg-wp-gc4-client-2026-11-16)).
+`CallSfuLeg` carries a group call through call-service's relay with the per-sender E2E keys, the room's mode is read from its token, and the relay's `Joined` now states `others`; not yet wired into the call screen ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-call-service-sfu-leg-client)).
 
 ### Added - group calls can go through Cloudflare Realtime (server half, off in production)
 
-`call_relay` gains `cloudflare`: chat-delivery proxies Cloudflare Realtime's sessions/tracks API behind the call gates, and a misconfigured relay refuses the call rather than falling back to the mesh ([calls](docs/wiki/frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)).
+`call_relay` gains `cloudflare`: chat-delivery proxies Cloudflare Realtime's sessions/tracks API behind the call gates, and a misconfigured relay refuses the call rather than falling back to the mesh ([calls](docs/wiki/frontend/modules/calls-group-relay.md#the-cloudflare-relay-the-server-proxy-wp-gc3)).
 
 ### Changed - the iOS builds move to Xcode 27 and the iOS 27 SDK
 
@@ -5722,13 +5722,13 @@ The moderation read of a post, its comments, its replay, the hidden-posts list a
 
 ### Fixed - an agenda subscription link serves what its holder sees, is revocable and ends with the account
 
-A calendar link now names its holder and serves exactly their own agenda at every poll; "Révoquer mes liens d'abonnement" ends every link they handed out once confirmed, a link is made only when asked, and an erased account's links stop. A link saved before still serves a campus-and-formation agenda; any other old link now shows an empty calendar ([D40 re-decided](docs/wiki/profiles-and-access.md#d40-re-decided-2026-11-14---the-link-is-its-holders)).
+A calendar link now names its holder and serves exactly their own agenda at every poll; "Révoquer mes liens d'abonnement" ends every link they handed out once confirmed, a link is made only when asked, and an erased account's links stop. A link saved before still serves a campus-and-formation agenda; any other old link now shows an empty calendar ([D40 re-decided](docs/wiki/agenda-access.md)).
 
 ### Fixed - deleting an association's event from its detail asks for the confirmation once
 
 The detail's Delete confirmed, then `removeEvent` confirmed again; `removeEvent` now owns the only
 confirmation (`frontend/src/lib/components/associations/AssociationCalendarSection.svelte`, read on
-dev 2026-11-14 in the institution event reach readings, [profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)).
+dev 2026-11-14 in the institution event reach readings, [profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-calendar-event)).
 
 ### Fixed - an archived association's forms and booking spaces close by their link too
 
@@ -5910,7 +5910,7 @@ The "Emojis" control now sits under its description on a narrow screen, as the T
 
 ### Fixed - the writer of a post in an entity's name keeps it only while they are a member of that entity
 
-An officer who left an association, a list or an institution no longer reads its posts through the author's door, nor is told of their comments and reactions; a personal post's writer keeps theirs. [The author's door](docs/wiki/profiles-and-access.md#the-authors-door-an-entitys-post-belongs-to-the-entity-2026-11-14).
+An officer who left an association, a list or an institution no longer reads its posts through the author's door, nor is told of their comments and reactions; a personal post's writer keeps theirs. [The author's door](docs/wiki/post-access-rules.md#the-authors-door-an-entitys-post-belongs-to-the-entity).
 
 ### Fixed - an erased account leaves the published carte de la vie asso
 
@@ -5969,7 +5969,7 @@ A leader frozen inside a salon seal could, on resuming, write back an outbound c
 A group conversation can call (audio up to 4, video up to 3) when `group_calls_mode` reads `mesh`:
 one peer connection per other participant in the one call service, per-sender keys, a tile grid,
 and an invite kind a build before group calls drops instead of ringing
-([calls](docs/wiki/frontend/modules/calls.md#group-calls---the-mesh-client-half-wp-gc2-2026-11-13)).
+([calls](docs/wiki/frontend/modules/calls-group-mesh.md#the-client-half)).
 
 ### Added - a probe that asks whether E2E-encrypted call frames cross Cloudflare Realtime's SFU intact
 
@@ -5977,15 +5977,15 @@ and an invite kind a build before group calls drops instead of ringing
 
 ### Added - the server half of group calls: a mesh room up to 4 in audio and 3 in video, behind a switch that is off in production
 
-call-service seats a group call's participants in pairs with addressed signalling, chat-delivery signs the seat cap into the room token, rings only builds that speak the mesh and drops a member a block separates instead of refusing the call; `group_calls_mode` stays `off` in production ([calls](docs/wiki/frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13)).
+call-service seats a group call's participants in pairs with addressed signalling, chat-delivery signs the seat cap into the room token, rings only builds that speak the mesh and drops a member a block separates instead of refusing the call; `group_calls_mode` stays `off` in production ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#the-server-half-switch-group_calls_mode)).
 
 ### Added - group calls: one media key per sender (WP-GC1)
 
 A group call exports one key per participant from the conversation's MLS group, and the E2E worker
 holds one send key and a receive key per other participant; the 1:1 keys are unchanged, so old and
-new clients still call each other ([calls](docs/wiki/frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+new clients still call each other ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 
-The worker applies its key commands in the order they were posted, so a key added or dropped right after a re-key is never lost or brought back ([calls](docs/wiki/frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13)).
+The worker applies its key commands in the order they were posted, so a key added or dropped right after a re-key is never lost or brought back ([calls](docs/wiki/frontend/modules/calls-group-mesh.md#one-key-per-sender)).
 
 ### Added - call-service's SFU carries a group call, chosen by one server setting
 
@@ -6233,7 +6233,7 @@ carries the padding that overhang needs, for every tile type ([design-reference]
 
 Owner's decision of 2026-11-14 ("Oui, par campus"): a staff account (a campus, no cursus) now reads, and
 is told of, an institution's post whose public is "Personnel" or "Tous" when a ticked space is
-on its campus ([as built](docs/wiki/profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+on its campus ([as built](docs/wiki/institution-reach.md#an-institutions-reach-per-post)).
 
 ### Fixed - the PIN gate's "Se déconnecter" no longer sits under the bottom bar
 
@@ -6294,13 +6294,13 @@ The reaction push is dropped whenever the app is in the foreground, so a reactio
 
 A nominative read grant already opened the directory, the shop and the partnerships of its cell; an
 association's booking spaces follow (owner, 2026-11-14), listing and every use by id
-([as built](docs/wiki/profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
+([as built](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - a nominative read access opens the association directory, the shop and the partnerships of its cell
 
 A named reader saw the posts and the agenda of the cells ticked for them and an empty directory,
 shop and partnership list; the three now follow the grant (owner, 2026-11-14)
-([profiles-and-access](docs/wiki/profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
+([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - readings batch 0: nineteen owed readings closed without a phone
 
@@ -6514,7 +6514,7 @@ it is still kept - it is what tells a student from staff - and now logged `[UNKN
 ### Changed - a staff account's calendar subscription shows exactly its in-app agenda
 
 The link no longer filters by campus what a grant or a membership opens
-([profiles-and-access](docs/wiki/profiles-and-access.md#a-staff-accounts-subscription-shows-its-in-app-agenda-owner-2026-11-15)).
+([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Changed - "Rester connecté sur cet appareil" is ticked by default on the PIN gate in the app
 
@@ -6734,7 +6734,7 @@ A per-form switch, off by default: a signed-in respondent reopens their answer w
 
 ### Added - an institution chooses the spaces and the public of each calendar event
 
-The posts' reach picker, refusals and chip now apply to an institution's events, editable both ways after validation, through one event predicate (migration 165). See [profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13).
+The posts' reach picker, refusals and chip now apply to an institution's events, editable both ways after validation, through one event predicate (migration 165). See [profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-calendar-event).
 
 ### Fixed - a Canari form link in a post or a chat previews as the form
 
@@ -7007,7 +7007,7 @@ stay), and eight cards mounting in turn sent eight `follow-statuses` calls and n
 
 When another app takes the audio focus (a cellular call ringing in), the Canari call holds its
 microphone and both ends are told; when the focus comes back the member's own mute state returns.
-The call is never hung up ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+The call is never hung up ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Changed - a call signalling socket must come from an allowed origin
 
@@ -7475,7 +7475,7 @@ In the viewers a tap plays or pauses like Reels and Shorts, turns a muted sound 
 
 ### Added - the agenda can be narrowed to one campus or one formation
 
-A reader whose agenda reaches several spaces gets a "Space" filter in place of the useless "Association" select; the choice is remembered per reader and only narrows the view ([profiles-and-access](docs/wiki/profiles-and-access.md#the-agendas-space-filter-owner-2026-11-10)).
+A reader whose agenda reaches several spaces gets a "Space" filter in place of the useless "Association" select; the choice is remembered per reader and only narrows the view ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Fixed - the App Store submission waits for its screenshots to finish processing
 
@@ -7507,7 +7507,7 @@ No expand button (the tap opens full screen), a bare white speaker drawn only wh
 
 ### Added - an institution chooses the reach of each post
 
-When publishing as an institution, the author ticks the spaces of the institution's audience the post targets and its public (everyone, students or staff) - mandatory, no default, editable afterwards both ways; the rule lives in the one visibility predicate, so every path follows it at once ([profiles-and-access](docs/wiki/profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+When publishing as an institution, the author ticks the spaces of the institution's audience the post targets and its public (everyone, students or staff) - mandatory, no default, editable afterwards both ways; the rule lives in the one visibility predicate, so every path follows it at once ([profiles-and-access](docs/wiki/institution-reach.md#an-institutions-reach-per-post)).
 
 ### Fixed - the first MiConnect sign-in drew its campus, status and formation choices in black on the dark page
 
@@ -8030,7 +8030,7 @@ A GitHub release-download outage failed every pull request on 2026-11-08; the di
 
 ### Added - a form is a draft until "Publier": invisible to every respondent read, a paid form built and saved before its association's Lydia is ready, published once its respondents can pay (online ready, or cash accepted), online payment now the editor's choice, and "Voir le formulaire" opening the live page or a preview that sends nothing ([forms](docs/wiki/frontend/modules/forms.md#a-form-is-a-draft-until-it-is-published-owner-2026-11-08)).
 
-### Fixed - the iPhone keeps its screen on during a video call and while broadcasting a live: WKWebView refuses the Screen Wake Lock, so the iOS app disables the idle timer natively, one hold per owner so a call and a live can overlap ([calls](docs/wiki/frontend/modules/calls.md#the-screen-stays-on-during-an-iphone-video-call-2026-11-08)).
+### Fixed - the iPhone keeps its screen on during a video call and while broadcasting a live: WKWebView refuses the Screen Wake Lock, so the iOS app disables the idle timer natively, one hold per owner so a call and a live can overlap ([calls](docs/wiki/frontend/modules/calls-video.md#the-screen-stays-on-during-an-iphone-video-call)).
 
 ### Fixed - a live card's preview no longer 404s when the broadcaster replaces the picture just after the list was read: the previous poster now survives one round (migration 141), and a poster that is really gone is logged at debug. See [lives](docs/wiki/services/lives-preview.md#titles-and-the-preview-image).
 
@@ -8058,7 +8058,7 @@ The server's push deregistration raced the revocation and came back `HTTP 401` (
 
 ### Fixed - the live picker only offers associations the server accepts, three iPhone clippings and a leftover screen-reader line
 
-The composer's live chip is offered only for an association where the member holds `POST_AS_ASSO` themselves (a global admin no longer gets a `403 LIVE_ASSOCIATION_FORBIDDEN`); the live viewer's name truncates before the report flag, the Formulaires actions wrap, the Settings device id breaks, and a dismissed guidance card no longer leaves "Étape 1 sur 1" in the accessibility tree ([readings](docs/wiki/frontend/modules/calls.md#the-quality-ladder-2026-10-21---720p-and-an-automatic-drop)).
+The composer's live chip is offered only for an association where the member holds `POST_AS_ASSO` themselves (a global admin no longer gets a `403 LIVE_ASSOCIATION_FORBIDDEN`); the live viewer's name truncates before the report flag, the Formulaires actions wrap, the Settings device id breaks, and a dismissed guidance card no longer leaves "Étape 1 sur 1" in the accessibility tree ([readings](docs/wiki/frontend/modules/calls-video.md#the-quality-ladder-720p-and-an-automatic-drop)).
 
 ## [1.6.7] - 2026-11-08
 
@@ -8092,11 +8092,11 @@ During the five-hour gallery outage of 2026-11-05 every avatar request asked it 
 
 ### Fixed - a video call between an iPhone and an Android phone carries a picture
 
-WebKit's encoded frames name no codec, so the E2E worker framed the iPhone's video whole while Chromium split off the clear VP8 header: every video frame failed to decrypt, both ways, and the call bar showed a black square. The worker now frames on the codec the page held the transceiver to, told to the transform when it is made, and a picture shows only once a frame is painted (the avatar until then). Accepted by the owner: an updated iPhone and an iPhone on an older version exchange no picture until both update (audio unaffected). See [calls](docs/wiki/frontend/modules/calls.md#the-iphone-and-android-framed-video-differently-production-2026-11-07).
+WebKit's encoded frames name no codec, so the E2E worker framed the iPhone's video whole while Chromium split off the clear VP8 header: every video frame failed to decrypt, both ways, and the call bar showed a black square. The worker now frames on the codec the page held the transceiver to, told to the transform when it is made, and a picture shows only once a frame is painted (the avatar until then). Accepted by the owner: an updated iPhone and an iPhone on an older version exchange no picture until both update (audio unaffected). See [calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots).
 
 ### Added - a call reports a video codec negotiated against its transform's
 
-WebKit's frames name no codec, so an engine ignoring `setCodecPreferences` would have carried H.264 framed as VP8 unseen; once negotiation settles, each video side's negotiated codec is now compared with its transform's and a mismatch is logged once, at ERROR (a report only). The iOS app also leaves the Media Session `hangup` alone when clearing, as CallKit owns it. See [calls](docs/wiki/frontend/modules/calls.md#the-iphone-and-android-framed-video-differently-production-2026-11-07).
+WebKit's frames name no codec, so an engine ignoring `setCodecPreferences` would have carried H.264 framed as VP8 unseen; once negotiation settles, each video side's negotiated codec is now compared with its transform's and a mismatch is logged once, at ERROR (a report only). The iOS app also leaves the Media Session `hangup` alone when clearing, as CallKit owns it. See [calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots).
 
 ### Added - a server switch lets a drain that only received messages defer its MLS checkpoint, off everywhere
 
@@ -8503,14 +8503,14 @@ Owner's decision of 2026-11-04: comments, and who reacted or voted, are withheld
 whose only door to a post is a read grant, unless a platform admin turns on their new switch
 "voit les commentaires" (off by default); reactions stay open. A reaction's answer no longer lists a
 post's reactors to someone who cannot open it, and a reply is pushed only to who may read the
-comments ([profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)).
+comments ([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Changed - a named reader watching an association's live through their grant alone does not see its chat
 
 Owner's decision of 2026-11-04: such a reader sees the video and the floating reactions, but is served
 no chat line and may send or report none, unless the same "voit les commentaires" switch is on; a
 flip takes effect at the next poll, without reopening the live
-([profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08)).
+([profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24)).
 
 ### Fixed - the iOS tab bar's show and hide can no longer apply out of order
 
@@ -8584,11 +8584,11 @@ The group management panel (and members, media, channel settings) left about 70 
 
 ### Fixed - a repost proposal's bell row no longer shows the text of a post later made "Entre étudiants"
 
-The bell blanks it at the read for a recipient the switch refuses, and the feed cache's counters are documented and tested as unevictable ([profiles-and-access](docs/wiki/profiles-and-access.md#the-students-only-switch-as-built-owner-2026-11-04)).
+The bell blanks it at the read for a recipient the switch refuses, and the feed cache's counters are documented and tested as unevictable ([profiles-and-access](docs/wiki/institution-reach.md#entre-etudiants-the-students-only-switch)).
 
 ### Added - an "Entre étudiants" switch on association and list posts
 
-An association or a list may publish a post that only students and its own members read, on every path, with a chip on the card; one predicate carries it, migration 133 adds the column ([profiles-and-access](docs/wiki/profiles-and-access.md#the-students-only-switch-as-built-owner-2026-11-04)).
+An association or a list may publish a post that only students and its own members read, on every path, with a chip on the card; one predicate carries it, migration 133 adds the column ([profiles-and-access](docs/wiki/institution-reach.md#entre-etudiants-the-students-only-switch)).
 
 ### Fixed - a member's new device entering a community's key group by itself is no longer logged as an error
 
@@ -8602,7 +8602,7 @@ The page now owns its audio session category: `ambient` for the app's tones, `pl
 
 ### Fixed - accepting a co-organisation on a validated event sends it back to validation
 
-An acceptance widens the event's audience with nothing validated behind the new part, so the event returns to pending in the acceptance's own transaction. The acceptance takes the event lock (associations, event, proposal), so it cannot race an edit. The validators are told it is an acceptance, the organiser and the partners are told why (one notice per person, the validator's first), as they now are when a date moves ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-q2-an-acceptance-on-a-validated-event-reopens-it-2026-11-03)).
+An acceptance widens the event's audience with nothing validated behind the new part, so the event returns to pending in the acceptance's own transaction. The acceptance takes the event lock (associations, event, proposal), so it cannot race an edit. The validators are told it is an acceptance, the organiser and the partners are told why (one notice per person, the validator's first), as they now are when a date moves ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Added - `/admin/spaces` reaches every association, list and institution, and creates one
 
@@ -8694,7 +8694,7 @@ The profile and the logos asked "Gérer les membres", so letting someone fix a d
 
 ### Fixed - creating an event with co-organisers is atomic
 
-The event was saved before its partners' proposals, so a failing proposal left an event with no proposals behind a 500, and the retry created it twice. Creation is now one transaction, announced after the commit ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+The event was saved before its partners' proposals, so a failing proposal left an event with no proposals behind a 500, and the retry created it twice. Creation is now one transaction, announced after the commit ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Changed - the Feed tab opens lighter: ASCII text skips emoji segmentation, the first "Voir plus" read waits for the layout observer
 
@@ -8750,23 +8750,23 @@ A granter could grant association flags it did not hold; an ordinary member is n
 
 ### Security - member reposts hardened
 
-Reposts are rate-limited and announced once per reader, the repost answer carries no count, a refusal no longer distinguishes a block, a repost's reach stays out of the Associations feed, and a repost drops only its audience's cached feeds ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+Reposts are rate-limited and announced once per reader, the repost answer carries no count, a refusal no longer distinguishes a block, a repost's reach stays out of the Associations feed, and a repost drops only its audience's cached feeds ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - posts of lists and members-only associations are not reposted by members
 
-A member can no longer repost the post of a list or of an association read by its members only; posts of other associations stay repostable, and the consent of personal posts is unchanged ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+A member can no longer repost the post of a list or of an association read by its members only; posts of other associations stay repostable, and the consent of personal posts is unchanged ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Fixed - a reader reached by a repost before an announcement is told once
 
-An association post reposted before it was announced is now told once to each reader the repost reached, whatever is reposted afterwards ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+An association post reposted before it was announced is now told once to each reader the repost reached, whatever is reposted afterwards ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Added - the author sees who reposted their post and removes one repost; "Republié par vous"
 
-On their own post, the author opens "Republié par N personnes" from the menu and can "Retirer" one repost; nobody across a block or the review cohort is listed, and the removed reposter is not told. A reader who reposted a post reads "vous" first on its "Republié par" line ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+On their own post, the author opens "Republié par N personnes" from the menu and can "Retirer" one repost; nobody across a block or the review cohort is listed, and the removed reposter is not told. A reader who reposted a post reads "vous" first on its "Republié par" line ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Fixed - menu icons keep their size, and the post menu offers the personal repost
 
-In the post's "..." menu a long label ("Republier au nom d'une association") wrapped and shrank its icon; the menu rows of the post, community rail and glass menus now never shrink their icons. The post menu also carries "Republier pour mes abonnés" / "Annuler ma republication", the same action as the share sheet ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+In the post's "..." menu a long label ("Republier au nom d'une association") wrapped and shrank its icon; the menu rows of the post, community rail and glass menus now never shrink their icons. The post menu also carries "Republier pour mes abonnés" / "Annuler ma republication", the same action as the share sheet ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - the MiGallery face rows describe the stored-template design
 
@@ -8784,7 +8784,7 @@ The new-post window drew square bottom corners because its action bar painted ov
 
 ### Changed - a BDE moderates its own spaces, only the author edits a post, an institution is the admin's to delete, no event is published to an anonymous reader
 
-`MODERATE` is scoped to the spaces the BDE governs; nobody, the platform admin included, edits another person's post or comment; deleting an institution needs the global admin; no event is served without a session except through a signed link, and a single event's `.ics` link is signed ([D23 amended](docs/wiki/profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02), [D40 closed](docs/wiki/profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02)).
+`MODERATE` is scoped to the spaces the BDE governs; nobody, the platform admin included, edits another person's post or comment; deleting an institution needs the global admin; no event is served without a session except through a signed link, and a single event's `.ics` link is signed ([D23 amended](docs/wiki/post-access-rules.md#moderate-is-scoped-and-only-the-author-edits), [D40 closed](docs/wiki/agenda-access.md)).
 
 ### Changed - every `@nestjs` package is at 12.3.2 in all four services, and four CodeQL alerts are fixed
 
@@ -8796,9 +8796,9 @@ The five conflicting Dependabot bumps are replaced by one aligned change; the Co
 
 ### Changed - a co-organiser edits an event's text and poster and may withdraw; the date, the partners and the delete are the organiser's
 
-Until now an accepted partner could change the date and delete another campus's event. It is now refused with one typed 403, `CALENDAR_PARTNER_ORGANISER_ONLY`, and the event form hides the date and the partner list from a partner and offers "withdraw" instead ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+Until now an accepted partner could change the date and delete another campus's event. It is now refused with one typed 403, `CALENDAR_PARTNER_ORGANISER_ONLY`, and the event form hides the date and the partner list from a partner and offers "withdraw" instead ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
-A partner no longer owns the form link either, an edit, a validation and a rejection of one event are now serialised by one row lock, and withdrawing asks for confirmation ([profiles-and-access](docs/wiki/profiles-and-access.md#e2-partner-rights-on-a-co-organised-event-wp-q1-2026-11-03)).
+A partner no longer owns the form link either, an edit, a validation and a rejection of one event are now serialised by one row lock, and withdrawing asks for confirmation ([profiles-and-access](docs/wiki/co-organisation.md#rules-in-force)).
 
 ### Changed - a post with several documents shows compact rows, and a post holds at most ten attachments
 
@@ -8829,7 +8829,7 @@ A new row (G3a) records what the ledger holds, when it is written and every path
 
 ### Changed - lists and institutions may ask to carry a personal post, and a list's post may be reposted
 
-A list or an institution may now ask a student to republish their personal post, as an association could. An institution's request shows the author its potential audience before they answer, and an acceptance is refused if that audience changed meanwhile. An archived entity no longer carries anything, a post seen only through a carrier cannot be reposted further, and a bell row about a post disappears once its reader can no longer see the post. Members may repost a list's post like an association's ([profiles-and-access](docs/wiki/profiles-and-access.md#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)).
+A list or an institution may now ask a student to republish their personal post, as an association could. An institution's request shows the author its potential audience before they answer, and an acceptance is refused if that audience changed meanwhile. An archived entity no longer carries anything, a post seen only through a carrier cannot be reposted further, and a bell row about a post disappears once its reader can no longer see the post. Members may repost a list's post like an association's ([profiles-and-access](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - a deploy's reload no longer leaves a proxy with no replica: the replica lists are variable targets
 
@@ -8897,7 +8897,7 @@ Associations and lists get a governing parent BDE (the owner's validated list, a
 
 ### Changed - the register and the privacy policy re-read against follow requests and member reposts (WP-F7)
 
-Register C5 and the `/legal/privacy` paragraphs were checked against the code, after member reposts reached production (`v1.6.1`, #2859) and were hardened (#2917, #2920, which already amended both in step), and found exact; the backlog, the D37-D41 table and the queue now say so ([profiles-and-access](docs/wiki/profiles-and-access.md#follow-requests-member-reposts-and-visibility-between-spaces---the-decisions-of-2026-10-25-all-shipped)).
+Register C5 and the `/legal/privacy` paragraphs were checked against the code, after member reposts reached production (`v1.6.1`, #2859) and were hardened (#2917, #2920, which already amended both in step), and found exact; the backlog, the D37-D41 table and the queue now say so ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - a pin is a promotion per space (WP-PIN)
 
@@ -8998,7 +8998,7 @@ The School border still drops the host's outbound UDP; 1:1 calls work because th
 
 ### Changed - Canari rings with its own tone
 
-An incoming call rings with "C1", two canaries in harmony chosen by the owner: on Android's new `canari_calls_v2` channel, through CallKit on the iPhone, and in the open app. On Android the open app now rings on the ringtone stream and honours silent and vibrate mode. It used to play a media-volume beep. Leaving the screen hands the call to the native ring (the power button silences it), a call answered or ended never rings again, and the new channel keeps the old one's settings; a Do Not Disturb exception is asked for again until the user answers ([calls](docs/wiki/frontend/modules/calls.md#the-incoming-ring-canaris-own-owner-2026-11-01)).
+An incoming call rings with "C1", two canaries in harmony chosen by the owner: on Android's new `canari_calls_v2` channel, through CallKit on the iPhone, and in the open app. On Android the open app now rings on the ringtone stream and honours silent and vibrate mode. It used to play a media-volume beep. Leaving the screen hands the call to the native ring (the power button silences it), a call answered or ended never rings again, and the new channel keeps the old one's settings; a Do Not Disturb exception is asked for again until the user answers ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#the-incoming-ring-canaris-own-owner-2026-11-01)).
 
 ### Fixed - no payment is opened that a disabled cotisation or a tagless product could never grant
 
@@ -9104,19 +9104,19 @@ The earpiece is the default output of a call and is no longer looked up as a dev
 
 ### Added - noise suppression (RNNoise) on the call microphone, behind an in-call switch that starts OFF
 
-The captured microphone goes through RNNoise in an AudioWorklet after the browser's echo canceller, and the call screen switches it on for the call - OFF by default (owner, 2026-11-01) until a real call on the bench phones sounds good with it; a pipeline that cannot load is logged at WARN and counted in `[CALL_REPORT] ns_fallbacks=`, and the call goes on with the raw track. The audio rig, broken since the per-direction keys, measures it again - and its clean-speech row FAILS the thresholds ([calls](docs/wiki/frontend/modules/calls.md#noise-suppression-rnnoise---decided-2026-10-31-built-its-clean-speech-row-fails)).
+The captured microphone goes through RNNoise in an AudioWorklet after the browser's echo canceller, and the call screen switches it on for the call - OFF by default (owner, 2026-11-01) until a real call on the bench phones sounds good with it; a pipeline that cannot load is logged at WARN and counted in `[CALL_REPORT] ns_fallbacks=`, and the call goes on with the raw track. The audio rig, broken since the per-direction keys, measures it again - and its clean-speech row FAILS the thresholds ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#noise-suppression-rnnoise)).
 
 ### Fixed - a ringing call no longer reads as "checking encryption", and an answer connects sooner
 
-The ring shows its status alone; the callee's setup runs its independent steps side by side without awaiting the "answered" notice; the caller gathers ICE candidates during the ring; `[CALL_REPORT]` splits `setup_ms` into `ring_ms` and `connect_ms`; and the Media Session and reachability probe noise is gone ([calls](docs/wiki/frontend/modules/calls.md#it-stays-a-long-time-on-encryption-before-the-call-owner-android-153-2026-10-31)).
+The ring shows its status alone; the callee's setup runs its independent steps side by side without awaiting the "answered" notice; the caller gathers ICE candidates during the ring; `[CALL_REPORT]` splits `setup_ms` into `ring_ms` and `connect_ms`; and the Media Session and reachability probe noise is gone ([calls](docs/wiki/frontend/modules/calls-phone-like.md#it-stays-a-long-time-on-encryption-before-the-call-owner-android-153-2026-10-31)).
 
 ### Added - the caller hears a canary ringback, and the app's other sounds go quiet during a call
 
-The caller now hears a soft canary phrase, looping, from the invite until the other side answers or the ring ends; from the ring (out or in) to the end of a call, message trills, audible media and notification sounds are silenced, while messages still arrive and show. The reel review now follows "one media at a time" and pauses when the app leaves the screen, like every other media ([calls](docs/wiki/frontend/modules/calls.md#the-callers-ringback-2026-10-31)).
+The caller now hears a soft canary phrase, looping, from the invite until the other side answers or the ring ends; from the ring (out or in) to the end of a call, message trills, audible media and notification sounds are silenced, while messages still arrive and show. The reel review now follows "one media at a time" and pauses when the app leaves the screen, like every other media ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#the-callers-ringback)).
 
 ### Fixed - the shop, the partnerships and the booking spaces follow the campus; the Cercle top-up may be reserved to cotisants
 
-/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/profiles-and-access.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus-owner-2026-10-31), [cotisations](docs/wiki/cotisations-cercle-topups.md#outbound-canari---cercle-balance_topup-webhook)).
+/shop and the partnerships list only the associations visible to the reader, and a card of another campus answers 404 by its id; a personal booking space opens to its owner's campus, an association's to its audience; buying by the association page's link stays open; the directory is re-read after an audience or BDE change and when the reader's own campus or cursus changes; `/admin/cercle` gains a "Réservé aux cotisants" box, refused at save without a cotisation mode, as is a members-only partnership card; an archived association sells nothing ([profiles-and-access](docs/wiki/spaces-and-readers.md#the-shop-the-partnerships-and-the-bookings-follow-the-campus), [cotisations](docs/wiki/cotisations-cercle-topups.md#outbound-canari---cercle-balance_topup-webhook)).
 
 ### Added - a person seen in a conversation opens their profile
 
@@ -9160,7 +9160,7 @@ The yellow pill of "Associations / Suivis / Tout" is one element moved by a tran
 
 ### Added - an accepted follower reads a person's posts and lives across spaces (WP-F5)
 
-A personal post or live now reaches the author's ACCEPTED followers whatever their campus or formation, in Suivis and search (never Tout), never for an anonymous post, never through a read grant, and not across a block; removing a follower ends it at once, an unblock no longer brings a severed follow back, and the three follow lists page by cursor to their end ([profiles-and-access](docs/wiki/profiles-and-access.md#wp-f5---accepted-followers-read-across-spaces-as-built-2026-10-31)).
+A personal post or live now reaches the author's ACCEPTED followers whatever their campus or formation, in Suivis and search (never Tout), never for an anonymous post, never through a read grant, and not across a block; removing a follower ends it at once, an unblock no longer brings a severed follow back, and the three follow lists page by cursor to their end ([profiles-and-access](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - every floating surface wears the one glass material, with an opaque fallback
 
@@ -9168,7 +9168,7 @@ The feed bar's `.glass-chrome` is now the material of the post, community and ec
 
 ### Changed - the incoming-call screen, in Canari's look
 
-The ring now shows the caller's photo large in a yellow ring with a soft breathing halo, the name, "Appel audio" or "Appel vidéo" with its glyph, and round Decline and Answer buttons (a camera for a video call) over Canari's night gradient - in the app and on Android's locked-phone call screen, which used to be two flat red and green rectangles ([calls](docs/wiki/frontend/modules/calls.md#the-incoming-call-screen-in-canaris-look-owner-2026-11-01)).
+The ring now shows the caller's photo large in a yellow ring with a soft breathing halo, the name, "Appel audio" or "Appel vidéo" with its glyph, and round Decline and Answer buttons (a camera for a video call) over Canari's night gradient - in the app and on Android's locked-phone call screen, which used to be two flat red and green rectangles ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#one-screen-on-every-platform-in-canaris-look)).
 
 ### Fixed - an invitation says what it did, once, and names whoever it left out
 
@@ -9240,7 +9240,7 @@ A missing MLS service no longer loses the claimed files. Follow-up to #2821
 
 ### Added - a member reposts a post to their own followers, with the author's consent
 
-"Republier pour mes abonnés" in a post's or a reel's share sheet; a personal post only with its author's consent ("Autoriser mes abonnés à republier mes posts", on by default, and a per-post override), an entity post without it, never an anonymous one, never across a block. Migration 121 ([WP-F6 as built](docs/wiki/profiles-and-access.md#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)).
+"Republier pour mes abonnés" in a post's or a reel's share sheet; a personal post only with its author's consent ("Autoriser mes abonnés à republier mes posts", on by default, and a per-post override), an entity post without it, never an anonymous one, never across a block. Migration 121 ([WP-F6 as built](docs/wiki/follows-and-member-reposts.md)).
 
 ### Changed - the member roster editor says things once, in plain words
 
@@ -9331,11 +9331,11 @@ The text block of the brand lockup sat about 2 px low; its cap top and baseline 
 
 ### Fixed - a call to an app open at the PIN gate rings
 
-The native ring stood back whenever the app was in front, but a page at the PIN gate holds no gateway socket and never gets the caller's invite, so nothing rang. The native ring now stands back only while the page holds that socket, on Android and on the iPhone ([calls](docs/wiki/frontend/modules/calls.md#an-open-app-at-the-pin-gate-rang-nothing-153-2026-10-31)).
+The native ring stood back whenever the app was in front, but a page at the PIN gate holds no gateway socket and never gets the caller's invite, so nothing rang. The native ring now stands back only while the page holds that socket, on Android and on the iPhone ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#an-open-app-at-the-pin-gate-rings-on-callkit)).
 
 ### Fixed - the iPhone keeps a CallKit ring the page does not ring, and ends one the page does
 
-The handover ends an unanswered CallKit ring only when the page rings that very call, a page that starts ringing a call while active ends its CallKit twin, a statement from a previous page is ignored, an answered call ended before the handover leaves no record, and the ring's deadline no longer ends an answered call as `Unanswered` (reasoned, not observed, that it filed it as missed) ([calls](docs/wiki/frontend/modules/calls.md#the-handover-ends-an-unanswered-ring-only-when-the-page-rings-that-call-2026-10-31)).
+The handover ends an unanswered CallKit ring only when the page rings that very call, a page that starts ringing a call while active ends its CallKit twin, a statement from a previous page is ignored, an answered call ended before the handover leaves no record, and the ring's deadline no longer ends an answered call as `Unanswered` (reasoned, not observed, that it filed it as missed) ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md)).
 
 ### Changed - the calls page and the queue say what production runs: in-app audio calls are live, video and the native ring ride 1.5.2
 
@@ -9403,7 +9403,7 @@ The row counted lists and institutions as associations and still counted finishe
 
 ### Changed - the store reviewers' accounts are a cohort that is a space of its own
 
-`SERVICE_ACCOUNT_USER_ID` now names a list of review accounts, and nothing crosses the cohort's boundary in either direction: search, profiles, posts, lives, follows, mentions, conversations, calls, the shop, booking spaces, communities and association rosters; an entry that is not a user id stops the service at boot ([profiles-and-access](docs/wiki/profiles-and-access.md#the-review-cohort---store-reviewers-in-a-world-of-their-own-2026-10-31)).
+`SERVICE_ACCOUNT_USER_ID` now names a list of review accounts, and nothing crosses the cohort's boundary in either direction: search, profiles, posts, lives, follows, mentions, conversations, calls, the shop, booking spaces, communities and association rosters; an entry that is not a user id stops the service at boot ([profiles-and-access](docs/wiki/review-cohort.md)).
 
 ## [1.5.2] - 2026-10-31
 
@@ -9457,19 +9457,19 @@ The space page gets a picture banner, labelled "Partager" / "QR code" / "Gérer"
 
 ### Fixed - an answer from the native ring joins the call, and a decline from it reaches the caller
 
-A closed phone never received the caller's invite, so Answer waited for it and the call rang out; it now joins on the ring's own facts, carried by a private intent and acted on once the session has caught up, and Decline sends the in-app hangup. The room token is refused once the server recorded the ring as ended ([calls](docs/wiki/frontend/modules/calls.md#an-answer-from-the-ring-joins-on-the-rings-facts-2026-10-30)).
+A closed phone never received the caller's invite, so Answer waited for it and the call rang out; it now joins on the ring's own facts, carried by a private intent and acted on once the session has caught up, and Decline sends the in-app hangup. The room token is refused once the server recorded the ring as ended ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#the-answer-is-the-whole-answer)).
 
 ### Fixed - an audio call starts on the earpiece, darkens the screen at the cheek, pauses music and shows the caller's photo
 
-Video calls still start on the loudspeaker unless a headset is connected; the ongoing notification gains a mute action, and four misleading call log lines say what they measured ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+Video calls still start on the loudspeaker unless a headset is connected; the ongoing notification gains a mute action, and four misleading call log lines say what they measured ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Added - a call rings a closed or locked phone, full screen
 
-Android shows a call screen over the lock screen with the caller's photo, and the iPhone rings on CallKit; the caller is named from the phone's own copy, never from the push ([calls](docs/wiki/frontend/modules/calls.md#the-native-ring-ships-in-152-owner-2026-10-30)).
+Android shows a call screen over the lock screen with the caller's photo, and the iPhone rings on CallKit; the caller is named from the phone's own copy, never from the push ([calls](docs/wiki/frontend/modules/calls-native-ring.md#the-decision-and-its-switches)).
 
 ### Fixed - the call's speaker toggle shows where the voice really goes
 
-On Android a loudspeaker default that yielded to a headset no longer reads "speaker on", so the first tap is audible; the iPhone stops logging route changes that changed nothing ([calls](docs/wiki/frontend/modules/calls.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
+On Android a loudspeaker default that yielded to a headset no longer reads "speaker on", so the first tap is audible; the iPhone stops logging route changes that changed nothing ([calls](docs/wiki/frontend/modules/calls-phone-like.md#a-call-behaves-like-a-phone-call-2026-10-30-after-the-owners-first-production-call)).
 
 ### Changed - 1:1 video calls are compiled into production builds
 
@@ -9477,7 +9477,7 @@ On Android a loudspeaker default that yielded to a headset no longer reads "spea
 strings name video calls. On Android a call's camera now turns off in the background and back on
 at the return (it read only a visibility event the Android WebView never fires). Production stays closed until the server's `calls_mode` is
 `audio_video`, opened after the video readings pass on both bench phones
-([calls](docs/wiki/frontend/modules/calls.md#turning-video-on-in-production---11-video-in-152-owner-2026-10-30)).
+([calls](docs/wiki/frontend/modules/calls-production-rollout.md#turning-video-on-in-production)).
 
 ### Fixed - a catch-up that gets no answer stops, instead of asking every conversation again
 
@@ -9538,7 +9538,7 @@ The `glob` override moves to `^14.0.2` and `minimatch` gains one at `^11.0.1`, c
 
 ### Fixed - an iPhone call answered from CallKit joins, and a CallKit decline reaches the caller
 
-A page PushKit launched in the background stays `visible`, so nothing drained the answer and its heartbeat refused the decline's save; the handover now tells the page, and the heartbeat guards only a loaded session ([calls](docs/wiki/frontend/modules/calls.md#the-iphones-answer-never-joined-and-its-decline-never-left-152-alpha2-2026-10-31)).
+A page PushKit launched in the background stays `visible`, so nothing drained the answer and its heartbeat refused the decline's save; the handover now tells the page, and the heartbeat guards only a loaded session ([calls](docs/wiki/frontend/modules/calls-answer-from-ring.md#the-iphone-pushkit-launches-in-the-background-wkwebview-stays-visible)).
 
 ### Changed - a join request is a discreet line in its conversation, no app-wide banner
 
@@ -9702,7 +9702,7 @@ Two fields moved to "who" ([bookings-chantier](docs/wiki/bookings-chantier.md#wp
 
 ### Fixed - an unanswered call reads as unanswered, and a busy callee tells its caller (calls, dev builds only)
 
-One writer for a call's record, fed a typed end reason (cancelled, declined, not answered, busy), and a typed busy answer that ends the second caller's ring at once. See [calls](docs/wiki/frontend/modules/calls.md#the-call-record-one-writer-a-typed-reason-2026-10-27).
+One writer for a call's record, fed a typed end reason (cancelled, declined, not answered, busy), and a typed busy answer that ends the second caller's ring at once. See [calls](docs/wiki/frontend/modules/calls-call-record.md).
 
 ### Fixed - a cash sale records the preferential price when its beneficiary qualifies
 
@@ -10125,17 +10125,17 @@ When a block is refused over coming bookings, the organiser sees them listed, ea
 
 ### Calls - one call screen look: the other person's blurred photo behind a big name, "Calling..." when you dial, and the dialler's green and red buttons
 
-The in-app incoming, outgoing and in-call screens now share one Messenger-style layout on web, Android and iPhone. See [calls](docs/wiki/frontend/modules/calls.md#one-call-screen-on-every-platform-2026-10-23).
+The in-app incoming, outgoing and in-call screens now share one Messenger-style layout on web, Android and iPhone. See [calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#one-screen-on-every-platform-in-canaris-look).
 
 ### Changed - call video goes up to 720p/30 and drops on its own when the link or the CPU cannot follow
 
 The camera sender moves on a five-rung ladder (720p30 at 2.5 Mb/s down to 180p15 at 200 kb/s), decided by
 counts of `getStats()` evidence. Dev builds only, like calls
-([calls](docs/wiki/frontend/modules/calls.md#the-quality-ladder-2026-10-21---720p-and-an-automatic-drop)).
+([calls](docs/wiki/frontend/modules/calls-video.md#the-quality-ladder-720p-and-an-automatic-drop)).
 
 ### Changed - in-app 1:1 audio calls are compiled into every build, held shut in production by the server switch
 
-`CALLS_COMPILED` is on with the iOS `audio` mode, the Android microphone service and the microphone purpose string naming calls; the native ring, video and `calls_mode` (`off` at deploy) do not move. An iPhone without a VoIP token now gets a generic "Appel entrant" alert with no caller or conversation name. See [calls](docs/wiki/frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21).
+`CALLS_COMPILED` is on with the iOS `audio` mode, the Android microphone service and the microphone purpose string naming calls; the native ring, video and `calls_mode` (`off` at deploy) do not move. An iPhone without a VoIP token now gets a generic "Appel entrant" alert with no caller or conversation name. See [calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open).
 
 ### Added - the camera zooms by sliding the held shutter and flips its lens on a double tap, during a take too
 
@@ -10471,7 +10471,7 @@ Native caches are sealed at rest and excluded from backups. Native log lines car
 
 ### Added - the iPhone's native ring (PushKit and CallKit) designed and built behind its switch, still off
 
-A VoIP ring now carries ids and the server's answer deadline but no name, is sent only while the ring is live, and goes only to a device whose build has the native ring; the phone names the caller from its own copy. `CALLS_NATIVE_RING_COMPILED` and `voip` do not move. See [calls](docs/wiki/frontend/modules/calls.md#the-native-ring-on-the-iphone---pushkit-and-callkit-wp-c6-owner-2026-10-22).
+A VoIP ring now carries ids and the server's answer deadline but no name, is sent only while the ring is live, and goes only to a device whose build has the native ring; the phone names the caller from its own copy. `CALLS_NATIVE_RING_COMPILED` and `voip` do not move. See [calls](docs/wiki/frontend/modules/calls-native-ring.md#the-iphone-pushkit-and-callkit).
 
 ### Fixed - a login that failed no longer leaves a gateway socket alive after the sign-out
 
@@ -10925,7 +10925,7 @@ They read the tree once per file, outside test bodies, and the walker no longer 
 
 ### Changed - a user id is visible ASCII (no whitespace) with no ':' from the moment it is made
 
-The sign-in callback and the administrator's account creation share one validator, so every comparison of a user id agrees on every id that can exist ([profiles-and-access](docs/wiki/profiles-and-access.md#four-facts-the-plan-is-shaped-by)).
+The sign-in callback and the administrator's account creation share one validator, so every comparison of a user id agrees on every id that can exist ([profiles-and-access](docs/wiki/profiles-and-access-model.md#how-a-person-enters)).
 
 ### Fixed - a user write updates its columns and never saves the row it read
 
@@ -10963,7 +10963,7 @@ A new device asks for a Welcome only when its own external join fails, so a plai
 
 ### Changed - calls: video stays dev-only when calls reach production, and the call log no longer prints key bytes
 
-The first production calls are audio 1:1 only (owner, 2026-10-21), so the video switch no longer follows `CALLS_COMPILED` and the call service itself never opens a camera or shows a peer's video on a build without it; the `fp=` log line is now a SHA-256 fingerprint of the call key. The blockers and the order for turning calls on are on [calls](docs/wiki/frontend/modules/calls.md#turning-calls-on-in-production---audio-11-only-owner-2026-10-21).
+The first production calls are audio 1:1 only (owner, 2026-10-21), so the video switch no longer follows `CALLS_COMPILED` and the call service itself never opens a camera or shows a peer's video on a build without it; the `fp=` log line is now a SHA-256 fingerprint of the call key. The blockers and the order for turning calls on are on [calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-decision-owner-2026-10-21-and-the-answers-not-to-re-open).
 
 ### Added - calls: one `[CALL_REPORT]` line every 10 s and at the end of a call
 
@@ -10972,27 +10972,27 @@ Port of #2011 onto `main`, dev builds only ([calls-revival-plan](docs/wiki/front
 ### Security - calls: one media key per direction, every frame bound to its kind, a visible key mismatch
 
 Port of #2013 onto `main` (dev builds only; its register rows are owed the owner's review, and its
-`/legal/privacy` paragraphs are held in a separate draft) ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+`/legal/privacy` paragraphs are held in a separate draft) ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Changed - calls: the native ring is its own build switch, apart from in-app calls
 
-`CALLS_NATIVE_RING_COMPILED` now carries `voip`, `USE_FULL_SCREEN_INTENT` and the two native ring constants, so `CALLS_COMPILED` can ship audio calls without the ring (owner, 2026-10-21); nothing flipped ([calls](docs/wiki/frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)).
+`CALLS_NATIVE_RING_COMPILED` now carries `voip`, `USE_FULL_SCREEN_INTENT` and the two native ring constants, so `CALLS_COMPILED` can ship audio calls without the ring (owner, 2026-10-21); nothing flipped ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)).
 
 ### Documentation - the read-only production preflight and the store drafts for turning calls on
 
-B13 is now a checklist of ten read-only lines, each with its command, and B14 drafts the App Review notes, the microphone string and the privacy-form candidates; the review build needs `calls_mode` open on production ([calls](docs/wiki/frontend/modules/calls.md#the-production-server-preflight-b13---what-must-be-checked-read-only)).
+B13 is now a checklist of ten read-only lines, each with its command, and B14 drafts the App Review notes, the microphone string and the privacy-form candidates; the review build needs `calls_mode` open on production ([calls](docs/wiki/frontend/modules/calls-production-rollout.md#the-production-server-preflight)).
 
 ### Added - calls: a server kill switch, `off` by default in production
 
-`platform_config.calls_mode` (`off` / `audio` / `audio_video`, migration 014) is set at `/admin/platform`, refused by chat-delivery-service on every call request and published by `/api/version` so the app hides what it would refuse ([calls](docs/wiki/frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+`platform_config.calls_mode` (`off` / `audio` / `audio_video`, migration 014) is set at `/admin/platform`, refused by chat-delivery-service on every call request and published by `/api/version` so the app hides what it would refuse ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 
 ### Fixed - calls: the TURN budget counts what Cloudflare relayed, not every call at 3000 kbps
 
-`ice-servers` now compares the month's egress metered by Cloudflare (GraphQL analytics, two new secrets) to the budget, and a spent budget or an unreadable meter withholds TURN (STUN only, typed) instead of refusing the call; the duration estimate is deleted ([calls](docs/wiki/frontend/modules/calls.md#the-servers-kill-switch-and-the-metered-turn-budget-b12-b7-2026-10-21)).
+`ice-servers` now compares the month's egress metered by Cloudflare (GraphQL analytics, two new secrets) to the budget, and a spent budget or an unreadable meter withholds TURN (STUN only, typed) instead of refusing the call; the duration estimate is deleted ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-kill-switch-platform_configcalls_mode)).
 
 ### Changed - calls: a TURN budget of 0 means STUN only
 
-`CLOUDFLARE_TURN_MONTHLY_BUDGET_GB=0` now keeps calls open without ever relaying them (`TURN_DISABLED`; it used to read as 950); unset stays 950, and an unreadable value is refused by the deploy, or read as 0 and logged at error ([calls](docs/wiki/frontend/modules/calls.md#the-turn-budget-reads-cloudflares-meter-b7)).
+`CLOUDFLARE_TURN_MONTHLY_BUDGET_GB=0` now keeps calls open without ever relaying them (`TURN_DISABLED`; it used to read as 950); unset stays 950, and an unreadable value is refused by the deploy, or read as 0 and logged at error ([calls](docs/wiki/frontend/modules/calls-kill-switch-and-turn-budget.md#the-turn-budget-reads-cloudflares-meter)).
 
 ### Fixed - the dependency audit is green again (rustls-webpki 0.103.16, webpki-roots 1.0.10)
 
@@ -11310,27 +11310,27 @@ The server refuses a block that overlaps a block of the same resource (`block-ov
 
 ### Added - an Android call keeps going when the app leaves the screen (dev builds)
 
-A `microphone` foreground service with an ongoing `CallStyle` notification (name, timer, hang-up) holds the network, the microphone and the audio route while a call is up; it is merged only into builds that place calls, and `CALLS_COMPILED` stays false ([calls](docs/wiki/frontend/modules/calls.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)).
+A `microphone` foreground service with an ongoing `CallStyle` notification (name, timer, hang-up) holds the network, the microphone and the audio route while a call is up; it is merged only into builds that place calls, and `CALLS_COMPILED` stays false ([calls](docs/wiki/frontend/modules/calls-background.md#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)).
 
 ### Added - a call-audio fidelity rig, and a call log that names the side handing the decoder non-Opus bytes
 
-`tools/call-audio-fidelity` measures what a call does to a known sound between two Chromes; it puts the phones' "formless noise" on bytes that are not Opus reaching the decoder, never on the app's Chromium path. The E2E worker now logs which side first holds such a payload, and proves a double encryption ([calls](docs/wiki/frontend/modules/calls.md#audio-quality-measured-2026-10-19)).
+`tools/call-audio-fidelity` measures what a call does to a known sound between two Chromes; it puts the phones' "formless noise" on bytes that are not Opus reaching the decoder, never on the app's Chromium path. The E2E worker now logs which side first holds such a payload, and proves a double encryption ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it)).
 
 ### Fixed
 
-- A minimised call's bar stays above the new-post composer, its camera and every other covering layer, and an in-app ring no longer also posts an OS notification while the app is on screen ([calls](docs/wiki/frontend/modules/calls.md#the-bar-is-never-under-a-layer-call-bar-covered-2026-10-19)).
+- A minimised call's bar stays above the new-post composer, its camera and every other covering layer, and an in-app ring no longer also posts an OS notification while the app is on screen ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)).
 
 ### Fixed - a call's E2E path check could pass trivially on a camera still negotiating, or end a healthy call on a peer camera's first frame (dev builds only)
 
-A bypass is now judged against the previous check's packets, never a frame still in flight; media the check cannot judge is re-checked, then the claim is withdrawn until media starts; a pending check keeps its earliest deadline; a worker that stops answering withdraws the "encrypted end to end" claim until an answered check returns it ([calls](docs/wiki/frontend/modules/calls.md#call-e2e-bypass-mi9t-2026-10-20---chromium-short-circuits-a-transform-assigned-one-task-late)).
+A bypass is now judged against the previous check's packets, never a frame still in flight; media the check cannot judge is re-checked, then the claim is withdrawn until media starts; a pending check keeps its earliest deadline; a worker that stops answering withdraws the "encrypted end to end" claim until an answered check returns it ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-chromium-bypass)).
 
 ### Fixed - calls on Chromium were not end-to-end encrypted, and the screen said they were (dev builds only)
 
-The E2E transforms were assigned one task after `addTrack`, which Chromium short-circuits: clear audio left every Chromium client and the iPhone's ciphertext reached its decoder (the "noise"). They are now assigned in the same task, the screen claims encryption only from frames the worker encrypted and decrypted, and a call whose media flows around the worker ends ([calls](docs/wiki/frontend/modules/calls.md#call-e2e-bypass-mi9t-2026-10-20---chromium-short-circuits-a-transform-assigned-one-task-late)).
+The E2E transforms were assigned one task after `addTrack`, which Chromium short-circuits: clear audio left every Chromium client and the iPhone's ciphertext reached its decoder (the "noise"). They are now assigned in the same task, the screen claims encryption only from frames the worker encrypted and decrypted, and a call whose media flows around the worker ends ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-chromium-bypass)).
 
 ### Added - a call asks its E2E worker how many frames each side saw, and logs it twice
 
-A Mi 9T logged no worker line in five calls; the worker is now asked 5 s after `connected` and at the end, through the path its key handshake already proves, and the answer names a transform that is off, unfed or unheard. A desktop Chrome counterpart for phone calls is one command (`callpeer.mjs`). [calls](docs/wiki/frontend/modules/calls.md#the-mi-9t-logged-no-worker-line-at-all-131-alpha2---the-worker-is-now-asked)
+A Mi 9T logged no worker line in five calls; the worker is now asked 5 s after `connected` and at the end, through the path its key handshake already proves, and the answer names a transform that is off, unfed or unheard. A desktop Chrome counterpart for phone calls is one command (`callpeer.mjs`). [calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#the-worker-report)
 
 ### Changed - the call noise is isolated to the iPhone's sender
 
@@ -11342,30 +11342,30 @@ A desktop Chrome called each bench phone: the Mi 9T is clean both ways, the iPho
 
 ### Fixed - a resumed call gets its audio back, and the partner of a phone that never returns is told
 
-On the `1.3.1-alpha.2` bench a 14 s Wi-Fi outage resumed but left both phones silent on "Reconnexion...", and after 90 s the partner never ended. The relay now holds a socket dead when it stops answering keepalive pings, the restart is an explicit, numbered offer made on the same queue as the negotiation frames (`Joined` and `Refused` are handled outside it), rolling back one lost in a dead socket,, and the resume ladder is capped at 4 s. A phone app the OS suspends mid-call now leaves the call within about 90 s ([calls](docs/wiki/frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix)).
+On the `1.3.1-alpha.2` bench a 14 s Wi-Fi outage resumed but left both phones silent on "Reconnexion...", and after 90 s the partner never ended. The relay now holds a socket dead when it stops answering keepalive pings, the restart is an explicit, numbered offer made on the same queue as the negotiation frames (`Joined` and `Refused` are handled outside it), rolling back one lost in a dead socket,, and the resume ladder is capped at 4 s. A phone app the OS suspends mid-call now leaves the call within about 90 s ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call)).
 
 ### Changed - a call is the whole screen or a bar at the top, and its hang-up is always reachable
 
 The docked call card (under the iPhone's native tab bar, its hang-up unreachable) is replaced by
 Messenger's two shapes: a full-screen call, and a bar in the layout's banner column that pushes the
 page down; Back minimises, the timer is derived from timestamps, and the native background work is
-in the backlog ([calls](docs/wiki/frontend/modules/calls.md#the-call-ui-the-whole-screen-or-a-bar-at-the-top-2026-10-19)).
+in the backlog ([calls](docs/wiki/frontend/modules/calls-screen-and-sounds.md#two-shapes-one-flag-storescallviewsveltets-minimised)).
 
 ### Added - call diagnostics for the iPhone's noisy sender (cause unknown)
 
-The iPhone's call audio reaches every receiver as noise and the cause is not known; the call log now names each E2E transformer, the shape of what the sender transform is handed (not-Opus, repeated timestamps, its own output handed back) and the audio codec each direction uses, so the next phone call separates the hypotheses ([calls](docs/wiki/frontend/modules/calls.md#the-iphones-sender-read-from-the-code-2026-10-19)).
+The iPhone's call audio reaches every receiver as noise and the cause is not known; the call log now names each E2E transformer, the shape of what the sender transform is handed (not-Opus, repeated timestamps, its own output handed back) and the audio codec each direction uses, so the next phone call separates the hypotheses ([calls](docs/wiki/frontend/modules/calls-e2e-bypass-and-media-diagnostics.md#audio-quality-as-the-rig-measures-it)).
 
 ### Fixed - a network blip no longer ends a 1:1 call (CALL-WIFI)
 
-A dropped signalling socket now resumes its seat and the initiator restarts ICE; only a hangup, a refused resume or a spent attempt budget ends the call ([calls](docs/wiki/frontend/modules/calls.md#a-network-blip-does-not-end-the-call-call-wifi-2026-10-19)).
+A dropped signalling socket now resumes its seat and the initiator restarts ICE; only a hangup, a refused resume or a spent attempt budget ends the call ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#a-network-blip-does-not-end-the-call)).
 
 ### Changed - a pre-release iPhone should keep its microphone in a call when locked or backgrounded (unproven until its hardware reading), and the other side is told when a phone takes its microphone
 
-Pre-release iPhone builds declare the `audio` background mode WKWebView needs to keep a hidden page's microphone, and a new `MicSuspended` relay frame shows the partner why the voice stopped ([calls](docs/wiki/frontend/modules/calls.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)).
+Pre-release iPhone builds declare the `audio` background mode WKWebView needs to keep a hidden page's microphone, and a new `MicSuspended` relay frame shows the partner why the voice stopped ([calls](docs/wiki/frontend/modules/calls-background.md#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)).
 
 ### Added - video in 1:1 calls, dev builds only
 
-A call can carry both cameras: VP8 only, its payload header left in clear and bound to the encrypted rest, camera on/off and front/back switch, end-to-end proven per kind in the desktop rig; phone readings are owed ([calls](docs/wiki/frontend/modules/calls.md#video-lot-2-2026-10-20---vp8-behind-a-clear-header-held-by-every-transceiver)).
+A call can carry both cameras: VP8 only, its payload header left in clear and bound to the encrypted rest, camera on/off and front/back switch, end-to-end proven per kind in the desktop rig; phone readings are owed ([calls](docs/wiki/frontend/modules/calls-video.md#the-design-utilscallvideoframets-workersencryptionworkerts-utilscallvideots)).
 
 ### Fixed - opening the camera no longer turns the iOS app dark
 
@@ -11462,7 +11462,7 @@ On a Wi-Fi handing out an IPv6 that routes nowhere, the phone app's chat socket 
 
 ### Added - an association may republish a person's post, with the author's consent
 
-An association asks the author, who accepts or refuses from `/notifications/requests`; nothing shows before the author accepts, and either side can withdraw it later (D38b, migration 096, [profiles-and-access](docs/wiki/profiles-and-access.md#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)).
+An association asks the author, who accepts or refuses from `/notifications/requests`; nothing shows before the author accepts, and either side can withdraw it later (D38b, migration 096, [profiles-and-access](docs/wiki/republication-and-proposals.md#a-personal-post-republished-with-its-authors-consent-d38b)).
 
 ### Fixed - small P3s: one reconcile line per sweep, every organiser in the calendar, Back swipe over a sheet, socket released on page leave
 
@@ -11613,11 +11613,11 @@ Each test's service now binds port 0 itself and reports the port it got, instead
 
 ### Added - 1:1 audio calls on dev builds, peer to peer with Cloudflare TURN as the last resort
 
-`call-service` relays the handshake of a two-person room and carries no media; production builds keep calls off, a call refuses rather than ever sending clear media, and a room is bound to its conversation and rings for the server's 60 s window ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+`call-service` relays the handshake of a two-person room and carries no media; production builds keep calls off, a call refuses rather than ever sending clear media, and a room is bound to its conversation and rings for the server's 60 s window ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Added - a call permission per conversation, beside the notification level
 
-A conversation can allow or refuse calls for each member (migration 032, default: rings unless the conversation is at `none`); the server withholds the ring push and the app shows a missed call instead of ringing ([calls](docs/wiki/frontend/modules/calls.md#the-call-permission---its-own-setting-per-conversation-decided-2026-10-18)).
+A conversation can allow or refuse calls for each member (migration 032, default: rings unless the conversation is at `none`); the server withholds the ring push and the app shows a missed call instead of ringing ([calls](docs/wiki/frontend/modules/calls-resilience-and-permission.md#the-call-permission---its-own-setting-per-conversation)).
 
 ### Added - a call is refused across a block
 
@@ -11625,11 +11625,11 @@ A conversation can allow or refuse calls for each member (migration 032, default
 
 ### Fixed - a dev call's answer window opens when the callee starts ringing
 
-The server's 60 s window now opens at the caller's ring, before the invite leaves, rather than at room creation; a late answer reads "this call is over", a refused ring "the call could not start", and the call relay never waits on a queue ([calls](docs/wiki/frontend/modules/calls.md#lot-1-2026-10-17---11-audio-peer-to-peer-dev-builds-only)).
+The server's 60 s window now opens at the caller's ring, before the invite leaves, rather than at room creation; a late answer reads "this call is over", a refused ring "the call could not start", and the call relay never waits on a queue ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-flow)).
 
 ### Changed - the five calls switches are asserted against `CALLS_COMPILED`, and calls no longer reopen the Android silent-push decrypt
 
-One test now checks that the Kotlin, ObjC, `voip`, `USE_FULL_SCREEN_INTENT` and microphone-string switches agree with `CALLS_COMPILED`. The Android silent-frame guard no longer reads the calls switch, so turning calls on would not bring back a decrypt behind every read receipt ([calls](docs/wiki/frontend/modules/calls.md#the-switches-agree-and-a-silent-frame-stays-unread)).
+One test now checks that the Kotlin, ObjC, `voip`, `USE_FULL_SCREEN_INTENT` and microphone-string switches agree with `CALLS_COMPILED`. The Android silent-frame guard no longer reads the calls switch, so turning calls on would not bring back a decrypt behind every read receipt ([calls](docs/wiki/frontend/modules/calls-p2p-flow.md#the-build-switches-frontendsrclibfeaturests-pinned-by-featurestestts)).
 
 ### Removed - a carte publish body without its fingerprint
 
@@ -12217,7 +12217,7 @@ The seat-hold spec (#1906) built `FormsService` with nine arguments; the file qu
 
 ### Changed - the staff agenda subscription is read on a real runtime
 
-Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Security - a submission response no longer carries the association's Lydia vendor token or any provider id
 
@@ -12770,7 +12770,7 @@ Two code changes (a flag on a shared object, a tag strip without a regex) and tw
 
 ### Changed - an event has at most four organising associations
 
-The organiser plus three co-organisers, accepted and pending counted, refused by the server with a typed code the event form names ([profiles-and-access](docs/wiki/profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+The organiser plus three co-organisers, accepted and pending counted, refused by the server with a typed code the event form names ([profiles-and-access](docs/wiki/co-organisation.md)).
 
 ### Fixed - a seed request's decline is delivered like any other message, so a requester is no longer stranded
 
@@ -12910,7 +12910,7 @@ The server now computes `canRepublish` and the new `canVote` with the same grant
 
 ### Verified - the nominative read grants pass their eight dev checks
 
-Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/profiles-and-access.md#the-eight-dev-checks-2026-10-09-devcanari-emsefr-on-121-alpha1-same-code-as-v121), [backlog](docs/wiki/decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
+Read, react and comment through a grant; no vote, no republication, no personal post; a revoke restores the baseline; a star reads its own campus only. Two P3 client defects were found ([profiles-and-access](docs/wiki/audiences-and-read-grants.md), [backlog](docs/wiki/decisions/2026-12-12/readings-the-owner-counts-as-done.md)).
 
 ### Added - a CanaReel received in a conversation is drawn as a tile and played in the reel viewer; every reel can be saved
 
@@ -13026,11 +13026,11 @@ A member can silence the push of ONE association from its page or from the notif
 
 ### Added - the audience of an association or list is chosen among presets
 
-A BDE or global admin picks "my whole campus" or "my campus and some formations" (an institution may also pick everyone), a creator with no campus is asked to complete the profile, and a BDE creating outside its own campus is refused. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-client-presets-as-built-wp-b-2026-10-08).
+A BDE or global admin picks "my whole campus" or "my campus and some formations" (an institution may also pick everyone), a creator with no campus is asked to complete the profile, and a BDE creating outside its own campus is refused. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#the-client-presets-wp-b).
 
 ### Changed - a BDE star reads the audience of its own campus's entities
 
-`GET /api/associations/:id/audiences` is open to a BDE star for entities within the campuses it governs (never an institution), and the audience editor now preselects the preset in force. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-client-presets-as-built-wp-b-2026-10-08).
+`GET /api/associations/:id/audiences` is open to a BDE star for entities within the campuses it governs (never an institution), and the audience editor now preselects the preset in force. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#the-client-presets-wp-b).
 
 ### Changed - the four media-service audit ignores re-checked, all premises still hold
 
@@ -13134,7 +13134,7 @@ The browser's own tooltip drew the same names on top of the app's reactors panel
 
 ### Added - named readers: a global admin grants read access to the associations of a campus or formation
 
-A named account reads, reacts to and comments on the posts of the associations, lists and institutions of the ticked campuses and formations, and sees their events - never a student's personal post, never notified, and it cannot vote, republish or publish through the grant. See [profiles-and-access](docs/wiki/profiles-and-access.md#nominative-read-grants-as-built-wp-c-2026-10-08).
+A named account reads, reacts to and comments on the posts of the associations, lists and institutions of the ticked campuses and formations, and sees their events - never a student's personal post, never notified, and it cannot vote, republish or publish through the grant. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#nominative-read-grants-wp-c-d24).
 
 ### Fixed - CanaReels recorded 19 frames a second and a hot, clipped sound; the review had black bars
 
@@ -13276,7 +13276,7 @@ Docs only ([backlog](docs/wiki/backlog.md)).
 
 ### Added - the server owns the audience of associations and lists
 
-A new association or list reaches its creator's campus by default, the server refuses an "everyone" audience on anything but an institution, and a BDE may set the audience of its own campus only. See [profiles-and-access](docs/wiki/profiles-and-access.md#audiences-policy-as-built-wp-a-2026-10-08).
+A new association or list reaches its creator's campus by default, the server refuses an "everyone" audience on anything but an institution, and a BDE may set the audience of its own campus only. See [profiles-and-access](docs/wiki/audiences-and-read-grants.md#rules-in-force-the-audience-policy-wp-a).
 
 ### Fixed - the Rust audit no longer fails on libcrux-kem's two hybrid-KEM advisories
 
@@ -13360,7 +13360,7 @@ The text the stores and the GitHub release show for 1.1.2 ([store notes](store/w
 
 ### Fixed - EMSE staff can subscribe to the agenda of their own campus
 
-A reader with a campus and no formation (staff) could not subscribe and was told to complete their profile; they may now follow every formation of their own campus, students keep their own spaces ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+A reader with a campus and no formation (staff) could not subscribe and was told to complete their profile; they may now follow every formation of their own campus, students keep their own spaces ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Fixed - the agenda PDF no longer clips the title outline or leaves a grey sliver under a day
 
@@ -13368,7 +13368,7 @@ The outline of a clamped title was cut at its left and right edges and a cell lo
 
 ### Changed - the staff agenda subscription is read on a real runtime
 
-Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)).
+Signing, the signed and unsigned feed and the subscribe modal were read on the rebuilt local estate for a campus-only reader ([profiles-and-access](docs/wiki/agenda-access.md)).
 
 ### Changed - the store notes for 1.1.1 are written
 
@@ -13378,7 +13378,7 @@ The 1.1.1 notes tell staff they can subscribe to their whole campus agenda, see 
 
 ### Fixed - a 503 or an offline agenda link no longer reads as a campus refusal, and a short signing key fails the deploy
 
-The subscribe modal now says "unavailable, try later" for a 5xx or network failure, and `render-env.sh` refuses an `AGENDA_SIGNING_KEY` under 32 characters. See [profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06).
+The subscribe modal now says "unavailable, try later" for a 5xx or network failure, and `render-env.sh` refuses an `AGENDA_SIGNING_KEY` under 32 characters. See [profiles-and-access](docs/wiki/agenda-access.md).
 
 ### Fixed - Android haptics never fired: the manifest did not declare `VIBRATE`
 
@@ -13386,7 +13386,7 @@ Every `navigator.vibrate` (message long-press, reel capture, notifications) was 
 
 ### Changed - the public agenda is one feed per campus and/or formation (D40); a bare subscription URL is refused
 
-`feed` and `feed.ics` take `?campus=` and `?formation=`, and the subscribe modal and PDF export now ask for one (defaulting to the reader's own). **A bare anonymous feed URL is refused with a 400 `AGENDA_SELECTION_REQUIRED`: calendar subscriptions to the whole agenda saved before this release stop updating until re-subscribed** (user decision). See [profiles-and-access](docs/wiki/profiles-and-access.md#d40---the-anonymous-agenda-per-selection-as-built-2026-10-05) and [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05).
+`feed` and `feed.ics` take `?campus=` and `?formation=`, and the subscribe modal and PDF export now ask for one (defaulting to the reader's own). **A bare anonymous feed URL is refused with a 400 `AGENDA_SELECTION_REQUIRED`: calendar subscriptions to the whole agenda saved before this release stop updating until re-subscribed** (user decision). See [profiles-and-access](docs/wiki/agenda-access.md) and [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---a-calendar-subscription-saved-before-d40-now-gets-a-400-2026-10-05).
 
 ### Fixed - the association management page is as wide as the association's own page
 
@@ -13470,7 +13470,7 @@ Every project has its `emse.fr` name, every old name redirects, the old Sky is d
 
 ### Fixed - a reader with no space and no association sees an empty state on the posts page, not "Impossible de charger les posts"
 
-The feed guard answers such a reader 403; the page rendered every rejection as the generic error. A 403 is now classified by status as "outside the audience" (dedicated empty state, remembered verdict corrected); other failures keep the generic error. See [profiles-and-access](docs/wiki/profiles-and-access.md#feed_gate---a-403-is-a-verdict-not-a-failure-2026-10-06).
+The feed guard answers such a reader 403; the page rendered every rejection as the generic error. A 403 is now classified by status as "outside the audience" (dedicated empty state, remembered verdict corrected); other failures keep the generic error. See [profiles-and-access](docs/wiki/spaces-and-readers.md#how-it-works-today).
 
 ### Added - the PDIS formation in the MiConnect enrolment and the profile edit
 
@@ -13743,7 +13743,7 @@ The sent message's re-render started a second download of the same media, whose 
 
 ### Changed - calendar subscription links are now signed, and only offer your own campus and programmes
 
-A subscription link saved before this release stops working (403): subscribe again from the calendar, which only offers your own campus and programmes. Single-event links are unchanged ([profiles-and-access](docs/wiki/profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06), [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---an-unsigned-calendar-subscription-now-gets-a-403-2026-10-06)).
+A subscription link saved before this release stops working (403): subscribe again from the calendar, which only offers your own campus and programmes. Single-event links are unchanged ([profiles-and-access](docs/wiki/agenda-access.md), [legacy-compatibility](docs/wiki/legacy-compatibility.md#nothing-to-remove---an-unsigned-calendar-subscription-now-gets-a-403-2026-10-06)).
 
 ### Added - spaces: the data model (nothing reads it yet)
 
@@ -13769,23 +13769,23 @@ All formation x campus spaces exist from the start; from `/admin/spaces` an admi
 
 ### Changed - a co-organiser is asked, and co-organises only once it accepts (D39)
 
-Naming a co-organiser on an event now sends it a proposal its publishers accept or refuse from the "Propositions" tab; until then it has no right on the event and its audience does not see it. An event reaches the union of its organiser's and its accepted co-organisers' audiences; existing co-organisers are kept as accepted ([profiles-and-access](docs/wiki/profiles-and-access.md#d39-co-organisation-as-built-2026-10-05)).
+Naming a co-organiser on an event now sends it a proposal its publishers accept or refuse from the "Propositions" tab; until then it has no right on the event and its audience does not see it. An event reaches the union of its organiser's and its accepted co-organisers' audiences; existing co-organisers are kept as accepted ([profiles-and-access](docs/wiki/co-organisation.md)).
 
 ### Changed - the association directory follows the reader's spaces, and a new association reaches its creator's
 
-`/associations` and `/lists` list only what reaches the reader's spaces or what they belong to (a hidden page stays reachable by its link), pickers and admin pages ask `?scope=all`, and a new association or list gets its creator's spaces as its default audience ([profiles-and-access](docs/wiki/profiles-and-access.md#d36-and-d37-as-built-2026-10-04)).
+`/associations` and `/lists` list only what reaches the reader's spaces or what they belong to (a hidden page stays reachable by its link), pickers and admin pages ask `?scope=all`, and a new association or list gets its creator's spaces as its default audience ([profiles-and-access](docs/wiki/spaces-and-readers.md#the-directory-d37-and-the-new-entity-default-d36)).
 
 ### Added - the institutions page
 
-Institutions have their own `/institutions` page, and a new institution reaches nobody but its members until an admin ticks the spaces grid ([profiles-and-access](docs/wiki/profiles-and-access.md#wp6e-institutions-as-built-2026-10-05)).
+Institutions have their own `/institutions` page, and a new institution reaches nobody but its members until an admin ticks the spaces grid ([profiles-and-access](docs/wiki/spaces-and-readers.md#institutions-wp6e)).
 
 ### Added - institutions (WP6e)
 
-A global admin can now create an institution (the School, a ME, the Alumni association); its members are added by name and only they publish, republish and propose events in its name ([profiles-and-access](docs/wiki/profiles-and-access.md#wp6e-institutions-as-built-2026-10-05)).
+A global admin can now create an institution (the School, a ME, the Alumni association); its members are added by name and only they publish, republish and propose events in its name ([profiles-and-access](docs/wiki/spaces-and-readers.md#institutions-wp6e)).
 
 ### Added - an association republishes another's post, or accepts it when proposed (D38)
 
-A post now reaches its association's audience plus every republishing association's. Republishing is immediate in your own association's name; sending a post to another association is a proposal that it accepts or refuses from a new "Republications" tab. Only first-time readers are notified, and the per-post space rules are removed ([profiles-and-access](docs/wiki/profiles-and-access.md#d38-republication-as-built-2026-10-04)).
+A post now reaches its association's audience plus every republishing association's. Republishing is immediate in your own association's name; sending a post to another association is a proposal that it accepts or refuses from a new "Republications" tab. Only first-time readers are notified, and the per-post space rules are removed ([profiles-and-access](docs/wiki/republication-and-proposals.md)).
 
 ### Avatars that are not round are true squircles
 
@@ -13873,7 +13873,7 @@ A `history_bundle` used to set the "edited" flag over the pre-edit text; it now 
 
 ### Docs - the ICM/ISMIN separation is the profile reform's spaces
 
-The 2026-09-05 direction is answered by D16-D23 and built by WP6, so its backlog entry is gone ([profiles-and-access](docs/wiki/profiles-and-access.md#2-the-model-the-user-decided)).
+The 2026-09-05 direction is answered by D16-D23 and built by WP6, so its backlog entry is gone ([profiles-and-access](docs/wiki/profiles-and-access-model.md#the-decisions-in-force)).
 
 ### Changed - the X-Internal-Token HMAC is one check, not three copies
 
@@ -14561,7 +14561,7 @@ Each tab now carries both states already coloured, instead of the bar being tint
 ### Security - MinoWiki and Archives no longer receive a MiGallery API key in their claims
 
 MiConnect's `avatar` mapping now hands out a per-person signed URL (MiGallery `v2.15.6`), and the
-leaked read key is deleted ([profiles-and-access](docs/wiki/profiles-and-access.md#the-work-packages-in-order)).
+leaked read key is deleted ([profiles-and-access](docs/wiki/profiles-and-access.md)).
 
 ### Fixed - the MiConnect blueprints job no longer hangs for 25 minutes
 
@@ -14579,19 +14579,19 @@ proven equal to production, tested on a fresh instance in CI and dry-run by ever
 ### Removed - MiConnect's provider for the old Portail Etu
 
 Unused since 2026-07-01 and its callback gone; the next stable deletes it
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Changed - MiConnect's objects carry one naming scheme, and its providers allow only the code flow
 
 26 objects renamed in place to `miconnect-...`, PKCE `S256` on the CAS, launch URLs on the final
 hosts, and the unused grant types removed from every provider
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Changed - MiConnect holds a profile, and "Master" is now "Autre"
 
 Every account carries `attributes.profile` (campus, cursus, posts, explicit names); the old claims
 are derived from it, and the formation `Master` is sent as `Autre`
-([profiles-and-access](docs/wiki/profiles-and-access.md#4-the-technical-plan---validated-by-the-user-2026-09-29)).
+([profiles-and-access](docs/wiki/miconnect-profile-pipeline.md)).
 
 ### Fixed - the agenda PDF saves on a phone, its logos are drawn, and post text can be copied
 

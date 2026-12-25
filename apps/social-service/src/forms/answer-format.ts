@@ -6,7 +6,7 @@
  * answers, 18% were a bare 1-3 digit number, 6 looked like a phone number, and 18 were "oui", "non"
  * or "x" typed by hand - a free text box standing in for a number, a phone, a choice. A short text
  * question may now carry a FORMAT: a number (whole by default, decimals on request, optional bounds),
- * a phone number, or an e-mail.
+ * a phone number, an e-mail, a date or a time of day (G-DATE / G-TIME, 2026-12-24).
  *
  * THIS FILE IS COPIED, BYTE FOR BYTE, between the frontend and social-service, declared in
  * `.github/scripts/lib/declared-duplicates.mjs` (the same arrangement as `answer-text.ts`): "may
@@ -24,7 +24,7 @@
  * @public Read by the server's `forms/dto/form.dto.ts` (`@IsIn`); the screen copy keeps the
  * export so the two stay byte-identical.
  */
-export const ANSWER_FORMATS = ['number', 'phone', 'email'] as const;
+export const ANSWER_FORMATS = ['number', 'phone', 'email', 'date', 'time'] as const;
 
 /** One of {@link ANSWER_FORMATS}. */
 type AnswerFormat = (typeof ANSWER_FORMATS)[number];
@@ -48,7 +48,9 @@ export type AnswerFormatProblem =
   | 'below_min'
   | 'above_max'
   | 'not_a_phone'
-  | 'not_an_email';
+  | 'not_an_email'
+  | 'not_a_date'
+  | 'not_a_time';
 
 /** The outcome of judging one answer: the text to store, or the problem. */
 export type AnswerFormatVerdict =
@@ -111,6 +113,35 @@ function judgeEmail(text: string): AnswerFormatVerdict {
 }
 
 /**
+ * A calendar date as the date input sends it, `YYYY-MM-DD` (G-DATE, 2026-12-24): a day that exists
+ * (`2026-02-30` is refused, never rolled into March). Stored as typed, so it sorts as text.
+ */
+function judgeDate(text: string): AnswerFormatVerdict {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return { ok: false, problem: 'not_a_date' };
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const real = new Date(Date.UTC(year, month - 1, day));
+  if (
+    year < 1900 ||
+    real.getUTCFullYear() !== year ||
+    real.getUTCMonth() !== month - 1 ||
+    real.getUTCDate() !== day
+  ) {
+    return { ok: false, problem: 'not_a_date' };
+  }
+  return { ok: true, value: text };
+}
+
+/** A time of day, `HH:MM` or `H:MM` (G-TIME, 2026-12-24); stored zero-padded so it sorts as text. */
+function judgeTime(text: string): AnswerFormatVerdict {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text);
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
+    return { ok: false, problem: 'not_a_time' };
+  }
+  return { ok: true, value: `${match[1].padStart(2, '0')}:${match[2]}` };
+}
+
+/**
  * Judges one short answer against its question's format. An empty answer is NOT judged here (an
  * optional question left blank is the absence, a required one is refused as missing); the caller
  * asks only when something was typed. A question with no format accepts the text as it is.
@@ -124,6 +155,10 @@ export function judgeAnswerFormat(rule: AnswerFormatRule, raw: unknown): AnswerF
       return judgePhone(text);
     case 'email':
       return judgeEmail(text);
+    case 'date':
+      return judgeDate(text);
+    case 'time':
+      return judgeTime(text);
     default:
       return { ok: true, value: text };
   }

@@ -2371,6 +2371,48 @@ a companion object, a plugin command missing from its ACL: none of these are vis
 build (`:app:compileUniversalReleaseKotlin`) is the first real Kotlin compile - a debug build does
 not exercise it.
 
+### The macOS jobs GitHub never started are rerun (2026-12-25)
+
+Hosted macOS capacity runs out in bursts: a job on the `xcode-27` label sits queued, then GitHub
+cancels it with NO runner name and ZERO steps ("not acquired by Runner of type hosted even after
+multiple attempts"; community discussions 211885 and 215089, actions/runner#4833). It cancelled the
+iOS release build of `v1.12.3-alpha.4` and `-alpha.5` and pull-request `Compile iOS app` jobs.
+
+**The mechanism**: job `macos-rerun` of `scheduled.yml`, on the 15-minute slot it shares with
+`upstream` (a late or dropped slot is a late rerun, never a wrong outcome), runs
+`.github/scripts/macos-never-started-rerun.mjs`. **Why there**: a run cannot rerun itself once it
+completed, a step at the end of `release.yml` would die with the run it rescues, and a fifth visible
+workflow is refused. It needs `GITHUB_TOKEN` with `actions: write` (job permissions, plus
+`contents: read`); no App token.
+
+**What it reruns**: for the newest 30 failed runs of `release.yml` and `ci.yml` (a COUNT, never a
+time span), a job named `App Store / Build iOS IPA` or `Compile iOS app` that is `cancelled`, has no
+runner (`runner_name` empty, `runner_id` 0 or null) and no step, read from the jobs API and never
+from log text. The run must be `failure`: a run `cancelled` (a human, a concurrency group) is left
+alone, because a queued job of it looks identical. A job that started, or was cancelled with a
+runner, or is not one of the two, is a real failure and is never touched. Only that job is rerun
+(`POST /actions/jobs/<id>/rerun`), not the run's other failures.
+
+**The cap is durable state**: the run's `run_attempt`. A run is rerun only while it is below 3, so
+three attempts in all. **Every rerun is a `::warning::`** naming run, job and attempt, and the sweep
+ends with a counted summary line; a refused API call is an `::error::` and a red run. By hand:
+dispatch `scheduled.yml` with `job: macos-rerun` (`dry_run` lists without rerunning). **A job rerun
+skips the preflight**: it re-runs only the job and its dependents, and `preflight` and `bump` are
+not dependents of `ios`, so the currency gate never runs again. Left alone, a superseded alpha
+would rebuild its old sha for TestFlight and a superseded stable would redeploy production at the
+old version (`serve-prod` needs `ios`). So the sweep asks the question itself, through the
+preflight's own `classify_prerelease_currency` (store-band order, valid for a stable too), and
+reruns a release run only when its tag answers `current`. A `ci.yml` run is rerun only if its pull
+request is open and its head is still the PR's (or branch's) head, and no OTHER job really failed
+(`CI passed` would fail anyway). No run older than 48 h is touched, on top of the 30-run window.
+
+**Does the PR iOS compile run only for iOS code?** Yes: `compile-ios-app` is gated on
+`run-ios-app`, set by `ci-scopes.sh` only for `gen/apple`, Swift/ObjC sources, plugin/patch `ios`
+trees, `src-tauri` Cargo.toml/build.rs/tauri conf, `ios.yml`, the ios scripts, the toolchain pin, or
+a changed `src-tauri/src` file holding iOS-only Rust. Docs, frontend and other Rust never request
+macOS (`Cargo.lock` is excluded on purpose); only the no-base fallback (`run_all`) runs it.
+Self-test: `.github/scripts/tests/macos-never-started-rerun.test.mjs`.
+
 ### A pull request compiles the iOS app, unsigned (`compile-ios-app`, 2026-11-04)
 
 Dispatching `ios.yml` by hand per branch was a human queue, and a Swift error in `gen/apple` or a
@@ -3135,7 +3177,7 @@ SFU's forwarding logic (`main.rs` is a binary, so the test links the library dir
 renegotiation, and any TURN provider but the library's own. **Those three are covered since
 2026-11-01 by `test-call-service-e2e`** (D3): the real binary, two Chromes, coturn, encrypted audio
 both ways ([call-service](services/call-service.md#the-end-to-end-call-in-ci)); video through the SFU
-stays owed ([calls](frontend/modules/calls.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)). The `webrtc` 0.20 major is not refused by name any more: it does
+stays owed ([calls](frontend/modules/calls-reference.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)). The `webrtc` 0.20 major is not refused by name any more: it does
 not compile against this SFU, which the suite sees on its own, and the port meets this test.
 
 **`openmls*`, `tls_codec*`, `hpke-rs*` and `libcrux*` left on 2026-09-15, and that one could not be
@@ -3988,7 +4030,7 @@ newest release (jsonwebtoken 11.1.0, openmls_rust_crypto 0.6.0, webrtc 0.17.2's 
 unreachable in mls-wasm and src-tauri (one X25519/Ed25519 suite), and
 **reachable in code in call-service**, whose DTLS runs P-256/P-384 ECDHE on a per-handshake
 ephemeral secret - bounded by that secret living for one operation and by the SFU never having
-placed a production call. The webrtc 0.21 port ([calls](frontend/modules/calls.md#the-webrtc-020-port-measured-2026-09-15)) removes that edge.
+placed a production call. The webrtc 0.21 port ([calls](frontend/modules/calls-reference.md#the-webrtc-020-port-is-a-rewrite-measured-2026-09-15)) removes that edge.
 
 jsonwebtoken 12.0.0 (2026-11-18) moved onto elliptic-curve 0.14 and rsa 0.10, so chat-gateway's tree
 reports neither `RUSTSEC-2026-0387` nor the `rsa` Marvin advisory (`RUSTSEC-2023-0071`) and carries
@@ -4135,7 +4177,7 @@ Four scripts, and nothing else names a check's command:
 | --- | --- | --- |
 | `.github/scripts/ci-base.sh` | WHICH commit the range is measured against (a push: the nearest green ancestor, [why](#a-green-on-main-covers-everything-since-the-last-green-2026-12-18)) | the `changes` job of `ci.yml` |
 | `.github/scripts/ci-scopes.sh` | WHICH areas a range touches (`frontend=true`, the rust matrix...) | the `changes` job of `ci.yml`, and the pre-push |
-| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
+| `.github/scripts/checks.sh` | HOW a check runs (`rust <crate> [step]`, `ts <svc> [step]`, `frontend-lint`, `frontend-lint-changed`, `dead-code`, `av-sync`, `frontend-test`, `frontend-build`, `mls-wasm-build`/`verify`, `lockfile-version`, `tauri-parity`) | `ci.yml`, the hooks, `local-ci.sh` |
 | `.github/scripts/local-ci.sh` | WHEN a check runs locally: `commit`, `push`, `all` (`make run-ci`), and `JOB_TIERS`, the tier of every `ci.yml` job | `.husky/pre-commit`, `.husky/pre-push`, the Makefile |
 
 `local-ci.test.sh` (in `make test-ci-scripts`) fails when a job of `ci.yml` has no tier in `JOB_TIERS`, when `JOB_TIERS` names a job that is gone, and when this section does not name every job.
@@ -4336,7 +4378,7 @@ scope to THAT mint and a row above, not to widen the others.
 
 **Decision**: [decisions](decisions/2026-12-17/a-forks-pull-request-is-never-armed-the-approval-status-follows-the-last-commit.md).
 
-**Before approving a fork's workflow run, read what it changes under `.github/`.** An approved fork pull request runs the FORK'S OWN `ci.yml`, which may name the label `canari-pve` in a `runs-on` itself: the routing script is not consulted. The only stop between that code and the self-hosted boxes is the maintainer's approval click, so a maintainer approves a fork's run only after reading its workflow changes (a diff touching `.github/` is never approved).
+**Before approving a fork's workflow run, read what it changes under `.github/`.** An approved fork pull request runs the FORK'S OWN `ci.yml`, which may name any label in a `runs-on`; since the test runners were removed (2026-12-24) no label of ours reaches a box, but a maintainer still reads a fork's workflow changes before approving (a diff touching `.github/` is never approved).
 Since `Maintainer approval` became a required status, a fork's pull request (a student without write
 access) needed an admin bypass, because the job skipped forks and never posted it. **The rule, in one
 sentence: a fork's pull request is never armed by the workflow, whatever its files or labels; the status
@@ -4431,39 +4473,18 @@ is the tool that reads all four and records that it does not yet assert it.
 - **`github.event.pull_request.author_association` skips a real collaborator whose ORGANISATION MEMBERSHIP IS PRIVATE, silently and every time.** `arm-auto-merge.yml` used to gate on `contains(["OWNER","MEMBER","COLLABORATOR"], author_association)`. Measured on #709: `gh api repos/.../pulls/709` answered `author_association: "MEMBER"` and `gh api repos/.../collaborators/<login>/permission` answered `admin`, queried seconds apart with a token that can see private membership - while the WEBHOOK payload the `if:` reads is computed without that visibility, so it fell back to a value outside the three names and the job's `if:` was false. A private membership setting is a choice about the author's own profile, unrelated to their access to the repository, so it cannot be what decides arming. The fix asks the real question directly, in a step (not the job-level `if:`, since that cannot make an API call): `gh api repos/$REPO/collaborators/$AUTHOR/permission`, gating the merge step on `admin`/`maintain`/`write` (Dependabot still by name). `release-chain.test.sh` now refuses `author_association` to come back.
 - **A DRAFT RUN COULD CANCEL THE ARMING, BECAUSE BOTH SHARED ONE CONCURRENCY GROUP.** Measured on #1259 (2026-09-30): a push and `gh pr ready` in the same second queued a `synchronize` whose payload still read `draft: true` and a `ready_for_review`; `cancel-in-progress: true` kept one of them, and the one it kept skipped on the draft guard. The pull request sat with `CI passed` green and nothing armed, and `gh run rerun` of the cancelled run armed it. The group now ends in `-${{ github.event.pull_request.draft }}`, in all four repositories, so a draft run can only cancel another draft run; `release-chain.test.sh` asserts it.
 
-## The short Linux jobs run on a self-hosted runner when the switch is on
+## Self-hosted runners removed (2026-12-24)
 
-**Why.** `main`'s CI queues for a GitHub-hosted runner, and the same job is slower on the two self-hosted Linux runners (label `canari-pve`; 6 shared vCPU and 7 GB each) than on a hosted one. So only SHORT jobs, nowhere near the critical path, go to the boxes: they free hosted slots without lengthening a run. A long job on the box would lengthen it. **Each runner is its own container with its own Docker daemon and network namespace, and takes one job at a time**: the routed jobs publish fixed service ports (5432, 6379).
+**Decision (owner, 2026-12-24):** *"Je te dis que nos machines servent à gagner du temps. Si elles ne gagnent pas de temps, on désactive. définitivement."*
 
-**What runs where.**
+**Measured.** With the repository variable `CANARI_SELF_HOSTED` on, the two `canari-pve` test runners queued CI for over 3 hours on 2026-12-24 (each takes ONE job at a time, 17 runs were waiting). On GitHub-hosted runners, free for this public repository, the same queue drained within the hour. The switch was set to off at 20:52 UTC, then the path was deleted.
 
-| On the self-hosted runner (switch on) | Stays on GitHub |
-| --- | --- |
-| `Boot the real AppModule`, the chat-delivery integration specs (PostgreSQL `services:`), `Test TS Backend` except social-service, and from 2026-12-17 `Test Harness`, the seven `npm audit` trees, `Scan for Secrets` and `Guard the committed lockfiles` (seconds long, each paying a long queue on hosted) | everything else: `CI passed` (it judges, and must exist when the box is down), `Test Rust`, the social-service integration specs and `Test TS Backend (apps/social-service)`, `Test Frontend` and its shards, `Test CI Scripts`, Android, iOS, the SFU e2e, MLS compatibility, MiConnect blueprints, CodeQL, `cargo audit`, the image scan, every release, deploy and scheduled job (the nightly `scheduled.yml` call of `code-analysis.yml` is never routed) |
+**What is gone.** `ci-runner.sh` (the router), `ci-box-load.sh` (the queue reader), `box-cleanup.sh` and their self-tests; the `runner` output of `changes`, the `runner` input of `code-analysis.yml`, the cleanup step of every routed job. Every job of `ci.yml` and `code-analysis.yml` now says `runs-on: ubuntu-24.04` literally.
 
-**The switch is declared, and it is ONE expression.** `.github/scripts/ci-runner.sh` is called once, by `changes` (step `Choose the runner`), and writes the `runner` output; every routed job says `runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}` (`Test TS Backend` adds `matrix.service == 'apps/social-service' && 'ubuntu-24.04' ||` in front: that entry is long). The output is the self-hosted label only when BOTH hold: (a) the event is on an ALLOWLIST: `push`, `workflow_dispatch`, or a `pull_request` whose head repository is this one (any other event, `pull_request_target` included, and any fork, goes hosted), and (b) the repository variable `CANARI_SELF_HOSTED` is `on` (case ignored: GitHub's `==` in the `runs-on` of `changes` cannot tell `ON` from `on`, so the script does the same and the test evaluates the expression against the script). Otherwise it is `ubuntu-24.04`. **Turning it off is one place: set the variable to anything else, or delete it.** This is a declared switch, NOT a silent fallback: nothing degrades by itself, and a job routed to an offline runner WAITS, so when the box is down flip the variable and rerun. `ci-runner.test.mjs` (in `make test-ci-scripts`) runs the real script over every event shape and asserts that exactly the short jobs read the output and every long one is a literal `ubuntu-24.04`.
+**What guards it.** `.github/scripts/tests/no-self-hosted-ci.test.mjs`: no job of `ci.yml`, `code-analysis.yml` or any other `workflow_call` library may name `canari-pve`, read `vars.CANARI_SELF_HOSTED` or run on a self-hosted label. The ONLY self-hosted runs-on left are the estate's deploy and monitor jobs (`serve-dev.yml`, `serve-prod.yml`, `scheduled.yml`), on the bare `self-hosted` label, a different machine and a different purpose ([Self-hosted runner](#self-hosted-runner)).
 
-**When a box is busy or gone: the load is a fact read at decision time (2026-12-17).** Each runner takes ONE job at a time, so a routed job behind a queue waits while hosted capacity may be free. Whether a runner is online cannot be read (the runner list needs an administration token a job never holds), but a QUEUED job is readable with `actions: read`. `ci-runner.sh`, once the event, the fork rule and the switch have passed (a fork never reaches an API call), runs `ci-box-load.sh`, which counts, over the other queued and in-progress runs, the jobs not yet picked up that ask for `canari-pve` (`box_queued`) and for a hosted `ubuntu-*` runner (`hosted_queued`). **The boxes are refused when `box_queued` > 6 (`BOX_QUEUE_MAX`: about two minutes of work for two boxes) AND `hosted_queued` < 20 (`HOSTED_QUEUE_BUSY`: hosted is not itself saturated).** When hosted is saturated the boxes are the shorter queue and keep the jobs. A load that cannot be read (no token, the API down) goes hosted with a `::warning::`, never blind. No timer anywhere: one snapshot per run, taken by `changes`; runs deciding within the same twenty seconds see the same queue, which at worst sends one extra wave to the boxes. **A box that is OFFLINE shows no queue until a job is stuck on it, so that case stays the declared switch**: set `CANARI_SELF_HOSTED` to `off` and rerun. An administration token in a secret would let the script read the runner list and close this; it is the owner's to grant. `ci-runner.test.mjs` runs the real scripts over every threshold edge and `ci-box-load.sh` against a fixture of the Actions API.
+**Not reopened without a measurement.** A test box is worth having only if it SAVES wall-clock time against hosted on the same day's queue; the earlier numbers (2026-12-17, routed jobs starting in 2-135 s) held only while the boxes were idle.
 
-**Measured 2026-12-17 on three green pull-request runs.** A hosted job waited 8-24 minutes for a runner (`Detect changes` itself 12) while the routed jobs started on the boxes after 2-135 s. Routed now: seven `npm audit` (11-25 s), `Guard the lockfiles` (12 s), `Scan for Secrets` (46 s), `Test Harness` (27 s): 10 jobs and about 200 s of hosted time per run, but above all 10 fewer jobs in the hosted queue, each of which was waiting 8-24 minutes on the critical path of `CI passed`. They need nothing the boxes lack (bun and node come from `setup-bun` and `setup-node`; the secret scan is a container action and the box has Docker). **Not routed, and why:** `Test Rust` (a toolchain and apt packages, and the runner user has no sudo), Android and iOS (SDKs), `cargo audit` (a toolchain), the image scan (190-350 s), CodeQL and the frontend shards (long: slower on the box). **Not merged into fewer jobs:** the seven audits keep one matrix leg each so `CI passed` names the tree that failed, and a merge would save only about 20 s of setup per tree on the box. **No job was removed for a path it cannot be affected by:** each remaining one either has its filter in `ci-scopes.sh` or runs on purpose for every change (the audits gate on advisories published against code nobody touched; `Test CI Scripts` reads the whole tree, see its header).
-
-**`Detect changes` runs on the box too, decided from the event alone (2026-12-18).** It waited 8-24 min for a hosted runner and every job waits behind it, yet it is the job that computes `runner`, so it cannot read it. Its own `runs-on` restates the event half of `ci-runner.sh` in one expression: a `push`, a `workflow_dispatch` or a `pull_request` whose head repository is this one, AND `vars.CANARI_SELF_HOSTED == 'on'`, else `ubuntu-24.04` (forks, any other event and a switch off go hosted). No API read, so it is deterministic; the load rule still decides every other job, and `ci-runner.test.mjs` asserts the expression carries the allowlist, the same-repository rule and the switch, and that it is the only `runs-on` naming the label. **With both boxes offline or busy, `changes` WAITS** (it cannot know): set `CANARI_SELF_HOSTED` to `off` and rerun, the owner's switch. `CI passed` stays hosted.
-
-**Security model.** The repository is PUBLIC, so the boxes must never run a stranger's code:
-- **What stops a fork is the APPROVAL, and only the approval.** The repository setting requires a maintainer's approval before ANY external contributor's workflow runs (`all_external_contributors`). The routing script also sends a fork to `ubuntu-24.04`, but a fork's pull request runs the fork's OWN `ci.yml`, which could name the label itself. So never approve a fork's run whose diff touches `.github/`, and never relax that setting while the runners exist. No `pull_request_target` job is routed, and `arm-auto-merge.yml` stays hosted.
-- **Every author with write access is trusted**, Dependabot's branches and a `workflow_dispatch` from any writer's branch included: their code runs on the boxes.
-- **The label is `canari-pve` ALONE.** The runners are registered with `--no-default-labels`, because the estate's deploy and monitor jobs ask for the bare `self-hosted`: a test box carrying it would be handed a deploy with its secrets. `ci.yml` names no literal `self-hosted`.
-- **Cleaned between jobs, isolated.** A hook before and after every job deletes the workspace, the temporary directory and every container, network and volume; the network cannot reach the estate and a routed job holds no deploy secret. The registration is persistent, so the tool cache and the runner user's home survive a job.
-
-**Runner-agnostic jobs.** The box has git, curl, jq, build-essential, clang, cmake, python3, shellcheck, the PostgreSQL client, unzip and Docker with compose and buildx, and nothing else; the runner user has no sudo. Caches holding compiled output carry `runner.environment` in their key (the box and a hosted image have different C libraries). Bun comes from `.bun-version` and node from `setup-node`. The jest runs take an explicit `--maxWorkers` (`CI_JEST_WORKERS`, default 3): jest's default is the cores the kernel reports, not the container's quota. A tool a script assumes is installed on the box, never branched on in a job.
-
-**Before routing the frontend jobs to these machines**, node must exist there: `proto:gen` runs `pbts`, whose jsdoc does not run under bun (the routed jobs get node from `setup-node` in the tool cache, which is enough for them; the frontend jobs are long and stay hosted anyway).
-
-### Residual risk of the boxes (2026-12-18)
-
-The boxes keep their tool cache and the runner user's home between jobs (the registration is persistent). **A writer's or Dependabot's pull request runs its own workflow there**, so it could replace the `node` or `bun` that `setup-node` / `setup-bun` cached, and a later job on `main` would run the planted binary. Two layers, and only one is a boundary:
-- **Hygiene, in the repository.** Every routed job ends with `.github/scripts/box-cleanup.sh` (`if: always()`, self-hosted only): it deletes, from an allowlist, the `node` and `bun` of the tool cache, `~/.bun` and `~/.npm`, so the next job downloads them again. `box-cleanup.test.sh` asserts the allowlist. It is NOT a boundary: the step is part of the pull request's own workflow, which the pull request can edit out.
-- **The boundary, on the box, the owner's.** The runner's job-completed hook (the one that already deletes the workspace, the temporary directory and the containers) must also delete `RUNNER_TOOL_CACHE/node`, `RUNNER_TOOL_CACHE/bun`, `~/.bun` and `~/.npm`. Until it does, the residual risk stands: a hostile same-repository pull request can poison the tool cache of the box for the next job, secrets or not (a routed job holds none; `main`'s routed jobs build nothing that ships). A box that is re-imaged between jobs would close it for good.
 The audit trees install with `--ignore-scripts` (a pull request's postinstall does not run there; `bun audit` reads `bun.lock`, so it is unaffected: a project with lodash 4.17.15 installed that way still reports its five advisories).
 
 ## `bun install` stalls, then fails with "Fail extracting tarball" (2026-12-03)

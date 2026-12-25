@@ -63,6 +63,13 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
     -- The estates' key (migration 074): the bell's party gate probes it per row.
     CREATE UNIQUE INDEX IF NOT EXISTS "UQ_calendar_event_co_owner"
       ON association_calendar_event_co_owners (event_id, association_id);
+    -- What the bell's gate of a pending association request reads (migration 246); the erasure also names its requester and decider columns.
+    CREATE TABLE IF NOT EXISTS association_creation_requests (id uuid PRIMARY KEY);
+    ALTER TABLE association_creation_requests
+      ADD COLUMN IF NOT EXISTS "bdeId" uuid,
+      ADD COLUMN IF NOT EXISTS "requesterId" varchar(255),
+      ADD COLUMN IF NOT EXISTS "decidedBy" varchar(255),
+      ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'pending';
     CREATE TABLE IF NOT EXISTS booking_spaces (id uuid PRIMARY KEY);
     ALTER TABLE booking_spaces
       ADD COLUMN IF NOT EXISTS "associationId" uuid,

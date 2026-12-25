@@ -22,6 +22,8 @@ export interface SalonPost {
   mentionsEveryone?: boolean;
   /** A silent row (a reaction, an edit): no push, and no seed frame carried. */
   silent?: boolean;
+  /** The media id of the CanaReel the message carries, declared for a moderator's purge (15.4). */
+  reelMediaId?: string;
 }
 
 /**
@@ -47,6 +49,7 @@ export function postSealedChannelMessage(
       ? { mentionedUserIds: post.mentionedUserIds }
       : {}),
     ...(post.mentionsEveryone ? { mentionsEveryone: true } : {}),
+    ...(post.reelMediaId ? { reelMediaId: post.reelMediaId } : {}),
     ...(post.silent
       ? { silent: true }
       : { seedFrame: sealed.seedFrame, seedGroupId: sealed.seedGroupId }),

@@ -82,3 +82,7 @@ has and keeps current. The owner chose the system recogniser (2026-12-16).
 
 **Readings**: an Android phone on 13 or later AND one on 12 or earlier (where `os-too-old` is the
 real answer, and the bench phones decide which is which), and the iPhone 12.
+
+## Conditional future work (moved from the backlog, 2026-12-24)
+
+Not backlog items, built only if a reading shows the need: the system language-pack download offer on Android (`triggerModelDownload`), cutting a long note at its silences if the recogniser stops at the first pause, and `SpeechAnalyzer` on iOS 26.

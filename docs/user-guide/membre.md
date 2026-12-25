@@ -55,6 +55,7 @@ Le serveur ne voit que des donnees chiffrees.
 | Repondre a un message | Appui long -> "Repondre" (ou fleche de reponse) |
 | Modifier un message envoye | Appui long -> "Modifier" |
 | Supprimer un message | Appui long -> "Supprimer" (le message disparait pour tous) |
+| Mettre un mot en forme | Tape les signes autour du mot, sans espace : `*gras*`, `_italique_`, `~barre~`, `` `code` ``. Les autres voient la mise en forme dans la bulle (une ancienne version de l'app verrait les signes) |
 | Rechercher dans une conversation | Icone loupe dans l'en-tete de la conversation |
 
 ### Multi-appareils
@@ -67,12 +68,14 @@ Chaque appareil est enregistre independamment.
 
 ## 3. Communautes (workspaces et channels)
 
-Les associations disposent chacune d'un **workspace**. A l'interieur, des **channels**
-permettent d'echanger par thematique (general, evenements, projets...).
+Une communaute (un **workspace**) est un groupe autonome : n'importe qui peut en creer une,
+pour une association comme pour une promo, un projet ou un cercle d'amis. Elle n'est rattachee a
+aucune association. A l'interieur, des **channels** permettent d'echanger par thematique (general,
+evenements, projets...).
 
 ### Rejoindre une communaute
 
-Tu peux etre ajoute a une communaute par un responsable de l'association, ou y acceder
+Tu peux etre ajoute a une communaute par l'un de ses administrateurs, ou y acceder
 via un lien d'invitation.
 
 ### Naviguer dans les channels
@@ -80,7 +83,7 @@ via un lien d'invitation.
 - La barre laterale gauche liste tes workspaces et leurs channels.
 - Clique sur un channel pour l'ouvrir.
 - Les channels publics sont visibles par tous les membres du workspace.
-  Les channels prives requierent une invitation du responsable.
+  Les channels prives requierent une invitation d'un administrateur de la communaute.
 
 ---
 

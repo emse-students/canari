@@ -4,6 +4,7 @@
   import { CARD_GRID } from '$lib/components/layout/cardGrid';
   import AssociationsHeader from '$lib/components/associations/AssociationsHeader.svelte';
   import { onMount } from 'svelte';
+  import { resolve } from '$app/paths';
   import {
     readAssociationDirectoryCopied,
     readMyAssociationsCopied,
@@ -13,7 +14,10 @@
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import MyMembershipsSection from '$lib/components/associations/MyMembershipsSection.svelte';
   import AssociationTile from '$lib/components/associations/AssociationTile.svelte';
-  import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
+  import {
+    associationDescriptions,
+    groupAssociationsForSelect,
+  } from '$lib/associations/selectGroups';
   import { ChevronDown, House } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
@@ -50,6 +54,8 @@
     }
   });
 
+  /** The small line telling homonyms apart, over everything this page lists (disambiguate.ts). */
+  const labels = $derived(associationDescriptions(associations));
   const myIds = $derived(new Set(myAssociations.map((a) => a.id)));
   /** Only the reader's associations: institutions and lists have their own tab's "Mes ..." block. */
   const myAssos = $derived(groupAssociationsForSelect(myAssociations).assos);
@@ -64,6 +70,19 @@
     subtitle={m.assoc_list_subtitle()}
     {canCreate}
   />
+
+  {#if isLoggedIn && !canCreate}
+    <!-- Any signed-in student may ASK for an association; the BDE of their space decides. -->
+    <p class="mb-4">
+      <a
+        href={resolve('/associations/request')}
+        class="text-accent-icon text-sm font-semibold"
+        data-testid="assoc-request-cta"
+      >
+        {m.assoc_request_cta()}
+      </a>
+    </p>
+  {/if}
 
   <div class="space-y-8">
     {#if loading}
@@ -103,6 +122,7 @@
             {#each activeAssociations as asso (asso.id)}
               <AssociationTile
                 association={asso}
+                sublabel={labels.get(asso.id)}
                 href="/associations/{asso.slug}"
                 isMember={myIds.has(asso.id)}
               />
@@ -129,7 +149,11 @@
           {#if showArchived}
             <div class="mt-3 {CARD_GRID}">
               {#each archivedAssociations as asso (asso.id)}
-                <AssociationTile association={asso} href="/associations/{asso.slug}" />
+                <AssociationTile
+                  association={asso}
+                  sublabel={labels.get(asso.id)}
+                  href="/associations/{asso.slug}"
+                />
               {/each}
             </div>
           {/if}

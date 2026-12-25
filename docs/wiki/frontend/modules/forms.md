@@ -1526,7 +1526,7 @@ the new submit; a respondent's own edit of their answer (`editAnswer`) keeps it.
 - **Statut** is derived, not a claim: a cursus makes a student, a post EMSE or ME makes staff, both
   at once possible (D1). An `ALUMNI` post alone is neither since the owner's decision of 2026-11-24
   (`holdsStaffPost`, the ONE staff definition the audiences read too,
-  [staff is a post](../../profiles-and-access.md#staff-is-a-post-emse-or-me-owner-2026-11-24)); a
+  [staff is a post](../../institution-reach.md#who-is-a-student-who-is-staff)); a
   form snapshot taken before keeps the status it was answered with. **Canari reads no `school_status` claim, and needs none**: the
   "Personnel de l'école" choice became an EMSE post in the MiConnect profile (D27), which the sign-in
   stores in `users.posts` and replaces wholesale at every sign-in, so a post that disappears at the
@@ -2106,9 +2106,7 @@ no `{@html}`: raw HTML becomes inert components with attributes sanitised, and l
 allowlisted (`http`, `https`, `mailto`, `tel`, relative) by `@humanspeak/svelte-markdown` - the
 posture the form description and every post already have. Asserted in `FormQuestion.svelte.test.ts`.
 
-**Not built**: page breaks and "go to section" (G-SECTIONS, [backlog](../../backlog.d/forms-payments-and-shop.md#p2---forms-the-gaps-associations-hit-that-the-priced-grid-did-not-close-audit-of-2026-11-06-section-5-from-g-dup-down)).
-A future `section` item would be one more block kind in the same list; nothing here assumes the list
-is a single page beyond the fill pages' one loop.
+Two more block kinds joined the list on 2026-12-24: a page break and the confirmation message ([below](#pages-a-confirmation-message-and-date-and-time-answers-g-sections-g-confirm-g-date-2026-12-24)).
 
 ## A draft's association may change; a published form's may not (owner, 2026-11-09)
 
@@ -2610,6 +2608,55 @@ A new editor on an older server loses the settings at save (whitelist), no gate.
 **Not built, on purpose: the yes/no hint.** Suggesting a choice type when a short text label reads like a yes/no
 question was judged not cheap enough to be quiet (a label heuristic in French and English, shown while typing); the
 production signal is better served by the new choice comment and "Autre" above.
+
+## Pages, a confirmation message, and date and time answers (G-SECTIONS, G-CONFIRM, G-DATE, 2026-12-24)
+
+Three gaps of [the audit](../../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked), built with the
+cheapest reversible design each; none needs a migration.
+
+**Pages: a `section_block`** (G-SECTIONS). One more block kind in the same `items` list
+([blocks](#text-and-image-blocks-between-the-questions-owner-2026-11-21)): `label` is the page's title,
+`description` an optional Markdown intro, and it may hold no text (a plain break). `formPages.ts`
+(`pagesOf`) cuts the VISIBLE items at each section: the items before the first section are page one, a
+section starts its page, a form with no section is ONE page and is drawn as ever. **Every item stays
+mounted** - a page not shown is `hidden` - so answers, prices, conditions and the send read the whole form;
+paging is presentation only and no server rule changed (visibility was already judged there). `FormPager`
+draws "Page n sur m" with the way back and the way on. "Page suivante" judges the page's own required
+questions first (`firstMissingAnswer` on that page's items) and says the fault on its card; the real
+send judges the whole form and, when the first fault sits on another page, shows that page before
+scrolling to it. The submit bar (signed-in page) and the guest page's identity, payment and send block
+show on the last page only (a read-only submitted answer keeps its bar on every page). A page with
+no visible item is DROPPED (a section whose items a condition hid, or that has none - its heading alone is no page),
+so a reader never meets an empty page. The reader is tracked by the page's KEY (`pageTracker.svelte.ts`: a condition
+adding or removing an EARLIER page does not move them; `clampPage` keeps them in range when their own page is gone),
+and goes back to the first page on a send, on entering edit mode and on another form. After "Page suivante" or "Page
+precedente" the page's container takes focus (the "next" button vanishes on the last page), the progress is a polite live
+region, the nav is labelled, and the scroll respects `prefers-reduced-motion`. A server 400 naming one item
+(`FORM_ANSWER_FORMAT_INVALID`, `FORM_BLOCK_INVALID`) shows that item's page. A priced shop form keeps its order bar (the
+running total) on every page and its send on the last only. Not built: "go to
+section" jumps (branching by page) and conditions on a grid answer - a question's `showIf` already hides
+questions, which covers the branching the audit's trips and recruitment forms asked for.
+
+**A confirmation message: a `confirmation_block`** (G-CONFIRM). `description` is the Markdown text, `label`
+an optional heading; at most ONE per form (`FORM_BLOCK_INVALID` on a second, and on one with no text). It
+is stored in `items`, so duplication, drafts and revisions carry it with no column. The fill pages never
+draw it in the body (`pagesOf` skips it): it appears once the answer is sent - the guest page's "sent"
+card and the signed-in page under the bar, for as long as the person has an answer. Decision: **no push and
+no e-mail** (the audit's "push to members" half is left out; e-mail stays out by PP2). An older app draws it
+as a text-like question in the body (never required, so nothing blocks).
+
+**Date and time answers: formats of a short text question** (G-DATE, G-TIME). Not two new types: `date`
+and `time` join `number`, `phone` and `email` in `ANSWER_FORMATS` ([formats](#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180)),
+so the judgement, the typed refusal, the editor's picker and every reader of a short answer are already
+there. The fill page draws the native `type=date` / `type=time` input; the judgement (both copies of
+`answer-format.ts`) accepts a real calendar day `YYYY-MM-DD` (from 1900, never `2026-02-30`) or a time
+`HH:MM` (`H:MM` is padded), stored as that text so it sorts; problems `not_a_date`, `not_a_time`. An older
+app draws a text box and the server judges it. Export keeps the text.
+
+**Not built: G-DATEPRICE** (the early-bird, a price that changes at an instant). It needs a new dimension
+kind shared with the audience conditions, the DB clock in `PricingFacts`, and an answer to "the price on the
+screen changed between the display and the send" that the quote mechanism does not have; it stays in the
+[backlog entry](../../backlog.d/forms-payments-and-shop.md).
 
 ## A group made from a form's respondents (owner, 2026-11-19)
 

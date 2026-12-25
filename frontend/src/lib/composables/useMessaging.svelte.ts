@@ -116,7 +116,8 @@ import {
 } from '$lib/media';
 import { releaseUploadDurably } from '$lib/utils/chat/uploadReleaseMarks';
 import { isReelMessage } from '$lib/reels/chatReel';
-import { isChatReelTake } from '$lib/reels/chatReelWriter';
+import { chatReelPendingDeclaration, isChatReelTake } from '$lib/reels/chatReelWriter';
+import { prepareSalonReel } from '$lib/reels/salonReelPrepare';
 import { capturePosterOf } from '$lib/reels/capturePoster';
 import { buildChatReelTake, type ChatReelTarget } from '$lib/reels/chatReelTake';
 import {
@@ -1368,6 +1369,45 @@ export function useMessaging() {
   let rowStoreBlockingSaid = false;
 
   /**
+   * Takes ONE conversation's rows out of the bulk buffer and stores and renders them - the unit both
+   * a window's close ({@link storeBufferedRows}) and a leading group's drained edge
+   * ({@link storeGroupRows}) are made of. Only ever run inside {@link bufferedRowsStored}'s chain.
+   */
+  async function storeOneConversationRows(
+    ctx: MessagingContext,
+    contactName: string,
+    origin: 'hold' | 'close'
+  ): Promise<void> {
+    const messages = bulkIngestBuffer.get(contactName) ?? [];
+    if (messages.length === 0) return;
+    // Out of the buffer and counted as being stored IN THE SAME TURN, until this
+    // conversation's outcome: a re-ack does not wait for this store (review of #3887).
+    bulkIngestBuffer.delete(contactName);
+    const release = storingFrames(messages.map((m) => m.frameId));
+    let home: string | null = null;
+    try {
+      // WHERE ITS THREAD IS NOW: a Welcome's re-key during the window moved it under the
+      // joined group's key (review of #4054).
+      home = homeOfRows(ctx, contactName);
+      if (home === null) {
+        // No conversation holds it any more: held as orphans, settled below - stored if
+        // it comes back, dropped and said if it was removed. Never dropped HERE.
+        orphanHeldMessages(contactName, contactName, messages, 'left the map during the window');
+        return;
+      }
+      // ARRIVALS. The bulk buffer holds messages that came over the wire while a drain was
+      // running - they are new to the reader, and until 2026-09-05 this path told nobody
+      // (TAB-1). The restore case is the OTHER caller, in `systemMessageHandler`.
+      // A failed write is kept in `unstoredRowWrites`, answered by the retry below.
+      await batchAddMessages(messages, home, ctx, 'arrival');
+    } catch (e) {
+      keepThrownBatch(ctx, home ?? contactName, messages, origin, e);
+    } finally {
+      release();
+    }
+  }
+
+  /**
    * Stores (and renders) every message the bulk buffer holds now, in the order they arrived, behind
    * any store already running. The buffer is taken when this step's turn comes, not when it is asked.
    *
@@ -1435,38 +1475,7 @@ export function useMessaging() {
           beginBulkUiFlushBench(order.length, benchMessageCount);
           try {
             for (const contactName of order) {
-              const messages = bulkIngestBuffer.get(contactName) ?? [];
-              if (messages.length === 0) continue;
-              // Out of the buffer and counted as being stored IN THE SAME TURN, until this
-              // conversation's outcome: a re-ack does not wait for this store (review of #3887).
-              bulkIngestBuffer.delete(contactName);
-              const release = storingFrames(messages.map((m) => m.frameId));
-              let home: string | null = null;
-              try {
-                // WHERE ITS THREAD IS NOW: a Welcome's re-key during the window moved it under the
-                // joined group's key (review of #4054).
-                home = homeOfRows(ctx, contactName);
-                if (home === null) {
-                  // No conversation holds it any more: held as orphans, settled below - stored if
-                  // it comes back, dropped and said if it was removed. Never dropped HERE.
-                  orphanHeldMessages(
-                    contactName,
-                    contactName,
-                    messages,
-                    'left the map during the window'
-                  );
-                  continue;
-                }
-                // ARRIVALS. The bulk buffer holds messages that came over the wire while a drain was
-                // running - they are new to the reader, and until 2026-09-05 this path told nobody
-                // (TAB-1). The restore case is the OTHER caller, in `systemMessageHandler`.
-                // A failed write is kept in `unstoredRowWrites`, answered by the retry below.
-                await batchAddMessages(messages, home, ctx, 'arrival');
-              } catch (e) {
-                keepThrownBatch(ctx, home ?? contactName, messages, origin, e);
-              } finally {
-                release();
-              }
+              await storeOneConversationRows(ctx, contactName, origin);
               await yieldToMainThread().catch((e: unknown) => {
                 console.error('[ADD_MSG] yielding between buffered batches failed:', e);
               });
@@ -1500,6 +1509,44 @@ export function useMessaging() {
           orphans: framedOrphanCount(),
           threw: true,
         };
+      });
+    bufferedRowsStored = step;
+    return step;
+  }
+
+  /**
+   * Stores and renders the buffered rows of ONE group NOW, the window staying open - the leading
+   * conversation's drained edge ({@link BulkIngestObserver.onGroupDrained}). The scheduler proved the
+   * group's queue empty, so nothing of it is mid-application; what it applied is buffered here, and
+   * the reader who opened it sees those rows (their own sends from another device included) in the
+   * time the group's own frames took, not the whole mailbox's.
+   *
+   * ONLY THAT GROUP'S ROWS, through the same chain and the same per-conversation step as a close: the
+   * framed orphans and the kept batches of other conversations are NOT settled here, because a
+   * Welcome mid-drain may still bring their conversation into the map (settling now would drop them
+   * as removed). Every other group keeps the batched close, so the list is not re-rendered per
+   * conversation. A frame of the group arriving later is buffered again (the window is open) and
+   * stored by the next edge or the close; the frames' acks still wait for the window's close.
+   */
+  function storeGroupRows(ctx: MessagingContext, groupId: string): Promise<void> {
+    const step = bufferedRowsStored
+      .then(async () => {
+        const keys = [...bulkIngestBuffer.keys()].filter(
+          (key) =>
+            key === groupId || ctx.conversations.get(homeOfRows(ctx, key) ?? '')?.id === groupId
+        );
+        if (keys.length === 0) return;
+        const rows = keys.reduce((sum, key) => sum + (bulkIngestBuffer.get(key)?.length ?? 0), 0);
+        console.log(
+          `[CATCHUP] the group ${groupId.slice(0, 8)} led the drain and is drained: ${rows} buffered row(s) shown now, the window stays open`
+        );
+        for (const key of keys) await storeOneConversationRows(ctx, key, 'close');
+      })
+      .catch((e: unknown) => {
+        console.error(
+          `[CATCHUP] storing the drained group ${groupId.slice(0, 8)}'s rows threw:`,
+          e
+        );
       });
     bufferedRowsStored = step;
     return step;
@@ -1597,6 +1644,7 @@ export function useMessaging() {
       onBulkIngestEnd: (phase) => endBulkMessageIngest(getCtx(), phase),
       holdRowsForCheckpoint: () => holdRowsForCheckpoint(getCtx()),
       framesLeftUnstored: () => framesLeftUnstored(),
+      onGroupDrained: (groupId) => storeGroupRows(getCtx(), groupId),
     };
   }
 
@@ -2273,7 +2321,9 @@ export function useMessaging() {
     conversationKey: string,
     convo: Conversation,
     messageId: string,
-    dimensions: { width?: number; height?: number }
+    dimensions: { width?: number; height?: number },
+    /** A CanaReel (reels-in-chat RC-8): uploaded as `chat-reel`, its raw take prepared first, its file declared. */
+    reel = false
   ): SalonAttachmentDeps {
     const channelId = conversationKey.replace(/^channel_/, '');
     return {
@@ -2286,6 +2336,19 @@ export function useMessaging() {
         return whenSalonSendable(channelId);
       },
       upload: async (file, transport, resume) => {
+        // A CANAREEL IS A `chat-reel` AND ALWAYS RESUMABLE (as a DM's take is): swept by age, counted
+        // against the member's chat-reel budget, and a cut or a kill sends only the parts the server lacks.
+        if (reel) {
+          return mediaService.uploadQueuedAttachment(
+            new Uint8Array(await file.arrayBuffer()),
+            { mimeType: file.type, fileName: file.name },
+            getToken,
+            dimensions,
+            'chat-reel',
+            resume,
+            transport
+          );
+        }
         // A FILE OVER ONE REQUEST BODY GOES THROUGH A RESUMABLE SESSION, as a DM attachment does
         // (`MediaService.uploadQueuedAttachment`): a cut, a stall or a kill sends only the parts the
         // server lacks, never the whole file from byte 0. The route is decided from the size alone,
@@ -2324,8 +2387,15 @@ export function useMessaging() {
           { kind: 'content', content },
           ctx.log
         ),
-      deliver: (payload) =>
-        deliverSalonAttachment(messageId, conversationKey, payload, makeSendDeps(ctx, convo)),
+      deliver: (payload, reelMediaId) =>
+        deliverSalonAttachment(
+          messageId,
+          conversationKey,
+          payload,
+          makeSendDeps(ctx, convo),
+          reelMediaId
+        ),
+      ...(reel ? { prepareReel: prepareSalonReel } : {}),
       withdraw: () => {
         const current = ctx.conversations.get(conversationKey);
         if (!current) return;
@@ -2432,7 +2502,7 @@ export function useMessaging() {
     try {
       file = await readSalonAttachment(
         ctx.userId,
-        messageId,
+        attachment.blobId ?? messageId,
         attachment.blobKeyB64,
         attachment.media
       );
@@ -2501,12 +2571,17 @@ export function useMessaging() {
       file,
       media: attachment.media,
       replyTo: entry.replyTo,
-      deps: salonAttachmentDeps(ctx, conversationKey, convo, messageId, {
-        width: attachment.media.width,
-        height: attachment.media.height,
-      }),
+      deps: salonAttachmentDeps(
+        ctx,
+        conversationKey,
+        convo,
+        messageId,
+        { width: attachment.media.width, height: attachment.media.height },
+        attachment.media.intent === 'reel-message'
+      ),
       userId: ctx.userId,
       alreadyKept: true,
+      ...(attachment.blobId ? { blobId: attachment.blobId } : {}),
     });
     return true;
   }
@@ -5017,10 +5092,11 @@ export function useMessaging() {
       ctx.log(`[MEDIA] ${files.length} file(s) not staged: no conversation is open`);
       return;
     }
-    // A CANAREEL FILMED IN A DM OR A GROUP IS SENT AT ONCE, RAW (RC-5): the review's "Send" was the
-    // send, and the take is safer in the outbox - durable, encrypted, prepared there and resumed
-    // after a kill - than in a staging list a reload empties. A salon never takes one (RC-8).
-    const takes = isChannelConversationId(stagedIn) ? [] : files.filter(isChatReelTake);
+    // A CANAREEL FILMED IN A DM, A GROUP OR A SALON IS SENT AT ONCE, RAW (RC-5, RC-8): the review's
+    // "Send" was the send, and the take is safer in a durable queue - the outbox for a DM or a group,
+    // the salon ledger for a salon: encrypted, prepared there and resumed after a kill - than in a
+    // staging list a reload empties.
+    const takes = files.filter(isChatReelTake);
     for (const take of takes) await sendChatReelTake(take, ctx);
     const others = files.filter((f) => !takes.includes(f));
     if (others.length === 0) return;
@@ -5109,8 +5185,114 @@ export function useMessaging() {
     ctx: MessagingContext,
     opts: { takeId?: string; awaitsPublish?: boolean } = {}
   ): Promise<{ takeId: string; queued: number } | null> {
+    const unique = targetKeys.filter((k, i) => targetKeys.indexOf(k) === i);
+    const salonKeys = unique.filter(isChannelConversationId);
+    const groupKeys = unique.filter((k) => !isChannelConversationId(k));
+    const takeId = opts.takeId ?? crypto.randomUUID();
+    ctx.log(
+      `[MEDIA] a reel take to ${groupKeys.length} conversation(s) and ${salonKeys.length} salon(s)`
+    );
+    let queued = 0;
+    if (groupKeys.length > 0) {
+      const sent = await sendChatReelTakeToGroups(file, groupKeys, ctx, { ...opts, takeId });
+      queued += sent?.queued ?? 0;
+    }
+    if (salonKeys.length > 0) queued += await sendReelToSalons(file, salonKeys, ctx);
+    if (queued === 0) return null;
+    return { takeId, queued };
+  }
+
+  /**
+   * One CanaReel take into each salon of `salonKeys` (reels-in-chat RC-8): a salon has no MLS group,
+   * so there is no shared outbox take - each salon gets its own ATTACHMENT, drawn at the tap and
+   * durable in the salon ledger like any salon file, whose RAW take is encoded once for all of them
+   * (`prepareSalonReel`) and uploaded as a `chat-reel`, the message declaring the file so a salon
+   * moderator's delete can purge it (15.4). A salon this device does not hold is skipped, said.
+   *
+   * @returns how many salons the take was handed to.
+   */
+  async function sendReelToSalons(
+    file: File,
+    salonKeys: readonly string[],
+    ctx: MessagingContext
+  ): Promise<number> {
+    const tapGeneration = signOutGeneration();
+    let placeholder: string | undefined;
+    const poster = capturePosterOf(file);
+    if (poster) {
+      const { placeholderForImageFile } = await import('$lib/utils/mediaPlaceholder');
+      placeholder =
+        (await placeholderForImageFile(new File([poster], 'poster.jpg', { type: poster.type }))) ??
+        undefined;
+    }
+    const sentAt = Date.now();
+    const declaration = chatReelPendingDeclaration(sentAt);
+    let started = 0;
+    for (const [index, key] of salonKeys.entries()) {
+      const convo = ctx.conversations.get(key);
+      if (!convo) {
+        ctx.log(`[MEDIA] reel target salon ${key.slice(0, 8)}… skipped: no such salon here`);
+        continue;
+      }
+      if (signOutGeneration() !== tapGeneration) {
+        ctx.log(`[MEDIA] reel to salons: signed out after ${started} salon(s) - the rest dropped`);
+        break;
+      }
+      const messageId = crypto.randomUUID();
+      const at = sentAt + index;
+      const described: Omit<NonNullable<OutboxEntry['media']>, 'fileBytes'> = {
+        kind: mediaKindFromEnvelope('video'),
+        mimeType: file.type,
+        size: file.size,
+        fileName: file.name,
+        ...(placeholder ? { placeholder } : {}),
+        prepare: 'chat-reel',
+        ...declaration,
+      };
+      try {
+        await addMessageToChat(ctx.userId, mediaPlaceholder(described, undefined), key, ctx, {
+          messageId,
+          status: 'pending',
+          timestamp: new SvelteDate(at),
+          skipDbSave: true,
+          salonEcho: true,
+        });
+        if (!ctx.conversations.get(key)?.messages.some((row) => row.id === messageId)) {
+          throw new SalonEchoNotDrawnError(messageId);
+        }
+        startSalonAttachment({
+          generation: tapGeneration,
+          messageId,
+          conversationKey: key,
+          sentAt: at,
+          file,
+          media: described,
+          deps: salonAttachmentDeps(ctx, key, convo, messageId, {}, true),
+          userId: ctx.userId,
+        });
+        started += 1;
+      } catch (e) {
+        // ONE SALON'S FAILURE IS ITS OWN: said, and the others still go.
+        console.error(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…:`, e);
+        ctx.log(`[MEDIA] reel take NOT queued in salon ${key.slice(0, 8)}…: ${String(e)}`);
+      }
+    }
+    ctx.log(
+      `[MEDIA] reel take of ${file.size} bytes handed to ${started} of ${salonKeys.length} salon(s)`
+    );
+    if (started > 0) ctx.playSendTone?.();
+    return started;
+  }
+
+  /** The DM and group half of {@link sendChatReelTakeTo}: ONE take, one outbox send per conversation. */
+  async function sendChatReelTakeToGroups(
+    file: File,
+    targetKeys: readonly string[],
+    ctx: MessagingContext,
+    opts: { takeId: string; awaitsPublish?: boolean }
+  ): Promise<{ takeId: string; queued: number } | null> {
     const targets: ChatReelTarget[] = [];
-    for (const key of targetKeys.filter((k, i) => targetKeys.indexOf(k) === i)) {
+    for (const key of targetKeys) {
       const convo = ctx.conversations.get(key);
       if (!convo) {
         ctx.log(`[MEDIA] chat reel target ${key.slice(0, 8)}… skipped: no such conversation here`);
@@ -5132,7 +5314,7 @@ export function useMessaging() {
         undefined;
     }
     const sentAt = Date.now();
-    const takeId = opts.takeId ?? crypto.randomUUID();
+    const takeId = opts.takeId;
     // IN FLIGHT FROM BEFORE THE ROWS: a bubble must not read the outbox's "absent" during the
     // durable write as an orphan (outboxActivity).
     const endInflights = targets.map((t) => beginOutboxEnqueue(t.messageId));
@@ -6060,7 +6242,9 @@ export function useMessaging() {
         const channelText = env.kind === 'text' ? env.text.trim() : '';
         if (!channelText)
           return { success: false, error: m.chat_forward_error_nothing_to_forward() };
-        return await sendChatMessage(channelText, targetName, null, makeSendDeps(ctx, convo));
+        return await sendChatMessage(channelText, targetName, null, makeSendDeps(ctx, convo), {
+          forwarded: true,
+        });
       } catch (e) {
         // A file forwarded behind a HELD message is refused, not queued unseen: the member is told
         // and still holds it.
@@ -6096,7 +6280,9 @@ export function useMessaging() {
         });
         // From whichever tab forwards: a follower hands the frame to the leader (`frameFromAnyTab`).
         await sendFrameFromThisTab(mlsService, convo.id, protoBytes, { messageId });
-        const payload = serializeEnvelope(mkMediaEnvelope({ ...media }, env.caption));
+        const payload = serializeEnvelope(
+          mkMediaEnvelope({ ...media }, env.caption, undefined, true)
+        );
         // Sent already (the frame left above): its state says it was composed here (`ownMessageAppended`).
         await addMessageToChat(ctx.userId, payload, targetName, ctx, { messageId, status: 'sent' });
         return { success: true };
@@ -6104,7 +6290,9 @@ export function useMessaging() {
 
       const text = env.kind === 'text' ? env.text.trim() : '';
       if (!text) return { success: false, error: m.chat_forward_error_nothing_to_forward() };
-      return await sendChatMessage(text, targetName, null, makeSendDeps(ctx, convo));
+      return await sendChatMessage(text, targetName, null, makeSendDeps(ctx, convo), {
+        forwarded: true,
+      });
     } catch (e) {
       // Same as the channel branch above, and for the same reason.
       ctx.log(`[FORWARD] MLS forward failed for "${targetName}": ${String(e)}`);

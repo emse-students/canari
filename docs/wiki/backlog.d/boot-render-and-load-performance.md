@@ -1,6 +1,6 @@
 ## P2 - Boot, render and load performance
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -8,7 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 Goal: tap a message notification, be in the conversation, reply, killed or backgrounded. Measured on the Mi 9T (2026-10-11): warm <= 0.35 s, killed 2.7 s, behind the PIN 5.0 s. F1-F3, F9-F12 and F14 shipped, and the killed-start selection from the device copy (1.10.0); F5 and F13 measured to nothing ([notification-to-conversation-latency](../frontend/notification-to-conversation-latency.md)).
 
-**Left**, ranked on [the page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12): the thread mount (~0.3 s of main thread, the same work as the salon-page mount of [community-open-budget](../frontend/community-open-budget.md)); the ~150-250 ms each request pays behind the edge; F6-F8 not built; a salon's stored page drawn before key-ready. F4 (no-PIN path as the expected one) is the owner's call; T1 (push to banner) needs the dev Firebase secret.
+**Left**, ranked on [the page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12): the thread mount (~0.3 s of main thread, the same work as the salon-page mount of [community-open-budget](../frontend/community-open-budget.md)); the ~150-250 ms each request pays behind the edge; F6-F8 not built; a salon's stored page drawn before key-ready. F4 (no-PIN path as the expected one) is the owner's call; T1 (push to banner) needed the owner's own console secret and is dropped (2026-12-07 rule).
 
 **Not built 2026-12-24 (owed on the bench, prose, no reading entry):** the thread mount, F6-F8 and the stored-page-before-key-ready item each need the CDP instrument of the page and a signed-in phone run; the first cold-start tap of the next alpha on the Mi 9T is the measurement that ranks them.
 

@@ -94,6 +94,7 @@ import {
 import { rememberSelectionForReload } from '$lib/utils/chat/selectionAcrossReload';
 import { installJoinPush } from '$lib/utils/chat/joinPush';
 import { appendLog } from '$lib/utils/sessionLog';
+import { keyChangeRunning, whenKeyChangesSettled } from '$lib/db/keyChangeInFlight';
 
 /** Creates and returns the reactive chat session store covering login, MLS init, WebSocket, biometrics, device sync and backup. */
 export function useChatSession() {
@@ -241,7 +242,7 @@ export function useChatSession() {
     // An answer given on the ring is handed to this service as soon as both it and the service
     // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
     // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;
-    // calls.md, "The answer joins on its own group").
+    // calls-answer-group-current.md, "The answer joins on its own group").
     setPendingCallAcceptHandler((why) => callService?.answerFromSystemSurface(why));
   }
 
@@ -476,8 +477,16 @@ export function useChatSession() {
         tabLeaderSessionCb?.log(`[TAB] No MLS service to wait for before the reload: ${String(e)}`);
       }
     }
-    if (settled === null) reload();
-    else void settled.then(reload);
+    // NOR WHILE A DEVICE KEY CHANGE IS MOVING THIS PAGE'S STORES (a PIN change whose lead was taken
+    // over mid-way): a reload between the stores and the MLS step tears the move into a recovery
+    // prompt. Waits for the changes running NOW, never a clock (`keyChangeInFlight.ts`).
+    const afterKeyChange = (): void => {
+      if (keyChangeRunning())
+        cb?.log('[TAB] A device key change is running - the reload waits for it.');
+      void whenKeyChangesSettled().then(reload);
+    };
+    if (settled === null) afterKeyChange();
+    else void settled.then(afterKeyChange);
     // Said, so this document neither queues nor accepts the lead on its way out.
     return 'reloads';
   });

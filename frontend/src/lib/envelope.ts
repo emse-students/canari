@@ -16,7 +16,7 @@ import { isMediaLoudness } from '$lib/video/loudnessMeter';
 import { isMediaBatch } from '$lib/mediaBatch';
 import type { MessageReference } from '$lib/types';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
-import { extractFirstUrl, gifPreviewUrl } from '$lib/utils/chat/messageDisplay';
+import { extractFirstUrl, gifPreviewUrl, stripInlineFormat } from '$lib/utils/chat/messageDisplay';
 import { m } from '$lib/paraglide/messages';
 import { noticeDisplayText } from '$lib/utils/chat/noticeText';
 import { peekUserDisplayName } from '$lib/utils/users/displayName';
@@ -30,6 +30,8 @@ export interface TextEnvelope {
   kind: 'text';
   text: string;
   replyTo?: MessageReference;
+  /** True when the author forwarded this message from another conversation (`TextMsg.forwarded`). */
+  forwarded?: true;
 }
 
 export interface MediaEnvelope {
@@ -38,6 +40,8 @@ export interface MediaEnvelope {
   /** Optional text caption alongside the attachment. */
   caption?: string;
   replyTo?: MessageReference;
+  /** True when the author forwarded this attachment from another conversation (`MediaMsg.forwarded`). */
+  forwarded?: true;
 }
 
 /**
@@ -257,7 +261,7 @@ export function getPreviewText(
     case 'media':
       return previewForMedia(
         env.media,
-        env.caption ? formatMentionsForPreview(env.caption) : undefined
+        env.caption ? formatMentionsForPreview(stripInlineFormat(env.caption)) : undefined
       );
     case 'system':
       return formatMentionsForPreview(
@@ -287,7 +291,7 @@ function previewForTextMessage(text: string): string {
       return m.chat_preview_link();
     }
   }
-  return formatMentionsForPreview(text);
+  return formatMentionsForPreview(stripInlineFormat(text));
 }
 
 /** Parse a stored content string back into a MessageEnvelope. */
@@ -329,6 +333,8 @@ export function parseEnvelope(content: string): MessageEnvelope {
           kind: 'text',
           text: obj.text,
           replyTo: safeReplyTo(obj.replyTo),
+          // Only a literal `true` survives: absent means "not said", never "not forwarded".
+          ...(obj.forwarded === true ? { forwarded: true as const } : {}),
         };
       }
 
@@ -426,6 +432,7 @@ export function parseEnvelope(content: string): MessageEnvelope {
             },
             caption: typeof obj.caption === 'string' ? obj.caption : undefined,
             replyTo: safeReplyTo(obj.replyTo),
+            ...(obj.forwarded === true ? { forwarded: true as const } : {}),
           };
         }
       }
@@ -474,17 +481,28 @@ export function parseEnvelope(content: string): MessageEnvelope {
 // ---------------------------------------------------------------------------
 
 /** Build a text message envelope, optionally quoting another message as a reply. */
-export function mkTextEnvelope(text: string, replyTo?: MessageReference): MessageEnvelope {
-  return { kind: 'text', text, replyTo };
+export function mkTextEnvelope(
+  text: string,
+  replyTo?: MessageReference,
+  forwarded = false
+): MessageEnvelope {
+  return { kind: 'text', text, replyTo, ...(forwarded ? { forwarded: true as const } : {}) };
 }
 
 /** Build a media message envelope wrapping an encrypted attachment reference and an optional caption. */
 export function mkMediaEnvelope(
   media: MediaRef,
   caption?: string,
-  replyTo?: MessageReference
+  replyTo?: MessageReference,
+  forwarded = false
 ): MessageEnvelope {
-  return { kind: 'media', media, caption, replyTo };
+  return {
+    kind: 'media',
+    media,
+    caption,
+    replyTo,
+    ...(forwarded ? { forwarded: true as const } : {}),
+  };
 }
 
 /**

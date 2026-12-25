@@ -617,7 +617,7 @@ join REPLACES the first.** call-service already evicts a seated user's sibling d
 the group client treats the replaced device as gone. The alternative - keys per DEVICE
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
-[calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
+[calls](frontend/modules/calls-group-mesh.md#one-key-per-sender); the check that it holds end
 to end is [a reading, PASS on dev 2026-12-14](device-verification.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
@@ -655,9 +655,9 @@ the English note on the legal pages (shipped in 1.10.2).
 **The answer (owner, 2026-11-14): "Oui, par campus".** A "Personnel" or "Tous" POST
 of an institution also opens to every staff account (a campus, no cursus) whose campus is the campus
 of a ticked space the institution's rules reach - a door of its own, `institutionReachStaffCampusDoorSql`,
-in `postVisibleToUserSql`, with a term in the feed gate. Reversible. Built: [as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10).
+in `postVisibleToUserSql`, with a term in the feed gate. Reversible. Built: [as built](institution-reach.md#an-institutions-reach-per-post).
 
-**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; BUILT 2026-12-13 ([as built](profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
+**Decided for the agenda too (owner, 2026-11-19, [decisions](decisions/owner-decisions-of-2026-11-19.md)):** an institution's calendar event with the public "Personnel" or "Tous" opens to every staff account whose campus is the campus of a TICKED space - the same door as posts, so an event for Saint-Etienne only reaches Saint-Etienne's staff only; BUILT 2026-12-13 ([as built](institution-reach.md#an-institutions-reach-per-calendar-event)). **What it replaced - the agenda.** The owner's answer is for POSTS. An institution's
 calendar event with "Personnel" still reaches only the staff who already have a door
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
@@ -670,18 +670,18 @@ and its posts and events with no reach (legacy) - ask whether the reader sees th
 carry no public. Opening an institution to every staff account of a campus its rules reach would
 widen all of them at once; it was not taken by default. (The agenda subscription link gives staff
 nothing of their campus either: it serves its holder's in-app agenda,
-[decided 2026-11-15](profiles-and-access.md#a-staff-accounts-subscription-shows-its-in-app-agenda-owner-2026-11-15).)
+[decided 2026-11-15](agenda-access.md).)
 
 The question as it was asked:
 
 Met building the owner's 2026-11-10 decision that an institution chooses the reach of each post
-([profiles-and-access](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)): the public "Personnel" means "only staff (no
+([profiles-and-access](institution-reach.md#an-institutions-reach-per-post)): the public "Personnel" means "only staff (no
 cursus)". But a staff account has NO SPACE (a campus and an empty cursus), so an institution's
 audience rules - which reach readers through their spaces - never reached one, and the read-grant
 decision (6) of 2026-10-07 says "staff without a cursus see nothing more by default, the named ones
 do". As built, "Personnel" therefore reaches the staff who already had a door: the institution's own
 members, the named readers whose grant cell meets a ticked space, and a republisher's or a member
-reposter's staff readers ([as built](profiles-and-access.md#an-institutions-reach-per-post-as-built-owner-2026-11-10)).
+reposter's staff readers ([as built](institution-reach.md#an-institutions-reach-per-post)).
 
 **The question for the owner:** should a "Personnel" (or "Tous") post of an institution ALSO open to
 every staff account whose CAMPUS is one of the ticked spaces' campuses - a new door, staff by campus,
@@ -691,7 +691,7 @@ institution door and a term to the feed gate (`IN_FEED_AUDIENCE_SQL`), which tod
 account with no membership, grant or follow.
 
 **The same question holds for an institution's calendar events (2026-11-13)**: their "Personnel" public
-has exactly the posts' meaning ([as built](profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)),
+has exactly the posts' meaning ([as built](institution-reach.md#an-institutions-reach-per-calendar-event)),
 so one answer settles both, and widening would add the same disjunct to `eventVisibleToUserSql`.
 
 ## Should the privacy policy describe named readers? - DECIDED (owner, 2026-12-06)
@@ -814,7 +814,7 @@ own moderation leave a trace its co-moderators read?
 Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
 the phone's own unlock still required (option B, not B')
 ([decision 12](decisions/owner-decisions-of-2026-12-05.md); how it is built:
-[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+[calls](frontend/modules/calls-answer-without-app-lock.md#why-the-lock-is-not-cryptographic-on-a-phone)).
 
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 

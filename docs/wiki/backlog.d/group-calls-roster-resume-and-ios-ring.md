@@ -1,10 +1,10 @@
 ## P2 - Group calls: roster, resume, SFU and the iOS ring
 
-target: 1.12.4
+target: 1.12.7
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-_2026-12-17: built and removed from this entry - the relay's statement of an emptied group room (apps and native rings), joining an ongoing group call, and the hand-off resume of a group call ([calls](../frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)). Their readings are listed there. Left below: the iOS items (a phone in hand), the SFU part and the webrtc majors._
+_2026-12-17: built and removed from this entry - the relay's statement of an emptied group room (apps and native rings), joining an ongoing group call, and the hand-off resume of a group call ([calls](../frontend/modules/calls-group-rings-and-rooms.md#the-relay-states-an-emptied-group-room-and-an-ongoing-call-is-joined)). Their readings are listed there. Left below: the iOS items (a phone in hand), the SFU part and the webrtc majors._
 
 ### P2 - A CallKit Decline is still refused for a user whose launch signs in by itself (review of #2782, 2026-10-31)
 
@@ -13,7 +13,7 @@ hardware-held key) loads a manager in the background whose foreground guard refu
 writer: the CallKit End handler (`performEndCallAction`, `canari_push.mm`) always sends through
 `CanariSendCallDecline`, gets `encryptQueuedMessages: ok=false (... foreground active ...)`, and the
 caller rings out. Named in
-[calls](../frontend/modules/calls.md#the-iphones-answer-never-joined-and-its-decline-never-left-152-alpha2-2026-10-31).
+[calls](../frontend/modules/calls-answer-from-ring.md#the-iphone-pushkit-launches-in-the-background-wkwebview-stays-visible).
 
 Build (native iOS): when the page holds a loaded manager (a fact the native side already has, the
 guard in `concurrency.rs`), send the decline BY THE PAGE (`CallService` hangup, shaped like the held-answer
@@ -69,7 +69,7 @@ the same change.
 Production calls do not touch the SFU (1:1 runs peer to peer with Cloudflare TURN; the School drops the
 outbound UDP the SFU needs); it is kept for the day UDP opens (D2,
 [group calls](../decisions/group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)), when this
-becomes P1 ([calls](../frontend/modules/calls.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)).
+becomes P1 ([calls](../frontend/modules/calls-reference.md#the-sfu-runs-six-webrtc-majors-it-has-never-placed-a-call-on-2026-08-27)).
 Done: `test-call-service-e2e` places an encrypted AUDIO call through the SFU on every change that touches
 it, on webrtc-rs 0.17 ([call-service](../services/call-service.md#the-end-to-end-call-in-ci)).
 

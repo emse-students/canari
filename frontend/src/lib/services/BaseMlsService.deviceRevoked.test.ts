@@ -19,6 +19,7 @@ import { DeviceRevokedByOwnerError, DeviceRevokedError } from '$lib/mls-client/m
 import { MlsStateWriteRefusedError, type MlsStateWriteLatch } from '$lib/utils/hex';
 import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { rotationFailureCount } from '$lib/mls-client/identityRotationFailures';
 import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
@@ -201,6 +202,26 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
     } finally {
       setMlsSessionLostHandler(null);
       error.mockRestore();
+    }
+  });
+
+  it('counts a rotation that failed for any other reason, one more each time', async () => {
+    setMlsSessionLostHandler(vi.fn());
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const expected of [1, 2]) {
+        const ctx = makeCtx({
+          generateKeyPackageImpl: vi.fn().mockRejectedValue(new DeviceRevokedError('d-revoked')),
+          persistCheckpoint: vi.fn().mockRejectedValue(new Error('quota exceeded')),
+        });
+        await expect(generateKeyPackage(ctx)).rejects.toThrow('quota exceeded');
+        expect(rotationFailureCount('u')).toBe(expected);
+      }
+    } finally {
+      setMlsSessionLostHandler(null);
+      error.mockRestore();
+      warn.mockRestore();
     }
   });
 
@@ -392,6 +413,15 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
       });
       await generateKeyPackage(ctx);
       expect(sessionStorage.getItem(REFUSED_ROTATION_RELOADS_KEY)).toBeNull();
+    });
+
+    it('a published round ends a run of failed rotations too: "in a row" holds', async () => {
+      localStorage.setItem('mls_rotation_failures_u', '2');
+      const ctx = makeCtx({
+        generateKeyPackageImpl: vi.fn().mockResolvedValue(new Uint8Array([1])),
+      });
+      await generateKeyPackage(ctx);
+      expect(rotationFailureCount('u')).toBe(0);
     });
 
     it('a round that fails leaves the count where it is', async () => {

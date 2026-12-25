@@ -316,7 +316,9 @@ updates:
   # One directory, eight Dockerfiles. This is what would have caught Dockerfile.frontend-ssr sitting
   # on node:22-alpine while every other image in the same folder had moved to node:24.
   - package-ecosystem: "docker"
-    directory: "/infrastructure/local"
+    directories:
+      - "/infrastructure/local"
+      - "/infrastructure/backup"
     rebase-strategy: auto
     schedule:
       interval: "weekly"

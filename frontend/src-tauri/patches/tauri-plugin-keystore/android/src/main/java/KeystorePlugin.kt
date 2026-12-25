@@ -32,7 +32,7 @@ private const val GCM_IV_BYTES = 12
 /// Fallback wording for the unlock prompt, used only when the caller supplies none.
 /// French because that is what shipped; the localized values arrive in GetKeyBytesRequest.
 private const val DEFAULT_UNLOCK_TITLE = "Déverrouiller Canari"
-private const val DEFAULT_UNLOCK_SUBTITLE = "Confirmez votre identité pour continuer"
+private const val DEFAULT_UNLOCK_SUBTITLE = "Confirme ton identité pour continuer"
 private const val DEFAULT_CANCEL = "Annuler"
 
 /// The rejection code for "the Keystore holds the alias, and no wrapped key could be read beside it"

@@ -294,6 +294,7 @@ async fn main() {
         app_state.connected_users.clone(),
         app_state.session_caps.clone(),
         core_suspensions,
+        app_state.suspendable_sockets(),
     );
 
     // ── Anonymous census: one sample a minute, idempotent across replicas ─
