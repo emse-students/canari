@@ -2757,13 +2757,13 @@ NAME NOT PUBLISHED: when the startup lookup fails, the report also resolves a CO
 resolving means the resolver is up and the upstream name is the missing one; the control failing too
 means the resolver itself is not ready. (3) NEVER RESOLVED versus FLAPPING: every connect-time lookup
 failure says either "no lookup has succeeded since the process started" or "the last lookup succeeded
-N s ago". The control runs once, at start, so it adds no traffic and no log line per connect.
+N s ago". The verdict assumes the control host is a DNS name served by the embedded resolver: an IP literal (bracketed IPv6 included) or `localhost` is skipped and logged "no verdict" (`ControlVerdict::NotAName`). The control runs once, at start, so it adds no traffic and no log line per connect.
 
 **Root cause: not fixed here, deliberately.** The evidence (one deploy, read-only) shows the failure
 inside the container's resolver path only; nothing in the compose files or nginx of this repo sets a
 resolver, `dns`, `dns_search` or `ndots` for the gateway, so any change there would be a guess, and a
 guess that shipped as a fix would close the entry without a measurement. The reading at the next deploy
-(startup line plus the control verdict) names where the cause lives. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_reports_and_never_fails`, `the_lookup_history_separates_never_resolved_from_resolved_then_failed`, `the_control_host_is_read_from_the_service_url`.
+(startup line plus the control verdict) names where the cause lives. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_returns_what_it_concluded`, `an_ip_control_host_gives_no_verdict`, `a_successful_lookup_sets_the_marker_even_when_the_connect_fails`, `the_lookup_history_separates_never_resolved_from_resolved_then_failed`, `the_control_host_is_read_from_the_service_url`.
 
 ### The watch notification is minimum importance (2026-12-24)
 

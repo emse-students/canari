@@ -297,7 +297,7 @@ async fn main() {
                 .and_then(mail_relay::host_of_url)
                 .map(str::to_owned);
             tokio::spawn(async move {
-                mail_relay::report_startup_lookup(&upstream, control.as_deref()).await
+                let _ = mail_relay::report_startup_lookup(&upstream, control.as_deref()).await;
             });
             app_state.mail_relay = Some(Arc::new(mail_relay::MailRelay::new(config)));
         }

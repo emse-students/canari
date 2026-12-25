@@ -249,11 +249,63 @@ async fn a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure(
 }
 
 #[tokio::test]
-async fn the_startup_lookup_reports_and_never_fails() {
+async fn the_startup_lookup_returns_what_it_concluded() {
     let bad = Upstream::parse("mail.upstream.invalid:443").unwrap();
-    report_startup_lookup(&bad, Some("control.invalid")).await;
-    report_startup_lookup(&bad, None).await;
-    report_startup_lookup(&Upstream::parse("127.0.0.1:9").unwrap(), None).await;
+    // The control is a name that does not resolve either: the resolver is the suspect.
+    assert_eq!(
+        report_startup_lookup(&bad, Some("control.invalid")).await,
+        StartupVerdict::Unresolved(ControlVerdict::ResolverNotReady)
+    );
+    assert_eq!(
+        report_startup_lookup(&bad, None).await,
+        StartupVerdict::Unresolved(ControlVerdict::NoControl)
+    );
+    // `localhost` is no DNS name, so it gives no verdict.
+    assert_eq!(
+        report_startup_lookup(&bad, Some("localhost")).await,
+        StartupVerdict::Unresolved(ControlVerdict::NotAName)
+    );
+    assert_eq!(
+        report_startup_lookup(&Upstream::parse("127.0.0.1:9").unwrap(), None).await,
+        StartupVerdict::Resolved
+    );
+}
+
+#[tokio::test]
+async fn an_ip_control_host_gives_no_verdict() {
+    let bad = Upstream::parse("mail.upstream.invalid:443").unwrap();
+    for host in ["10.0.0.5", "::1", "2001:db8::1", "LOCALHOST"] {
+        assert_eq!(
+            report_startup_lookup(&bad, Some(host)).await,
+            StartupVerdict::Unresolved(ControlVerdict::NotAName),
+            "{host}"
+        );
+    }
+    assert_eq!(host_of_url("http://[::1]:3012/x"), Some("::1"));
+    assert!(control_is_not_a_name(
+        host_of_url("http://[::1]:3012").unwrap()
+    ));
+    assert!(!control_is_not_a_name("mesh"));
+}
+
+#[tokio::test]
+async fn a_successful_lookup_sets_the_marker_even_when_the_connect_fails() {
+    let marker = std::sync::atomic::AtomicU64::new(0);
+    // 127.0.0.1:1 resolves, then the connect is refused.
+    let up = Upstream::parse("127.0.0.1:1").unwrap();
+    assert!(matches!(
+        dial_upstream_marking(&up, &marker).await,
+        Err(DialError::Connect(_))
+    ));
+    assert_ne!(marker.load(std::sync::atomic::Ordering::Relaxed), 0);
+    // A name that never resolves leaves a fresh marker untouched.
+    let fresh = std::sync::atomic::AtomicU64::new(0);
+    let bad = Upstream::parse("mail.upstream.invalid:443").unwrap();
+    assert!(matches!(
+        dial_upstream_marking(&bad, &fresh).await,
+        Err(DialError::Lookup(_))
+    ));
+    assert_eq!(fresh.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
 
 #[test]
