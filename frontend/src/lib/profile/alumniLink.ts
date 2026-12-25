@@ -1,5 +1,5 @@
 /**
- * THE ALUMNI LINK REMINDER (D44, docs/wiki/profiles-and-access.md "WP8 re-decided").
+ * THE ALUMNI LINK REMINDER (D44, docs/wiki/miconnect-alumni-link.md "Rules in force").
  *
  * For promo P (the entry year of a cursus), an account with no Alumni link is reminded from
  * 1 September P+1; MiConnect itself blocks from 1 February P+2 (its own stage, not Canari's). Canari

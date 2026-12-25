@@ -25,7 +25,7 @@
 Canari est la plateforme officielle de messagerie et de vie associative de l'EMSE.
 
 - **Messagerie privee** : conversations directes ou en groupe, chiffrees de bout en bout.
-- **Communautes** : chaque association dispose d'un espace (workspace) avec des channels thematiques.
+- **Communautes** : des groupes autonomes, que n'importe qui cree, avec des channels thematiques. Utiles aux associations, mais pas seulement : une promo, un projet, des amis.
 - **Fil d'actualites** : publications des associations, sondages, partage de documents.
 - **Formulaires** : inscription aux evenements, adhesion, paiement en ligne ou sur place.
 - **Boutique** : achat de produits aupres des associations (paiement en ligne Lydia ou sur place).

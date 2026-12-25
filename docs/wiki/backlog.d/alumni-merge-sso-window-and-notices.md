@@ -2,7 +2,7 @@
 
 target: 1.12.6
 
-_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
+_Consolidated by chantier (owner decision, 14 December 2026). What remains is production readings by the lead, work in the other repositories, and three Canari items that each wait on a fact this repository does not hold. The design and as-built are in [profiles-and-access](../alumni-merge.md). Swept 2026-12-24: the "vous" register of `auth_*` and `guide_*` was already converted and is held by `frenchVoice.test.ts`; the pre-tick of the student box is built (`20-enrollment.yaml`, asserted by `test-enrollment-flow.py`)._
 
 ### The Alumni duplicate admin notice, owed on both phones (a reading for 1.8.3; owner, 2026-11-26)
 

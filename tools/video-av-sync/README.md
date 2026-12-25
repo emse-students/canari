@@ -23,7 +23,10 @@ decoder closes holes, so a reading through it would hide the drift - and a hole 
 fails the row. The exit code fails on a failed verdict or a row that
 does not complete.
 
-**It needs an engine with an AAC encoder** to make its sources: Chrome on Windows or macOS. Chrome
-on Linux has none, which is why no CI job runs it yet.
+**It needs an engine with an AAC encoder** to make most sources: Chrome on Windows or macOS. Chrome
+on Linux has none, so the `committed-*` rows take their audio from the committed file in
+`sources/` (copied packets); the CI step `A/V sync rig (committed AAC source)` of the job `Test
+Frontend (Svelte)` runs `committed-aac-96`. `committed-holes-aac-96` re-encodes (a restore), so it
+runs only where an AAC encoder exists.
 
 The video-switch and video-off-on fps rows are load-sensitive (4 PASS and 2 FAIL in one build, 25.7-26.3 fps against a threshold of 27): they need a quiet host to gate, so they do not fail a run on a busy one.

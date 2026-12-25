@@ -60,6 +60,11 @@ export const ACCOUNT_KEY = {
    */
   owedInvitations: (userId: string) => `mls_owed_invitations:v1:${userId}`,
   /**
+   * `selfArriving.ts`: the "Mes notes" group this device already asked the server about and was told
+   * another device holds - so a silent caller answers locally until a Welcome lands or an explicit open asks again.
+   */
+  selfArriving: (userId: string) => `canari_self_arriving:v1:${userId}`,
+  /**
    * `owedRemovalNotices.ts`: the groups whose "you were removed" line is owed - the removal recorded,
    * its instant not answered yet (a route this server does not serve, or no answer) - a JSON array.
    */
@@ -480,6 +485,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
+    ACCOUNT_KEY.selfArriving(userId),
     ACCOUNT_KEY.owedRemovalNotices(userId),
     ACCOUNT_KEY.addLockMarkers(userId),
     ACCOUNT_KEY.deviceKeyEpoch(userId),

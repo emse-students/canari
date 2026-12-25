@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { bridgeJoinSql, managedVendorTokenSql } from './lydia-account-bridge';
+import { CURRENT_UNTRIED_SQL, PREVIOUS_UNTRIED_SQL } from './lydia-cashiers-list';
 
 /**
  * THE ONE CLAIM OF EVERY LYDIA CASHIER OPERATION OF AN ASSOCIATION (lots 2 and 3): the
@@ -90,12 +91,20 @@ export async function lockAssociation(
  * `LYDIA_CASHIERS_LIVE` while a Tresorier, a Vendeur or a Responsable's other number is live.
  * `vendorToken` narrows to one Business's rows (a bridge's enrolled one). Answers the live rows left
  * - the Responsable's current number alone - for the caller to say.
+ *
+ * `overrideUnconfirmed` (a PLATFORM ADMIN's explicit act, never a manager's): lifts `LYDIA_CASHIERS_LIVE`
+ * when EVERY owed number is already flagged NOT confirmed (`revokeUnconfirmedAt`,
+ * `previousRevokeUnconfirmedAt`) - the durable proof that the verified removal was tried and Lydia
+ * could not confirm it (a Business closed or blocked, a revoked key, no Responsable left). One owed
+ * number never tried keeps the refusal; so does a claim in flight. The owed rows are answered with
+ * `owed: true` for the caller to say at ERROR, one line per number left at Lydia.
  */
 export async function assertNoCashierOwed(
   manager: EntityManager,
   id: string,
-  vendorToken: string | null = null
-): Promise<Array<{ vendorToken: string }>> {
+  vendorToken: string | null = null,
+  overrideUnconfirmed = false
+): Promise<Array<{ vendorToken: string; owed?: boolean }>> {
   const [claim]: Array<{ claimed: boolean }> = await manager.query(
     `SELECT ("lydiaResponsableStartedAt" IS NOT NULL) AS claimed FROM associations WHERE id = $1`,
     [id]
@@ -107,13 +116,28 @@ export async function assertNoCashierOwed(
       message: 'A Lydia cashier operation of this association is in flight',
     });
   }
-  const live: Array<{ vendorToken: string; owed: boolean }> = await manager.query(
-    `SELECT "vendorToken", (role <> 'responsable' OR "previousPhoneSealed" IS NOT NULL) AS owed
-       FROM lydia_cashiers
-      WHERE "associationId" = $1 AND "removedAt" IS NULL AND ($2::text IS NULL OR "vendorToken" = $2::text)`,
+  const live: Array<{ vendorToken: string; owed: boolean; untried: boolean }> = await manager.query(
+    `SELECT c."vendorToken", (c.role <> 'responsable' OR c."previousPhoneSealed" IS NOT NULL) AS owed,
+              (${CURRENT_UNTRIED_SQL} OR ${PREVIOUS_UNTRIED_SQL}) AS untried
+         FROM lydia_cashiers c
+        WHERE c."associationId" = $1 AND c."removedAt" IS NULL
+          AND ($2::text IS NULL OR c."vendorToken" = $2::text)`,
     [id, vendorToken]
   );
-  if (live.some((row) => row.owed === true)) {
+  const owedRows = live.filter((row) => row.owed === true);
+  if (
+    overrideUnconfirmed &&
+    owedRows.length > 0 &&
+    owedRows.every((row) => row.untried === false)
+  ) {
+    // Every owed number carries the proof that its removal was tried: the admin may proceed.
+    return live.map((row) =>
+      row.owed === true
+        ? { vendorToken: row.vendorToken, owed: true }
+        : { vendorToken: row.vendorToken }
+    );
+  }
+  if (owedRows.length > 0) {
     throw new ConflictException({
       statusCode: 409,
       code: LYDIA_CASHIERS_LIVE,
