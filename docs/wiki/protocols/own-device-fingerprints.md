@@ -22,7 +22,8 @@ key THIS DEVICE already kept.
 - **Baseline, once.** At registration `baselineOwnDeviceFingerprints` (`deviceNoticeWiring.ts`) reads
   the device list, plus the devices this device's own group trees name (the list omits a device idle
   for 30 days; the single-device lookup has no cutoff), and seeds the record with every published key,
-  dated or not. A listed device the server fails to answer is marked PENDING: it never blocks the
+  dated or not. The keys of devices this device's own trees name are read from those trees, so the
+  server is out of the baseline for them; pending shrinks to devices listed but in no tree. A listed device the server fails to answer is marked PENDING: it never blocks the
   baseline, its key follows the old age rule until its first answer, and each registration retries it.
   Still unanswered after `BASELINE_PENDING_ACCUSE_AFTER` (5) registrations, it is accused once at
   warn (`Log.w`, the level the in-app log records; `Log` has no error level). After the baseline, the
@@ -56,6 +57,9 @@ key THIS DEVICE already kept.
   server's list again: trust goes back to the server for that moment.
 - A server withholding the commit that adds the device (a fork) raises no event, so nothing alerts:
   this record only judges commits this device merged.
-- A pending device's key follows the age rule until it answers.
+- A pending device's key follows the age rule until it answers. A server can therefore keep one
+  legitimate listed device pending (a device listed but in none of this device's trees) and present a
+  new key for it with a false old age: silent apart from the one `Log.w` after five registrations.
+  Accepted: it is no worse than the first-sight trust of the baseline itself.
 Pinned by `ownDeviceFingerprints.test.ts`, the "lying device list" and "answers errors" cases of
 `deviceNotices.svelte.test.ts` and the baseline cases of `deviceNoticeWiring.test.ts`.

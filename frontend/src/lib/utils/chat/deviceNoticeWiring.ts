@@ -320,36 +320,42 @@ function keysOfFacts(identity: string, facts: KeyFacts): string[] {
 }
 
 /**
- * The devices of this account that this device's own groups name, whatever the device list says:
- * the list omits a device idle for 30 days, and its return must not read as unknown.
+ * The devices of this account that this device's own groups name, whatever the device list says, with
+ * the fingerprints of the leaf keys those trees HOLD: the list omits a device idle for 30 days, and
+ * its return must not read as unknown. The keys come from the local trees, so the server is out of
+ * the baseline for these devices.
  */
-async function deviceIdsFromOwnTrees(
+async function devicesFromOwnTrees(
   mls: IMlsService,
   userId: string,
   deviceId: string
-): Promise<string[]> {
-  const found = new Set<string>();
-  if (!mls.heldGroupsKnown()) return [];
+): Promise<Map<string, Set<string>>> {
+  const found = new Map<string, Set<string>>();
+  if (!mls.heldGroupsKnown()) return found;
   for (const groupId of mls.getLocalGroups()) {
     try {
       for (const identity of await mls.getGroupMemberIdentities(groupId)) {
         const canon = canonicalIdentity(identity);
         if (canon === null || userIdOfLeaf(canon) !== canonicalUserId(userId)) continue;
         const id = deviceIdOfLeaf(canon);
-        if (id !== deviceId) found.add(id);
+        if (id === deviceId) continue;
+        const fingerprints = found.get(id) ?? new Set<string>();
+        found.set(id, fingerprints);
+        const key = await mls.memberSignatureKey(groupId, identity);
+        if (key !== null) fingerprints.add(await keyFingerprintOf(key));
       }
     } catch (e) {
       console.debug(`[OWN_DEVICE_KEYS] a group tree was unreadable for the baseline: ${String(e)}`);
     }
   }
-  return [...found];
+  return found;
 }
 
 /**
  * Takes, ONCE per account on this device, the local record of the account's devices' key
  * fingerprints (`ownDeviceFingerprints.ts`): the devices of the list AND the ones this device's own
- * trees name (the list omits a device idle for 30 days). A device whose keys the server does not
- * answer is marked pending, never blocking the baseline: its keys are taken at the first answer
+ * trees name (the list omits a device idle for 30 days), whose keys are taken from those trees. A
+ * listed device in no tree whose keys the server does not answer is marked pending, never blocking the baseline: its keys are taken at the first answer
  * (`retryPendingBaseline`). After the baseline the server's list never re-seeds the record.
  *
  * @param stillBound - whether the account is still the signed-in one; checked after every await so
@@ -367,18 +373,33 @@ export async function baselineOwnDeviceFingerprints(
   }
   console.log("[OWN_DEVICE_KEYS] taking the one-time baseline of this account's devices");
   try {
-    const listed = (await mls.listUserDevices(userId)).map((d) => d.deviceId);
-    const fromTrees = await deviceIdsFromOwnTrees(mls, userId, deviceId);
+    // Devices compared by their canonical device id, the form a key's `deviceEventKey` carries.
+    const canonicalDevice = (id: string): string | null => {
+      const identity = canonicalIdentity(`${userId}:${id}`);
+      return identity === null ? null : deviceIdOfLeaf(identity);
+    };
+    const listed = new Set<string>();
+    for (const d of await mls.listUserDevices(userId)) {
+      const id = canonicalDevice(d.deviceId);
+      if (id !== null) listed.add(id);
+    }
+    const fromTrees = await devicesFromOwnTrees(mls, userId, deviceId);
     const keys: string[] = [];
     const pendingDevices: string[] = [];
-    for (const id of new Set([...listed, ...fromTrees])) {
+    for (const id of new Set([...listed, ...fromTrees.keys()])) {
       if (id === deviceId) continue;
       const identity = canonicalIdentity(`${userId}:${id}`);
       if (identity === null) continue;
+      // The keys this device's own trees hold are taken without asking the server.
+      const local = fromTrees.get(id);
+      if (local && local.size > 0) {
+        keys.push(...[...local].map((fp) => `${identity}|${fp}`));
+        continue;
+      }
       const facts = await keyFactsOf(mls, userId, id);
       if (facts === 'unanswered') {
         // A device only a tree names may be long revoked: its lookup failing is no obligation.
-        if (listed.includes(id)) pendingDevices.push(id);
+        if (listed.has(id)) pendingDevices.push(id);
         else console.debug(`[OWN_DEVICE_KEYS] tree-only device ${id.slice(0, 8)}... unanswered`);
         continue;
       }
@@ -405,9 +426,10 @@ async function retryPendingBaseline(
   userId: string,
   stillBound: () => boolean
 ): Promise<void> {
-  for (const id of Object.keys(pendingBaselineDevices(userId))) {
-    const identity = canonicalIdentity(`${userId}:${id}`);
+  for (const raw of Object.keys(pendingBaselineDevices(userId))) {
+    const identity = canonicalIdentity(`${userId}:${raw}`);
     if (identity === null) continue;
+    const id = deviceIdOfLeaf(identity);
     const facts = await keyFactsOf(mls, userId, id);
     if (!stillBound()) return;
     if (facts === 'unanswered') {
