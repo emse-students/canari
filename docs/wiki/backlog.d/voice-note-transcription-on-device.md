@@ -14,6 +14,8 @@ web path (consent naming the bytes, hash-checked kit from our own origin, worker
 dies with its message), and the kit hosted by the image (`build.yml` stages it, `Dockerfile.frontend`
 serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one layer digest per manifest, cached) behind `VOICE_TRANSCRIPTION_COMPILED = false`.
 
+**Built 2026-12-25:** a "wrong language" redo under a finished transcript (the other of fr and en), so a note not in the interface language is not stuck with a wrong text.
+
 **What is left**
 
 - **Flip the switch** (`features.ts`, one line) once the reading below has passed. Dev (`1.12.3-alpha.2`) answers 200 for each of the 8 manifest files under `/transcription/v2/` (read 2026-12-23, HEAD), so that half of the condition holds.

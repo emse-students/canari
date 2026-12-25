@@ -16,6 +16,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import {
+  LiveModerationNoteBodyDto,
+  LiveRemoveViewerBodyDto,
+  LiveStartBodyDto,
+  LiveTitleBodyDto,
+} from './live-bodies.dto';
 import type { Request } from 'express';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { AssociationsService } from '../associations/associations.service';
@@ -102,7 +108,7 @@ export class LivesController {
     @Param('userId') target: string,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') globalAdmin: string | undefined,
-    @Body() body: { reason?: unknown; details?: unknown }
+    @Body() body: LiveModerationNoteBodyDto
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_WITHDRAWAL_FORBIDDEN');
     await this.assertModeratesBroadcaster(caller, globalAdmin, target);
@@ -209,17 +215,7 @@ export class LivesController {
    */
   @Post()
   @Header('Cache-Control', 'no-store')
-  start(
-    @Headers('x-user-id') userId: string,
-    @Body()
-    body: {
-      key?: unknown;
-      associationId?: unknown;
-      acceptedRulesVersion?: unknown;
-      title?: unknown;
-      replay?: unknown;
-    }
-  ) {
+  start(@Headers('x-user-id') userId: string, @Body() body: LiveStartBodyDto) {
     return this.lives.start(callerOf(userId), body ?? {});
   }
 
@@ -233,7 +229,7 @@ export class LivesController {
   setTitle(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body() body: { title?: unknown }
+    @Body() body: LiveTitleBodyDto
   ) {
     return this.lives.setTitle(callerOf(userId), id.toLowerCase(), body ?? {});
   }
@@ -438,7 +434,7 @@ export class LivesController {
   removeViewer(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body() body: { viewerId?: unknown }
+    @Body() body: LiveRemoveViewerBodyDto
   ) {
     return this.lives.removeViewer(callerOf(userId), id, body?.viewerId);
   }
@@ -458,7 +454,7 @@ export class LivesController {
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') globalAdmin: string | undefined,
-    @Body() body: { reason?: unknown; details?: unknown }
+    @Body() body: LiveModerationNoteBodyDto
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_CUT_FORBIDDEN');
     // The scope (owner, 2026-11-02): a BDE cuts the lives of its governed spaces only. Asked after

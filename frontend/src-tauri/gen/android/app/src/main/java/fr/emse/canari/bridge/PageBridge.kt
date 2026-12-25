@@ -9,7 +9,7 @@ import org.json.JSONObject
  * THE PAGE-TO-SHELL TRANSPORT OF THE SIX CALL-AND-CHROME BRIDGES (`canariTheme`, `canariGestures`,
  * `canariBack`, `canariAudio`, `canariOrientation`, `canariCall`): ONE web message listener that
  * Android delivers ONLY from the app's own origin, in place of six `addJavascriptInterface` objects
- * that every frame the WebView loads could reach (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * that every frame the WebView loads could reach (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * NO ANDROID IMPORT: `android-tests` compiles this package, so the wire format, the origin rule and
  * the shim composition are tested on a plain JVM. `MainActivity` is the part that needs Android.

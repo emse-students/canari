@@ -13,7 +13,12 @@ import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
  * The admin queues a pending count is served for, by the key of their row in the admin registry
  * (`adminSections.ts`) - the server's `ADMIN_QUEUE_KEYS` (`AdminQueuesService`).
  */
-type AdminQueueKey = 'agenda' | 'moderation' | 'profile-corrections' | 'alumni-duplicates';
+type AdminQueueKey =
+  | 'agenda'
+  | 'moderation'
+  | 'profile-corrections'
+  | 'alumni-duplicates'
+  | 'association-requests';
 
 /**
  * The pending items of each queue the reader may ACT on, as `GET /api/moderation/admin-queues`
@@ -37,6 +42,7 @@ const KEYS: readonly AdminQueueKey[] = [
   'moderation',
   'profile-corrections',
   'alumni-duplicates',
+  'association-requests',
 ];
 
 /**

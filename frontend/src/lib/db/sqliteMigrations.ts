@@ -289,6 +289,20 @@ export function conversationAdmittedAtStatement(columns: readonly string[]): str
 }
 
 /**
+ * The conversation row's `neutral_placeholder` (`ConversationMeta.neutralPlaceholder`, INTEGER 1 or
+ * NULL): the row was created as a neutral placeholder and no group evidence has landed. Added on EVERY
+ * OPEN, guarded by name. NULL on arrival: a row from before the column is never a promotion candidate.
+ * Returns `null` when the column is there.
+ *
+ * @param columns Column names of the `conversations` table, from `PRAGMA table_info(conversations)`.
+ */
+export function conversationNeutralPlaceholderStatement(columns: readonly string[]): string | null {
+  return columns.includes('neutral_placeholder')
+    ? null
+    : 'ALTER TABLE conversations ADD COLUMN neutral_placeholder INTEGER';
+}
+
+/**
  * The v21 -> v22 step: the RANK of the dated name (`NameRank`, `groupNameSupersedes`), three columns:
  * - `name_from_statement` (`ConversationMeta.nameFromStatement`): 1 when a silent `groupNamed`
  *   statement dated it, which any rename beats;

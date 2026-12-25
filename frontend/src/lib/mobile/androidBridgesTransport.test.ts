@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * THE SIX ANDROID BRIDGES ARE ONE WEB MESSAGE LISTENER, NOT SIX JAVASCRIPT INTERFACES
- * (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * `MainActivity` injects `assets/canari-bridges.js` at document start for the app's own origin only.
  * Pinned here, by running the REAL shim against a recording port: every method keeps the call shape

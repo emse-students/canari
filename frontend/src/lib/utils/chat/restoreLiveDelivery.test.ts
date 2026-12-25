@@ -143,17 +143,26 @@ describe('the restore and a live delivery', () => {
     expect(conversations.get('g-1')?.messages.map((m) => m.id)).toEqual(['stored-1', 'live-1']);
   });
 
-  it('keeps a live message delivered while the DM repair was asking the roster', async () => {
+  it('keeps a live message delivered while the DM repair was reading the tree', async () => {
     const conversations = new SvelteMap<string, Conversation>();
     const service = mls({
       getUserGroups: vi.fn(async () => [{ groupId: 'g-1', isGroup: false, name: 'Equipe' }]),
-      getGroupUserMembers: vi.fn(async () => {
+      getGroupMemberIdentities: vi.fn(async () => {
         deliverLive(conversations, 'g-1');
-        return [{ userId: 'u1' }, { userId: 'bob' }];
+        return ['u1', 'bob'];
       }),
     });
 
-    await restore(conversations, service, storage());
+    // A neutral placeholder (name = id): only such a row is a DM candidate (a named group never is).
+    await restore(
+      conversations,
+      service,
+      storage({
+        getConversations: vi.fn(async () => [
+          { id: 'g-1', name: 'g-1', lifecycle: 'active', neutralPlaceholder: true as const },
+        ]),
+      })
+    );
 
     const row = conversations.get('g-1');
     expect(row?.directPeerId).toBe('bob');

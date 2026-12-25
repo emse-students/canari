@@ -147,6 +147,8 @@ describe('a server that already holds the 1:1 is opened, not duplicated', () => 
       .mockResolvedValueOnce([])
       .mockResolvedValue([{ groupId: 'g-live', name: 'me::peer', isGroup: false }]);
     d.local.add('g-live');
+    // The held group's own tree confirms the 1:1 with this peer (the server's name only names it).
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue(['me', 'peer']);
 
     const outcome = await startNewConversation('peer', d.args as never);
 
@@ -190,5 +192,59 @@ describe('a server that already holds the 1:1 is opened, not duplicated', () => 
     expect(outcome).toEqual({ ok: false, reason: 'creation-failed' });
     expect(d.mlsService.deleteGroupOnServer).toHaveBeenCalledTimes(1);
     expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('a held server group is opened as a DM only when its own tree confirms the contact (review of #5363)', () => {
+  it('a FOREIGN group named me::peer is never opened as the peer: a fresh DM is created', async () => {
+    const d = dmDeps();
+    d.mlsService.getUserGroups.mockResolvedValue([
+      { groupId: 'g-foreign', name: 'me::peer', isGroup: false },
+    ]);
+    d.local.add('g-foreign');
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue(['me', 'mallory', 'eve']);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: true, key: 'g-dm-1' });
+    expect(
+      (d.args.conversations as Map<string, { conversationType?: string }>).get('g-foreign')
+        ?.conversationType
+    ).not.toBe('direct');
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('with the real row only PENDING, a foreign group listed first never wins: the unheld real one is opened', async () => {
+    const d = dmDeps();
+    d.mlsService.getUserGroups.mockResolvedValue([
+      { groupId: 'g-foreign', name: 'me::peer', isGroup: false },
+      { groupId: 'g-real', name: 'me::peer', isGroup: false },
+    ]);
+    d.local.add('g-foreign');
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue(['me', 'mallory', 'eve']);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: true, key: 'g-real' });
+    expect(
+      (d.args.conversations as Map<string, { conversationType?: string }>).get('g-foreign')
+        ?.conversationType
+    ).not.toBe('direct');
+    expect(d.mlsService.createRemoteGroup).not.toHaveBeenCalled();
+  });
+
+  it('a HELD, tree-confirmed candidate listed AFTER an unheld one wins over it (round 6)', async () => {
+    const d = dmDeps();
+    d.mlsService.getUserGroups.mockResolvedValue([
+      { groupId: 'g-unheld', name: 'me::peer', isGroup: false },
+      { groupId: 'g-held', name: 'me::peer', isGroup: false },
+    ]);
+    d.local.add('g-held');
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue(['me', 'peer']);
+
+    const outcome = await startNewConversation('peer', d.args as never);
+
+    expect(outcome).toEqual({ ok: true, key: 'g-held' });
+    expect(d.mlsService.createRemoteGroup).not.toHaveBeenCalled();
   });
 });

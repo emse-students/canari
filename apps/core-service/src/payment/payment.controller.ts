@@ -17,6 +17,7 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import { CancelRequestBodyDto, OnboardingBodyDto, RequestStateBodyDto } from './payment-bodies.dto';
 import { SetLydiaResponsableBodyDto } from './lydia-bodies.dto';
 import type { Request } from 'express';
 import { PaymentService } from './payment.service';
@@ -190,26 +191,7 @@ export class PaymentController {
   @UseGuards(NginxAuthGuard)
   @Post('onboarding')
   @HttpCode(200)
-  async createOnboarding(
-    @Body()
-    body: {
-      associationId: string;
-      existingAccountId?: string;
-      returnUrl?: string;
-      refreshUrl?: string;
-      /** Required by Lydia's business/create. */
-      legalProfile?: {
-        name: string;
-        address: string;
-        zipcode: string;
-        city: string;
-        country: string;
-        businessEmail: string;
-        businessPhone: string;
-      };
-    },
-    @Req() req: Request
-  ) {
+  async createOnboarding(@Body() body: OnboardingBodyDto, @Req() req: Request) {
     if (!(await this.paymentService.isConfigured())) {
       return { ok: false, message: 'Payment provider not configured' };
     }
@@ -1007,7 +989,7 @@ export class PaymentController {
   @Post('cancel-request')
   @HttpCode(200)
   async cancelRequest(
-    @Body() body: { requestId?: string; connectAccountId?: string },
+    @Body() body: CancelRequestBodyDto,
     @Headers('x-internal-secret') secret?: string
   ) {
     assertInternalSecret(secret);
@@ -1053,13 +1035,7 @@ export class PaymentController {
   @Post('request-state')
   @HttpCode(200)
   async requestState(
-    @Body()
-    body: {
-      sessionId?: string;
-      orderRef?: string;
-      connectAccountId?: string;
-      expectedAmountCents?: number;
-    },
+    @Body() body: RequestStateBodyDto,
     @Headers('x-internal-secret') secret?: string
   ) {
     assertInternalSecret(secret);

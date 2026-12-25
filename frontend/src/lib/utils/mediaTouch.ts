@@ -123,6 +123,19 @@ async function flush(): Promise<void> {
       const record = readTouched();
       writeTouched({ day: record.day, ids: [...new Set([...record.ids, ...mediaIds])] });
       appendLog(`[MEDIA_TOUCH] ${mediaIds.length} cached media reported as used`);
+      // The ids the retention took, which this device may put back from its own copy. An older
+      // server sends none; an unreadable answer is logged, never a reason to fail the report.
+      const answer = (await res.json().catch((err: unknown) => {
+        appendLog(`[MEDIA_TOUCH] the answer could not be read: ${String(err)}`);
+        return null;
+      })) as { restorable?: unknown } | null;
+      const restorable = Array.isArray(answer?.restorable)
+        ? answer.restorable.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (restorable.length > 0) {
+        const { restoreFromLocalCopies } = await import('./mediaRestore');
+        await restoreFromLocalCopies(restorable, baseUrl, getToken);
+      }
     } catch (e) {
       appendLog(`[MEDIA_TOUCH] report failed: ${String(e)}`);
       for (const id of mediaIds) seenThisSession.delete(id);

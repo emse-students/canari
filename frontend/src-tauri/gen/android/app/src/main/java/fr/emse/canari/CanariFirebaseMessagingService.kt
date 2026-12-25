@@ -53,6 +53,7 @@ import fr.emse.canari.push.AwaitedReplies
 import fr.emse.canari.push.InFlightReplies
 import fr.emse.canari.push.NameLesson
 import fr.emse.canari.push.BackgroundJoinAnswer
+import fr.emse.canari.push.NativePushAnswer
 import fr.emse.canari.push.BackgroundWelcomeAnswer
 import fr.emse.canari.push.BlindBannerReport
 import fr.emse.canari.push.NoticeBannerTag
@@ -204,16 +205,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /**
          * Appends one outbox line (JSON, with an `id`) to `outbox_journal.ndjson` in [dataDir] under
          * the Rust journal lock ONLY - never [OUTBOX_LOCK], which a drain holds through its POSTs
-         * (Rust `outbox_mirror::append_journal`). True when the line is durably queued.
+         * (Rust `outbox_mirror::append_journal`). Answers a [NativePushAnswer] token: `ok` when the line is
+         * durably queued, else `failed:<cause>`.
          */
-        external fun nativeAppendOutboxJournal(dataDir: String, line: String): Boolean
+        external fun nativeAppendOutboxJournal(dataDir: String, line: String): String?
 
         /**
          * Folds the journal (and every mirror file moved aside unreadable) into the outbox mirror in
-         * [dataDir] (Rust `outbox_mirror::fold_into_mirror`). The caller holds [OUTBOX_LOCK]. False
-         * leaves the journal for the next holder.
+         * [dataDir] (Rust `outbox_mirror::fold_into_mirror`). The caller holds [OUTBOX_LOCK]. Answers a
+         * [NativePushAnswer] token; anything but `ok` leaves the journal for the next holder.
          */
-        external fun nativeFoldOutboxMirror(dataDir: String): Boolean
+        external fun nativeFoldOutboxMirror(dataDir: String): String?
 
         /**
          * The journal's lines not folded yet in [dataDir] - the files being folded, then the
@@ -226,9 +228,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * Replaces the outbox mirror in [dataDir] with [body] DURABLY - a temp file, synced, renamed
          * over, the directory synced - or deletes it when [body] is empty (Rust
          * `outbox_mirror::write_durably`, the one durable write of every platform). Rust's, because
-         * a JVM directory sync is refused on Android. The caller holds [OUTBOX_LOCK].
+         * a JVM directory sync is refused on Android. The caller holds [OUTBOX_LOCK]. Answers a
+         * [NativePushAnswer] token.
          */
-        external fun nativeWriteOutboxMirror(dataDir: String, body: String): Boolean
+        external fun nativeWriteOutboxMirror(dataDir: String, body: String): String?
 
         /**
          * The ids of the quick replies waiting in `pending_quick_replies.ndjson`, one per line, read
@@ -2961,8 +2964,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          */
         internal fun enqueueOutboxMirror(context: Context, entry: OutboxMirrorEntry): Boolean {
             val dir = MlsContextLoader.tauriDataDir(context).also { it.mkdirs() }.absolutePath
-            val queued = nativeAppendOutboxJournal(dir, outboxLineJson(entry).toString())
-            if (!queued) Log.e(TAG, "enqueueOutboxMirror: id=${entry.id.take(8)} NOT queued - the journal append failed")
+            val answer = NativePushAnswer.parse(NativePushAnswer.JOURNAL_APPEND, nativeAppendOutboxJournal(dir, outboxLineJson(entry).toString()))
+            val queued = answer == NativePushAnswer.Outcome.Ok
+            if (!queued) Log.e(TAG, "enqueueOutboxMirror: id=${entry.id.take(8)} NOT queued - the journal append ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             return queued
         }
 
@@ -2974,9 +2978,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          */
         private fun foldOutboxJournalLocked(context: Context, where: String): Boolean {
             val dir = MlsContextLoader.tauriDataDir(context).also { it.mkdirs() }.absolutePath
-            val folded = nativeFoldOutboxMirror(dir)
+            val answer = NativePushAnswer.parse(NativePushAnswer.MIRROR_FOLD, nativeFoldOutboxMirror(dir))
+            val folded = answer == NativePushAnswer.Outcome.Ok
             if (!folded) {
-                Log.e(TAG, "$where: the outbox journal was not folded - nothing is sent on it, the next holder of the outbox lock folds again")
+                Log.e(TAG, "$where: the outbox journal was not folded (${NativePushAnswer.describe(answer)}) - nothing is sent on it, the next holder of the outbox lock folds again") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
             }
             return folded
         }
@@ -3517,8 +3522,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // whole queue to a power loss between the two.
                 val body = if (remaining.isEmpty()) "" else
                     remaining.joinToString("\n", postfix = "\n") { e -> outboxLineJson(e).toString() }
-                if (!nativeWriteOutboxMirror(dir.absolutePath, body)) {
-                    Log.e(TAG, "rewriteOutboxMirror: NOT written - the mirror is left as it was")
+                val answer = NativePushAnswer.parse(NativePushAnswer.MIRROR_WRITE, nativeWriteOutboxMirror(dir.absolutePath, body))
+                if (answer != NativePushAnswer.Outcome.Ok) {
+                    Log.e(TAG, "rewriteOutboxMirror: NOT written (${NativePushAnswer.describe(answer)}) - the mirror is left as it was") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
                 }
             } catch (e: Exception) {
                 // The mirror stays as it was: a delivered entry still in it is sent again by the
@@ -5288,6 +5294,20 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         declaredKind: Int
     ): String
 
+    /**
+     * The community and salon names this phone holds for a salon (`channel_names.json`, sealed,
+     * written by the WebView), for a salon push that names its channel by id only (sealed community
+     * state, E2c: `commands/channel_names.rs`). [cacheKeyB64] is the install's native cache key.
+     * Answers `{"title","workspace","channel"}`, or `{"title": null, "reason": "<token>"}` when the
+     * phone holds none - see [heldChannelNames].
+     */
+    external fun nativeChannelNames(
+        dataDir: String,
+        userId: String,
+        channelId: String,
+        cacheKeyB64: String
+    ): String
+
     // Opens a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) against
     // the seed mirror in `dataDir`, sealed under `cacheKeyB64`. Rust reads the session itself and
     // applies every rule the app applies to a row - the floor, and under a v2 session the author,
@@ -5355,7 +5375,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     /**
      * Settles an attempt: [state] is `joined` ([a] = scope kind, [b] = scope id), `refused`, `lost`
      * or `retryable` ([a] = the reason token). Sealed under [cacheKeyB64], as for the claim.
-     * Returns whether the ledger was written.
+     * Answers a [NativePushAnswer] token: `ok` when the ledger was written, `declined:slot-moved` when
+     * the slot is no longer that account's, else `failed:<cause>`.
      */
     external fun nativeKeyGroupJoinSettle(
         filesDir: String,
@@ -5365,7 +5386,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         state: String,
         a: String,
         b: String,
-    ): Boolean
+    ): String?
 
     /**
      * Checks the push against the base, builds the external commit and STAGES the post-join state
@@ -5387,9 +5408,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /**
      * Installs [userId]'s staged state, refused if `mls.bin` changed since it was read or the slot is
-     * no longer that account's. False = lost.
+     * no longer that account's. Answers a [NativePushAnswer] token: anything but `ok` = lost, and the
+     * cause says why.
      */
-    external fun nativeFinishKeyGroupJoin(filesDir: String, userId: String): Boolean
+    external fun nativeFinishKeyGroupJoin(filesDir: String, userId: String): String?
 
     /** Deletes [userId]'s staged state of a commit the server did not accept - only from that account's slot. */
     external fun nativeAbandonKeyGroupJoin(filesDir: String, userId: String)
@@ -10138,14 +10160,20 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             is KeyGroupPushJoin.Settlement.Retryable -> settlement.reason to ""
             is KeyGroupPushJoin.Settlement.Deferred -> settlement.reason to settlement.baseEpoch.toString()
         }
-        val written = nativeKeyGroupJoinSettle(filesDir, cacheKey, ctx.userId, groupId, settlement.token, a, b)
-        val level = when (settlement) {
-            is KeyGroupPushJoin.Settlement.Joined -> Log.INFO
-            is KeyGroupPushJoin.Settlement.Retryable -> Log.INFO
-            is KeyGroupPushJoin.Settlement.Deferred -> Log.INFO
+        val answer = NativePushAnswer.parse(
+            NativePushAnswer.SETTLE,
+            nativeKeyGroupJoinSettle(filesDir, cacheKey, ctx.userId, groupId, settlement.token, a, b),
+        )
+        // A declined settle (the slot moved) is a fact; a failed or unreadable one accuses.
+        val level = when {
+            answer is NativePushAnswer.Outcome.Failed || answer is NativePushAnswer.Outcome.Unreadable -> Log.ERROR
+            settlement is KeyGroupPushJoin.Settlement.Joined -> Log.INFO
+            settlement is KeyGroupPushJoin.Settlement.Retryable -> Log.INFO
+            settlement is KeyGroupPushJoin.Settlement.Deferred -> Log.INFO
             else -> Log.WARN
         }
-        Log.println(level, TAG, "joinKeyGroupFromPush: settled ${settlement.token} ($a) group=$tag ledger=${if (written) "written" else "NOT written"}")
+        val ledger = if (answer == NativePushAnswer.Outcome.Ok) "written" else "NOT written: ${NativePushAnswer.describe(answer)}" // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
+        Log.println(level, TAG, "joinKeyGroupFromPush: settled ${settlement.token} ($a) group=$tag ledger=$ledger") // log-safe: settlement.token is a closed token, $a a reason or scope kind, $ledger a describe() cause; no content or path
     }
 
     /**
@@ -10233,7 +10261,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // ACCEPTED: the server now holds this device's leaf. The install is the one step whose
         // failure leaves a leaf with no secrets behind it - LOST, and the app's join replaces it.
         // A lock not taken is NOT a refusal: null, and the attempt is left unsettled.
-        val installed = withMlsStateLock(60) { nativeFinishKeyGroupJoin(filesDir, ctx.userId) }
+        val installed = withMlsStateLock(60) {
+            val answer = NativePushAnswer.parse(NativePushAnswer.FINISH, nativeFinishKeyGroupJoin(filesDir, ctx.userId))
+            if (answer != NativePushAnswer.Outcome.Ok) {
+                Log.e(TAG, "joinKeyGroupFromPush: install LOST group=${groupId.take(8)} - ${NativePushAnswer.describe(answer)}") // log-safe: NativePushAnswer.describe names a closed contract cause or an answer token, no content or path
+            }
+            answer == NativePushAnswer.Outcome.Ok
+        }
         if (installed == false) nativeAbandonKeyGroupJoin(filesDir, ctx.userId)
         return KeyGroupPushJoin.afterInstall(installed, base)
     }
@@ -10308,9 +10342,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     ): Long {
         val res         = appLocaleContext(this)
         val channelId   = data["channelId"] ?: ""
-        val channelName = data["channelName"]?.takeIf { it.isNotEmpty() }
+        // THE NAMES COME FROM THE PAYLOAD WHEN IT CARRIES THEM (a server that still composes), and
+        // ONLY WHEN IT CARRIES NONE from this phone's own sealed copy (sealed community state, E2c:
+        // the server names the channel by id only to a build that composes the title itself). The
+        // payload's absence is the signal, so there is no lookup (and no line) for a push that has
+        // its names; a miss in the copy is the accused case, said in [heldChannelNames].
+        val payloadChannel = data["channelName"]?.takeIf { it.isNotEmpty() }
+        val payloadWorkspace = data["workspaceName"]?.takeIf { it.isNotEmpty() }
+        val held = if (payloadChannel == null && payloadWorkspace == null) {
+            heldChannelNames(channelId, cacheKey)
+        } else null
+        val channelName = payloadChannel ?: held?.second
             ?: res.getString(R.string.notif_channel_unnamed)
-        val workspaceName = data["workspaceName"]?.takeIf { it.isNotEmpty() } ?: ""
+        val workspaceName = payloadWorkspace ?: held?.first ?: ""
         val sessionId   = data["senderSessionId"] ?: ""
         val messageIndex = data["messageIndex"]?.toIntOrNull()
         val ciphertext  = data["ciphertext"]?.takeIf { it.isNotEmpty() }
@@ -10869,6 +10913,43 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } catch (e: Exception) {
             Log.e(TAG, "[GROUP_NAME_LEARN] group=${ConversationRef.of(groupId)} ERROR the silent name frame was not learned: ${e.javaClass.simpleName}")
         }
+    }
+
+    /**
+     * The (community, salon) names this phone holds for the salon [channelId], or null when it holds
+     * none (`channel_names.json`, sealed, written by the app; Rust's `channel_names_answer`). Called
+     * only for a push that carries no names, so a miss is a defect upstream (the WebView has not
+     * restated the names yet, the account differs, the seal does not open) and is logged at WARN with
+     * the fixed Rust token saying why; the banner then reads "a salon" rather than a wrong name.
+     */
+    private fun heldChannelNames(channelId: String, cacheKey: String): Pair<String, String>? {
+        val ctx = MlsContextLoader.loadPushContext(this)
+        if (ctx == null) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} no push context - the push named nothing")
+            return null
+        }
+        val answer = try {
+            JSONObject(nativeChannelNames(
+                MlsContextLoader.tauriDataDir(this).absolutePath, ctx.userId, channelId, cacheKey,
+            ))
+        } catch (e: Exception) {
+            Log.e(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} ERROR the names answer is unreadable: ${e.javaClass.simpleName}")
+            return null
+        }
+        if (answer.isNull("title")) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} the push named nothing and no name is held (${answer.optString("reason")})") // log-safe: reason is a fixed Rust token, never a name
+            return null
+        }
+        Log.d(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} named by the names the device holds")
+        // An empty value is an ABSENT name, never a blank one: `optString` answers "" for a missing or
+        // null key, and a banner titled " - #" would be worse than the unnamed-salon word.
+        val workspace = answer.optString("workspace").takeIf { it.isNotEmpty() }
+        val channel = answer.optString("channel").takeIf { it.isNotEmpty() }
+        if (workspace == null || channel == null) {
+            Log.w(TAG, "[CHANNEL_NAMES] channel=${ConversationRef.of(channelId)} the names answer carries an empty name (workspace=${workspace != null} channel=${channel != null})")
+            return null
+        }
+        return Pair(workspace, channel)
     }
 
     /**

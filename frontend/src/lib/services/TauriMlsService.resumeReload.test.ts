@@ -69,6 +69,22 @@ describe('TauriMlsService.reloadStateFromDisk - the resume that must not rewind 
     expect(commands()).toEqual(['recharger_mls_au_resume', 'lister_groupes', 'obtenir_epoch']);
   });
 
+  it('notes a tree change for every held group when mls.bin was installed (round 6)', async () => {
+    const env = testServiceEnvironment();
+    const svc = new TauriMlsService(env) as unknown as ServiceInternals;
+    svc._deviceKeyB64 = 'a'.repeat(44);
+    vi.spyOn(svc, 'settleUnresolvedCommits').mockResolvedValue(undefined);
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'recharger_mls_au_resume'
+        ? 'reloaded'
+        : cmd === 'obtenir_epoch'
+          ? 3
+          : ['g-reload-a', 'g-reload-b']
+    );
+    await svc.reloadStateFromDisk();
+    expect(env.groupTreeChanges.map((c) => c.groupId).sort()).toEqual(['g-reload-a', 'g-reload-b']);
+  });
+
   it('settles what the installed state holds staged, after dropping the index the old state built', async () => {
     // A background Welcome staged its Add in mls.bin and never read the answer: the state this
     // reload installed holds a commit this session has never seen, and a send must not pass it.

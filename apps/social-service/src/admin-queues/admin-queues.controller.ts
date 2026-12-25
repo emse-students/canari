@@ -9,6 +9,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { AdminQueueSeenBodyDto } from './admin-queue-bodies.dto';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import {
@@ -59,7 +60,7 @@ export class AdminQueuesController {
   @HttpCode(200)
   async seen(
     @Param('queue') queue: string,
-    @Body() body: { ids?: unknown },
+    @Body() body: AdminQueueSeenBodyDto,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga?: string
   ): Promise<{ marked: number; counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {

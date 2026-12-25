@@ -1,7 +1,7 @@
 import {
   buildUserGroupSyncIndex,
   isGroupEligibleForMlsRecovery,
-  findActiveDirectGroupForPeer,
+  findActiveDirectGroupsForPeer,
 } from './groupSyncEligibility';
 
 describe('groupSyncEligibility', () => {
@@ -25,7 +25,7 @@ describe('groupSyncEligibility', () => {
 
   it('finds the live direct group for a peer, ignoring deleted tombstones', () => {
     expect(
-      findActiveDirectGroupForPeer(
+      findActiveDirectGroupsForPeer(
         [
           { groupId: 'dead', name: 'alice::bob', isGroup: false, deletedAt: '2026-01-01' },
           { groupId: 'live', name: 'bob::alice', isGroup: false },
@@ -33,16 +33,16 @@ describe('groupSyncEligibility', () => {
         'alice',
         'bob'
       )
-    ).toBe('live');
+    ).toEqual(['live']);
   });
 
-  it('returns null when only a deleted tombstone matches the peer', () => {
+  it('returns nothing when only a deleted tombstone matches the peer', () => {
     expect(
-      findActiveDirectGroupForPeer(
+      findActiveDirectGroupsForPeer(
         [{ groupId: 'old', name: 'alice::bob', isGroup: false, deletedAt: '2026-01-01' }],
         'alice',
         'bob'
       )
-    ).toBeNull();
+    ).toEqual([]);
   });
 });

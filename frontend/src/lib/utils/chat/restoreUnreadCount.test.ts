@@ -157,7 +157,7 @@ describe('the unread count a load derives', () => {
     await coldStart(store, { conversations: session1 });
     const pushed = row('m1', 'bob', 1_000);
     store.messages.push(pushed);
-    mergeFcmMessagesIntoConversations([pushed], session1, ME);
+    mergeFcmMessagesIntoConversations([pushed], session1, ME, undefined, () => false);
     expect(session1.get('g-1')?.unreadCount).toBe(1);
 
     // The process dies. Session 2 finds the message already held: it is still unread.
@@ -430,7 +430,7 @@ describe("the upgrade's local read seed, read by the restore", () => {
       await coldStart(store, { service, conversations });
       if (when === 'after') {
         store.messages.push(late);
-        mergeFcmMessagesIntoConversations([late], conversations, ME);
+        mergeFcmMessagesIntoConversations([late], conversations, ME, undefined, () => false);
         expect(conversations.get('g-1')?.unreadCount).toBe(1);
       }
 
