@@ -156,20 +156,41 @@ export async function readStillUserMember(
   userId: string,
   log: (msg: string) => void
 ): Promise<boolean | null> {
+  const roster = await readGroupUserRoster(mlsService, groupId, log);
+  if (roster.kind === 'not-a-member') return false;
+  if (roster.kind === 'unreadable') return null;
+  return roster.members.some((m) => m.userId === userId);
+}
+
+/** What the group's own roster answered: its members, a typed "no seat", or nothing. */
+export type GroupUserRosterReading =
+  | { kind: 'members'; members: { userId: string }[] }
+  | { kind: 'not-a-member' }
+  | { kind: 'unreadable' };
+
+/**
+ * Reads the group's user roster ONCE and classifies the answer at the throw: the 403 `NOT_A_MEMBER`
+ * (`ApiRefusalError`) is the server's definite "no seat" and is `not-a-member`; anything else (a
+ * transport failure, a 5xx, another refusal) answers nothing and is `unreadable`, and says so.
+ */
+export async function readGroupUserRoster(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  log: (msg: string) => void
+): Promise<GroupUserRosterReading> {
   try {
-    const members = await mlsService.getGroupUserMembers(groupId);
-    return members.some((m) => m.userId === userId);
+    return { kind: 'members', members: await mlsService.getGroupUserMembers(groupId) };
   } catch (e) {
     if (e instanceof ApiRefusalError && e.status === 403 && e.code === 'NOT_A_MEMBER') {
       log(
         `[MEMBERSHIP] ${groupId.slice(0, 8)}... the group's roster refuses this account (403 NOT_A_MEMBER) - not a member`
       );
-      return false;
+      return { kind: 'not-a-member' };
     }
     log(
       `[MEMBERSHIP] ${groupId.slice(0, 8)}... the group's roster could not be read: ${String(e).slice(0, 120)} - membership unknown`
     );
-    return null;
+    return { kind: 'unreadable' };
   }
 }
 
