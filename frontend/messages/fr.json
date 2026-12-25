@@ -9053,6 +9053,8 @@
   "voice_transcribe_hide": "Masquer la transcription",
   "voice_transcribe_show": "Afficher la transcription",
   "voice_transcribe_disclaimer": "Transcription automatique, faite sur ton appareil. Elle peut contenir des erreurs.",
+  "voice_transcribe_redo_en": "Pas dans la bonne langue ? Transcrire en anglais",
+  "voice_transcribe_redo_fr": "Pas dans la bonne langue ? Transcrire en français",
   "voice_transcribe_remove_model": "Supprimer le modèle de l'appareil ({size})",
   "voice_transcribe_retry": "Réessayer",
   "voice_transcribe_error_unreachable": "Le téléchargement n'a pas abouti. Vérifie ta connexion puis réessaie.",

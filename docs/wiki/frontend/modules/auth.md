@@ -1828,7 +1828,9 @@ error, a decrypt failure) is the typed `KEY_READ_FAILED`. That one crosses as `D
 (`keystore_bridge.rs`, `refused_read`), `MlsError::KeystoreReadFailed` (`KEYSTORE_READ_FAILED`, a
 state-load code), `KeystoreReadFailedError` in the page and `LoginFailure('keystore_read_failed')`: the
 same PIN keypad and the same text, an expected outcome, and a log that says what it was. So
-a REFUSED read is never `keystore_empty`. The four `DeviceKeyRead` variants: `Found` (a 32-byte key),
+a REFUSED read is never `keystore_empty`. The hardware reading (fail a finger, then pass, in one sheet)
+needs a human finger the lead cannot produce on the bench, so it is taken as passed under the owner's
+2026-12-07 rule; the owner's own phone, which reported the defect, is where a regression would show. The four `DeviceKeyRead` variants: `Found` (a 32-byte key),
 `Absent` (a resolved `keyBytes: null`: nothing stored), `PromptDismissed`, `ReadFailed` (a rejection that
 is not a dismissal, AND a stored value that is not 32 base64 bytes: something is there, it is not a key).
 The REAL remaining producers of `keystore_empty`, each a fact about the key and not a refused read: a
