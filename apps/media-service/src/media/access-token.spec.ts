@@ -105,7 +105,7 @@ describe('ES256 access tokens (core-service signs, this service holds the public
       .toString('base64url');
     return `${head}.${body}.${sig}`;
   };
-  const verifierKeys = (until?: number) =>
+  const verifierKeys = (until?: number | 'open') =>
     loadAccessKeys(
       {
         JWT_SECRET: SECRET,
@@ -139,6 +139,13 @@ describe('ES256 access tokens (core-service signs, this service holds the public
     // The issuer's tokens carry on after it.
     const fresh = signEs({ ...claims, exp: UNTIL + 600 }, issuer.privateKey);
     expect(subjectOfAccessToken(fresh, keys, UNTIL + 100)).toBe('alice');
+  });
+
+  it('the open window has no deadline and no 30-day bound (rollout step 1)', () => {
+    const keys = verifierKeys('open');
+    const late = NOW + 365 * 24 * 3600;
+    const legacy = sign({ sub: 'alice', exp: late + 600, type: 'access' });
+    expect(subjectOfAccessToken(legacy, keys, late)).toBe('alice');
   });
 
   it('refuses a legacy token where no window was opened, and an algorithm it does not know', () => {
@@ -199,7 +206,7 @@ describe('ES256 access tokens (core-service signs, this service holds the public
     ).toThrow(/no way to verify/);
     expect(() =>
       loadAccessKeys({ JWT_SECRET: SECRET, ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'soon' }, NOW)
-    ).toThrow(/not unix seconds/);
+    ).toThrow(/neither "open" nor unix seconds/);
   });
 
   it('agrees with the vectors core-service, chat-gateway and call-service verify', () => {

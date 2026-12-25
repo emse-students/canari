@@ -558,21 +558,43 @@ window_case() {
   fi
 }
 
-week=$((WNOW + 7 * 24 * 3600))
-window_case "step 1: no signing key and a window a week ahead renders" ok prod UNTIL=$week SIGNING=
+window_case "step 1: no signing key and the open window renders" ok prod SIGNING= UNTIL=open
 window_case "no signing key and no window is refused (core would sign what nobody accepts)" refused prod SIGNING= UNTIL=
+window_case "no signing key and a numeric deadline is refused, a week ahead or not (step 1 has no clock)" refused prod SIGNING= UNTIL=$((WNOW + 7 * 24 * 3600))
 window_case "no signing key and a window already closed is refused" refused prod SIGNING= UNTIL=$((WNOW - 1))
 window_case "no signing key and a window closing within one lifetime is refused" refused prod SIGNING= UNTIL=$((WNOW + 3599))
-window_case "no signing key and a window closing in exactly one lifetime renders" ok prod SIGNING= UNTIL=$((WNOW + 3600))
+window_case "no signing key and a deadline more than 30 days ahead is refused" refused prod SIGNING= UNTIL=$((WNOW + 30 * 24 * 3600 + 1))
 window_case "step 2: a signing key with a window two hours ahead renders" ok prod SIGNING=x UNTIL=$((WNOW + 7200))
-window_case "a signing key with a window closing within one lifetime is refused" refused prod SIGNING=x UNTIL=$((WNOW + 3599))
-window_case "a signing key with a stale window is refused (clear it after step 3)" refused prod SIGNING=x UNTIL=$((WNOW - 86400))
+window_case "a signing key with the open window is refused (open is step 1 only)" refused prod SIGNING=x UNTIL=open
+window_case "a signing key with a window closing within one lifetime renders (a warning, not a refusal)" ok prod SIGNING=x UNTIL=$((WNOW + 3599))
+window_case "a signing key with a stale window renders (a warning, not a refusal)" ok prod SIGNING=x UNTIL=$((WNOW - 86400))
 window_case "the final state, a signing key and no window, renders" ok prod SIGNING=x UNTIL=
 window_case "a deadline in unix milliseconds is refused" refused prod SIGNING=x UNTIL=$((WNOW * 1000))
-window_case "a deadline more than 30 days ahead is refused" refused prod SIGNING= UNTIL=$((WNOW + 30 * 24 * 3600 + 1))
+window_case "a value that is neither open nor digits is refused" refused prod SIGNING= UNTIL=forever
 window_case "the local stack's forever override is refused on a deployed estate" refused prod SIGNING=x FOREVER=1
-window_case "dev is held to the same rule: no signing key, a closed window" refused dev SIGNING= UNTIL=$((WNOW - 1))
-window_case "dev step 1 renders" ok dev SIGNING= UNTIL=$week
+window_case "dev is held to the same rule: no signing key and a numeric deadline" refused dev SIGNING= UNTIL=$((WNOW - 1))
+window_case "dev step 1 renders" ok dev SIGNING= UNTIL=open
+
+# A stale deadline with a signing key renders AND says so.
+out="$TMP/window-stale.env"
+args=()
+while IFS= read -r v; do args+=("$v"); done < <(prod_env)
+render prod "$out" RENDER_ENV_NOW="$WNOW" "${args[@]}" ACCESS_TOKEN_LEGACY_HS256_UNTIL=$((WNOW - 86400)) >"$TMP/window-stale.log" || true
+if [ -f "$out" ] && grep -q '::warning::ACCESS_TOKEN_LEGACY_HS256_UNTIL is past' "$TMP/window-stale.log"; then
+  pass "a stale deadline beside a signing key renders with a warning"
+else
+  fail "a stale deadline beside a signing key did not render with a warning"
+  cat "$TMP/window-stale.log"
+fi
+
+# The local override is the local stack's alone: no deployed compose or workflow may even name it.
+for f in infrastructure/docker-compose.prod.yml infrastructure/docker-compose.dev.yml .github/workflows/serve-prod.yml .github/workflows/serve-dev.yml; do
+  if grep -q 'ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER' "$f"; then
+    fail "$f names ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER (local stack only)"
+  else
+    pass "$f never names the local forever override"
+  fi
+done
 
 # ═════════════════════════════════════════════════════════════════════════════
 printf '\nTHE ISOLATION PROPERTY: dev cannot reach production'"'"'s secrets\n'

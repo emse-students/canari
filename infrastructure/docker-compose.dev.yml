@@ -538,7 +538,7 @@ services:
       TZ: UTC
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
       # The auth issuer: the only holder of the private half (docs/wiki/sessions.md, "Access tokens are signed
-      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, only while the window is open.
+      # with a private key"). Unset, it keeps signing HS256 - rollout step 1, which needs ACCESS_TOKEN_LEGACY_HS256_UNTIL=open (no deadline).
       ACCESS_TOKEN_SIGNING_KEY: ${ACCESS_TOKEN_SIGNING_KEY:-}
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}

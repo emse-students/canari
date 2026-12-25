@@ -98,7 +98,7 @@ because the account is already being destroyed. Both are declared before the cat
 | --- | --- |
 | `JWT_SECRET` (required) | the erased-owner and ledger keys derive from it, and it verifies legacy HS256 tokens inside the window; unset refuses the boot |
 | `ACCESS_TOKEN_PUBLIC_KEY` | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the boot is refused |
-| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | unix seconds until which an HS256 access token is still verified |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | `open`, or unix seconds until which an HS256 access token is still verified |
 | `INTERNAL_SECRET` | the `internal/*` secret |
 | `GARAGE_ENDPOINT`, `GARAGE_PORT`, `GARAGE_REGION`, `GARAGE_USE_SSL`, `GARAGE_ACCESS_KEY_ID`, `GARAGE_SECRET_ACCESS_KEY`, `GARAGE_BUCKET` | the media store; `GARAGE_REGION` must match the store's `s3_region`, an absent one is a crash loop |
 | `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET` | the live segment node (defaults `localhost`, `3900`, `canari-live`) |

@@ -37,47 +37,55 @@ avatar token (`AVATAR_TOKEN_SECRET`), the handoff token (`HANDOFF_SIGNING_KEY`),
 ## The rolling window (a legacy shim, dated)
 
 An access token lives one hour (`ACCESS_TOKEN_TTL_SECONDS`, `token-lifetimes.ts`). Nobody is signed out: while
-`ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds) is ahead of the verifier's clock an HS256 token is still verified with
-`JWT_SECRET`; at that instant and after it is refused (`LegacyWindowClosed` in the Rust services, `legacy-window-closed`
+`ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds, or the word `open` for step 1 below, a window with no deadline) is ahead
+of the verifier's clock an HS256 token is still verified with `JWT_SECRET`; at that instant and after it is refused (`LegacyWindowClosed` in the Rust services, `legacy-window-closed`
 in core-service, a 401 in media-service). The clock is read at the call and passed in (`now`/`nowSec`), so the tests move
 it. The entry, its dates and its removal: [legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07).
 
 A verifier REFUSES TO START when it could verify nothing (no public key and no open window), so a missing secret is a
 loud boot failure and never a quiet sign-out of everybody. core-service also refuses a public key that is not the
-public half of its private key, and refuses to start without the private key once the window is closed.
+public half of its private key, and **refuses to start without the private key unless the window is exactly `open`**:
+"no signing key and a closed window" is unreachable at runtime, not merely loud.
 
 ## The rollout, in the order that signs nobody out
 
-1. **Verifiers first.** Provision the pair (below), then deploy with `ACCESS_TOKEN_PUBLIC_KEY` set and
-   `ACCESS_TOKEN_LEGACY_HS256_UNTIL` a week ahead, and **no** `ACCESS_TOKEN_SIGNING_KEY`: core-service keeps signing
-   HS256 (logged at `warn`) and every verifier accepts both. The window must stay open while core-service signs HS256:
-   core-service refuses to start with no private key and a closed window.
+1. **Verifiers first.** Provision the pair (below), then deploy with `ACCESS_TOKEN_PUBLIC_KEY` set,
+   `ACCESS_TOKEN_LEGACY_HS256_UNTIL=open` and **no** `ACCESS_TOKEN_SIGNING_KEY`: core-service keeps signing HS256 (logged
+   at `warn`) and every verifier accepts both. **Step 1 has no deadline**, so a step 2 that slips by a day or a month
+   can never close the estate: the window is open until a signing key exists. A numeric deadline is refused here.
 2. **The signer, and the deadline, in ONE deploy.** Add `ACCESS_TOKEN_SIGNING_KEY` and set
    `ACCESS_TOKEN_LEGACY_HS256_UNTIL` to the moment of that deploy plus two hours (an access token lives
    `ACCESS_TOKEN_TTL_SECONDS` = one hour, plus `CREDENTIAL_SKEW_SECONDS` = 120 s and the sockets' 60 s leeway). New tokens
    are ES256 from then on; the last HS256 one expires inside the window.
 3. **Nothing to deploy.** At the deadline every HS256 access token answers 401 and a client renews through its refresh
-   token. Check it on the estate, then leave the variable (it is harmless) until the removal date of the shim.
+   token. Check it on the estate, then clear the variable (a stale one beside a signing key only renders with a
+   warning) before the removal date of the shim.
 
 A step 2 BEFORE step 1 would make an old verifier reject every new token: the order is the whole point.
 
 ## The state that must not exist, made impossible at the deploy
 
-While core-service has no private key it signs HS256, which every verifier refuses once the deadline has passed: a
-401, renew, 401 loop for everybody, and a core restart that refuses to start. A check only in the services would
-come too late, so **`infrastructure/deploy/render-env.sh` refuses the deploy** (before any container is touched,
-judged against the clock of the render):
+While core-service has no private key it signs HS256, which every verifier refuses once a deadline has passed: a
+401, renew, 401 loop for everybody. A deadline set at step 1 would be a clock that closes the estate if step 2
+slips, so **step 1 has none**, and `infrastructure/deploy/render-env.sh` refuses the deploy that would reintroduce
+one (before any container is touched; the clock of the render is injectable for the tests):
 
-- no `ACCESS_TOKEN_SIGNING_KEY` and a window closed or closing within one access-token lifetime (3600 s,
-  asserted equal to `token-lifetimes.ts` by `deploy-env.test.sh`);
-- a signing key with a window that closes within one lifetime or has closed (step 2 sets it to the deploy plus two
-  hours; clear it after step 3; a signing key with NO window is the final state and renders);
-- a deadline more than 30 days ahead (a milliseconds typo) or not a whole number, and the local override.
+- no `ACCESS_TOKEN_SIGNING_KEY`: `ACCESS_TOKEN_LEGACY_HS256_UNTIL` must be exactly `open`; unset or ANY numeric value is
+  refused (a deadline is only accepted beside a signing key);
+- a signing key: `open` is refused; a numeric deadline must be a whole number at most 30 days ahead (a milliseconds
+  typo is refused); one already past or closing within one access-token lifetime (3600 s, asserted equal to
+  `token-lifetimes.ts` by `deploy-env.test.sh`) is ACCEPTED WITH A WARNING, because with a signing key it only decides
+  how long old HS256 tokens are honoured; unset is the final state and renders;
+- the local override `ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER` is refused on a deployed estate, and
+  `deploy-env.test.sh` asserts that no deployed compose file or serve workflow names it.
 
 The services add their own lines: a deadline more than 30 days ahead is refused at boot in all four verifiers, whatever
-`JWT_SECRET` holds; core-service's `signAccessJwt` takes the clock and, past the deadline with no private key, signs
-nothing, says so at `error` and throws a typed `signing-unavailable` refusal; inside the last 24 hours an hourly
-warning names `HS256 window closes in N h and no signing key is set`, and the boot line says the same.
+`JWT_SECRET` holds; core-service refuses to START as a signer with no private key unless the window is `open`; its `signAccessJwt`
+takes the clock and, past a deadline with no private key (a state the boot check makes unreachable), signs nothing,
+says so at `error` (once an hour, counting the refusals it held back) and throws a typed `signing-unavailable`
+refusal. The controller asks `canSignAccessJwt` BEFORE it creates a session row or rotates a refresh token, so a
+refused signature leaves no orphan. Inside the last 24 hours of a numeric deadline an hourly warning names
+`HS256 window closes in N h and no signing key is set`.
 
 ## What the lead provisions, once per estate (never an agent)
 

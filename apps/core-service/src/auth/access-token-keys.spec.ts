@@ -6,7 +6,9 @@ import * as jwt from 'jsonwebtoken';
 import {
   AccessTokenRefusal,
   accessTokenKeys,
+  canSignAccessJwt,
   loadAccessTokenKeys,
+  resetGapReportForTests,
   signAccessJwt,
   signingGapReport,
   verifyAccessJwt,
@@ -109,51 +111,134 @@ describe('access token keys', () => {
     ).toBe('user-1');
   });
 
-  it('signs HS256 only while the window is open and the private key is not yet set (step 1)', () => {
+  it('signs HS256 under the open window while the private key is not yet set (step 1)', () => {
     const step1 = loadAccessTokenKeys(
       {
         JWT_SECRET: SECRET,
         ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey),
-        ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 60),
+        ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'open',
       },
       NOW
     );
-    const token = signAccessJwt(step1, claims, SECRET, 3600, NOW);
+    // No deadline: a token signs and verifies however late the clock is.
+    const later = NOW + 400 * 24 * 3600;
+    const token = signAccessJwt(step1, claims, SECRET, 3600, later);
     expect(jwt.decode(token, { complete: true })?.header.alg).toBe('HS256');
-    // The window closed and still no private key: this service could sign nothing, so it refuses.
-    expect(() =>
-      loadAccessTokenKeys(
-        { JWT_SECRET: SECRET, ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey) },
-        NOW
-      )
-    ).toThrow(/could sign no access token/);
+    expect(canSignAccessJwt(step1, later)).toBe(true);
+    expect(verifyAccessJwt<{ sub: string }>(step1, token, NOW).sub).toBe('user-1');
+    // Long after any deadline the HS256 verification is still not "closed" (only the token expired).
+    expect(
+      verifyAccessJwt<{ sub: string }>(step1, token, later, { ignoreExpiration: true }).sub
+    ).toBe('user-1');
   });
 
-  it('refuses to sign past the deadline with no private key, and says so at ERROR', () => {
-    const until = NOW + 600;
-    const step1 = loadAccessTokenKeys(
-      {
-        JWT_SECRET: SECRET,
-        ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey),
-        ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(until),
-      },
-      NOW
+  it('refuses to start a signer with no private key unless the window is exactly open', () => {
+    const base = { JWT_SECRET: SECRET, ACCESS_TOKEN_PUBLIC_KEY: publicB64(issuer.publicKey) };
+    // A numeric deadline with no key is the state that would close the estate: unreachable.
+    expect(() =>
+      loadAccessTokenKeys({ ...base, ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 60) }, NOW)
+    ).toThrow(/must be "open"/);
+    expect(() =>
+      loadAccessTokenKeys({ ...base, ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW - 1) }, NOW)
+    ).toThrow(/must be "open"/);
+    expect(() => loadAccessTokenKeys(base, NOW)).toThrow(/must be "open"/);
+    // The same numeric deadline is fine for a service that only verifies, and beside a signing key.
+    expect(() =>
+      loadAccessTokenKeys(
+        { ...base, ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 60) },
+        NOW,
+        VERIFIES
+      )
+    ).not.toThrow();
+    expect(() => loadAccessTokenKeys(envInWindow(NOW + 60), NOW)).not.toThrow();
+  });
+
+  it('the open window is no deadline for a verifier either, and has no 30-day bound', () => {
+    const keys = loadAccessTokenKeys(
+      { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'open' },
+      NOW,
+      VERIFIES
     );
-    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    try {
-      // One second before the deadline it still signs (HS256); AT the deadline it refuses, typed.
-      expect(jwt.decode(signAccessJwt(step1, claims, SECRET, 60, until - 1))).toBeTruthy();
-      expect(() => signAccessJwt(step1, claims, SECRET, 60, until)).toThrow(
-        expect.objectContaining({ reason: 'signing-unavailable' })
+    const late = NOW + 365 * 24 * 3600;
+    const token = jwt.sign({ ...claims, exp: late + 3600 }, SECRET, { algorithm: 'HS256' });
+    expect(verifyAccessJwt<{ sub: string }>(keys, token, late).sub).toBe('user-1');
+  });
+
+  describe('defence in depth: a verifier-shaped key set asked to sign past its deadline', () => {
+    // Unreachable at runtime (the boot check above), so the keys are built as a verifier's.
+    const until = NOW + 600;
+    const stale = () =>
+      loadAccessTokenKeys(
+        { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(until) },
+        NOW,
+        VERIFIES
       );
-      expect(() => signAccessJwt(step1, claims, SECRET, 60, until + 86_400)).toThrow(
-        AccessTokenRefusal
-      );
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('CANNOT SIGN'));
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('CLOSED'));
-    } finally {
-      error.mockRestore();
-    }
+    beforeEach(() => resetGapReportForTests());
+
+    it('refuses to sign past the deadline with no private key, typed, and says so at ERROR', () => {
+      const keys = stale();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        // One second before the deadline it still signs (HS256); AT the deadline it refuses.
+        expect(canSignAccessJwt(keys, until - 1)).toBe(true);
+        expect(jwt.decode(signAccessJwt(keys, claims, SECRET, 60, until - 1))).toBeTruthy();
+        expect(canSignAccessJwt(keys, until)).toBe(false);
+        expect(() => signAccessJwt(keys, claims, SECRET, 60, until)).toThrow(
+          expect.objectContaining({ reason: 'signing-unavailable' })
+        );
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('CANNOT SIGN'));
+        resetGapReportForTests();
+        expect(() => signAccessJwt(keys, claims, SECRET, 60, until + 86_400)).toThrow(
+          AccessTokenRefusal
+        );
+        expect(error).toHaveBeenCalledWith(expect.stringContaining('CLOSED'));
+      } finally {
+        error.mockRestore();
+      }
+    });
+
+    it('rate-limits the CANNOT SIGN line to one an hour and counts the refusals it held back', () => {
+      const keys = stale();
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        const refuse = (at: number) =>
+          expect(() => signAccessJwt(keys, claims, SECRET, 60, at)).toThrow(AccessTokenRefusal);
+        refuse(until);
+        refuse(until + 1);
+        refuse(until + 2);
+        expect(error).toHaveBeenCalledTimes(1);
+        refuse(until + 3600);
+        expect(error).toHaveBeenCalledTimes(2);
+        expect(error).toHaveBeenLastCalledWith(expect.stringContaining('(2 further refusals'));
+      } finally {
+        error.mockRestore();
+      }
+    });
+
+    it('reports the gap at most once an hour while it signs HS256 inside the last day', () => {
+      const keys = stale();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        const gap = () =>
+          warn.mock.calls.filter((c) => String(c[0]).includes('signing HS256 without')).length;
+        signAccessJwt(keys, claims, SECRET, 60, NOW);
+        signAccessJwt(keys, claims, SECRET, 60, NOW + 60);
+        expect(gap()).toBe(1);
+        // The deadline is 600 s away; a clock past the hour would pass it, so a fresh key set that
+        // is still open an hour later proves the cadence.
+        const wide = loadAccessTokenKeys(
+          { ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: String(NOW + 7200) },
+          NOW,
+          VERIFIES
+        );
+        signAccessJwt(wide, claims, SECRET, 60, NOW + 3599);
+        expect(gap()).toBe(1);
+        signAccessJwt(wide, claims, SECRET, 60, NOW + 3600);
+        expect(gap()).toBe(2);
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('names the gap before it bites: hours left and no signing key', () => {
@@ -161,6 +246,9 @@ describe('access token keys', () => {
       'HS256 window closes in 5 h and no signing key is set.'
     );
     expect(signingGapReport(null, NOW)).toMatch(/nothing can be signed/);
+    expect(signingGapReport({ secret: SECRET, untilSec: Number.MAX_SAFE_INTEGER }, NOW)).toMatch(
+      /no deadline/
+    );
   });
 
   it('bounds the deadline to 30 days ahead, whatever JWT_SECRET holds, and checks the curve', () => {
@@ -212,7 +300,7 @@ describe('access token keys', () => {
     ).toThrow(/not the public half/);
     expect(() =>
       loadAccessTokenKeys({ ...verifierEnv(), ACCESS_TOKEN_LEGACY_HS256_UNTIL: 'soon' }, NOW)
-    ).toThrow(/not unix seconds/);
+    ).toThrow(/neither "open" nor unix seconds/);
   });
 
   it('caches per environment: a changed environment reads its own keys', () => {

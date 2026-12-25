@@ -194,7 +194,7 @@ answers 200 either way: the proof is the absent header, never a status).
 | --- | --- | --- |
 | `JWT_SECRET` | yes | the root of the derived keys (CanaQuiz guest token, usage dashboard) and of the legacy HS256 window; the gateway stops without it |
 | `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the gateway stops ([access tokens](../access-token-keys.md)) |
-| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | unix seconds until which an HS256 access token is still verified |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | `open`, or unix seconds until which an HS256 access token is still verified |
 | `REDIS_URL` | no, `redis://127.0.0.1/` | Redis connection |
 | `ALLOW_ORIGIN` | yes under compose | CORS list and upgrade origins; the binary's `*` default logs a WARN |
 | `DELIVERY_SERVICE_URL`, `SOCIAL_SERVICE_URL`, `INTERNAL_SECRET` | yes | the presence audience questions; unset means every presence read is a 503, logged at boot |

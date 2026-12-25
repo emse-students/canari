@@ -17,7 +17,10 @@ import * as jwt from 'jsonwebtoken';
  * `ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds) is in the future an HS256 access token is still
  * verified; at that instant and after, it is refused. Until `ACCESS_TOKEN_SIGNING_KEY` is set,
  * core-service itself keeps SIGNING HS256 (step 1 of the rollout: verifiers first, signer second),
- * which is only allowed while the window is open. The shim and its removal date:
+ * and THAT state has no clock: the window is the explicit value `open` (no deadline), so a step 2
+ * that slips can never close the estate. A numeric deadline is only accepted beside a signing key
+ * (step 2 sets it to the deploy plus two hours), and a signer with no key refuses to start on one:
+ * "no key and a closed window" is unreachable at runtime. The shim and its removal date:
  * docs/wiki/legacy-compatibility.md.
  */
 
@@ -41,6 +44,9 @@ function isP256(key: KeyObject): boolean {
  */
 export function signingGapReport(legacy: AccessTokenKeys['legacy'], nowSec: number): string {
   if (!legacy) return 'No HS256 window is open and no signing key is set: nothing can be signed.';
+  if (legacy.untilSec >= Number.MAX_SAFE_INTEGER) {
+    return 'The HS256 window is open with no deadline and no signing key is set (rollout step 1).';
+  }
   const hours = Math.floor((legacy.untilSec - nowSec) / 3600);
   if (hours < 0) return 'The HS256 window has CLOSED and no signing key is set.';
   return `HS256 window closes in ${hours} h and no signing key is set.`;
@@ -91,15 +97,23 @@ export function loadAccessTokenKeys(
   const secret = env.JWT_SECRET;
   const untilRaw = env.ACCESS_TOKEN_LEGACY_HS256_UNTIL?.trim();
   let untilSec: number | null = null;
+  let numericDeadline = false;
   if (env.ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER === '1') {
     // The local stack and the specs only: production's compose and deploy render never carry it.
     logger.warn('[access-token] HS256 window held open for ever (local/test override)');
     untilSec = Number.MAX_SAFE_INTEGER;
+  } else if (untilRaw === 'open') {
+    // Rollout step 1: the window has no deadline, it stays open until a signing key exists.
+    logger.warn('[access-token] HS256 window is open with no deadline (rollout step 1)');
+    untilSec = Number.MAX_SAFE_INTEGER;
   } else if (untilRaw) {
     // Judged whatever JWT_SECRET holds, so an empty secret never hides a typo.
     if (!/^\d+$/.test(untilRaw)) {
-      throw new Error(`ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is not unix seconds`);
+      throw new Error(
+        `ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is neither "open" nor unix seconds`
+      );
     }
+    numericDeadline = true;
     untilSec = Number(untilRaw);
     if (untilSec > nowSec + MAX_WINDOW_AHEAD_SECONDS) {
       throw new Error(
@@ -148,9 +162,11 @@ export function loadAccessTokenKeys(
       'no way to verify an access token: ACCESS_TOKEN_PUBLIC_KEY is unset and the HS256 window (ACCESS_TOKEN_LEGACY_HS256_UNTIL) is not open'
     );
   }
-  if (signs && !privateKey && !windowOpen) {
+  if (signs && !privateKey && (!windowOpen || numericDeadline)) {
+    // The signer with no key signs HS256 and must never see that window close: only the explicit
+    // deadline-free `open` state is allowed, a numeric one waits for the signing key (step 2).
     throw new Error(
-      'ACCESS_TOKEN_SIGNING_KEY is unset and the HS256 window is not open: this service could sign no access token'
+      'ACCESS_TOKEN_SIGNING_KEY is unset: ACCESS_TOKEN_LEGACY_HS256_UNTIL must be "open" (no deadline) until it is set, or this service could sign no access token once the window closed'
     );
   }
   if (signs && !privateKey) {
@@ -187,8 +203,26 @@ export function accessTokenKeys(env: NodeJS.ProcessEnv = process.env): AccessTok
   return cached.keys;
 }
 
-/** The last time the gap was reported while signing, in seconds: at most one line an hour. */
+/** Reports are rate-limited to one an hour, each kind apart; the rest are counted. */
+const GAP_REPORT_INTERVAL_SECONDS = 3600;
 let lastGapReportSec = 0;
+let lastCannotSignSec = 0;
+let cannotSignSuppressed = 0;
+
+/** Test hook: forgets the rate-limit state of the gap and CANNOT SIGN lines. */
+export function resetGapReportForTests(): void {
+  lastGapReportSec = 0;
+  lastCannotSignSec = 0;
+  cannotSignSuppressed = 0;
+}
+
+/**
+ * Whether {@link signAccessJwt} would succeed at `nowSec`. A caller asks BEFORE it writes anything
+ * (a rotated session, a session row), so a refused signature leaves no orphan behind.
+ */
+export function canSignAccessJwt(keys: AccessTokenKeys, nowSec: number): boolean {
+  return Boolean(keys.privateKey) || (keys.legacy !== null && nowSec < keys.legacy.untilSec);
+}
 
 /**
  * Signs an access token at `nowSec`: ES256 under the private key, or - until the rollout reaches it -
@@ -215,10 +249,21 @@ export function signAccessJwt(
   }
   if (!keys.legacy || nowSec >= keys.legacy.untilSec) {
     const report = signingGapReport(keys.legacy, nowSec);
-    logger.error(`[access-token] CANNOT SIGN an access token: ${report}`);
+    if (nowSec - lastCannotSignSec >= GAP_REPORT_INTERVAL_SECONDS) {
+      logger.error(
+        `[access-token] CANNOT SIGN an access token: ${report} (${cannotSignSuppressed} further refusals since the last line)`
+      );
+      lastCannotSignSec = nowSec;
+      cannotSignSuppressed = 0;
+    } else {
+      cannotSignSuppressed += 1;
+    }
     throw new AccessTokenRefusal('signing-unavailable', report);
   }
-  if (keys.legacy.untilSec - nowSec < 24 * 3600 && nowSec - lastGapReportSec >= 3600) {
+  if (
+    keys.legacy.untilSec - nowSec < 24 * 3600 &&
+    nowSec - lastGapReportSec >= GAP_REPORT_INTERVAL_SECONDS
+  ) {
     lastGapReportSec = nowSec;
     logger.warn(
       `[access-token] signing HS256 without a private key: ${signingGapReport(keys.legacy, nowSec)}`

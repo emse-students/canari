@@ -201,7 +201,7 @@ Not covered: video and the PLI relay, Cloudflare's TURN, a phone ([realtime-medi
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | - | core-service's ES256 public key (SPKI DER, base64). With no key and no open window the service REFUSES TO START ([access tokens](../access-token-keys.md)) |
-| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | - | unix seconds until which an HS256 access token is still verified with `JWT_SECRET` (the rolling migration) |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | - | `open`, or unix seconds until which an HS256 access token is still verified with `JWT_SECRET` (the rolling migration) |
 | `JWT_SECRET` | while the window is open | - | HS256 secret of the legacy access tokens only |
 | `CALL_ROOM_SECRET` | yes | - | Signs and checks room tokens and resume tokens; unset or empty, the service refuses to start |
 | `ALLOW_ORIGIN` | yes | - | Comma-separated origins a socket upgrade may name (the value chat-gateway reads); unset or `*`, every upgrade naming an origin is refused, logged at ERROR |

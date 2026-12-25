@@ -113,7 +113,7 @@ Requires a running PostgreSQL instance, Authentik OIDC provider, and Lydia (opti
 | `JWT_SECRET` | yes | HS256 secret of the refresh token and of the legacy access-token window |
 | `ACCESS_TOKEN_SIGNING_KEY` | no (until the rollout step 2) | ES256 private key, PKCS#8 DER base64; unset, access tokens are still signed HS256 |
 | `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | its public half (SPKI DER base64), what every verifier holds |
-| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | unix seconds until which an HS256 access token is still verified |
+| `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | `open`, or unix seconds until which an HS256 access token is still verified |
 | `AUTHENTIK_CLIENT_ID` | yes | OIDC client ID |
 | `AUTHENTIK_CLIENT_SECRET` | yes | OIDC client secret |
 | `AUTHENTIK_ISSUER` | yes | Authentik issuer URL |

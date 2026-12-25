@@ -58,6 +58,7 @@ import { ACCESS_TOKEN_TTL_SECONDS } from './token-lifetimes';
 import {
   AccessTokenRefusal,
   accessTokenKeys,
+  canSignAccessJwt,
   signAccessJwt,
   verifyAccessJwt,
   type AccessTokenKeys,
@@ -459,6 +460,15 @@ export class AuthController {
       );
     }
     return jwt.sign(claims, this.jwtSecret, { expiresIn: REFRESH_MAX_AGE });
+  }
+
+  /** Refuses with a 503 when no access token could be signed, before anything is written. */
+  private assertCanSignAccessToken(where: string): void {
+    if (canSignAccessJwt(this.accessKeys, Math.floor(Date.now() / 1000))) return;
+    // Asked BEFORE a session row is created or a refresh token rotated, so a refused signature
+    // leaves no orphan behind (the boot check makes this unreachable; this is the defence).
+    this.logger.error(`[AUTH] ${where}: no access token can be signed - refusing before any write`);
+    throw new ServiceUnavailableException('Sign-in is unavailable');
   }
 
   /**
@@ -956,6 +966,7 @@ export class AuthController {
     // A SUSPENDED ACCOUNT MINTS NOTHING: this is the one sequence the MiConnect callback and a restore
     // share, so the refusal is made once, before any session row exists.
     await this.refuseIfSuspended(user.id, 'sign-in');
+    this.assertCanSignAccessToken('sign-in');
     // The session first: the access token names it (`sid`), so what it registers is bound to this
     // login.
     const session = await this.authSessions.create(user.id, this.clientInfo(req), { visitor });
@@ -1214,6 +1225,7 @@ export class AuthController {
     // 2026-12-06 one rule judges the previous token for every client (`RefreshProtocol`), and the
     // label says whether a line came from an old web tab or an old native build.
     const protocol = refreshProtocolOf(receipt);
+    this.assertCanSignAccessToken('refresh');
     const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {
       // A CODE, NOT A SENTENCE: the device answers this refusal with a full local reset instead of

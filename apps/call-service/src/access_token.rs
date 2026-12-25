@@ -132,10 +132,19 @@ impl AccessKeys {
             Some(u64::MAX)
         } else {
             match legacy_until.map(str::trim).filter(|v| !v.is_empty()) {
+                // Rollout step 1: a window with NO deadline, open until a signing key exists.
+                Some("open") => {
+                    tracing::warn!(
+                        "[access-token] HS256 window is open with no deadline (rollout step 1)"
+                    );
+                    Some(u64::MAX)
+                }
                 Some(raw) => {
                     let until = raw.parse::<u64>().map_err(|_| {
                         let e =
-                            format!("ACCESS_TOKEN_LEGACY_HS256_UNTIL={raw:?} is not unix seconds");
+                            format!(
+                            "ACCESS_TOKEN_LEGACY_HS256_UNTIL={raw:?} is neither \"open\" nor unix seconds"
+                        );
                         tracing::error!("{e}");
                         e
                     })?;
@@ -438,8 +447,50 @@ mod tests {
     }
 
     #[test]
-    fn an_hs256_token_keyed_with_the_public_keys_bytes_is_refused() {
+    fn the_open_window_has_no_deadline_and_no_bound() {
+        // Rollout step 1: `open` is the deadline-free state, accepted far past any 30-day bound.
+        let k = keys(&issuer(), Some("open"), NOW);
+        let token = hs_token(Some("access"), 4_000_000_000);
+        assert!(k.decode_access(&token, NOW).is_ok());
+        assert!(k.decode_access(&token, 3_000_000_000).is_ok());
+        // And a value that is neither `open` nor digits is still refused loudly.
+        assert!(AccessKeys::parse(Some(&issuer()), SECRET, Some("forever"), false, NOW).is_err());
+    }
+
+    #[test]
+    fn a_token_hmac_keyed_with_the_public_key_is_refused_because_the_window_is_shut() {
         // The classic algorithm confusion: the verifier's PUBLIC key bytes used as an HMAC secret.
+        // The window secret is set to those same bytes, so the ONLY thing refusing the token is the
+        // closed window, which is judged before any signature (a lossy secret for the binary key
+        // forms changes nothing: no ES256 fallback accepts an HS256 token): a mutation that lets HS256
+        // through after the window turns this red.
+        let spki = BASE64.decode(issuer()).unwrap();
+        let claims = Claims {
+            sub: "user-1".into(),
+            exp: 4_000_000_000,
+            kind: Some("access".into()),
+        };
+        for key in [spki.clone(), spki[26..].to_vec(), issuer().into_bytes()] {
+            let secret = String::from_utf8_lossy(&key).to_string();
+            let until = (NOW + 60).to_string();
+            let k = AccessKeys::parse(Some(&issuer()), &secret, Some(&until), false, NOW).unwrap();
+            let token = encode(
+                &Header::new(Algorithm::HS256),
+                &claims,
+                &EncodingKey::from_secret(&key).unwrap(),
+            )
+            .unwrap();
+            assert!(matches!(
+                k.decode_access(&token, NOW + 60),
+                Err(TokenRejection::LegacyWindowClosed)
+            ));
+        }
+    }
+
+    #[test]
+    fn inside_the_window_a_token_keyed_with_the_public_key_fails_the_signature_check() {
+        // Guards the signature check, not the window: the window is open under the real secret, and
+        // an HMAC keyed with the public key's bytes is not that secret.
         let k = keys(&issuer(), Some(&(NOW + 60).to_string()), NOW);
         let claims = Claims {
             sub: "user-1".into(),

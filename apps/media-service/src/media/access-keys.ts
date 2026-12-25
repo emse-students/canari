@@ -7,8 +7,8 @@ import { Logger } from '@nestjs/common';
  * core-service signs an access token with ES256 and this service holds the PUBLIC key alone
  * (`ACCESS_TOKEN_PUBLIC_KEY`, SPKI DER in base64), so a break-in here can read tokens and never mint
  * one. For the rolling window only, an HS256 token signed with the old shared `JWT_SECRET` is still
- * verified while `ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds) is ahead of the request's clock;
- * at that instant and after, it is refused. The shim and its removal date:
+ * verified while `ACCESS_TOKEN_LEGACY_HS256_UNTIL` (unix seconds, or `open` for the deadline-free
+ * step 1 of the rollout) is ahead of the request's clock; at that instant and after, it is refused. The shim and its removal date:
  * docs/wiki/legacy-compatibility.md. Mirrors core-service's `access-token-keys.ts`.
  */
 
@@ -40,10 +40,16 @@ export function loadAccessKeys(env: NodeJS.ProcessEnv, nowSec: number): AccessKe
     // The local stack and the specs only: production's compose and deploy render never carry it.
     logger.warn('[access-keys] HS256 window held open for ever (local/test override)');
     untilSec = Number.MAX_SAFE_INTEGER;
+  } else if (untilRaw === 'open') {
+    // Rollout step 1: the window has no deadline, it stays open until a signing key exists.
+    logger.warn('[access-keys] HS256 window is open with no deadline (rollout step 1)');
+    untilSec = Number.MAX_SAFE_INTEGER;
   } else if (untilRaw) {
     // Judged whatever JWT_SECRET holds, so an empty secret never hides a typo.
     if (!/^\d+$/.test(untilRaw)) {
-      throw new Error(`ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is not unix seconds`);
+      throw new Error(
+        `ACCESS_TOKEN_LEGACY_HS256_UNTIL=${untilRaw} is neither "open" nor unix seconds`
+      );
     }
     untilSec = Number(untilRaw);
     if (untilSec > nowSec + MAX_WINDOW_AHEAD_SECONDS) {
