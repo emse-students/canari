@@ -124,7 +124,11 @@ export function queueNativeInit<T>(attempt: () => Promise<T>): Promise<T> {
 }
 import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
-import { connectNativeSocket, NATIVE_CONNECT_TIMEOUT_MS } from './nativeSocketConnect';
+import {
+  connectNativeSocket,
+  NATIVE_CONNECT_TIMEOUT_MS,
+  startNativeFrames,
+} from './nativeSocketConnect';
 import { nextPageRingHolder, reportPageGatewaySocket } from './pageGatewaySocket';
 
 /** Native batch result for key package generation plus immediate `mls.bin` persistence. */
@@ -569,6 +573,22 @@ export class TauriMlsService extends BaseMlsService {
         }
       })();
     });
+
+    // THE PLUGIN HOLDS THE SOCKET'S FRAMES UNTIL NOW: the listener above is registered, so the
+    // frames read since `connect` returned (the connect-time welcome drain) are delivered, in order.
+    // A refusal means this socket can never deliver: it is dropped and the open fails, to be
+    // retried on the reconnect ladder like any failed open.
+    try {
+      await startNativeFrames(socket);
+    } catch (e) {
+      this.wsUnlisten?.();
+      this.wsUnlisten = null;
+      if (this.ws === socket) this.ws = null;
+      socket.disconnect().catch((err: unknown) => {
+        console.warn(`[WS] releasing the deaf native socket failed: ${String(err)}`);
+      });
+      throw e;
+    }
 
     this.startHeartbeat();
 

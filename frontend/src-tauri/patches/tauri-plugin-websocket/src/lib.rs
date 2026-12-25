@@ -22,7 +22,7 @@ use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use http::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize, ser::Serializer};
 use tauri::{
-    Manager, Runtime, State, Window,
+    Manager, Runtime, State, Window, WindowEvent,
     ipc::Channel,
     plugin::{Builder as PluginBuilder, TauriPlugin},
 };
@@ -104,8 +104,173 @@ impl Serialize for Error {
     }
 }
 
+/// CANARI PATCH: one registered connection. The writer sits behind its OWN lock so a `send` can
+/// release the registry before it awaits (see [`Connections::writer`]); `window` is the label of
+/// the window that opened it, which is what lets a destroyed window release its connections.
+struct Registered<W> {
+    writer: Arc<Mutex<W>>,
+    window: String,
+}
+
+/// CANARI PATCH: the live connections, generic over the writer so the locking rules are tested
+/// without a socket. Upstream kept `Mutex<HashMap<Id, Writer>>` and held that ONE lock across
+/// `write.send(...).await`: a stalled send (a dead peer, a full buffer) froze every other send and
+/// every registration. Here the registry lock is only ever held for a map operation, never across
+/// an await on a writer.
+struct Connections<W>(Mutex<HashMap<Id, Registered<W>>>);
+
+impl<W> Default for Connections<W> {
+    fn default() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+}
+
+impl<W> Connections<W> {
+    /// Registers `writer` for `id`, opened by the window labelled `window`.
+    async fn insert(&self, id: Id, window: String, writer: W) {
+        log::debug!("[WS-PLUGIN] connection {id} registered for window {window}");
+        self.0.lock().await.insert(
+            id,
+            Registered {
+                writer: Arc::new(Mutex::new(writer)),
+                window,
+            },
+        );
+    }
+
+    /// The writer of `id`, cloned out so the registry lock is released before the caller awaits on it.
+    async fn writer(&self, id: Id) -> Option<Arc<Mutex<W>>> {
+        self.0.lock().await.get(&id).map(|r| r.writer.clone())
+    }
+
+    /// Forgets `id`; true when it was registered.
+    async fn remove(&self, id: Id) -> bool {
+        self.0.lock().await.remove(&id).is_some()
+    }
+
+    /// Forgets every connection the window labelled `window` opened and returns their writers, so
+    /// the caller can close them.
+    async fn remove_window(&self, window: &str) -> Vec<(Id, Arc<Mutex<W>>)> {
+        let mut map = self.0.lock().await;
+        let ids: Vec<Id> = map
+            .iter()
+            .filter(|(_, r)| r.window == window)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| map.remove(&id).map(|r| (id, r.writer)))
+            .collect()
+    }
+}
+
+type ConnectionManager = Connections<WebSocketWriter>;
+
+/// CANARI PATCH: what stands between the read task and the page's `Channel`.
+///
+/// `connect` returns the id, the page THEN calls `addListener`, and the read task is already
+/// running: a frame read in that gap reached a Channel whose JS handler had no listener and was
+/// dropped. The gateway's connect-time `pending_welcome_notify` drain deletes its key once the send
+/// succeeded, so even an on-time socket could lose it. The gate holds frames until the page says it
+/// listens (the `listening` command), then delivers them in order, then forwards live.
 #[derive(Default)]
-struct ConnectionManager(Mutex<HashMap<Id, WebSocketWriter>>);
+struct FrameGate {
+    released: bool,
+    held: Vec<serde_json::Value>,
+}
+
+impl FrameGate {
+    /// Delivers `frame` through `send` when the page listens; holds it otherwise.
+    fn offer(&mut self, frame: serde_json::Value, mut send: impl FnMut(serde_json::Value)) {
+        if self.released {
+            send(frame);
+        } else {
+            self.held.push(frame);
+        }
+    }
+
+    /// The page listens: delivers what was held, in order, and every later frame goes straight
+    /// through. Returns how many frames were held.
+    fn release(&mut self, mut send: impl FnMut(serde_json::Value)) -> usize {
+        self.released = true;
+        let held = std::mem::take(&mut self.held);
+        let count = held.len();
+        for frame in held {
+            send(frame);
+        }
+        count
+    }
+}
+
+/// CANARI PATCH: one connection's channel and its gate.
+struct Outlet {
+    channel: Channel<serde_json::Value>,
+    gate: FrameGate,
+    /// The read task ended while frames were still held: the entry stays until the page's
+    /// `listening` delivers them (a server that closes at once must still be heard to close).
+    ended: bool,
+    window: String,
+}
+
+#[derive(Default)]
+struct Outlets(Mutex<HashMap<Id, Outlet>>);
+
+impl Outlets {
+    /// Passes `frame` to the page, or holds it until the page listens. A connection with no outlet
+    /// (retired) forwards nothing.
+    async fn offer(&self, id: Id, frame: serde_json::Value) {
+        let mut map = self.0.lock().await;
+        if let Some(Outlet { channel, gate, .. }) = map.get_mut(&id) {
+            gate.offer(frame, |f| {
+                if let Err(e) = channel.send(f) {
+                    log::debug!("[WS-PLUGIN] connection {id}: frame not delivered: {e}");
+                }
+            });
+        } else {
+            log::debug!("[WS-PLUGIN] connection {id}: frame for a retired connection dropped");
+        }
+    }
+
+    /// The page listens: delivers the held frames and returns how many; `None` for an unknown id.
+    async fn release(&self, id: Id) -> Option<usize> {
+        let mut map = self.0.lock().await;
+        let Outlet {
+            channel,
+            gate,
+            ended,
+            ..
+        } = map.get_mut(&id)?;
+        let count = gate.release(|f| {
+            if let Err(e) = channel.send(f) {
+                log::debug!("[WS-PLUGIN] connection {id}: held frame not delivered: {e}");
+            }
+        });
+        let finished = *ended;
+        if finished {
+            map.remove(&id);
+        }
+        Some(count)
+    }
+
+    /// The read task ended: forgets the outlet, unless the page never listened and frames are held.
+    async fn finish(&self, id: Id) {
+        let mut map = self.0.lock().await;
+        let keep = map
+            .get(&id)
+            .is_some_and(|o| !o.gate.released && !o.gate.held.is_empty());
+        if keep {
+            if let Some(o) = map.get_mut(&id) {
+                o.ended = true;
+            }
+        } else {
+            map.remove(&id);
+        }
+    }
+
+    /// Forgets every outlet of the window labelled `window`.
+    async fn remove_window(&self, window: &str) {
+        self.0.lock().await.retain(|_, o| o.window != window);
+    }
+}
 
 /// CANARI PATCH: the connections whose page asked to LEAVE (a close with [`GOING_AWAY`]). Their
 /// reader keeps running until the server answers the close, and every frame it forwards goes into
@@ -272,23 +437,38 @@ async fn connect<R: Runtime>(
     // CANARI PATCH: the writer is registered BEFORE `Ok(id)` reaches the page. Upstream inserted
     // it inside the spawned task, so a `send` (a `disconnect()`) issued as soon as the id arrived
     // could find no connection - the close of a socket the page had abandoned did exactly that.
+    // The outlet is registered in the same breath: the read task holds frames in it until the page
+    // calls `listening` (see [`FrameGate`]).
     let (write, read) = ws_stream.split();
+    let label = window.label().to_string();
+    window.state::<Outlets>().0.lock().await.insert(
+        id,
+        Outlet {
+            channel: on_message,
+            gate: FrameGate::default(),
+            ended: false,
+            window: label.clone(),
+        },
+    );
     window
         .state::<ConnectionManager>()
-        .0
-        .lock()
-        .await
-        .insert(id, write);
+        .insert(id, label, write)
+        .await;
+    log::debug!("[WS-PLUGIN] connection {id} open, frames held until the page listens");
 
-    let window_end = window.clone();
     tauri::async_runtime::spawn(async move {
-        read.for_each(move |message| {
+        read.for_each(|message| {
             let window_ = window.clone();
-            let on_message_ = on_message.clone();
             async move {
-                if let Ok(Message::Close(_)) = message {
-                    let manager = window_.state::<ConnectionManager>();
-                    manager.0.lock().await.remove(&id);
+                // CANARI PATCH: a close, or a read error, ends the connection for writing at once:
+                // a `send` after it answers "not found" instead of writing into a dead socket.
+                // Upstream retired the writer on `Close` only, so a read error left it registered
+                // for the life of the process.
+                if matches!(message, Ok(Message::Close(_)) | Err(_)) {
+                    log::debug!(
+                        "[WS-PLUGIN] connection {id}: read ended the socket, writer retired"
+                    );
+                    window_.state::<ConnectionManager>().remove(id).await;
                 }
 
                 let response = match message {
@@ -326,17 +506,14 @@ async fn connect<R: Runtime>(
                 {
                     return;
                 }
-                let _ = on_message_.send(response);
+                window_.state::<Outlets>().offer(id, response).await;
             }
         })
         .await;
-        // The reader ended: nothing is left to mute.
-        window_end
-            .state::<LeavingConnections>()
-            .0
-            .lock()
-            .await
-            .remove(&id);
+        // CANARI PATCH: the reader ended, for ANY reason: nothing is left to mute, no writer may
+        // stay registered, and the outlet goes once nothing is owed to the page.
+        log::debug!("[WS-PLUGIN] connection {id}: reader ended, retiring it");
+        retire(&window, id).await;
     });
 
     Ok(id)
@@ -373,6 +550,50 @@ fn request_host_port(
     Ok((host, port))
 }
 
+/// CANARI PATCH: the reader of `id` ended. Idempotent: the writer may already be gone (a close).
+async fn retire<R: Runtime>(window: &Window<R>, id: Id) {
+    window.state::<ConnectionManager>().remove(id).await;
+    window
+        .state::<LeavingConnections>()
+        .0
+        .lock()
+        .await
+        .remove(&id);
+    window.state::<Outlets>().finish(id).await;
+}
+
+/// CANARI PATCH: a window was destroyed: its connections are closed and forgotten, so no socket
+/// outlives the page that owned it. The close is best effort (the peer may be gone already).
+async fn release_window<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    log::debug!("[WS-PLUGIN] window {label} destroyed, releasing its connections");
+    let writers = app.state::<ConnectionManager>().remove_window(label).await;
+    app.state::<Outlets>().remove_window(label).await;
+    for (id, writer) in writers {
+        if let Err(e) = writer.lock().await.close().await {
+            log::debug!("[WS-PLUGIN] connection {id}: close on window destroy failed: {e}");
+        }
+    }
+}
+
+/// CANARI PATCH: the page has registered its listener: delivers the frames read since `connect`
+/// returned, in order, and lets later ones through. Called once per connection, right after
+/// `addListener`. An unknown id means the connection was retired with nothing held.
+#[tauri::command]
+async fn listening(outlets: State<'_, Outlets>, id: Id) -> Result<()> {
+    match outlets.release(id).await {
+        Some(held) => {
+            log::debug!(
+                "[WS-PLUGIN] connection {id}: page listening, {held} held frame(s) delivered"
+            );
+            Ok(())
+        }
+        None => {
+            log::debug!("[WS-PLUGIN] connection {id}: listening for a retired connection");
+            Err(Error::ConnectionNotFound(id))
+        }
+    }
+}
+
 #[tauri::command]
 async fn send(
     manager: State<'_, ConnectionManager>,
@@ -380,28 +601,31 @@ async fn send(
     id: Id,
     message: WebSocketMessage,
 ) -> Result<()> {
-    let mut writers = manager.0.lock().await;
-    if let Some(write) = writers.get_mut(&id) {
-        // CANARI PATCH: marked BEFORE the close is written, so the server's answer cannot beat it,
-        // and only for a connection that still HAS a writer: a close on one the server already
-        // ended would leave an id nothing ever removes.
-        mark_leaving(&leaving, id, &message).await;
-        write
-            .send(match message {
-                WebSocketMessage::Text(t) => Message::Text(t.into()),
-                WebSocketMessage::Binary(t) => Message::Binary(t.into()),
-                WebSocketMessage::Ping(t) => Message::Ping(t.into()),
-                WebSocketMessage::Pong(t) => Message::Pong(t.into()),
-                WebSocketMessage::Close(t) => Message::Close(t.map(|v| ProtocolCloseFrame {
-                    code: v.code.into(),
-                    reason: v.reason.into(),
-                })),
-            })
-            .await?;
-        Ok(())
-    } else {
-        Err(Error::ConnectionNotFound(id))
-    }
+    // CANARI PATCH: the registry lock is released BEFORE the await (see [`Connections`]): only this
+    // connection's own writer lock is held while the frame is written.
+    let Some(writer) = manager.writer(id).await else {
+        log::debug!("[WS-PLUGIN] send on connection {id}: not found");
+        return Err(Error::ConnectionNotFound(id));
+    };
+    // CANARI PATCH: marked BEFORE the close is written, so the server's answer cannot beat it,
+    // and only for a connection that still HAS a writer: a close on one the server already
+    // ended would leave an id nothing ever removes.
+    mark_leaving(&leaving, id, &message).await;
+    writer
+        .lock()
+        .await
+        .send(match message {
+            WebSocketMessage::Text(t) => Message::Text(t.into()),
+            WebSocketMessage::Binary(t) => Message::Binary(t.into()),
+            WebSocketMessage::Ping(t) => Message::Ping(t.into()),
+            WebSocketMessage::Pong(t) => Message::Pong(t.into()),
+            WebSocketMessage::Close(t) => Message::Close(t.map(|v| ProtocolCloseFrame {
+                code: v.code.into(),
+                reason: v.reason.into(),
+            })),
+        })
+        .await?;
+    Ok(())
 }
 
 // CANARI PATCH: upstream's `init()` is removed - it built the plugin with no TCP connector.
@@ -438,7 +662,21 @@ impl Builder {
     /// Builds the plugin, registering the `connect` and `send` commands and the shared connection state.
     pub fn build<R: Runtime>(self) -> TauriPlugin<R> {
         PluginBuilder::new("websocket")
-            .invoke_handler(tauri::generate_handler![connect, send])
+            .invoke_handler(tauri::generate_handler![connect, send, listening])
+            // CANARI PATCH: every window releases its connections when it is destroyed.
+            .on_window_ready(|window| {
+                let app = window.app_handle().clone();
+                let label = window.label().to_string();
+                window.on_window_event(move |event| {
+                    if matches!(event, WindowEvent::Destroyed) {
+                        let app = app.clone();
+                        let label = label.clone();
+                        tauri::async_runtime::spawn(async move {
+                            release_window(&app, &label).await;
+                        });
+                    }
+                });
+            })
             .setup(|app, _api| {
                 #[cfg(any(feature = "rustls-tls", feature = "rustls-tls-native-roots"))]
                 if (self.tls_connector.is_none()
@@ -452,6 +690,8 @@ impl Builder {
                 app.manage(ConnectionManager::default());
                 // CANARI PATCH
                 app.manage(LeavingConnections::default());
+                // CANARI PATCH
+                app.manage(Outlets::default());
                 // CANARI PATCH
                 app.manage(TcpConnector(self.tcp_connector));
                 #[cfg(any(
@@ -519,22 +759,173 @@ mod tests {
         });
     }
 
-    /// CANARI PATCH: a going-away close on a connection that is not held is refused and records nothing.
+    /// CANARI PATCH: `send` finds its writer through the registry and marks nothing for an unknown id.
     #[test]
     fn a_close_on_an_unknown_connection_leaks_no_id() {
-        let manager = ConnectionManager::default();
+        let manager = Connections::<u8>::default();
         let leaving = LeavingConnections::default();
         let message = WebSocketMessage::Close(Some(CloseFrame {
             code: 1001,
             reason: String::new(),
         }));
         tauri::async_runtime::block_on(async {
-            let mut writers = manager.0.lock().await;
             // The same shape `send` has: nothing is marked unless a writer is found.
-            if writers.get_mut(&9).is_some() {
+            if manager.writer(9).await.is_some() {
                 mark_leaving(&leaving, 9, &message).await;
             }
             assert!(leaving.0.lock().await.is_empty());
+        });
+    }
+
+    /// CANARI PATCH (upstream behaviour 1): a writer busy in a stalled send holds ONLY its own lock.
+    /// Looking up, registering and removing other connections never wait on it.
+    #[test]
+    fn a_stalled_writer_does_not_hold_the_registry() {
+        let manager = Connections::<u8>::default();
+        tauri::async_runtime::block_on(async {
+            manager.insert(1, "main".into(), 10).await;
+            let stalled = manager.writer(1).await.unwrap();
+            let _held_across_a_stalled_send = stalled.lock().await;
+
+            // The registry lock is free while connection 1's writer is busy.
+            assert!(manager.0.try_lock().is_ok());
+            manager.insert(2, "main".into(), 20).await;
+            let other = manager.writer(2).await.unwrap();
+            assert_eq!(*other.lock().await, 20);
+            assert!(manager.remove(2).await);
+            // And connection 1 is still found (its writer is merely busy).
+            assert!(manager.writer(1).await.is_some());
+        });
+    }
+
+    /// CANARI PATCH (upstream behaviour 3): removal is idempotent and a window releases exactly the
+    /// connections it opened.
+    #[test]
+    fn a_destroyed_window_releases_only_its_own_connections() {
+        let manager = Connections::<u8>::default();
+        tauri::async_runtime::block_on(async {
+            manager.insert(1, "main".into(), 1).await;
+            manager.insert(2, "main".into(), 2).await;
+            manager.insert(3, "other".into(), 3).await;
+            let mut released: Vec<Id> = manager
+                .remove_window("main")
+                .await
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
+            released.sort_unstable();
+            assert_eq!(released, vec![1, 2]);
+            assert!(manager.writer(1).await.is_none());
+            assert!(manager.writer(3).await.is_some());
+            // A reader that ends after the window went finds nothing to remove, and says so.
+            assert!(!manager.remove(1).await);
+            assert!(manager.remove(3).await);
+            assert!(!manager.remove(3).await);
+        });
+    }
+
+    fn collect(into: &mut Vec<serde_json::Value>) -> impl FnMut(serde_json::Value) + '_ {
+        move |v| into.push(v)
+    }
+
+    /// CANARI PATCH (upstream behaviour 2): frames read before the page listens are held, then
+    /// delivered in order on release, and later frames pass straight through.
+    #[test]
+    fn frames_before_the_listener_are_held_then_delivered_in_order() {
+        let mut gate = FrameGate::default();
+        let mut delivered = Vec::new();
+        gate.offer(serde_json::json!(1), collect(&mut delivered));
+        gate.offer(serde_json::json!(2), collect(&mut delivered));
+        assert!(
+            delivered.is_empty(),
+            "nothing reaches a page that does not listen"
+        );
+
+        assert_eq!(gate.release(collect(&mut delivered)), 2);
+        assert_eq!(delivered, vec![serde_json::json!(1), serde_json::json!(2)]);
+
+        gate.offer(serde_json::json!(3), collect(&mut delivered));
+        assert_eq!(
+            delivered.len(),
+            3,
+            "after the release a frame goes straight through"
+        );
+        assert_eq!(
+            gate.release(collect(&mut delivered)),
+            0,
+            "a second release holds nothing"
+        );
+        assert_eq!(delivered.len(), 3);
+    }
+
+    fn outlet(window: &str) -> (Outlet, Arc<std::sync::Mutex<Vec<String>>>) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let channel = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+                sink.lock().unwrap().push(json);
+            }
+            Ok(())
+        });
+        (
+            Outlet {
+                channel,
+                gate: FrameGate::default(),
+                ended: false,
+                window: window.into(),
+            },
+            seen,
+        )
+    }
+
+    /// CANARI PATCH (upstream behaviour 2): through the real outlet, frames wait for `release`, a
+    /// connection that ended before the page listened keeps its frames (the server's close among
+    /// them) until the page asks, and an unknown id is refused.
+    #[test]
+    fn an_outlet_that_ended_with_frames_held_waits_for_the_page() {
+        let outlets = Outlets::default();
+        tauri::async_runtime::block_on(async {
+            let (o, seen) = outlet("main");
+            outlets.0.lock().await.insert(5, o);
+            outlets.offer(5, serde_json::json!("welcome")).await;
+            outlets.offer(5, serde_json::json!("close")).await;
+            assert!(seen.lock().unwrap().is_empty());
+
+            outlets.finish(5).await;
+            assert!(
+                outlets.0.lock().await.contains_key(&5),
+                "held frames keep the outlet"
+            );
+
+            assert_eq!(outlets.release(5).await, Some(2));
+            assert_eq!(*seen.lock().unwrap(), vec!["\"welcome\"", "\"close\""]);
+            assert!(
+                !outlets.0.lock().await.contains_key(&5),
+                "delivered, so retired"
+            );
+            assert_eq!(outlets.release(5).await, None);
+        });
+    }
+
+    /// CANARI PATCH: a listening page's connection is retired outright at read end, and a window's
+    /// outlets go with it.
+    #[test]
+    fn an_outlet_nothing_is_owed_on_is_retired() {
+        let outlets = Outlets::default();
+        tauri::async_runtime::block_on(async {
+            let (o, _) = outlet("main");
+            outlets.0.lock().await.insert(1, o);
+            assert_eq!(outlets.release(1).await, Some(0));
+            outlets.finish(1).await;
+            assert!(outlets.0.lock().await.is_empty());
+
+            let (a, _) = outlet("main");
+            let (b, _) = outlet("other");
+            outlets.0.lock().await.insert(2, a);
+            outlets.0.lock().await.insert(3, b);
+            outlets.remove_window("main").await;
+            let map = outlets.0.lock().await;
+            assert!(!map.contains_key(&2) && map.contains_key(&3));
         });
     }
 

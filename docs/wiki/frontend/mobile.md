@@ -399,14 +399,20 @@ readings).
   connection BEFORE writing it and the reader drops every later frame. An ordinary `disconnect()` (1000) still
   reports its `Close` to a live page. The number is the contract between `TauriMlsService.ts` and `GOING_AWAY` in
   the patch.
+- **The plugin's own lifecycle is fixed, not inherited** (2026-12-25, four upstream behaviours found by the review of #2167, all in the `CANARI PATCH` hunks):
+  1. **`send` never holds the registry across an await.** Each writer sits behind its own lock (`Connections`), `send` clones it out and releases the registry before writing, so a stalled send (dead peer, full buffer) blocks only that connection.
+  2. **No frame is lost before the page listens.** `connect` returns the id, the page then calls `addListener`, and the read task was already running: frames read in that gap reached a Channel with no listener, among them the connect-time `pending_welcome_notify` drain (the gateway deletes the key once the send succeeded). The reader now passes every frame through a `FrameGate` that HOLDS it, and the page releases them with one `listening` command (`startNativeFrames`, called right after the first `addListener` in `TauriMlsService`), delivered in order, live afterwards. A refused `listening` means the socket can never deliver: the page drops it and the open fails onto the reconnect ladder. A server that closes before the page listens keeps its frames (the close among them) until `listening`; an abandoned late socket (`connectNativeSocket`) never calls it, so its entry lives as long as its window.
+  3. **The writer is removed when the connection ends, not only on `Close`.** A read error or the end of the read stream retires the writer, the leaving mark and the outlet; a destroyed window closes and forgets every connection it opened (`on_window_ready`). A page reload is covered by the leaving close above plus the read end.
+  4. **One WARN for a connect that failed**: the caller's, which carries the decision (see the line below).
 - **The line says what the race PROVES, not who won.** The preferred address won: `debug`. Another
   address won while the preferred attempt was still PENDING: `INFO` (`... while the preferred address
   was still pending - lost: ...`) - one lost SYN on a healthy link looks exactly like this, and the
   attempt is dropped before it could fail, so it accuses nothing. The preferred attempt FAILED with an
   error: `WARN` (`... the preferred address FAILED - lost: ...`). A blackholed IPv6, the CALL-WS-V6
   network, therefore shows as one INFO line per connect, and a WARN appears only where the preferred
-  path refused or errored. Every address failing is a WARN; a name that does not resolve (offline) is
-  `debug`, since the page already reports the rejection with its retry.
+  path refused or errored. Every address failing is `debug` here, since the CALLER reports it with its decision (the page's reconnect rung,
+  the mail socket's `connect failed`) and the error carries each address's detail: a WARN here said it twice (2026-12-25). A name that does not resolve (offline) is
+  `debug` too.
 - **A connect the page abandoned is CLOSED when it completes** ([nativeSocketConnect.ts](../../../frontend/src/lib/services/nativeSocketConnect.ts)).
   The plugin's `connect` cannot be cancelled: before this, each late completion left an open,
   authenticated socket whose frames reached a listener set nobody would ever add to, and the gateway

@@ -259,9 +259,10 @@ pub(crate) async fn connect(host: String, port: u16) -> io::Result<TcpStream> {
             Ok(stream)
         }
         Err(e) => {
-            // The name resolved and every address failed: this layer's own finding. A resolver
-            // failure (offline) is logged above, at debug.
-            log::warn!("[WS-NET] {host}:{port} could not connect: {e}");
+            // The name resolved and every address failed. The error carries each address's detail
+            // to the caller, which reports it with ITS decision (the page's reconnect rung, the
+            // mail socket's `connect failed`): a WARN here said the same thing twice.
+            log::debug!("[WS-NET] {host}:{port} could not connect: {e}");
             Err(e)
         }
     }

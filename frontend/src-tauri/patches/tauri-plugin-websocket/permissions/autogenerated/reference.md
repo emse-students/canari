@@ -1,11 +1,12 @@
 ## Default Permission
 
-Allows connecting and sending data to a WebSocket server
+Allows connecting, sending data and receiving its frames to a WebSocket server
 
 #### This default permission set includes the following:
 
 - `allow-connect`
 - `allow-send`
+- `allow-listening`
 
 ## Permission Table
 
@@ -38,6 +39,32 @@ Enables the connect command without any pre-configured scope.
 <td>
 
 Denies the connect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`websocket:allow-listening`
+
+</td>
+<td>
+
+Enables the listening command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`websocket:deny-listening`
+
+</td>
+<td>
+
+Denies the listening command without any pre-configured scope.
 
 </td>
 </tr>
