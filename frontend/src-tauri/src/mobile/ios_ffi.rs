@@ -843,7 +843,9 @@ pub extern "C" fn canari_ios_page_rings_in_app() -> bool {
 /// handed to it waited for the next opening (iPhone 12, `1.6.12-alpha.2`).
 #[no_mangle]
 pub extern "C" fn canari_ios_foreground_guard_holds() -> bool {
-    crate::concurrency::foreground_is_active()
+    // A live manager AHEAD of mls.bin (a leave whose checkpoint failed) refuses the native write like
+    // a held guard, so the route hands the reply to the page too: one fact for both.
+    crate::concurrency::foreground_is_active() || crate::concurrency::live_manager_ahead_of_file()
 }
 
 /// Whether the page holds a loaded MLS manager in this process. Asked by a quick reply only when the

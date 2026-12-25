@@ -1,5 +1,6 @@
 import { codeRanges, insideCode } from '$lib/utils/markdownCode';
 import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
+import { formatInlineSegments, hasFormatMarker } from '$lib/utils/chat/inlineFormat';
 import { foldForSearch, foldWithIndex } from '$lib/utils/textFold';
 
 /** Pure display utilities for rendering message text, URLs, GIFs, and bubble shapes. */
@@ -24,10 +25,23 @@ export function cutReplyPreview(text: string): string {
   return `${cut.trimEnd()}…`;
 }
 
+/**
+ * The text of a message WITHOUT its formatting markers (`*bold*` -> `bold`), for every surface that
+ * shows a message as one plain line: the conversation list, a notification, a reply or forward quote.
+ * The same parser as the bubble (`formatInlineSegments`), so a line never strips what the bubble
+ * would not have drawn: `2 * 3`, `snake_case` and a URL with `_` come back untouched, and a bare
+ * domain keeps the characters it was typed with.
+ */
+export function stripInlineFormat(text: string): string {
+  if (!text || !hasFormatMarker(text)) return text;
+  const runs = formatInlineSegments(splitTextWithLinksRaw(text));
+  return runs.map((r) => (r.type === 'link' ? r.raw : r.value)).join('');
+}
+
 /** Shortens a reply preview to at most 84 characters. */
 export function shortenReplyPreview(text: string): string {
   if (!text) return '';
-  const normalized = formatMentionsForPreview(text).replace(/\s+/g, ' ').trim();
+  const normalized = formatMentionsForPreview(stripInlineFormat(text)).replace(/\s+/g, ' ').trim();
   if (normalized.length <= 84) return normalized;
   return `${normalized.slice(0, 81)}…`;
 }
@@ -254,14 +268,20 @@ export type TextLinkSegment =
   /** Clickable URL; may show inline GIF when not `noEmbed`. */
   | { type: 'link'; value: string; noEmbed?: boolean };
 
+/** A segment that also remembers the characters the sender typed for a link. */
+type RawTextLinkSegment =
+  | { type: 'text'; value: string }
+  /** `raw` is the typed text: `canari-emse.fr` for a bare domain whose `value` is `https://...`. */
+  | { type: 'link'; value: string; noEmbed?: boolean; raw: string };
+
 /**
  * Splits plain text (already known to hold no `https://` URL) into text/link segments using
  * BARE_DOMAIN_RE. A match becomes a link to `https://<domain>` so it navigates like any other
  * link, even though the domain itself never had a scheme typed in front of it.
  */
-function splitBareDomains(text: string): TextLinkSegment[] {
+function splitBareDomains(text: string): RawTextLinkSegment[] {
   const regex = new RegExp(BARE_DOMAIN_RE.source, BARE_DOMAIN_RE.flags);
-  const segments: TextLinkSegment[] = [];
+  const segments: RawTextLinkSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -272,7 +292,7 @@ function splitBareDomains(text: string): TextLinkSegment[] {
     if (start > lastIndex) {
       segments.push({ type: 'text', value: text.slice(lastIndex, start) });
     }
-    segments.push({ type: 'link', value: `https://${domain}` });
+    segments.push({ type: 'link', value: `https://${domain}`, raw: domain });
     lastIndex = start + domain.length;
   }
 
@@ -284,15 +304,29 @@ function splitBareDomains(text: string): TextLinkSegment[] {
 }
 
 /** Pushes plain text onto `segments`, further split into any bare-domain links it contains. */
-function pushPlainText(segments: TextLinkSegment[], value: string): void {
+function pushPlainText(segments: RawTextLinkSegment[], value: string): void {
   if (!value) return;
   segments.push(...splitBareDomains(value));
 }
 
 /** Splits a text string into alternating text and link segments for inline rendering. */
 export function splitTextWithLinks(text: string): TextLinkSegment[] {
+  return splitTextWithLinksRaw(text).map((s) => {
+    if (s.type === 'text') return s;
+    return s.noEmbed
+      ? { type: 'link', value: s.value, noEmbed: true }
+      : { type: 'link', value: s.value };
+  });
+}
+
+/**
+ * `splitTextWithLinks` with the typed text of each link kept, for a caller that must give back the
+ * message as written (the marker-stripped preview: a bare `canari-emse.fr` stays that, it does not
+ * become `https://canari-emse.fr`).
+ */
+function splitTextWithLinksRaw(text: string): RawTextLinkSegment[] {
   const regex = new RegExp(HTTP_URL_RE.source, HTTP_URL_RE.flags);
-  const segments: TextLinkSegment[] = [];
+  const segments: RawTextLinkSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -309,13 +343,13 @@ export function splitTextWithLinks(text: string): TextLinkSegment[] {
 
     if (autolink) {
       segments.push({ type: 'text', value: '<' });
-      segments.push({ type: 'link', value: url, noEmbed: true });
+      segments.push({ type: 'link', value: url, noEmbed: true, raw: url });
       segments.push({ type: 'text', value: '>' });
       lastIndex = end + 1;
       continue;
     }
 
-    segments.push({ type: 'link', value: url });
+    segments.push({ type: 'link', value: url, raw: url });
     // Resume after the LINK, not after the raw match: whatever the trimmer shed is sentence
     // punctuation that belongs to the message, and skipping it deletes it from what the reader
     // sees. "voir https://x.com." rendered without its full stop; now the regex also captures

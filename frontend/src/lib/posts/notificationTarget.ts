@@ -130,6 +130,12 @@ export function notificationHref(
     // the month view where a pending event is a grey square among thirty.
     case 'event_proposed':
       return '/admin/agenda';
+    // A student's association request waits for the BDE's managers: the decision queue.
+    case 'association_request_pending':
+      return '/admin/association-requests';
+    // The answer to the reader's own request: the page that lists their requests.
+    case 'association_request_decided':
+      return '/associations/request';
     // The proposer was told what happened to theirs. A refusal or a deletion leaves no event to
     // open: the agenda shows it gone.
     case 'event_rejected':
@@ -245,6 +251,9 @@ export function notificationHref(
       return BOOKINGS_HREF;
     case 'event_open':
       return calendarHref(notif.postId);
+    // The reminder before an event the reader joined (owner, 2026-12-24): `postId` is the EVENT.
+    case 'event_reminder':
+      return calendarHref(notif.postId);
     // A new item in a global admin's queue (owner, 2026-11-18): `postId` is the REQUEST or the
     // REPORT, which has no page of its own - the queue is where it is handled. The row is served only
     // while the item waits, so a tap never lands on an item already handled by another admin.
@@ -310,6 +319,8 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'profile_correction_applied',
   'profile_correction_refused',
   'alumni_merge_done',
+  'association_request_pending',
+  'association_request_decided',
   'live_cut',
   'live_suspended',
   'live_withdrawn',
@@ -327,6 +338,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'booking_new',
   'booking_open',
   'event_open',
+  'event_reminder',
   'lydia_payments_active',
   'lydia_payments_paused',
   'lydia_cashier_added',

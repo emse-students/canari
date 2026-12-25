@@ -10,7 +10,7 @@ import type { EntityManager } from 'typeorm';
  * exactly as `calls-mode.ts` reads its column. The two values are held together by the column's CHECK
  * constraint; core's `PushMode` type is the same list (`pushModesAgree.test.ts`).
  *
- * - `full`: every push carries what it always has (`buildPushDataFields`). The default.
+ * - `full`: every push carries what it always has (`buildPushDataFields`). The switch's revert value.
  * - `wake`: a push to a device whose registration declared the matching wake version
  *   ({@link MLS_WAKE_VERSION} for an MLS frame, {@link ENVELOPE_WAKE_VERSION} for a
  *   `sendPushToUser` push) carries only `type`, its key and `silent`; the device fetches the rest
@@ -35,9 +35,8 @@ export const ENVELOPE_WAKE_VERSION = 2;
 
 /**
  * Whether a token's binary understands the ENVELOPE wake (`envelopeId`), by its declared
- * `wakeVersion` - the one test every envelope sender applies. `wakeCapable` is read by nothing
- * (WP-W3c step 1, 2026-12-22): it is still written, for one release, so a rollback to `1.12.1`
- * sends what it always did, and its column is dropped by the held migration that follows.
+ * `wakeVersion` - the one test every envelope sender applies. The legacy `wakeCapable` column
+ * is read and written by nothing (WP-W3c steps 1 and 2); a held migration drops it.
  */
 export function isEnvelopeCapable(token: { wakeVersion: number }): boolean {
   return token.wakeVersion >= ENVELOPE_WAKE_VERSION;
@@ -76,8 +75,8 @@ let missingRowAccused = false;
  * The mode as the database holds it RIGHT NOW. Read for every push that has a wake-capable
  * destination, never cached: turning the switch off must hold from the next push.
  *
- * Absent row: `full`, and that is not a guess - it is the value the row is CREATED with (the
- * column's `DEFAULT 'full'`, and core's `DEFAULT_ROW`), and core creates the row at boot, so an
+ * Absent row: `wake`, and that is not a guess - it is the value the row is CREATED with (the
+ * column's `DEFAULT 'wake'` since migration 054, and core's `DEFAULT_ROW`), and core creates the row at boot, so an
  * absent row is a database core-service has not started against yet and the switch has never been
  * moved. Accused at ERROR ONCE PER PROCESS (`[PUSH_MODE]`), never once per push: the defect is one
  * fact about the database, and a line per push would bury it. A value outside the two, and a failed
@@ -93,11 +92,11 @@ export async function readPushMode(manager: EntityManager, logger: Logger): Prom
     if (!missingRowAccused) {
       missingRowAccused = true;
       logger.error(
-        '[PUSH_MODE] platform_config row 1 is MISSING - push_mode read as full, the value the row is created with ' +
+        '[PUSH_MODE] platform_config row 1 is MISSING - push_mode read as wake, the value the row is created with ' +
           '(has core-service booted against this database?); said once per process'
       );
     }
-    return 'full';
+    return 'wake';
   }
   const value = rows[0]?.push_mode;
   if (typeof value === 'string' && (PUSH_MODES as readonly string[]).includes(value)) {

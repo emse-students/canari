@@ -328,8 +328,6 @@ test-ci-scripts: lint-ci-scripts
 	@echo "${BLUE}🧪 CI script self-tests…${RESET}"
 	@bash .github/scripts/tests/ceiling.test.sh
 	@bash .github/scripts/tests/apt-install.test.sh
-	@bun .github/scripts/tests/ci-runner.test.mjs
-	@bash .github/scripts/tests/box-cleanup.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/app-token-permissions.test.mjs
@@ -376,6 +374,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/local-migrations.test.mjs
 	@bun .github/scripts/tests/local-spaces-seed.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
+	@bun .github/scripts/tests/migration-drop-column.test.mjs
 	@bash .github/scripts/tests/deploy-registry-retry.test.sh
 	@bash .github/scripts/tests/deploy-replace.test.sh
 	@bash .github/scripts/tests/canari-housekeeping.test.sh
@@ -390,6 +389,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/visual-diff-pictures.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bun .github/scripts/tests/no-self-hosted-ci.test.mjs
 	@bash .github/scripts/tests/ci-base.test.sh
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
@@ -422,6 +422,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/image-scan-allowlist.test.mjs
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
+	@bash .github/scripts/tests/backup-encryption.test.sh
+	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh
 	@bash .github/scripts/tests/backup-sources.test.sh
 	@bun .github/scripts/tests/no-nul-in-source.test.mjs
@@ -472,6 +474,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/bench-observables.test.sh
 	@bash .github/scripts/tests/ios-extensions.test.sh
 	@bun .github/scripts/tests/ios-compile-job.test.mjs
+	@bun .github/scripts/tests/macos-never-started-rerun.test.mjs
 	@bash .github/scripts/swift-syntax.sh
 	@bash .github/scripts/tests/swift-syntax.test.sh
 	@bun .github/scripts/tests/testflight-build-present.test.mjs

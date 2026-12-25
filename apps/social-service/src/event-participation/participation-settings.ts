@@ -1,0 +1,95 @@
+import { ConflictException } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
+import { refusalBody } from '../common/refusal-body';
+import { partnerOrganiserOnlyRefusal, type EventWriteSide } from '../associations/event-write-side';
+import { PARTICIPATION_ERROR_CODES as CODES, type ParticipationMode } from './event-participation';
+
+const logger = new Logger('ParticipationSettings');
+
+/** The columns this module decides on an event row. */
+export interface ParticipationColumns {
+  id: string;
+  participationMode: ParticipationMode;
+  participantLimit: number | null;
+  linkedFormId: string | null;
+}
+
+/** What an update may carry; ABSENT means unchanged (an older client knows neither field). */
+export interface ParticipationUpdate {
+  participationMode?: ParticipationMode;
+  participantLimit?: number | null;
+}
+
+/**
+ * THE ORGANISER'S SETTING "INSCRIPTION" ON AN EVENT WRITE (owner, 2026-12-24), applied to `ev` (the
+ * caller saves) inside the event's lock transaction. A field the client does not send is NEVER
+ * cleared: an older client resubmits every field it knows and knows none of these (the series PATCH
+ * lesson, docs/wiki/event-participation.md).
+ *
+ * Refused with a typed 409, before any write:
+ * - "Par formulaire" with no linked form (`FORM_REQUIRED`);
+ * - leaving "simple" while people are registered (`MODE_HAS_PARTICIPANTS`: the organiser removes
+ *   them or tells them first, never a silent drop of a list);
+ * - a limit below the people already registered in any one session (`LIMIT_BELOW_COUNT`).
+ * Entering "simple" discards the rows of the previous mode: they were only reminder choices of a
+ * form's registrants, never participants, and must not become some.
+ */
+export async function applyParticipationUpdate(
+  manager: EntityManager,
+  ev: ParticipationColumns,
+  update: ParticipationUpdate,
+  side: EventWriteSide
+): Promise<void> {
+  const nextMode = update.participationMode ?? ev.participationMode;
+  let nextLimit =
+    update.participantLimit !== undefined ? update.participantLimit : ev.participantLimit;
+  if (nextMode !== 'simple' && nextLimit !== null) {
+    logger.debug(`event ${ev.id.slice(0, 8)}: a limit under mode ${nextMode} is dropped`);
+    nextLimit = null;
+  }
+  if (nextMode === ev.participationMode && nextLimit === ev.participantLimit) return;
+  logger.log(
+    `event ${ev.id.slice(0, 8)}: participation ${ev.participationMode}/${ev.participantLimit} -> ${nextMode}/${nextLimit}`
+  );
+  if (side === 'partner') throw partnerOrganiserOnlyRefusal('participation');
+  if (nextMode === 'form' && !ev.linkedFormId) {
+    throw new ConflictException(refusalBody(409, CODES.FORM_REQUIRED));
+  }
+  const [peak]: Array<{ n: number }> = await manager.query(
+    `SELECT COALESCE(max(c), 0)::int AS n FROM
+       (SELECT count(*) AS c FROM event_participants WHERE "eventId" = $1 GROUP BY "occurrenceKey") t`,
+    [ev.id]
+  );
+  if (ev.participationMode === 'simple' && nextMode !== 'simple' && peak.n > 0) {
+    throw new ConflictException(refusalBody(409, CODES.MODE_HAS_PARTICIPANTS));
+  }
+  if (
+    nextMode === 'simple' &&
+    ev.participationMode === 'simple' &&
+    nextLimit !== null &&
+    peak.n > nextLimit
+  ) {
+    throw new ConflictException(refusalBody(409, CODES.LIMIT_BELOW_COUNT));
+  }
+  if (nextMode === 'simple' && ev.participationMode !== 'simple') {
+    await manager.query(`DELETE FROM event_participants WHERE "eventId" = $1`, [ev.id]);
+  }
+  ev.participationMode = nextMode;
+  ev.participantLimit = nextLimit;
+}
+
+/**
+ * A MOVED EVENT RE-PLANS ITS REMINDERS: the start changed, so each person's delay runs again from
+ * now - the claim is cleared and `reminderSetAt` is now, exactly as a booking's edit does (Q-R6: a new
+ * start already inside a delay gets none). Only the single-event key '': a session of a series is
+ * re-planned by its own move (the series wiring).
+ */
+export async function rearmReminders(manager: EntityManager, eventId: string): Promise<void> {
+  const rows: unknown[] = await manager.query(
+    `UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
+      WHERE "eventId" = $1 AND "occurrenceKey" = '' AND "reminderMinutes" IS NOT NULL RETURNING id`,
+    [eventId]
+  );
+  logger.log(`event ${eventId.slice(0, 8)} moved: ${rows.length} reminder(s) re-planned`);
+}

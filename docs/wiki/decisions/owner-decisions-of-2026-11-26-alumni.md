@@ -4,7 +4,7 @@ Recorded so no question answered here is asked again. Items 1-4 are the owner's,
 them; items 5-6 are the lead's, taken under the absence rule (reversible) from what the owner said
 and saw the same evening; items 7-9 are the owner's answers, the same evening, to the three
 questions the design raised. The design they apply is D52-D58 in
-[profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).
+[profiles-and-access](../alumni-merge.md).
 
 1. **When a duplicate is merged, its local account on Sky, MiGallery, Portail-etu and Le Cercle (if
    it ever signed in there) is TRANSFERRED to the real account, then ERASED. Nothing is lost

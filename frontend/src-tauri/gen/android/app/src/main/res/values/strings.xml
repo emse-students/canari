@@ -7,17 +7,17 @@
     <string name="notif_channel_messages_name">Messages Canari</string>
     <string name="notif_channel_messages_desc">Notifications de messages reçus via Canari</string>
     <string name="notif_channel_social_name">Activité sociale Canari</string>
-    <string name="notif_channel_social_desc">Réactions et commentaires sur vos publications</string>
+    <string name="notif_channel_social_desc">Réactions et commentaires sur tes publications</string>
     <string name="notif_channel_posts_name">Nouvelles publications</string>
-    <string name="notif_channel_posts_desc">Publications et republications des associations et des personnes que vous suivez</string>
+    <string name="notif_channel_posts_desc">Publications et republications des associations et des personnes que tu suis</string>
     <string name="notif_channel_engagement_name">Réactions et abonnés</string>
-    <string name="notif_channel_engagement_desc">Réactions à vos publications, demandes d\'abonnement et tendances du campus</string>
+    <string name="notif_channel_engagement_desc">Réactions à tes publications, demandes d\'abonnement et tendances du campus</string>
     <string name="notif_channel_device_name">Nouvel appareil</string>
-    <string name="notif_channel_device_desc">Un appareil a été ajouté à votre compte</string>
+    <string name="notif_channel_device_desc">Un appareil a été ajouté à ton compte</string>
     <string name="notif_channel_sync_name">Envoi en attente</string>
     <string name="notif_channel_sync_desc">Des messages attendent d\'être envoyés</string>
     <string name="notif_channel_comments_name">Commentaires</string>
-    <string name="notif_channel_comments_desc">Commentaires et réponses sur vos publications et vos commentaires</string>
+    <string name="notif_channel_comments_desc">Commentaires et réponses sur tes publications et tes commentaires</string>
     <string name="notif_channel_forms_name">Rappels de formulaires</string>
     <string name="notif_channel_forms_desc">Rappels avant l\'ouverture des formulaires</string>
     <string name="notif_channel_calls_name">Appels Canari</string>
@@ -29,7 +29,7 @@
     <string name="notif_channel_mail_name">Nouveaux mails</string>
     <string name="notif_channel_mail_desc">Un nouveau mail dans la boîte de l\'école</string>
     <string name="notif_channel_mail_watch_name">Réception des mails</string>
-    <string name="notif_channel_mail_watch_desc">La notification affichée tant que Canari attend les nouveaux mails</string>
+    <string name="notif_channel_mail_watch_desc">Notification discrète, sans icône en haut de l\'écran, affichée tant que Canari attend les nouveaux mails. Tu peux la masquer : la réception continue.</string>
     <!-- The native watcher's words (lot 4b): the same as the page's Paraglide `mail_*` messages, except `mail_notif_subtext`, which only the native notice shows. -->
     <string name="mail_watch_ongoing_title">Réception des mails</string>
     <string name="mail_notif_subtext">Mail</string>
@@ -47,27 +47,27 @@
     <string name="notif_action_call_mute">Couper le micro</string>
     <string name="notif_action_call_unmute">Réactiver le micro</string>
     <string name="notif_channel_mentions_name">Mentions Canari</string>
-    <string name="notif_channel_mentions_desc">Messages qui vous mentionnent (@)</string>
-    <string name="notif_channel_reactions_name">Réactions à vos messages</string>
-    <string name="notif_channel_reactions_desc">Quand quelqu\'un réagit à un message que vous avez écrit</string>
+    <string name="notif_channel_mentions_desc">Messages qui te mentionnent (@)</string>
+    <string name="notif_channel_reactions_name">Réactions à tes messages</string>
+    <string name="notif_channel_reactions_desc">Quand quelqu\'un réagit à un message que tu as écrit</string>
 
     <!-- Background sync (MlsBackgroundWorker): the first pair says the sync gave up and needs the
          app opened, the second is the ongoing notification while it runs. -->
     <string name="notif_sync_blocked_title">Canari - Synchronisation en attente</string>
-    <string name="notif_sync_blocked_body">Ouvrez l\'app pour recevoir vos messages chiffrés.</string>
+    <string name="notif_sync_blocked_body">Ouvre l\'app pour recevoir tes messages chiffrés.</string>
     <string name="notif_sync_running_body">Synchronisation des messages...</string>
 
     <!-- The outbox nudge: sends are still queued and the app is closed. -->
-    <string name="notif_outbox_pending_body">Vous avez peut-être des messages en attente, ouvrez l\'application pour les envoyer.</string>
+    <string name="notif_outbox_pending_body">Tu as peut-être des messages en attente, ouvre l\'application pour les envoyer.</string>
 
     <!-- A device was added to the user's own account, read from a signed MLS commit (2026-10-22). -->
     <string name="notif_new_device_title">Nouvel appareil</string>
-    <string name="notif_new_device_body">Un nouvel appareil a été ajouté à votre compte. Si ce n\'est pas vous, ouvrez Canari.</string>
+    <string name="notif_new_device_body">Un nouvel appareil a été ajouté à ton compte. Si ce n\'est pas toi, ouvre Canari.</string>
 
     <!-- MessagingStyle names the user's own messages with this. Since 2026-10-01 every message of a
          conversation carries its author's name - the other person's above theirs, this above ours -
-         so it reads as a NAME beside a name, "Vous" the way Messages and WhatsApp write it. -->
-    <string name="notif_sender_self">Vous</string>
+         so it reads as a NAME beside a name, "Toi" the way Messages and WhatsApp write it. -->
+    <string name="notif_sender_self">Toi</string>
     <!-- A channel push whose `channelName` did not travel. -->
     <string name="notif_channel_unnamed">Salon</string>
 
@@ -77,7 +77,7 @@
     <string name="notif_new_message_from">Nouveau message de %1$s</string>
     <string name="notif_new_message">Nouveau message</string>
     <string name="notif_unnamed_group">Conversation de groupe</string>
-    <string name="notif_new_message_generic">Vous avez reçu un message chiffré</string>
+    <string name="notif_new_message_generic">Tu as reçu un message chiffré</string>
 
     <!-- A MENTION IS A TOKEN IN THE CIPHERTEXT, NOT A NAME. A decrypted body carries `@[<64 hex>]`
          where the web renders a chip, and a notification that printed it raw showed the reader a
@@ -85,14 +85,14 @@
          thing the push path can resolve over the network - so it renders the ONE id it knows for
          certain, its own, and says plainly that it does not know the others. Neither string takes a
          placeholder: a token is replaced by its label, whole. -->
-    <string name="notif_mention_you">vous</string>
+    <string name="notif_mention_you">toi</string>
     <string name="notif_mention_someone">quelqu\'un</string>
     <string name="notif_mention_everyone">tous</string>
-    <string name="notif_wake_unavailable">Un message n\'a pas pu être chargé. Ouvrez Canari pour le lire.</string>
+    <string name="notif_wake_unavailable">Un message n\'a pas pu être chargé. Ouvre Canari pour le lire.</string>
 
     <!-- Rendered under the reactor's name in the conversation's notification, so it reads
-         "Claire: a réagi 😂 à votre message". %1$s is the emoji. -->
-    <string name="notif_reaction_body">a réagi %1$s à votre message</string>
+         "Claire: a réagi 😂 à ton message". %1$s is the emoji. -->
+    <string name="notif_reaction_body">a réagi %1$s à ton message</string>
     <string name="notif_action_reply">Répondre</string>
     <string name="notif_action_mark_read">Marquer comme lu</string>
     <!-- Shown in place of the inline reply once a quick reply failed to leave the device. Android
@@ -103,7 +103,7 @@
     <!-- A quick reply typed over the open app, handed to it and not settled yet. -->
     <string name="notif_reply_sending">%1$s · envoi en cours</string>
     <!-- A quick reply nothing will send (not handed to the app, or lost): it must be typed again. -->
-    <string name="notif_reply_not_sent_retype">%1$s · non envoyé, réécrivez-le</string>
+    <string name="notif_reply_not_sent_retype">%1$s · non envoyé, réécris-le</string>
     <!-- A quick reply that failed in the app's queue: the app shows it with its "Réessayer". -->
     <string name="notif_reply_not_sent_in_app">%1$s · non envoyé, à renvoyer depuis l\'application</string>
     <!-- The ring's title for a caller this phone has never named (the push carries no name). -->
@@ -119,19 +119,19 @@
     <!-- Server-composed pushes, moved here 2026-08-19: the services do not know the reader's
          language, so they send a `contentKey` and at most a name and one fragment, and the phone
          writes the sentence. %1$s is the person who acted; %2$s the reaction. -->
-    <string name="notif_social_mention_title">%1$s vous a mentionné</string>
-    <string name="notif_social_mention_body">Vous avez été mentionné dans un commentaire</string>
+    <string name="notif_social_mention_title">%1$s t\'a mentionné</string>
+    <string name="notif_social_mention_body">Tu as été mentionné dans un commentaire</string>
     <string name="notif_social_reply_title">%1$s a répondu</string>
     <string name="notif_social_reply_body">Nouvelle réponse</string>
     <string name="notif_social_comment_title">%1$s a commenté</string>
     <string name="notif_social_comment_body">Nouveau commentaire</string>
     <string name="notif_social_reaction_title">Nouvelle réaction</string>
-    <string name="notif_social_reaction_body">%1$s a réagi %2$s à votre publication</string>
+    <string name="notif_social_reaction_body">%1$s a réagi %2$s à ta publication</string>
     <string name="notif_social_comment_title_others_one">%1$s et 1 autre ont commenté</string>
     <string name="notif_social_comment_title_others_many">%1$s et %2$d autres ont commenté</string>
     <string name="notif_social_reaction_title_count">%1$d réactions</string>
-    <string name="notif_social_reaction_body_others_one">%1$s et 1 autre ont réagi à votre publication</string>
-    <string name="notif_social_reaction_body_others_many">%1$s et %2$d autres ont réagi à votre publication</string>
+    <string name="notif_social_reaction_body_others_one">%1$s et 1 autre ont réagi à ta publication</string>
+    <string name="notif_social_reaction_body_others_many">%1$s et %2$d autres ont réagi à ta publication</string>
     <string name="notif_social_association_post_title">%1$s a publié</string>
     <string name="notif_social_association_post_body">Nouvelle publication</string>
     <string name="notif_social_followed_post_title">%1$s a publié</string>
@@ -145,42 +145,42 @@
     <string name="notif_social_friend_comment_title">%1$s a commenté une publication</string>
     <string name="notif_social_friend_comment_body">Voir la publication</string>
     <string name="notif_social_campus_trend_title">Suggestion : %1$s</string>
-    <string name="notif_social_campus_trend_body">Une publication qui fait réagir votre espace</string>
+    <string name="notif_social_campus_trend_body">Une publication qui fait réagir ton espace</string>
     <string name="notif_social_campus_trend_untitled">Suggestion : une publication</string>
     <string name="notif_social_campus_trend_photo_title">Suggestion : une photo</string>
-    <string name="notif_social_campus_trend_photo_body">Une publication qui fait réagir votre espace</string>
+    <string name="notif_social_campus_trend_photo_body">Une publication qui fait réagir ton espace</string>
     <string name="notif_social_campus_trend_video_title">Suggestion : une vidéo</string>
-    <string name="notif_social_campus_trend_video_body">Une publication qui fait réagir votre espace</string>
+    <string name="notif_social_campus_trend_video_body">Une publication qui fait réagir ton espace</string>
     <string name="notif_social_campus_trend_liked_by">Aimée par %1$s</string>
     <string name="notif_social_campus_trend_liked_by_one">Aimée par %1$s et 1 autre personne</string>
     <string name="notif_social_campus_trend_liked_by_many">Aimée par %1$s et %2$d autres</string>
     <string name="notif_social_repost_proposed_title">%1$s propose de relayer une publication</string>
     <string name="notif_social_repost_proposed_body">Publication à relayer</string>
-    <string name="notif_social_repost_personal_requested_title">%1$s demande à relayer votre publication</string>
+    <string name="notif_social_repost_personal_requested_title">%1$s demande à relayer ta publication</string>
     <string name="notif_social_repost_personal_requested_body">Demande de republication</string>
     <string name="notif_social_coorganise_proposed_title">%1$s propose de co-organiser un événement</string>
     <string name="notif_social_coorganise_proposed_body">Événement à co-organiser</string>
     <string name="notif_social_live_started_title">%1$s est en live</string>
-    <string name="notif_social_live_started_body">Appuyez pour regarder</string>
-    <string name="notif_social_live_mention_title">%1$s vous a mentionné dans un live</string>
-    <string name="notif_social_live_mention_body">Appuyez pour rejoindre le live</string>
-    <string name="notif_social_follow_request_title">%1$s demande à vous suivre</string>
-    <string name="notif_social_follow_request_body">Appuyez pour répondre</string>
+    <string name="notif_social_live_started_body">Appuie pour regarder</string>
+    <string name="notif_social_live_mention_title">%1$s t\'a mentionné dans un live</string>
+    <string name="notif_social_live_mention_body">Appuie pour rejoindre le live</string>
+    <string name="notif_social_follow_request_title">%1$s demande à te suivre</string>
+    <string name="notif_social_follow_request_body">Appuie pour répondre</string>
     <string name="notif_chat_join_ask_title">%1$s veut rejoindre</string>
     <string name="notif_chat_join_ask_body">cette conversation</string>
     <string name="notif_chat_join_ask_anon_title">Quelqu\'un veut rejoindre</string>
-    <string name="notif_social_follow_accepted_title">%1$s a accepté votre demande</string>
-    <string name="notif_social_follow_accepted_body">Votre demande a été acceptée</string>
+    <string name="notif_social_follow_accepted_title">%1$s a accepté ta demande</string>
+    <string name="notif_social_follow_accepted_body">Ta demande a été acceptée</string>
     <string name="notif_social_birthday_title">C\'est l\'anniversaire de %1$s</string>
-    <string name="notif_social_birthday_body">Souhaitez-lui un bon anniversaire</string>
-    <string name="notif_social_live_cut_title">Votre live a été interrompu</string>
-    <string name="notif_social_live_cut_body">La modération a coupé votre live. Ceci est un avertissement.</string>
+    <string name="notif_social_birthday_body">Souhaite-lui un bon anniversaire</string>
+    <string name="notif_social_live_cut_title">Ton live a été interrompu</string>
+    <string name="notif_social_live_cut_body">La modération a coupé ton live. Ceci est un avertissement.</string>
     <string name="notif_social_live_suspended_title">Lives suspendus</string>
-    <string name="notif_social_live_suspended_body">Après une nouvelle coupure par la modération, vous ne pouvez plus lancer de live pour le moment.</string>
+    <string name="notif_social_live_suspended_body">Après une nouvelle coupure par la modération, tu ne peux plus lancer de live pour le moment.</string>
     <string name="notif_social_live_withdrawn_title">Droit de lancer un live retiré</string>
-    <string name="notif_social_live_withdrawn_body">La modération vous a retiré le droit de lancer un live.</string>
+    <string name="notif_social_live_withdrawn_body">La modération t\'a retiré le droit de lancer un live.</string>
     <string name="notif_social_live_reinstated_title">Droit de lancer un live rétabli</string>
-    <string name="notif_social_live_reinstated_body">La modération vous a rendu le droit de lancer un live ; une suspension en cours reste appliquée jusqu\'à sa fin.</string>
+    <string name="notif_social_live_reinstated_body">La modération t\'a rendu le droit de lancer un live ; une suspension en cours reste appliquée jusqu\'à sa fin.</string>
     <string name="notif_social_admin_profile_correction_title">Demande de correction de profil</string>
     <string name="notif_social_admin_profile_correction_body">Une personne demande une correction de son profil.</string>
     <string name="notif_social_admin_report_title">Nouveau signalement</string>
@@ -188,55 +188,57 @@
     <string name="notif_social_admin_alumni_duplicate_title">Doublon Alumni à rattacher</string>
     <string name="notif_social_admin_alumni_duplicate_body">Un compte créé par Alumni ressemble à un compte existant.</string>
     <string name="notif_social_community_nickname_report_title">Pseudo signalé</string>
-    <string name="notif_social_community_nickname_report_body">Un pseudo a été signalé dans une de vos communautés.</string>
+    <string name="notif_social_community_nickname_report_body">Un pseudo a été signalé dans une de tes communautés.</string>
     <string name="notif_social_booking_cancelled_title">%1$s a annulé une réservation</string>
     <string name="notif_social_booking_cancelled_body">Elle n\'aura pas lieu</string>
-    <string name="notif_social_booking_withdrawn_title">%1$s a quitté votre réservation</string>
-    <string name="notif_social_booking_withdrawn_body">Votre réservation est maintenue</string>
-    <string name="notif_social_booking_added_title">%1$s vous a inscrit à une réservation</string>
-    <string name="notif_social_booking_added_body">Retrouvez-la dans Réservations</string>
+    <string name="notif_social_booking_withdrawn_title">%1$s a quitté ta réservation</string>
+    <string name="notif_social_booking_withdrawn_body">Ta réservation est maintenue</string>
+    <string name="notif_social_booking_added_title">%1$s t\'a inscrit à une réservation</string>
+    <string name="notif_social_booking_added_body">Retrouve-la dans Réservations</string>
     <string name="notif_social_booking_open_title">%1$s ouvre les réservations</string>
-    <string name="notif_social_booking_open_body">Retrouvez-les dans Réservations</string>
+    <string name="notif_social_booking_open_body">Retrouve-les dans Réservations</string>
     <string name="notif_social_event_open_title">%1$s publie un événement</string>
-    <string name="notif_social_event_open_body">Retrouvez-le dans l\'agenda</string>
+    <string name="notif_social_event_open_body">Retrouve-le dans l\'agenda</string>
     <string name="notif_social_booking_reminder_title">Rappel de réservation</string>
-    <string name="notif_social_booking_reminder_body">Votre réservation commence bientôt</string>
-    <string name="notif_social_booking_changed_title">%1$s a modifié votre réservation</string>
-    <string name="notif_social_booking_changed_body">Retrouvez le nouvel horaire dans Réservations</string>
-    <string name="notif_social_booking_removed_title">%1$s vous a retiré d\'une réservation</string>
-    <string name="notif_social_booking_removed_body">Vous n\'en faites plus partie</string>
+    <string name="notif_social_booking_reminder_body">Ta réservation commence bientôt</string>
+    <string name="notif_social_event_reminder_title">Rappel d\'événement</string>
+    <string name="notif_social_event_reminder_body">Un événement auquel tu participes commence bientôt</string>
+    <string name="notif_social_booking_changed_title">%1$s a modifié ta réservation</string>
+    <string name="notif_social_booking_changed_body">Retrouve le nouvel horaire dans Réservations</string>
+    <string name="notif_social_booking_removed_title">%1$s t\'a retiré d\'une réservation</string>
+    <string name="notif_social_booking_removed_body">Tu n\'en fais plus partie</string>
     <string name="notif_social_booking_new_title">%1$s a fait une réservation</string>
-    <string name="notif_social_booking_new_body">Retrouvez-la dans Réservations</string>
+    <string name="notif_social_booking_new_body">Retrouve-la dans Réservations</string>
     <string name="notif_social_quiet_activity_title">Nouvelle activité</string>
-    <string name="notif_social_quiet_activity_body">Ouvrez l\'app pour la voir.</string>
+    <string name="notif_social_quiet_activity_body">Ouvre l\'app pour la voir.</string>
     <string name="notif_social_gallery_new_photos_title">Nouvelles photos de toi</string>
     <string name="notif_social_gallery_new_photos_body">Ouvre Canari pour les retrouver sur MiGallery.</string>
     <string name="notif_form_opening_soon_title">Formulaire bientôt ouvert</string>
-    <string name="notif_form_opening_soon_body">Un formulaire que vous suivez ouvre dans 5 minutes !</string>
+    <string name="notif_form_opening_soon_body">Un formulaire que tu suis ouvre dans 5 minutes !</string>
     <string name="notif_form_open_title">Formulaire ouvert !</string>
-    <string name="notif_form_open_body">Le formulaire est disponible - dépêchez-vous, les places sont limitées !</string>
+    <string name="notif_form_open_body">Le formulaire est disponible - dépêche-toi, les places sont limitées !</string>
     <string name="notif_form_opening_soon_title_named">%1$s : formulaire bientôt ouvert</string>
     <string name="notif_form_opening_soon_body_named">« %1$s » ouvre dans 5 minutes !</string>
     <string name="notif_form_open_title_named">%1$s : formulaire ouvert !</string>
-    <string name="notif_form_open_body_named">« %1$s » est disponible - dépêchez-vous, les places sont limitées !</string>
+    <string name="notif_form_open_body_named">« %1$s » est disponible - dépêche-toi, les places sont limitées !</string>
     <string name="notif_form_paid_over_capacity_title">Paiement sur un formulaire complet</string>
     <string name="notif_form_paid_over_capacity_body">« %1$s » : un paiement est arrivé alors que le formulaire était complet. Remboursement à faire.</string>
     <string name="notif_form_paid_over_capacity_waitlisted_title">Paiement sur un formulaire complet</string>
     <string name="notif_form_paid_over_capacity_waitlisted_body">« %1$s » : un paiement est arrivé alors que le formulaire était complet. La personne garde sa place sur la liste d\'attente ; remboursement à faire seulement si elle n\'est jamais inscrite.</string>
     <string name="notif_form_waitlist_promoted_title">Une place s\'est libérée</string>
-    <string name="notif_form_waitlist_promoted_body">Vous êtes inscrit au formulaire. Ouvrez-le pour voir votre inscription.</string>
+    <string name="notif_form_waitlist_promoted_body">Tu es inscrit au formulaire. Ouvre-le pour voir ton inscription.</string>
     <string name="notif_form_waitlist_promoted_title_named">%1$s : une place s\'est libérée</string>
-    <string name="notif_form_waitlist_promoted_body_named">Vous êtes inscrit à « %1$s ». Ouvrez le formulaire pour voir votre inscription.</string>
-    <string name="notif_form_waitlist_promoted_payment_due_title">Une place vous est gardée</string>
-    <string name="notif_form_waitlist_promoted_payment_due_body">Une place s\'est libérée : réglez-la pour la garder, elle passe sinon au suivant sur la liste.</string>
-    <string name="notif_form_waitlist_promoted_payment_due_title_named">%1$s : une place vous est gardée</string>
-    <string name="notif_form_waitlist_promoted_payment_due_body_named">Une place s\'est libérée sur « %1$s » : réglez-la pour la garder, elle passe sinon au suivant sur la liste.</string>
+    <string name="notif_form_waitlist_promoted_body_named">Tu es inscrit à « %1$s ». Ouvre le formulaire pour voir ton inscription.</string>
+    <string name="notif_form_waitlist_promoted_payment_due_title">Une place t\'est gardée</string>
+    <string name="notif_form_waitlist_promoted_payment_due_body">Une place s\'est libérée : règle-la pour la garder, elle passe sinon au suivant sur la liste.</string>
+    <string name="notif_form_waitlist_promoted_payment_due_title_named">%1$s : une place t\'est gardée</string>
+    <string name="notif_form_waitlist_promoted_payment_due_body_named">Une place s\'est libérée sur « %1$s » : règle-la pour la garder, elle passe sinon au suivant sur la liste.</string>
     <string name="notif_lydia_payments_active_title">Paiements Lydia actifs</string>
     <string name="notif_lydia_payments_active_body">Les paiements Lydia de %1$s sont actifs.</string>
     <string name="notif_lydia_payments_paused_title">Paiements Lydia suspendus</string>
     <string name="notif_lydia_payments_paused_body">Les paiements Lydia de %1$s sont suspendus : Lydia a refusé une demande de paiement.</string>
     <string name="notif_lydia_refund_issued_title">Remboursement</string>
-    <string name="notif_lydia_refund_issued_body">%1$s vous a remboursé un paiement.</string>
+    <string name="notif_lydia_refund_issued_body">%1$s t\'a remboursé un paiement.</string>
     <string name="notif_delegation_revoked_title">Paiements en pause</string>
     <string name="notif_delegation_revoked_body">L\'association qui recevait les paiements de %1$s a mis fin à la délégation : ses paiements sont en pause.</string>
     <string name="notif_delegation_receiver_not_ready_title">Paiements en pause</string>

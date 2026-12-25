@@ -61,7 +61,10 @@
 # render-env.sh refuses a line whose column count is not 5.
 
 #KEY	PROD	DEV	SOURCE	NOTE
-JWT_SECRET	required	required	secret:JWT_SECRET	nothing can mint or verify a session token
+JWT_SECRET	required	required	secret:JWT_SECRET	nothing can mint or verify a refresh token, and an HS256 access token of the rolling window is refused
+ACCESS_TOKEN_PUBLIC_KEY	required	required	secret:ACCESS_TOKEN_PUBLIC_KEY	media-service, chat-gateway and call-service cannot verify an ES256 access token (SPKI DER, base64), so every member is signed out of them
+ACCESS_TOKEN_SIGNING_KEY	warn	warn	secret:ACCESS_TOKEN_SIGNING_KEY	core-service keeps signing HS256 access tokens (rollout step 1 of docs/wiki/sessions.md, Access tokens are signed with a private key) and refuses to start unless the HS256 window is open (no deadline)
+ACCESS_TOKEN_LEGACY_HS256_UNTIL	silent	silent	secret:ACCESS_TOKEN_LEGACY_HS256_UNTIL	no HS256 window is open: an access token signed the old way is refused at once, which is the intended end state; `open` is step 1 only (no signing key), a numeric deadline is accepted only beside one
 AUTHENTIK_BASE_URL	required	required	secret:AUTHENTIK_URL	no OIDC provider to send anybody to
 AUTHENTIK_CLIENT_ID	required	required	secret:AUTHENTIK_CLIENT_ID	the OIDC client is unidentified and login fails
 AUTHENTIK_CLIENT_SECRET	required	required	secret:AUTHENTIK_CLIENT_SECRET	the token exchange is refused and login fails
@@ -134,4 +137,5 @@ MAIL_RELAY_ENABLED	computed	computed	computed	the blind mail relay of chat-gatew
 MEDIA_RECLAIM_APPLY	silent	silent	host:MEDIA_RECLAIM_APPLY	off is the intended state (unset); a value the operator set on the host is carried over by every deploy, so only `1` switches it on - social-service: the daily public-image reclaim only counts, it queues nothing
 MEDIA_DELETE_OUTBOX_APPLY	silent	silent	host:MEDIA_DELETE_OUTBOX_APPLY	off is the intended state (unset); a value the operator set on the host is carried over by every deploy, so only `1` switches it on - social-service: the delete queue only reports what it would delete, vault and image deletes stay owed
 MEDIA_CLASSIFY_APPLY	silent	silent	host:MEDIA_CLASSIFY_APPLY	off is the intended state (unset); a value the operator set on the host is carried over by every deploy, so only `1` switches it on - social-service: an apply request of the classification pass runs as a dry run
+PUSH_DEVICE_COMPOSED_TITLES	silent	silent	host:PUSH_DEVICE_COMPOSED_TITLES	off is the intended state (unset); a value the operator set on the host is carried over by every deploy, so only `1` switches it on - chat-delivery-service: a device that states it composes channel titles itself is sent a content-free title and no community or salon name (sealed names E2c)
 MEDIA_ORPHAN_RECLAIM_APPLY	silent	silent	host:MEDIA_ORPHAN_RECLAIM_APPLY	off is the intended state (unset); a value the operator set on the host is carried over by every deploy, so only `1` switches it on - media-service: the orphan reconciler only reports, it registers and deletes nothing

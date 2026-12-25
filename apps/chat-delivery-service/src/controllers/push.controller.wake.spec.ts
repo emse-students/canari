@@ -129,12 +129,14 @@ describe('PushController - the wake-up push', () => {
     const SID = '0f0f0f0f-0000-4000-8000-00000000a1b2';
     const body = { token: 'fcm-token', deviceId: 'phone-1', platform: 'android' };
 
-    it('records a binary that declares it understands a wake', async () => {
+    it('records the version a binary declares and no longer writes the legacy wakeCapable (WP-W3c step 2)', async () => {
       await controller.registerPushToken({ ...body, wakeVersion: 1 }, 'user-1', SID);
-      expect(pushTokenRepo.upsert.mock.calls[0][0]).toHaveProperty('wakeCapable', true);
+      const row = pushTokenRepo.upsert.mock.calls[0][0];
+      expect(row).toHaveProperty('wakeVersion', 1);
+      expect(row).not.toHaveProperty('wakeCapable');
     });
 
-    it('writes false - not nothing - for a binary that does not say so, so a downgrade is never woken', async () => {
+    it('writes 0 - not nothing - for a binary that does not say so, so a downgrade is never woken', async () => {
       await controller.registerPushToken(body, 'user-1', SID);
       await controller.registerPushToken(
         { ...body, wake: 'yes' as unknown as boolean },
@@ -142,7 +144,7 @@ describe('PushController - the wake-up push', () => {
         SID
       );
       for (const [row] of pushTokenRepo.upsert.mock.calls) {
-        expect(row).toHaveProperty('wakeCapable', false);
+        expect(row).not.toHaveProperty('wakeCapable');
         expect(row).toHaveProperty('wakeVersion', 0);
       }
     });
@@ -152,7 +154,6 @@ describe('PushController - the wake-up push', () => {
       await controller.registerPushToken({ ...body, wake: true }, 'user-1', SID);
       expect(pushTokenRepo.upsert.mock.calls[0][0]).toMatchObject({
         wakeVersion: 0,
-        wakeCapable: false,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[PUSH_REGISTER] [LEGACY]'));
     });
@@ -161,7 +162,7 @@ describe('PushController - the wake-up push', () => {
       await controller.registerPushToken({ ...body, wakeVersion: 2 }, 'user-1', SID);
       await controller.registerPushToken({ ...body, wakeVersion: 7 }, 'user-1', SID);
       for (const [row] of pushTokenRepo.upsert.mock.calls) {
-        expect(row).toMatchObject({ wakeVersion: 2, wakeCapable: true });
+        expect(row).toMatchObject({ wakeVersion: 2 });
       }
     });
 
@@ -174,7 +175,6 @@ describe('PushController - the wake-up push', () => {
       );
       expect(pushTokenRepo.upsert.mock.calls[0][0]).toMatchObject({
         wakeVersion: 0,
-        wakeCapable: false,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('unreadable wakeVersion'));
     });
@@ -322,21 +322,6 @@ describe('PushController - the wake-up push', () => {
         expect.any(String),
         'fetch'
       );
-    });
-
-    it('serves a legacy content row as the full push does, and accuses it', async () => {
-      queuedRepo.findOne.mockResolvedValue({
-        id: Q,
-        groupId: 'g1',
-        senderId: 'u2',
-        proto: null,
-        content: 'LEGACY',
-      });
-      describeQueuedFrame.mockResolvedValue(input());
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-      const answer = await fetch();
-      expect(answer.status === 'frame' && answer.fields.proto).toBe('LEGACY');
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('LEGACY_CONTENT_ROW'));
     });
 
     it('refuses an id that is not a uuid with a 400, before the database sees it', async () => {

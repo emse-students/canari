@@ -8,13 +8,14 @@ import {
   parseDirectPeerFromName,
   resolveDirectPeerId,
   restoredConversationRow,
+  retypedAsGroup,
   selfConversationIdentity,
 } from '$lib/utils/chat/conversations';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
-import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
+import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -2166,8 +2167,34 @@ async function upsertConversation(
   // "MES NOTES": another device of this account added this one. No peer to find - the server's
   // `kind` says so, and the name/roster resolution below would read it as a 1:1 with an unresolved
   // peer. The row is revived in place (a re-Welcome) or written fresh.
-  // The label is the server's; the group's own members decide (`selfTreeIsMine`).
-  if (gData?.kind === 'self' && (await selfTreeIsMine(deps.mlsService, joinedGroupId, userId))) {
+  // The label is the server's; the group's own members decide (`selfTreeState`).
+  const labelledSelf = gData?.kind === 'self';
+  const selfState = labelledSelf
+    ? await selfTreeState(deps.mlsService, joinedGroupId, userId)
+    : null;
+  const selfConfirmed = selfState === 'mine';
+  if (selfState === 'foreign') {
+    // THE LABEL IS THE SERVER'S, THE TREE IS THE GROUP'S: a row typed self (drawn from the label by
+    // discovery, or by an earlier join) whose installed tree holds anyone else's leaf is NOT "Mes
+    // notes" - an Add by a stranger must not leave it drawn as the account's own. ONLY `foreign`
+    // demotes, as `confirmSelfRow` and discovery do: an unreadable tree is transient.
+    const drawn = conversations.get(joinedGroupId);
+    if (drawn?.conversationType === 'self') {
+      conversations.set(joinedGroupId, retypedAsGroup(drawn));
+      deps.log(
+        `[WELCOME] ${joinedGroupId.slice(0, 8)}… is labelled self but its tree is not this account's alone - its row is re-typed as a group`
+      );
+    }
+  } else if (
+    selfState === 'unreadable' &&
+    conversations.get(joinedGroupId)?.conversationType === 'self'
+  ) {
+    deps.log(
+      `[WELCOME] ${joinedGroupId.slice(0, 8)}… is labelled self and its tree cannot be read now - its row is left as it is`
+    );
+    return null;
+  }
+  if (selfConfirmed) {
     const existing = conversations.get(joinedGroupId);
     const lastMessageAt = existing?.lastMessageAt || seed;
     conversations.set(

@@ -46,6 +46,8 @@ ENV_FILE="$INFRA_DIR/.env"
 : "${BACKUP_SSH_HOST=}"
 # shellcheck source=backup-config.sh
 . "$SCRIPT_DIR/backup-config.sh"
+# shellcheck source=encrypt-offsite.sh
+. "$SCRIPT_DIR/encrypt-offsite.sh"
 # Par defaut le dernier instantane. Surchargeable pour remonter avant une corruption :
 #   RESTIC_SNAPSHOT=<id> ./restore.sh <archive> --yes
 RESTIC_SNAPSHOT="${RESTIC_SNAPSHOT:-latest}"
@@ -85,7 +87,7 @@ if [ "$FROM_MITV" = "yes" ]; then
   [ -n "$BACKUP_SSH_HOST" ] || fail "--latest-from-mitv needs BACKUP_SSH_HOST (<user>@<offsite-host>) exported"
   log "Recuperation de la derniere archive depuis ${BACKUP_SSH_HOST}…"
   LATEST="$(ssh -o BatchMode=yes "$BACKUP_SSH_HOST" \
-    "ls -1t '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz 2>/dev/null | sed -n 1p")"
+    "ls -1t '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz '$BACKUP_SSH_PATH'/canari-backup-*.tar.gz.gpg 2>/dev/null | sed -n 1p")"
   [ -n "$LATEST" ] || fail "aucune archive sur mitv"
   ARCHIVE="/tmp/$(basename "$LATEST")"
   rsync -az -e "ssh -o BatchMode=yes" "${BACKUP_SSH_HOST}:${LATEST}" "$ARCHIVE"
@@ -101,6 +103,15 @@ fi
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/canari-restore.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
+# THE OFFSITE COPY IS ENCRYPTED (2026-12-24): decrypt it with the off-host private key first
+# (RESTORE_GPG_KEY_FILE, docs/wiki/infrastructure/backup.md "Encrypted offsite copy").
+case "$ARCHIVE" in
+  *.gpg)
+    log "Dechiffrement de l archive offsite…"
+    decrypt_offsite "$ARCHIVE" "$STAGE/archive.tar.gz" || fail "dechiffrement impossible, voir ci-dessus"
+    ARCHIVE="$STAGE/archive.tar.gz"
+    ;;
+esac
 log "Extraction de l archive…"
 tar xzf "$ARCHIVE" -C "$STAGE"
 [ -f "$STAGE/MANIFEST.txt" ] && cat "$STAGE/MANIFEST.txt"

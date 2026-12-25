@@ -1,3 +1,4 @@
+import { accessKeys } from './access-keys';
 import {
   Inject,
   Injectable,
@@ -71,6 +72,9 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
       'JWT_SECRET is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start'
     );
   }
+  // An estate that could verify NO access token (no public key, no open HS256 window) would answer
+  // every request 500: refuse the boot instead, naming the missing key (`access-keys.ts`).
+  accessKeys();
   const pool = mediaIndexPool();
   pool.on('error', (err) => {
     // An idle connection the server closed: the pool replaces it; a section in flight fails on its own.

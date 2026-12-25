@@ -1133,7 +1133,7 @@ Settings pages, fixed in one pull request:
   Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
   rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
   strings (the profile page's own rows, the chat, the legal pages) are planned in
-  [backlog](backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p3---the-app-says-tu-everywhere) for 1.8.5.
+  [batch page](decisions/2026-12-17/ui-layout-batch.md#the-tu-voice) (done since).
 - **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
   `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
   same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all
@@ -1584,7 +1584,7 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 - **Android: `MailWatchService`**, a foreground service, the K-9 model, held for the NATIVE watcher.
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
-  - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
+  - It holds a persistent, MINIMUM-importance, silent notification (channel `canari_mail_watch_min`; see [the quiet notification](#the-watch-notification-is-minimum-importance-2026-12-24)).
     **It carries a title only, "Réception des mails" / "Receiving mail"** (owner, 2026-11-30, on
     1.8.4-alpha.7: no explanatory text). The title is what a foreground-service notification owes:
     Android requires a notification so the reader can tell the service runs, and Play's `specialUse`
@@ -2748,4 +2748,49 @@ a stable included. **A mail relay detail must never be able to fail a release.**
 starts with the relay ON (spawned, it delays nothing) and logs INFO on success or WARN with the error
 and its kind; `dial_upstream` separates the lookup from the connect (a `DialError`, a type, never read
 from text), and every lookup failure at a connect logs the seconds since the process started. The next
-deploy therefore yields the time to the first resolution. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_reports_and_never_fails`.
+deploy therefore yields the time to the first resolution.
+
+**Separating the causes** (the lookup error alone is `EAI_NONAME` for all of them): (1) UPSTREAM
+DOWN is a `DialError::Connect`, so it never reads as a name failure. (2) RESOLVER NOT READY versus
+NAME NOT PUBLISHED: when the startup lookup fails, the report also resolves a CONTROL name, the host of
+`CORE_SERVICE_URL` (a name of our own estate, answered by the same embedded resolver). The control
+resolving means the resolver is up and the upstream name is the missing one; the control failing too
+means the resolver itself is not ready. (3) NEVER RESOLVED versus FLAPPING: every connect-time lookup
+failure says either "no lookup has succeeded since the process started" or "the last lookup succeeded
+N s ago". The control runs once, at start, so it adds no traffic and no log line per connect.
+
+**Root cause: not fixed here, deliberately.** The evidence (one deploy, read-only) shows the failure
+inside the container's resolver path only; nothing in the compose files or nginx of this repo sets a
+resolver, `dns`, `dns_search` or `ndots` for the gateway, so any change there would be a guess, and a
+guess that shipped as a fix would close the entry without a measurement. The reading at the next deploy
+(startup line plus the control verdict) names where the cause lives. Tests: `a_name_that_does_not_resolve_is_a_lookup_failure_not_a_connect_failure`, `the_startup_lookup_reports_and_never_fails`, `the_lookup_history_separates_never_resolved_from_resolved_then_failed`, `the_control_host_is_read_from_the_service_url`.
+
+### The watch notification is minimum importance (2026-12-24)
+
+A user asked to hide the "Receiving mail" notification, always in the shade. **New mail cannot be
+learned without the service**: the school mailbox is read over a connection the client itself keeps
+open through the relay, there is no server-side push wake for it (the relay has no way to reach a
+sleeping phone, and FCM carries Canari messages only), and a process with nothing in the foreground
+loses its network. So the service stays, and the notification Android requires for it is made as quiet
+as the OS allows, on its own channel:
+
+- `MAIL_WATCH_CHANNEL_ID = canari_mail_watch_min`, `IMPORTANCE_MIN` and `PRIORITY_MIN`: no status-bar
+  icon, collapsed at the bottom of the shade, silent. A channel's importance cannot be raised or
+  lowered by the app once created, hence a NEW id; the former LOW `canari_mail_watch` is deleted at
+  the first start (`SUPERSEDED_MAIL_WATCH_CHANNEL_IDS`). The reader's own choices on the old channel
+  were only the default LOW, so none is lost.
+- Settings, under the "Notifications de nouveaux mails" switch on Android: a button "Régler cette
+  notification" sends the `watch-settings` bridge op, which opens the channel's system settings
+  (`ACTION_CHANNEL_NOTIFICATION_SETTINGS`), where the reader can switch the channel off.
+- **What hiding the channel costs: nothing.** The foreground service, its type (`specialUse`) and the
+  watcher run exactly the same; only the notification is not drawn. Android 14+ also lets the reader
+  swipe it away with the same result. No trick is used: the notification is still posted, as the OS
+  requires.
+
+**Mi 9T reading (the lead, on the first alpha holding this change; not a gate on a stable).** Install
+the alpha over the existing app, data kept. Turn the new-mail switch on (password remembered), lock the
+phone and open the shade: the "Réception des mails" row is at the bottom with NO icon in the status
+bar, and `adb shell dumpsys notification` shows channel `canari_mail_watch_min` with importance 1 and
+no `canari_mail_watch`. Tap "Régler cette notification": the system page of that channel opens. Switch
+the channel off, send the test account a mail, and confirm the new-mail notification still arrives and
+`dumpsys activity services fr.emse.canari` still lists `MailWatchService`.

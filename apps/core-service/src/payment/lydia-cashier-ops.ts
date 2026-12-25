@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  ConflictException,
   HttpException,
   Logger,
   ServiceUnavailableException,
@@ -13,6 +14,11 @@ import { LYDIA_CASHIER_REVOKE_UNCONFIRMED } from './lydia-payment-provider';
 
 /** Which number of a cashier row a removal is about: its own, or a Responsable's old one. */
 export type LydiaCashierNumber = 'current' | 'previous';
+
+/** The `code` (409) of a removal refused by the fence: social-service's own code of the same name. */
+export const LYDIA_CASHIER_REMOVAL_CLAIM_LOST = 'LYDIA_CASHIER_CLAIM_LOST';
+/** The typed 400 of a removal asked without a valid claim token (the fence cannot be skipped). */
+export const LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED = 'LYDIA_CASHIER_CLAIM_TOKEN_REQUIRED';
 
 /** How long one social-service step of a cashier operation may take. */
 const SOCIAL_STEP_TIMEOUT_MS = 10_000;
@@ -67,6 +73,35 @@ export class LydiaCashierOps {
       );
       throw new ServiceUnavailableException('The association service could not be reached');
     }
+  }
+
+  /**
+   * THE FENCE of a removal social-service asked for (a departure's or an erasure's): throws the typed
+   * 409 `LYDIA_CASHIER_CLAIM_LOST` unless the association's claim still carries `claimToken`. Asked
+   * right before Lydia is sent the removal, so a removal that outlived social's wait (which then
+   * released the claim, and a re-add of the same number may have taken it) is not sent. This NARROWS the window, it does not
+   * close it: a removal that starts after the check can still outlive social's wait. A
+   * social-service that cannot be reached is the 503 of `socialStep`: also nothing sent, fail closed.
+   * TIMING: this step may add up to `SOCIAL_STEP_TIMEOUT_MS` (10 s) after Lydia calls of up to ~24 s,
+   * about 34 s in all, against social's 30 s wait; a slow but successful removal can therefore be
+   * refused by the fence and recorded "not confirmed" by social. That fails closed on purpose.
+   */
+  async assertClaimHeld(associationId: string, claimToken: string): Promise<void> {
+    this.logger.debug(`Lydia cashiers of ${associationId}: claim fence before a removal`);
+    const answer = await this.socialStep<{ held?: boolean }>(
+      associationId,
+      'lydia-cashier-claim-check',
+      { claimToken }
+    );
+    if (answer?.held === true) return;
+    this.logger.error(
+      `Lydia cashiers of ${associationId}: a removal outlived its claim - NOT sent to Lydia`
+    );
+    throw new ConflictException({
+      statusCode: 409,
+      code: LYDIA_CASHIER_REMOVAL_CLAIM_LOST,
+      message: 'The claim of this cashier removal was released meanwhile',
+    });
   }
 
   /**

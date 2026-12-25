@@ -68,15 +68,15 @@ Both take `{ viewerId, userIds }` and answer `{ userIds }` (the visible subset, 
 
 - `200` with a map `{ id: boolean }` holding only the visible ids; an id the caller may not see is
   ABSENT, never `false`. `presenceStore.ts` reads absence as "not visible" and drops the id.
-- `400` above `MAX_PRESENCE_USERS` (1000) distinct ids or for a body that is not `{ users: string[] }`
+- `400` above `MAX_PRESENCE_USERS` (999) distinct ids or for a body that is not `{ users: string[] }`
   (after the 401 for an anonymous caller). The client splits longer watchlists (`presenceChunks`).
 - `503` when either service cannot answer, `INTERNAL_SECRET` or a service URL is unset, or Redis cannot
   be read. A service refusing the gateway reaches the client as this 503.
 - The `SCAN` of `user:online:{id}:*` runs only for visible ids.
 
-The 1000-id cap exists in three places (`MAX_PRESENCE_USERS` here, `src/utils/presence-audience.ts` in
+The 999-id cap exists in three places (`MAX_PRESENCE_USERS` here, `src/utils/presence-audience.ts` in
 both services); `libs/contracts/presence-audience.cases.json` is the one copy all assert against
-([libs](../libs.md#presence-audiencecasesjson)). Each viewer lookup has its own index
+([libs](../libs.md#presence-audiencecasesjson)), and the client splits at the same number. It is 999, not 1000, because the question each service gets is `{ viewerId, userIds }`: 1 + N leaves against the host WAF's 1000 ([request-body-ceiling](../infrastructure/request-body-ceiling.md)). A mixed-version deploy: an old client still splitting at 1000 gets the gateway's typed `400 {"error":"Too many users"}` for a watchlist of exactly 1000 or more distinct ids, never a silent truncation; the next poll runs after it updates. Each viewer lookup has its own index
 (`IDX_dm_group_members_user`, `IDX_channel_members_user`).
 
 ### The ids travel in a body, never in the URL

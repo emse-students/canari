@@ -22,6 +22,9 @@ import { Space } from '../spaces/space.entity';
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { SpacesController, AssociationAudiencesController } from '../spaces/spaces.controller';
 import { AdminAssociationsController } from './admin-associations.controller';
+import { AssociationCreationRequest } from './entities/association-creation-request.entity';
+import { AssociationCreationRequestsService } from './association-creation-requests.service';
+import { AssociationCreationRequestsController } from './association-creation-requests.controller';
 import { SpacesService } from '../spaces/spaces.service';
 import { ReadGrantsController } from '../read-grants/read-grants.controller';
 import { ReadGrantsService } from '../read-grants/read-grants.service';
@@ -60,6 +63,10 @@ import { RefundsService } from './refunds/refunds.service';
 import { LydiaRefundNotifier } from './refunds/lydia-refund-notifier.service';
 import { RefundsController } from './refunds/refunds.controller';
 
+import { EventParticipationController } from '../event-participation/event-participation.controller';
+import { EventParticipationService } from '../event-participation/event-participation.service';
+import { EventReminderScheduler } from '../event-participation/event-reminder.scheduler';
+
 @Module({
   imports: [
     ConfigModule,
@@ -89,6 +96,7 @@ import { RefundsController } from './refunds/refunds.controller';
       AssociationAudience,
       LydiaRefund,
       AgendaSubscription,
+      AssociationCreationRequest,
     ]),
     FollowsModule,
     UserTagModule,
@@ -96,9 +104,14 @@ import { RefundsController } from './refunds/refunds.controller';
     PricingModule,
   ],
   providers: [
+    // PARTICIPATION IN AN EVENT and its reminder (owner, 2026-12-24): provided HERE, beside the
+    // service whose visibility and permission rules it asks.
+    EventParticipationService,
+    EventReminderScheduler,
     SpacesService,
     ReadGrantsService,
     AssociationsService,
+    AssociationCreationRequestsService,
     AssociationDocumentRetentionService,
     UserProfileService,
     ProductsService,
@@ -137,8 +150,10 @@ import { RefundsController } from './refunds/refunds.controller';
     ReadGrantsController,
     AssociationAudiencesController,
     AdminAssociationsController,
+    AssociationCreationRequestsController,
     PosterController,
     CalendarMonthsController,
+    EventParticipationController,
     AssociationsController,
     RefundsController,
   ],

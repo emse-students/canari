@@ -52,14 +52,14 @@ export class PlatformConfig {
   livesMode!: LivesMode;
 
   /**
-   * What an MLS push tells Google and Apple (migration 018): today's payloads, or a content-free
-   * wake-up the device completes from this estate.
+   * What a push tells Google and Apple (migration 018): today's payloads, or a content-free
+   * wake-up the device completes from this estate. A new row starts on `wake` (migration 054).
    */
   @Column({
     name: 'push_mode',
     type: 'varchar',
     length: 16,
-    default: 'full',
+    default: 'wake',
   })
   pushMode!: PushMode;
 

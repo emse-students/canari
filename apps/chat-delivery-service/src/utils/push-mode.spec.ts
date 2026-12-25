@@ -26,9 +26,9 @@ describe('readPushMode', () => {
 
   it('reads a missing row as the value it is created with, and accuses it once per process', async () => {
     const log = logger();
-    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('full');
-    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('full');
-    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('full');
+    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('wake');
+    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('wake');
+    await expect(readPushMode(managerAnswering([]), log)).resolves.toBe('wake');
     expect(log.error).toHaveBeenCalledTimes(1);
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('[PUSH_MODE]'));
   });

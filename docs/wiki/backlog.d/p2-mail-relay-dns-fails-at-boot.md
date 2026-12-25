@@ -6,6 +6,6 @@ Production measurement (read-only, 1.12.2 deploy): the replica started and its f
 
 **Refused**: gating `/api/health` on the lookup (`wait_healthy` allows 180 s, the window is ~5 min, so it would roll back the next release); a retry loop in the relay. A mail relay detail must never fail a release.
 
-**Built (2026-12-24)**: one lookup at gateway start logged INFO/WARN, and every lookup failure at a connect logs the seconds since process start ([the report](../mail-client-transport.md#the-upstream-name-fails-to-resolve-for-minutes-after-a-deploy-2026-12-24-open)).
+**Built (2026-12-24)**: one lookup at gateway start logged INFO/WARN, every lookup failure at a connect logs the seconds since process start and whether a lookup ever succeeded, and a failed startup lookup also resolves a control name of our own estate (resolver not ready versus name missing) ([the report](../mail-client-transport.md#the-upstream-name-fails-to-resolve-for-minutes-after-a-deploy-2026-12-24-open)).
 
-**Next step, a reading at the next deploy**: the time of the first successful lookup (the startup line, then the first connect without a lookup failure), and whether the old replica was still serving meanwhile. Then fix where the cause lives (the embedded resolver or the host), not in the relay. Delete this entry when a deploy shows zero such lines.
+**Next step, a reading at the next deploy**: the time of the first successful lookup and the control verdict (the startup line, then the first connect without a lookup failure), and whether the old replica was still serving meanwhile. Then fix where the cause lives (the embedded resolver or the host), not in the relay. Delete this entry when a deploy shows zero such lines.

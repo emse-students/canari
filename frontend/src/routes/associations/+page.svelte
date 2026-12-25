@@ -4,6 +4,7 @@
   import { CARD_GRID } from '$lib/components/layout/cardGrid';
   import AssociationsHeader from '$lib/components/associations/AssociationsHeader.svelte';
   import { onMount } from 'svelte';
+  import { resolve } from '$app/paths';
   import {
     readAssociationDirectoryCopied,
     readMyAssociationsCopied,
@@ -69,6 +70,19 @@
     subtitle={m.assoc_list_subtitle()}
     {canCreate}
   />
+
+  {#if isLoggedIn && !canCreate}
+    <!-- Any signed-in student may ASK for an association; the BDE of their space decides. -->
+    <p class="mb-4">
+      <a
+        href={resolve('/associations/request')}
+        class="text-accent-icon text-sm font-semibold"
+        data-testid="assoc-request-cta"
+      >
+        {m.assoc_request_cta()}
+      </a>
+    </p>
+  {/if}
 
   <div class="space-y-8">
     {#if loading}

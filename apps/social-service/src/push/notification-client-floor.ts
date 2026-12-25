@@ -56,6 +56,12 @@ export const POST_ACTIVITY_QUIET_MIN_CLIENT_VERSION = '1.7.0';
 export const ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.7.1';
 
 /**
+ * The first build that draws the reminder before an event a person joined (`event_reminder`, owner,
+ * 2026-12-24, docs/wiki/event-participation.md) and carries its native push tables.
+ */
+export const EVENT_REMINDER_MIN_CLIENT_VERSION = '1.12.4';
+
+/**
  * The first build that draws the Alumni duplicate notice (`admin_alumni_duplicate`) and opens its
  * deep-link host: the third admin queue notice.
  */
@@ -109,6 +115,13 @@ export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
 
 /**
+ * The first build that draws the two association-request notices (owner, 2026-12-24): a request
+ * waiting for the BDE's managers (`association_request_pending`) and its answer to the requester
+ * (`association_request_decided`). Bell rows only: no push, so no push key.
+ */
+export const ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION = '1.12.4';
+
+/**
  * The first build that draws the notice told to the global admins when Lydia refuses a stored
  * credential (`admin_lydia_credential_refused`, owner, 2026-12-23). A bell row only: no push, so no
  * push key. An older build draws the neutral unknown-type row, a wrong sentence no server change can
@@ -144,6 +157,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   profile_correction_applied: null,
   profile_correction_refused: null,
   alumni_merge_done: ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
+  association_request_pending: ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION,
+  association_request_decided: ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION,
   repost_personal_requested: '1.3.1',
   repost_personal_accepted: '1.3.1',
   repost_personal_refused: '1.3.1',
@@ -179,6 +194,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   birthday: '1.6.9',
   booking_open: '1.6.9',
   event_open: '1.6.9',
+  // The reminder before an event the reader joined (owner, 2026-12-24): first drawn by 1.12.4.
+  event_reminder: EVENT_REMINDER_MIN_CLIENT_VERSION,
   // `1.6.9` knew the type and drew it as a PERSON ("Quelqu'un", an "UI" avatar, a colon followed by
   // nothing): the first build that draws it as a suggestion is the floor.
   campus_trend: CAMPUS_TREND_MIN_CLIENT_VERSION,
@@ -283,6 +300,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_birthday: '1.6.9',
   social_booking_open: '1.6.9',
   social_event_open: '1.6.9',
+  social_event_reminder: EVENT_REMINDER_MIN_CLIENT_VERSION,
   // `1.6.9` composed "Une publication fait réagir votre espace"; "Suggestion : ..." is `1.6.10`'s.
   social_campus_trend: CAMPUS_TREND_MIN_CLIENT_VERSION,
   social_campus_trend_photo: CAMPUS_TREND_MIN_CLIENT_VERSION,

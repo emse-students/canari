@@ -7,6 +7,8 @@ import {
   validateEventForm,
   withCoOrganiserStates,
   loadCoOrganiserFields,
+  loadRegistrationFields,
+  registrationPayload,
   withdrawalCoOwnerIds,
   offersReach,
   reachBlocksSave,
@@ -40,6 +42,9 @@ const BASE: EventFormValues = {
   reach: emptyReachDraft(),
   reachRequired: true,
   reachTouched: false,
+  registrationMode: 'none',
+  registrationLimit: '',
+  registrationLoad: 'ready',
 };
 
 const SIDE_ORGANISER = () => Promise.resolve({ side: 'organiser' as const });
@@ -373,5 +378,100 @@ describe('the reach of an institution event', () => {
     expect(reached.reach).toEqual(COMPLETE);
     expect(reached.reachRequired).toBe(true);
     expect(reached.reachTouched).toBe(false);
+  });
+});
+
+describe('the organiser\'s "Inscription" (owner, 2026-12-24)', () => {
+  const simple = { ...BASE, registrationMode: 'simple' as const, registrationLimit: '25' };
+
+  it('a new event carries the mode and the limit only when a registration is chosen', () => {
+    expect(toCreatePayload(BASE, {})).not.toHaveProperty('participationMode');
+    expect(toCreatePayload(simple, {})).toMatchObject({
+      participationMode: 'simple',
+      participantLimit: 25,
+    });
+    expect(toCreatePayload({ ...simple, registrationLimit: '' }, {})).toMatchObject({
+      participationMode: 'simple',
+      participantLimit: null,
+    });
+    // "Par formulaire" has no limit of its own: the form's is the event's.
+    const viaForm = toCreatePayload(
+      { ...BASE, registrationMode: 'form', registrationLimit: '9' },
+      {}
+    );
+    expect(viaForm).toMatchObject({ participationMode: 'form' });
+    expect(viaForm).not.toHaveProperty('participantLimit');
+  });
+
+  it('an edit sends it only from the organiser side AND once the current setting was read', () => {
+    expect(toUpdatePayload(simple, {})).toMatchObject({
+      participationMode: 'simple',
+      participantLimit: 25,
+    });
+    // An older client, a partner, a setting that never loaded: the field is ABSENT, never a reset.
+    for (const values of [
+      { ...simple, writeSide: 'partner' as const },
+      { ...simple, writeSide: 'unknown' as const },
+      { ...simple, registrationLoad: 'loading' as const },
+      { ...simple, registrationLoad: 'failed' as const },
+    ]) {
+      const payload = toUpdatePayload(values, {});
+      expect(payload).not.toHaveProperty('participationMode');
+      expect(payload).not.toHaveProperty('participantLimit');
+    }
+  });
+
+  it('switching to none IS sent from an edit (a deliberate choice), without a limit', () => {
+    const payload = toUpdatePayload(
+      { ...BASE, registrationMode: 'none', registrationLimit: '5' },
+      {}
+    );
+    expect(payload).toMatchObject({ participationMode: 'none' });
+    expect(payload).not.toHaveProperty('participantLimit');
+  });
+
+  it('a neutral event takes no registration', () => {
+    const neutral = { ...simple, presentation: 'neutral' as const };
+    const caps = { canSetPresentation: true };
+    expect(toCreatePayload(neutral, caps)).not.toHaveProperty('participationMode');
+    expect(toUpdatePayload(neutral, caps)).not.toHaveProperty('participationMode');
+  });
+
+  it('an edit opens with the setting UNREAD, and loads it from the participation state', async () => {
+    expect(
+      eventFormValuesFrom({
+        associationId: 'a',
+        title: 't',
+        description: null,
+        startsAt: '2026-10-06T18:00:00Z',
+        endsAt: null,
+      }).registrationLoad
+    ).toBe('loading');
+    await expect(
+      loadRegistrationFields(async () => ({ mode: 'simple', limit: 12 }))
+    ).resolves.toEqual({
+      registrationMode: 'simple',
+      registrationLimit: '12',
+      registrationLoad: 'ready',
+    });
+    await expect(
+      loadRegistrationFields(async () => {
+        throw new Error('offline');
+      })
+    ).resolves.toMatchObject({ registrationLoad: 'failed' });
+  });
+
+  it('a lost read of the setting does not lose the co-organisers, and stays unsent', async () => {
+    const fields = await loadCoOrganiserFields(
+      BASE,
+      async () => [],
+      SIDE_ORGANISER,
+      async () => {
+        throw new Error('offline');
+      }
+    );
+    expect(fields.registrationLoad).toBe('failed');
+    expect(fields.coOwnersLoad).toBe('ready');
+    expect(registrationPayload({ ...BASE, ...fields }, false)).toEqual({});
   });
 });

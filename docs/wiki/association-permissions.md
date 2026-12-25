@@ -19,14 +19,26 @@ Three tiers, widest first:
 
 | Tier | Who | How it is known |
 | --- | --- | --- |
-| Platform administrator | Holds **every** association right, member or not | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
+| Platform administrator | Holds an association right **only for a platform act** (a call marked `platformAct`); everywhere else they seat themselves with the flag first (owner, 2026-12-24, [elevation](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)) | `X-Global-Admin: true`, set by nginx from the `auth_request` `$global_admin` variable |
 | Cross-association super-admin | `MANAGE_ASSO` in THIS association's parent BDE (`parentAssociationId`, WP-D2, 2026-11-07; read from reach before it, WP6c step 2), or in itself when it is a BDE; never an institution (owner, 2026-11-02), never an entity with no parent | `isAssociationSuperAdminOf(user, association)` -> `holdsBdeFlagOver` -> `spaces/bde.ts` `holdsBdeFlagOverSql` |
 | The association's own member | Judged on their `permissions` bitmask alone | `callerHasFlag` |
 
 The middle tier does not inherit everything. `SUPER_ADMIN_EXCLUDED_FLAGS` -
 `MANAGE_PAYOUT_ACCOUNT | POST_AS_ASSO` - is written **once**, on the entity, with the reasoning:
 pointing an association's payouts at a bank account and speaking in its name are not
-administration. The platform administrator keeps both.
+administration. The platform administrator keeps the payout account (all of Lydia is a platform act)
+but NOT speaking in the association's name: that needs `POST_AS_ASSO` in a seat, like everyone.
+
+**Elevation (owner, 2026-12-24).** `mayAct` and `mayActOnAny` honour `isGlobalAdmin` only with
+`platformAct: true`; a caller forwarding just `{ isGlobalAdmin }` gets the member answer. Routes
+carry `@PlatformAct()` (the unseated admin passes: add a member, alter their own row, decide a
+payment delegation as the receiver; the `archived` field of `PATCH :id`) or `@MembersOnly()` (the
+entity's own members only, the parent BDE dropped too: documents, vault, notes, cotisants and
+purchases and their exports, and the form answers through `readsFormAnswers`). A refused admin gets
+the typed `PLATFORM_ADMIN_ELEVATION_REQUIRED`. A seat is journaled
+(`[MEMBER-AUDIT] platform admin ...`, `logPlatformAdminMemberWrite`). The full list of kept platform
+acts and the reasons are in the
+[decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).
 
 **Above all three tiers sits the KIND** (owner, 2026-11-02). `TYPE_EXCLUDED_FLAGS`, beside
 `SUPER_ADMIN_EXCLUDED_FLAGS` on the entity, names the flags an entity of a kind can never grant:
@@ -46,7 +58,7 @@ receiver does not act for it
 ([payments](frontend/modules/payments.md#payment-delegation-parent-association-routing)).
 
 The client mirrors it with `mayActOnAssociation(flag, { isGlobalAdmin, isSuperAdmin,
-memberPermissions })` in `frontend/src/lib/associations/api.ts`, reading the same exclusion set, so
+memberPermissions, platformAct, membersOnly })` in `frontend/src/lib/associations/api.ts`, reading the same exclusion set, so
 a hidden control and a refused request cannot disagree. `isSuperAdmin` there is THIS association's
 tier: the page reads it from `GET /api/associations/me/bde-reach` (`getMyBdeReach`), the server's
 own list of the associations each scoped BDE power reaches - never from "is a BDE somewhere".
@@ -75,21 +87,22 @@ spaces page holds that), so it governs its own association. It is read for:
 | `VALIDATE_EVENTS`: the last-admin bypass on member edits | `mayValidateEventsOf(caller, :id)` | `updateMemberRole`, `removeMember` |
 | `MANAGE_ASSO`: the super-admin tier of `mayAct` / `mayActOnAny`, the membership-only guard path, `DELETE :id` | `isAssociationSuperAdminOf(user, association)` | `mayAct`, `GlobalAdminOrAssociationRoleGuard`, `remove` |
 
-**STILL UNSCOPED, ON PURPOSE - a route that names no association has nothing to scope to**:
-`isAssociationSuperAdmin(user)` ("MANAGE_ASSO in the BDE of at least one space") still opens
-`POST /associations` (creating one), the categories, the carte, the document-reviewer grants and the
-reviewer document listing (`GlobalAdminOrBdeSuperAdminGuard`, `ReviewerAccessGuard`), and the
-client's admin navigation. `isUserBdeAdmin` ("a validator somewhere") opens the pending queue and
-the greyed pending events on the agenda. `MODERATE` stays global (D23). Whether a BDE should keep
-those cross-space routes is WP7's question (a BDE grants within its space; cross-space capabilities
-stay with global admins) - it is not decided here.
+**THE UNSCOPED BDE ROUTES, CLOSED (owner, 2026-12-24 - WP7's open question).** A route that names no
+association had nothing to scope to, so `isAssociationSuperAdmin(user)` ("MANAGE_ASSO in the BDE of at
+least one space") opened it. The owner's answer is *"Limiter à ses espaces"*: creation
+(`POST /associations`) and the carte were already scoped in the service; the reviewer listing is now
+scoped to the associations the BDE governs, the reviewer grants are the platform admin's, and the
+categories have no server list to scope. Detail and options:
+[decisions](decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md#6-the-unscoped-bde-routes-become-scoped-closes-wp7s-open-question).
+`isUserBdeAdmin` ("a validator somewhere") still opens the pending queue and the greyed pending events
+on the agenda. `MODERATE` stays global (D23).
 
 Proof: `spaces/bde.integration.spec.ts` runs the predicate against PostgreSQL with migrations 071 and
 072 (two BDEs, one governing two spaces; clubs reaching one space, a whole campus, two spaces, every
 space, a space with no BDE, and none) and asserts who validates, who is told, each user's reach and
 the list filter; a control with the space test removed fails 10 of its 13 cases.
 
-### Creating an entity: two routes, two tiers
+### Creating an entity: three routes, three tiers
 
 A BDE holding `MANAGE_ASSO` still creates through `POST /associations` (unscoped: there is no
 association yet). That route keeps its own rules. The entity reaches the creator's campus by default,
@@ -107,7 +120,14 @@ first member manager.
 placement from anyone else as well (`ADMIN_ASSOCIATION_PLATFORM_ADMIN_ONLY`), because a guard on the
 route is not a check in the function.
 
-Both routes call the same `AssociationsService.create`. An entity created there may have **no member
+**A third door, for any student (owner, 2026-12-24): a REQUEST.** A signed-in student files a request
+for an association or a list under the BDE of their space; that BDE's `MANAGE_ASSO` holders or a
+platform admin - only where the BDE has no manager, the rescue - accept it (`mayAct(user, bde, MANAGE_ASSO)`),
+which creates the entity through `createFromRequest` (the same create path, one transaction) with the BDE
+as parent and the requester as first admin
+([association-creation-requests](association-creation-requests.md)). An institution is never requestable.
+
+All three routes end in the same create path of `AssociationsService`. An entity created there may have **no member
 at all**, which was already the case for every `POST /associations` create (the creator is never
 added). The zero-member audit of 2026-11-02 found nothing that breaks:
 - the last-admin guards run only when a member holding `MANAGE_MEMBERS` is changed;
@@ -146,7 +166,7 @@ elsewhere, which is exactly why the audit had to read call sites rather than cou
 | `MANAGE_DOCUMENTS` | 3 | 8 | the private document vault (including `GET :id/vault-key`) and the association notes |
 | `MANAGE_FORMS` | 4 | 1 | `GET :id/forms`, plus `assertFormManager` on every form write and every submission read |
 | `VALIDATE_EVENTS` | 5 | 0 | BDE only, **scoped to the associations its spaces reach** (WP6c step 2, above). `mayValidateEvent` / `mayValidateEventsOf` - validating, rejecting, editing and deleting those associations' events, and depositing one on their calendars. **It never validates by typing**: a deposit is a proposal like any other (2026-09-14) |
-| `MANAGE_ASSO` | 6 | 0 | BDE only. Creating an association through `POST /associations` (unscoped: there is none yet; never the platform admin's `POST /associations/admin`, [below](#creating-an-entity-two-routes-two-tiers)), **deleting one** it governs (`DELETE :id`, widened from global-admin-only 2026-09-10, scoped 2026-10-04), and **being the super-admin tier above** on its children (WP-D2) |
+| `MANAGE_ASSO` | 6 | 0 | BDE only. Creating an association through `POST /associations` (unscoped: there is none yet; never the platform admin's `POST /associations/admin`, [below](#creating-an-entity-three-routes-three-tiers)), **deleting one** it governs (`DELETE :id`, widened from global-admin-only 2026-09-10, scoped 2026-10-04), and **being the super-admin tier above** on its children (WP-D2) |
 | `MODERATE` | 7 | 0 | BDE only. `isContentModerator` - reports, mutes and comment deletion (`moderation.controller.ts`), plus editing and deleting any post (`assertMayManage` and the `canManage` field). **Pinning is not moderation since WP-PIN (owner, 2026-11-03; built)**: a per-space promotion right ([section 11](spaces-and-audiences-reform.md#11-wp-pin---a-pin-is-a-promotion-per-space-not-a-global-flag-decided-2026-11-03)) - `MODERATE` in the BDE of THAT space (`bdeStandingInSpaceSql`, `posts/space-pins.ts`), institution posts included; `canPin`/`pinSpaces` are served from it, never from `isContentModerator` |
 | `MANAGE_PRODUCTS` | 8 | 21 | the boutique, purchases and their exports, webhook failures, the whole payment-delegation tree, and the cotisation settings on `PATCH :id`. Never held on an institution (`TYPE_EXCLUDED_FLAGS`); ACCEPTING a delegation reads it on the receiver without the BDE tier, while requesting, re-pointing or cancelling a list's own delegation keeps the BDE tier (intended, owner 2026-11-03). A list with no holder (32 of 44 on production, 2026-11-03, empty lists per the owner) gets it from its governing BDE super-admin or the platform admin, never a backfill - its own managers cannot grant a flag they lack ([grant ceiling](#the-grant-ceiling-who-may-write-which-bits-2026-11-02), [payments](frontend/modules/payments.md#payment-delegation-parent-association-routing)) |
 | `MANAGE_PAYOUT_ACCOUNT` | 9 | 0 | `GET :id/manage-permission`, which core-service asks before opening Connect onboarding; `GET :id/payout-account`, the Lydia panel's read of the vendor token and dashboard URL. Never held on a list or an institution (`TYPE_EXCLUDED_FLAGS`) |
@@ -405,7 +425,7 @@ transfer or bulk-import path (the unused `AddMembersBatchDto` was deleted).
     audience of its campus, writes only an entity it governs, and adds or removes rules inside its
     own spaces only; a wider rule already in force stays as it is (`AUDIENCE_RULE_BEYOND_BDE_SPACES`),
     the platform admin's to change. A non-admin creator's entity starts inside its spaces
-    (`creatorDefaultRules`). [profiles-and-access](profiles-and-access.md#audiences-policy-as-built-wp-a-2026-10-08)
+    (`creatorDefaultRules`). [profiles-and-access](audiences-and-read-grants.md#rules-in-force-the-audience-policy-wp-a)
     has the mechanism.
   - **an institution's proposal** (any event's) is told to the BDE validators of the spaces it targets,
     AND to the platform admins only when no active event manager holds it (`EVENT_HAS_MANAGER_SQL`,

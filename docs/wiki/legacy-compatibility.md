@@ -301,7 +301,7 @@ build sends, so it deploys only to an estate whose floor already reads `1.6.6`.*
 | An institution's republication request accepted by a build that never showed its audience (nothing to remove) | #2965, `v1.6.3` | **CLOSED**: no floor build can meet the stuck case |
 | A creator managing two BDEs reading an old build's generic creation error (nothing to remove) | #2986, `v1.6.3` | **CLOSED** |
 | A post whose comments are withheld (`canSeeComments`), a live chat withheld (`withheld`), a moderation tombstone (`removedByModeration`) drawn by a build that knows none of them (nothing to remove) | #2998, #3014, #2999, `v1.6.5` | **CLOSED**: three dead controls no floor build draws |
-| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired), `readers: []` on `GET /api/associations/read-grants`, and the tolerant `canSeeComments === false` / live `chatWithheld` branches of the client | the admin sheet of builds before 2026-12-23, and any client of a post served before it | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT ([backlog](backlog.d/withheld-client-branches-removal.md)) |
+| `PUT /api/associations/read-grants/comments` answered `204` and ignored (the switch "voit les commentaires" is retired) and `readers: []` on `GET /api/associations/read-grants` | the admin sheet of builds before 2026-12-23 | **OPEN**: removed once the floor passes the stable that carries the retirement. Checked 2026-12-24: the floor reads `1.12.0` on both estates and the retirement shipped after it (`1.12.2` earliest), so a supported build still calls the shim - KEPT. The client branches (`canSeeComments === false`, live `chatWithheld`) are NOT part of this removal: a hidden own post and a grant-only live chat still use them ([backlog](backlog.d/withheld-client-branches-removal.md)) |
 | The CanaReels modes `singlePhotos`, `singleMedia` and the link kept out without `withLinks` (`full-screen-post-sql.ts`) | #3056, #3062, #3074, `v1.6.6` | **REMOVED** (2026-11-11, five entries): one clause, `FULL_SCREEN_POST_SQL`, read by `multiMedia` alone, links allowed; the three DTO fields are gone (the whitelisting pipe strips them, so a floor client that still sends them gets the same list); the cache key keeps `+carousel-links`, the one every floor client already used. A stale web tab of a pre-`1.6.6` bundle degrades rather than breaks: a `v1.6.5` bundle receives the link posts and drops them, and a tab older than `multiMedia` gets the reels only. The floor does not reach a web tab left open, so this is the tolerated cost; `list-posts-query.dto.spec.ts` pins the strip (never a `400`) |
 | The client sending `singlePhotos`, `singleMedia` and `withLinks` beside `multiMedia` (`buildListPostsSearchParams`) | server version, not a floor | **REMOVED** in the same pull request: the client sends `multiMedia=true` alone |
 | `kind=reel` on `feed=all` read as `feed=reels` | #2990, `v1.6.3` (server) | **kept**: the client switch to `feed=reels` is not made, so the floor that retires it is the stable that will carry it, then a week of `[LEGACY]` silence |
@@ -409,7 +409,7 @@ REST: those rows need a count, then a migration.
 | Server `legacyTitle`/`legacyBody` on social/form pushes | clients reading `contentKey` (2026-08-19) | version YES (`v0.14.1`) | none | ~-50 lines server + Kotlin + Swift arms | NOT removed: dropping them leaves an iOS alert EMPTY whenever the NSE does not run, a visible behaviour change, not a removal. Needs a decision and an iPhone reading |
 | Reaction push keeps wire type `social` + a generic `body` (`notify-reaction`; had no entry here) | clients knowing `reaction: 'true'` (2026-08-15) | version YES (`v0.14.0`) | none | server + Kotlin dispatch | NOT removed, same iOS-alert question as the row above |
 | Post `images` field (in and out, `posts.service.ts`; had no entry here) | clients sending `media` | not established | `posts.images` is the column itself | DTO + normaliser | NOT removed: the client switch is undated; find it before judging |
-| Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | `else` arm + migration | owed: log read + count + migration |
+| Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | the column | the column drop | **UNMAPPED 2026-12-24, drop owed in a later release**: measured on production (read-only), 0 rows with `content IS NOT NULL` out of 75070 and no `LEGACY_CONTENT_ROW` line in the delivery log since its container started; the read branches, the `?? queued.content` fallbacks, the entity field and the wake spec case are gone. The drop ships only once the unmapping is in `prod-released` AND dev serves the unmapped image (`git merge-base --is-ancestor <squash> prod-released`); **rollback floor once the drop ships: no image older than the unmapping may serve** ([backlog](backlog.d/drop-queued-message-content-column.md); gate: `migration-drop-column.test.mjs`) |
 | Graine v1 reader | 0 unsigned rows | NO | 373 rows (2026-10-14; re-read 2026-11-14: unchanged, newest 2026-10-09, 0 unsigned rows written since) | - | revisit 2027-10-13 |
 | `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | live YES (floor `1.12.0`); archive NO until 2027-02-14 (the trim runs per write, a quiet key lives up to 90 days past its last write) | Redis history streams | per entry | live branches REMOVED 2026-12-24, replay branches re-dated 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); `message_id` stays, premise refuted |
 | Refresh cookie on `tauri://localhost` | floor AND a desktop measurement | floor YES, measurement NO | none | - | unchanged |
@@ -431,7 +431,7 @@ REST: those rows need a count, then a migration.
 | `klipy_cid` drop (`utils/chat/retiredKlipyCustomerId.ts`, run at the root layout's mount) | every install older than 2026-10-16 has started once on a later build - a CLIENT FLOOR, since an install that never updates keeps the key and also keeps sending it | `minClientVersion` past the release carrying it | one device-global `localStorage` key, the per-install id older builds sent to KLIPY | 1 module + 1 call | remove with the first stable after the floor passes that release ([chat](frontend/modules/chat-gif.md)) |
 | Send-ledger entry with no epoch (`sendRatchetLedger.ts`, `parseKey`) | floor past the first stable carrying #2269 | NO (unreleased) | `mls_send_ledger_<user>` in `localStorage` on devices not yet updated | 1 parse branch + 1 debt arm | waits for the floor ([diary](#no-date-yet---a-send-ledger-entry-with-no-epoch-written-by-a-client-older-than-2026-10-23)) |
 | Plaintext live key: the `"liveKey"` column, `openLiveKey`'s plaintext arm, `LivesService.sealPlaintextKeys` (migration 110) | 0 rows with `"liveKey" IS NOT NULL` on both estates, read AFTER the first deploy carrying 110 has fully replaced the previous replica | not a version question (server only) | `lives."liveKey"` | 1 arm + 1 sweep step + a migration dropping the column, the index and `lives_key_one_form` | owed: the count below, then that migration ([lives](services/lives.md#the-live-key-at-rest)) |
-| `follow-status` answers `following: true` for a PENDING follow request (`posts.controller.ts`, `getUserFollowStatus`; WP-F1) | floor past the first stable carrying the request screens (WP-F4), which read `status` | NO (unbuilt) | none | drop `following`, or make it mean accepted | waits for the floor. An older client's button shows the leave action for a request, so its user can withdraw what they asked; reading `following` as "accepted" would show "Suivre" and leave the request unwithdrawable there ([profiles-and-access](profiles-and-access.md#follow-requests-member-reposts-and-visibility-between-spaces---the-decisions-of-2026-10-25-all-shipped)) |
+| `follow-status` answers `following: true` for a PENDING follow request (`posts.controller.ts`, `getUserFollowStatus`; WP-F1) | floor past the first stable carrying the request screens (WP-F4), which read `status` | NO (unbuilt) | none | drop `following`, or make it mean accepted | waits for the floor. An older client's button shows the leave action for a request, so its user can withdraw what they asked; reading `following` as "accepted" would show "Suivre" and leave the request unwithdrawable there ([profiles-and-access](follows-and-member-reposts.md)) |
 | The account-seat `awaitingAdmission` on the groups list read off `deviceMembership.awaitingAdmission` when a row lacks it (`syncAdmissionFlags`, `admissionState.ts`; #2894) | production's chat-delivery serves the top-level field (one read of `GET mls/users/:userId/groups` on production showing it) | not a client version question: a deploy-order WINDOW, a store build ahead of production | none | the `??` arm and its WARN line | remove once production serves the field; until then each pass that takes it logs `[DISCOVERY] [WARN] ... read off this device's seat` |
 | The `join-ask-1` capability gate: `group.join_ask` / `group.join_ask.settled` reach only devices every session of which declared `join-ask-1` (chat-delivery `JOIN_ASK_PUBLISH_LUA`, gateway `requiresCapability`) | floor >= the first stable carrying the ask frames (#2442), raised once BOTH stores serve it | NO (unreleased) | none - the gateway's twin hash `addressing:join-ask:*`, one field per session with a TTL | the twin hash + its script + the `requiresCapability` field + `JOIN_ASK_CAPABILITY` in three places; the presence check stays | waits for the floor: an older build routes only `channel.`/`workspace.` frames and would log each ask as reaching no handler, so until the floor the gate is what keeps that line from every older client ([mls-protocol](protocols/mls-protocol.md#who-admits-a-new-person-2026-10-23), [chat-gateway](services/chat-gateway-presence.md#presence)) |
 | A `closed` admission classification dropped at load (`drop_closed_admission_policies`, `mls-core` `state.rs`; review of #2817) | every device that ran a dev build of #2815 has loaded its state once on a later build - dev and alpha builds only, nothing shipped `closed` to a store | not a version question (dev/alphas) | `PersistedState.admission` in `mls.bin` | 1 function + 1 call + 1 test | remove 2027-02-01, or when the fix-forward re-arms the rule - whichever is first, since a re-armed rule writes `closed` again and must not have it dropped ([mls-protocol](protocols/mls-protocol.md)) |
@@ -455,6 +455,27 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 ---
 
 ## The diary
+
+### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
+
+**What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
+core-service alone ([access token keys](access-token-keys.md)). For the rolling migration every verifier (core-service's
+own routes and throttle, media-service, chat-gateway, call-service) still accepts an HS256 access token while
+`ACCESS_TOKEN_LEGACY_HS256_UNTIL` is ahead of its clock, and core-service itself keeps SIGNING HS256 until
+`ACCESS_TOKEN_SIGNING_KEY` is set (rollout step 1). Step 1 has NO deadline (the value is the word `open`, refused at deploy
+beside a signing key and the only value accepted without one), so a slipped step 2 can never close the estate.
+**Why a window and not a date in code:** the lead cuts the deploys, so the deadline is a value written at step 2: the
+moment core-service starts signing ES256 plus two hours (an access token lives one hour, `ACCESS_TOKEN_TTL_SECONDS`,
+plus the 120 s skew and the sockets' 60 s leeway). From that instant the HS256 path answers 401 everywhere and a client
+renews through its refresh token.
+**The window closes:** at `ACCESS_TOKEN_LEGACY_HS256_UNTIL`, set at step 2 to that deploy plus two hours; unset, it is
+closed (and it is `open`, with no end, only from step 1 until step 2). Read it on the estate (`GET /api/auth/verify` with an HS256 test token answers anonymous), never inferred.
+**Removal:** from **2027-01-07**, and once the window has been closed on production for a week: delete the HS256 branch
+of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and `checkSignature`'s `HS256` arm
+(media-service), `AccessKeys.legacy` and `TokenRejection::LegacyWindowClosed` (`access_token.rs` in chat-gateway and
+call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make
+`ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
+`p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
 
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 
@@ -546,7 +567,7 @@ with every field naming an account (`createdBy`, `validatedBy`, `rejectedBy`) at
 **What it humours:** a calendar subscription saved from a selection link (`?campus=..&formation=..`,
 `?campus=..`, `?associationId=..` with `&sig=`, D40 amended 2026-10-06), and a store build older than
 the token link, whose modal still asks `feed-signature` and builds such links. Since 2026-11-14 a link
-is its holder's (`?token=`, [D40 re-decided](profiles-and-access.md#d40-re-decided-2026-11-14---the-link-is-its-holders));
+is its holder's (`?token=`, [D40 re-decided](agenda-access.md));
 a `sig` names no one, so it serves only what EVERY reader who could hold it sees: a PAIR (campus AND
 formation, with or without an association) as before - every legitimate holder was in that space -
 and ANY OTHER SHAPE (a campus alone, a formation alone, an association alone) a valid EMPTY calendar
@@ -1077,7 +1098,11 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
    the `PushContentKey` union) disagree.
 **Removal condition:** none; this is a floor requirement, not a shim.
 
+**`event_reminder` (2026-12-24)**: the reminder before an agenda event a person took part in, bell row and push key `social_event_reminder` (category `events`), floor `1.12.4` (`EVENT_REMINDER_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-24/event-participation-and-reminders.md)).
+
 **`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+
+**`association_request_pending` and `association_request_decided` (owner, 2026-12-24)**: a student's association request told to its BDE's managers, and its answer to the requester, bell rows only (no push key), floor `1.12.4` (`ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION`) ([association-creation-requests](association-creation-requests.md#notices-bell-rows-no-push)).
 
 **`form_stale_open` (owner, 2026-11-21)**: the question put to a form left open, a bell row only (no push key,
 no native table), floor `1.8.0` (`FORM_STALE_OPEN_MIN_CLIENT_VERSION`): a build below it is never served the
@@ -1590,7 +1615,7 @@ refusal (`SealError`), and the three migration functions go. A client floor, not
 
 **Site:** `parseWakeVersion` and `isEnvelopeCapable` in `apps/chat-delivery-service/src/utils/push-mode.ts`, and the `wakeCapable` write beside `wakeVersion` in `PushController.registerPushToken`.
 **Removed 2026-12-22 (floor `1.12.0` on both estates, read 2026-12-21; the first stable sending `wakeVersion` is `1.11.2`: `1.11.1` sends only the boolean):** the `wake: true` read (a body with no `wakeVersion` is version 0 and the device gets the full push, which every build understands) and `effectiveWakeVersion` (every sender now reads `wakeVersion` alone). The known gap that justified it (a pre-046 server re-registering a downgraded binary) needs a rollback below `1.12.1`, which the rollback floor excludes.
-**Still there, on purpose:** `wakeCapable` is WRITTEN (`wakeVersion >= 1`) for one release, so a rollback to `1.12.1`, which reads it, sends what it always did. **Removal condition of the rest:** the release carrying this change is shipped; then ONE held migration drops `push_token."wakeCapable"` (and the write goes in the same pull request, the migration last), through the held-migration lane ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)), after the lead's approval line. **Reading, 2026-12-22 ~17:45 Paris (lead, read-only, production, counts only):** `push_token` by platform, `wakeVersion`, `wakeCapable`: android 0/false 4 rows (last seen 2026-12-21), android 1/true 86 (last 2026-12-22), android 2/true 77, ios 0/false 165, ios 2/true 65. No row has `wakeVersion >= 1` with `wakeCapable` false, so no device moves from a wake to a content push. The 86 android version-1 rows are installs below the floor (`1.11.0`/`1.11.1`, `wake: true` only) still registering: they are the W7 population, and from this change they are stored at 0. **The table can no longer separate them from a genuine iOS version-0 row: the count is read from the accusing line `[PUSH_REGISTER] [LEGACY] ... sent only wake=true`, one per registration, with its platform.**
+**Step 1 shipped in `1.12.2` (and `1.12.3` is the stable after it), so no shipped server reads `wakeCapable`. Step 2 (2026-12-25): the write is gone too, and the entity no longer maps the column** (the column keeps its `DEFAULT false`, so an insert that omits it succeeds; a rollback to `1.12.2` or `1.12.3`, which write it, still works against the column). **Still there, on purpose:** the COLUMN itself, because `1.12.3` still WRITES it on every registration and a dropped column under that writer fails the upsert during a rotation or a rollback. **Removal condition of the rest:** the release carrying step 2 (`1.12.4`) is shipped and is the oldest server that can be rolled back to; then ONE held migration drops `push_token."wakeCapable"` (backlog entry `push-payloads-1-10-5-ios-wakes-and-wakecapable`, target `1.12.5`), through the held-migration lane ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)), after the lead's approval line. **Reading, 2026-12-22 ~17:45 Paris (lead, read-only, production, counts only):** `push_token` by platform, `wakeVersion`, `wakeCapable`: android 0/false 4 rows (last seen 2026-12-21), android 1/true 86 (last 2026-12-22), android 2/true 77, ios 0/false 165, ios 2/true 65. No row has `wakeVersion >= 1` with `wakeCapable` false, so no device moves from a wake to a content push. The 86 android version-1 rows are installs below the floor (`1.11.0`/`1.11.1`, `wake: true` only) still registering: they are the W7 population, and from this change they are stored at 0. **The table can no longer separate them from a genuine iOS version-0 row: the count is read from the accusing line `[PUSH_REGISTER] [LEGACY] ... sent only wake=true`, one per registration, with its platform.**
 The client still sends `wake: true` beside `wakeVersion` (`frontend/src/lib/features.ts`); the server ignores it, and the field goes with the next client change to that call.
 
 ### No date yet - a device-notice marker named by the key in hex, written by a build before 1.6.1
@@ -1852,10 +1877,7 @@ silence: `POST /mls/send` refuses a send with no `proto` (`proto_required`, 400)
 `LEGACY_CONTENT_PATH` lines against 596 sends. The queue records only what was undelivered, so this
 is strong rather than a census. An optional confirmation, not a blocker, is the user's one-off count
 over the 30-day deploy-log archive ([backlog](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
-**Still owed, in their own migration:** the `QueuedMessage.content` column
-([`queued-message.entity.ts`](../../apps/chat-delivery-service/src/entities/queued-message.entity.ts))
-and the read side, `queued.proto ?? queued.content ?? ''` in `push.controller.ts`, which logs
-`LEGACY_CONTENT_ROW` at warn if a row ever carries it. Then this entry goes.
+**Done 2026-12-24:** the read side (`queued.proto ?? queued.content ?? ''` and the `LEGACY_CONTENT_ROW` warn) and the entity field are removed, after a production read of 0 rows with `content` set out of 75070. **Still owed, in a LATER release:** the column drop itself (the unmap-then-drop rule, [backlog](backlog.d/drop-queued-message-content-column.md)). Then this entry goes.
 
 ### No date yet - `kind=reel` on `feed=all` read as the CanaReels viewer list (2026-11-03)
 
@@ -2011,7 +2033,7 @@ knowing it (user decision, D40: no per-user URL, no fallback to "everything").
 **A second BREAK in two days, and again no shim.** `feed.ics` and the anonymous `calendar/feed` now
 REFUSE a `campus` / `formation` / `associationId` selection that carries no valid `sig`: a 403 with code
 `AGENDA_SIGNATURE_REQUIRED` (absent) or `AGENDA_SIGNATURE_INVALID` (wrong), `associations/agenda-signature.ts`.
-The user decided it on 2026-10-06 ([D40 amended](profiles-and-access.md#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)):
+The user decided it on 2026-10-06 ([D40 amended](agenda-access.md)):
 a subscription is restricted to the reader's own spaces by a signed URL, and the old ones are NOT honoured.
 
 - **Who is affected:** every calendar subscription saved from `/calendar` between the D40 release
@@ -2030,7 +2052,7 @@ a subscription is restricted to the reader's own spaces by a signed URL, and the
 **A BREAK, not a shim.** `feed.ics?eventId=..` now needs that event's signature (`sig`, served with the
 event as `icsSig`); without it, or with another one, the answer is a bodyless 403 logged
 `[AGENDA_ICS_REFUSED]`. The owner decided it on 2026-11-02, with no time-based grace period
-([D40 closed](profiles-and-access.md#d40-closed---no-event-is-published-to-an-anonymous-reader-2026-11-02)).
+([D40 closed](agenda-access.md)).
 
 - **Who is affected:** a one-event link opened from an app build that predates the signature (it builds
   the unsigned form), or one saved before this release. The reader opens the event again in an
@@ -2133,3 +2155,8 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 (#5222) made the client read a community by its id; builds before it still ask by slug.
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
+
+### 2026-12-24 - the full push path, for a device below `wakeVersion` 2 (WP-W7)
+
+**Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`), the `legacyTitle` / `legacyBody` shim and `platform_config.push_mode = 'full'` in chat-delivery; every send takes them for a token below the version its wake needs.
+**Not retired (decided 2026-12-24, the owner's every-push-in-wake decision):** the 2026-12-22 production counts were android 86 at version 1 and ios 165 at version 0, against 77 and 65 at version 2, and the floor reaches only the client. **Removal condition:** both readings of [content-free-push section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) hold, written dated below, run with `tools/read-only-sql/push-wake-floor.sql`; then WP-W7 deletes the builders, the shim and the switch.

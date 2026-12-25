@@ -31,6 +31,8 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       // The controller asks ONE predicate now; the three tiers it folds in are tested against the
       // real implementation in associations.service.may-act.spec.ts.
       mayAct: jest.fn(() => Promise.resolve(false)),
+      // Read only when the body carries a field an institution reserves (`archived`).
+      kindOf: jest.fn(() => Promise.resolve('association')),
       update: jest.fn((_id: string, patch: unknown) =>
         Promise.resolve({
           id: 'asso1',
@@ -87,7 +89,7 @@ describe('AssociationsController cotisation config gating (D5)', () => {
     expect(result.cotisationEnabled).toBe(true);
   });
 
-  it('lets a global admin change cotisation config, through the same predicate', async () => {
+  it('hands a global admin to the predicate for cotisation config - a member answer, no platform act (2026-12-24)', async () => {
     const { controller, service, productsService } = makeController();
 
     service.mayAct.mockResolvedValue(true);
@@ -97,13 +99,36 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       cotisationMode: 'dated',
     });
 
-    // The admin tier is inside the predicate, so the call still happens - what matters is that the
-    // controller hands it the header instead of branching on it first.
+    // The controller hands the header to the predicate instead of branching on it first, and names
+    // no platform act: the admin edits a shop's settings as a member, or is refused.
     expect(service.mayAct).toHaveBeenCalledWith('user1', 'asso1', expect.any(Number), {
       isGlobalAdmin: true,
+      platformAct: false,
     });
     expect(service.update).toHaveBeenCalled();
     expect(productsService.provisionCotisationProduct).toHaveBeenCalled();
+  });
+
+  it('names archiving, and only archiving, a platform act (owner, 2026-12-24)', async () => {
+    const { controller, service } = makeController();
+    service.mayAct.mockResolvedValue(true);
+
+    await controller.update('asso1', 'user1', 'true', { archived: true });
+
+    expect(service.mayAct).toHaveBeenCalledWith('user1', 'asso1', expect.any(Number), {
+      isGlobalAdmin: true,
+      platformAct: true,
+    });
+  });
+
+  it('refuses an admin who is no member a cotisation setting, with the mayAct answer', async () => {
+    const { controller, service } = makeController();
+    service.mayAct.mockResolvedValue(false);
+
+    await expect(
+      controller.update('asso1', 'user1', 'true', { cotisationEnabled: true })
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.update).not.toHaveBeenCalled();
   });
 
   it('saves a list whose cotisation was stored enabled without provisioning a product, so no 403 follows the write', async () => {
@@ -496,7 +521,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'user-42', undefined);
 
     expect(service.isAssociationSuperAdminOf).toHaveBeenCalledWith('user-42', 'asso1');
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false, false);
   });
 
   it('refuses MANAGE_ASSO in the BDE of a space the association does not reach', async () => {
@@ -514,7 +539,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'admin', 'true');
 
     expect(service.isAssociationSuperAdminOf).not.toHaveBeenCalled();
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true, false);
   });
 
   // Owner, 2026-11-02: an institution is the global admin's to delete, as it is theirs to create.
@@ -535,7 +560,7 @@ describe('AssociationsController delete tier', () => {
 
     await controller.remove('asso1', 'user-42', undefined);
 
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'user-42', false, false);
   });
 
   it('lets a global admin delete an institution', async () => {
@@ -544,7 +569,7 @@ describe('AssociationsController delete tier', () => {
     await controller.remove('asso1', 'admin', 'true');
 
     expect(service.findById).not.toHaveBeenCalled();
-    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true);
+    expect(service.remove).toHaveBeenCalledWith('asso1', 'admin', true, false);
   });
 });
 
@@ -808,6 +833,28 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
       } as never)
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.createCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('an admin seated in A does NOT deposit on B: the platform admin tier is no deposit reach (2026-12-24)', async () => {
+    const { controller, service } = makeController(false, false);
+    await expect(
+      controller.createCalendarEvent('admin', 'true', 'assoA', { targetAssocId: 'assoB' } as never)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.mayValidateEventsOf).toHaveBeenCalledWith('admin', 'assoB');
+    expect(service.createCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('an admin who is ALSO the BDE governing B deposits on B through that tier', async () => {
+    const { controller, service } = makeController(false, true);
+    await controller.createCalendarEvent('admin', 'true', 'assoA', {
+      targetAssocId: 'assoB',
+    } as never);
+    expect(service.createCalendarEvent).toHaveBeenCalledWith(
+      'assoA',
+      { targetAssocId: 'assoB' },
+      'admin',
+      { isGlobalAdmin: true, isBde: true }
+    );
   });
 
   it('files a plain proposal on :id with the grant read on :id', async () => {
@@ -1574,5 +1621,61 @@ describe('AssociationsController.listMembers and the review cohort', () => {
     }[];
     expect(rows.find((r) => r.userId === 'reviewer')?.reviewAccount).toBe(true);
     expect(rows.find((r) => r.userId === 'member')?.reviewAccount).toBeUndefined();
+  });
+});
+
+describe('AssociationsController member writes read the BDE tier apart from the admin flag (2026-12-24)', () => {
+  function makeController(bde: boolean) {
+    const service = {
+      holdsBdeFlagOver: jest.fn(() => Promise.resolve(bde)),
+      updateMemberRole: jest.fn(() => Promise.resolve({})),
+      removeMember: jest.fn(() => Promise.resolve({ ok: true })),
+      leaveAssociation: jest.fn(() => Promise.resolve({ ok: true })),
+    };
+    const controller = new AssociationsController(
+      service as unknown as AssociationsService,
+      {} as ProductsService,
+      {} as PartnershipsService,
+      {} as FollowsService,
+      {} as UserTagService,
+      {} as UserProfileService,
+      {} as never
+    );
+    return { controller, service };
+  }
+
+  it('an admin who is also the parent BDE super-admin writes through the BDE tier (viaBde)', async () => {
+    const { controller, service } = makeController(true);
+    await controller.updateMemberRole('child', 'x', 'dual', 'true', { role: 'r' } as never);
+    await controller.removeMember('child', 'x', 'dual', 'true');
+    expect(service.holdsBdeFlagOver).toHaveBeenCalledTimes(2);
+    expect(service.updateMemberRole).toHaveBeenCalledWith(
+      'child',
+      'x',
+      'r',
+      undefined,
+      expect.objectContaining({ viaBde: true, bypassLastAdmin: true })
+    );
+    expect(service.removeMember).toHaveBeenCalledWith(
+      'child',
+      'x',
+      expect.objectContaining({ viaBde: true })
+    );
+  });
+
+  it('a plain admin is not the BDE tier', async () => {
+    const { controller, service } = makeController(false);
+    await controller.removeMember('child', 'x', 'admin', 'true');
+    expect(service.removeMember).toHaveBeenCalledWith(
+      'child',
+      'x',
+      expect.objectContaining({ viaBde: false, bypassLastAdmin: true })
+    );
+  });
+
+  it('leaving carries the admin flag so the seat removal is journaled', async () => {
+    const { controller, service } = makeController(false);
+    await controller.leaveAssociation('child', ' admin ', 'true');
+    expect(service.leaveAssociation).toHaveBeenCalledWith('child', 'admin', true);
   });
 });

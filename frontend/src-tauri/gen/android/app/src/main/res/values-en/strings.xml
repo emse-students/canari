@@ -23,7 +23,7 @@
     <string name="notif_channel_mail_name">New mail</string>
     <string name="notif_channel_mail_desc">A new mail in the school mailbox</string>
     <string name="notif_channel_mail_watch_name">Receiving mail</string>
-    <string name="notif_channel_mail_watch_desc">The notification shown while Canari waits for new mail</string>
+    <string name="notif_channel_mail_watch_desc">A quiet notification with no status-bar icon, shown while Canari waits for new mail. You can hide it: mail keeps arriving.</string>
     <string name="mail_watch_ongoing_title">Receiving mail</string>
     <string name="mail_notif_subtext">Mail</string>
     <string name="mail_sender_unknown">Unknown sender</string>
@@ -163,6 +163,8 @@
     <string name="notif_social_event_open_body">Find it in the calendar</string>
     <string name="notif_social_booking_reminder_title">Booking reminder</string>
     <string name="notif_social_booking_reminder_body">Your booking starts soon</string>
+    <string name="notif_social_event_reminder_title">Event reminder</string>
+    <string name="notif_social_event_reminder_body">An event you are taking part in starts soon</string>
     <string name="notif_social_booking_changed_title">%1$s changed your booking</string>
     <string name="notif_social_booking_changed_body">Find the new time in Bookings</string>
     <string name="notif_social_booking_removed_title">%1$s removed you from a booking</string>

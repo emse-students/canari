@@ -49,7 +49,7 @@ import {
   buildWakeFrameAnswer,
   type WakeAnswer,
 } from '../services/push-payload';
-import { MLS_WAKE_VERSION, parseWakeVersion } from '../utils/push-mode';
+import { parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { cutDeviceId } from '../utils/log-repeat';
@@ -590,8 +590,8 @@ export class PushController {
 
     // WHICH WAKE THIS BINARY UNDERSTANDS, written on every registration and 0 unless said: unlike
     // the locale, an absent field is a statement - the build predates the wake handler (or is a
-    // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`. `wakeCapable`
-    // is still written beside it for one release, read by nothing (WP-W3c step 1).
+    // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`, the only column
+    // (the old boolean `wakeCapable` is no longer written, WP-W3c step 2).
     const declared = parseWakeVersion(body);
     if (declared.malformed) {
       this.logger.warn(
@@ -610,7 +610,6 @@ export class PushController {
       );
     }
     const wakeVersion = declared.version;
-    const wakeCapable = wakeVersion >= MLS_WAKE_VERSION;
 
     // WHICH GROUP CALL THIS BINARY SPEAKS (migration 050), written on every registration and 0
     // unless said, like the wake: an old build is never rung for a group call it would break.
@@ -648,7 +647,6 @@ export class PushController {
             platform,
             pushSecret,
             sessionId,
-            wakeCapable,
             wakeVersion,
             groupCallVersion,
             ...(voipToken !== undefined ? { voipToken } : {}),
@@ -736,20 +734,10 @@ export class PushController {
       // Already ACKed or non-existent - return empty (no error to avoid retry loops).
       return { proto: '', ratchetTree: '' };
     }
-    // A row with no `proto` was written by the retired legacy send path, which is the only writer of
-    // `content` (`messaging.service.ts`, LEGACY_CONTENT_PATH). Serving it silently is what let the
-    // column outlive its writer unnoticed: measured 2026-08-19, `content` is NULL on all 817 queued
-    // rows back to 2026-07-28. Reading it means that path ran, and the fix belongs there.
-    if (!queued.proto && queued.content) {
-      this.logger.warn(
-        `[PUSH] LEGACY_CONTENT_ROW queuedId=${queued.id} recipient=${userId}:${deviceId} - ` +
-          `row carries no proto; served from the retired content column`
-      );
-    }
     // ratchetTree is only set on Welcome rows; the background receiver needs it to
     // join the group (it is never included in the FCM data payload, only here).
     return {
-      proto: queued.proto ?? queued.content ?? '',
+      proto: queued.proto ?? '',
       ratchetTree: queued.ratchetTree ?? '',
     };
   }
@@ -851,14 +839,7 @@ export class PushController {
       `wake-${messageId.slice(0, 8)}`,
       'fetch'
     );
-    // The ciphertext exactly as the full push and `fetch-proto` read it, legacy row accused alike.
-    if (!queued.proto && queued.content) {
-      this.logger.warn(
-        `[PUSH] LEGACY_CONTENT_ROW queuedId=${queued.id} recipient=${userId}:${deviceId} - ` +
-          `row carries no proto; served from the retired content column (wake)`
-      );
-    }
-    const answer = buildWakeFrameAnswer(input, queued.proto ?? queued.content ?? '', token?.locale);
+    const answer = buildWakeFrameAnswer(input, queued.proto ?? '', token?.locale);
     this.logger.log(
       `[PUSH_WAKE] served queued=${messageId} device=${cutDeviceId(deviceId)} silent=${input.silent} welcome=${input.isWelcome}`
     );
