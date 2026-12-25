@@ -20,6 +20,13 @@ import { PUSH_SECRET_DEVICE, PUSH_SECRET_USER, PushSecretGuard } from '../guards
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
 import { CallsService, type RingEndReason } from '../services/calls.service';
 import { sanitizeQueryValue } from '../utils/sanitize';
+import {
+  CallAnsweredBodyDto,
+  CallPresenceBodyDto,
+  EndRingBodyDto,
+  InitiateCallBodyDto,
+  RingGroupBodyDto,
+} from './calls-bodies.dto';
 
 /** WebRTC TURN credential and room token endpoints for authenticated group members. */
 @Controller()
@@ -35,10 +42,7 @@ export class CallsController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/initiate')
   @HttpCode(200)
-  async initiateCall(
-    @Body() body: { groupId: string; video?: boolean; groupCallVersion?: number },
-    @Headers('x-user-id') userId?: string
-  ) {
+  async initiateCall(@Body() body: InitiateCallBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     const safeGroupId = sanitizeQueryValue(body?.groupId, 'groupId');
     // `video` decides a GROUP call's seat cap (3 in video, 4 in audio); a 1:1 call ignores it.
@@ -118,10 +122,7 @@ export class CallsController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/ring')
   @HttpCode(200)
-  async ringGroup(
-    @Body() body: { groupId: string; callId: string; hasVideo?: boolean },
-    @Headers('x-user-id') userId?: string
-  ) {
+  async ringGroup(@Body() body: RingGroupBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     const safeGroupId = sanitizeQueryValue(body?.groupId, 'groupId');
     const safeCallId = sanitizeQueryValue(body?.callId, 'callId');
@@ -138,10 +139,7 @@ export class CallsController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/ring-end')
   @HttpCode(200)
-  async endRing(
-    @Body() body: { groupId: string; callId: string; reason?: string },
-    @Headers('x-user-id') userId?: string
-  ) {
+  async endRing(@Body() body: EndRingBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     const safeGroupId = sanitizeQueryValue(body?.groupId, 'groupId');
     const safeCallId = sanitizeQueryValue(body?.callId, 'callId');
@@ -203,7 +201,7 @@ export class CallsController {
   @HttpCode(200)
   async callAnsweredOnRing(
     @Req() req: Record<string, unknown>,
-    @Body() body: { groupId?: unknown; callId?: unknown }
+    @Body() body: CallAnsweredBodyDto
   ): Promise<{ joinBy: number }> {
     // THE PROVEN USER, never the body's: `PushSecretGuard` wrote the user whose PushSecret it
     // verified (lowercased), first on this route.
@@ -245,16 +243,7 @@ export class CallsController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/presence')
   @HttpCode(200)
-  async reportPresence(
-    @Body()
-    body: {
-      deviceId: string;
-      active: boolean;
-      callId?: string;
-      groupId?: string;
-    },
-    @Headers('x-user-id') userId?: string
-  ) {
+  async reportPresence(@Body() body: CallPresenceBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     const deviceId = sanitizeQueryValue(body?.deviceId, 'deviceId');
     return this.callsService.reportCallPresence(userId, deviceId, {

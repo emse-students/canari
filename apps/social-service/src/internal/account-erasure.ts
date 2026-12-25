@@ -1888,6 +1888,23 @@ export function jsonStringLikePattern(userId: string): string {
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
 
 /**
+ * Every query parameter the erasure call understands. A name outside this list is REFUSED
+ * ({@link unknownErasureParams}): during a deploy where core-service is ahead of this service, a
+ * parameter that carries a promise (like the successor, which moves money) would otherwise be
+ * ignored by a 200 that anonymised what it was meant to move. Add a name here in the same change
+ * that makes the route act on it.
+ */
+export const ERASURE_KNOWN_PARAMS: readonly string[] = [ERASURE_SUCCESSOR_PARAM];
+
+/** The names in an erasure call's query that {@link ERASURE_KNOWN_PARAMS} does not list. */
+export function unknownErasureParams(query: unknown): string[] {
+  if (query === null || typeof query !== 'object') return [];
+  return Object.keys(query as Record<string, unknown>).filter(
+    (k) => !ERASURE_KNOWN_PARAMS.includes(k)
+  );
+}
+
+/**
  * The successor an erasure call names: null when it names none, the id when it names another live
  * account, and undefined when it is malformed (an empty or oversized string, an array, the erased
  * account itself, or an erased id) - which the route refuses, never guesses.
