@@ -321,13 +321,21 @@ class BackgroundWelcomeAnswerTest {
 
     /** A phone behind its group tells the server; every other refusal is someone else's state or a fault. */
     @Test
-    fun `only the two behind-its-group prepare refusals are reported to the server`() {
-        listOf("catch-up-too-far", "queued-frame-would-strand").forEach {
-            assertTrue(it, BackgroundWelcomeAnswer.prepareRefusalIsReported(it))
+    fun `only the behind-its-group refusals are reported to the server`() {
+        listOf("catch-up-too-far", "queued-frame-would-strand", "epoch_mismatch", "queued_frame_would_strand").forEach {
+            assertTrue(it, BackgroundWelcomeAnswer.refusalIsReported(it))
         }
-        listOf("newcomer", "foreground-active", "warm-process", "commit-pending", "evicted-in-catch-up", "state-absent", null).forEach {
-            assertTrue("$it", !BackgroundWelcomeAnswer.prepareRefusalIsReported(it))
+        listOf("newcomer", "foreground-active", "warm-process", "commit-pending", "evicted-in-catch-up", "state-absent", "concurrent_commit", "not_a_member", null).forEach {
+            assertTrue("$it", !BackgroundWelcomeAnswer.refusalIsReported(it))
         }
+    }
+
+    @Test
+    fun `a commit the gate refused as stale or stranding is reported, any other outcome is not`() {
+        assertEquals("epoch_mismatch", BackgroundWelcomeAnswer.commitRefusalToReport(Outcome.Refused(Refusal.EPOCH_MISMATCH, "epoch_mismatch", 9)))
+        assertEquals("queued_frame_would_strand", BackgroundWelcomeAnswer.commitRefusalToReport(Outcome.Refused(Refusal.QUEUED_FRAME_WOULD_STRAND, "queued_frame_would_strand", 9)))
+        assertEquals(null, BackgroundWelcomeAnswer.commitRefusalToReport(Outcome.Refused(Refusal.CONCURRENT_COMMIT, "concurrent_commit", 9)))
+        assertEquals(null, BackgroundWelcomeAnswer.commitRefusalToReport(Outcome.Unknown(null)))
     }
 
     /** THE BLOCKER OF #5360: the report must come after the release, or a woken device meets the lock held. */
@@ -335,34 +343,38 @@ class BackgroundWelcomeAnswerTest {
     fun `a reportable refusal is reported only after the add-lock is released`() {
         val order = mutableListOf<String>()
         BackgroundWelcomeAnswer.releaseThenReport(
-            release = { order += "release" },
+            release = { order += "release"; true },
             reason = "catch-up-too-far",
             report = { order += "report:$it" },
+            onNotReleased = { order += "accuse:$it" },
         )
         assertEquals(listOf("release", "report:catch-up-too-far"), order)
+    }
+
+    @Test
+    fun `a failed release reports nothing and accuses`() {
+        val order = mutableListOf<String>()
+        BackgroundWelcomeAnswer.releaseThenReport({ order += "release"; false }, "epoch_mismatch", { order += "report" }, { order += "accuse:$it" })
+        assertEquals(listOf("release", "accuse:epoch_mismatch"), order)
     }
 
     @Test
     fun `nothing is reported for an ordinary refusal or none, but the lock is still released`() {
         listOf("newcomer", null).forEach { reason ->
             val order = mutableListOf<String>()
-            BackgroundWelcomeAnswer.releaseThenReport({ order += "release" }, reason) { order += "report" }
+            BackgroundWelcomeAnswer.releaseThenReport({ order += "release"; true }, reason, { order += "report" }, { order += "accuse" })
             assertEquals("$reason", listOf("release"), order)
         }
     }
 
     @Test
-    fun `the report still goes out when the release throws`() {
+    fun `a release that throws reports nothing`() {
         val order = mutableListOf<String>()
         try {
-            BackgroundWelcomeAnswer.releaseThenReport(
-                release = { order += "release"; throw IllegalStateException("net") },
-                reason = "queued-frame-would-strand",
-                report = { order += "report" },
-            )
+            BackgroundWelcomeAnswer.releaseThenReport({ throw IllegalStateException("net") }, "queued_frame_would_strand", { order += "report" }, { order += "accuse" })
         } catch (e: IllegalStateException) {
             order += "thrown"
         }
-        assertEquals(listOf("release", "report", "thrown"), order)
+        assertEquals(listOf("thrown"), order)
     }
 }

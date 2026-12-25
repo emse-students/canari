@@ -92,19 +92,19 @@ stale phone's app (charter principle 2).
   the committer, so a current device is the right answer). (2) The phone's own `catch-up-too-far` and
   `queued-frame-would-strand` prepare refusals happen BEFORE any commit, so the server saw nothing: the service
   now reports them on `POST mls/push/admission-refused` (PushSecret, caller must be an admitted member, `refusal`
-  an allowlist, `PHONE_ADMISSION_REFUSALS` here and `BackgroundWelcomeAnswer.REPORTED_PREPARE_REFUSALS` there).
+  an allowlist of four tokens, `PHONE_ADMISSION_REFUSALS` here and `BackgroundWelcomeAnswer.REPORTED_REFUSALS` there).
   The route calls `renotifyAfterPhoneRefusal`, which reads the server epoch from the group row (never from the
   phone, so the once-per-epoch claim cannot be forged open) and calls the same `renotifyCurrentMembersOfStaleAdd`.
   **The order is the guarantee.** The refusing phone holds the group's add-lock while it settles, and a woken
   device that asks for it meanwhile reads `acquired=false` and DROPS the request, with the claim already spent.
-  So the phone sends the report only AFTER its release (`BackgroundWelcomeAnswer.releaseThenReport`, tested on
-  the JVM), and for the refusals the SERVER sees (`epoch_mismatch`, `queued_frame_would_strand`) the route frees
-  the refuser's add-lock itself, by owner, strictly before the wake, in one background task. Chosen over
-  "the woken device retries once after the holder's release", which needs a wait with no signal to end it (a
-  clock); freeing is safe because the refused commit changed nothing and the phone's later release by token
-  finds nothing to free. If the free fails the wake is skipped and the claim stays untaken. The route answers
-  at once and wakes in the background; a wake that reached nobody releases its claim, so a later report at the
-  same epoch may wake again, bounded by the throttler.
+  So the phone reports ONLY AFTER its own release by token succeeded (`BackgroundWelcomeAnswer.releaseThenReport`,
+  tested on the JVM); a failed release reports nothing and logs at error, and the request waits for the phone's
+  app as before. The route is the ONLY waker: `send-welcome-and-commit` no longer wakes on `epoch_mismatch` or
+  `queued_frame_would_strand` itself (its only caller is this Android path; the web and iOS go through the JWT
+  commit route, which never woke). A server-side release was tried and refused on review: it can only release
+  by owner, which would delete a newer acquisition of the same device (a foreground's) in the middle of its
+  Add. The route answers at once and wakes in the background; a wake that reached nobody releases its claim,
+  so a later report at the same epoch may wake again, bounded by the throttler.
   The report is best effort and not retried: a lost one leaves the request to the phone's app, as before; the
   phone repeats it only when the ask is replayed, and the claim makes that at most one wake per epoch.
 - **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a

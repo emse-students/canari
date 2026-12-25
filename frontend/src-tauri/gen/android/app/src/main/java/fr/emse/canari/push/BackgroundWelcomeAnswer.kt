@@ -222,29 +222,42 @@ object BackgroundWelcomeAnswer {
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
     /**
-     * The prepare refusals the server must be TOLD (`POST mls/push/admission-refused`): this phone is behind
-     * its group and refused before any commit was sent, so the server saw nothing and the request would
-     * wait for this phone's app. Telling it lets the group's current devices answer now. Mirrors the
-     * server's `PHONE_ADMISSION_REFUSALS` allowlist; every other refusal is someone else's state or a fault.
+     * The refusals the server must be TOLD (`POST mls/push/admission-refused`): this phone is behind its group,
+     * so the request would wait for its app. The two prepare refusals (`catch-up-too-far`,
+     * `queued-frame-would-strand`, before any commit) AND the two commit-time 409s of the gate
+     * (`epoch_mismatch`, `queued_frame_would_strand`). The server no longer wakes on its own for the latter:
+     * it cannot know when this phone's add-lock is released, only the phone can. Mirrors the server's
+     * `PHONE_ADMISSION_REFUSALS`; every other refusal is someone else's state or a fault.
      */
-    val REPORTED_PREPARE_REFUSALS = setOf("catch-up-too-far", "queued-frame-would-strand")
+    val REPORTED_REFUSALS = setOf(
+        "catch-up-too-far", "queued-frame-would-strand",
+        Refusal.EPOCH_MISMATCH.token, Refusal.QUEUED_FRAME_WOULD_STRAND.token,
+    )
 
-    /** True when a prepare refusal [token] is one the server is told about ([REPORTED_PREPARE_REFUSALS]). */
-    fun prepareRefusalIsReported(token: String?): Boolean = token in REPORTED_PREPARE_REFUSALS
+    /** True when a refusal [token] is one the server is told about ([REPORTED_REFUSALS]). */
+    fun refusalIsReported(token: String?): Boolean = token in REPORTED_REFUSALS
+
+    /** The token to report for a commit the gate refused, or null when the refusal is not one the server is told. */
+    fun commitRefusalToReport(outcome: Outcome): String? =
+        (outcome as? Outcome.Refused)?.reason?.token?.takeIf { refusalIsReported(it) }
 
     /**
-     * THE ORDER, as a function so a test can hold it: the add-lock is released FIRST, and only then is a
-     * [reportable][prepareRefusalIsReported] refusal reported. The report wakes other devices, which ask for the
-     * lock at once; reporting while it is still held makes them read `acquired=false` and drop the request, with
-     * the server's once-per-epoch claim spent. The report runs even if the release throws (the exception then
-     * propagates): the lock's TTL bounds a stuck lock, and the woken device is told by its own acquire.
+     * THE ORDER, as a function so a test can hold it: the add-lock is released FIRST (by this phone's own
+     * token), and a [reportable][refusalIsReported] refusal is reported ONLY IF that release succeeded. The
+     * report wakes other devices, which ask for the lock at once; reporting while it is held makes them read
+     * `acquired=false` and drop the request, with the server's once-per-epoch claim spent. A failed release
+     * reports nothing and says so through [onNotReleased] (the lock's expiry bounds it; the request waits for
+     * this phone's app, as before). A release that throws propagates and reports nothing.
      */
-    fun releaseThenReport(release: () -> Unit, reason: String?, report: (String) -> Unit) {
-        try {
-            release()
-        } finally {
-            if (reason != null && prepareRefusalIsReported(reason)) report(reason)
-        }
+    fun releaseThenReport(
+        release: () -> Boolean,
+        reason: String?,
+        report: (String) -> Unit,
+        onNotReleased: (String) -> Unit,
+    ) {
+        val released = release()
+        if (reason == null || !refusalIsReported(reason)) return
+        if (released) report(reason) else onNotReleased(reason)
     }
 
     /**

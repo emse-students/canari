@@ -7033,6 +7033,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 requesterUserId, requesterDeviceId,
                 welcomePayload, ratchetTree, commitPayload, baseEpoch, groupInfo,
             )
+            // A commit the gate refused because this phone is behind (`epoch_mismatch`, a strand) is reported
+            // like a prepare refusal, after the release: the server no longer wakes on its own.
+            BackgroundWelcomeAnswer.commitRefusalToReport(outcome)?.let { refusalToReport = it }
             val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId " +
                 BackgroundWelcomeAnswer.describe(outcome, baseEpoch)
 
@@ -7083,6 +7086,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 release = { releaseAddLock(ctx, secret, groupId, hold.token) },
                 reason = refusalToReport,
                 report = { reportAdmissionRefused(ctx, secret, groupId, requesterUserId, requesterDeviceId, it) },
+                onNotReleased = {
+                    Log.e(TAG, "processWelcomeRequestBackground: add-lock NOT released for group=$groupId, so the refusal ($it) is NOT reported - the request waits for this phone's app") // log-safe: a group id and a refusal token
+                },
             )
             Log.d(TAG, "processWelcomeRequestBackground: Redis lock released for group=$groupId")
             // 7. Opportunistic: this device may also have pending messages - try to send them
@@ -7094,7 +7100,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
     /**
      * Tells the server this phone refused a welcome request on its own ([reason], one of
-     * [BackgroundWelcomeAnswer.REPORTED_PREPARE_REFUSALS]), so it wakes the group's other current devices
+     * [BackgroundWelcomeAnswer.REPORTED_REFUSALS]), so it wakes the group's other current devices
      * (`POST mls/push/admission-refused`, PushSecret). Best effort and never retried here: the server
      * answers once per epoch, and a lost report leaves the request to this phone's app as before.
      */
@@ -7120,7 +7126,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         } else if (status !in 200..299) {
             Log.w(TAG, "reportAdmissionRefused: HTTP $status for group=$groupId reason=$reason - nobody re-notified")
         } else {
-            Log.d(TAG, "reportAdmissionRefused: group=$groupId woken=${json?.optInt("woken")} (${json?.optString("reason")})")
+            Log.d(TAG, "reportAdmissionRefused: group=$groupId reported, the wake runs on the server")
         }
     }
 
@@ -7174,8 +7180,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * Releases the Redis add-lock via the PushSecret endpoint: the acquisition [token] names, or - with
      * no token, from a server that predates it - any lock of this device (the legacy release).
      */
-    private fun releaseAddLock(ctx: PushContext, secret: String, groupId: String, token: String?) {
-        try {
+    private fun releaseAddLock(ctx: PushContext, secret: String, groupId: String, token: String?): Boolean {
+        return try {
             val url  = URL("${ctx.baseUrl}/api/mls/push/release-add-lock")
             val body = JSONObject().apply {
                 put("userId", ctx.userId)
@@ -7195,11 +7201,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 conn.outputStream.use { it.write(body.toByteArray()) }
                 val code = conn.responseCode
                 Log.d(TAG, "releaseAddLock: HTTP $code group=$groupId by=${if (token != null) "token" else "owner-legacy"}")
+                code in 200..299
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
             Log.e(TAG, "releaseAddLock: exception: ${e.javaClass.simpleName}")
+            false
         }
     }
 

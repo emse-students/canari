@@ -242,80 +242,22 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     });
     expect(sendWelcome).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
-    // THE STALE PHONE IS NOT THE ONLY ONE ASKED: the group's current devices are re-woken, with the
-    // refusing device and the requester named so the service can exclude both.
-    expect(renotify).toHaveBeenCalledWith(
-      'g1',
-      { userId: 'u1', deviceId: 'd1' },
-      { userId: 'u2', deviceId: 'd2' },
-      9,
-      expect.any(String)
-    );
   });
 
-  it('frees the refuser add-lock BEFORE waking anyone (a woken device must not find it held)', async () => {
-    const order: string[] = [];
-    redisEval.mockImplementation(async () => {
-      order.push('release');
-      return 1;
-    });
-    renotify.mockImplementation(async () => {
-      order.push('wake');
-      return { woken: 1, reason: 'woken' };
-    });
-    validateCommit.mockResolvedValue({
-      accepted: false,
-      reason: 'epoch_mismatch',
-      currentEpoch: 9,
-    });
+  it.each(['epoch_mismatch', 'queued_frame_would_strand'])(
+    'wakes nobody and frees no lock on a %s refusal: the phone reports after its own release',
+    async (reason) => {
+      validateCommit.mockResolvedValue({ accepted: false, reason, currentEpoch: 9 });
 
-    await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
-    await new Promise((r) => setImmediate(r));
+      const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+      await new Promise((r) => setImmediate(r));
 
-    expect(order).toEqual(['release', 'wake']);
-  });
-
-  it('wakes nobody when the refuser add-lock could not be freed (it would be met held)', async () => {
-    redisEval.mockRejectedValue(new Error('redis down'));
-    validateCommit.mockResolvedValue({
-      accepted: false,
-      reason: 'epoch_mismatch',
-      currentEpoch: 9,
-    });
-
-    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
-    await new Promise((r) => setImmediate(r));
-
-    expect(refusal.status).toBe(409);
-    expect(renotify).not.toHaveBeenCalled();
-  });
-
-  it('answers the 409 all the same when the re-notification rejects unexpectedly', async () => {
-    validateCommit.mockResolvedValue({
-      accepted: false,
-      reason: 'epoch_mismatch',
-      currentEpoch: 9,
-    });
-    renotify.mockRejectedValue(new Error('boom'));
-
-    const refusal = await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
-    await new Promise((r) => setImmediate(r));
-
-    expect(refusal.status).toBe(409);
-    expect(renotify).toHaveBeenCalledTimes(1);
-  });
-
-  it('re-notifies nobody for a refusal that is not a stale base', async () => {
-    validateCommit.mockResolvedValue({
-      accepted: false,
-      reason: 'concurrent_commit',
-      currentEpoch: 7,
-    });
-
-    await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
-
-    expect(renotify).not.toHaveBeenCalled();
-  });
+      expect(refusal.status).toBe(409);
+      expect(renotify).not.toHaveBeenCalled();
+      // No server-side release: an owner release would delete a newer acquisition of the device.
+      expect(redisEval).not.toHaveBeenCalled();
+    }
+  );
 
   it('answers a commit racing another with 409 and a typed concurrent_commit', async () => {
     validateCommit.mockResolvedValue({
@@ -446,14 +388,6 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       body: { status: 'rejected', reason: 'queued_frame_would_strand', currentEpoch: 7 },
     });
     expect(sendWelcome).not.toHaveBeenCalled();
-    // THE STRANDED DEVICE IS THE COMMITTER: a current device is the right answer here too.
-    expect(renotify).toHaveBeenCalledWith(
-      'g1',
-      { userId: 'u1', deviceId: 'd1' },
-      { userId: 'u2', deviceId: 'd2' },
-      7,
-      expect.any(String)
-    );
   });
 
   describe('mls/push/admission-refused (the phone refused before sending a commit)', () => {
@@ -466,7 +400,12 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       refusal: 'catch-up-too-far',
     };
 
-    it.each(['catch-up-too-far', 'queued-frame-would-strand'])(
+    it.each([
+      'catch-up-too-far',
+      'queued-frame-would-strand',
+      'epoch_mismatch',
+      'queued_frame_would_strand',
+    ])(
       'wakes the current devices for %s, naming the refusing device and the requester',
       async (refusal) => {
         const res = await controller.reportAdmissionRefusedPush(AUTH, { ...report, refusal });
