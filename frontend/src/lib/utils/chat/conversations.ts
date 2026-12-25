@@ -28,6 +28,7 @@ import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { holdsGroupState } from './groupUsability';
+import { directTreeVerdict } from './directTree';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
@@ -1330,7 +1331,10 @@ export async function mergeDirectConversationDuplicates(
   deviceKeyB64: string,
   storage: IStorage,
   log: (msg: string) => void,
-  mlsService: Pick<IMlsService, 'deleteGroupOnServer' | 'getUserGroups'>
+  mlsService: Pick<
+    IMlsService,
+    'deleteGroupOnServer' | 'getUserGroups' | 'getGroupMemberIdentities'
+  >
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();
   for (const meta of convMetas) {
@@ -1351,13 +1355,28 @@ export async function mergeDirectConversationDuplicates(
   // push is stored `self::sender` - the same name as the real 1:1 with that sender (owner, iOS
   // `1.8.5`, 2026-12-03). Asked only when a pair exists; only a row the list names a 1:1 may fold,
   // and no answer folds nothing this boot.
-  const pairs = [...directByPeer.values()].filter((metas) => metas.length > 1);
+  const pairs = [...directByPeer.entries()].filter(([, metas]) => metas.length > 1);
   const serverKinds =
     pairs.length > 0 ? await serverKindsOf(mlsService, userId, pairs.length, log) : null;
 
   const mergedAway = new Set<string>();
-  for (const candidates of serverKinds ? pairs : []) {
-    const metas = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+  for (const [pairPeer, candidates] of serverKinds ? pairs : []) {
+    const serverDirect = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+    // THE TREE IS THE SECOND WITNESS (review of #5363): the server's list and a stored name are the
+    // same server's word, so a fold - which moves rows and deletes a group on the server - also
+    // requires each candidate's own MLS tree to be this account plus THIS peer. A tree that is
+    // foreign or unreadable keeps its row out of the fold (an unreadable one is retried next boot).
+    const metas: ConversationMeta[] = [];
+    for (const m of serverDirect) {
+      const verdict = await directTreeVerdict(mlsService, m.id, userId);
+      if (verdict.state === 'confirmed' && verdict.peer === pairPeer) {
+        metas.push(m);
+      } else {
+        log(
+          `[DM_MERGE] ${m.id.slice(0, 8)}... is listed as a 1:1 with ${pairPeer.slice(0, 8)}... but its tree does not confirm that peer (${verdict.state}) - not a fold candidate`
+        );
+      }
+    }
     for (const m of candidates) {
       const kind = serverKinds!.get(m.id);
       const reportKey = `${userId.toLowerCase()}|${m.id}`;
@@ -2045,7 +2064,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             if (row?.isGroup === false && row.kind !== 'self') {
               // Repair a DM whose peer identity is corrupted: either misclassified as a group,
               // or stored as direct but with a missing/self peer (legacy self-only group name).
-              // resolveDirectPeerId falls back to the authoritative roster when the name is unusable.
+              // The joined MLS tree (directTreeVerdict) confirms the type and the peer.
               const self = ctx.userId.toLowerCase();
               const currentPeer = (existingConvo.directPeerId ?? '').toLowerCase();
               const needsRepair =
@@ -2053,26 +2072,28 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
                 !currentPeer ||
                 currentPeer === self;
               if (needsRepair) {
-                const peer = await replayMeter.time(
+                // THE TREE DECIDES TYPE AND PEER, never the server's name (review of #5363): the
+                // server's `isGroup` flag and the stored name only make the row a candidate. A
+                // `foreign` tree changes nothing; an unreadable one leaves the row for a later pass.
+                const verdict = await replayMeter.time(
                   'repair',
-                  () =>
-                    resolveDirectPeerId(
-                      ctx.mlsService,
-                      meta.id,
-                      row.name ?? meta.name,
-                      ctx.userId,
-                      ctx.log
-                    ),
+                  () => directTreeVerdict(ctx.mlsService, meta.id, ctx.userId),
                   meta.id
                 );
-                // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the roster
-                // was being asked, and spreading the copy read before it would erase that message.
+                const peer = verdict.state === 'confirmed' ? verdict.peer : null;
+                if (!peer) {
+                  ctx.log(
+                    `[RESTORE] DM repair of ${meta.id} left as it is - its tree does not confirm a 1:1 (${verdict.state})`
+                  );
+                }
+                // RE-READ AFTER THE AWAIT: a live delivery may have written this row while the tree
+                // was being read, and spreading the copy read before it would erase that message.
                 const latest = ctx.conversations.get(meta.id);
                 if (!latest) {
                   // Every swallowed branch logs: the row left the map while its roster was asked
                   // (a leave, a delete or an account switch), so there is nothing left to repair.
                   ctx.log(
-                    `[RESTORE] DM repair skipped for ${meta.id} - the conversation vanished while its peer was resolved`
+                    `[RESTORE] DM repair skipped for ${meta.id} - the conversation vanished while its tree was read`
                   );
                 } else if (peer && peer !== self) {
                   ctx.conversations.set(meta.id, {

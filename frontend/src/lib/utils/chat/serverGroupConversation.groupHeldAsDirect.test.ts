@@ -177,6 +177,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       store,
       (l) => lines.push(l),
       {
+        getGroupMemberIdentities: async () => [ME, PEER],
         deleteGroupOnServer,
         getUserGroups: async () => [
           { groupId: GROUP_ID, name: '', isGroup: true },
@@ -205,6 +206,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       store,
       () => {},
       {
+        getGroupMemberIdentities: async () => [ME, PEER],
         deleteGroupOnServer,
         getUserGroups: async () => [
           { groupId: LATE_GROUP, name: '', isGroup: true },
@@ -228,7 +230,11 @@ describe('the boot merge never folds a group the server lists as one', () => {
       'k',
       store,
       (l) => first.push(l),
-      { deleteGroupOnServer, getUserGroups: async () => [] }
+      {
+        deleteGroupOnServer,
+        getGroupMemberIdentities: async () => [],
+        getUserGroups: async () => [],
+      }
     );
     expect(kept.map((m) => m.id).sort()).toEqual([DM_ID, GROUP_ID].sort());
     expect(deleteGroupOnServer).not.toHaveBeenCalled();
@@ -237,6 +243,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
 
     const second: string[] = [];
     await mergeDirectConversationDuplicates(metas(), ME, 'k', store, (l) => second.push(l), {
+      getGroupMemberIdentities: async () => [ME, PEER],
       deleteGroupOnServer,
       getUserGroups: async () => [],
     });
@@ -248,6 +255,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
     const deleteGroupOnServer = vi.fn(async () => {});
     const lines: string[] = [];
     await mergeDirectConversationDuplicates(metas(), ME, 'k', store, (l) => lines.push(l), {
+      getGroupMemberIdentities: async () => [ME, PEER],
       deleteGroupOnServer,
       getUserGroups: async () => {
         throw new TypeError('Failed to fetch');
@@ -261,6 +269,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
     const store = storage();
     const deleteGroupOnServer = vi.fn(async () => {});
     const kept = await mergeDirectConversationDuplicates(metas(), ME, 'k', store, () => {}, {
+      getGroupMemberIdentities: async () => [ME, PEER],
       deleteGroupOnServer,
       getUserGroups: async () => [
         { groupId: GROUP_ID, name: NAME, isGroup: false },

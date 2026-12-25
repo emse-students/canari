@@ -2258,6 +2258,16 @@ async function upsertConversation(
       );
       isDirect = false;
       directPeerId = '';
+      // A row discovery already drew as a DM for this group is NOT a DM on a `foreign` tree: it is
+      // re-typed as a group, as the self path does above. An UNREADABLE tree is transient and only
+      // leaves the row as it is.
+      const drawn = conversations.get(joinedGroupId);
+      if (verdict.state === 'foreign' && drawn?.conversationType === 'direct') {
+        conversations.set(joinedGroupId, retypedAsGroup(drawn));
+        deps.log(
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... was drawn as a DM but its tree is not this account plus one peer - its row is re-typed as a group`
+        );
+      }
     }
   }
 
@@ -2379,11 +2389,15 @@ async function upsertConversation(
       conversations.set(newConvoKey, updated);
     }
   } else {
+    // A row already held under this group (drawn as a DM with another peer than the tree's) keeps
+    // its watermarks, floor and sort key: the identity changes, the row is not rebuilt from nothing.
+    const prior = conversations.get(joinedGroupId);
     conversations.set(
       newConvoKey,
       buildConversationRow({
         id: joinedGroupId,
         lifecycle: 'active',
+        ...(prior ? { existing: prior } : {}),
         identity: {
           conversationType: isDirect ? 'direct' : 'group',
           contactName: displayName,

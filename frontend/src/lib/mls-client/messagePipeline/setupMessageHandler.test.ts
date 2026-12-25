@@ -440,7 +440,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       const mls = deps.mlsService as any;
       mls.getGroupMeta = vi.fn().mockResolvedValue(meta);
       // A DM Welcome is confirmed by the joined group's tree, never by the server's name.
-      mls.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree ?? ['user-a', 'peer-user']);
+      mls.getGroupMemberIdentities = vi.fn(async (g: string) =>
+        g === dmGroup ? (tree ?? ['user-a', 'peer-user']) : []
+      );
       if (tree) mls.getLocalGroups = vi.fn().mockReturnValue([dmGroup]);
       mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
       if (installsOnWelcome) {
@@ -986,6 +988,64 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         await onMsg('alice', new Uint8Array([1]), dmGroup, true);
         expect(deps.conversations.get(olderDmGroup)?.directPeerId).toBe('alice');
         expect(deps.conversations.get(dmGroup)?.conversationType).not.toBe('direct');
+      });
+
+      it('a foreign Welcome onto a row discovery drew as a DM with alice re-types it as a group, no directPeerId', async () => {
+        const drawn = emptyConversation(dmGroup, {
+          lifecycle: 'pending',
+          conversationType: 'direct',
+          directPeerId: 'alice',
+          contactName: 'alice',
+        });
+        const deps = await deliverDmWelcome(
+          [[dmGroup, drawn]],
+          {},
+          forged,
+          ['user-a', 'x', 'y'],
+          true
+        );
+        const row = deps.conversations.get(dmGroup);
+        expect(row?.conversationType).toBe('group');
+        expect(row?.directPeerId).toBeUndefined();
+      });
+
+      it('a row drawn as a DM with alice whose tree holds mallory keeps its watermarks and is a DM with mallory', async () => {
+        const drawn = emptyConversation(dmGroup, {
+          lifecycle: 'pending',
+          conversationType: 'direct',
+          directPeerId: 'alice',
+          contactName: 'alice',
+          historyFloor: 1234,
+        });
+        const deps = await deliverDmWelcome(
+          [[dmGroup, drawn]],
+          {},
+          forged,
+          ['user-a', 'mallory'],
+          true
+        );
+        const row = deps.conversations.get(dmGroup);
+        expect(row?.directPeerId).toBe('mallory');
+        expect(row?.historyFloor).toBe(1234);
+      });
+
+      it("the tree read is the JOINED group's, even when processWelcome returns another id than the envelope", async () => {
+        const joinedElsewhere = '66666666-6666-4666-8666-666666666666';
+        const deps = baseDeps({
+          conversations: createTestConversations([[olderDmGroup, realDm()]]),
+        });
+        const mls = deps.mlsService as any;
+        mls.getGroupMeta = vi.fn().mockResolvedValue(forged);
+        mls.getGroupMemberIdentities = vi.fn(async (g: string) =>
+          g === joinedElsewhere ? ['user-a', 'mallory', 'eve'] : ['user-a', 'alice']
+        );
+        mls.processWelcome = vi.fn().mockResolvedValue(joinedElsewhere);
+        mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+        setupMessageHandler(deps as any);
+        const onMsg = mls.onMessage.mock.calls[0][0];
+        await onMsg('alice', new Uint8Array([1]), dmGroup, true);
+        expect(deps.conversations.get(olderDmGroup)?.directPeerId).toBe('alice');
+        expect(mls.getGroupMemberIdentities).not.toHaveBeenCalledWith(dmGroup);
       });
 
       it('control: the real peer in the tree still adopts the live row', async () => {

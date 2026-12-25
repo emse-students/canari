@@ -48,6 +48,7 @@ function makeMlsService(getGroupMetaImpl: (id: string) => unknown): IMlsService 
   return {
     getGroupMeta: vi.fn().mockImplementation((id: string) => Promise.resolve(getGroupMetaImpl(id))),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
+    getGroupMemberIdentities: vi.fn().mockResolvedValue([ME, PEER]),
     // Every id of this file is a 1:1 on the server: a fold is allowed only on that word.
     getUserGroups: vi.fn().mockResolvedValue(
       [PRED_ID, SUCC_ID, IND_A, IND_B, TOMB_ID, FRESH_ID].map((groupId) => ({
@@ -103,6 +104,29 @@ describe('mergeDirectConversationDuplicates', () => {
     // deleteGroupOnServer MUST be called to prevent resurrection via discoverMissingGroups
     expect((mls.deleteGroupOnServer as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
     expect((mls.deleteGroupOnServer as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(IND_B);
+  });
+
+  it('never folds a group whose own MLS tree does not hold the pair peer, whatever the server lists (review of #5363)', async () => {
+    const storage = makeStorage();
+    const mls = makeMlsService(() => null);
+    // IND_B is listed as a 1:1 with PEER, but its tree is this account plus a stranger.
+    (mls.getGroupMemberIdentities as ReturnType<typeof vi.fn>).mockImplementation(
+      async (id: string) =>
+        id === IND_B ? [ME, 'cccc0000-0000-0000-0000-000000000000'] : [ME, PEER]
+    );
+
+    const result = await mergeDirectConversationDuplicates(
+      [makeMeta(IND_B, 500), makeMeta(IND_A, 1000)],
+      ME,
+      'pin',
+      storage,
+      () => {},
+      mls
+    );
+
+    expect(result.map((c) => c.id).sort()).toEqual([IND_A, IND_B].sort());
+    expect(storage.deleteConversation).not.toHaveBeenCalled();
+    expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
   });
 });
 

@@ -142,6 +142,8 @@ async function boot(device: Device, server: Server): Promise<string[]> {
       // The server lists every row of the pair as the 1:1 it is: a fold is allowed only on its word.
       getUserGroups: async () =>
         device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
+      // Every tree is this account plus the pair's peer: the second witness of a fold.
+      getGroupMemberIdentities: async () => [device.userId, device.peerId],
       deleteGroupOnServer: async (id: string) => {
         const failure = server.failing.get(id);
         if (failure) throw failure();
@@ -489,6 +491,7 @@ describe('a crossed DM pair - queued outbox messages follow the fold', () => {
         {
           getUserGroups: async () =>
             device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
+          getGroupMemberIdentities: async () => [device.userId, device.peerId],
           deleteGroupOnServer: async (id: string) => void server.deleted.push(id),
         } as unknown as IMlsService
       );
