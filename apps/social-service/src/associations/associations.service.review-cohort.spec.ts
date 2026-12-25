@@ -5,6 +5,7 @@ import type { PartnershipsService } from './partnerships.service';
 import type { FollowsService } from '../follows/follows.service';
 import type { UserTagService } from '../users/user-tag.service';
 import type { UserProfileService } from './user-profile.service';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * A REVIEW ACCOUNT HAS NO PUBLIC IDENTITY, AND A PROFILE SHOWS NOTHING ACROSS THE BOUNDARY
@@ -163,7 +164,8 @@ describe('association profiles and rosters and the review cohort', () => {
       {} as FollowsService,
       {} as UserTagService,
       { listMemberships, listRoleHistory } as unknown as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, listMemberships, listRoleHistory };
   }

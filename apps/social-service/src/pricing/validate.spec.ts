@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { TEST_GRID } from '../grid/grid.fixture';
 import {
   AUDIENCE_COTISATION_BOTH_MODES,
   AUDIENCE_FORMATION_UNKNOWN,
@@ -17,7 +18,11 @@ import {
  * and were saved without complaint.
  */
 describe('criteria validation', () => {
-  const ctx: CriteriaContext = { tierKeys: [], questions: new Map() };
+  const ctx: CriteriaContext = {
+    formations: TEST_GRID.formations.map((f) => f.slug),
+    tierKeys: [],
+    questions: new Map(),
+  };
   /** Derived, never hard-coded: asserting a literal year would make this test expire. */
   const THIS_YEAR = new Date().getFullYear();
 
@@ -66,7 +71,7 @@ describe('criteria validation', () => {
 
   // Owner, 2026-10-30: "ne detient pas", validated exactly as "detient" is.
   describe('a cotisation criterion NOT held', () => {
-    const tiered: CriteriaContext = { tierKeys: [null, 'bde'], questions: new Map() };
+    const tiered: CriteriaContext = { ...ctx, tierKeys: [null, 'bde'] };
     const parse = (raw: unknown, c: CriteriaContext = tiered) =>
       parseAudienceCondition(raw, c, 'submitCondition');
 

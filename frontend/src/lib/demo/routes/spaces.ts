@@ -80,3 +80,19 @@ get('/api/channels/:channelId/read-marks', () => ({}));
 get('/api/channels/:channelId/messages', () => []);
 get('/api/channels/workspaces/:id/nicknames', () => []);
 get<ChannelMemberDto[]>('/api/channels/:channelId/members', () => workspaceMembers());
+
+// The campus grid the app reads at boot (campuses and the formations attached to them). The demo
+// answers the six production couples so every screen that lists a formation has data to show.
+get('/api/public/campus-grid', () => ({
+  campuses: [
+    { slug: 'saint-etienne', label: 'Saint-Étienne' },
+    { slug: 'gardanne', label: 'Gardanne' },
+  ],
+  formations: [
+    { slug: 'ICM', label: 'ICM', campuses: ['saint-etienne'] },
+    { slug: 'FISA', label: 'FISA', campuses: ['saint-etienne'] },
+    { slug: 'PDIS', label: 'PDIS', campuses: ['saint-etienne'] },
+    { slug: 'ISMIN', label: 'ISMIN', campuses: ['gardanne'] },
+    { slug: 'Autre', label: 'Autre', campuses: ['saint-etienne', 'gardanne'] },
+  ],
+}));

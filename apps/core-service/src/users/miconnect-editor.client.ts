@@ -105,6 +105,25 @@ interface FlowChallenge {
   response_errors?: Record<string, { string: string }[]>;
 }
 
+/** The prompt's error messages of a flow answer, flattened (the refusal's `refused:<code>:` line is one). */
+function flowErrors(answer: FlowChallenge): string[] {
+  return Object.values(answer.response_errors ?? {})
+    .flat()
+    .map((e) => e.string);
+}
+
+/** The slug of MiConnect's grid write flow (85-campus-grid.yaml), the editor token's second write path. */
+export const GRID_WRITE_FLOW = 'miconnect-grid-write';
+
+/**
+ * The campus and formation grid as Canari publishes it (`GET /api/public/campus-grid`) and MiConnect
+ * stores it: the one document, the same bytes' meaning on both sides.
+ */
+export interface CampusGridPayload {
+  campuses: { slug: string; label: string }[];
+  formations: { slug: string; label: string; campuses: string[] }[];
+}
+
 /**
  * Reads and writes a person at the source of truth: authentik, through the service account
  * `miconnect-canari-editor` (infrastructure/authentik/blueprints/80-profile-editor.yaml), whose role
@@ -189,9 +208,7 @@ export class MiconnectEditorClient {
       );
       return;
     }
-    const said = Object.values(answer.response_errors ?? {})
-      .flat()
-      .map((e) => e.string);
+    const said = flowErrors(answer);
     const refusal = writeRefusalOf(said);
     const line =
       `[PROFILE_EDIT] MiConnect's write flow did not write ${uuid.slice(0, 8)}: ` +
@@ -203,6 +220,44 @@ export class MiconnectEditorClient {
       refusal
         ? `write refused: ${refusal}`
         : `write flow answered ${answer.component ?? 'nothing'}`,
+      refusal
+    );
+  }
+
+  /**
+   * PUSHES the campus and formation grid into MiConnect (WP-D1b, owner 2026-12-24: "Canari pousse la
+   * grille dans MiConnect"). One POST to the flow `miconnect-grid-write` (85-campus-grid.yaml), whose
+   * policy validates the document and writes it as the `grid` attribute of the group
+   * `canari-campus-grid`; the enrolment's three expressions read that attribute from authentik's own
+   * database and make no call to Canari. Idempotent: the same grid twice leaves the same attribute.
+   *
+   * A refusal or any answer but the flow's end is a {@link ProfileEditUpstreamError} (typed, with the
+   * policy's stable refusal code), logged at error - the admin sees it on the settings screen and the
+   * daily drift report compares the stored copy with the public grid. Production only, like every write.
+   */
+  async writeGrid(grid: CampusGridPayload): Promise<void> {
+    const { baseUrl, token } = this.assertAvailable();
+    const url = `${baseUrl}/api/v3/flows/executor/${GRID_WRITE_FLOW}/?query=`;
+    const answer = await this.call<FlowChallenge>('POST', url, token, {
+      component: 'ak-stage-prompt',
+      grid: JSON.stringify(grid),
+    });
+    if (answer.component === 'xak-flow-redirect') {
+      this.logger.log(
+        `[CAMPUS_GRID] MiConnect holds the grid: ${grid.campuses.length} campus(es), ` +
+          `${grid.formations.length} formation(s)`
+      );
+      return;
+    }
+    const said = flowErrors(answer);
+    const refusal = writeRefusalOf(said);
+    this.logger.error(
+      `[CAMPUS_GRID] MiConnect's grid flow did not write the grid: ` +
+        `${answer.component ?? 'no component'}${said.length ? ` (${said.join(' | ')})` : ''}`
+    );
+    throw new ProfileEditUpstreamError(
+      null,
+      refusal ? `grid refused: ${refusal}` : `grid flow answered ${answer.component ?? 'nothing'}`,
       refusal
     );
   }

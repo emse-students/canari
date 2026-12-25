@@ -233,7 +233,9 @@ def enrol(username, name, page_one, page_two=None):
         assert second.get("component") != "ak-stage-prompt", (username, "a person with no cursus was asked for one", field_keys(second))
     else:
         assert second.get("component") == "ak-stage-prompt" and sorted(field_keys(second)) == sorted(PAGE_TWO), (username, "page 2", field_keys(second))
-        step(client, page_two)
+        done = step(client, page_two)
+        # The page-two answer says WHY nobody was created (a refused answer stays on the prompt, with its errors).
+        assert done.get("component") != "ak-stage-prompt", (username, "page 2 was refused", messages(done), done.get("fields"))
     user = User.objects.filter(username=username).first()
     assert user is not None, (username, "no user was created")
     return user
@@ -338,18 +340,58 @@ for source in (OAuthSource.objects.get(slug="cas-emse"), SAMLSource.objects.get(
 for gone in ("miconnect-enrollment-cas", "miconnect-enrollment-alumni"):
     assert not Flow.objects.filter(slug=gone).exists(), f"{gone} still exists"
 
+GRID = {
+    "campuses": [{"slug": "saint-etienne", "label": "Saint-Étienne"}, {"slug": "gardanne", "label": "Gardanne"}],
+    "formations": [
+        {"slug": "ICM", "label": "ICM", "campuses": ["saint-etienne"]},
+        {"slug": "ISMIN", "label": "ISMIN", "campuses": ["gardanne"]},
+        {"slug": "FISA", "label": "FISA", "campuses": ["saint-etienne"]},
+        {"slug": "PDIS", "label": "PDIS", "campuses": ["saint-etienne"]},
+        {"slug": "Autre", "label": "Autre", "campuses": ["saint-etienne", "gardanne"]},
+    ],
+}
+
+
+def publish_grid(grid):
+    """What Canari does on every admin change (WP-D1b): the grid becomes the `grid` attribute of the blueprint
+    group `canari-campus-grid`, which the enrolment's expressions read from authentik's own database. The write
+    path itself (the flow and its refusals) is proved by test-profile-editor.py; here the READ is."""
+    group = Group.objects.get(name="canari-campus-grid")
+    group.attributes = {} if grid is None else {"grid": grid}
+    group.save(update_fields=["attributes"])
+
+
+publish_grid(GRID)
 stub = None
 try:
     # A - a student: both pages, the legacy attributes still written for the old claims.
     user = enrol("e2e-a", "Jean DUPONT", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ICM", "attributes.promo": 2024})
-    assert profile(user) == {"version": 1, "campus": "saint-etienne", "cursus": [{"formation": "ICM", "promo": 2024}], "posts": [], "firstName": "Jean", "lastName": "DUPONT"}, profile(user)
+    assert profile(user) == {"version": 1, "campus": "saint-etienne", "cursus": [{"formation": "ICM", "promo": 2024, "campus": "saint-etienne"}], "posts": [], "firstName": "Jean", "lastName": "DUPONT"}, profile(user)
     assert user.attributes["school_status"] == "Elève" and user.attributes["formation"] == "ICM" and user.attributes["promo"] == 2024
 
     # B - the campus is the person's own choice, never deduced from the formation (D6).
     user = enrol("e2e-b", "Marie-Claire DE LA TOUR", {"campus": "gardanne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ISMIN", "attributes.promo": 2025})
     assert profile(user)["campus"] == "gardanne" and profile(user)["lastName"] == "DE LA TOUR" and profile(user)["firstName"] == "Marie-Claire", profile(user)
-    user = enrol("e2e-b2", "Eva LEROY", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ISMIN", "attributes.promo": 2025})
-    assert profile(user)["campus"] == "saint-etienne", "an ISMIN student who chose Saint-Etienne was put in Gardanne"
+    # B2 - a couple Canari does not hold is refused WITH a message, never written (WP-D1b): ISMIN is not
+    # attached to Saint-Etienne.
+    said = refused("e2e-b2", "Eva LEROY", {"campus": "saint-etienne", "is_student": True, **BOXES_OFF}, {"attributes.formation": "ISMIN", "attributes.promo": 2025})
+    # The formation radio refuses it first ("is not a valid choice": its choices are only what the grid attaches
+    # to the chosen campus); the policy `validate-couple` is the second lock, proved by campus-grid-parity.test.mjs.
+    assert any("n'existe pas sur ce campus" in text or "is not a valid choice" in text for text in said), said
+
+    # B3 - MiConnect holds NO grid (Canari has not published it): the page says so and writes nothing, and
+    # logs at error; an empty required radio would have blocked the page with no word (WP-D1b).
+    publish_grid(None)
+    User.objects.filter(username="e2e-b3").delete()
+    client = start("e2e-b3", "Lou PETIT")
+    first = step(client)
+    # The campus page SAYS the campuses are unavailable (its one disabled choice), whatever shape authentik gives choices.
+    assert "momentanément indisponibles" in json.dumps(first, ensure_ascii=False), ("the empty-grid page does not say so", field_keys(first))
+    # And nobody gets through it: the campus answered is no choice of the page, so page one stays and nothing is written.
+    after = step(client, {"campus": "saint-etienne", "is_student": True, **BOXES_OFF})
+    assert field_keys(after) == PAGE_ONE and messages(after), ("an empty grid let a person past page one, or gave no reason", after.get("component"), field_keys(after), messages(after))
+    assert not User.objects.filter(username="e2e-b3").exists(), "an empty grid created an account"
+    publish_grid(GRID)
 
     # C - staff: one page only, one post per box ticked, no cursus.
     user = enrol("e2e-c", "Paul MARTIN", {"campus": "saint-etienne", "is_student": False, "post_emse": True, "post_me": True, "post_alumni": False})
@@ -358,7 +400,7 @@ try:
 
     # D - cumulative (D1): a cursus AND a post.
     user = enrol("e2e-d", "Ana PEREZ", {"campus": "saint-etienne", "is_student": True, "post_emse": False, "post_me": False, "post_alumni": True}, {"attributes.formation": "Autre", "attributes.promo": 2023})
-    assert profile(user)["cursus"] == [{"formation": "Autre", "promo": 2023}] and profile(user)["posts"] == ["ALUMNI"], profile(user)
+    assert profile(user)["cursus"] == [{"formation": "Autre", "promo": 2023, "campus": "saint-etienne"}] and profile(user)["posts"] == ["ALUMNI"], profile(user)
 
     # E - nobody outside the boxes gets in (D12), and is told why.
     said = refused("e2e-e", "Lea BERNARD", {"campus": "saint-etienne", "is_student": False, **BOXES_OFF})
@@ -430,7 +472,7 @@ try:
     check(user is not None, "an account created through Alumni is named alumni-<af_id>")
     check(user.email == "claire.90002@example.org", f"it keeps the Alumni e-mail ({user.email})")
     check(profile(user)["firstName"] == "Claire" and profile(user)["lastName"] == "de la Fontaine", f"the two names are taken as sent, not split by capitals ({profile(user)})")
-    check(profile(user)["cursus"] == [{"formation": "ICM", "promo": 2012}], f"the profile is the one declared ({profile(user)})")
+    check(profile(user)["cursus"] == [{"formation": "ICM", "promo": 2012, "campus": "saint-etienne"}], f"the profile is the one declared ({profile(user)})")
     alumni = user.attributes.get("alumni") or {}
     check(alumni.get("cotisant") is True and date.fromisoformat(alumni.get("read_on", "")).isoformat() == alumni.get("read_on"), f"the membership read and its date are written at enrolment ({alumni})")
     check(not {"af_id", "cotisant", "firstname", "lastname", "alumni_route", "alumni_read"} & set(user.attributes), f"no raw source attribute lands on the account ({sorted(user.attributes)})")
@@ -708,6 +750,7 @@ try:
 finally:
     if stub is not None:
         stub.close()
+    publish_grid(None)
     User.objects.filter(username__startswith="e2e-").delete()
     User.objects.filter(username__startswith="alumni-900").delete()
     User.objects.filter(username__startswith="alumni-e2e-").delete()

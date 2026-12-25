@@ -36,7 +36,8 @@ through its event's card). What is left, each a defect to fix or a decision alre
   nominative read grant, which now opens the directory, the shop and the partnerships of its cell
   beside the posts and the agenda
   ([as built](../profiles-and-access.md#a-grant-opens-everything-of-its-cell-owner-2026-11-14)).
-- **The campus and formation admin (G5, WP-D1b)** is not built. Adding a formation or a campus today
+- **The campus and formation admin (G5, WP-D1b)** was not built on 2026-11-14 and is now designed
+  ([as designed](../spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)). Before it, adding a formation or a campus today
   means changing together: `SPACE_FORMATIONS` / `SPACE_CAMPUSES`, the CHECK constraints of
   migrations 071 and 078, `FORMATIONS` / `CAMPUSES` in core-service and the frontend, the enrolment
   blueprint, the audience grid and the agenda filter.

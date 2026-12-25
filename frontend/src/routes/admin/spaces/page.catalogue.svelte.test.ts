@@ -240,7 +240,8 @@ it('"show more" inside the search pause asks with the query its cursor was read 
  * reach box is a box like any other, and a designation reads back the spaces and the dependency
  * axis - never the governor's rules, which the server no longer touches.
  */
-const SPACE = `${formationLabel('ICM')} · ${campusLabel('saint-etienne')}`;
+/** A function: the labels come from the grid, which each test starts with (not at import). */
+const spaceLabel = () => `${formationLabel('ICM')} · ${campusLabel('saint-etienne')}`;
 
 it('lets an institution govern, and reads the axis again rather than the rules', async () => {
   api.listSpaces.mockResolvedValue([
@@ -249,7 +250,7 @@ it('lets an institution govern, and reads the axis again rather than the rules',
   api.setSpaceBde.mockResolvedValue(undefined);
   const target = await render();
   await vi.waitFor(() => expect(api.listDependencies).toHaveBeenCalledTimes(1));
-  const space = SPACE;
+  const space = spaceLabel();
   const star = (name: string) =>
     target.querySelector<HTMLButtonElement>(
       `button[aria-label="${m.admin_spaces_bde_aria({ association: name, space })}"]`
@@ -282,14 +283,14 @@ it("toggles a governor's reach like any other box", async () => {
     )!;
   // Club Photo reaches Gardanne: the box of the space it governs, on the OTHER campus, is not
   // offered (one campus per association), and says why. The institution's is.
-  expect(box('Club Photo', SPACE).disabled).toBe(true);
-  expect(box('Club Photo', SPACE).title).toBe(m.audience_err_one_campus_only());
-  expect(box('Ecole', SPACE).disabled).toBe(false);
-  box('Club Photo', SPACE).click();
+  expect(box('Club Photo', spaceLabel()).disabled).toBe(true);
+  expect(box('Club Photo', spaceLabel()).title).toBe(m.audience_err_one_campus_only());
+  expect(box('Ecole', spaceLabel()).disabled).toBe(false);
+  box('Club Photo', spaceLabel()).click();
   expect(api.setAssociationAudiences).not.toHaveBeenCalled();
 
   // On its own campus a box toggles, ticked or not.
-  const own = box('Club Photo', `${formationLabel('ICM')} · ${campusLabel('gardanne')}`);
+  const own = box('Club Photo', `${formationLabel('Autre')} · ${campusLabel('gardanne')}`);
   expect(own.disabled).toBe(false);
   own.click();
 

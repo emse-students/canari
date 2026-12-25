@@ -5,6 +5,7 @@ import { AssociationsController } from './associations.controller';
 import { AssociationsService } from './associations.service';
 import { PERM_FLAG_KEY } from './guards/global-admin-or-association-role.guard';
 import { ProductsService } from './products.service';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * THE "QUITTER" BUTTON'S ROUTE (owner, 2026-11-03): any member, no role guard, and only ever the
@@ -35,7 +36,8 @@ describe('AssociationsController.leaveAssociation - the self-leave route', () =>
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
     // Two parameters, the path's association and the vouched identity: there is no third one
     // through which a member could name somebody else.

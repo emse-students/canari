@@ -1,4 +1,4 @@
-import { CAMPUSES, FORMATIONS, type Campus } from '../users/miconnect-profile';
+import type { Campus } from '../users/miconnect-profile';
 import { isInReviewCohort } from '../review-cohort';
 
 /**
@@ -9,15 +9,18 @@ import { isInReviewCohort } from '../review-cohort';
  * day the prompt opens to everyone (docs/wiki/frontend/guided-help.md).
  *
  * THE VOCABULARY IS THE SPACES' OWN: a space is a `formation x campus` pair, the formation spelled
- * as `users.cursus` and `spaces.formation` spell it (`FORMATIONS`) and the campus as `users.campus`
- * does (`CAMPUSES`, a lower-case slug). The variable is a comma-separated list of `FORMATION:campus`,
+ * as `users.cursus` and `spaces.formation` spell it and the campus as the cursus entry does (a
+ * lower-case slug, from the grid). The variable is a comma-separated list of `FORMATION:campus`,
  * for example `ICM:saint-etienne`. An account is in a space by the same rule `readerSpaces`
- * (social-service) states: its campus is the pair's and one of its cursus formations is the pair's;
+ * (social-service) states: one of its cursus entries is the pair (formation and campus);
  * a review-cohort account has no space.
  *
  * UNSET OR EMPTY IS NOBODY. A VALUE THAT DOES NOT PARSE IS NOBODY TOO, AND LOUDLY: a typo must never
  * widen the prompt, so the parse reports the entry it refused and the boot logs it as an error.
  */
+
+/** The shape of a slug (a formation or a campus): letters, digits and dashes. */
+const SLUG_SHAPE = /^[A-Za-z][A-Za-z0-9-]*$/;
 
 /** The environment variable holding the eligible spaces. */
 export const PROFILE_PHOTO_PROMPT_SPACES_ENV = 'PROFILE_PHOTO_PROMPT_SPACES';
@@ -45,10 +48,14 @@ export function parsePromptSpaces(raw: string | undefined): PromptSpaces {
   const invalid: string[] = [];
   for (const entry of entries) {
     const parts = entry.split(':');
-    const formation = FORMATIONS.find((f) => f === parts[0]);
-    const campus = CAMPUSES.find((c) => c === parts[1]);
-    if (parts.length === 2 && formation && campus) spaces.push({ formation, campus });
-    else invalid.push(entry);
+    // Only the SHAPE is judged: the variable is operator configuration, and a couple the grid does not
+    // hold simply matches nobody (`isPromptEligible` compares against the stored cursus couples).
+    const [formation, campus] = parts;
+    if (parts.length === 2 && SLUG_SHAPE.test(formation) && SLUG_SHAPE.test(campus)) {
+      spaces.push({ formation, campus });
+    } else {
+      invalid.push(entry);
+    }
   }
   return invalid.length > 0 ? { spaces: [], invalid } : { spaces, invalid };
 }
@@ -66,11 +73,14 @@ export function isPromptEligible(
   spaces: readonly PromptSpace[]
 ): boolean {
   if (!profile || spaces.length === 0 || isInReviewCohort(profile.id)) return false;
-  if (!profile.campus || !Array.isArray(profile.cursus)) return false;
-  const formations = new Set(
-    (profile.cursus as unknown[])
-      .map((e) => (e && typeof e === 'object' ? (e as { formation?: unknown }).formation : null))
-      .filter((f): f is string => typeof f === 'string')
+  if (!Array.isArray(profile.cursus)) return false;
+  // The couples of the cursus (D6 amended): each entry names its formation and its campus.
+  const couples = new Set(
+    (profile.cursus as unknown[]).map((e) => {
+      const entry =
+        e && typeof e === 'object' ? (e as { formation?: unknown; campus?: unknown }) : {};
+      return `${String(entry.formation)}|${String(entry.campus)}`;
+    })
   );
-  return spaces.some((s) => s.campus === profile.campus && formations.has(s.formation));
+  return spaces.some((s) => couples.has(`${s.formation}|${s.campus}`));
 }

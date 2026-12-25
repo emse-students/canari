@@ -2130,3 +2130,22 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 (#5222) made the client read a community by its id; builds before it still ask by slug.
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
+
+## 2026-12-24 - a cursus entry with no `campus` key (WP-D1b)
+
+**What it is.** A person may hold several formation x campus couples, so a cursus entry is `{formation, promo,
+campus}` ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md)). Until then every entry took
+`users.campus`. `isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`) therefore still read an entry
+WITHOUT a `campus` key as "this formation on the account's campus", so a reader is not locked out between the deploy
+and migration `core-053` (held, it writes the key on every stored entry) or before their next sign-in (the parser
+fills it).
+
+**Retired when** the count below reads 0 on both estates after `053` is applied and one stable has shipped:
+
+```sql
+SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) e WHERE jsonb_typeof(e) = 'object' AND NOT (e ? 'campus'));
+```
+
+**Removal.** Drop the `OR (user.campus = space.campus AND jsonb_path_exists(...))` branch of `isReaderSpaceSql` and the
+`: user.campus` fallback of `readerSpaces`; `reader-spaces.spec.ts` names both.

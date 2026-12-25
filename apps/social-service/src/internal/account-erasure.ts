@@ -311,6 +311,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'read_grant_journal.actor': { action: 'anonymise' },
   // The dependency journal (migration 129) keeps WHAT changed; WHO did it is anonymised.
   'dependency_journal.actor': { action: 'anonymise' },
+  // The grid journal (migration 247) keeps WHAT changed in the campus and formation grid; WHO is anonymised.
+  'grid_journal.actor': { action: 'anonymise' },
+  'grid_journal.detail': NO_ACCOUNT('a grid journal line: counts, labels and an association id'),
   'association_calendar_events.createdBy': { action: 'anonymise' },
   'association_calendar_events.validatedBy': { action: 'anonymise' },
   'association_calendar_events.rejectedBy': { action: 'anonymise' },
@@ -1093,6 +1096,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'dependency_journal_actor',
     sql: `UPDATE dependency_journal SET actor = $2 WHERE actor = $1`,
+  },
+  {
+    label: 'grid_journal_actor',
+    sql: `UPDATE grid_journal SET actor = $2 WHERE actor = $1`,
   },
   {
     label: 'calendar_created',

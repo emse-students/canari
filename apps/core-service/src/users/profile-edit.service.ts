@@ -7,6 +7,7 @@ import { ProfileCorrectionRequest } from './entities/profile-correction-request.
 import { ProfileCorrectionNotPendingError } from './profile-correction.errors';
 import { MiconnectEditorClient } from './miconnect-editor.client';
 import { ReaderFeedPagesClient } from './reader-feed-pages.client';
+import { loadGrid } from './grid';
 import { legacyColumns, validateProfileEdit, type ProfileSnapshot } from './miconnect-profile';
 import { ProfileEditInvalidError, ProfileEditNotLinkedError } from './profile-edit.errors';
 import { UserRowGoneError, updateUserColumns } from './user-write';
@@ -60,7 +61,7 @@ export class ProfileEditService {
     this.logger.log(`[PROFILE_EDIT] actor=${actorId.slice(0, 8)} target=${targetId.slice(0, 8)}`);
     // The estate first: on dev nothing else is worth reading, and nothing about the request leaks.
     this.editor.assertAvailable();
-    const checked = validateProfileEdit(input);
+    const checked = validateProfileEdit(input, await loadGrid(this.dataSource));
     if (!checked.ok) {
       this.logger.warn(
         `[PROFILE_EDIT] refused: invalid (${checked.problems.map((p) => p.field).join(',')})`

@@ -1,3 +1,4 @@
+import { gridHasCouple } from '$lib/grid/campusGrid.svelte';
 import {
   CAMPUSES,
   FORMATIONS,
@@ -33,16 +34,37 @@ export interface AgendaReader {
   posts?: Post[] | null;
 }
 
+/** One formation x campus couple of a reader, the unit a space is made of. */
+export interface ReaderCouple {
+  formation: Formation;
+  campus: Campus;
+}
+
 /**
- * The selection a reader starts from: THEIR campus and their FIRST cursus formation - the space
- * they live in. Whatever is unknown stays empty, so a reader with no space starts with nothing and
- * must choose; a default is never invented.
+ * The couples a reader lives in: each cursus entry on ITS campus (D6 amended 2026-12-24; an entry with
+ * no campus of its own takes the account's), kept only when the grid holds the couple - a profile
+ * outside the grid opens no space, so it offers no agenda either.
+ */
+export function readerCouples(reader: AgendaReader | null | undefined): ReaderCouple[] {
+  const couples: ReaderCouple[] = [];
+  for (const entry of reader?.cursus ?? []) {
+    const campus = entry.campus ?? reader?.campus ?? '';
+    if (campus && gridHasCouple(entry.formation, campus)) {
+      couples.push({ formation: entry.formation, campus });
+    }
+  }
+  return couples;
+}
+
+/**
+ * The selection a reader starts from: the FIRST couple of their cursus - the space they live in.
+ * Whatever is unknown stays empty, so a reader with no space starts with nothing (staff: their home
+ * campus alone) and must choose; a default is never invented.
  */
 export function defaultAgendaSelection(reader: AgendaReader | null | undefined): AgendaSelection {
-  const campus = CAMPUSES.find((c) => c === reader?.campus) ?? '';
-  const first = reader?.cursus?.find((entry) => FORMATIONS.some((f) => f === entry.formation));
-  const formation = FORMATIONS.find((f) => f === first?.formation) ?? '';
-  return { campus, formation };
+  const first = readerCouples(reader)[0];
+  if (first) return { campus: first.campus, formation: first.formation };
+  return { campus: CAMPUSES.find((c) => c === reader?.campus) ?? '', formation: '' };
 }
 
 /** Whether the selection names at least a campus or a formation - what the server asks for. */
@@ -51,21 +73,34 @@ export function isAgendaSelected(selection: AgendaSelection): boolean {
 }
 
 /**
- * The campus choices - the reader's OWN campus and nothing else, with no "any campus" once they
- * have one (user, 2026-10-07): an agenda is the one of a space, and an event across campuses reaches
- * both through a co-organiser partnership (D39). A reader with no campus keeps the lone "any".
+ * The campus choices - the campuses of the reader's OWN couples, plus their home campus (a staff
+ * reader follows it whole), with no "any campus" once they have one (user, 2026-10-07): an agenda is
+ * the one of a space, and an event across campuses reaches both through a co-organiser partnership
+ * (D39). A reader with no campus keeps the lone "any".
  */
 export function campusSelectOptions(reader: AgendaReader | null | undefined): PickerOption[] {
-  const own = CAMPUSES.filter((c) => c === reader?.campus).map((c) => ({
+  const held = new Set<string>(readerCouples(reader).map((c) => c.campus));
+  if (reader?.campus) held.add(reader.campus);
+  const own = CAMPUSES.filter((c) => held.has(c)).map((c) => ({
     value: c as string,
     label: campusLabel(c),
   }));
   return own.length > 0 ? own : [{ value: '', label: m.calendar_selection_any_campus() }];
 }
 
-/** The formation choices - the formations of the reader's cursus; staff, tied to none, get "all". */
-export function formationSelectOptions(reader: AgendaReader | null | undefined): PickerOption[] {
-  const own = new Set(reader?.cursus?.map((entry) => entry.formation));
+/**
+ * The formation choices - the formations of the reader's couples (on `campus` when one is chosen);
+ * staff, tied to none, get "all".
+ */
+export function formationSelectOptions(
+  reader: AgendaReader | null | undefined,
+  campus: Campus | '' = ''
+): PickerOption[] {
+  const own = new Set(
+    readerCouples(reader)
+      .filter((c) => campus === '' || c.campus === campus)
+      .map((c) => c.formation)
+  );
   const mine = FORMATIONS.filter((f) => own.has(f)).map((f) => ({
     value: f as string,
     label: formationLabel(f),

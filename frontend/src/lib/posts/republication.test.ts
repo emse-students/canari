@@ -172,11 +172,11 @@ describe("institutionAudienceWarning - an institution's potential audience (owne
         spaces: [
           m.republication_requests_audience_space({
             formation: m.republication_requests_audience_any_formation(),
-            campus: m.profile_campus_gardanne(),
+            campus: 'Gardanne',
           }),
           m.republication_requests_audience_space({
             formation: 'ICM',
-            campus: m.profile_campus_saint_etienne(),
+            campus: 'Saint-Étienne',
           }),
         ].join(', '),
       }),

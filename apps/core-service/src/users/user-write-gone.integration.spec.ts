@@ -40,6 +40,7 @@ import type { UserBlocksService } from './user-blocks.service';
 import { UserRowGoneError } from './user-write';
 import { NotepadChangedException, NotepadMovedException, notepadDigest } from './notepad';
 import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
+import { createGridTables } from '../testing/grid.it-fixture';
 
 jest.mock('axios');
 
@@ -185,6 +186,7 @@ maybe('a user write against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
+    await createGridTables(ds);
     users = ds.getRepository(User);
     const blocks = { invisibleUserIdsFor: async () => [] } as unknown as UserBlocksService;
     service = new UsersService(users, ds, blocks);

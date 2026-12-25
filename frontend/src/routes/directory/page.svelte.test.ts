@@ -266,7 +266,7 @@ describe('directory page', () => {
       search.mockResolvedValue({ users: [row('u1', 'Zoe')], total: 1 });
       await render();
       fakeTimers();
-      await choose('campus', m.profile_campus_gardanne());
+      await choose('campus', 'Gardanne');
       search.mockClear();
       await typeQuery('a');
       await pause(SERVER_PACE_MS * 3);
@@ -282,7 +282,7 @@ describe('directory page', () => {
       search.mockClear();
       await typeQuery('alpha');
       await pause(SERVER_PACE_MS - 1);
-      await choose('campus', m.profile_campus_gardanne());
+      await choose('campus', 'Gardanne');
       expect(search).toHaveBeenCalledTimes(1);
       expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'alpha' }));
       await pause(SERVER_PACE_MS * 3);
@@ -628,7 +628,7 @@ describe('directory page: filter chips', () => {
   it('picks the campus from its chip', async () => {
     search.mockResolvedValue({ users: [], total: 0 });
     await render();
-    await choose('campus', m.profile_campus_gardanne());
+    await choose('campus', 'Gardanne');
     expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ campus: 'gardanne' }));
     expect(activeChips()).toEqual(['campus']);
   });

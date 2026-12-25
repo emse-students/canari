@@ -378,6 +378,22 @@ jobs:
           set -euo pipefail
           bash infrastructure/authentik/blueprint-drift.sh released-prod/infrastructure/authentik/apply-blueprints.sh
 
+      # THE CAMPUS GRID MICONNECT HOLDS (WP-D1b, owner 2026-12-24): Canari pushes its grid into MiConnect and the
+      # enrolment offers that copy; compared with what Canari publishes, a difference is a sign-up page that
+      # offers a grid the platform settings no longer say (infrastructure/authentik/campus-grid-drift.sh).
+      - name: Compare the campus grid MiConnect holds with the one Canari publishes
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # THE RELEASED TREE DECIDES, as the blueprint drift above does: production carries neither the
+          # route nor the group until a stable ships 85-campus-grid.yaml, so main's script run before
+          # then would turn this job red every morning for a difference nobody can fix.
+          if [ -f released-prod/infrastructure/authentik/blueprints/85-campus-grid.yaml ]; then
+            bash infrastructure/authentik/campus-grid-drift.sh https://canari-emse.fr/api/public/campus-grid
+          else
+            echo "::warning title=MiConnect campus grid::production has not released the campus grid yet (no 85-campus-grid.yaml in the released tree): not compared until the stable that ships it"
+          fi
+
       # NO CACHED DECISION ON PRODUCTION MICONNECT (2026-11-30): server and worker run with
       # AUTHENTIK_CACHE__TIMEOUT_FLOWS/POLICIES=0, read from each container (deploy-stack.sh caches,
       # read-only). RED once the released tree carries the stable's step that writes them (its compose

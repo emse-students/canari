@@ -7,6 +7,7 @@ import {
   formationSelectOptions,
   hasAgendaSpace,
   isCampusWideReader,
+  readerCouples,
 } from './agendaSelection';
 import { aggregatedCalendarFeedIcsPath } from '$lib/associations/api';
 
@@ -52,9 +53,40 @@ describe('options - ONLY the reader own spaces (user, 2026-10-06)', () => {
     expect(
       campusSelectOptions({ ...reader, cursus: [...reader.cursus] }).map((o) => o.value)
     ).toEqual(['gardanne']);
+    // ICM is not attached to Gardanne: the profile is outside the grid there and opens no space.
     expect(
       formationSelectOptions({ ...reader, cursus: [...reader.cursus] }).map((o) => o.value)
-    ).toEqual(['ICM', 'ISMIN']);
+    ).toEqual(['ISMIN']);
+  });
+
+  it('a person holding two couples on two campuses is offered both (D6 amended 2026-12-24)', () => {
+    const two = {
+      campus: 'gardanne' as const,
+      cursus: [
+        { formation: 'ISMIN', promo: 2023, campus: 'gardanne' },
+        { formation: 'ICM', promo: 2026, campus: 'saint-etienne' },
+      ],
+    };
+    expect(readerCouples(two)).toEqual([
+      { formation: 'ISMIN', campus: 'gardanne' },
+      { formation: 'ICM', campus: 'saint-etienne' },
+    ]);
+    expect(campusSelectOptions(two).map((o) => o.value)).toEqual(['saint-etienne', 'gardanne']);
+    expect(formationSelectOptions(two).map((o) => o.value)).toEqual(['ICM', 'ISMIN']);
+    // Once a campus is chosen, only its own formations.
+    expect(formationSelectOptions(two, 'saint-etienne').map((o) => o.value)).toEqual(['ICM']);
+    expect(defaultAgendaSelection(two)).toEqual({ campus: 'gardanne', formation: 'ISMIN' });
+    expect(hasAgendaSpace(two)).toBe(true);
+  });
+
+  it('a profile outside the grid has no agenda space and starts on nothing', () => {
+    const outside = {
+      campus: 'gardanne' as const,
+      cursus: [{ formation: 'ICM', promo: 2021, campus: 'gardanne' }],
+    };
+    expect(readerCouples(outside)).toEqual([]);
+    expect(defaultAgendaSelection(outside)).toEqual({ campus: 'gardanne', formation: '' });
+    expect(hasAgendaSpace(outside)).toBe(false);
   });
 
   it('offers staff their own campus and "any formation" only, starting on the campus whole', () => {
@@ -78,7 +110,7 @@ describe('options - ONLY the reader own spaces (user, 2026-10-06)', () => {
     expect(
       isCampusWideReader({
         campus: 'gardanne',
-        cursus: [{ formation: 'ICM', promo: 1 }],
+        cursus: [{ formation: 'ISMIN', promo: 1 }],
         posts: ['EMSE'],
       })
     ).toBe(false);

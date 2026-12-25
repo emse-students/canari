@@ -16,6 +16,7 @@ import {
   grantCeiling,
 } from './member-flag-ceiling';
 import { LYDIA_RESPONSABLE_MUST_HAND_OVER } from './lydia-responsable-handover';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * THE GRANT CEILING: an ordinary member changes only the flags it holds itself, on add and on
@@ -773,7 +774,8 @@ describe('the last member manager is typed on every path, and a leaver never byp
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
     expect(await settle(controller.removeMember(ASSO, 'pres', 'pres', undefined))).toBe(
       LAST_MEMBER_MANAGER

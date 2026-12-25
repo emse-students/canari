@@ -1,11 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { ruleReachesSpaceSql } from './rule-sql';
-import {
-  SPACE_CAMPUSES,
-  SPACE_FORMATIONS,
-  type SpaceCampus,
-  type SpaceFormation,
-} from './space.entity';
+import { hasCampus, hasFormation, type Grid } from '../grid/grid';
+import type { SpaceCampus, SpaceFormation } from './space.entity';
 
 /**
  * A SPACE NAMED BY AN ANONYMOUS CONSUMER, AND THE ENTITIES IT OFFERS (owner, 2026-11-08).
@@ -94,7 +90,11 @@ export const OFFERED_BY_SPACE_KEY_SQL = offeredAssociationsSql(
  *   parameter), a value without one `:`, or a formation or campus no space can carry. Logged at WARN
  *   with the value's SHAPE only - it is public input.
  */
-export function parsePublicSpaceParam(raw: unknown, route: string): PublicSpaceKey | null {
+export function parsePublicSpaceParam(
+  raw: unknown,
+  route: string,
+  grid: Grid
+): PublicSpaceKey | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const invalid = () => {
     const shape =
@@ -114,7 +114,7 @@ export function parsePublicSpaceParam(raw: unknown, route: string): PublicSpaceK
   const parts = raw.split(':');
   if (parts.length !== 2) throw invalid();
   const [formation, campus] = parts;
-  if (!(SPACE_FORMATIONS as readonly string[]).includes(formation)) throw invalid();
-  if (!(SPACE_CAMPUSES as readonly string[]).includes(campus)) throw invalid();
+  if (!hasFormation(grid, formation)) throw invalid();
+  if (!hasCampus(grid, campus)) throw invalid();
   return { formation: formation as SpaceFormation, campus: campus as SpaceCampus };
 }

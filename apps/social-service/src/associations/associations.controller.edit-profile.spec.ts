@@ -21,6 +21,7 @@ import { PartnershipsService } from './partnerships.service';
 import { ProductsService } from './products.service';
 import { UserProfileService } from './user-profile.service';
 import { UserTagService } from '../users/user-tag.service';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * EDITING THE PROFILE IS ITS OWN RIGHT, AND `PATCH :id` ASKS EACH FIELD'S (owner, 2026-11-02).
@@ -80,7 +81,8 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      spaces as unknown as SpacesService
+      spaces as unknown as SpacesService,
+      testGridService()
     );
     return { guard, context, controller, service, spaces };
   }

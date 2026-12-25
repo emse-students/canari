@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { SPACE_CAMPUSES } from './space.entity';
+import { hasCampus, type Grid } from '../grid/grid';
 import type { SpaceCampus } from './space.entity';
 
 /** The pure shape of a rule, kept apart from `spaces.service.ts` so this file imports nothing of it. */
@@ -99,11 +99,12 @@ export function spansCampuses(rules: readonly RuleLike[]): boolean {
  */
 export function defaultRulesFromParent<T extends RuleLike>(
   parentRules: readonly T[],
-  creatorCampus: string | null
+  creatorCampus: string | null,
+  grid: Grid
 ): { formation: T['formation']; campus: T['campus'] }[] {
   const copy = (r: T) => ({ formation: r.formation, campus: r.campus });
   if (!spansCampuses(parentRules)) return parentRules.map(copy);
-  const campus = SPACE_CAMPUSES.find((c) => c === creatorCampus);
+  const campus = hasCampus(grid, creatorCampus) ? creatorCampus : undefined;
   const ofCampus = campus
     ? parentRules
         .filter((r) => r.campus === null || r.campus === campus)
@@ -124,9 +125,10 @@ export function defaultRulesFromParent<T extends RuleLike>(
  * refused with a typed error (decision 5) - the presets are computed from a campus, never guessed.
  */
 export function defaultCampusRules(
-  campus: string | null
+  campus: string | null,
+  grid: Grid
 ): { formation: null; campus: SpaceCampus }[] {
-  if (!campus || !(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
+  if (!campus || !hasCampus(grid, campus)) {
     throw new BadRequestException({
       statusCode: 400,
       code: AUDIENCE_ERROR.CREATOR_CAMPUS_REQUIRED,

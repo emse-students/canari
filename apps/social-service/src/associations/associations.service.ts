@@ -60,6 +60,7 @@ import { applyMediaRetentionClass } from '../internal/media-retention-class';
 import { lockMediaReferences, queueMediaDeletes } from '../internal/media-delete-outbox';
 import { citePublicMediaInTx } from '../internal/public-media-ownership';
 import { releaseUncitedPosters } from '../bookings/booking-poster-media';
+import { loadGrid } from '../grid/grid';
 import type { SpaceSelection } from './directory-query';
 import {
   AGENDA_SELECTION_FORBIDDEN,
@@ -1124,7 +1125,11 @@ export class AssociationsService {
       const [creator] = spansCampuses(parentRules)
         ? ((await manager.query(READER_PROFILE_SQL, [userId])) as { campus: string | null }[])
         : [];
-      const fromParent = defaultRulesFromParent(parentRules, creator?.campus ?? null);
+      const fromParent = defaultRulesFromParent(
+        parentRules,
+        creator?.campus ?? null,
+        await loadGrid(manager)
+      );
       if (fromParent.length === 0) {
         this.logger.warn(
           `[spaces] ${saved.id} reaches its members only: its parent ${dependency.parentId} has no audience to hand down`
@@ -1150,7 +1155,7 @@ export class AssociationsService {
     // Only a platform admin creates with no parent (`resolveCreateDependency` gives every
     // non-admin creator one of its BDEs). Thrown inside the transaction: the row saved above is
     // rolled back with it.
-    const rules = defaultCampusRules(profile?.campus ?? null);
+    const rules = defaultCampusRules(profile?.campus ?? null, await loadGrid(manager));
     this.logger.log(
       `[spaces] ${saved.id} reaches its creator's spaces: ${rules.map((r) => `${r.formation ?? '*'}|${r.campus}`).join(', ')}`
     );

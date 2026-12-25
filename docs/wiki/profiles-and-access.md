@@ -104,13 +104,16 @@ criterion, hard-coded three times, and every admin flag is local:
   population and that the name is FISA; migration 187 (social-service) rewrote every stored value
   (the Le Cercle half was run on 2026-11-29, 3506 rows, re-count 0: its `docs/wiki/deployment.md`) - one bucket for
   masters, doctorates and the rest, no sub-values. **PDIS added 2026-10-04 (user), same shape as the
-  others and nobody in it yet**: the list lives in `SPACE_FORMATIONS` + migration 071 (social-service),
-  `FORMATIONS` (frontend, ONE list: `profileEdit.ts` re-exports it), `FORMATIONS` in core-service
-  `miconnect-profile.ts` (it VALIDATES a profile edit's cursus - a person in PDIS would be refused
-  without it) and the enrolment prompt of `20-enrollment.yaml` (authentik). The blueprint reaches
-  production by itself: every stable release runs `apply-blueprints.sh apply` (`serve-prod.yml`).
+  others and nobody in it yet**. **THE LIST IS DATA SINCE 2026-12-24 (WP-D1b)**: campuses, formations and
+  the campuses each formation is attached to are rows (`campuses`, `formations`, `formation_campuses`)
+  the platform admin edits in the platform settings; no code names them any more, and MiConnect's
+  Canari pushes them into MiConnect on every change, and the enrolment reads that copy ([design](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).
+  The five names below are only what the tables were seeded with.
 - **D5 - Promo is the ENTRY year**, the School's and the alumni network's convention alike.
-- **D6 - ONE campus per person**, Gardanne or Saint-Etienne, staff included.
+- **D6 - a person's campus is their HOME campus (`users.campus`, staff included), and each cursus entry
+  carries the campus it is followed on** (amended 2026-12-24, owner: "il peut mettre quelqu'un sur ISMIN
+  Gardanne ET sur ICM Saint-Etienne"). A person may hold several couples on different campuses; their
+  spaces are the set of those couples ([readers moved](spaces-and-audiences-reform.md#wp-d1b-as-designed-2026-12-24)).
 - **D7 - The provider is only a way in.** CAS and Alumni SSO both give a name, a first name and an
   identifier, and lead to the SAME profile; the provider must never distinguish people. A student
   loses the School account at the end of the course, so they "font la colle": link the Alumni SSO to

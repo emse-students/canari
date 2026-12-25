@@ -1,6 +1,17 @@
 import { createHmac } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-import { cursusViewsOf, parseProfileClaims, PROFILE_CURSUS_BEHIND } from './miconnect-profile';
+import {
+  cursusViewsOf,
+  parseProfileClaims as parseWithGrid,
+  PROFILE_CURSUS_BEHIND,
+  sameCursus,
+} from './miconnect-profile';
+import type { MiconnectClaims } from './miconnect-profile';
+import { TEST_GRID } from './grid.fixture';
+
+/** `parseProfileClaims` against the six-couple test grid. */
+const parseProfileClaims = (claims: MiconnectClaims, who?: string, granted?: boolean) =>
+  parseWithGrid(claims, TEST_GRID, who, granted);
 
 describe('parseProfileClaims', () => {
   it('reads a student on a campus', () => {
@@ -14,10 +25,42 @@ describe('parseProfileClaims', () => {
     ).toEqual({
       miconnectUuid: 'u-1',
       campus: 'gardanne',
-      cursus: [{ formation: 'ISMIN', promo: 2025 }],
+      cursus: [{ formation: 'ISMIN', promo: 2025, campus: 'gardanne' }],
       posts: [],
       alumniLinked: null,
     });
+  });
+
+  it('keeps each entry its own campus, and fills a missing one from the claim (D6 amended)', () => {
+    const p = parseProfileClaims({
+      campus: 'gardanne',
+      cursus: [
+        { formation: 'ICM', promo: 2021, campus: 'saint-etienne' },
+        { formation: 'ISMIN', promo: 2024 },
+      ],
+    });
+    expect(p.campus).toBe('gardanne');
+    expect(p.cursus).toEqual([
+      { formation: 'ICM', promo: 2021, campus: 'saint-etienne' },
+      { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+    ]);
+  });
+
+  it('keeps a couple the grid does not attach, and accuses it: the account opens no space for it', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      // ISMIN exists, but it is not attached to saint-etienne (owner, 2026-12-24).
+      const p = parseProfileClaims(
+        { campus: 'saint-etienne', cursus: [{ formation: 'ISMIN', promo: 2023 }] },
+        'abcd1234'
+      );
+      expect(p.cursus).toEqual([{ formation: 'ISMIN', promo: 2023, campus: 'saint-etienne' }]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('[OUTSIDE_GRID] abcd1234: cursus couple ISMIN:saint-etienne')
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('reads cumulative cursus and posts, de-duplicating posts', () => {
@@ -139,11 +182,14 @@ describe('parseProfileClaims', () => {
         { campus: 'saint-etienne', cursus: [{ formation: 'icm', promo: 2023 }] },
         'abcd1234'
       );
-      expect(p.cursus).toEqual([{ formation: 'icm', promo: 2023 }]);
+      expect(p.cursus).toEqual([{ formation: 'icm', promo: 2023, campus: 'saint-etienne' }]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[UNKNOWN_FORMATION] abcd1234'));
       warn.mockClear();
       // A known formation is not said.
-      parseProfileClaims({ campus: 'gardanne', cursus: [{ formation: 'PDIS', promo: 2025 }] });
+      parseProfileClaims({
+        campus: 'saint-etienne',
+        cursus: [{ formation: 'PDIS', promo: 2025 }],
+      });
       expect(warn).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -234,5 +280,37 @@ describe('cursusViewsOf', () => {
       { promo: 2024, formation: 'ICM' },
       { promo: 2022, formation: 'ISMIN' },
     ]);
+  });
+});
+
+describe('sameCursus (WP-D1b, a legacy entry carries no campus key)', () => {
+  it('a stored entry with no campus key equals the incoming entry on the account campus: no change', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026 }],
+        [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        'saint-etienne'
+      )
+    ).toBe(true);
+  });
+
+  it('a stored entry with no campus key differs when the incoming campus is another one', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026 }],
+        [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }],
+        'saint-etienne'
+      )
+    ).toBe(false);
+  });
+
+  it('an entry carrying its own campus is compared on it, whatever the account campus', () => {
+    expect(
+      sameCursus(
+        [{ formation: 'ICM', promo: 2026, campus: 'gardanne' }],
+        [{ formation: 'ICM', promo: 2026, campus: 'saint-etienne' }],
+        'gardanne'
+      )
+    ).toBe(false);
   });
 });

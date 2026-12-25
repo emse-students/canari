@@ -134,7 +134,9 @@ export const LEGACY_IDENTITY_EXPORT_LABELS: IdentityExportLabels = {
   campus: 'Campus',
   student: 'Élève',
   staff: 'Personnel',
-  campuses: { 'saint-etienne': 'Saint-Étienne', gardanne: 'Gardanne' },
+  // The campus names are the GRID's own labels (WP-D1b), filled by the export from the database: no campus
+  // is named here any more.
+  campuses: {},
   notDeclared: 'Non déclaré',
   source: 'Source',
   sourceAccount: 'compte',

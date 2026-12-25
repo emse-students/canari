@@ -837,7 +837,12 @@ export class AuthController {
         userinfo.name || null,
         userinfo.firstName || null,
         userinfo.lastName || null,
-        parseProfileClaims(userinfo, userinfo.sub.slice(0, 8), schoolMailGranted)
+        parseProfileClaims(
+          userinfo,
+          await this.usersService.readGrid(),
+          userinfo.sub.slice(0, 8),
+          schoolMailGranted
+        )
       )
       .catch(async (err: unknown) => {
         if (!(err instanceof UserRowGoneError)) throw err;

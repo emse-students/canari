@@ -14,7 +14,14 @@ import {
   SUBJECT_SQL,
   type HomonymRow,
 } from '../associations/association-name-space';
-import { Space, SPACE_CAMPUSES, SPACE_FORMATIONS } from './space.entity';
+import { Space } from './space.entity';
+import { FULL_GRID } from '../grid/grid.fixture';
+
+// This spec was written against the ten-pair rectangle: its audience rules name every pair.
+jest.mock('../grid/grid', () => ({
+  ...jest.requireActual('../grid/grid'),
+  loadGrid: async () => jest.requireActual('../grid/grid.fixture').FULL_GRID,
+}));
 import {
   AUDIENCE_WRITE_LOCK_SQL,
   FORMER_PARENT_SEATS_SQL,
@@ -140,8 +147,8 @@ describe('SpacesService', () => {
         sql === ENTITY_GOVERNOR_SPACE_STANDINGS_SQL
           ? (opts.parentCampuses ?? opts.bdeCampuses ?? [])
           : (opts.bdeCampuses ?? []);
-      return SPACE_CAMPUSES.flatMap((campus) =>
-        SPACE_FORMATIONS.map((formation) => ({
+      return FULL_GRID.campuses.flatMap(({ slug: campus }) =>
+        FULL_GRID.formations.map(({ slug: formation }) => ({
           formation,
           campus,
           governed: campuses.includes(campus),

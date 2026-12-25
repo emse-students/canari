@@ -11,6 +11,7 @@ import { CanaquizCharacterRow } from './entities/canaquiz-character.entity';
 import { CanaquizCharacterStore } from './canaquiz-character.store';
 import { CanaquizCharacterController } from './canaquiz-character.controller';
 import { UsersController } from './users.controller';
+import { InternalCampusGridController } from './internal-campus-grid.controller';
 import { User } from './entities/user.entity';
 import { UserBlock } from './entities/user-block.entity';
 import { ProfileChange } from './entities/profile-change.entity';
@@ -85,6 +86,7 @@ import { PlatformModule } from '../platform/platform.module';
     ServiceHealthController,
     AlumniMergeHookController,
     BioErasureController,
+    InternalCampusGridController,
   ],
   exports: [
     UsersService,

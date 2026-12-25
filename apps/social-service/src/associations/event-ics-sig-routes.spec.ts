@@ -3,6 +3,7 @@ import type { AssociationsService } from './associations.service';
 import { signEventIcs } from './agenda-signature';
 import { FormsController } from '../forms/forms.controller';
 import { PostsController } from '../posts/posts.controller';
+import { testGridService } from '../grid/grid.fixture';
 
 /**
  * EVERY ROUTE THAT SERVES A VALIDATED EVENT SERVES ITS `icsSig` (2026-11-02): the client builds the
@@ -35,7 +36,8 @@ describe('the routes that serve an event serve its .ics signature', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
 

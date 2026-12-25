@@ -77,7 +77,7 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
   const icmStEtienne = {
     id: 'u1',
     campus: 'saint-etienne',
-    cursus: [{ formation: 'ICM', promo: 2027 }],
+    cursus: [{ formation: 'ICM', promo: 2027, campus: 'saint-etienne' }],
   };
 
   it('prompts an ICM account at Saint-Etienne', async () => {
@@ -88,7 +88,7 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
   it('prompts ICM among several formations, but not ICM at Gardanne', async () => {
     const both = {
       ...icmStEtienne,
-      cursus: [{ formation: 'ISMIN', promo: 2025 }, ...icmStEtienne.cursus],
+      cursus: [{ formation: 'ISMIN', promo: 2025, campus: 'gardanne' }, ...icmStEtienne.cursus],
     };
     await expect(
       serviceFor('ICM:saint-etienne', both).service.profilePhotoPromptEligible('u1')
@@ -97,15 +97,17 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
       serviceFor('ICM:saint-etienne', {
         ...icmStEtienne,
         campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2027, campus: 'gardanne' }],
       }).service.profilePhotoPromptEligible('u1')
     ).resolves.toBe(false);
   });
 
   it('does not prompt another formation at Saint-Etienne, nor staff with no cursus or no campus', async () => {
     for (const profile of [
-      { ...icmStEtienne, cursus: [{ formation: 'ISMIN', promo: 2027 }] },
+      { ...icmStEtienne, cursus: [{ formation: 'ISMIN', promo: 2027, campus: 'gardanne' }] },
       { ...icmStEtienne, cursus: [] },
-      { ...icmStEtienne, campus: null },
+      // An entry with no campus opens nothing (D6 amended: the couple is the entry's own).
+      { ...icmStEtienne, cursus: [{ formation: 'ICM', promo: 2027 }] },
       null,
     ]) {
       await expect(
@@ -148,12 +150,16 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
 
   it('prompts nobody on a value that does not parse, and says so loudly at boot', async () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    for (const value of ['ICM:Saint-Etienne', 'ICM', 'NOPE:gardanne', 'ICM:saint-etienne,oops']) {
+    // Only the SHAPE is judged since the grid is data (WP-D1b): a slug is letters, digits and dashes.
+    for (const value of ['ICM:saint etienne', 'ICM', ':gardanne', 'ICM:saint-etienne,oops']) {
       const { service } = serviceFor(value, icmStEtienne);
       service.onModuleInit();
       await expect(service.profilePhotoPromptEligible('u1')).resolves.toBe(false);
     }
     expect(error).toHaveBeenCalledTimes(4);
+    // A well-formed couple the grid does not hold matches nobody's cursus: nobody, never everybody.
+    const { service } = serviceFor('NOPE:gardanne', icmStEtienne);
+    await expect(service.profilePhotoPromptEligible('u1')).resolves.toBe(false);
   });
 
   it('logs once at boot what the variable resolved to', () => {

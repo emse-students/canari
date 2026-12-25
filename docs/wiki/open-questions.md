@@ -790,7 +790,7 @@ formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK c
 schema change: one space per campus with a BDE each (today's model), or one shared space. The first keeps the
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
-ABANDONED by the owner on 2026-12-13: campus and formations stay code-managed ([closures](decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
+Abandoned on 2026-12-13, REVERSED on 2026-12-24: the admin is built ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md)).
 
 **DECIDED (owner, 2026-12-06): one space per campus, with a BDE each - today's model, no schema change for it.**
 The admin, when built, adds rows to the lists; it does not change what a space is.

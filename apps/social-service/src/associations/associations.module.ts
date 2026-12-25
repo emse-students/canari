@@ -20,6 +20,8 @@ import { PartnershipCard } from './entities/partnership-card.entity';
 import { PartnershipCode } from './entities/partnership-code.entity';
 import { Space } from '../spaces/space.entity';
 import { AssociationAudience } from '../spaces/association-audience.entity';
+import { GridController } from '../grid/grid.controller';
+import { InternalGridController } from '../grid/internal-grid.controller';
 import { SpacesController, AssociationAudiencesController } from '../spaces/spaces.controller';
 import { AdminAssociationsController } from './admin-associations.controller';
 import { SpacesService } from '../spaces/spaces.service';
@@ -133,6 +135,8 @@ import { RefundsController } from './refunds/refunds.controller';
   // `associations/poster` and `associations/calendar-months` routes
   // register before the `associations/:id` matcher.
   controllers: [
+    GridController,
+    InternalGridController,
     SpacesController,
     ReadGrantsController,
     AssociationAudiencesController,

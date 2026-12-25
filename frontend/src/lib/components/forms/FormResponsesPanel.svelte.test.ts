@@ -505,7 +505,7 @@ describe('the respondent account fields in the responses list', () => {
       td.textContent?.trim()
     );
     expect(cells).toContain('2024 ISMIN');
-    expect(cells).toContain(m.profile_campus_gardanne());
+    expect(cells).toContain('Gardanne');
     expect(target.querySelector('[data-testid="identity-filters"]')).not.toBeNull();
   });
 

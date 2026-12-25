@@ -19,7 +19,7 @@
   import { LoaderCircle } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { CAMPUS_SCOPES, cellKey } from '$lib/admin/readAccess';
+  import { campusScopes, cellKey } from '$lib/admin/readAccess';
   import {
     CAMPUSES,
     campusLabel,
@@ -82,7 +82,7 @@
       <fieldset class="space-y-1">
         <legend class="text-text-main mb-1 text-sm font-semibold">{campusLabel(campus)}</legend>
         <div class="grid grid-cols-2 gap-1">
-          {#each CAMPUS_SCOPES as scope (scope ?? '*')}
+          {#each campusScopes(campus) as scope (scope ?? '*')}
             {@const key = cellKey(userId, campus, scope)}
             {@const busy = saving.has(key)}
             <label

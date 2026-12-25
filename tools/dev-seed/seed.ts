@@ -9,7 +9,7 @@
  * DETERMINISTIC data set whose every person is visibly invented.
  *
  * WHAT IT SEEDS AND WHAT IT DELIBERATELY DOES NOT.
- *   - Seeded: users, the ten spaces, associations (one BDE, clubs, a list,
+ *   - Seeded: users, the six spaces (the six couples of the grid, migrations 247 + 248), associations (one BDE, clubs, a list,
  *     an institution), their audiences, memberships, follows, posts and calendar events - the
  *     plaintext surfaces a tester opens first.
  *   - NOT seeded: communities, salons, DMs and anything else under MLS. A community inserted as
@@ -123,9 +123,21 @@ const PEOPLE = [
 
 type PersonKey = (typeof PEOPLE)[number]['key'];
 
-/** Every formation x campus pair, as migration 071 creates them; the seed restores all ten. */
-const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre'] as const;
-const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
+/**
+ * THE SIX COUPLES THE GRID KEEPS (WP-D1b, owner 2026-12-24): migration 247 seeds every formation on every
+ * campus and the held migration 248 removes ICM, FISA and PDIS at gardanne and ISMIN at saint-etienne,
+ * which do not exist. A space seeded for a removed couple breaks dev's reset once 248 is applied
+ * (`FK_spaces_couple`, and `formation_campuses` is not a table the seed fills), so the seed lists exactly
+ * the survivors; `seed.test.ts` holds this list to the migrations' own SQL.
+ */
+const COUPLES = [
+  ['ICM', 'saint-etienne'],
+  ['ISMIN', 'gardanne'],
+  ['FISA', 'saint-etienne'],
+  ['PDIS', 'saint-etienne'],
+  ['Autre', 'saint-etienne'],
+  ['Autre', 'gardanne'],
+] as const;
 
 /**
  * The associations. `audience` is the rule set (`null` = any): the institution addresses everyone,
@@ -498,15 +510,13 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
     }))
   );
 
-  const spaces = FORMATIONS.flatMap((formation) =>
-    CAMPUSES.map((campus) => ({
-      id: uuid(`space:${formation}:${campus}`),
-      formation,
-      campus,
-      // The BDE governs the one space the production seed of migration 071 gave a BDE.
-      bdeAssociationId: formation === 'ICM' && campus === 'saint-etienne' ? assoId('bde') : null,
-    }))
-  );
+  const spaces = COUPLES.map(([formation, campus]) => ({
+    id: uuid(`space:${formation}:${campus}`),
+    formation,
+    campus,
+    // The BDE governs the one space the production seed of migration 071 gave a BDE.
+    bdeAssociationId: formation === 'ICM' && campus === 'saint-etienne' ? assoId('bde') : null,
+  }));
 
   const members = ASSOCIATIONS.flatMap((a) => [
     {

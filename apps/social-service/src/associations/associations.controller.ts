@@ -84,6 +84,7 @@ import {
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
+import { GridService } from '../grid/grid.service';
 import {
   AGENDA_SELECTION_REQUIRED,
   assertAgendaAccess,
@@ -160,7 +161,8 @@ export class AssociationsController {
     private readonly followsService: FollowsService,
     private readonly userTagService: UserTagService,
     private readonly userProfileService: UserProfileService,
-    private readonly spaces: SpacesService
+    private readonly spaces: SpacesService,
+    private readonly grid: GridService
   ) {}
 
   // ── Document reviewers & cross-association review ────────────────────────────
@@ -251,7 +253,7 @@ export class AssociationsController {
     @Query('campus') campus?: string,
     @Query('formation') formation?: string
   ) {
-    const query = parseDirectoryQuery({ type, scope, campus, formation });
+    const query = parseDirectoryQuery({ type, scope, campus, formation }, await this.grid.read());
     return (
       await this.service
         .list(query.type, {
@@ -394,7 +396,7 @@ export class AssociationsController {
         message: 'A subscription token is read by calendar/feed.ics only',
       });
     }
-    const selection = parseSpaceSelection({ campus, formation });
+    const selection = parseSpaceSelection({ campus, formation }, await this.grid.read());
     const signedIn = Boolean(userId?.trim());
     assertAgendaAccess({ selection, associationId, sig, signedIn });
     if (!signedIn && !this.legacySelectionRead(selection, sig)) return [];
@@ -555,7 +557,7 @@ export class AssociationsController {
       icsHeaders(AGENDA_TOKEN_CACHE_CONTROL);
       return body;
     }
-    const selection = parseSpaceSelection({ campus, formation });
+    const selection = parseSpaceSelection({ campus, formation }, await this.grid.read());
     const wanted = eventId?.trim();
     if (wanted) {
       // ONE EVENT'S LINK IS SIGNED FOR THAT EVENT. A refusal has no body: the browser that opened it
@@ -601,7 +603,7 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Body() body: { campus?: string; formation?: string; associationId?: string }
   ) {
-    const { selection, associationId } = this.subscriptionSelection(body);
+    const { selection, associationId } = await this.subscriptionSelection(body);
     return this.service.signAgendaFeedSelection(userId, selection, associationId);
   }
 
@@ -618,7 +620,7 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Body() body: { campus?: string; formation?: string; associationId?: string }
   ) {
-    const { selection, associationId } = this.subscriptionSelection(body);
+    const { selection, associationId } = await this.subscriptionSelection(body);
     return this.service.subscribeAgenda(userId, selection, associationId);
   }
 
@@ -633,12 +635,15 @@ export class AssociationsController {
   }
 
   /** The parsed body of a subscription request, or the 400 an empty one gets. */
-  private subscriptionSelection(body: {
+  private async subscriptionSelection(body: {
     campus?: string;
     formation?: string;
     associationId?: string;
-  }): { selection: SpaceSelection; associationId: string | null } {
-    const selection = parseSpaceSelection({ campus: body?.campus, formation: body?.formation });
+  }): Promise<{ selection: SpaceSelection; associationId: string | null }> {
+    const selection = parseSpaceSelection(
+      { campus: body?.campus, formation: body?.formation },
+      await this.grid.read()
+    );
     // Lower-cased HERE, the one place a selection is built: an upper-case uuid names the same
     // association, and must meet the same `selectionKey` (so the same row, the same link).
     const associationId = body?.associationId?.trim().toLowerCase() || null;

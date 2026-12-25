@@ -5,6 +5,7 @@
   import '../app.css';
   import { pageScrollPaddingClass } from '$lib/components/layout/pageScrollPadding';
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
+  import { startCampusGrid } from '$lib/grid/campusGrid.svelte';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
   import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
@@ -306,6 +307,8 @@
     // A GIF committed by the soft keyboard goes to the focused composer, or the member is told it
     // cannot go there: one owner for the whole app (utils/keyboardMedia.ts).
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
+    // The campuses and formations are data (WP-D1b): the kept copy at once, the server's answer after.
+    startCampusGrid();
     // What became of a save the OS killed the app behind (the picker outlived the process), told once.
     const disposePendingSaveOutcome = watchPendingSaveOutcome();
     // Every main-thread stall of 250 ms or more is said with its start, so a log names the phase it fell in.
