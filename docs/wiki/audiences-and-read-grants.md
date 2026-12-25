@@ -121,9 +121,9 @@ the "saving replaces what is in force" warning. Refusal sentences `audience_err_
   line on a report, an empty replay chat page) with NO per-person switch; floating reactions stay open.
   `POST /api/associations/read-grants/comments` stays a no-op `204` for an older admin client and `GET /read-grants`
   answers `readers: []` ([legacy-compatibility](legacy-compatibility.md)). The `read_grant_readers` table
-  (migration 132) is no longer read or written; account erasure clears it only if the table exists
-  (`ErasureStatement.ifTable`); dropping it destroys data, so it is a separate held migration
-  ([backlog](backlog.d/read-grant-readers-drop.md)); the client branches (`canSeeComments === false`, the live `chatWithheld`) STAY for good (a reader's own hidden post and a grant-only live chat still set them), only the shim and `readers: []` wait for the floor
+  (migration 132) is no longer read or written, and is dropped by held migration social-service 251 once applied; account erasure clears it only if the table exists
+  (`ErasureStatement.ifTable`); dropping it destroys data, so it is a separate held migration (rollback floor `v1.12.3`)
+  ([legacy-compatibility](legacy-compatibility.md)); the client branches (`canSeeComments === false`, the live `chatWithheld`) STAY for good (a reader's own hidden post and a grant-only live chat still set them), only the shim and `readers: []` wait for the floor
   ([backlog](backlog.d/withheld-client-branches-removal.md)). The journal keeps old `cmt_show`/`cmt_hide` lines.
 - **UI** `/admin/read-access` (two tabs, one template: a card per named reader with chips, edited in a sheet,
   each change saved at once with an undo toast, the journal folded under the list; the document reviewers in the
