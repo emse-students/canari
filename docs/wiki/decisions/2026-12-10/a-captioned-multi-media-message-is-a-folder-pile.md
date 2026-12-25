@@ -1,14 +1,5 @@
 # A multi-media message WITH a caption is a folder pile
 
-> **SUPERSEDED 2026-12-25 (owner report, Android 1.12.3, dark theme).** The folder tabs read as a stray
-> strip of grey bubble above the photo (the tab colour is the bubble's, and the bubble no longer
-> clipped), with the second photo's edge behind the first. A captioned stack is now ONE card, as
-> [design-reference](../../frontend/design-reference.md) describes a media message with a caption:
-> the front photo flush to the bubble's top corners at `--radius-bubble`, the count badge, nothing of
-> the bubble visible around the media, and the bubble clips again (`overflow-hidden`, like a captioned
-> single photo). `stackFolder`, the tabs and their hover lift were deleted. Restoring a peek needs a
-> tab colour distinct from the bubble's and a read on a phone first. The rest of this page is history.
-
 Owner, 2026-12-10, after seeing a mock-up (variant F). Several photos sent with a caption used to
 fall back to one image with a count badge. Now: the first photo whole in front, the next ones
 (up to 2 visible) straight and slightly narrower, only their top edge peeking ABOVE it like folder

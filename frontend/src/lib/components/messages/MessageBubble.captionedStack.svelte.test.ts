@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 /**
- * A CAPTIONED MEDIA ALWAYS CLIPS (owner, 2026-12-25): the photo is flush to the bubble's top
- * corners and nothing of the bubble may show above or beside it, so a captioned stack clips like a
- * captioned single photo (the folder tabs that needed the clip off are gone).
+ * A CAPTIONED FOLDER PILE MUST NOT CLIP (owner, 2026-12-10): its tabs rise above the bubble on
+ * hover, so the bubble drops `overflow-hidden` when it holds a stack, while a captioned single
+ * photo keeps it (its corners are clipped by the bubble).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
@@ -76,8 +76,8 @@ function bubbleClass(batched: boolean): string {
 }
 
 describe('MessageBubble - the clip of a captioned media', () => {
-  it('a captioned stack clips its photo to the bubble like a single one', () => {
-    expect(bubbleClass(true)).toContain('overflow-hidden');
+  it('a captioned stack does not clip, so the folder tabs can rise out of the bubble', () => {
+    expect(bubbleClass(true)).not.toContain('overflow-hidden');
   });
 
   it('a captioned single photo still clips its corners to the bubble', () => {

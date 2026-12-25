@@ -31,7 +31,7 @@ feature.
 
 Owner, 2026-12-10 (validated on a mockup; replaces the three flat sheets of 1.10.0). A stack WITHOUT
 a caption is drawn as a uniform fan, by `stackSheets` / `stackFanPadding` (`mediaBatchGrouping.ts`)
-and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) is ONE card since 2026-12-25: the front photo flush to the bubble's top corners with the count badge, no tab behind it ([the decision](../../decisions/2026-12-10/a-captioned-multi-media-message-is-a-folder-pile.md), superseded part).
+and `MessageMediaRenderer`. A stack WITH a caption (`bleed`) draws the folder tabs of [the decision](../../decisions/2026-12-10/a-captioned-multi-media-message-is-a-folder-pile.md); since 2026-12-16 (owner report: blank grey tabs) each tab holds a `StackBackCard` too (member `depth`, same enabled/distance rules, `overflow-hidden` on the tab), so the photos peek above the front one and rise further on hover. At most two tabs are drawn (`FOLDER_TAB_MAX`).
 
 - **Angles (owner, 2026-12-13: 14 degrees was too wide for a pair):** the half-opening M follows the
   count, `stackFanMaxAngle(count)` = min(14, 4 * n - 2) with n = min(count, 4): 6 for two photos, 10

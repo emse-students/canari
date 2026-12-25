@@ -39,6 +39,7 @@
   import {
     stackCount,
     stackSheets,
+    stackFolder,
     stackFanPadding,
     stackFanColumns,
     stackCardHeight,
@@ -456,7 +457,9 @@
        hook lives here and the download it gates lives in `MessageBubble`: that component renders
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
-    class="{fanned ? '' : 'overflow-hidden'} {bleed ? '-mx-3 -mt-2' : MEDIA_CORNER_CLASS}"
+    class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
+      ? '-mx-3 -mt-2'
+      : MEDIA_CORNER_CLASS}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -690,27 +693,51 @@
           </div>
         </div>
       {:else if mediaStack}
-        <!-- A CAPTIONED STACK IS ONE CARD (owner, 2026-12-25): the front photo flush to the bubble's
-             top corners with the count badge, no peeking tabs. The folder tabs of 2026-12-10 read
-             as a stray grey strip of bubble above the photo, the tab colour being the bubble's. -->
         <div
           data-media-stack={mediaStack.members.length}
-          data-media-stack-style="card"
-          class="rounded-t-bubble relative w-fit max-w-full overflow-hidden"
+          data-media-stack-style="folder"
+          class="group/pile relative w-fit max-w-full before:absolute before:inset-x-0 before:bottom-full before:hidden before:h-(--zone) before:content-[''] hover:before:block"
+          style="padding-top: {stackFolder(mediaStack.members.length)
+            .reserveRem}rem; --zone: {stackFolder(mediaStack.members.length).hoverZoneRem}rem"
         >
-          {@render pictureFrame()}
-          <span
-            data-media-stack-count
-            role="img"
-            aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
-            class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
-              mediaStack
-            )
-              ? 'animate-pulse'
-              : ''}"
-          >
-            {stackCount(mediaStack)}
-          </span>
+          <!-- THE FOLDER (owner, 2026-12-10): under a caption the loose fan would break the
+               bubble's edge-to-edge media, so the next photos peek ABOVE the front one as
+               straight, narrower tabs inside the bubble's own box. The height they take is
+               reserved by the padding above (stackFolder), so the row's height never changes. -->
+          {#each stackFolder(mediaStack.members.length).tabs as tab (tab.depth)}
+            <div
+              aria-hidden="true"
+              data-media-stack-tab={tab.depth}
+              class="border-cn-border pointer-events-none absolute overflow-hidden rounded-t-2xl border border-b-0 motion-safe:transition-transform motion-safe:duration-450 motion-safe:ease-[cubic-bezier(.2,.8,.2,1)] motion-safe:group-hover/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] motion-safe:group-active/pile:transform-[translateY(calc(-1*var(--lift)))_rotate(var(--tilt))] {tab.depth ===
+              1
+                ? 'bg-cn-surface-alt'
+                : 'bg-control-fill'}"
+              style="top: {tab.topRem}rem; bottom: 0; left: {tab.insetPercent}%; right: {tab.insetPercent}%; --lift: {tab.liftRem}rem; --tilt: {tab.tiltDeg}deg"
+            >
+              {#if mediaStack.members[tab.depth]}
+                <StackBackCard
+                  media={mediaStack.members[tab.depth].media}
+                  enabled={!!blobUrl}
+                  {distance}
+                />
+              {/if}
+            </div>
+          {/each}
+          <div class="rounded-t-bubble relative overflow-hidden">
+            {@render pictureFrame()}
+            <span
+              data-media-stack-count
+              role="img"
+              aria-label={m.msg_media_stack_count_label({ count: stackCount(mediaStack) })}
+              class="pointer-events-none absolute top-2.5 right-2.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-black/60 px-2 text-xs font-bold text-white shadow-lg {stackInFlight(
+                mediaStack
+              )
+                ? 'animate-pulse'
+                : ''}"
+            >
+              {stackCount(mediaStack)}
+            </span>
+          </div>
         </div>
       {:else}
         {@render pictureFrame()}

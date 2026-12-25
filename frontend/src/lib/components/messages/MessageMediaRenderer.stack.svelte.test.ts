@@ -249,21 +249,78 @@ describe('MessageMediaRenderer - a stack of one send', () => {
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
   });
 
-  it('under a caption (bleed) the stack is ONE card: front photo, badge, no tab and no sheet behind it', () => {
+  it('under a caption (bleed) the next photos are straight folder tabs above the front one, not turned sheets', () => {
     const { lead, stack } = stackOf(5);
     render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
     const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
-    expect(wrapper.dataset.mediaStackStyle).toBe('card');
+    expect(wrapper.dataset.mediaStackStyle).toBe('folder');
     expect(document.querySelectorAll('[data-media-stack-sheet]')).toHaveLength(0);
-    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(0);
-    expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(0);
-    // No reserved strip above the photo: it sits flush at the bubble's top, clipped to its radius.
-    expect(wrapper.style.paddingTop).toBe('');
-    expect(wrapper.className).toContain('overflow-hidden');
-    expect(wrapper.className).toContain('rounded-t-bubble');
-    // The outer media wrapper clips too (only the uncaptioned fan may overflow).
-    expect(wrapper.parentElement!.className).toContain('overflow-hidden');
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.dataset.mediaStackTab)).toEqual(['2', '1']);
+    expect(tabs.map((el) => el.style.transform)).toEqual(['', '']);
+    expect(tabs.map((el) => el.style.top)).toEqual(['0rem', '0.5rem']);
+    // The height the tabs take is reserved, so the row never grows when the pile appears.
+    expect(wrapper.style.paddingTop).toBe('1rem');
     expect(document.querySelectorAll('[data-media-stack-count]')).toHaveLength(1);
+  });
+
+  it('under a caption each folder tab shows its own photo, requested once the front one is loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: "J'ai ca perso" });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(
+        document.querySelectorAll('[data-media-stack-tab] [data-media-stack-thumb]')
+      ).toHaveLength(2);
+    });
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((t) => t.querySelector('img')?.getAttribute('src'))).toEqual([
+      'blob:test/media-2',
+      'blob:test/media-1',
+    ]);
+    expect(tabs.every((t) => t.className.includes('overflow-hidden'))).toBe(true);
+  });
+
+  it('under a caption no tab fetches while the front photo has not loaded', async () => {
+    requested.length = 0;
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x', blobUrl: null });
+    await Promise.resolve();
+    flushSync();
+    // The tabs are drawn (so the test can bite) but nothing was asked for and no photo is in them.
+    expect(document.querySelectorAll('[data-media-stack-tab]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(0);
+    expect(requested).toEqual([]);
+    // The same stack once the front photo has its blob: now the tabs ask, and draw.
+    mounted.pop()!();
+    document.body.innerHTML = '';
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'x' });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(document.querySelectorAll('[data-media-stack-thumb]')).toHaveLength(2);
+    });
+    expect([...requested].sort()).toEqual(['media-1', 'media-2']);
+  });
+
+  it('the folder tabs lift on hover and press without taking the pointer, and not under reduced motion', () => {
+    const { lead, stack } = stackOf(4);
+    render({ mediaRef: lead, mediaStack: stack, bleed: true, textContent: 'From A to B' });
+    const wrapper = document.querySelector<HTMLElement>('[data-media-stack]')!;
+    expect(wrapper.className).toContain('group/pile');
+    // The zone the tabs rise into belongs to the hovered box, shown only while hovered.
+    expect(wrapper.className).toContain('hover:before:block');
+    // ... and is taller than the deepest lift, tilt included (derived from stackFolder, not typed).
+    expect(wrapper.className).toContain('before:h-(--zone)');
+    expect(wrapper.style.getPropertyValue('--zone')).toBe('2.375rem');
+    const tabs = [...document.querySelectorAll<HTMLElement>('[data-media-stack-tab]')];
+    expect(tabs.map((el) => el.style.getPropertyValue('--lift'))).toEqual(['2.125rem', '1rem']);
+    expect(tabs.map((el) => el.style.getPropertyValue('--tilt'))).toEqual(['2deg', '-2deg']);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('pointer-events-none');
+      expect(tab.className).toContain('motion-safe:group-hover/pile:');
+      expect(tab.className).toContain('motion-safe:group-active/pile:');
+    }
   });
 
   it('without a caption the fan is kept and there is no tab', () => {
