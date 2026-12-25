@@ -6,12 +6,14 @@ Items marked **OPEN** are gaps or unverified facts; each is in
 and in the [DPO dossier](dso-dossier.md). The public face of the Canari rows is the privacy policy
 (`frontend/src/routes/legal/privacy/+page.svelte`, <https://canari.emse.fr/legal/privacy>): **a change
 to one is a change to the other.** The rows are split over several pages (a page stays under 3000
-words); row ids (C1..C44, M1..) never change, so a code comment or a migration citing "C31" is found
+words); row ids (C1..C45, M1..) never change, so a code comment or a migration citing "C31" is found
 through the map below.
 
 Plain-language page (French): [tes données personnelles](../../user-guide/vos-donnees-personnelles.md). Related: [dpia-migallery-faces](dpia-migallery-faces.md), [breach-procedure](breach-procedure.md),
 [data-subject-requests](data-subject-requests.md), [`SECURITY.md`](../../../SECURITY.md#what-the-server-knows)
 (what the Canari server holds in clear, and why).
+
+**Wording of encryption, 2026-12-24 (owner):** the policy and every user-facing text say "chiffre" only where the server holds no key. Post and booking-poster images carry their key in the row, the association vault and its shared notepad, the timetable link and the Lydia key sit under a server-held key: the policy (sections 2 and 8) says so, and links the plain-words page `/legal/ce-que-voit-le-serveur` ([user guide](../../user-guide/ce-que-voit-le-serveur.md)), which lists what the server can and cannot read. A change to one is a change to the other.
 
 ## 1. Controllers
 
@@ -35,7 +37,7 @@ every row: processing, purpose, data, basis, retention, source.
 | C5 feed, C14 in-app notifications, C26 birthdays, C27 nicknames | [feed](register-canari-feed.md) |
 | C6 media, C7 push, C10 link previews, C11 GIFs, C13 technical logs, C18 presence | [media, push, logs](register-canari-media-push-logs.md) |
 | C16 device storage, C22 shortcuts, C29 carte, C30 agenda links, C32 seen posts, C34 drafts, C35 month calendar, C36 seen queue items | [device and agenda](register-canari-device-and-agenda.md) |
-| C8 associations, forms, payments, C9 legacy cotisations, C17 bookings, C23 Lydia cashiers, C24 Lydia refunds | [associations and payments](register-canari-associations-payments.md) |
+| C8 associations, forms, payments, C9 legacy cotisations, C17 bookings, C23 Lydia cashiers, C24 Lydia refunds, C45 creation requests | [associations and payments](register-canari-associations-payments.md) |
 | C19 live broadcasts, C20 their moderation, C21 calls | [live and calls](register-canari-live-and-calls.md) |
 | C28 Minesweeper, C31 usage dashboard, C33 school mailbox, C40 diagnostic log, C41 CanaQuiz, C43 MiGallery notice | [mail and services](register-canari-mail-and-services.md) |
 | C12 reports and blocks, C15 dev estate, C37-C39 and C44 journals and suspension, C42 VSS scheme | [moderation and journals](register-canari-moderation-and-journals.md) |
@@ -76,7 +78,7 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 | Hosting | one shared host of the school, administered with the DSI, carrying `canari-prod`, `canari-dev`, Le Cercle, Sky, Portail-etu and Authentik; the DSI issues the TLS certificates and runs the host's security tooling | [estate-migration](../infrastructure/estate-migration.md) |
 | Hosting agreement | **none written (OPEN)** - roles, access, incident notice, end of hosting | [dso-dossier](dso-dossier.md) |
 | Legacy names | `canari-emse.fr`, `dev.canari-emse.fr`, the archives (a `301` until its route is removed) and MiGallery still pass through Cloudflare (TLS terminated at the edge) | [cloudflare-edge](../infrastructure/cloudflare-edge.md) |
-| Database backups | nightly `auth_db` + `authentik_db` dumps, 14 days (about 16 with the nightly cadence): 7 days on the host and 14 on the mirror at a second school VM (the privacy policy's "14 jours" is the longer of the two and exact); **to be encrypted (owner decision, OPEN)** | [backup](../infrastructure/backup.md) |
+| Database backups | nightly `auth_db` + `authentik_db` dumps, 14 days (about 16 with the nightly cadence): 7 days on the host and 14 on the mirror at a second school VM (split 2026-10-24; the privacy policy's "14 jours" is the longer of the two and still exact); **the offsite copy is encrypted before it leaves the host (gpg, a public key on the host and the private key held off it; since `1.12.4`, owner 2026-12-24), the 7-day local copy stays plain**; restore: decrypt with the off-host private key (`RESTORE_GPG_KEY_FILE`, `restore.sh`), then restore as usual; a lost key makes the offsite copies unreadable, a stolen offsite copy gives nothing ([restore procedure](../infrastructure/backup.md#restoring-from-an-encrypted-offsite-copy)) | [backup](../infrastructure/backup.md#encrypted-offsite-copy-2026-12-24) |
 | Identity-provider rollback copies | a dump of MiConnect's database before each authentik upgrade, on the shared host only: 3 copies and 30 days at most (M3) | [authentik](../infrastructure/authentik-release-deploy.md) |
 | Media backups | restic (encrypted repository), 14 daily / 8 weekly snapshots, no monthly one ([decision](../decisions/media-retention-2026-12-06.md)): **a deleted blob leaves the backups in about 2 months**; most blobs are client-encrypted, but `form-file` objects (CVs) and association public assets (logos) are plaintext | `infrastructure/backup/backup-objects.sh` |
 | Logs | nginx `canari_redacted` format (address, request line with tokens redacted, status, referrer, user agent, plus five technical fields: request and upstream durations, upstream status, content encoding, a degraded-page marker - no personal data); json-file 10 MB x 3 per Canari container; deploy archive of the last 10 deploys; host `/var/log` under logrotate; **non-Canari containers unbounded** | [logging](../infrastructure/logging.md), [storage-and-retention](../infrastructure/storage-and-retention.md) |

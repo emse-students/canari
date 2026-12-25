@@ -34,7 +34,7 @@ export interface ReadGrantJournalEntry {
 export const JOURNAL_PAGE = 200;
 
 /**
- * NOMINATIVE READ GRANTS (WP7 of profiles-and-access, D24). The model, in a sentence: a global admin
+ * NOMINATIVE READ GRANTS (WP7 of the profiles-and-access reform, D24). The model, in a sentence: a global admin
  * names an account and ticks cells (campus x formation, or a whole campus); that account then READS
  * the posts and events of the associations, lists and institutions reaching a ticked space, and may
  * react - never a personal post, never notified, never publishing (D31). A grant only ADDS the
@@ -42,7 +42,7 @@ export const JOURNAL_PAGE = 200;
  * link opens it to every signed-in account with every right, so the switch "voit les commentaires"
  * that withheld a grant reader's comments is retired and its table is no longer read or written
  * (the drop is held, `backlog.d/read-grant-readers-drop.md`). Decisions and
- * proof: docs/wiki/profiles-and-access.md, "Nominative read grants as built".
+ * proof: docs/wiki/audiences-and-read-grants.md, "Nominative read grants".
  *
  * This service only WRITES and LISTS. What a grant lets a reader see is one SQL predicate,
  * `readGrantReachesAssociationSql` in `spaces/reader-spaces.ts`, spliced into the same fragments

@@ -2,14 +2,21 @@ import { Logger } from '@nestjs/common';
 import { PaidNotGrantedScheduler } from './paid-not-granted.scheduler';
 
 describe('PaidNotGrantedScheduler - the tiers paid for and not granted, every hour', () => {
-  const make = (count: number, orphans = 0, contradicted = 0) => {
+  const make = (
+    count: number,
+    orphans = 0,
+    contradicted = 0,
+    debt = { flagged: 0, departed: 0, associations: 0, listed: [] as string[] }
+  ) => {
+    const cashiers = { cashierDebt: jest.fn().mockResolvedValue(debt) };
     const purchases = { countUnclosedPaidNotGranted: jest.fn().mockResolvedValue(count) };
     const tags = { countOrphanTierTags: jest.fn().mockResolvedValue(orphans) };
     const refunds = { countContradicted: jest.fn().mockResolvedValue(contradicted) };
     const scheduler = new PaidNotGrantedScheduler(
       purchases as never,
       tags as never,
-      refunds as never
+      refunds as never,
+      cashiers as never
     );
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -31,6 +38,36 @@ describe('PaidNotGrantedScheduler - the tiers paid for and not granted, every ho
     await loud.scheduler.report();
     expect(loud.error).toHaveBeenCalledWith(
       expect.stringContaining('[LYDIA_REFUND_CONTRADICTED] count=3')
+    );
+  });
+
+  it('reports the cashier debt: count=0 at log, flagged and departed rows per association at ERROR', async () => {
+    const quiet = make(0);
+    expect(await quiet.scheduler.reportCashierDebtOnce()).toBe(0);
+    expect(quiet.log).toHaveBeenCalledWith(expect.stringContaining('[LYDIA_CASHIER_DEBT] count=0'));
+    jest.restoreAllMocks();
+    const loud = make(0, 0, 0, {
+      flagged: 2,
+      departed: 1,
+      associations: 2,
+      listed: ['a-1', 'a-2'],
+    });
+    await loud.scheduler.report();
+    expect(loud.error).toHaveBeenCalledWith(
+      expect.stringContaining('[LYDIA_CASHIER_DEBT] count=3: 2 cashier number(s)')
+    );
+    expect(loud.error).toHaveBeenCalledWith(expect.stringContaining('(a-1, a-2)'));
+  });
+
+  it('a cashier debt reading that fails is an alarm of its own and silences no other report', async () => {
+    const { scheduler, error, purchases } = make(0);
+    (scheduler as unknown as { cashiers: { cashierDebt: jest.Mock } }).cashiers.cashierDebt = jest
+      .fn()
+      .mockRejectedValue(new Error('db down'));
+    await scheduler.report();
+    expect(purchases.countUnclosedPaidNotGranted).toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('[LYDIA_CASHIER_DEBT] could not count')
     );
   });
 

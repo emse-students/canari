@@ -18,6 +18,9 @@
  * the VSS reporting pages (`vss_*`), which say "vous" (owner, 2026-12-18). There is NO count-based exemption: a family left to
  * convert later breaks the moment another pull request merges into the same file.
  *
+ * The native strings follow the same rule (Android `values/strings.xml`, the iOS and notification
+ * extension `fr.lproj` files, the Rust push texts): read by the last test of this file.
+ *
  * A sentence TRULY addressed to several people is listed in `SEVERAL` by key, with the reason.
  */
 import { readFileSync } from 'node:fs';
@@ -85,6 +88,29 @@ function offences(text: string): string[] {
   return found;
 }
 
+/** The French values of the native resource files and the Rust push texts, by file. */
+function nativeFrench(): Record<string, string[]> {
+  const root = resolve(import.meta.dirname, '../../../src-tauri');
+  const read = (rel: string): string => readFileSync(resolve(root, rel), 'utf8');
+  const android = [
+    ...read('gen/android/app/src/main/res/values/strings.xml').matchAll(
+      /<string name="[^"]+"\s*>([\s\S]*?)<\/string>/g
+    ),
+  ].map((m) => m[1]);
+  const apple = (rel: string): string[] =>
+    [...read(rel).matchAll(/^"[^"]+"\s*=\s*"((?:[^"\\]|\\.)*)";/gm)].map((m) => m[1]);
+  const rust = [...read('src/mobile/push_text.rs').matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map(
+    (m) => m[1]
+  );
+  return {
+    'android strings.xml': android,
+    'ios Localizable.strings': apple('gen/apple/canari_iOS/fr.lproj/Localizable.strings'),
+    'ios InfoPlist.strings': apple('gen/apple/canari_iOS/fr.lproj/InfoPlist.strings'),
+    'nse Localizable.strings': apple('gen/apple/canari_NSE/fr.lproj/Localizable.strings'),
+    'push_text.rs': rust,
+  };
+}
+
 const fr = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../../../messages/fr.json'), 'utf8')
 ) as Record<string, unknown>;
@@ -133,5 +159,21 @@ describe('the French voice is "tu"', () => {
       bad,
       'say "tu" (te, toi, ton, ta, tes) and the singular imperative; legal text is `legal_*`'
     ).toEqual([]);
+  });
+
+  it('says tu in the native strings too (Android, iOS, the extension, the Rust push texts)', () => {
+    const files = nativeFrench();
+    // A guard that read nothing would pass for ever.
+    for (const [file, values] of Object.entries(files)) {
+      expect(values.length, `${file} yielded no string`).toBeGreaterThan(5);
+    }
+    const bad: string[] = [];
+    for (const [file, values] of Object.entries(files)) {
+      for (const text of values) {
+        const o = offences(text);
+        if (o.length > 0) bad.push(`${file}: ${text} (${o.join(', ')})`);
+      }
+    }
+    expect(bad, 'native strings say "tu" like the rest of the app').toEqual([]);
   });
 });

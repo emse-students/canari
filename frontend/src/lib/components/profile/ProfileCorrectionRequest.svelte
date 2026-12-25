@@ -81,8 +81,9 @@
 </div>
 
 {#if open}
-  <Modal open title={m.profile_correction_title()} onClose={() => (open = false)}>
+  <Modal variant="form" open title={m.profile_correction_title()} onClose={() => (open = false)}>
     <form
+      id="profile-correction-form"
       class="space-y-4"
       onsubmit={(e) => {
         e.preventDefault();
@@ -101,15 +102,20 @@
           {error}
         </div>
       {/if}
-      <div class="flex justify-end gap-2">
-        <Button variant="ghost" onclick={() => (open = false)}>
-          {m.common_cancel_button()}
-        </Button>
-        <Button variant="primary" type="submit" disabled={sending || !message.trim()}>
-          {#if sending}<LoaderCircle size={14} class="animate-spin" />{/if}
-          {m.profile_correction_send()}
-        </Button>
-      </div>
     </form>
+    {#snippet footer()}
+      <Button variant="ghost" onclick={() => (open = false)}>
+        {m.common_cancel_button()}
+      </Button>
+      <Button
+        variant="primary"
+        type="submit"
+        form="profile-correction-form"
+        disabled={sending || !message.trim()}
+      >
+        {#if sending}<LoaderCircle size={14} class="animate-spin" />{/if}
+        {m.profile_correction_send()}
+      </Button>
+    {/snippet}
   </Modal>
 {/if}

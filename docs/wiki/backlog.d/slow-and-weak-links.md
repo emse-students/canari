@@ -1,6 +1,6 @@
 ## P2 - Slow and weak links: local-first, uploads, captive portals and streaming
 
-target: 1.12.4
+target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -30,7 +30,6 @@ Goal: on a slow link no screen waits for the network to draw; every screen rende
 1. **Readings** on the Mi 9T / iPhone and DevTools-throttled dev: first paint with the network answering nothing for the feed, the bell and profiles; the boot's request count on a real account (nine communities: 19 requests, was 27; batched `workspaces/boot-reads` on dev); the salon poll queued offline on both phones; a cold `/` on a throttled real phone; delivery at the peer and the Android / iPhone send-kill-relaunch rows ([section 8](../frontend/offline-and-weak-network.md#8-not-measured-and-owed)).
 2. **A lower-bitrate rendition** for video on a link slower than the media (not built).
 3. **The conversation list waits for the WASM by ORDER, not by data** (WP-W3, diagnosed, not built: [section 10.3](../frontend/offline-and-weak-network.md#103-wp-w3-the-first-list-render-depends-on-the-wasm-only-by-order-and-the-order-is-the-session)); then a bundle budget (WP-W5) and on-demand features.
-4. **Today's celebrants** stay network-only (memory-only by the birthdays decision).
 
 **The community-open 200 ms budget** (goal, user 2026-10-14: rail, salons and a salon open <= 200 ms from local state, 0 request on the path). F1-F7 built; the last Mi 9T reading (`1.7.0-alpha.8`, cold medians) is tap to rail and salons 915 ms, salon to pane 433, salon to messages 865, cached reopen 354, 49 API calls, so no row meets it ([readings](../device-verification.md)). Steps, in order:
 

@@ -116,6 +116,16 @@ if [ "$(verdict "$(facts_for 'authentik_expected=no' 'members=MANIFEST.txt media
 else
   fail "a deliberately excluded Authentik was reported missing"
 fi
+if [ "$(verdict "$(facts_for 'offsite_archive_size=60390500')")" = "0" ]; then
+  pass "the encrypted offsite copy, a few bytes larger than the plain archive, is whole"
+else
+  fail "an encrypted offsite copy larger than the archive was reported as a finding"
+fi
+if [ "$(verdict "$(facts_for 'offsite_archive_size=1234')")" != "0" ]; then
+  pass "an offsite copy smaller than the archive is a finding"
+else
+  fail "a cut offsite copy passed"
+fi
 if [ "$(verdict "$(facts_for 'offsite_archive_size=disabled' 'offsite_snapshot=disabled')")" = "0" ]; then
   pass "an empty BACKUP_SSH_HOST is a decision, not a finding"
 else

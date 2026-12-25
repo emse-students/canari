@@ -1,6 +1,6 @@
 {
   "name": "core-service",
-  "version": "1.12.3-alpha.4",
+  "version": "1.12.3-alpha.7",
   "description": "",
   "author": "",
   "private": true,
@@ -75,7 +75,10 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
-    "globalSetup": "<rootDir>/../jest-utc.cjs"
+    "globalSetup": "<rootDir>/../jest-utc.cjs",
+    "setupFiles": [
+      "<rootDir>/../jest-access-token.cjs"
+    ]
   },
   "overrides": {
     "cross-spawn": "^7.1.1",

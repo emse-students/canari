@@ -392,7 +392,7 @@ Two access lists (named readers, document reviewers), one tab each, with a per-c
 `GET /api/associations/admin/catalogue?type=&q=&after=&limit=` (`AdminAssociationsController`, guarded
 `NginxAuthGuard` + `GlobalAdminGuard` + a per-user throttle), never the reader's directory. A BDE is
 refused here: its `MANAGE_ASSO` creates through `POST /associations`, in its own campus
-([association-permissions](../../association-permissions.md#creating-an-entity-two-routes-two-tiers)).
+([association-permissions](../../association-permissions.md#creating-an-entity-three-routes-three-tiers)).
 
 - **The grid offers the `everyone` box to institutions only** (taken by the lead under the owner's
   absence rule, 2026-11-15, reversible): the server refuses that rule on an association or a list for

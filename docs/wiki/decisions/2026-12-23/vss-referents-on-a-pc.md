@@ -52,7 +52,7 @@
 
 The owner waits for "the release with all the requested changes" before starting VSS ME, so **slices 0 to 3
 are pulled into `1.12.3`** and slices 4 and 5 (the gesture, the web opening, the nudge) stay in `1.12.4`
-([backlog](../../backlog.d/p2-vss-referents-on-a-pc.md), [the opening](../../backlog.d/p2-vss-referents-on-a-pc-opening.md)).
+([backlog](../../backlog.d/p2-vss-referents-on-a-pc-opening.md)).
 The web still opens only once `1.12.3`'s stable, which carries slice 0, has served dev and both stores.
 
 ## Slice 0 built (2026-12-23)

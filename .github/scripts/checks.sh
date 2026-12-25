@@ -17,6 +17,7 @@
 #   frontend-lint             oxlint + oxvelte, svelte-check, oxfmt --check
 #   frontend-lint-changed <base>   oxlint, oxvelte and oxfmt --check on the frontend files <base>..HEAD changed, two threads (the push)
 #   dead-code                 the knip ratchet
+#   av-sync                   the A/V sync rig on its committed AAC source, 3 runs that must give one verdict
 #   frontend-test [shard]     vitest with coverage, the whole suite or shard N of 4
 #   frontend-test-related <base>   the push's vitest: only what `base..HEAD` reaches (owner, 2026-11-16)
 #   frontend-build <sha>      the production web build, then what it must carry
@@ -186,6 +187,22 @@ check_dead_code() {
   bun .github/scripts/dead-code-ratchet.mjs frontend
 }
 
+# The A/V sync rig (tools/video-av-sync) on the COMMITTED AAC source, the one row a runner whose Chrome
+# has no AAC encoder can run. Three runs in one step: the verdict must be the same each time
+# (deterministic), so a flaky row fails here rather than passing by luck. Needs `frontend-prepare`
+# (the rig imports the app's own video code and its mediabunny) and a Chrome (`google-chrome`).
+check_av_sync() {
+  local runs="${AV_SYNC_RUNS:-3}" i verdict first=""
+  for i in $(seq 1 "$runs"); do
+    echo "[av-sync] run $i of $runs"
+    verdict="$(bun tools/video-av-sync/rig.mjs --only committed-aac-96 | tee /dev/stderr | grep -E '^(PASS|FAIL)' | sed -E 's/ \(.*//; s/: source.*//')"
+    echo "[av-sync] run $i verdict: $verdict"
+    [ "$verdict" = "PASS committed-aac-96" ] || die "run $i of the A/V sync rig did not pass ($verdict)"
+    [ -n "$first" ] || first="$verdict"
+    [ "$verdict" = "$first" ] || die "the A/V sync verdict changed between runs ($first then $verdict)"
+  done
+}
+
 check_frontend_test() {
   local shard="${1:-}"
   if [ -n "$shard" ]; then
@@ -333,6 +350,7 @@ case "$name" in
   frontend-lint) check_frontend_lint ;;
   frontend-lint-changed) check_frontend_lint_changed "$@" ;;
   dead-code) check_dead_code ;;
+  av-sync) check_av_sync ;;
   frontend-test) check_frontend_test "$@" ;;
   frontend-test-related) check_frontend_test_related "$@" ;;
   frontend-build) check_frontend_build "$@" ;;

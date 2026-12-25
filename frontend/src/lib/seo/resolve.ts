@@ -100,6 +100,11 @@ const LEGAL_SEO: Record<string, () => SeoMeta> = {
     description: m.seo_legal_child_safety_description(),
     path: '/legal/child-safety',
   }),
+  '/legal/ce-que-voit-le-serveur': () => ({
+    title: m.legal_server_sees_title(),
+    description: m.seo_legal_server_sees_description(),
+    path: '/legal/ce-que-voit-le-serveur',
+  }),
   '/legal/miconnect': () => ({
     title: m.legal_miconnect_title(),
     description: m.seo_legal_miconnect_description(),
@@ -139,6 +144,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/live-reports': () => m.bureau_live_reports_title(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
+  '/admin/association-requests': () => adminTitle(m.admin_assoc_requests_label()),
+  '/associations/request': () => m.assoc_request_heading(),
   '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
   '/admin/carte': () => adminTitle(m.carte_card_label()),
   '/admin/cercle': () => adminTitle(m.admin_cercle_label()),

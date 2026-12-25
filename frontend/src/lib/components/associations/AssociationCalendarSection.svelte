@@ -51,7 +51,6 @@
   import { daySquareDate, formatEventDateTimeRange } from '$lib/calendar/feedEvents';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
   import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
-  import { pushHistoryOverlay, closeHistoryOverlayFromUi } from '$lib/utils/historyOverlayStack';
   import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
   import { institutionReachOffered } from '$lib/posts/institutionReach';
@@ -120,16 +119,6 @@
   });
 
   let modalOpen = $state(false);
-  let eventModalHistoryClose: (() => void) | null = null;
-
-  $effect(() => {
-    if (modalOpen && !eventModalHistoryClose) {
-      eventModalHistoryClose = () => dismissEventModal(true);
-      pushHistoryOverlay(eventModalHistoryClose);
-    } else if (!modalOpen) {
-      eventModalHistoryClose = null;
-    }
-  });
   let editingId = $state<string | null>(null);
   let formValues = $state<EventFormValues>(blankEventFormValues());
   let linkCandidates = $state<AssociationLinkCandidates | null>(null);
@@ -293,21 +282,13 @@
     await ensureLinkCandidates();
   }
 
-  function dismissEventModal(fromHistory = false) {
+  /** The form is a `Modal`: it holds its own history entry, so closing is just clearing the flag. */
+  function dismissEventModal() {
     modalOpen = false;
-    if (fromHistory) {
-      eventModalHistoryClose = null;
-      return;
-    }
-    if (eventModalHistoryClose) {
-      const h = eventModalHistoryClose;
-      eventModalHistoryClose = null;
-      closeHistoryOverlayFromUi(h);
-    }
   }
 
   function closeModal() {
-    dismissEventModal(false);
+    dismissEventModal();
   }
 
   /**
@@ -324,7 +305,7 @@
     } else {
       await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));
     }
-    dismissEventModal(false);
+    dismissEventModal();
     await agenda.reload();
   }
 
@@ -347,7 +328,7 @@
     await updateAssociationCalendarEvent(associationId, editingId, {
       coOwnerIds: withdrawalCoOwnerIds(formValues.coOwnerStates, associationId),
     });
-    dismissEventModal(false);
+    dismissEventModal();
     await agenda.reload();
   }
 

@@ -1,6 +1,6 @@
 ## A desktop app for Windows, macOS and Linux, distributed unsigned (owner, 2026-11-27)
 
-target: 1.12.4
+target: 1.12.6
 
 _2026-12-19: retargeted from `1.12.1` to the last tier, `1.12.4`: the owner says "dans tres longtemps" ([decision](../decisions/2026-12-19/the-desktop-app-is-for-much-later.md)). Nothing in the tiers before it waits for it; the mail client's raw TCP need is the only dependent ([mail-client](../mail-client.md))._
 
@@ -9,7 +9,7 @@ and Linux are the first scope; the macOS build may follow later without holding 
 is read on the lead's Windows machine, Linux by a CI build and launch (no Linux desktop on the bench).
 
 **Decided by the owner on 2026-11-27:** build it after the reliability tiers, on all three desktop
-platforms, and distribute the binaries **unsigned** (no code-signing certificate, no Microsoft Store).
+platforms, and distribute the binaries **unsigned** (no code-signing certificate, no Microsoft Store). macOS is unsigned and un-notarized by the owner's choice (decided; notarization with the existing Apple account is the reversible way out if Gatekeeper's friction proves too high).
 The owner accepts the consequence: Windows SmartScreen ("Windows a protégé votre ordinateur") on
 every install, and Gatekeeper's refusal on macOS until the user allows it in the system settings.
 
@@ -34,11 +34,9 @@ the only native builds. But the Tauri project already targets the desktop:
 2. **Updates without a store**: `tauri-plugin-updater` reading a signed update manifest published on
    the GitHub release. Its signature is Tauri's own update key (a secret to add to
    `infrastructure/MIGRATION.md`), independent of the unsigned installer.
-3. **macOS unsigned and un-notarized** is the owner's choice. If Gatekeeper's friction proves too high,
-   notarization with the existing Apple account is the reversible way out.
-4. **A reading per release on a real machine of each OS**, like the phones
+3. **A reading per release on a real machine of each OS**, like the phones
    ([device-verification](../device-verification.md)).
-5. **Never compiled on this workstation yet**: the first step is `bun tauri build` on Windows, read
+4. **Never compiled on this workstation yet**: the first step is `bun tauri build` on Windows, read
    end to end.
 
 **Why it matters beyond itself.** A native desktop app can open a raw TCP connection, which a browser

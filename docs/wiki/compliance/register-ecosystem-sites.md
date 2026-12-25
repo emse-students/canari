@@ -53,7 +53,7 @@ receives). Source: [identity-sources](../infrastructure/identity-sources.md).
   duplicates waits, and it goes with the admin's erasure; `alumni_merge_site_jobs`: per sibling site
   (Sky, MiGallery, Le Cercle), the two subjects SENT in a signed token so that it moves the duplicate's
   account onto the target's, or erases it once the target is erased (D52-D54;
-  [profiles-and-access](../profiles-and-access.md#the-work-packages-in-order)).
+  [profiles-and-access](../alumni-merge.md)).
 - **Sent to apps**: a SYNTHETIC e-mail `username@canari.emse.fr`, never the Alumni one, with two
   exceptions. (1) `school_mail`: the REAL school address, to Canari's production and dev providers ONLY,
   in the userinfo and never in the id_token, only for an account the CAS created (its `cas-emse` link
