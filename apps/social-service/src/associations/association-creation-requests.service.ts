@@ -10,7 +10,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { sanitizeLog, describeError } from '../common/log.utils';
-import { bdeHasNoAssoManagerSql } from './association-request-decision-sql';
+import {
+  REQUEST_MAY_DECIDE_SQL as MAY_DECIDE_SQL,
+  bdeHasNoAssoManagerSql,
+} from './association-request-decision-sql';
 import { PLATFORM_ADMINS_SQL } from '../spaces/bde';
 import { isReaderSpaceSql } from '../spaces/reader-spaces';
 import { PostNotificationsService } from '../posts/post-notifications.service';
@@ -22,7 +25,9 @@ import {
   type RequestableKind,
 } from './entities/association-creation-request.entity';
 import { ALL_CORE_FLAGS, AssociationPermissionFlag } from './entities/association-member.entity';
-import { assertAssociationImageUrl } from './association-image-url';
+import { assertAssociationImageUrl, publicMediaIdOf } from './association-image-url';
+import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
+import { refusedPublicMediaOf } from '../internal/public-media-ownership';
 
 /** The notice told to the deciders when a request is filed (a bell row, no push). */
 export const ASSOCIATION_REQUEST_PENDING_NOTICE = 'association_request_pending';
@@ -80,16 +85,6 @@ const BDE_ASSO_MANAGERS_SQL = `SELECT DISTINCT rm."userId" FROM association_memb
 
 /** `r`'s BDE has no account holding MANAGE_ASSO (the platform rescue; shared with the bell gate). */
 const BDE_HAS_NO_MANAGER_SQL = bdeHasNoAssoManagerSql('r."bdeId"');
-
-/**
- * Who decides request `r` (`$1` the account, `$2` whether it is a platform admin): a MANAGE_ASSO holder
- * of the BDE, or a platform admin where the BDE has none. `mayDecide` is the same rule in code.
- */
-const MAY_DECIDE_SQL = `(EXISTS (SELECT 1 FROM association_members qm
-    WHERE qm."associationId" = r."bdeId" AND qm."userId" = $1
-      AND (qm.permissions & ${AssociationPermissionFlag.MANAGE_ASSO}) <> 0)
-  OR ($2::boolean AND ${BDE_HAS_NO_MANAGER_SQL}))`;
-
 /** The columns of {@link AssociationRequestView}, for a `WHERE` the caller appends. */
 const VIEW_SQL = `SELECT r.id, r.name, r.description, r.type, r."logoUrl", r.status, r."bdeId",
     b.name AS "bdeName", r."requesterId",
@@ -116,7 +111,8 @@ export class AssociationCreationRequestsService {
     @InjectRepository(AssociationCreationRequest)
     private readonly requests: Repository<AssociationCreationRequest>,
     private readonly associations: AssociationsService,
-    private readonly notifications: PostNotificationsService
+    private readonly notifications: PostNotificationsService,
+    private readonly adminQueues: AdminQueueSignal
   ) {}
 
   /** The BDEs the requester may address: the governors of their own spaces, by name. */
@@ -153,7 +149,10 @@ export class AssociationCreationRequestsService {
       throw new BadRequestException(associationRefusal('ASSOCIATION_REQUEST_NAME_REQUIRED'));
     }
     const logoUrl = input.logoUrl?.trim() ? input.logoUrl.trim() : null;
-    if (logoUrl !== null) assertAssociationImageUrl(logoUrl);
+    if (logoUrl !== null) {
+      assertAssociationImageUrl(logoUrl);
+      await this.assertLogoIsTheirs(userId, logoUrl);
+    }
 
     const bdeId = await this.chooseBde(userId, input.bdeId);
     // THE LIMIT AND THE INSERT ARE ONE STEP under the requester's advisory lock (a count then an
@@ -203,6 +202,7 @@ export class AssociationCreationRequestsService {
     });
     this.logger.log(`[REQUEST] ${saved.id} filed for bde ${bdeId}`);
     await this.tellDeciders(saved);
+    await this.adminQueues.changed({ queue: 'association-requests', bdeId });
     return this.viewOf(saved.id);
   }
 
@@ -281,6 +281,7 @@ export class AssociationCreationRequestsService {
       REQUEST_FIRST_ADMIN_PRESET
     );
     this.logger.log(`[REQUEST] ${requestId} accepted: ${created.id} created`);
+    await this.adminQueues.changed({ queue: 'association-requests', bdeId: request.bdeId });
     await this.tellRequester(request, userId, 'accepted', null, created.id);
     return this.viewOf(requestId);
   }
@@ -300,6 +301,7 @@ export class AssociationCreationRequestsService {
     const cleaned = reason?.trim() ? reason.trim().slice(0, 500) : null;
     await this.claim(request, userId, 'refused', cleaned);
     await this.tellRequester(request, userId, 'refused', cleaned, null);
+    await this.adminQueues.changed({ queue: 'association-requests', bdeId: request.bdeId });
     return this.viewOf(requestId);
   }
 
@@ -316,6 +318,7 @@ export class AssociationCreationRequestsService {
       throw new NotFoundException(associationRefusal('ASSOCIATION_REQUEST_NOT_FOUND'));
     }
     await this.claim(request, userId, 'withdrawn');
+    await this.adminQueues.changed({ queue: 'association-requests', bdeId: request.bdeId });
     return this.viewOf(requestId);
   }
 
@@ -352,13 +355,33 @@ export class AssociationCreationRequestsService {
     status: 'accepted' | 'refused' | 'withdrawn',
     refusalReason: string | null = null
   ): Promise<void> {
+    // A request that ends without an entity lets go of its logo: the row no longer cites the image,
+    // so the daily public-image reclaim collects it (media-reclaim-and-erasure). An accepted one
+    // keeps it - the entity cites it from then on.
     const result = await this.requests.update(
       { id: request.id, status: 'pending' },
-      { status, decidedBy, decidedAt: new Date(), refusalReason }
+      { status, decidedBy, decidedAt: new Date(), refusalReason, logoUrl: null }
     );
     if (!result.affected) {
       this.logger.warn(`[REQUEST] ${request.id} already decided: ${status} lost the race`);
       throw alreadyDecided();
+    }
+  }
+
+  /**
+   * A logo that names a public media object must be one THIS account uploaded (ids are not secrets):
+   * the same ownership proof every client-named public image goes through. An address outside our
+   * own media route (an https URL) names no object of ours and needs none.
+   */
+  private async assertLogoIsTheirs(userId: string, logoUrl: string): Promise<void> {
+    const mediaId = publicMediaIdOf(logoUrl);
+    if (mediaId === null) return;
+    const refused = await refusedPublicMediaOf([mediaId], userId);
+    if (refused.length > 0) {
+      this.logger.warn(
+        `[REQUEST] refused: logo media ${mediaId.slice(0, 8)} is not ${sanitizeLog(userId.slice(0, 8))}'s upload`
+      );
+      throw new ForbiddenException(associationRefusal('IMAGE_NOT_YOURS'));
     }
   }
 

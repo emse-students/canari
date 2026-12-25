@@ -97,6 +97,28 @@ unique index refuses the same name (case-insensitive) to the same BDE twice whil
 (`409 ..._DUPLICATE_PENDING`, also the arbiter of a double tap). The route also carries a plain per-user
 throttle of 10 a minute, a guard against a stuck form and never the limit that matters.
 
+## The logo chosen while filing, and the navigation badge (1.12.4)
+
+**The logo.** The form crops a square (`SquareImageCropper`, the editor's own) and uploads it BEFORE the
+request exists, as a PUBLIC media object through `MediaService.uploadRaw` (the way a group avatar goes up;
+`uploadRequestLogo`, resized server-side to 512px WebP): the entity route `POST :id/logo` needs an existing
+association, this one needs none. The request carries the own-media address as `logoUrl`
+(`/api/media/public/<id>`, inside the existing allowlist). Filing proves the requester uploaded that
+object (`refusedPublicMediaOf`, `403 IMAGE_NOT_YOURS`: ids are not secrets); an https address names no
+object of ours and asks nothing. Accepting copies the address onto the entity, which cites the image from
+then on. **A request that ends without an entity (refused, withdrawn) clears its `logoUrl`**, so nothing
+cites the image and the daily public-image reclaim collects it
+([media-reclaim](services/media-reclaim-and-erasure.md)). A failed upload is said in the form and never
+blocks filing without a logo.
+
+**The badge.** `association-requests` is the fifth queue of `GET /api/moderation/admin-queues`
+([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)): the pending
+requests the caller may decide, by the SAME predicate as the queue page (`REQUEST_MAY_DECIDE_SQL`), absent
+for an account that decides none. No page marks it "seen", so the navigation dot counts the whole queue
+(`adminQueueCounts.news`). `AdminQueueSignal` tells the deciders (the BDE's `MANAGE_ASSO` holders, and the
+platform admins only while it has none) when a request is filed, accepted, refused or withdrawn. The hub
+row of `/admin/association-requests` carries the same count.
+
 ## Screens
 
 - `/associations/request` (`AssociationRequestPage`): reached from "Demander la creation d'une
@@ -109,12 +131,9 @@ throttle of 10 a minute, a guard against a stuck form and never the limit that m
 
 ## Left out, on purpose
 
-- **The logo at filing.** The API takes an optional `logoUrl` (the same allowlist as a direct create)
-  but the form offers no upload: a logo is uploaded against an existing entity (`POST :id/logo`), so
-  the first admin adds it on the management page once accepted. A pre-entity upload slot is a
-  separate piece ([backlog](backlog.d/association-request-logo-and-badge.md)).
-- **A count badge for the queue** in the navigation bar (the agenda queue has one): bell rows tell the
-  managers meanwhile.
+- **A membership change moves no badge by itself.** The badge is told when a request is filed, accepted,
+  refused or withdrawn; a `MANAGE_ASSO` seat granted or lost elsewhere is read at the next count (app
+  open, socket reopen), as the bell gate already does.
 - **Name uniqueness**: owned by `feat/association-homonyms`, reached through `create`.
 
 Proof: `association-creation-requests.service.spec.ts` (file, accept, refuse, withdraw, who decides, a
