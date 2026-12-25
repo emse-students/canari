@@ -1012,6 +1012,24 @@ dead would produce, and the third row proves the claim is the thing holding the 
 an all-zero UUID matching no post - `/posts/<unknown>` stays on its route and renders "Publication
 introuvable", so the assertion is about ROUTING and touches nobody's data.
 
+#### A failed leave checkpoint refuses the background writers (2026-12-24)
+
+A leave whose checkpoint FAILED (a seal or a write refused) still releases the foreground guard
+(`runLeave`: holding it would strand delivery), over a live manager whose ratchet is ahead of `mls.bin`.
+`concurrency.rs` keeps a process-global atomic mirror of that fact (`live_manager_ahead_of_file`): raised
+where the failed write re-raises the manager's own flag, AND COPIED FROM THE MANAGER'S OWN FLAG AT THE
+RELEASE ITSELF (`release_foreground_over`, called by `pause_mls_foreground`, the manager mutex only, set
+BEFORE the guard drops). The second is what covers a checkpoint that failed BEFORE its export (the page's
+`rows` refusal, a poisoned manager lock, `save_state`): none of them attempted a write, so none raised
+the mirror, yet the manager is ahead - and iOS, which reads the same mirror, is covered by the same line
+(review of the pull request, 2026-12-24). Lowered by a write that lands, by a resume reload that installs
+the file and by the end of the session - an atomic, never a lock, because `mls_bin_write_lock` ranks after
+the manager mutex. `background_write_mls_bin_compare_and_swap` refuses
+under the write lock, typed `BackgroundWriteRefused::LiveAhead` (the Welcome writer answers its token
+`foreground-active`), and the iOS route reads the same fact (`canari_ios_foreground_guard_holds`), so a
+quick reply goes to the page. The resume's `live-ahead` persist is what frees it. Chosen over a flag in
+`mls-core`: the shared crate keeps no process state.
+
 #### One notification delegate, and a tap that waits for the page (2026-11-01)
 
 **Measured on `v1.5.4-alpha.1` (iPhone 12, TestFlight build 100500401).** A tap on a push banner opened
@@ -1176,8 +1194,8 @@ Notification Center over an open app was lost. The fix:
   return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
   `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
   checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
-  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
-  seal or write at the leave), not closed here: [entry](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-leave-whose-checkpoint-failed-still-releases-the-guard-over-a-live-manager-ahead-of-mlsbin).
+  manager ahead of the file - and the background writer then REFUSES (`LiveAhead`) and this route reads
+  the guard as held, so the page sends the reply ([the refusal](#a-failed-leave-checkpoint-refuses-the-background-writers-2026-12-24)).
   "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
   a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
   lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a

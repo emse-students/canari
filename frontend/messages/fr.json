@@ -5696,6 +5696,7 @@
   "auth_local_state_unopenable": "Tes messages enregistrés ici ne s'ouvrent pas. PIN changé sur un autre appareil ? Touche \"Mon PIN a changé sur un autre appareil\". Sinon, touche \"Repartir de zéro sur cet appareil\".",
   "auth_local_state_unreadable_now": "Tes messages n'ont pas pu être lus pour l'instant ; rien n'est perdu. Ferme les autres onglets, redémarre le navigateur, puis réessaie. N'utilise pas \"Réinitialiser mon PIN\" : cela les effacerait.",
   "auth_local_state_unknown": "Tes messages n'ont pas pu être ouverts cette fois ; rien n'est perdu. Ferme puis rouvre l'application.",
+  "auth_identity_renewal_failing": "Cet appareil n'arrive pas à renouveler son identité, et un autre code PIN n'y changerait rien ; rien n'est perdu ni effacé. Déconnecte-toi puis reconnecte-toi, et si cela recommence, écris-nous.",
   "auth_local_state_move_unfinished": "Un rangement de tes messages sur cet appareil a été interrompu ; rien n'est perdu. Ferme puis rouvre l'application.",
   "auth_local_state_owner_unrecorded": "Le stockage de cet appareil a refusé une écriture ; rien n'est perdu. Libère de l'espace, puis réessaie.",
   "auth_local_state_old_pin": "Tes messages enregistrés ici sont verrouillés par ton ancien PIN. Touche \"Mon PIN a changé sur un autre appareil\" pour les récupérer.",

@@ -32,6 +32,18 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `BaseMlsService.resolveDeviceId`: the device id this install MINTED and whose first MLS state
+   * no checkpoint has yet written - an enrolment in flight. A reload that finds the id beside it
+   * completes the enrolment under the same id instead of reading the missing state as a loss (and
+   * rotating the identity). Cleared by the first checkpoint that lands. Not a secret.
+   */
+  enrolmentPending: (userId: string) => `mls_enrolment_pending_${userId}`,
+  /**
+   * `identityRotationFailures.ts`: the identity rotations that failed in a row for this account on
+   * this install - the durable count that ends the PIN-gate loop. A small integer, not a secret.
+   */
+  rotationFailures: (userId: string) => `mls_rotation_failures_${userId}`,
+  /**
    * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
    * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
    */
@@ -479,6 +491,8 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.enrolmentPending(userId),
+    ACCOUNT_KEY.rotationFailures(userId),
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),

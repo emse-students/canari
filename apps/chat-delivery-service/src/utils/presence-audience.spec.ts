@@ -44,6 +44,10 @@ describe('parsePresenceAudienceBody', () => {
     expect(() => parsePresenceAudienceBody(body)).toThrow(BadRequestException);
   });
 
+  it('keeps the body at or under the WAF ceiling: the viewer plus the cap is at most 1000 leaves', () => {
+    expect(1 + CONTRACT.maxUserIds).toBeLessThanOrEqual(1000);
+  });
+
   it('accepts exactly the cap, refuses one more, and counts DISTINCT ids', () => {
     const ids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
     const max = CONTRACT.maxUserIds;

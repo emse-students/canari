@@ -400,6 +400,7 @@ fn reload_into(
         candidate.adopt_app_ledgers(current);
     }
     *live = Some(candidate);
+    crate::concurrency::set_live_ahead_of_file(false, "the resume reload installed the file");
     log::debug!("[RESUME] foreground manager reloaded from mls.bin (C2)");
     Ok(ReloadOutcome::Reloaded)
 }
@@ -415,9 +416,11 @@ pub(crate) fn mls_foreground_heartbeat() {
 /// Releases the foreground guard (moving to the background): immediately allows JNI engines to
 /// write `mls.bin`. The guard would expire anyway after FOREGROUND_GRACE_MS; this speeds up the
 /// clean case (`hidden` event received) so background delivery is not delayed.
-#[tauri::command]
-pub(crate) fn pause_mls_foreground() {
-    crate::concurrency::mark_foreground_inactive();
+#[tauri::command(async)]
+pub(crate) fn pause_mls_foreground(state: tauri::State<'_, AppState>) {
+    // The flag is copied from the manager's own fact before the guard drops, so a checkpoint that
+    // failed before its export still keeps the background writers out.
+    crate::concurrency::release_foreground_over(&state.mls_manager);
     // The leave's order is export, THEN this: from here a foreground command that advances state is
     // a leak (`note_foreground_advance`), named at the resume reload.
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -1574,6 +1577,21 @@ pub(crate) fn get_native_flags(app: tauri::AppHandle) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// THE LEAVE'S RELEASE IS `release_foreground_over`, never a bare `mark_foreground_inactive`: only
+    /// the former copies the manager's own flag into the mirror, so a checkpoint that failed before its
+    /// export still refuses the background writers. WHY A SOURCE READ: the command needs a Tauri
+    /// `State`, which a unit test cannot build; the behaviour of the call is tested in `concurrency.rs`.
+    #[test]
+    fn pause_mls_foreground_releases_through_the_flag_copying_release() {
+        let source = include_str!("storage.rs");
+        let from = source
+            .find("fn pause_mls_foreground(")
+            .expect("the command exists");
+        let body = &source[from..source[from..].find("\n}\n").map(|i| from + i).unwrap()];
+        assert!(body.contains("release_foreground_over(&state.mls_manager)"));
+        assert!(!body.contains("mark_foreground_inactive()"));
+    }
     use std::path::{Path, PathBuf};
 
     /// [`remove_mls_state_held`] under the lock its one caller holds - what it removes, on a real
