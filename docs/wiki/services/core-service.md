@@ -101,7 +101,7 @@ One row, `platform_config` (`id = 1`, defaults written on first read), read and 
 | `lives_mode` | `off`, `on` | social-service on every live route ([lives](lives.md)); `lives.mode` |
 | `checkpoint_skip_mode` | `off`, `on` | the client's MLS state persister; `checkpointSkip.mode` |
 | `mail_mode` | `off`, `on` | display switch of the Mail tab; `mail.mode` (not the web relay) |
-| `push_mode` | `full`, `wake` (`wake`) | **INERT since 2026-12-25** (every push is a wake, no switch): nothing reads or writes it; `push.mode` is the constant `wake`; a held migration drops the column ([content-free-push](../protocols/content-free-push.md#13-the-switch-is-gone-2026-12-25)) |
+| `push_mode` | `full`, `wake` (`wake`) | **INERT since 2026-12-25** (every push is a wake, no switch): nothing reads or writes it; `push.mode` is the constant `wake`; a held migration drops the column ([content-free-push](../protocols/content-free-push-2026-12.md#13-the-switch-is-gone-2026-12-25)) |
 | `lydia_contract_anniversary`, `lydia_contract` | date, jsonb | `LydiaContractService` only, never published |
 | `retention_*_days`, `media_max_mb` | ints (365, 3, 30, 90; 200, bounds 10-1000) | retention and media limits |
 

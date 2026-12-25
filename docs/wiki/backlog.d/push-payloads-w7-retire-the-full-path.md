@@ -2,7 +2,7 @@
 
 target: 1.12.4
 
-Design: [content-free-push](../protocols/content-free-push.md) (every push is in wake mode since 2026-12-24, [section 12](../protocols/content-free-push.md#12-every-push-in-wake-mode-owner-2026-12-24); the estate switch is gone since 2026-12-25, [section 13](../protocols/content-free-push.md#13-the-switch-is-gone-2026-12-25)). The three readings are ONE file, `tools/read-only-sql/push-wake-floor.sql`, run by the lead read-only; reading 2 of section 8.1 reads `push_delivery_daily`, accepted minus woken. Follows WP-W4, WP-W5 and WP-W3c.
+Design: [content-free-push](../protocols/content-free-push.md) (every push is in wake mode since 2026-12-24, [section 12](../protocols/content-free-push-2026-12.md#12-every-push-in-wake-mode-owner-2026-12-24); the estate switch is gone since 2026-12-25, [section 13](../protocols/content-free-push-2026-12.md#13-the-switch-is-gone-2026-12-25)). The three readings are ONE file, `tools/read-only-sql/push-wake-floor.sql`, run by the lead read-only; reading 2 of section 8.1 reads `push_delivery_daily`, accepted minus woken. Follows WP-W4, WP-W5 and WP-W3c.
 
 **Built (2026-12-25):** the server reads no `push_mode` (chat-delivery wakes every token that declared a version, with no estate lock), the admin picker and its PATCH field are removed, `/api/version` publishes `push.mode` as the constant `wake`, the two `channel_read` pushes no longer carry the salon's name, and a payload-shape guard asserts that nothing named reaches FCM or APNs for a wake-capable device.
 

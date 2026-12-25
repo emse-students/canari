@@ -27,7 +27,7 @@ Meaning: no security banner and no new friction for an ordinary user. Verificati
   local archive stays plain, by the owner's word ("Chiffrer avant la copie").
 - **(f) Every push in wake mode** (salons and social too, Android and iOS), wake mode becoming the
   client default, so push providers carry no content. 
-  [wake mode everywhere, built 2026-12-24](../../protocols/content-free-push.md#12-every-push-in-wake-mode-owner-2026-12-24); the full-path retirement stays in [WP-W7](../../backlog.d/push-payloads-w7-retire-the-full-path.md). **Built further 2026-12-25 ([section 13](../../protocols/content-free-push.md#13-the-switch-is-gone-2026-12-25)):** wake is the app's normal behaviour for every device that declared it, the estate switch is removed, and no push names a salon (the two `channel_read` pushes included).
+  [wake mode everywhere, built 2026-12-24](../../protocols/content-free-push-2026-12.md#12-every-push-in-wake-mode-owner-2026-12-24); the full-path retirement stays in [WP-W7](../../backlog.d/push-payloads-w7-retire-the-full-path.md). **Built further 2026-12-25 ([section 13](../../protocols/content-free-push-2026-12.md#13-the-switch-is-gone-2026-12-25)):** wake is the app's normal behaviour for every device that declared it, the estate switch is removed, and no push names a salon (the two `channel_read` pushes included).
 - **(g) A discreet "Ce que voit le serveur" page** linked from the privacy policy, never pushed to
   users, and no user-facing text says "chiffre" where the server holds the key. Entry:
   [what the server sees](../../../user-guide/ce-que-voit-le-serveur.md), built 2026-12-24.
