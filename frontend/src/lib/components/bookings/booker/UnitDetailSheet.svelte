@@ -117,6 +117,7 @@
 </script>
 
 <Modal
+  variant="form"
   open
   title={booking ? m.bookings_detail_title() : m.bookings_cell_blocked()}
   onClose={() => onClose(false)}

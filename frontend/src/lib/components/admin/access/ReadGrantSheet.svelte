@@ -57,7 +57,7 @@
   }: Props = $props();
 </script>
 
-<Modal {open} title={m.readaccess_sheet_title({ name })} {onClose}>
+<Modal variant="form" {open} title={m.readaccess_sheet_title({ name })} {onClose}>
   <div class="space-y-5" data-testid="read-grant-sheet">
     <p class="text-text-muted text-sm">{m.readaccess_sheet_hint()}</p>
     {#if error}

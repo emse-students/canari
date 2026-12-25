@@ -188,6 +188,10 @@ function formatMessage(fault: Extract<MissingAnswer, { kind: 'format' }>, guest:
       return m.form_view_error_format_phone({ label });
     case 'not_an_email':
       return m.form_view_error_format_email({ label });
+    case 'not_a_date':
+      return m.form_view_error_format_date({ label });
+    case 'not_a_time':
+      return m.form_view_error_format_time({ label });
     default:
       return m.form_view_error_format_number({ label });
   }

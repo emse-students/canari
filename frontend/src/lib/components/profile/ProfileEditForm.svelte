@@ -113,7 +113,12 @@
   }
 </script>
 
-<Modal open title={m.profile_edit_title({ name: person.displayName ?? person.id })} {onClose}>
+<Modal
+  variant="form"
+  open
+  title={m.profile_edit_title({ name: person.displayName ?? person.id })}
+  {onClose}
+>
   <form
     class="space-y-5"
     onsubmit={(e) => {

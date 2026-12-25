@@ -13,15 +13,39 @@ import { m } from '$lib/paraglide/messages';
  * - `image_block`: `imageUrl` (the question-image upload, a public asset a guest can read),
  *   `imageAlt`, and an optional caption in `label`.
  *
+ * - `section_block` (G-SECTIONS, 2026-12-24): a page break of the fill page (`formPages.ts`); `label`
+ *   is the page's title, `description` an optional intro. It may hold no text.
+ * - `confirmation_block` (G-CONFIRM, 2026-12-24): the organiser's message shown once the answer is
+ *   sent, never in the form body; at most one, and it holds text.
+ *
  * A block takes no answer: no number, no input, never required, never a column of the responses or
  * the export, never the subject of a condition.
  */
 
 export const TEXT_BLOCK_TYPE = 'text_block';
 export const IMAGE_BLOCK_TYPE = 'image_block';
+export const SECTION_BLOCK_TYPE = 'section_block';
+export const CONFIRMATION_BLOCK_TYPE = 'confirmation_block';
 
 /** The item types that are content, not questions. */
-const FORM_BLOCK_TYPES: readonly string[] = [TEXT_BLOCK_TYPE, IMAGE_BLOCK_TYPE];
+const FORM_BLOCK_TYPES: readonly string[] = [
+  TEXT_BLOCK_TYPE,
+  IMAGE_BLOCK_TYPE,
+  SECTION_BLOCK_TYPE,
+  CONFIRMATION_BLOCK_TYPE,
+];
+
+/** The blocks drawn as a heading and a Markdown paragraph (no image): one card, one renderer. */
+const TEXT_LIKE_BLOCK_TYPES: readonly string[] = [
+  TEXT_BLOCK_TYPE,
+  SECTION_BLOCK_TYPE,
+  CONFIRMATION_BLOCK_TYPE,
+];
+
+/** Whether a stored type is a block made of a heading and a paragraph. */
+export function isTextLikeBlockType(type: string | undefined): boolean {
+  return type !== undefined && TEXT_LIKE_BLOCK_TYPES.includes(type);
+}
 
 /** Whether a stored type is a block's. */
 export function isFormBlockType(type: string | undefined): boolean {
@@ -64,7 +88,7 @@ export function newFormBlock(type: string): {
 } {
   Log.d('formBlocks', `new ${type}`);
   const id = crypto.randomUUID();
-  return type === TEXT_BLOCK_TYPE
+  return isTextLikeBlockType(type)
     ? { id, type, label: '', required: false, description: '' }
     : { id, type, label: '', required: false };
 }
@@ -108,6 +132,9 @@ export function formBlockProblem(item: {
 }): string | null {
   if (item.type === TEXT_BLOCK_TYPE && !item.label?.trim() && !item.description?.trim()) {
     return m.form_block_text_empty();
+  }
+  if (item.type === CONFIRMATION_BLOCK_TYPE && !item.label?.trim() && !item.description?.trim()) {
+    return m.form_block_confirmation_empty();
   }
   if (item.type === IMAGE_BLOCK_TYPE && !item.imageUrl) return m.form_block_image_missing();
   return null;
