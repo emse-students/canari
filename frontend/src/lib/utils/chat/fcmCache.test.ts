@@ -71,13 +71,17 @@ const previewRow = (): StoredMessage => ({
  * the compare-and-set's merged row, or the insert-if-absent's row - so a test asserts the write
  * whichever path took it.
  */
-function fakeStorage(existing: StoredMessage | null) {
+function fakeStorage(
+  existing: StoredMessage | null,
+  storedConversation: { id: string; name: string; updatedAt: number } | null = null
+) {
   const saveMessage = vi.fn(async (_row: StoredMessage) => undefined);
   const storage = {
     getMessagesByIds: vi.fn(async () => ({
       rows: new Map(existing ? [[existing.id, existing]] : []),
       unreadable: new Set(),
     })),
+    getConversation: vi.fn(async () => storedConversation),
     mergeConversation: vi.fn().mockResolvedValue(undefined),
     mergeMessages: vi.fn(
       async (
@@ -504,6 +508,22 @@ describe('a held group is persisted neutral, as memory draws it (round 7)', () =
     );
     expect(out.placeholders.get(GROUP_ID)).toMatchObject({ name: GROUP_ID });
     expect(out.placeholders.get(GROUP_ID)?.conversationType).toBeUndefined();
+  });
+
+  it('a row ALREADY STORED neutral stays neutral in memory when the held list is known later (round 9)', async () => {
+    taking([dmEntry()]);
+    const { storage } = fakeStorage(null, { id: GROUP_ID, name: GROUP_ID, updatedAt: 1 });
+
+    const out = await consumeFcmCache(
+      KEY,
+      storage,
+      SELF,
+      () => true,
+      () => false
+    );
+
+    expect(out.placeholders.get(GROUP_ID)?.conversationType).not.toBe('direct');
+    expect(out.placeholders.get(GROUP_ID)?.name).toBe(GROUP_ID);
   });
 
   it('control: a group NOT held keeps the canonical self::peer name', async () => {

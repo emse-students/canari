@@ -27,7 +27,10 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import type { IStorage, StoredMessage } from '$lib/db';
-import type { ConversationIdentity } from '$lib/utils/chat/conversations';
+import {
+  deriveConversationIdentity,
+  type ConversationIdentity,
+} from '$lib/utils/chat/conversations';
 import { appendLog } from '$lib/utils/sessionLog';
 import { isEnvelopeContent } from '$lib/utils/chat/messageMerge';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
@@ -401,7 +404,27 @@ async function consumeFcmCacheOnce(
       // the sender's name served as a transient label that the Welcome would overwrite - and for a
       // group this device is already a member of no Welcome is ever coming, so the guess was the
       // name for good. {@link placeholderNameForPushEntry} carries what the push actually knew.
-      const pushIdentity = placeholderIdentityForPushEntry(entry, userId);
+      // A ROW ALREADY STORED SPEAKS FIRST (round 9): `mergeConversation` below never overwrites it, so
+      // memory must follow what is stored, not what this push would have written - a neutral row
+      // stored while the held list was unknown stays neutral in memory when the list is known later.
+      const stored = await storage.getConversation(entry.groupId).catch((e: unknown) => {
+        appendLog(
+          `[FCM_CACHE] stored row of ${entry.groupId.slice(0, 8)}... unreadable, the push's own placeholder is used: ${String(e)}`
+        );
+        return null;
+      });
+      const storedIdentity = stored
+        ? deriveConversationIdentity(stored.name, userId, entry.groupId)
+        : null;
+      const pushIdentity: PushPlaceholderIdentity =
+        stored && storedIdentity
+          ? {
+              conversationType: storedIdentity.conversationType,
+              contactName: storedIdentity.contactName,
+              ...(storedIdentity.directPeerId ? { directPeerId: storedIdentity.directPeerId } : {}),
+              name: stored.name,
+            }
+          : placeholderIdentityForPushEntry(entry, userId);
       // A HELD GROUP IS NOT PERSISTED AS A DM FROM THE PUSH'S FLAG (round 7): memory draws it neutral
       // (`fcmMemoryMerge`), so storage carries the same neutral placeholder and a restart shows what
       // memory showed; the tree decides later (`directTree.ts`).

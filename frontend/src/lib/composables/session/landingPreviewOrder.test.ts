@@ -206,3 +206,13 @@ describe('the preview writes plaintext only once the device is confirmed', () =>
     );
   });
 });
+
+describe('the held-group question at the push placeholders (round 9)', () => {
+  it('every call site asks holdsOrUnknown, so an unknown held list draws neutral - never getLocalGroups().includes', () => {
+    // sessionAuth: the login's take AND the login's merge; the landing effect: its take AND its merge.
+    expect(auth.split('holdsOrUnknown(').length - 1).toBeGreaterThanOrEqual(2);
+    expect(landing.split('holdsOrUnknown(').length - 1).toBeGreaterThanOrEqual(2);
+    expect(auth).not.toMatch(/getLocalGroups\(\)\.includes\(groupId\)/);
+    expect(landing).not.toMatch(/getLocalGroups\(\)\.includes\(groupId\)/);
+  });
+});

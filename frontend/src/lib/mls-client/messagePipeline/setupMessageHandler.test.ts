@@ -1288,6 +1288,96 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         expect(movedKeyOf(olderDmGroup)).toBeNull();
       });
 
+      describe('the row already under the joined group speaks before the server name (round 9)', () => {
+        const heldDm = () =>
+          emptyConversation(dmGroup, {
+            lifecycle: 'active',
+            conversationType: 'direct',
+            directPeerId: 'alice',
+            contactName: 'alice',
+            name: 'alice',
+          });
+        const forgedMallory = { name: 'user-a::mallory', isGroup: false };
+
+        it('an INCOMPLETE tree with no lone user keeps the row peer, never the name peer', async () => {
+          const deps = await deliverDmWelcome(
+            [[dmGroup, heldDm()]],
+            {},
+            forgedMallory,
+            ['user-a'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('direct');
+        });
+
+        it('an UNREADABLE tree keeps the row peer too', async () => {
+          const deps = baseDeps({ conversations: createTestConversations([[dmGroup, heldDm()]]) });
+          const mls = deps.mlsService as any;
+          mls.getGroupMeta = vi.fn().mockResolvedValue(forgedMallory);
+          let installed = false;
+          mls.getLocalGroups = vi.fn(() => (installed ? [dmGroup] : []));
+          mls.getGroupMemberIdentities = vi.fn().mockRejectedValue(new Error('no state'));
+          mls.processWelcome = vi.fn(async () => {
+            installed = true;
+            return dmGroup;
+          });
+          mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+          setupMessageHandler(deps as any);
+          const onMsg = mls.onMessage.mock.calls[0][0];
+          await onMsg('peer-user', new Uint8Array([1]), dmGroup, true);
+          expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+        });
+
+        it('a REAL group row (dated name) is never promoted to a DM by a two-member tree', async () => {
+          const group = emptyConversation(dmGroup, {
+            lifecycle: 'active',
+            conversationType: 'group',
+            name: 'Projet',
+            contactName: 'Projet',
+            nameAt: 5,
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, group]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          const row = deps.conversations.get(dmGroup);
+          expect(row?.conversationType).toBe('group');
+          expect(row?.name).toBe('Projet');
+          expect(row?.nameAt).toBe(5);
+        });
+
+        it('the early PLACEHOLDER is promoted, and leaves its group-only fields behind', async () => {
+          const placeholder = emptyConversation(dmGroup, {
+            lifecycle: 'pending',
+            conversationType: 'group',
+            name: dmGroup,
+            contactName: dmGroup,
+            imageMediaId: 'img-1',
+            awaitingAdmission: true,
+            historyFloor: 5,
+            lastMessageAt: 77,
+          } as never);
+          const deps = await deliverDmWelcome(
+            [[dmGroup, placeholder]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          const row = deps.conversations.get(dmGroup);
+          expect(row?.conversationType).toBe('direct');
+          expect(row?.directPeerId).toBe('peer-user');
+          expect(row?.imageMediaId).toBeUndefined();
+          expect(row?.awaitingAdmission).toBeUndefined();
+          expect(row?.historyFloor).toBeUndefined();
+          expect(row?.lastMessageAt).toBe(77);
+        });
+      });
+
       it('control: the real peer in the tree still adopts the live row', async () => {
         const deps = await deliverDmWelcome([[olderDmGroup, realDm()]], {}, forged, [
           'user-a',

@@ -2270,8 +2270,32 @@ async function upsertConversation(
   // is this account plus exactly one peer; the peer is that tree's, not the name's. A forged
   // `me::alice` onto a tree with no leaf of Alice is a group: no existing row is re-keyed.
   let adoptOtherRows = true;
+  // THE ROW ALREADY UNDER THE JOINED GROUP SPEAKS BEFORE THE SERVER'S NAME (round 9): a DM row keeps
+  // its own peer unless the tree confirms another (the name never re-peers it), and a row that is a
+  // real group (named, dated, or active) is never promoted to a DM - a two-member group has the same
+  // tree as a 1:1. Only the early placeholder (`FIX 1`) is a DM candidate.
+  const joinedRow = conversations.get(joinedGroupId);
+  if (isDirect && joinedRow && joinedRow.conversationType !== 'direct') {
+    const placeholder =
+      !joinedRow.nameAt && joinedRow.name === joinedGroupId && joinedRow.lifecycle === 'pending';
+    if (!placeholder) {
+      deps.log(
+        `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM but its row is a real ${joinedRow.conversationType} - a tree never promotes a group to a DM, the row stays`
+      );
+      isDirect = false;
+      directPeerId = '';
+    }
+  }
   if (isDirect) {
     const verdict = await directTreeVerdict(deps.mlsService, joinedGroupId, userId);
+    if (joinedRow?.conversationType === 'direct' && joinedRow.directPeerId) {
+      if (verdict.state !== 'confirmed' && directPeerId !== joinedRow.directPeerId) {
+        deps.log(
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... the server named peer ${directPeerId.slice(0, 8)}... but the row's peer is ${joinedRow.directPeerId.slice(0, 8)}... and the tree does not confirm another (${verdict.state}): the row's peer is kept`
+        );
+      }
+      directPeerId = joinedRow.directPeerId;
+    }
     // THE SAME DECISION AS DISCOVERY (`decideDirectCandidate`): confirmed is a DM with the tree's
     // peer, third-party is a group, an incomplete or unreadable tree proves nothing against the 1:1
     // (a device welcomed into a DM whose peer holds no leaf yet) so the candidate stays a DM with
@@ -2448,7 +2472,11 @@ async function upsertConversation(
           `[WELCOME] ${oldId.slice(0, 8)}... was deleted or re-typed while its stored message count was read - not re-keyed`
         );
         // A row already drawn under the joined group (a placeholder) keeps its messages and watermarks.
-        const prior = conversations.get(joinedGroupId);
+        const priorRow = conversations.get(joinedGroupId);
+        const prior =
+          priorRow && priorRow.conversationType !== 'direct'
+            ? withoutGroupOnlyFields(priorRow)
+            : priorRow;
         conversations.set(
           joinedGroupId,
           buildConversationRow({
@@ -2521,7 +2549,13 @@ async function upsertConversation(
   } else {
     // A row already held under this group (drawn as a DM with another peer than the tree's) keeps
     // its watermarks, floor and sort key: the identity changes, the row is not rebuilt from nothing.
-    const prior = conversations.get(joinedGroupId);
+    const priorRow = conversations.get(joinedGroupId);
+    // A re-type from a group-typed placeholder to a DM keeps what a DM has (messages, watermarks, sort
+    // key, admission) and drops what only a group has: its avatar, its admission wait, its floor.
+    const prior =
+      priorRow && isDirect && priorRow.conversationType !== 'direct'
+        ? withoutGroupOnlyFields(priorRow)
+        : priorRow;
     conversations.set(
       newConvoKey,
       buildConversationRow({
@@ -2550,6 +2584,12 @@ async function upsertConversation(
 
   undismissAfterJoin(joinedGroupId, deps);
   return pendingRekey;
+}
+
+/** The row of a group re-typed as a DM: what only a group has (avatar, admission wait, floor) is left behind. */
+function withoutGroupOnlyFields(row: Conversation): Conversation {
+  const { imageMediaId: _image, awaitingAdmission: _awaiting, historyFloor: _floor, ...kept } = row;
+  return kept;
 }
 
 /** Effective re-add helper of {@link upsertConversation}. */
