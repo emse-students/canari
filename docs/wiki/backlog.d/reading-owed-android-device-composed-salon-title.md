@@ -1,6 +1,6 @@
 ## P2 - Reading owed - the Android salon push named from the sealed copy on the phone
 
-target: 1.12.3
+target: 1.12.4
 
 reading-bucket: E
 reading-when: next-alpha

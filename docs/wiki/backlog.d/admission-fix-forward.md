@@ -1,6 +1,6 @@
 ## P1 - admission fix-forward: re-arm the refusal at the commit gate
 
-target: 1.12.3
+target: 1.12.4
 
 ### P1 - the admission fix-forward, slice 5 only: re-arm the refusal at the commit gate behind its gate (slice 4, the disarmed reading, is built and read)
 
