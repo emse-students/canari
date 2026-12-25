@@ -126,8 +126,21 @@ local v = redis.call('smembers', KEYS[1])
 redis.call('del', KEYS[1])
 return v`;
 
-/** The most requesters one release wakes for (a bound; the marker set is bounded the same way). */
+/** The most requesters one marker holds, enforced AT ADD TIME by {@link STALE_REFUSAL_ADD_LUA}: the set is really bounded. */
 export const STALE_REFUSAL_MAX_REQUESTERS = 8;
+
+/**
+ * Adds one requester to the marker set (KEYS[1]) in ONE atomic step: SADD and EXPIRE together, so a
+ * failure cannot leave a member without a TTL or report a recorded marker as lost. ARGV = member,
+ * max members, GC seconds. Answers the set size, or -1 when the set is full and the member is new
+ * (dropped, the caller says so at warn). EACH ADD RESETS THE TTL to a full day: the expiry is garbage
+ * collection only (a marker nobody releases is simply never taken), never the mechanism.
+ */
+export const STALE_REFUSAL_ADD_LUA = `
+if redis.call('sismember', KEYS[1], ARGV[1]) == 0 and redis.call('scard', KEYS[1]) >= tonumber(ARGV[2]) then return -1 end
+redis.call('sadd', KEYS[1], ARGV[1])
+redis.call('expire', KEYS[1], tonumber(ARGV[3]))
+return redis.call('scard', KEYS[1])`;
 
 /**
  * What one marker member carries: the request that was refused. No epoch: the service re-reads the

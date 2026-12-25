@@ -98,12 +98,12 @@ stale phone's app (charter principle 2).
   **The order is the guarantee.** The refusing phone holds the group's add-lock while it settles, and a woken
   device that asks for it meanwhile reads `acquired=false` and DROPS the request, with the claim already spent.
   So the phone reports ONLY AFTER its own release by token succeeded (`BackgroundWelcomeAnswer.releaseThenReport`,
-  tested on the JVM); a failed release reports nothing and logs at error, and the request waits for the phone's
+  tested on the JVM); a failed release reports nothing (a non-2xx or `released:false` logs at warn, only an exception at error), and the request waits for the phone's
   app as before. `send-welcome-and-commit` itself wakes
   nobody on `epoch_mismatch` or `queued_frame_would_strand`: it records a durable marker
   `stale_refusal_pending:<group>:<refuser>:<device>`, a Redis SET with one member per requester (a second refusal
   for another requester adds its own entry, never overwrites the first; no epoch is stored, the service re-reads
-  it; its 24 h expiry is garbage collection, never the mechanism), and `release-add-lock` takes it atomically (Lua get-and-delete) when the release TOOK
+  it; added in ONE atomic Lua step (SADD + EXPIRE), bounded at 8 requesters at add time with a warn for a dropped one; each add resets the 24 h TTL, which is garbage collection only, never the mechanism), and `release-add-lock` takes it atomically (Lua SMEMBERS + DEL) when the release TOOK
   EFFECT (the response BODY says `released:true`: the server answers 200 `{released:false}` when the hold lapsed and
   another device may hold the lock, and then the phone reports nothing and logs a warning) and calls the same `renotifyAfterPhoneRefusal`. That is how builds that predate the report (1.12.3
   lost the server wake with this change) are still re-notified, hanging on the release, not on a delay. A new

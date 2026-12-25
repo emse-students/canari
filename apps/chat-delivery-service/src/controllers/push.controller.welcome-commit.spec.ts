@@ -40,8 +40,6 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
   const sendMessage = jest.fn();
   const renotify = jest.fn();
   const redisEval = jest.fn();
-  const redisSadd = jest.fn();
-  const redisExpire = jest.fn();
   const markers = new Map<string, Set<string>>();
   let lockReleased = 1;
   const renotifyAfterPhoneRefusal = jest.fn();
@@ -83,22 +81,26 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
     // other script (the add-lock release) answers 1 unless a test says it did not take effect.
     markers.clear();
     lockReleased = 1;
-    redisSadd.mockImplementation(async (key: string, value: string) => {
-      const set = markers.get(key) ?? new Set<string>();
-      const had = set.has(value);
-      set.add(value);
-      markers.set(key, set);
-      return had ? 0 : 1;
-    });
-    redisExpire.mockResolvedValue(1);
-    redisEval.mockImplementation(async (script: string, _n: number, key: string) => {
-      if (script.includes("redis.call('smembers', KEYS[1])")) {
-        const v = [...(markers.get(key) ?? [])];
-        markers.delete(key);
-        return v;
+    redisEval.mockImplementation(
+      async (script: string, _n: number, key: string, ...rest: unknown[]) => {
+        if (script.includes("redis.call('scard', KEYS[1])")) {
+          // The add script: bounded, atomic SADD + EXPIRE (its contract, re-implemented here).
+          const member = rest[0] as string;
+          const max = Number(rest[1]);
+          const set = markers.get(key) ?? new Set<string>();
+          if (!set.has(member) && set.size >= max) return -1;
+          set.add(member);
+          markers.set(key, set);
+          return set.size;
+        }
+        if (script.includes("redis.call('smembers', KEYS[1])")) {
+          const v = [...(markers.get(key) ?? [])];
+          markers.delete(key);
+          return v;
+        }
+        return lockReleased;
       }
-      return lockReleased;
-    });
+    );
     renotifyAfterPhoneRefusal.mockResolvedValue({ woken: 1, reason: 'woken' });
     assertCallerActsOnGroup.mockResolvedValue(undefined);
 
@@ -111,7 +113,7 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
         { provide: getRepositoryToken(GroupMember), useValue: groupMemberRepo },
         {
           provide: 'REDIS_CLIENT',
-          useValue: { eval: redisEval, sadd: redisSadd, expire: redisExpire },
+          useValue: { eval: redisEval },
         },
         { provide: MessagingService, useValue: messagingService },
       ],
@@ -375,11 +377,34 @@ describe('PushController - sendWelcomeAndCommitPush (background re-add)', () => 
       ]);
     });
 
-    it('records no marker, and says so, when the refusal carries no epoch', async () => {
+    it('still records the marker when the refusal carries no epoch (it stores none)', async () => {
       validateCommit.mockResolvedValue({ accepted: false, reason: 'epoch_mismatch' });
       await refusalOf(controller.sendWelcomeAndCommitPush(AUTH, body));
+      await release();
+      await flush();
 
-      expect(markers.size).toBe(0);
+      expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(1);
+    });
+
+    it('bounds the marker at 8 requesters: a ninth is dropped, the first 8 are woken', async () => {
+      for (let i = 0; i < 9; i++) {
+        validateCommit.mockResolvedValue({
+          accepted: false,
+          reason: 'epoch_mismatch',
+          currentEpoch: 9,
+        });
+        await refusalOf(
+          controller.sendWelcomeAndCommitPush(AUTH, {
+            ...body,
+            targetUserId: `t${i}`,
+            targetDeviceId: `td${i}`,
+          })
+        );
+      }
+      await release();
+      await flush();
+
+      expect(renotifyAfterPhoneRefusal).toHaveBeenCalledTimes(8);
     });
   });
 

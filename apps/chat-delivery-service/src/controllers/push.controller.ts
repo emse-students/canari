@@ -45,6 +45,7 @@ import { parseSessionId } from '../utils/session-id';
 import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls-frame-epoch';
 import { cutDeviceId, cutUserId } from '../utils/log-repeat';
 import {
+  STALE_REFUSAL_ADD_LUA,
   STALE_REFUSAL_MARKER_GC_SECONDS,
   STALE_REFUSAL_MAX_REQUESTERS,
   STALE_REFUSAL_TAKE_LUA,
@@ -442,12 +443,8 @@ export class PushController {
     this.logger.debug(
       `[BG_WELCOME][${traceId}] recording the stale refusal of ${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)} group=${groupId} epoch=${epoch}`
     );
-    if (typeof epoch !== 'number' || !Number.isFinite(epoch)) {
-      this.logger.warn(
-        `[BG_WELCOME][${traceId}] the refusal carried no server epoch - no marker, nobody will be re-notified by the release`
-      );
-      return;
-    }
+    // No epoch gate: the marker stores none (the service re-reads the group's epoch at the wake), so
+    // a refusal that carried none loses nothing; `epoch` is for the log line only.
     try {
       // ONE SET PER REFUSING DEVICE, one member per requester: a second refusal for another
       // requester ADDS its own entry (the same requester is the same member), nothing is overwritten.
@@ -456,10 +453,26 @@ export class PushController {
         requesterDeviceId: requester.deviceId,
       };
       const key = staleRefusalMarkerKey(groupId, refuser.userId, refuser.deviceId);
-      const size = await this.redis.sadd(key, JSON.stringify(marker));
-      await this.redis.expire(key, STALE_REFUSAL_MARKER_GC_SECONDS);
+      // ONE ATOMIC STEP (SADD + EXPIRE in a Lua script), bounded at STALE_REFUSAL_MAX_REQUESTERS.
+      // Each add resets the key's 24 h TTL: garbage collection only, never the mechanism.
+      const size = Number(
+        await this.redis.eval(
+          STALE_REFUSAL_ADD_LUA,
+          1,
+          key,
+          JSON.stringify(marker),
+          String(STALE_REFUSAL_MAX_REQUESTERS),
+          String(STALE_REFUSAL_MARKER_GC_SECONDS)
+        )
+      );
+      if (size < 0) {
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] stale-refusal marker FULL (${STALE_REFUSAL_MAX_REQUESTERS} requesters) group=${groupId} - this requester is dropped, it waits for the phone's app`
+        );
+        return;
+      }
       this.logger.debug(
-        `[BG_WELCOME][${traceId}] stale-refusal marker ${size === 1 ? 'added' : 'already held'} for epoch ${epoch}`
+        `[BG_WELCOME][${traceId}] stale-refusal marker holds ${size} requester(s) epoch=${epoch ?? 'none'}`
       );
     } catch (e) {
       this.logger.warn(
@@ -495,6 +508,11 @@ export class PushController {
       this.logger.log(
         `[BG_WELCOME][${traceId}] add-lock released after ${members.length} stale refusal(s) group=${groupId} - re-notifying the current devices`
       );
+      if (members.length > STALE_REFUSAL_MAX_REQUESTERS) {
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] ${members.length - STALE_REFUSAL_MAX_REQUESTERS} stale-refusal requester(s) over the cap are NOT re-notified`
+        );
+      }
       for (const m of (members as string[]).slice(0, STALE_REFUSAL_MAX_REQUESTERS)) {
         const marker = JSON.parse(m) as StaleRefusalMarker;
         await this.messagingService.renotifyAfterPhoneRefusal(
