@@ -71,6 +71,34 @@ describe('/games/play resume', () => {
     expect(board.revealedCount).toBeGreaterThan(0);
   });
 
+  it('survives leaving the page (Back, the gesture) and coming back, a move later included', async () => {
+    const saved = saveGame();
+    app = mount(Page, { target: document.body });
+    flushSync();
+    await tick();
+    // A move on the resumed board is written at once.
+    const safe = saved.cells.findIndex((c) => c.state === 'hidden' && !c.mine);
+    const hidden = document.querySelector<HTMLElement>(`[data-cell="${safe}"]`)!;
+    hidden.click();
+    flushSync();
+    await tick();
+    const kept = loadInProgress('user-a', Date.now());
+    expect(kept?.moves.length).toBe(2);
+    const movesBefore = kept!.moves.length;
+    // Leave: the page is destroyed, the record stays.
+    unmount(app, { outro: false });
+    app = null;
+    document.body.innerHTML = '';
+    expect(loadInProgress('user-a', Date.now())?.moves.length).toBe(movesBefore);
+    // Come back: the same game, no mode question.
+    app = mount(Page, { target: document.body });
+    flushSync();
+    await tick();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="mode-modal"]')).toBeNull());
+    expect(document.querySelectorAll('[data-cell]')).toHaveLength(81);
+    expect(loadInProgress('user-a', Date.now())?.moves.length).toBe(movesBefore);
+  });
+
   it('asks the mode when nothing was saved', async () => {
     app = mount(Page, { target: document.body });
     flushSync();
