@@ -40,11 +40,11 @@ function mls(tree: () => Promise<string[]>) {
   } as never;
 }
 
-async function boot(tree: () => Promise<string[]>) {
+async function boot(tree: () => Promise<string[]>, storedName = 'a group') {
   const conversations = new SvelteMap<string, Conversation>();
   const storage = {
     getConversations: vi.fn(async () => [
-      { id: GROUP, name: 'a group', lifecycle: 'active', updatedAt: 1 },
+      { id: GROUP, name: storedName, lifecycle: 'active', updatedAt: 1 },
     ]),
     saveConversation: vi.fn(async () => {}),
     getMessagesPage: vi.fn(async () => []),
@@ -86,5 +86,17 @@ describe('the boot DM repair', () => {
     });
     expect(row?.conversationType ?? 'group').toBe('group');
     expect(row?.directPeerId).toBeUndefined();
+  });
+
+  it('re-types an ALREADY-direct row (peer set) whose held tree is foreign', async () => {
+    const row = await boot(async () => ['u1', 'mallory', 'eve'], 'u1::alice');
+    expect(row?.conversationType ?? 'group').toBe('group');
+    expect(row?.directPeerId).toBeUndefined();
+  });
+
+  it('keeps an already-direct row whose tree confirms the peer', async () => {
+    const row = await boot(async () => ['u1', 'alice'], 'u1::alice');
+    expect(row?.conversationType).toBe('direct');
+    expect(row?.directPeerId).toBe('alice');
   });
 });

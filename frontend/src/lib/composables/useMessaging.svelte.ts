@@ -5983,7 +5983,10 @@ export function useMessaging() {
     // THE CONVERSATION THE REEL WAS OPENED FROM, never a search by id across all of them: a message
     // id travels to peers, so another conversation may hold a row of the same id that comes first
     // in the map, and the instant would land on the wrong thread.
-    const key = movedKeyOf(conversationKey) ?? conversationKey;
+    // An existing own row wins over a recorded move (`homeOfRows`).
+    const key = ctx.conversations.has(conversationKey)
+      ? conversationKey
+      : (movedKeyOf(conversationKey) ?? conversationKey);
     // The stored key is lowercased (`persistLocalMutation`); the map key is the one shown.
     const conversationId = key.toLowerCase();
     const convo = ctx.conversations.get(key);

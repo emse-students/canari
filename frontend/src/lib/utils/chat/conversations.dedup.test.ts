@@ -149,6 +149,29 @@ describe('mergeDirectConversationDuplicates', () => {
     expect(storage.deleteConversation).not.toHaveBeenCalled();
     expect(mls.deleteGroupOnServer).not.toHaveBeenCalled();
   });
+
+  it('says once, not at every boot, that a candidate tree does not confirm the peer', async () => {
+    const A = 'cccc1111-0000-0000-0000-000000000001';
+    const B = 'cccc1111-0000-0000-0000-000000000002';
+    const storage = makeStorage();
+    const mls = makeMlsService(() => null);
+    (mls.getUserGroups as ReturnType<typeof vi.fn>).mockResolvedValue(
+      [A, B].map((groupId) => ({ groupId, name: NAME, isGroup: false }))
+    );
+    (mls.getGroupMemberIdentities as ReturnType<typeof vi.fn>).mockResolvedValue([ME, 'x', 'y']);
+    const lines: string[] = [];
+    for (let boot = 0; boot < 2; boot++) {
+      await mergeDirectConversationDuplicates(
+        [makeMeta(A, 1000), makeMeta(B, 500)],
+        ME,
+        'pin',
+        storage,
+        (l) => lines.push(l),
+        mls
+      );
+    }
+    expect(lines.filter((l) => l.includes('tree does not confirm that peer')).length).toBe(2);
+  });
 });
 
 /**

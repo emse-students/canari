@@ -150,11 +150,11 @@ An ask for a device whose leaf is already in the tree is answered by kick + re-a
 
 ### One key per conversation
 
-The `conversations` map key is the row's `id` (the MLS group id, or `channel_<id>`), for every row.
+The `conversations` map key is the row's `id` (MLS group id, or `channel_<id>`).
 
 - Parameters still spelled `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
-- Writers: boot restore (`meta.id`), the three creation paths, the Welcome's early placeholder and `upsertConversation` (`setupMessageHandler.ts`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, and every read-modify-write of an existing key.
-- The one writer that computes a key is `upsertConversation`: a LIVE DM matched by peer under another group is deleted and re-keyed onto `joinedGroupId`, and only when the joined tree is this account plus ONE peer (`directTreeVerdict`: the tree's peer, never the name's). Discovery, the boot repair, the merge and the adoption of another row ask it too; a foreign tree makes a group.
+- Writers: boot restore (`meta.id`), the three creation paths, the Welcome (`upsertConversation`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync, every read-modify-write.
+- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's name.** One function, `reconfirmDirectRowFromTree`: `foreign` re-types as a group, another peer re-peers, `unreadable` leaves. It runs at discovery of a known row, the boot repair, after READD's `externalJoin`, at a Welcome, at the held-group row write. A same-peer DM is re-keyed onto `joinedGroupId` only if its own tree confirms it (unheld: only if empty).
 - Readers use `get(groupId)`; `recovery.ts` keeps a private `findByGroupId` that reads by `id`.
 
 ### A deleted DM is not carried into the next one

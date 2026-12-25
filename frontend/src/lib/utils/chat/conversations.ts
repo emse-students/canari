@@ -28,7 +28,11 @@ import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { holdsGroupState } from './groupUsability';
-import { directTreeVerdict } from './directTree';
+import {
+  directTreeVerdict,
+  reconfirmDirectRowFromTree,
+  type DirectReconfirmOutcome,
+} from './directTree';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
@@ -260,10 +264,7 @@ export function retaggedAsSelf(existing: Conversation): Conversation {
  * (`unnamedGroupLabelOf`) and the label repair replaces with the server's name when there is one: the
  * row's old name is a uuid pair, never a name anyone chose.
  */
-export function retypedAsGroup(existing: Conversation): Conversation {
-  const { directPeerId: _peer, ...rest } = existing;
-  return { ...rest, conversationType: 'group', name: existing.id, contactName: existing.id };
-}
+export { retypedAsGroup } from './directTree';
 
 /**
  * Whether `row` is held as a 1:1 although the server lists its group as a GROUP - the one fact that
@@ -2061,6 +2062,23 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           ctx.conversations.get(meta.id)?.conversationType === 'direct' ? 'direct' : 'group'
         );
         try {
+          // THE DIRECT-ROW INVARIANT FIRST, for EVERY direct row of a held group (not only a row
+          // with an empty or self peer): the tree decides its type and peer, so a row the server's
+          // name drew as a DM for a foreign group is put right at the next boot.
+          let reconfirmed: DirectReconfirmOutcome = 'not-applicable';
+          if (!isChannelConversationId(meta.id)) {
+            reconfirmed = await reconfirmDirectRowFromTree(
+              ctx.mlsService,
+              ctx.conversations,
+              meta.id,
+              ctx.userId,
+              ctx.log,
+              async (key) => {
+                const row = ctx.conversations.get(key);
+                if (row) await ctx.storage.saveConversation({ ...meta, name: row.name });
+              }
+            );
+          }
           const existingConvo = ctx.conversations.get(meta.id);
           if (existingConvo && !isChannelConversationId(meta.id) && serverGroupIndex) {
             const row = serverGroupIndex.byGroupId.get(meta.id);
@@ -2075,7 +2093,7 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
                 (existingConvo.conversationType ?? 'group') !== 'direct' ||
                 !currentPeer ||
                 currentPeer === self;
-              if (needsRepair) {
+              if (needsRepair && reconfirmed !== 'retyped') {
                 // THE TREE DECIDES TYPE AND PEER, never the server's name (review of #5363): the
                 // server's `isGroup` flag and the stored name only make the row a candidate. A
                 // `foreign` tree changes nothing; an unreadable one leaves the row for a later pass.

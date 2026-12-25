@@ -10,7 +10,7 @@ import {
   selfConversationIdentity,
 } from './conversations';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
-import { directTreeVerdict } from './directTree';
+import { directTreeVerdict, reconfirmDirectRowFromTree } from './directTree';
 import { holdsGroupState } from './groupUsability';
 import { readGroupUserRoster } from './groupLifecycle';
 import { isGroupInCreation } from './groupsInCreation';
@@ -847,6 +847,19 @@ export async function ensureConversationForServerGroup(
       }
     }
   }
+  // THE DIRECT-ROW INVARIANT, for a known row (mirrors the self branch above): a DM row of a group
+  // this device holds takes its type and peer from the tree, never from the server's name.
+  if (known) {
+    await reconfirmDirectRowFromTree(
+      mlsService,
+      conversations,
+      known[0],
+      userId,
+      log,
+      saveConversation
+    );
+    known[1] = conversations.get(known[0]) ?? known[1];
+  }
   if (known) {
     // What a rename still owes first: a pending frame is settled by the connection sweep only, and
     // its row is not relabelled before it is.
@@ -998,7 +1011,7 @@ export async function ensureConversationForServerGroup(
   // A GROUP THIS DEVICE HOLDS IS DRAWN FROM ITS OWN TREE, NOT FROM THE SERVER'S NAME (review of
   // #5363): a foreign group named `me::alice` joined in the background must not be drawn as the DM
   // with Alice, or a later real Welcome would re-key that row. `foreign` draws a group; `confirmed`
-  // takes the tree's peer; an `unreadable` tree keeps the name's reading, logged by the verdict.
+  // takes the tree's peer; an `unreadable` tree keeps the name's reading (the verdict logs both).
   if (directPeer && holdsGroupState(mlsService, groupId)) {
     const verdict = await directTreeVerdict(mlsService, groupId, userId);
     if (verdict.state === 'confirmed') {
@@ -1009,15 +1022,9 @@ export async function ensureConversationForServerGroup(
       }
       directPeer = verdict.peer;
     } else if (verdict.state === 'foreign') {
-      log(
-        `[DISCOVERY] ${groupIdShort(groupId)} is listed as a 1:1 but its held tree is not this account plus one peer - drawn as a group`
-      );
+      // `directTreeVerdict` already said so: one line per event.
       drawnAsGroup = true;
       directPeer = null;
-    } else {
-      log(
-        `[DISCOVERY] ${groupIdShort(groupId)} held but its tree is unreadable - drawn from the server's reading for now`
-      );
     }
   }
   if (!drawnAsGroup && !directPeer) {

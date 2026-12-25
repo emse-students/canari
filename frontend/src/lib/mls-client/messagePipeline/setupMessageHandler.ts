@@ -15,7 +15,7 @@ import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
-import { directTreeVerdict } from '$lib/utils/chat/directTree';
+import { directTreeVerdict, reconfirmDirectRowFromTree } from '$lib/utils/chat/directTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -2258,16 +2258,16 @@ async function upsertConversation(
       );
       isDirect = false;
       directPeerId = '';
-      // A row discovery already drew as a DM for this group is NOT a DM on a `foreign` tree: it is
-      // re-typed as a group, as the self path does above. An UNREADABLE tree is transient and only
-      // leaves the row as it is.
-      const drawn = conversations.get(joinedGroupId);
-      if (verdict.state === 'foreign' && drawn?.conversationType === 'direct') {
-        conversations.set(joinedGroupId, retypedAsGroup(drawn));
-        deps.log(
-          `[WELCOME] ${joinedGroupId.slice(0, 8)}... was drawn as a DM but its tree is not this account plus one peer - its row is re-typed as a group`
-        );
-      }
+      // A row discovery already drew as a DM for this group is put right by the one direct-row
+      // invariant (`reconfirmDirectRowFromTree`): a `foreign` tree re-types it as a group, an
+      // unreadable one leaves it.
+      await reconfirmDirectRowFromTree(
+        deps.mlsService,
+        conversations,
+        joinedGroupId,
+        userId,
+        deps.log
+      );
     }
   }
 
@@ -2291,11 +2291,21 @@ async function upsertConversation(
     // ANOTHER GROUP'S ROW IS RE-KEYED ONLY IF ITS OWN TREE CONFIRMS THE SAME PEER (review of #5363),
     // or it holds no group here: a row drawn from a server name for a foreign group would otherwise
     // be adopted and its messages grafted into the real thread. Otherwise it is logged and left.
-    if (existingDirect && !ownDm && holdsGroupState(deps.mlsService, existingDirect[1].id)) {
-      const rowVerdict = await directTreeVerdict(deps.mlsService, existingDirect[1].id, userId);
-      if (rowVerdict.state !== 'confirmed' || rowVerdict.peer !== peer) {
+    if (existingDirect && !ownDm) {
+      const candidateRow = existingDirect[1];
+      if (holdsGroupState(deps.mlsService, candidateRow.id)) {
+        const rowVerdict = await directTreeVerdict(deps.mlsService, candidateRow.id, userId);
+        if (rowVerdict.state !== 'confirmed' || rowVerdict.peer !== peer) {
+          deps.log(
+            `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${candidateRow.id.slice(0, 8)}…: its own tree does not confirm the same peer (${rowVerdict.state}) - left as it is`
+          );
+          existingDirect = undefined;
+        }
+      } else if ((candidateRow.messages?.length ?? 0) > 0 || candidateRow.hasRealMessage) {
+        // No group to read, but a row that HOLDS messages is not adopted on a name alone: its
+        // messages would be grafted into the new thread.
         deps.log(
-          `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${existingDirect[1].id.slice(0, 8)}…: its own tree does not confirm the same peer (${rowVerdict.state}) - left as it is`
+          `[WELCOME] DM ${joinedGroupId.slice(0, 8)}… does NOT adopt the row ${candidateRow.id.slice(0, 8)}…: no held group to confirm it and it holds messages - left as it is`
         );
         existingDirect = undefined;
       }
@@ -2372,7 +2382,19 @@ async function upsertConversation(
       recordRekey(oldId);
       // And the rows still held under the old KEY (a catch-up's buffer, a framed orphan, a kept
       // batch) are routed to the new one by this fact, never dropped as removed (review of #4054).
-      recordConversationMove(newConvoKey, joinedGroupId);
+      // An EMPTY row whose group is not held here has nothing to route: no move is recorded, so a
+      // lookup by the old key never lands on the new thread.
+      if (
+        (existing.messages?.length ?? 0) > 0 ||
+        existing.hasRealMessage ||
+        holdsGroupState(deps.mlsService, oldId)
+      ) {
+        recordConversationMove(newConvoKey, joinedGroupId);
+      } else {
+        deps.log(
+          `[WELCOME] ${oldId.slice(0, 8)}... is an empty row with no held group - no conversation move recorded`
+        );
+      }
       conversations.delete(newConvoKey);
       // The reactions drawn for its messages are keyed by conversation as their rows are: they
       // follow the thread onto the joined group, or the screen would draw it bare.
@@ -2505,6 +2527,15 @@ async function writeRowForHeldGroup(
       ...restoredConversationRow(stored, userId),
       lifecycle: 'active',
     });
+    // The restored row is a stored reading: a held DM row is confirmed by the group's own tree.
+    await reconfirmDirectRowFromTree(
+      mlsService,
+      deps.conversations,
+      groupId,
+      userId,
+      log,
+      deps.saveConversation
+    );
     if (stored.lifecycle !== 'active') {
       await deps.saveConversation(groupId).catch((e: unknown) => {
         log(`[WELCOME] conversation ${groupId} not persisted after its promotion: ${String(e)}`);

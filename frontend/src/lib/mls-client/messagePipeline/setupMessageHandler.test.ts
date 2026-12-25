@@ -741,7 +741,10 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         },
         { id: 'mem1', senderId: 'peer-user', content: 'only on screen', timestamp: new Date(2000) },
       ] as never;
-      const deps = await deliverInto(store, [[olderDmGroup, convo]]);
+      const deps = await deliverInto(store, [[olderDmGroup, convo]], (mls) => {
+        // The duplicate is HELD here and its own tree confirms the same peer: the adoption's witness.
+        mls.getLocalGroups = vi.fn().mockReturnValue([olderDmGroup]);
+      });
 
       expect(placement(store)).toEqual({ s1: dmGroup, s2: dmGroup, mem1: dmGroup });
       expect(store.byId.get('s1')?.content).toBe('body of s1');
@@ -759,7 +762,9 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         { id: 'e1', senderId: 'peer-user', content: 'original body', timestamp: new Date(1000) },
         { id: 'd1', senderId: 'peer-user', content: 'deleted body', timestamp: new Date(1000) },
       ] as never;
-      await deliverInto(store, [[olderDmGroup, convo]]);
+      await deliverInto(store, [[olderDmGroup, convo]], (mls) => {
+        mls.getLocalGroups = vi.fn().mockReturnValue([olderDmGroup]);
+      });
 
       expect(store.byId.get('e1')).toMatchObject({
         conversationId: dmGroup,
@@ -1076,6 +1081,33 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
         await onMsg('alice', new Uint8Array([1]), dmGroup, true);
         expect(deps.conversations.has(graft)).toBe(true);
         expect(deps.conversations.get(dmGroup)?.directPeerId).toBe('alice');
+      });
+
+      it('a rebuilt row keeps its prior lastMessageAt and admittedAt, never the new seed', async () => {
+        const drawn = emptyConversation(dmGroup, {
+          lifecycle: 'pending',
+          conversationType: 'direct',
+          directPeerId: 'alice',
+          contactName: 'alice',
+          lastMessageAt: 5000,
+          admittedAt: 4000,
+        });
+        const deps = baseDeps({ conversations: createTestConversations([[dmGroup, drawn]]) });
+        const mls = deps.mlsService as any;
+        mls.getGroupMeta = vi.fn().mockResolvedValue(forged);
+        mls.getGroupMemberIdentities = vi.fn(async () => ['user-a', 'mallory']);
+        mls.getLocalGroups = vi.fn().mockReturnValue([]);
+        mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
+        mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+        setupMessageHandler(deps as any);
+        const onMsg = mls.onMessage.mock.calls[0][0] as (...a: unknown[]) => Promise<boolean>;
+        await onMsg('alice', new Uint8Array([1]), dmGroup, true, undefined, false, {
+          queuedCreatedAt: 9000,
+        });
+        const row = deps.conversations.get(dmGroup);
+        expect(row?.directPeerId).toBe('mallory');
+        expect(row?.lastMessageAt).toBe(5000);
+        expect(row?.admittedAt).toBe(4000);
       });
 
       it('control: the real peer in the tree still adopts the live row', async () => {

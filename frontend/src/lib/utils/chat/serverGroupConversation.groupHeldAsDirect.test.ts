@@ -70,7 +70,7 @@ async function sweep(conversations: Map<string, Conversation>, group: ServerGrou
   const saveConversation = vi.fn(async () => {});
   const log = vi.fn();
   const outcome = await ensureConversationForServerGroup(group, {
-    mlsService: {} as unknown as IMlsService,
+    mlsService: { getLocalGroups: () => [] } as unknown as IMlsService,
     userId: ME,
     conversations,
     saveConversation,
