@@ -53,8 +53,7 @@ describe('MessagingService - the envelope wake', () => {
     id: string,
     deviceId: string,
     platform: 'android' | 'ios',
-    wakeVersion: number,
-    wakeCapable = wakeVersion >= 1
+    wakeVersion: number
   ) => ({
     id,
     userId: 'u1',
@@ -63,7 +62,6 @@ describe('MessagingService - the envelope wake', () => {
     platform,
     locale: 'fr',
     wakeVersion,
-    wakeCapable,
   });
 
   const salon = {
@@ -247,13 +245,6 @@ describe('MessagingService - the envelope wake', () => {
     expect(fcmSend).toHaveBeenCalledTimes(1);
     expect(sent().token).toBe('tok-tablet');
     expect(sent().data).toEqual({ type: 'wake', envelopeId: E2, silent: 'false' });
-  });
-
-  it('decides on wakeVersion alone: a version-2 row whose legacy wakeCapable is false is woken (WP-W3c)', async () => {
-    pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2, false)]);
-    await pushSalon();
-    expect(sent().data).toMatchObject({ type: 'wake' });
-    expect(store).toHaveBeenCalled();
   });
 
   it('stores nothing for a push its category refuses', async () => {
