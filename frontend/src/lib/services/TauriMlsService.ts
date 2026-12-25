@@ -1372,6 +1372,11 @@ export class TauriMlsService extends BaseMlsService {
         // The installed manager may be AHEAD of the live one (a background engine advanced the
         // file), so the epochs are re-read with the groups - a stale-low epoch reads as "behind".
         await this.syncGroupCachesFromNative();
+        // The installed state may hold commits no page noted: each held group's memoised tree read is
+        // stale, so each is noted (the epoch key of the memo is the second witness).
+        for (const held of this.getLocalGroups()) {
+          this.environment.groupTreeChanged(held, 'a state reload on resume');
+        }
         console.log('[MLS][Tauri] mls.bin reloaded on resume (C2) - group cache refreshed.');
         // The installed state may hold a commit a background engine staged and could not settle (a
         // background Welcome whose answer it never read): settled like this session's own.

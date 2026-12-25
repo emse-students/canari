@@ -142,6 +142,29 @@ describe('attemptCommitReplay', () => {
     expect([...(noteFrameConsumed.mock.calls[0][2] as Uint8Array)]).toEqual([1]);
   });
 
+  it('tells the service ONCE that commits were applied (it carries the tree change to the page)', async () => {
+    let epoch = 2;
+    const mls = makeMls({
+      getEpoch: vi.fn(() => epoch),
+      fetchCommitsSince: vi.fn().mockResolvedValue({
+        commits: [
+          { baseEpoch: 2, proto: 'AQ==' },
+          { baseEpoch: 3, proto: 'Ag==' },
+        ],
+        activeEpoch: 4,
+        belowFloor: false,
+      }),
+      processIncomingMessage: vi.fn(async () => {
+        epoch++;
+        return null;
+      }),
+    });
+
+    await attemptCommitReplay(mls, 'g-gap-tree', 'user-a', noop);
+
+    expect(mls.notifyCommitsApplied).toHaveBeenCalledExactlyOnceWith('g-gap-tree');
+  });
+
   it('does NOT record a commit that threw - a refused frame consumed nothing', async () => {
     const mls = makeMls({
       getEpoch: vi.fn(() => 2),
