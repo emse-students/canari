@@ -39,15 +39,46 @@ describe('guardedStorage', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('warns on a full origin, once per cause, and says what the loss changes', () => {
+  it('warns on the first occurrence, then on the 10th and 100th with the count, and says what the loss changes', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const op = () => {
       throw quota();
     };
-    expect(guardedStorage('T', 'writing the beat', 'the lead may be reclaimed', op)).toBe(false);
-    expect(guardedStorage('T', 'writing the beat', 'the lead may be reclaimed', op)).toBe(false);
+    for (let i = 0; i < 100; i++)
+      guardedStorage('T', 'writing the beat', 'the lead may be reclaimed', op);
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('(quota) - the lead may be reclaimed');
+    expect(lines[1]).toContain('(quota, 10 times)');
+    expect(lines[2]).toContain('(quota, 100 times)');
+  });
+
+  it('never writes the error message: a quota text can carry the storage key', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    guardedStorage('T', 'writing', 'x', () => {
+      throw new DOMException(
+        "Setting 'history_audit:user-123:device-456' exceeded the quota",
+        'QuotaExceededError'
+      );
+    });
+    const all = warn.mock.calls.flat().map(String).join(' ');
+    expect(all).toContain('QuotaExceededError');
+    expect(all).not.toContain('user-123');
+    expect(all).not.toContain('device-456');
+  });
+
+  it('warns on an absent storage when the caller says its loss is a defect', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    guardedStorage(
+      'T',
+      'claiming',
+      'x',
+      () => {
+        throw denied();
+      },
+      'w'
+    );
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('(quota) - the lead may be reclaimed');
   });
 
   it('keeps an absent storage on the debug console: expected, not a loss', () => {

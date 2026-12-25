@@ -448,7 +448,8 @@ function ensureTabChannelForLocalStorage(log: (msg: string) => void): void {
           'the claim is not visible to other tabs',
           () => {
             localStorage.setItem(LEADER_KEY, TAB_ID);
-          }
+          },
+          'w'
         );
         guardedStorage(
           'tabLeader',
@@ -1287,7 +1288,8 @@ function startFollowerPoll(log: (msg: string) => void): void {
           'the claim is not visible to other tabs',
           () => {
             localStorage.setItem(LEADER_KEY, TAB_ID);
-          }
+          },
+          'w'
         );
         guardedStorage(
           'tabLeader',
@@ -1320,7 +1322,8 @@ async function initWithLocalStorage(log: (msg: string) => void): Promise<boolean
       'the claim is not visible to other tabs',
       () => {
         localStorage.setItem(LEADER_KEY, TAB_ID);
-      }
+      },
+      'w'
     );
     guardedStorage(
       'tabLeader',
