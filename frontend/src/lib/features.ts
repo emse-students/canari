@@ -113,7 +113,7 @@ export const LIVE_ENABLED = true;
  * Which content-free wake-up push THIS build takes, per platform (the `wakeVersion` of its push
  * registration; owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
  * `wakeVersion` in every push registration (and `wake: true` beside it for a server that predates
- * versions), and the server writes `push_token.wakeVersion` / `wakeCapable` from it - the second lock
+ * versions), and the server writes `push_token.wakeVersion` from it - the second lock
  * beside the estate's `push_mode`, so a platform declared `0` keeps the full push whatever the
  * switch says. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
  * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
