@@ -1,6 +1,6 @@
 [package]
 name = "call-service"
-version = "1.12.3-alpha.4"
+version = "1.12.3-alpha.5"
 edition = "2021"
 
 [dependencies]
@@ -15,6 +15,8 @@ webrtc = "0.17"
 anyhow = "1.0.81"
 uuid = { version = "1.8.0", features = ["serde", "v4"] }
 dashmap = "6.2.1"
+redis = { version = "1.0.2", features = ["tokio-comp"] }
+futures-util = "0.3"
 jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # time 0.3.48+ breaks rcgen <0.14 (rustc E0119); pin until webrtc pulls rcgen >=0.14.
@@ -24,4 +26,3 @@ time = "=0.3.55"
 # Both already in the lock through axum's `ws` feature: `tests/p2p_signalling.rs` drives the real
 # binary over real WebSockets, the way a browser does.
 tokio-tungstenite = "0.29"
-futures-util = "0.3"

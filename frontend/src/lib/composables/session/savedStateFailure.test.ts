@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { SavedStateOfAnotherAccountError, SavedStateUnopenedError } from '$lib/mls-client';
 import { m } from '$lib/paraglide/messages';
 import { MlsStateWriteRefusedError } from '$lib/utils/hex';
-import { savedStateFailure } from './sessionAuth';
-import { isRecoverableWithOldPin, provesOtherAccountState } from './loginErrors';
+import { identityRenewalFailure, savedStateFailure } from './sessionAuth';
+import { isRecoverableWithOldPin, noKeypadNoticeFor, provesOtherAccountState } from './loginErrors';
 
 /**
  * THE LOGIN READS WHY A SAVED STATE DID NOT OPEN FROM A TYPE, AND SAYS ONLY WHAT THE CAUSE EARNED.
@@ -79,5 +79,18 @@ describe('savedStateFailure', () => {
       /reason instanceof SavedStateUnopenedError \|\|\s+reason instanceof SavedStateOfAnotherAccountError \|\|\s+reason instanceof MlsStateWriteRefusedError\s+\) \{\s+const failure = savedStateFailure\(reason\);/
     );
     expect(auth).not.toContain('MLS_LOCAL_STATE_UNDECRYPTABLE');
+  });
+
+  it('maps a rotation that failed every time to the typed no-keypad failure, by type', () => {
+    const failure = identityRenewalFailure();
+    expect(failure.code).toBe('identity_renewal_failing');
+    expect(failure.message).toBe(m.auth_identity_renewal_failing());
+    expect(noKeypadNoticeFor(failure.code)).toBe(m.auth_identity_renewal_failing());
+    // WHY A SOURCE LINE (WP-T5: keep): the throw sits inside `loginImpl`; the mapping above is the
+    // behaviour, and that the login reaches it by TYPE, before the slot refusal, is one statement.
+    const auth = readFileSync(join(import.meta.dirname, 'sessionAuth.ts'), 'utf8');
+    expect(auth).toMatch(
+      /reason instanceof IdentityRenewalFailingError\) \{[\s\S]*?throw identityRenewalFailure\(\);/
+    );
   });
 });

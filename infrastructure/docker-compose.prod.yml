@@ -238,6 +238,11 @@ services:
       # Where it states that a group room emptied (docs/wiki/services/call-service.md): through the mesh, as
       # every call to a peer, signed with CALL_ROOM_SECRET. Unset, the statement is not made (logged at boot).
       CHAT_DELIVERY_URL: http://mesh:3010
+      # The suspension signal (docs/wiki/services/account-suspension.md): the Redis event and the question to
+      # core-service that close the signalling sockets of a suspended account, as chat-gateway does.
+      REDIS_URL: redis://redis:6379
+      CORE_SERVICE_URL: http://mesh:3012
+      INTERNAL_SECRET: ${INTERNAL_SECRET:-}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3004/api/health"]
       interval: 30s
@@ -279,6 +284,8 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       FIREBASE_SERVICE_ACCOUNT_JSON: ${FIREBASE_SERVICE_ACCOUNT_JSON:-}
+      # Sealed names E2c: exactly `1` sends a device that states it composes channel titles itself a content-free title and no community or salon name; anything else is off.
+      PUSH_DEVICE_COMPOSED_TITLES: ${PUSH_DEVICE_COMPOSED_TITLES:-}
       CLOUDFLARE_CALLS_API_TOKEN: ${CLOUDFLARE_CALLS_API_TOKEN:-}
       CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
       # The TURN budget's meter (B7): Cloudflare's own count of relayed egress, read with an

@@ -55,7 +55,12 @@ import {
 } from './callGroupCurrent';
 import { getToken } from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension';
+import { currentUserId } from '$lib/stores/userState.svelte';
+import {
+  isAccountSuspended,
+  noteSuspensionFromCloseCode,
+  onAccountSuspended,
+} from '$lib/stores/accountSuspension';
 import {
   buildCallAudioConstraints,
   configureCallAudioSenders,
@@ -3339,8 +3344,20 @@ export class CallService {
         appendLog('[Call] signalling WebSocket error');
       };
 
+      // The account this socket was opened for: a late 4403 must mark that one only.
+      const socketAccount = currentUserId();
       ws.onclose = (ev) => {
         clearTimers();
+        // THE RELAY SAYS WHY: 4403 is "this account was suspended while the socket was open". The
+        // suspension path runs now (it ends the call and stops every reconnect), and no resume is
+        // dialled just to be refused with a 403.
+        if (
+          noteSuspensionFromCloseCode(ev.code, { opened: socketAccount, active: currentUserId() })
+        ) {
+          appendLog('[Call] signalling closed 4403: the account is suspended');
+          if (!joined) fail(new Error('call signalling closed: account suspended'));
+          return;
+        }
         if (!joined) {
           fail(new Error(`call signalling WebSocket closed before ready (code=${ev.code})`));
         } else if (this.signaledWs === ws && get(this.callState) !== 'idle') {

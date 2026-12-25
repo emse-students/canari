@@ -67,6 +67,12 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import {
+  carriesPushNames,
+  composesTitlesOnDevice,
+  contentFreePush,
+  deviceComposedTitlesEnabled,
+} from '../utils/device-composed-titles';
 import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
@@ -164,6 +170,12 @@ import {
   type PushMode,
 } from '../utils/push-mode';
 import { storeEnvelopes, type EnvelopeNotWoken } from '../utils/push-envelope';
+
+/** What `readDeviceBuilds` reads of a device's registry row. */
+type DeviceBuildRow = Pick<
+  KeyPackage,
+  'userId' | 'deviceId' | 'deviceAppVersion' | 'composedTitlesVersion'
+>;
 import { sameSideOfReviewCohort } from '../review-cohort';
 import {
   SHARED_PAYLOAD_WRITES_ENV,
@@ -2053,7 +2065,7 @@ export class MessagingService {
     // whatever the other nine fields leave, computed from the fields themselves
     // (`inlineProtoBudget`). A constant chosen ahead of them bounded the wrong
     // quantity and let a long sender or group name push the map past the limit.
-    const protoB64 = queued.proto ?? queued.content ?? '';
+    const protoB64 = queued.proto ?? '';
 
     const carriage = decideProtoCarriage(messageInput, protoB64);
     const inlineProto = carriage.proto;
@@ -2408,7 +2420,7 @@ export class MessagingService {
       // Only a Welcome carries one; `JSON.stringify` drops the key when it is undefined, which is
       // what every other frame published before this was one function.
       ratchetTree: queued.ratchetTree,
-      proto: queued.proto ?? queued.content ?? '',
+      proto: queued.proto ?? '',
       // Without this id a frame processed in realtime cannot be ACKed, so the durable row
       // survives and the next pull redelivers it - destructively, for a Welcome.
       queuedMessageId: queued.id,
@@ -2455,7 +2467,8 @@ export class MessagingService {
   /**
    * Persists and delivers an MLS application message to all group members.
    * Handles the proto path - every live client, plus the two PushSecret routes and the commit
-   * fan-out - and a legacy plaintext-`content` path no shipped client has taken since MLS.
+   * fan-out. A send with no `proto` is refused (`proto_required`); the plaintext-`content` path
+   * is gone.
    * For online recipients, publishes via Redis pub/sub and schedules a deferred FCM fallback.
    * For offline recipients, schedules an immediate FCM push (non-blocking).
    */
@@ -10568,16 +10581,13 @@ export class MessagingService {
    */
   private async tokensAbleToOpen(
     tokens: PushToken[],
-    userId: string,
     minAppVersion: string | undefined,
+    rows: DeviceBuildRow[],
+    userId: string,
     traceId: string,
     untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
-    const rows = await this.keyPackageRepo.find({
-      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
-      select: { userId: true, deviceId: true, deviceAppVersion: true },
-    });
     const versionOf = new Map(rows.map((r) => [r.deviceId, r.deviceAppVersion]));
     let unknown = 0;
     const kept = tokens.filter((t) => {
@@ -10594,6 +10604,50 @@ export class MessagingService {
       );
     }
     return kept;
+  }
+
+  /**
+   * The device registry rows of an account's tokens (`key_package`, joined by user and device id): the
+   * build a device reported and the capabilities it stated. ONE read, shared by the floor
+   * ({@link tokensAbleToOpen}) and the composed titles ({@link tokensComposingTitles}).
+   */
+  private async readDeviceBuilds(userId: string, tokens: PushToken[]): Promise<DeviceBuildRow[]> {
+    if (tokens.length === 0) return [];
+    return this.keyPackageRepo.find({
+      where: { userId, deviceId: In(tokens.map((t) => t.deviceId)) },
+      select: {
+        userId: true,
+        deviceId: true,
+        deviceAppVersion: true,
+        composedTitlesVersion: true,
+      },
+    });
+  }
+
+  /**
+   * The tokens whose device composes the channel title itself (sealed names E2c): those whose device
+   * STATED `composedTitlesVersion >= COMPOSED_TITLES_VERSION` on its `register-device`. A device that
+   * stated nothing, or has no key package, keeps the names. Called only when the switch is open AND
+   * the push names a community or a salon (the caller reads nothing otherwise).
+   */
+  private tokensComposingTitles(
+    tokens: PushToken[],
+    rows: DeviceBuildRow[],
+    userId: string,
+    traceId: string,
+    untraced = false
+  ): Set<string> {
+    const stated = new Map(rows.map((r) => [r.deviceId, r.composedTitlesVersion]));
+    const composing = new Set(
+      tokens.filter((t) => composesTitlesOnDevice(stated.get(t.deviceId))).map((t) => t.id)
+    );
+    // Said only when it DID something: while no build states the capability, a line per push is noise.
+    if (composing.size > 0 && !untraced) {
+      this.logger.log(
+        `[SOCIAL_PUSH][${traceId}] device-composed titles user=${userId}: ${composing.size} of ${tokens.length} device(s) sent no names`
+      );
+    }
+    return composing;
   }
 
   /**
@@ -10778,10 +10832,16 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
+    // ONE registry read for both questions asked of a device's row: its build (the floor) and its
+    // stated capability (composed titles, E2c). Nothing is read when neither applies.
+    const composeTitles = deviceComposedTitlesEnabled() && carriesPushNames(data);
+    const deviceRows =
+      minAppVersion || composeTitles ? await this.readDeviceBuilds(userId, allTokens) : [];
     const pushTokens = await this.tokensAbleToOpen(
       allTokens,
-      userId,
       minAppVersion,
+      deviceRows,
+      userId,
       traceId,
       untraced
     );
@@ -10801,13 +10861,28 @@ export class MessagingService {
             `${capableCount} envelope-capable device(s) of user=${userId}`
           )
         : 'full';
-    const { envelopes, withheld } = await this.envelopesForWake(
-      userId,
-      pushTokens,
-      { title, body, data, inline },
-      mode,
-      traceId
-    );
+    // E2c: a device whose build composes the channel title itself is sent the content-free form (off
+    // unless the switch is open), so the envelope is stored once per form.
+    const composing = composeTitles
+      ? this.tokensComposingTitles(pushTokens, deviceRows, userId, traceId, untraced)
+      : new Set<string>();
+    const contentOf = (pt: PushToken): { title: string; data: Record<string, string> } =>
+      composing.has(pt.id) ? contentFreePush(title, data) : { title, data };
+    const envelopes = new Map<string, string>();
+    const withheld = new Map<string, 'failed' | EnvelopeNotWoken>();
+    for (const form of [true, false]) {
+      const group = pushTokens.filter((pt) => composing.has(pt.id) === form);
+      if (group.length === 0) continue;
+      const answer = await this.envelopesForWake(
+        userId,
+        group,
+        { body, inline, ...(form ? contentFreePush(title, data) : { title, data }) },
+        mode,
+        traceId
+      );
+      answer.envelopes.forEach((id, deviceId) => envelopes.set(deviceId, id));
+      answer.withheld.forEach((reason, tokenId) => withheld.set(tokenId, reason));
+    }
 
     let sent = 0;
     let failed = 0;
@@ -10837,6 +10912,7 @@ export class MessagingService {
         // Android reads the data map (onMessageReceived fires in the background) and nothing else.
         try {
           const envelopeId = envelopes.get(pt.deviceId);
+          const { title: sendTitle, data: sendData } = contentOf(pt);
           delivery.attempted(pt);
           if (envelopeId) {
             // The content-free wake: the device fetches the envelope and runs it through the path
@@ -10853,7 +10929,7 @@ export class MessagingService {
                 // (`reactionCollapseId`) - and what makes its push and the page's notification one.
                 // A post's names the post (`post_activity_<id>`), which a wake must never carry.
                 data.reaction === 'true'
-                  ? buildInternalApnsRequest(title, body, data, pt.locale).collapseId
+                  ? buildInternalApnsRequest(sendTitle, body, sendData, pt.locale).collapseId
                   : undefined
               )
             );
@@ -10868,7 +10944,7 @@ export class MessagingService {
           }
           let half: { inlined: boolean; bytes: number };
           if (pt.platform === 'ios') {
-            const ios = buildInternalApnsHalf(title, body, data, inline, pt.locale);
+            const ios = buildInternalApnsHalf(sendTitle, body, sendData, inline, pt.locale);
             half = ios;
             await getMessaging().send({
               token: pt.token,
@@ -10883,7 +10959,7 @@ export class MessagingService {
               },
             });
           } else {
-            const android = buildInternalAndroidHalf(title, body, data, inline);
+            const android = buildInternalAndroidHalf(sendTitle, body, sendData, inline);
             half = android;
             await getMessaging().send({
               token: pt.token,

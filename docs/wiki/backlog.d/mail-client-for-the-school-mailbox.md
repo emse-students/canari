@@ -1,6 +1,6 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.12.4
+target: 1.12.5
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -73,4 +73,3 @@ Not built on purpose: collapsing a signature in the reader (no trustworthy marke
 _Built and merged 2026-12-20 (#5078); the mechanism is [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20). What remains is what a build cannot show:_
 
 - **Mi 9T (Android), the reading:** with the Mail switch on and the password remembered, draw a Canari member's face in the Mail tab (inbox or a conversation) so the photo is mirrored, leave the app (home, screen off), have that member send a mail to the mailbox: the notification's large icon is their circle-cropped face. PASS also needs: a mail from a sender never drawn in the Mail tab shows NO icon (and no request leaves the phone for it), and after blocking that member in Canari the next notice from them shows no icon. Logcat tag `MailWatchBridge` says `no face: ...` once per reason.
-- **iPhone 12, the reading:** with the app open on another tab, the same member's mail raises a banner whose thumbnail is their face (an attachment, not a circle); a stranger's mail raises the plain banner. A refused attachment must still raise the banner (warn `a mail banner with a face was refused` in the in-app log).

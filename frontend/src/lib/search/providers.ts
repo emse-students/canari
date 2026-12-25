@@ -14,6 +14,8 @@ import type { Association, AssociationCalendarFeedEvent } from '$lib/association
 import type { Form } from '$lib/forms/api';
 import type { CommentSearchHit, PostEntity } from '$lib/posts/api';
 import type { ListedSpace } from '$lib/bookings/api';
+import { Log } from '$lib/utils/Log';
+import { disambiguationLabels } from '$lib/associations/disambiguate';
 import { spaceHref } from '$lib/bookings/routes';
 import { postAuthorName } from '$lib/posts/postAuthorName';
 import { markdownToPlainText } from '$lib/seo/text';
@@ -270,12 +272,17 @@ export function associationsProvider(deps: {
     source: 'list',
     async search({ query, limit }) {
       const ranked = rankByLabels(await deps.directory(), query, (a) => [a.name]);
+      const shown = ranked.slice(0, limit);
+      // The shared homonym label, over the rows SHOWN only: a name alone in the list has none.
+      const labels = disambiguationLabels(shown);
+      Log.d('Search', `associations: ${labels.size} homonym label(s) over ${shown.length} row(s)`);
       return {
         total: ranked.length,
-        hits: ranked.slice(0, limit).map((a) => ({
+        hits: shown.map((a) => ({
           key: a.id,
           title: a.name,
-          subtitle: a.description?.trim() || undefined,
+          subtitle:
+            [labels.get(a.id), a.description?.trim()].filter(Boolean).join(' \u00b7 ') || undefined,
           href: `/associations/${encodeURIComponent(a.slug)}`,
           imageUrl: a.logoUrl,
         })),

@@ -62,6 +62,7 @@ An ordinary MLS group whose members are the devices of ONE account, carrying the
   is `400 REPORT_SELF` (social-service).
 - Push: an own-device frame draws nothing (`recipientId === senderId`).
 - Erasure: a roster of one with `isGroup = false` is tombstoned like a 1:1; the index skips tombstones.
+- Device capability, second one: `register-device` also states `composedTitlesVersion` (`key_package`, migration 243, 0 when absent), which only `sendPushToUser` reads, to send a device that composes channel titles itself no names ([E2c](../protocols/sealed-names-slice-e2-cd.md)).
 - Device capability: each `register-device` states `selfConversationVersion` (stored on `key_package`, 0 when
   absent). `selfConversationUnawareDevices` keeps a device below the current version out of every door: no
   pending seat, no admit, no inline Welcome or external join in a commit (`403

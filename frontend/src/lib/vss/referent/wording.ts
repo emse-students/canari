@@ -149,6 +149,18 @@ export interface WebDeviceNotice {
 }
 
 /**
+ * THE NUDGE OF A SINGLE-PHONE REFERENT (docs/wiki/protocols/vss-referent-pc.md, "Losing a device"): true when
+ * the signed-in referent holds exactly ONE phone in the team. A PC never counts as a spare, since it cannot
+ * govern and so cannot re-add a lost phone; only phones and tablets (any non-`web` platform) are counted.
+ * A viewer who is not in post gets no nudge.
+ */
+export function singlePhoneNudge(view: TeamView): boolean {
+  const mine = view.referents.find((r) => r.account === view.me.account);
+  if (!mine) return false;
+  return mine.devices.filter((d) => d.platform !== PLATFORM_WEB).length === 1;
+}
+
+/**
  * THE NOTICE OF A PC (docs/wiki/protocols/vss-referent-pc.md, safeguard 3): "X a ajouté un ordinateur", read
  * from the chain by every phone of the scheme, the referent's own other devices and every colleague's. One
  * line per PC STILL IN POST, so a device nobody recognises stays in view until a phone removes it, and a

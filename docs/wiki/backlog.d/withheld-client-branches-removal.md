@@ -1,6 +1,6 @@
 ## P3 - Remove the `PUT comments` shim and `readers: []` once the floor passes the retiring stable
 
-target: 1.12.4
+target: 1.12.6
 
 The server stopped withholding comments and people from a grant-only reader on 2026-12-23 and answers the retired admin route `PUT /api/associations/read-grants/comments` with a no-op `204` ([legacy-compatibility](../legacy-compatibility.md)). Once the floor build passes the stable carrying that retirement: delete the shim (`read-grants.controller.ts` `setComments`, `SetReadGrantCommentsDto`) and `readers: []` from `GET /read-grants`, with their specs, then this file and the legacy-compatibility row. Server only; no client change.
 

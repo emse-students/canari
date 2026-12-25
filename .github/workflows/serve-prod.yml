@@ -113,6 +113,20 @@ jobs:
           git reset --hard "$INPUT_SHA"
           echo "production tree at $(git rev-parse --short HEAD)"
 
+      # THE PUBLIC KEY THE OFFSITE BACKUP IS ENCRYPTED TO TRAVELS THROUGH THE DEPLOY (owner, 2026-12-24):
+      # nobody writes into the deploy account's home by hand. The repository variable is a public
+      # key, not a secret; it is written to the account's own home (the runner is the account whose
+      # crontab runs backup.sh), refused when empty, not a public key block, or naming a private one.
+      # It runs in the deploy that first ships the encryption, before the nightly run, and before
+      # `prod-released` moves. Rotation: replace the variable, deploy.
+      - name: Install the backup encryption public key
+        working-directory: ${{ env.DEPLOY_PATH }}
+        env:
+          BACKUP_GPG_RECIPIENT_PUB: ${{ vars.BACKUP_GPG_RECIPIENT_PUB }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/deploy/install-backup-recipient.sh
+
       # WHAT WOULD STOP MICONNECT'S UPGRADE, REFUSED FIRST AND BY NAME (review of #3486, 2026-11-19),
       # before production's environment is rendered: read-only, nothing changes. The deploy's own
       # read-only half: its decision and, for an upgrade, compose's proof that the up changes the tag

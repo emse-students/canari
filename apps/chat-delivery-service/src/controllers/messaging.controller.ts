@@ -849,7 +849,7 @@ export class MessagingController {
 
     // Legacy body only - carries the emoji and the actor, never the message. Clients that
     // understand `reaction` compose their own from `strings.xml` / `Localizable.strings`.
-    const legacyBody = `${actor || "Quelqu'un"} a réagi ${emoji} à votre message`;
+    const legacyBody = `${actor || "Quelqu'un"} a réagi ${emoji} à ton message`;
 
     return this.messagingService.sendPushToUser(body.targetSenderId, actor, legacyBody, {
       type: 'social',
