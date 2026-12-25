@@ -1462,7 +1462,7 @@
             }}
             class="{isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? 'rounded-bubble p-0'
-              : 'px-3 py-2'} {bleedsMedia && !mediaStack
+              : 'px-3 py-2'} {bleedsMedia
               ? 'overflow-hidden'
               : ''} w-fit max-w-full cursor-pointer touch-pan-y transition-shadow duration-200 {isMobile
               ? 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]'
