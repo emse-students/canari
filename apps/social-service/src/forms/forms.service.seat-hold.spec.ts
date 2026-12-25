@@ -544,8 +544,10 @@ describe('FormsService - the seat a pending payment holds', () => {
       assertPaymentsReady: jest.fn(async () => undefined),
       collectsNow: jest.fn(async () => true),
       getPaymentAccountId: jest.fn(async () => 'vendor'),
-      // Nobody manages this form through the association: only its submitter may read its answer.
-      mayAct: jest.fn(async () => false),
+      // Only the user named 'admin' manages this form AS A MEMBER holding MANAGE_FORMS (the platform
+      // admin has no tier since 2026-12-24, so the id is a seat, not the global-admin flag): everyone
+      // else, only the submitter may read its answer.
+      mayAct: jest.fn(async (userId: string) => userId === 'admin'),
       getActivePaymentProvider: jest.fn(async () => opts.provider ?? 'disabled'),
       revertLydiaReadinessAfterRefusal: jest.fn(async () => undefined),
       noteLydiaRequestIssued: jest.fn(async () => undefined),

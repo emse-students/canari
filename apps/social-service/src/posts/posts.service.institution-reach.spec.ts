@@ -248,18 +248,14 @@ describe('updatePost and the reach (both ways, after publication)', () => {
 
 describe('the options and the served field', () => {
   it("answers a publisher the institution's spaces, and refuses anyone else", async () => {
-    expect(await makeService().service.listInstitutionReachOptions('inst-1', 'a', false)).toEqual({
+    expect(await makeService().service.listInstitutionReachOptions('inst-1', 'a')).toEqual({
       spaces: [ICM_SE, ISMIN_SE],
     });
     await expect(
-      makeService(undefined, { canPost: false }).service.listInstitutionReachOptions(
-        'inst-1',
-        'a',
-        false
-      )
+      makeService(undefined, { canPost: false }).service.listInstitutionReachOptions('inst-1', 'a')
     ).rejects.toBeInstanceOf(ForbiddenException);
     expectCode(
-      await refusal(makeService().service.listInstitutionReachOptions('asso-1', 'a', false)),
+      await refusal(makeService().service.listInstitutionReachOptions('asso-1', 'a')),
       INSTITUTION_REACH_CODES.notOffered
     );
   });

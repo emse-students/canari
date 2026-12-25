@@ -21,7 +21,7 @@ export type MayAct = (
   userId: string,
   associationId: string,
   flag: AssociationPermissionFlag,
-  opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+  opts?: { isGlobalAdmin?: boolean; platformAct?: boolean; withoutGoverningBde?: boolean }
 ) => Promise<boolean>;
 
 /** Reads a form's ownership; 400 `Linked form not found` when the id names none (the events' answer). */
@@ -66,10 +66,15 @@ export async function assertFormOfAssociation(
 }
 
 /**
- * Whether `viewer` manages `form`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS on that
+ * Whether `viewer` REGULATES `form`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS on that
  * association (`mayAct`), whoever created it - owner, 2026-11-14: only the members holding "gérer
  * les formulaires" manage an association's forms; for a PERSONAL form, its owner. The ONE rule
  * `FormsService` gates its managers with and a personal post's attachment is judged by.
+ *
+ * THIS IS THE REGULATION TIER (owner, 2026-12-24, decision 3): the platform admin closes and deletes a
+ * form as a recourse, and reads a draft or an archived association's form, WITHOUT being its manager.
+ * It reads NO answer: that is {@link readsFormAnswers}. Acting inside the form (cash, the waitlist,
+ * a duplicate) is {@link managesFormInside}.
  */
 export async function managesForm(
   form: Pick<Form, 'associationId' | 'ownerId'>,
@@ -81,6 +86,42 @@ export async function managesForm(
   if (!form.associationId) return form.ownerId === viewer.userId;
   return mayAct(viewer.userId, form.associationId, AssociationPermissionFlag.MANAGE_FORMS, {
     isGlobalAdmin: viewer.isGlobalAdmin,
+  });
+}
+
+/**
+ * Whether `viewer` acts INSIDE `form` - cash validation, the waitlist, cancelling or deleting an
+ * answer, a duplicate: its `MANAGE_FORMS` members, the parent BDE's super-admin (management of its
+ * children, WP-D2, decision 5) and a personal form's owner, and NOT the platform admin without a
+ * seat (owner, 2026-12-24): the admin keeps close and delete ({@link managesForm}) and seats
+ * themselves with `MANAGE_FORMS` for the rest.
+ */
+export async function managesFormInside(
+  form: Pick<Form, 'associationId' | 'ownerId'>,
+  viewer: { userId: string } | undefined,
+  mayAct: MayAct
+): Promise<boolean> {
+  if (!viewer?.userId) return false;
+  if (!form.associationId) return form.ownerId === viewer.userId;
+  return mayAct(viewer.userId, form.associationId, AssociationPermissionFlag.MANAGE_FORMS);
+}
+
+/**
+ * Whether `viewer` READS or EXPORTS the answers of `form` (owner, 2026-12-24, decisions 3 and 5):
+ * ONLY the form's own managers - the association's `MANAGE_FORMS` MEMBERS, or a personal form's
+ * owner. Neither the platform admin nor the parent BDE's super-admin passes on their tier
+ * (`withoutGoverningBde`, no `platformAct`): either makes itself a member holding the flag, a
+ * visible and journaled act, and that is the whole answer.
+ */
+export async function readsFormAnswers(
+  form: Pick<Form, 'associationId' | 'ownerId'>,
+  viewer: { userId: string } | undefined,
+  mayAct: MayAct
+): Promise<boolean> {
+  if (!viewer?.userId) return false;
+  if (!form.associationId) return form.ownerId === viewer.userId;
+  return mayAct(viewer.userId, form.associationId, AssociationPermissionFlag.MANAGE_FORMS, {
+    withoutGoverningBde: true,
   });
 }
 
@@ -120,5 +161,7 @@ export async function assertAuthorManagesForm(
   what: string
 ): Promise<void> {
   const form = await readFormOwnership(manager, formId);
-  if (!(await managesForm(form, author, mayAct))) throw notOfEntity(formId, what);
+  // Inside the form, not the regulation tier: a platform admin attaches no form it does not manage
+  // (owner, 2026-12-24) - it seats itself with `MANAGE_FORMS` first.
+  if (!(await managesFormInside(form, author, mayAct))) throw notOfEntity(formId, what);
 }

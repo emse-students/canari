@@ -10,7 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { AssociationsService } from '../associations/associations.service';
-import { managesForm, rewritesForm, type MayAct } from '../forms/form-ownership';
+import { managesForm, managesFormInside, rewritesForm, type MayAct } from '../forms/form-ownership';
 import {
   CANAQUIZ_ASSOCIATION_NOT_YOURS,
   CANAQUIZ_DEFAULT_TIME_LIMIT_SEC,
@@ -192,9 +192,13 @@ export class CanaquizService {
 
   /** One quiz with its questions, for a caller who manages it. */
   async get(quizId: string, userId: string, isGlobalAdmin: boolean): Promise<QuizView> {
-    this.logger.debug(`[CANAQUIZ] read ${quizId.slice(0, 8)} by user=${userId.slice(0, 8)}`);
+    this.logger.debug(
+      `[CANAQUIZ] read ${quizId.slice(0, 8)} by user=${userId.slice(0, 8)} admin=${isGlobalAdmin}`
+    );
     const quiz = await this.findLive(quizId);
-    if (!(await managesForm(quiz, { userId, isGlobalAdmin }, this.mayActFor))) {
+    // INSIDE the quiz (owner, 2026-12-24): the read carries the correct answers, so the platform
+    // admin, unseated, does not pass (it keeps the removal: `remove`).
+    if (!(await managesFormInside(quiz, { userId }, this.mayActFor))) {
       this.logger.log(
         `[CANAQUIZ] read of ${quizId.slice(0, 8)} refused: user=${userId.slice(0, 8)} does not manage it`
       );

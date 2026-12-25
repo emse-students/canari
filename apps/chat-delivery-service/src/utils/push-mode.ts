@@ -35,9 +35,8 @@ export const ENVELOPE_WAKE_VERSION = 2;
 
 /**
  * Whether a token's binary understands the ENVELOPE wake (`envelopeId`), by its declared
- * `wakeVersion` - the one test every envelope sender applies. `wakeCapable` is read by nothing
- * (WP-W3c step 1, 2026-12-22): it is still written, for one release, so a rollback to `1.12.1`
- * sends what it always did, and its column is dropped by the held migration that follows.
+ * `wakeVersion` - the one test every envelope sender applies. The legacy `wakeCapable` column
+ * is read and written by nothing (WP-W3c steps 1 and 2); a held migration drops it.
  */
 export function isEnvelopeCapable(token: { wakeVersion: number }): boolean {
   return token.wakeVersion >= ENVELOPE_WAKE_VERSION;

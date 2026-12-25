@@ -74,7 +74,10 @@ export const LEGACY_EDIT_SECTIONS: Readonly<Record<string, EditSection>> = {
   danger: 'archive',
 };
 
-/** The three tiers the rights are read from; see `mayActOnAssociation`. */
+/**
+ * The three tiers the rights are read from; see `mayActOnAssociation`. The platform admin holds
+ * only the platform acts unseated: `memberPermissions` is their own row once they seated themselves.
+ */
 export interface EditPermissionContext {
   isGlobalAdmin: boolean;
   isSuperAdmin: boolean;
@@ -124,6 +127,17 @@ export interface EditRights {
   documents: boolean;
   products: boolean;
   forms: boolean;
+  /**
+   * The READS the server keeps to the entity's own members (`@MembersOnly`, owner, 2026-12-24):
+   * the cotisants roster and its export (`MANAGE_MEMBERS`), the purchases and their exports
+   * (`MANAGE_PRODUCTS`), a form's answers (`MANAGE_FORMS`). Neither the platform admin nor the
+   * parent BDE's super-admin passes unseated, though both keep `members`, `products` and `forms`
+   * (the management of the entity), so a screen drawing one of these reads asks THESE, or the
+   * server answers 403 under a control that was offered.
+   */
+  cotisants: boolean;
+  purchases: boolean;
+  formAnswers: boolean;
   /** `MANAGE_BOOKINGS` (D30): the entity's bookable spaces. */
   bookings: boolean;
   partnerships: boolean;
@@ -165,15 +179,36 @@ export function editRights(
       assoType === 'institution' && !ctx.isGlobalAdmin
         ? grantableFlags(ctx) & ~INSTITUTION_PLATFORM_ADMIN_FLAGS
         : grantableFlags(ctx),
-    documents: may(AssociationPermissionFlag.MANAGE_DOCUMENTS),
+    // The vault, the notes and the documents are the entity's own members' (owner, 2026-12-24):
+    // neither the platform admin nor the parent BDE reads them unseated.
+    documents: mayActOnAssociation(AssociationPermissionFlag.MANAGE_DOCUMENTS, {
+      ...typed,
+      membersOnly: true,
+    }),
     products: may(AssociationPermissionFlag.MANAGE_PRODUCTS),
     forms: may(AssociationPermissionFlag.MANAGE_FORMS),
+    cotisants: mayActOnAssociation(AssociationPermissionFlag.MANAGE_MEMBERS, {
+      ...typed,
+      membersOnly: true,
+    }),
+    purchases: mayActOnAssociation(AssociationPermissionFlag.MANAGE_PRODUCTS, {
+      ...typed,
+      membersOnly: true,
+    }),
+    formAnswers: mayActOnAssociation(AssociationPermissionFlag.MANAGE_FORMS, {
+      ...typed,
+      membersOnly: true,
+    }),
     bookings: may(AssociationPermissionFlag.MANAGE_BOOKINGS),
     partnerships: may(AssociationPermissionFlag.MANAGE_PARTNERSHIPS),
     // Republications (POST_AS_ASSO) and co-organisations (PROPOSE_EVENT) share one queue.
     proposals:
       may(AssociationPermissionFlag.POST_AS_ASSO) || may(AssociationPermissionFlag.PROPOSE_EVENT),
-    payoutAccount: may(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT),
+    // All of Lydia stays a platform act: the admin keeps it without a seat (owner, 2026-12-24).
+    payoutAccount: mayActOnAssociation(AssociationPermissionFlag.MANAGE_PAYOUT_ACCOUNT, {
+      ...typed,
+      platformAct: true,
+    }),
     archive: mayWriteFields(['archived'], typed),
     audience: ctx.isGlobalAdmin || ctx.isSuperAdmin,
     delete: ctx.isGlobalAdmin || ctx.isSuperAdmin,
@@ -241,8 +276,10 @@ export function mayOpenEditSection(section: EditSection, rights: EditRights): bo
     case 'membership':
       return rights.members || rights.products;
     case 'shop':
-    case 'sales':
       return rights.products;
+    case 'sales':
+      // The purchases are an own-members read: the section opens for those, not for a BDE unseated.
+      return rights.purchases;
     case 'collection':
       return mayOpenEditBlock('lydia', rights) || mayOpenEditBlock('delegation', rights);
     case 'documents':

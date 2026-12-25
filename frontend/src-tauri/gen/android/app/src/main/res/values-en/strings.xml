@@ -163,6 +163,8 @@
     <string name="notif_social_event_open_body">Find it in the calendar</string>
     <string name="notif_social_booking_reminder_title">Booking reminder</string>
     <string name="notif_social_booking_reminder_body">Your booking starts soon</string>
+    <string name="notif_social_event_reminder_title">Event reminder</string>
+    <string name="notif_social_event_reminder_body">An event you are taking part in starts soon</string>
     <string name="notif_social_booking_changed_title">%1$s changed your booking</string>
     <string name="notif_social_booking_changed_body">Find the new time in Bookings</string>
     <string name="notif_social_booking_removed_title">%1$s removed you from a booking</string>

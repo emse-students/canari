@@ -273,6 +273,7 @@ const CATEGORY_BY_CONTENT_KEY: Readonly<Record<string, NotificationCategory>> = 
   // the settings screen already draws (a new id would be a switch older clients cannot draw).
   social_booking_open: 'bookings',
   social_event_open: 'events',
+  social_event_reminder: 'events',
 };
 
 /**
