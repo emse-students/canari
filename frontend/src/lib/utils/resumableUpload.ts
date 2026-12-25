@@ -55,6 +55,7 @@ import {
 import { responseOrigin } from '$lib/utils/apiRefusal';
 import { UploadAbortedError, type XhrUploadOptions } from '$lib/utils/uploadXhr';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { assertAnsweredByApi, readApiJson } from '$lib/utils/apiJson';
 import type { MediaRetentionClass } from '$lib/media';
 import type { OutboxResumableUpload } from '$lib/db/types';
 
@@ -345,7 +346,11 @@ export async function uploadResumable(
       transport && { signal: transport.signal }
     );
     if (!res.ok) await answer(res, 'upload session init failed');
-    const body = (await res.json()) as { uploadId?: unknown; partBytes?: unknown };
+    // A portal's 2xx opened no session: NotFromApiError, a transport failure the outbox retries.
+    const body = (await readApiJson(res, 'POST /api/media/upload/session', transport?.signal)) as {
+      uploadId?: unknown;
+      partBytes?: unknown;
+    };
     if (typeof body.uploadId !== 'string' || typeof body.partBytes !== 'number') {
       throw new Error('[UPLOAD-RESUME] init answered no uploadId/partBytes');
     }
@@ -364,7 +369,11 @@ export async function uploadResumable(
     );
     if (sessionAnswered(res, 404)) return null;
     if (!res.ok) await answer(res, 'upload session status failed');
-    return (await res.json()) as SessionStatus;
+    return (await readApiJson(
+      res,
+      'GET /api/media/upload/session/:id',
+      transport?.signal
+    )) as SessionStatus;
   };
 
   const release = (why: string) => {
@@ -470,6 +479,13 @@ export async function uploadResumable(
               return;
             }
             if (!res.ok) await answer(res, `upload part ${i + 1}/${parts} failed`);
+            // A portal's 200 stored nothing: counting the part as held would complete a session
+            // the server never filled. The header proves who answered; the part is re-sent.
+            if (responseOrigin(res) === 'edge')
+              log(
+                `[UPLOAD-RESUME] part ${i} answered ${res.status} by something in front of the API - not held`
+              );
+            assertAnsweredByApi(res, 'PUT /api/media/upload/session/:id/parts/:index');
             held += end - start;
             received.add(i);
             report();
@@ -503,7 +519,11 @@ export async function uploadResumable(
           transport && { signal: transport.signal }
         );
         if (res.ok) {
-          const { mediaId } = (await res.json()) as { mediaId?: unknown };
+          const { mediaId } = (await readApiJson(
+            res,
+            'POST /api/media/upload/session/:id/complete',
+            transport?.signal
+          )) as { mediaId?: unknown };
           if (typeof mediaId !== 'string')
             throw new Error('[UPLOAD-RESUME] complete answered no mediaId');
           log(`[UPLOAD-RESUME] session ${state.uploadId} completed -> ${mediaId}`);
