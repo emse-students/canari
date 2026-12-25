@@ -28,7 +28,7 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'stuck') return m.vss_ref_stuck();
     if (e.code === 'rekey-first') return m.vss_ref_rekey_first();
     if (e.code === 'key-absent' || e.code === 'device-mismatch') return m.vss_ref_key_lost();
-    if (e.code === 'locked') return m.vss_ref_locked();
+    if (e.code === 'locked') return m.vss_ref_space_closed();
     if (e.code === 'pc-no-prf') return m.vss_pc_no_prf();
     if (e.code === 'pc-cancelled') return m.vss_pc_cancelled();
     if (e.code === 'pc-no-key') return m.vss_pc_no_key();

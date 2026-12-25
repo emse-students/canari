@@ -9472,7 +9472,7 @@
   "vss_ref_life_extend_confirm": "Prolonger la conservation à {years} années ? Cette décision est inscrite dans le dossier.",
   "vss_ref_rekey_first": "Le dossier doit d'abord être mis à jour. Actualisez-le, puis recommencez.",
   "vss_ref_key_lost": "Ce téléphone a perdu son accès référent. Rouvrez l'espace pour le reconfigurer.",
-  "vss_ref_locked": "L'espace des référents s'est refermé. Rouvrez-le, puis recommencez.",
+  "vss_ref_space_closed": "L'espace des référents s'est refermé. Rouvrez-le, puis recommencez.",
   "vss_ref_life_extend_min": "La durée doit dépasser les {years} années déjà prévues.",
   "vss_ref_life_extend_range": "Indiquez un nombre entier d'années, de {min} à {max}.",
   "vss_ref_life_export": "Exporter en PDF",
