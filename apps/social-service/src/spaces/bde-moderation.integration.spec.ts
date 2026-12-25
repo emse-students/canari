@@ -701,6 +701,9 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         {
           isContentModerator: async (u: string) => tiers[u]?.moderates ?? false,
           isUserBdeAdmin: async (u: string) => tiers[u]?.validates ?? false,
+          // The requests door (MANAGE_ASSO in some BDE) is not a tier of this scenario: nobody decides
+          // association requests here, so no caller gets that queue and the counts below stay exact.
+          isAssociationSuperAdmin: async () => false,
         } as never,
         {} as never,
         { changedFor: async () => undefined } as never
