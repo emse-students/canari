@@ -100,6 +100,16 @@ export function decideDirectCandidate(
 }
 
 /**
+ * Whether a row carries NO LOCAL EVIDENCE of being a group: no dated name and a name that is only
+ * its own id (a placeholder). A two-member tree is the same as a 1:1's, so only such a row may be
+ * promoted to a DM from the server's flag; a row with a dated or chosen name is a real group and
+ * stays one. The ONE predicate of the Welcome and the boot repair (the Welcome adds `pending`).
+ */
+export function lacksEvidenceOfGroup(row: Pick<Conversation, 'id' | 'name' | 'nameAt'>): boolean {
+  return !row.nameAt && row.name === row.id;
+}
+
+/**
  * The row of a conversation put right as a group: no peer, labelled by its id. The ONE retype
  * (`retypedAsGroup` of `conversations.ts` re-exports it).
  */

@@ -18,6 +18,7 @@ import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
 import {
   decideDirectCandidate,
   directTreeVerdict,
+  lacksEvidenceOfGroup,
   reconfirmDirectRowFromTree,
 } from '$lib/utils/chat/directTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
@@ -939,6 +940,29 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // FIX 1 - Add the conversation to the map early, to avoid the race between the Welcome
       // (which adds the group to WASM) and the arrival of system messages
       // (a channel invitation card, say) that need handleKnownGroup to find the conversation.
+      // THE STORE SPEAKS BEFORE A PLACEHOLDER (round 10): a Welcome landing before the restore seeded
+      // memory must not write a fresh row over a stored real group. A stored row is put on screen as
+      // the restore would build it; an unreadable store gets an in-memory placeholder only.
+      let storedUnder: Awaited<
+        ReturnType<NonNullable<MessageHandlerDeps['storage']>['getConversation']>
+      > | null = null;
+      let storeUnreadable = false;
+      if (!deps.conversations.has(joinedGroupId) && deps.storage) {
+        try {
+          storedUnder = await deps.storage.getConversation(joinedGroupId);
+        } catch (e: unknown) {
+          storeUnreadable = true;
+          log(
+            `[WELCOME] ${joinedGroupId.slice(0, 8)}... stored row unreadable - an in-memory placeholder only, nothing saved over it: ${String(e)}`
+          );
+        }
+      }
+      if (!deps.conversations.has(joinedGroupId) && storedUnder) {
+        deps.conversations.set(joinedGroupId, restoredConversationRow(storedUnder, userId));
+        log(
+          `[WELCOME] ${joinedGroupId.slice(0, 8)}... stored row put on screen instead of a placeholder`
+        );
+      }
       if (!deps.conversations.has(joinedGroupId)) {
         // THIS PLACEHOLDER KNOWS NOTHING YET, AND NOW SAYS SO. It used to test the group ID for
         // `::`, the shape of a DM's NAME - and an MLS group id is a uuid, so the test was dead and
@@ -961,9 +985,14 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             admittedAt: seed,
           })
         );
-        saveConversation(joinedGroupId).catch(
-          swallowed('[SYNC]', 'save of the seeded joined conversation, the next write persists it')
-        );
+        if (!storeUnreadable) {
+          saveConversation(joinedGroupId).catch(
+            swallowed(
+              '[SYNC]',
+              'save of the seeded joined conversation, the next write persists it'
+            )
+          );
+        }
       }
 
       // FIX 4 - Drain the orphan messages that arrived before the conversation was in the map
@@ -2276,8 +2305,7 @@ async function upsertConversation(
   // tree as a 1:1. Only the early placeholder (`FIX 1`) is a DM candidate.
   const joinedRow = conversations.get(joinedGroupId);
   if (isDirect && joinedRow && joinedRow.conversationType !== 'direct') {
-    const placeholder =
-      !joinedRow.nameAt && joinedRow.name === joinedGroupId && joinedRow.lifecycle === 'pending';
+    const placeholder = lacksEvidenceOfGroup(joinedRow) && joinedRow.lifecycle === 'pending';
     if (!placeholder) {
       deps.log(
         `[WELCOME] ${joinedGroupId.slice(0, 8)}... offered as a DM but its row is a real ${joinedRow.conversationType} - a tree never promotes a group to a DM, the row stays`
@@ -2551,7 +2579,7 @@ async function upsertConversation(
     // its watermarks, floor and sort key: the identity changes, the row is not rebuilt from nothing.
     const priorRow = conversations.get(joinedGroupId);
     // A re-type from a group-typed placeholder to a DM keeps what a DM has (messages, watermarks, sort
-    // key, admission) and drops what only a group has: its avatar, its admission wait, its floor.
+    // key, admission) and drops what only a group has: its avatar and its admission wait (the floor stays).
     const prior =
       priorRow && isDirect && priorRow.conversationType !== 'direct'
         ? withoutGroupOnlyFields(priorRow)
@@ -2586,9 +2614,9 @@ async function upsertConversation(
   return pendingRekey;
 }
 
-/** The row of a group re-typed as a DM: what only a group has (avatar, admission wait, floor) is left behind. */
+/** The row of a group re-typed as a DM: what only a group has (avatar, admission wait) is left behind. */
 function withoutGroupOnlyFields(row: Conversation): Conversation {
-  const { imageMediaId: _image, awaitingAdmission: _awaiting, historyFloor: _floor, ...kept } = row;
+  const { imageMediaId: _image, awaitingAdmission: _awaiting, ...kept } = row;
   return kept;
 }
 

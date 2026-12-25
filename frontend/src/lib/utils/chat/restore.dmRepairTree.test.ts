@@ -43,13 +43,17 @@ function mls(tree: () => Promise<string[]>) {
   } as never;
 }
 
-async function boot(tree: () => Promise<string[]>, storedName = 'a group') {
+async function boot(
+  tree: () => Promise<string[]>,
+  storedName = 'a group',
+  extra: Record<string, unknown> = {}
+) {
   forgetDirectReconfirmations();
   const saved: Array<{ id: string; name: string }> = [];
   const conversations = new SvelteMap<string, Conversation>();
   const storage = {
     getConversations: vi.fn(async () => [
-      { id: GROUP, name: storedName, lifecycle: 'active', updatedAt: 1 },
+      { id: GROUP, name: storedName, lifecycle: 'active', updatedAt: 1, ...extra },
     ]),
     saveConversation: vi.fn(async (m: { id: string; name: string }) => {
       saved.push(m);
@@ -76,10 +80,24 @@ async function boot(tree: () => Promise<string[]>, storedName = 'a group') {
 }
 
 describe('the boot DM repair', () => {
-  it('re-types a row direct when the tree is this account plus the peer', async () => {
-    const row = await boot(async () => ['u1', 'alice']);
+  it('re-types an ACTIVE neutral placeholder (name = id, no dated name) when the tree is this account plus the peer', async () => {
+    const row = await boot(async () => ['u1', 'alice'], GROUP);
     expect(row?.conversationType).toBe('direct');
     expect(row?.directPeerId).toBe('alice');
+  });
+
+  it('NEVER promotes a named group the server lists as a 1:1, whatever the tree says (round 10)', async () => {
+    const row = await boot(async () => ['u1', 'alice'], 'a group');
+    expect(row?.conversationType ?? 'group').toBe('group');
+    expect(row?.directPeerId).toBeUndefined();
+    expect(bootSaved).toEqual([]);
+  });
+
+  it('NEVER promotes a row with a dated name, even when the name is the id (round 10)', async () => {
+    const row = await boot(async () => ['u1', 'alice'], 'Projet', { nameAt: 5 });
+    expect(row?.conversationType ?? 'group').toBe('group');
+    expect(row?.name).toBe('Projet');
+    expect(bootSaved).toEqual([]);
   });
 
   it('leaves the row a group when the tree is foreign, whatever the server flag and name say', async () => {

@@ -82,7 +82,7 @@ Both functions return `ConversationOutcome`: `{ ok: true; key }` or `{ ok: false
 2. Await `getUserGroups`; de-duplicate rows by `groupId` (first wins).
 3. Compute `absenceIsEvidence`.
 
-- `absenceIsEvidence` is false when the fetch failed, or when the list is empty while this device holds conversation trees (key-distribution trees do not count).
+- `absenceIsEvidence` is false when the fetch failed, or when the list is empty while this device holds conversation trees.
 - Capturing early can only spare a group; one that truly vanished during the fetch is swept on the next pass.
 - Absence is a reason to ask, never to destroy. A transport failure logs once at `[SYNC]` and purges nothing.
 
@@ -98,7 +98,7 @@ invitation row per other device of the creator, while the conversation row does 
   through `onGroupNotSwept`. The creation's Add serves those rows; the rest wait for the next sweep.
 - `processPendingInvitations` asks "is this absent group still on the server" through ONE
   `makeGroupActivityReader` per pass: the user's group list is read once, however many groups are absent
-  (6 reads per client a day). The reader dies with the pass. A `false` that leads to a delete is confirmed by one fresh read.
+ . A `false` that leads to a delete is confirmed by one fresh read.
 - `initializeConnection` filters `getLocalGroups()` through `isGroupInCreation` in the same turn,
   before choosing between a full sweep and the history audit (`groupsOwingAudit`).
 
@@ -116,7 +116,7 @@ released. A failed creation records nothing, so its group stays owed.
 4. awaits the save.
 
 - Callers: a `groupDeleted` system message, exclusion from the group, discovery finding the group gone server-side, `stopRecovering`, `markConversationDeletedRemotely`, and the local exit.
-- `confirmed` is set only on positive evidence (a Remove commit, an announced exclusion, a server-reported deletion) and silences notifications; a miss leaves it unset.
+- `confirmed` is set only on positive evidence (a Remove commit, an announced exclusion, a server-reported deletion) and silences it; a miss leaves it unset.
 - `purgeConversation` removes a row outright and `deletedConversationStub` builds a stub, both in the same file.
 
 ### The recovery ladder and the early row
@@ -124,7 +124,7 @@ released. A failed creation records nothing, so its group stays owed.
 `startSyncWatchdogImpl` reads the map every 5 s; a key whose group holds no local WASM state goes to `requestReAdd`.
 
 - `requestReAdd` ends in `stopRecovering` -> `retireConversation` when the server answers `NotAGroupMemberError`, says the group is deleted, or lists no seat.
-- A row published before the group is reachable arms the ladder on a group still being built: `group-info/:id` answers 403 to its creator until `registerMember` lands (false deleted banner).
+- A row published before the group is reachable arms the ladder on a group being built: `group-info/:id` answers 403 to its creator until `registerMember` lands.
 - This is why step 6 of the creation sequence is last, in both paths.
 
 ### `welcome_request` outcomes
@@ -153,7 +153,7 @@ The map key is the row's `id` (MLS group id, or `channel_<id>`).
 
 - Parameters `contactName` / `selectedContact` in `useConversations` and `history.ts` are that key; `deriveConversationIdentity` returns the peer as a FIELD (`contactName`) of the row, never as its key.
 - Writers: boot restore, the creation paths, the Welcome (`upsertConversation`), `onWelcomeProcessed`, the FCM merge, channel builders, tab sync.
-- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's word.** One function, `reconfirmDirectRowFromTree`: only a `third-party` tree (two other users) re-types it as a group; another peer re-peers it; `incomplete` (revoked peer device, own eviction) and `unreadable` leave it (`decideDirectCandidate`, shared by Welcome and discovery: named peer, nothing adopted, unless the tree names ONE other user who is not that peer). It runs at discovery, the boot repair, READD, a Welcome, the held-group write and opening a DM; a confirmed read is memoised on (noted tree generation, MLS epoch). A same-peer DM is re-keyed only if its tree confirms it (unheld: if known empty). A Welcome never lets the name decide for an existing row: a DM row keeps its peer unless the tree confirms another; only the early placeholder (pending, name = id) is promoted, never a real group. The boot fold takes held, tree-confirmed candidates only: an unheld one never survives or causes a server delete, and no local group list folds nothing.
+- **INVARIANT: a `direct` row whose group this device HOLDS takes its type and peer from the group's MLS tree (`directTreeVerdict`), never the server's word.** One function, `reconfirmDirectRowFromTree`: only a `third-party` tree (two other users) re-types it as a group; another peer re-peers it; `incomplete` (revoked peer device, own eviction) and `unreadable` leave it (`decideDirectCandidate`, shared by Welcome and discovery: named peer, nothing adopted, unless the tree names ONE other user who is not that peer). It runs at discovery, the boot repair, READD, a Welcome, the held-group write and opening a DM; a confirmed read is memoised on (noted tree generation, MLS epoch). A same-peer DM is re-keyed only if its tree confirms it (unheld: if known empty). A Welcome never lets the name decide for an existing row: a DM row keeps its peer unless the tree confirms another; only a placeholder (undated, name = id, `lacksEvidenceOfGroup`; pending too in the Welcome) is promoted, never a real group, and the boot repair uses the same test. The boot fold takes held, tree-confirmed candidates only: an unheld one never survives or causes a server delete, and no local group list folds nothing.
 - Readers use `get(groupId)`.
 
 ### A deleted DM is not carried into the next one

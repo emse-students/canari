@@ -2357,7 +2357,9 @@
         deviceKeyB64,
         storage,
         selfId,
-        () => true,
+        // The same standing permission as the login's take: plaintext is written only while the
+        // account that asked is still the signed-in one (a sign-out or a switch withdraws it).
+        () => globalSession.userId === selfId,
         (groupId) => holdsOrUnknown(globalSession.ensureMls(), groupId)
       ).catch((e: unknown) => {
         // Acknowledged only after its writes: what was taken is handed over again at the next take.

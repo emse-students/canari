@@ -153,7 +153,14 @@ describe('the restore and a live delivery', () => {
       }),
     });
 
-    await restore(conversations, service, storage());
+    // A neutral placeholder (name = id): only such a row is a DM candidate (a named group never is).
+    await restore(
+      conversations,
+      service,
+      storage({
+        getConversations: vi.fn(async () => [{ id: 'g-1', name: 'g-1', lifecycle: 'active' }]),
+      })
+    );
 
     const row = conversations.get('g-1');
     expect(row?.directPeerId).toBe('bob');

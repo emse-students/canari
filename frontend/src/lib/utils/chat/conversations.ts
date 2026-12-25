@@ -30,6 +30,7 @@ import { buildUserGroupSyncIndex } from './groupSyncEligibility';
 import { holdsGroupState } from './groupUsability';
 import {
   directTreeVerdict,
+  lacksEvidenceOfGroup,
   reconfirmDirectRowFromTree,
   type DirectReconfirmOutcome,
 } from './directTree';
@@ -2127,10 +2128,21 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
               // The joined MLS tree (directTreeVerdict) confirms the type and the peer.
               const self = ctx.userId.toLowerCase();
               const currentPeer = (existingConvo.directPeerId ?? '').toLowerCase();
+              // A ROW THAT IS A REAL GROUP IS NEVER PROMOTED here (round 10): a two-member tree is
+              // the same as a 1:1's, and the server's flag is the server's word. Only a row with no
+              // local evidence of a group (`lacksEvidenceOfGroup`) is a candidate; a direct row with
+              // a missing or self peer is already a DM and is repaired as before.
+              const isDirectRow = (existingConvo.conversationType ?? 'group') === 'direct';
+              const promotable = isDirectRow || lacksEvidenceOfGroup(existingConvo);
+              const promoKey = `${ctx.userId.toLowerCase()}|${meta.id}|named-group`;
+              if (!promotable && !reportedNonCandidates.has(promoKey)) {
+                reportedNonCandidates.add(promoKey);
+                ctx.log(
+                  `[RESTORE] ${meta.id} is listed as a 1:1 but its row is a named group - not re-typed (the tree never promotes)`
+                );
+              }
               const needsRepair =
-                (existingConvo.conversationType ?? 'group') !== 'direct' ||
-                !currentPeer ||
-                currentPeer === self;
+                promotable && (!isDirectRow || !currentPeer || currentPeer === self);
               if (needsRepair && reconfirmed !== 'retyped') {
                 // THE TREE DECIDES TYPE AND PEER, never the server's name (review of #5363): the
                 // server's `isGroup` flag and the stored name only make the row a candidate. A

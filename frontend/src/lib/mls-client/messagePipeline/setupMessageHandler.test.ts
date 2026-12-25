@@ -1350,6 +1350,80 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           expect(row?.nameAt).toBe(5);
         });
 
+        it('an ACTIVE group whose name is its id (no dated name) is not promoted: pending is part of the test', async () => {
+          const g = emptyConversation(dmGroup, {
+            lifecycle: 'active',
+            conversationType: 'group',
+            name: dmGroup,
+            contactName: dmGroup,
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, g]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+        });
+
+        it('a PENDING group with a dated name is not promoted: the date is part of the test', async () => {
+          const g = emptyConversation(dmGroup, {
+            lifecycle: 'pending',
+            conversationType: 'group',
+            name: dmGroup,
+            contactName: dmGroup,
+            nameAt: 9,
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, g]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+        });
+
+        it('a PENDING group with a chosen name is not promoted: the name is part of the test', async () => {
+          const g = emptyConversation(dmGroup, {
+            lifecycle: 'pending',
+            conversationType: 'group',
+            name: 'Projet',
+            contactName: 'Projet',
+          });
+          const deps = await deliverDmWelcome(
+            [[dmGroup, g]],
+            {},
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+        });
+
+        it('a Welcome landing before the restore never writes a placeholder over a STORED real group', async () => {
+          const storage = {
+            getConversation: vi.fn(async () => ({
+              id: dmGroup,
+              name: 'Projet',
+              lifecycle: 'active',
+              updatedAt: 3,
+              nameAt: 5,
+            })),
+          };
+          const saveConversation = vi.fn(async () => {});
+          const deps = await deliverDmWelcome(
+            [],
+            { storage, saveConversation },
+            undefined,
+            ['user-a', 'peer-user'],
+            true
+          );
+          expect(deps.conversations.get(dmGroup)?.conversationType).toBe('group');
+          expect(deps.conversations.get(dmGroup)?.name).toBe('Projet');
+        });
+
         it('the early PLACEHOLDER is promoted, and leaves its group-only fields behind', async () => {
           const placeholder = emptyConversation(dmGroup, {
             lifecycle: 'pending',
@@ -1373,7 +1447,8 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
           expect(row?.directPeerId).toBe('peer-user');
           expect(row?.imageMediaId).toBeUndefined();
           expect(row?.awaitingAdmission).toBeUndefined();
-          expect(row?.historyFloor).toBeUndefined();
+          // The floor is monotone on any conversation: a re-type never lowers it.
+          expect(row?.historyFloor).toBe(5);
           expect(row?.lastMessageAt).toBe(77);
         });
       });
