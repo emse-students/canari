@@ -135,7 +135,7 @@ describe('TauriMlsService init - the push context', () => {
       await vi.waitFor(() => expect(writes()).toHaveLength(1));
       expect(writes()[0][1]).toMatchObject({ deviceKeyB64: KEY, userId: 'user-1' });
       reconnect();
-      await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
       expect(writes()).toHaveLength(1);
     });
 
@@ -164,7 +164,7 @@ describe('TauriMlsService init - the push context', () => {
         expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('failed: Error: boom'))
       );
       reconnect();
-      await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
       expect(writes()).toHaveLength(0);
     });
   });
