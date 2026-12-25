@@ -50,7 +50,7 @@ reason, no history (the changelog and git keep that).
 - Money: [cotisations](cotisations.md) ([tiers](cotisations-tiers.md), [checkout](cotisations-checkout-and-closing.md), [paid not granted](cotisations-paid-not-granted.md), [legacy seeding](cotisations-legacy-seeding.md), [Cercle top-ups](cotisations-cercle-topups.md)), [Lydia API](lydia-api.md), [Lydia flow](lydia-contract-flux.md), [public paid forms](public-paid-forms-chantier.md), [Stripe archive](stripe-archive.md), [Cercle link](cercle-link.md)
 - Mail: [mail client](mail-client.md), [transport](mail-client-transport.md), [thread](mail-thread.md), [reactions](mail-reactions.md)
 - Reporting: [the first real scheme, runbook](vss-first-scheme.md), [VSS reporting](vss-reporting.md) (the HVSSD scheme hosted in Canari, `VSS_ENABLED` on in production from 1.12.1 with no scheme), [the referents' space](vss-referents-space.md), [the security model for an audit](vss-security-model.md)
-- Other: [Calendrier](timetable.md), [bookings](bookings-chantier.md), [birthdays](birthdays.md), [campus map](carte-vie-asso.md), [engagement](engagement.md), [offline](offline.md), [offline comment writes and saved copies](offline-comment-writes-and-saved-copies.md), [notice seen](notice-seen.md), [search contract](search-contract.md), [MiConnect console](miconnect-console.md), [usage dashboard](usage-dashboard.md), [accounts per campus](usage-accounts-per-campus.md), [app log submission](app-log-submission.md)
+- Other: [Calendrier](timetable.md), [bookings](bookings-chantier.md), [event participation](event-participation.md), [birthdays](birthdays.md), [campus map](carte-vie-asso.md), [engagement](engagement.md), [offline](offline.md), [offline comment writes and saved copies](offline-comment-writes-and-saved-copies.md), [notice seen](notice-seen.md), [search contract](search-contract.md), [MiConnect console](miconnect-console.md), [usage dashboard](usage-dashboard.md), [accounts per campus](usage-accounts-per-campus.md), [app log submission](app-log-submission.md)
 
 ## Infrastructure and operations
 
@@ -70,7 +70,7 @@ reason, no history (the changelog and git keep that).
 - [legacy compatibility](legacy-compatibility.md) - every shim and the condition that retires it
 - [route callers](route-callers.md) - the gate that every served route has a caller or a declared reason, the exceptions and the orphans to decide
 - Stores: [store listings](store-listings.md), [review checklist](store-review-live-checklist.md), [UGC answers](store-ugc-answers.md)
-- GDPR: [register of processing](compliance/register-of-processing.md) ([MiConnect](compliance/register-of-processing-miconnect.md), [MiGallery, Sky, Le Cercle](compliance/register-of-processing-migallery-sky-cercle.md)), [data subject requests](compliance/data-subject-requests.md), [breach procedure](compliance/breach-procedure.md), [DPO dossier](compliance/dso-dossier.md), [MiGallery DPIA](compliance/dpia-migallery-faces.md) and [its new-photos notice](compliance/dpia-migallery-new-photos-notice.md)
+- GDPR: [register of processing](compliance/register-of-processing.md), [data subject requests](compliance/data-subject-requests.md), [breach procedure](compliance/breach-procedure.md), [DPO dossier](compliance/dso-dossier.md), [MiGallery DPIA](compliance/dpia-migallery-faces.md) and [its new-photos notice](compliance/dpia-migallery-new-photos-notice.md)
 
 ## Work in progress and records
 

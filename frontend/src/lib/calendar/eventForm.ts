@@ -10,6 +10,7 @@ import type {
   UpdateAssociationCalendarEventPayload,
 } from '$lib/associations/api';
 import { DAY_STARTS_AT_HOUR } from './feedEvents';
+import type { ParticipationMode, ParticipationState } from './eventParticipation';
 import {
   emptyReachDraft,
   isReachComplete,
@@ -54,6 +55,15 @@ export interface EventFormValues {
   coOwnersLoad: 'ready' | 'loading' | 'failed';
   /** Each co-organiser's state, as the server answered it - empty for a new event. */
   coOwnerStates: CalendarEventCoOrganiserState[];
+  /**
+   * THE ORGANISER'S SETTING "INSCRIPTION" (owner, 2026-12-24): none, "Je participe" or the linked form.
+   * Drawn and sent from the organiser side only, and (on an edit) only once the current setting was
+   * read (`registrationLoad`): a field the client never read is a field it must not write.
+   */
+  registrationMode: ParticipationMode;
+  /** The seat limit of "simple" mode, as typed; '' = none. */
+  registrationLimit: string;
+  registrationLoad: 'ready' | 'loading' | 'failed';
   /** `''` on a surface that does not choose an association. */
   targetAssociationId: string;
   /**
@@ -86,8 +96,31 @@ export interface EventFormValues {
 /** The half of the form that arrives after the rest: the co-organisers (D39) and the side (E2). */
 export type CoOrganiserFields = Pick<
   EventFormValues,
-  'coOwnerIds' | 'coOwnerStates' | 'coOwnersLoad' | 'writeSide'
+  | 'coOwnerIds'
+  | 'coOwnerStates'
+  | 'coOwnersLoad'
+  | 'writeSide'
+  | 'registrationMode'
+  | 'registrationLimit'
+  | 'registrationLoad'
 >;
+
+/** The registration setting an edit opens with, read from the participation state; `failed` leaves it unsent. */
+export async function loadRegistrationFields(
+  loadState: () => Promise<Pick<ParticipationState, 'mode' | 'limit'>>
+): Promise<Pick<EventFormValues, 'registrationMode' | 'registrationLimit' | 'registrationLoad'>> {
+  try {
+    const s = await loadState();
+    return {
+      registrationMode: s.mode,
+      registrationLimit: s.limit === null ? '' : String(s.limit),
+      registrationLoad: 'ready',
+    };
+  } catch (e: unknown) {
+    Log.d('eventForm', `registration setting failed to load: ${String(e)}`);
+    return { registrationMode: 'none', registrationLimit: '', registrationLoad: 'failed' };
+  }
+}
 
 /**
  * Reads an existing event's co-organiser states through `load` (`listEventCoOrganisers`, a
@@ -100,8 +133,16 @@ export type CoOrganiserFields = Pick<
 export async function loadCoOrganiserFields(
   values: EventFormValues,
   load: () => Promise<CalendarEventCoOrganiserState[]>,
-  loadSide: () => Promise<{ side: EventWriteSide }>
+  loadSide: () => Promise<{ side: EventWriteSide }>,
+  loadState?: () => Promise<Pick<ParticipationState, 'mode' | 'limit'>>
 ): Promise<CoOrganiserFields> {
+  const registration = loadState
+    ? await loadRegistrationFields(loadState)
+    : {
+        registrationMode: values.registrationMode,
+        registrationLimit: values.registrationLimit,
+        registrationLoad: values.registrationLoad,
+      };
   try {
     const [states, { side }] = await Promise.all([load(), loadSide()]);
     const seeded = withCoOrganiserStates(values, states);
@@ -110,6 +151,7 @@ export async function loadCoOrganiserFields(
       coOwnerStates: seeded.coOwnerStates,
       coOwnersLoad: seeded.coOwnersLoad,
       writeSide: side,
+      ...registration,
     };
   } catch (e: unknown) {
     Log.d('eventForm', `co-organiser states or write side failed to load: ${String(e)}`);
@@ -118,6 +160,7 @@ export async function loadCoOrganiserFields(
       coOwnerStates: values.coOwnerStates,
       coOwnersLoad: 'failed',
       writeSide: 'unknown',
+      ...registration,
     };
   }
 }
@@ -192,6 +235,27 @@ function reachPayload(values: EventFormValues): { reach: InstitutionReach } | ob
   return isReachComplete(values.reach) ? { reach: plainReach(values.reach) } : {};
 }
 
+/**
+ * The registration fields a payload carries: only where the organiser decides it (a new event, or an
+ * edit from the organiser side whose current setting was read), never for a neutral event (it has no
+ * form and no button) and never a limit outside "simple". Absent = the server leaves it unchanged.
+ */
+export function registrationPayload(
+  values: EventFormValues,
+  creating: boolean
+): { participationMode?: ParticipationMode; participantLimit?: number | null } {
+  if (!creating && (values.writeSide !== 'organiser' || values.registrationLoad !== 'ready')) {
+    return {};
+  }
+  const limit = Number.parseInt(values.registrationLimit, 10);
+  const wanted =
+    values.registrationMode === 'simple' && Number.isInteger(limit) && limit >= 1 ? limit : null;
+  return {
+    participationMode: values.registrationMode,
+    ...(values.registrationMode === 'simple' ? { participantLimit: wanted } : {}),
+  };
+}
+
 /** Whether the form, as it stands, files a neutral event. */
 export function isNeutralForm(values: EventFormValues, caps: EventFormCapabilities): boolean {
   return caps.canSetPresentation === true && values.presentation === 'neutral';
@@ -250,6 +314,8 @@ export function toCreatePayload(
     ...(!neutral && caps.canLinkForm && values.linkedFormId.trim()
       ? { linkedFormId: values.linkedFormId.trim() }
       : {}),
+    // The organiser's "Inscription": a neutral event takes none (no form, no button).
+    ...(neutral || values.registrationMode === 'none' ? {} : registrationPayload(values, true)),
   };
 }
 
@@ -287,6 +353,8 @@ export function toUpdatePayload(
     ...(!neutral && caps.canLinkForm && values.writeSide === 'organiser'
       ? { linkedFormId: values.linkedFormId.trim() || null }
       : {}),
+    // The organiser's "Inscription", sent only once its current value was read.
+    ...(neutral ? {} : registrationPayload(values, false)),
   };
 }
 
@@ -319,6 +387,9 @@ export function blankEventFormValues(onDay?: Date | null): EventFormValues {
     coOwnerIds: [],
     coOwnersLoad: 'ready',
     coOwnerStates: [],
+    registrationMode: 'none',
+    registrationLimit: '',
+    registrationLoad: 'ready',
     targetAssociationId: '',
     writeSide: 'organiser',
     reach: emptyReachDraft(),
@@ -346,6 +417,10 @@ export function eventFormValuesFrom(ev: SeedableEvent): EventFormValues {
     coOwnerIds: (ev.coOwners ?? []).map((co) => co.associationId),
     coOwnersLoad: 'loading',
     coOwnerStates: [],
+    // Read after the form opens (`loadRegistrationFields`): unsent until then.
+    registrationMode: 'none',
+    registrationLimit: '',
+    registrationLoad: 'loading',
     targetAssociationId: ev.associationId,
     writeSide: 'unknown',
     reach: ev.reach ? reachDraftFrom(ev.reach) : emptyReachDraft(),

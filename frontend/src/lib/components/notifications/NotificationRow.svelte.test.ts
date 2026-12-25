@@ -182,6 +182,38 @@ describe('NotificationRow booking reminder sentence (2026-11-15)', () => {
   });
 });
 
+describe('NotificationRow event reminder (owner, 2026-12-24)', () => {
+  const reminder = (extra: Partial<PostNotification> = {}): PostNotification => ({
+    id: 'er1',
+    type: 'event_reminder',
+    postId: '00000000-0000-4000-8000-000000000e02',
+    actorId: 'system',
+    actorName: 'BDE',
+    text: 'Theatre · 20:00',
+    read: false,
+    createdAt: '2026-12-24T10:00:00.000Z',
+    meta: {
+      eventId: 'e',
+      title: 'Theatre',
+      startsAt: '2027-01-20T19:00:00.000Z',
+      reminderMinutes: 1440,
+    },
+    ...extra,
+  });
+
+  it('words the reminder from the event title and its start, never as an unknown notice', () => {
+    const row = renderRow(reminder());
+    expect(row.textContent).toContain('Theatre');
+    expect(row.textContent).not.toContain(m.notif_unknown_type_text());
+    expect(row.textContent).not.toContain('a commenté');
+  });
+
+  it('falls back to the title alone when the start is unusable (logged, not silent)', () => {
+    const row = renderRow(reminder({ meta: { title: 'Theatre', startsAt: 'garbage' } }));
+    expect(row.textContent).toContain(m.notif_event_reminder_text_plain({ title: 'Theatre' }));
+  });
+});
+
 describe('NotificationRow booking reminder avatar (owner, 2026-10-30)', () => {
   const reminder = (extra: Partial<PostNotification> = {}): PostNotification => ({
     id: 'r1',

@@ -60,6 +60,7 @@ import {
   bookingReminderContent,
   bookingOpenContent,
   eventOpenContent,
+  eventReminderContent,
   bookingChangedContent,
   bookingRemovedContent,
   bookingNewContent,
@@ -602,6 +603,10 @@ export class PostNotificationsService {
         return withIcon(bookingOpenContent(actorName, text), icon);
       case 'event_open':
         return withIcon(eventOpenContent(actorName, text), icon);
+      // The reminder before an event the reader joined (owner, 2026-12-24): `text` is the title and
+      // the start (`eventReminderLine`); the picture is the association's, when the row names one.
+      case 'event_reminder':
+        return withIcon(eventReminderContent(text), icon);
       // The agenda's six. `text` is the event's TITLE for all of them - never a composed sentence,
       // which is what the server used to send here and could not translate.
       case 'event_proposed':

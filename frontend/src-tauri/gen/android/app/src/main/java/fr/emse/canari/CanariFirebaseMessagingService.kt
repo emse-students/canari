@@ -9706,6 +9706,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_booking_reminder_title),
                 arg.ifEmpty { res.getString(R.string.notif_social_booking_reminder_body) }
             )
+            // The reminder before an event the reader joined (owner, 2026-12-24): nobody acted, a fixed
+            // title; the body is the event's title and its start.
+            "social_event_reminder" -> Pair(
+                res.getString(R.string.notif_social_event_reminder_title),
+                arg.ifEmpty { res.getString(R.string.notif_social_event_reminder_body) }
+            )
             // A watched form (owner, 2026-11-17; read on a phone 2026-11-23): `actor` is the association
             // that runs it and `arg` the form's title, the same facts as the bell row. Each is used
             // when the server sends it, and the fixed sentence stands for a form that has neither.

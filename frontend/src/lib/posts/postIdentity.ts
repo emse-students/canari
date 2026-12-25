@@ -18,9 +18,10 @@ import { ANONYMOUS_POST_IDENTITY } from './postComposerDraft';
 import type { CreatePostPayload } from './api';
 
 /**
- * The associations the member may publish - or comment - as: `POST_AS_ASSO` held themselves, or
- * everything for a global admin. A BDE super-admin does NOT inherit it (`listActableAssociations`).
- * It filtered on `isAdmin` until 2026-10-21, wider than the server's `canPostAs`.
+ * The associations the member may publish - or comment - as: `POST_AS_ASSO` held themselves, a
+ * global admin included (owner, 2026-12-24: the admin seats themselves with the flag first). A BDE
+ * super-admin does NOT inherit it either (`listActableAssociations`), which is the server's
+ * `canPostAs`. It filtered on `isAdmin` until 2026-10-21, wider than the server.
  */
 export function listPostAsAssociations(): Promise<Association[]> {
   return listActableAssociations(AssociationPermissionFlag.POST_AS_ASSO);
@@ -28,9 +29,9 @@ export function listPostAsAssociations(): Promise<Association[]> {
 
 /**
  * The associations a LIVE may be started as - the answer `POST /api/lives` gives, which is narrower
- * than {@link listPostAsAssociations}: the server asks `mayAct(POST_AS_ASSO)` WITHOUT the global
- * admin tier, so only `POST_AS_ASSO` held in the member's own bitmask counts (a global admin who is
- * no member got `403 LIVE_ASSOCIATION_FORBIDDEN` for every association it was offered).
+ * than {@link listPostAsAssociations} was before 2026-12-24: the server asks `mayAct(POST_AS_ASSO)`
+ * WITHOUT the global admin tier, so only `POST_AS_ASSO` held in the member's own bitmask counts.
+ * Both lists now agree.
  */
 export async function listLiveAssociations(): Promise<Association[]> {
   const mine = await listMyAssociations();
