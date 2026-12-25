@@ -224,7 +224,10 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
       { kind: 'digest', since: 0, askedAt: ASKED_AT },
       askSecret()
     );
-    for (let i = 0; i < DURABLE_CLOSED_IDS_LIMIT + 20; i++) {
+    // MORE THAN THE OLD COMBINED WINDOW (512): were closed marks still sharing it, the open ask
+    // asked first would be the oldest entry and pushed out.
+    const CLOSED = 600;
+    for (let i = 0; i < CLOSED; i++) {
       const id = `req-closed-${i}-0000`;
       noteHistoryAsk(
         'g-' + (i % 7),
@@ -236,17 +239,40 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     }
     restartPage();
 
-    // The unanswered ask survives 148 closed ones, and the oldest closed marks are the ones let go.
+    // The unanswered ask survives 600 closed ones, and the oldest closed marks are the ones let go.
     expect(takeAddressedAsk(GROUP, 'req-open-0000', 'bob:p1', true).refused).toBe(
       'ask-no-longer-held'
     );
     expect(takeAddressedAsk('g-0', 'req-closed-0-0000', 'bob:p1', true).refused).toBe(
       'no-open-ask'
     );
-    const last = DURABLE_CLOSED_IDS_LIMIT + 19;
+    const last = CLOSED - 1;
     expect(
       takeAddressedAsk('g-' + (last % 7), `req-closed-${last}-0000`, 'bob:p1', true).refused
     ).toBe('ask-already-closed');
+  });
+
+  it('closed marks are trimmed by CLOSURE order - the most recently closed are kept', () => {
+    const total = DURABLE_CLOSED_IDS_LIMIT + 2;
+    for (let i = 0; i < total; i++) {
+      noteHistoryAsk(
+        `gc-${i}`,
+        `req-c${i}-00000`,
+        { kind: 'digest', since: 0, askedAt: ASKED_AT },
+        askSecret()
+      );
+    }
+    // Closed in REVERSE of the order they were asked: the first asked is the last closed.
+    for (let i = total - 1; i >= 0; i--)
+      takeAddressedAsk(`gc-${i}`, `req-c${i}-00000`, 'bob:p1', true);
+    restartPage();
+
+    expect(takeAddressedAsk('gc-0', 'req-c0-00000', 'bob:p1', true).refused).toBe(
+      'ask-already-closed'
+    );
+    expect(
+      takeAddressedAsk(`gc-${total - 1}`, `req-c${total - 1}-00000`, 'bob:p1', true).refused
+    ).toBe('no-open-ask');
   });
 
   it('an ask THIS page pushed out stays an accusation here - only a later page excuses it', () => {

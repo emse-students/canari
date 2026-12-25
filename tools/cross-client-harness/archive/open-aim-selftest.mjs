@@ -138,8 +138,27 @@ ok(
 );
 ok('header match: another name does not match', !headerNamesTitle('Beta', 'Group A'));
 ok(
-  'header match: an unreadable (empty) header is not a different conversation',
-  headerNamesTitle('', 'Group A')
+  'header match: an EMPTY header is not yet open, so it never matches',
+  !headerNamesTitle('', 'Group A')
+);
+ok(
+  'header match: an empty title never matches',
+  !headerNamesTitle('Group A', '') && !headerNamesTitle('', '')
+);
+
+r = await run({ clicks: [landed()], openAfter: [true], header: '' });
+ok(
+  'a composer whose header stays empty FAILS with header=""',
+  !r.ok && r.error.includes('header=""')
+);
+
+r = await run({ clicks: [landed({ rerendered: true }), MISS] });
+ok(
+  'a re-render then a miss is worded from the outcomes, not "every aim missed"',
+  !r.ok &&
+    r.error.includes('the last aim') &&
+    r.error.includes('re-rendered') &&
+    !r.error.includes('every aim')
 );
 
 if (failures) {

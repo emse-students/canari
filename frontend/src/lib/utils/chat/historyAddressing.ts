@@ -306,7 +306,8 @@ function saveJoins(): void {
 /** Writes the bound ask ids through, keeping the newest. */
 function saveAsked(): void {
   if (bound === null) return;
-  // TWO BOUNDS, ONE LIST: open asks and closed marks are trimmed apart, oldest first.
+  // TWO BOUNDS, ONE LIST: open asks (oldest asked first out) and closed marks (oldest CLOSED first
+  // out - `releaseDurable` moves a mark to the end when it is set) are trimmed apart.
   const open = new Set(bound.asked.filter((a) => a.closed !== true).slice(-DURABLE_ASK_IDS_LIMIT));
   const closed = new Set(
     bound.asked.filter((a) => a.closed === true).slice(-DURABLE_CLOSED_IDS_LIMIT)
@@ -339,6 +340,9 @@ function releaseDurable(groupId: string, id: string): void {
   const record = bound.asked.find((a) => a.device === device && a.group === groupId && a.id === id);
   if (record && record.closed !== true) {
     record.closed = true;
+    // Closure order: the most recently closed mark is the last, so the trim keeps it.
+    bound.asked = bound.asked.filter((a) => a !== record);
+    bound.asked.push(record);
     console.debug(
       `[HISTORY_ADDRESSED] ask ${id.slice(0, 8)} in ${groupId.slice(0, 8)}... closed durably - a redelivered copy is told apart and ignored (a crash before its rows landed is healed by the next reconciliation asking again)`
     );

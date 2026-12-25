@@ -12,7 +12,7 @@
 
 /**
  * Whether the pane header `header` names the conversation titled `title`. An empty header is
- * unreadable, not a different conversation, so it matches. SELF-CONTAINED: it is also serialised
+ * NOT YET OPEN, so it never matches: the wait re-reads until a name appears. An empty title never matches either (`indexOf('')` would match everything). SELF-CONTAINED: it is also serialised
  * into the page (`.toString()`), so it may reference nothing outside itself.
  */
 export function headerNamesTitle(header, title) {
@@ -23,8 +23,9 @@ export function headerNamesTitle(header, title) {
       .trim();
   };
   var h = norm(header);
-  if (h === '') return true;
-  return h.indexOf(norm(title).slice(0, 30)) !== -1;
+  var t = norm(title).slice(0, 30);
+  if (h === '' || t === '') return false;
+  return h.indexOf(t) !== -1;
 }
 
 /**
@@ -84,8 +85,8 @@ export async function aimUntilOpen({
   }
   if (lastWasMiss) {
     throw new Error(
-      `openConversation: every aim at ${JSON.stringify(name)} on port ${port} missed its tile, so ` +
-        `no click reached it. ${said()}`
+      `openConversation: the last aim at ${JSON.stringify(name)} on port ${port} missed its tile and ` +
+        `the requested conversation never opened. ${said()}`
     );
   }
   const state = await readState();
@@ -103,7 +104,7 @@ export async function aimUntilOpen({
   }
   if (!headerNamesTitle(header, title)) {
     throw new Error(
-      `openConversation: a conversation is open on port ${port}, but it is NOT ${JSON.stringify(name)} - ` +
+      `openConversation: ${header === '' ? 'a pane is open on port ' + port + ' whose header names nothing, so' : 'a conversation is open on port ' + port + ', but'} it is NOT ${JSON.stringify(name)} - ` +
         `header=${JSON.stringify(header)} clickedRow=${JSON.stringify(title)} ${said()}`
     );
   }
