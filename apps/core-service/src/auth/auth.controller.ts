@@ -78,6 +78,7 @@ import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
 import { HandoffMintDto } from './handoff/handoff-mint.dto';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { RestoreAssertionBodyDto, RestoreRegistrationBodyDto } from './restore-bodies.dto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
 import { isAccessTokenType } from './access-token-type';
@@ -147,24 +148,6 @@ interface SessionDto {
   deviceId: string | null;
   /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
   visitor: boolean;
-}
-
-/** Body of `POST /auth/restore/registration`. */
-interface RestoreRegistrationDto {
-  response?: unknown;
-  /** What the phone did: true when the key went to the Google backup, false on the second path. */
-  cloudBackup?: unknown;
-  /**
-   * The id of the key THIS INSTALL registered last for this session, or null. A key the session
-   * holds under any other id was not registered by this install, and replacing it is logged as the
-   * eviction of a foreign key (docs/wiki/account-restore.md, threat model).
-   */
-  previousCredentialId?: unknown;
-}
-
-/** Body of `POST /auth/restore/assertion`. */
-interface RestoreAssertionDto {
-  response?: unknown;
 }
 
 /** The account as a sign-in answers it - the MiConnect callback and a restore return the same shape. */
@@ -1372,7 +1355,7 @@ export class AuthController {
   @Throttle({ default: { limit: RESTORE_REGISTER_LIMIT_PER_MINUTE, ttl: 60_000 } })
   async restoreRegistration(
     @Req() req: Request,
-    @Body() body: RestoreRegistrationDto
+    @Body() body: RestoreRegistrationBodyDto
   ): Promise<{ registered: true; credentialId: string }> {
     this.requireRestoreAvailable();
     const { userId, sessionId, tokenId } = await this.restoreRegistrationCaller(req);
@@ -1465,7 +1448,7 @@ export class AuthController {
   async restoreAssertion(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() body: RestoreAssertionDto
+    @Body() body: RestoreAssertionBodyDto
   ): Promise<IssuedSession> {
     this.requireRestoreAvailable();
     if (!body?.response || typeof body.response !== 'object') {

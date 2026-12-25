@@ -1,16 +1,11 @@
 {
   "exemptProperties": {},
-  "over": {},
+  "over": {
+    "ErasureJournalBodyDto": {
+      "leaves": 200000,
+      "reason": "internal restore route called by restore.sh over the Docker network, never through the WAF; the erasure journal is bounded only by the accounts ever erased"
+    }
+  },
   "unbounded": [],
-  "untyped": [
-    "AccountErasureRestoreController.replay",
-    "AuthController.restoreAssertion",
-    "AuthController.restoreRegistration",
-    "BioErasureController.erase",
-    "PaymentController.createCheckout",
-    "PaymentWebhookController.handleLydiaBusinessWebhook",
-    "PaymentWebhookController.handleLydiaRequestCallback",
-    "PlatformAdminController.putLydiaContract",
-    "UsersController.setProfile"
-  ]
+  "untyped": []
 }

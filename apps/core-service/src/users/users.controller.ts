@@ -58,6 +58,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountErasureService } from '../account-erasure/account-erasure.service';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { SetProfileBodyDto } from './profile-edit-body.dto';
 import { isInReviewCohort } from '../review-cohort';
 import {
   avatarAccessOf,
@@ -849,7 +850,7 @@ export class UsersController {
   async setProfile(
     @Param('id') targetId: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: unknown
+    @Body() body: SetProfileBodyDto
   ) {
     // `requestId` names the correction request this edit answers (WP4b): it then closes the request
     // and tells the person. The rest of the body is the profile, as validated by the edit service.

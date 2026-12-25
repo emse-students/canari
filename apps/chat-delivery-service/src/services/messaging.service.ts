@@ -947,7 +947,7 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
  * fan-out, the background Welcome), which call {@link MessagingService.sendMessage} directly and never
  * cross this route. `recipientDevices` is here because {@link readAddressedDevices} validates it.
  */
-const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
+export const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
   'proto',
   'groupId',
   'senderId',

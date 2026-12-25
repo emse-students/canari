@@ -13,6 +13,12 @@ import {
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { CloudflareSfuService } from '../services/cloudflare-sfu.service';
 import { sanitizeQueryValue } from '../utils/sanitize';
+import {
+  SfuLeaveBodyDto,
+  SfuOpenSessionBodyDto,
+  SfuRenegotiateBodyDto,
+  SfuTracksBodyDto,
+} from './cloudflare-sfu-bodies.dto';
 
 /**
  * The Cloudflare Realtime proxy's routes (WP-GC3), under `/api/calls/sfu/` so nginx's existing
@@ -27,10 +33,7 @@ export class CloudflareSfuController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/sfu/session')
   @HttpCode(200)
-  openSession(
-    @Body() body: { roomId?: unknown; roomToken?: unknown },
-    @Headers('x-user-id') userId?: string
-  ) {
+  openSession(@Body() body: SfuOpenSessionBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     const roomId = sanitizeQueryValue(body?.roomId, 'roomId');
     if (typeof body?.roomToken !== 'string' || body.roomToken.length === 0) {
@@ -43,10 +46,7 @@ export class CloudflareSfuController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/sfu/tracks')
   @HttpCode(200)
-  addTracks(
-    @Body() body: { roomId?: unknown; sessionId?: unknown },
-    @Headers('x-user-id') userId?: string
-  ) {
+  addTracks(@Body() body: SfuTracksBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     return this.sfu.addTracks(
       userId,
@@ -59,10 +59,7 @@ export class CloudflareSfuController {
   /** Answers the offer a pull returned (`renegotiate`). */
   @UseGuards(HeaderAuthGuard)
   @Put('calls/sfu/renegotiate')
-  renegotiate(
-    @Body() body: { roomId?: unknown; sessionId?: unknown; sessionDescription?: unknown },
-    @Headers('x-user-id') userId?: string
-  ) {
+  renegotiate(@Body() body: SfuRenegotiateBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     return this.sfu.renegotiate(
       userId,
@@ -84,10 +81,7 @@ export class CloudflareSfuController {
   @UseGuards(HeaderAuthGuard)
   @Post('calls/sfu/leave')
   @HttpCode(200)
-  leave(
-    @Body() body: { roomId?: unknown; sessionId?: unknown },
-    @Headers('x-user-id') userId?: string
-  ) {
+  leave(@Body() body: SfuLeaveBodyDto, @Headers('x-user-id') userId?: string) {
     if (!userId) throw new BadRequestException('Missing X-User-Id header');
     return this.sfu.leave(
       userId,
