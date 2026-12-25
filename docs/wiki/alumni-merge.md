@@ -202,7 +202,7 @@ holds an account under the duplicate's subject transfers or erases it. Not cover
 A send attempt that read a Le Cercle top-up row BEFORE the move sends the duplicate's id once; whether the
 credit then reaches the target depends on Le Cercle's transfer and its order against that credit. Not proven
 safe; tracked in
-[the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open)
+[the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-two-windows-still-open)
 (also: an erasure call in flight when the target's own erasure commits, and a restore replay). The Sky,
 MiGallery and Le Cercle halves are entries of
 [the alumni merge backlog](backlog.d/alumni-merge-sso-window-and-notices.md).
