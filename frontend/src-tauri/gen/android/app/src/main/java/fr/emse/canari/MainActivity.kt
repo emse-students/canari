@@ -439,13 +439,9 @@ class MainActivity : TauriActivity() {
         liveWebView = webView
         pageWebView = webView
         pushForeground(isInForeground)
-        webView.addJavascriptInterface(ImeBridge(), "canariIme")
         webView.addJavascriptInterface(DeepLinkBridge(), "canariDeepLink")
-        webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
         webView.addJavascriptInterface(ProcessExitBridge(), "canariProcessExit")
-        webView.addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")
-        webView.addJavascriptInterface(CameraBridge(), "canariCamera")
         // The six chrome-and-call bridges: ONE web message listener from the app's own origin only
         // (the page API is unchanged, `assets/canari-bridges.js`). `canariCall` is exposed only when the
         // page reads its absence as a build that lost the declaration.
@@ -487,12 +483,14 @@ class MainActivity : TauriActivity() {
         val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         Log.i("MainActivity", "page bridges: web message listener=$listener, document start script=$documentStart, call service=${callBridge != null}") // log-safe: three booleans
         if (!listener || !documentStart) {
-            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation and canariCall are NOT registered") // log-safe: two booleans
+            secureWithoutBridges("the WebView lacks a feature the bridges need")
+            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock and canariCall are NOT registered") // log-safe: two booleans
             return
         }
         val source = try {
             assets.open("canari-bridges.js").bufferedReader().use { it.readText() }
         } catch (e: java.io.IOException) {
+            secureWithoutBridges("the shim asset could not be read")
             Log.e("MainActivity", "page bridges: the shim asset could not be read, no bridge is registered: ${e.javaClass.simpleName}") // log-safe: class name only
             return
         }
@@ -503,11 +501,25 @@ class MainActivity : TauriActivity() {
             val data = try { message.data } catch (e: IllegalStateException) { null }
             onPageBridgeMessage(data, origin.toString(), isMainFrame)
         }
-        val names = mutableListOf("canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation")
+        val names = mutableListOf(
+            "canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation",
+            "canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock",
+        )
         if (callBridge != null) names += "canariCall"
         WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
         registerRingerWatch()
         Log.d("MainActivity", "page bridges registered for ${origins.size} origin rule(s), ${names.size} bridge(s)") // log-safe: two counters
+    }
+
+    /**
+     * PRIVACY FAILS SAFE: with no bridge the page can never ask for `FLAG_SECURE` (`canariPrivacyScreen`),
+     * so a referent space could be open in the app switcher and in a screenshot. The window is secured for
+     * the whole session instead (the shell is the only one who can), and the missing capability is still
+     * logged at error by the caller.
+     */
+    private fun secureWithoutBridges(why: String) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Log.w("MainActivity", "page bridges absent ($why): the window is FLAG_SECURE for the whole session, the privacy screen cannot be asked for") // log-safe: a fixed reason
     }
 
     /** One message from the page port (UI thread). Every refusal is logged; nothing is thrown at the page. */
@@ -557,6 +569,22 @@ class MainActivity : TauriActivity() {
                 "set" -> OrientationBridge().set(c.str(0) ?: return false)
                 else -> return false
             }
+            "canariIme" -> when (c.method) {
+                "pageReady" -> ImeBridge().pageReady()
+                else -> return false
+            }
+            "canariPrivacyScreen" -> when (c.method) {
+                "set" -> PrivacyScreenBridge().set(c.bool(0) ?: return false)
+                else -> return false
+            }
+            "canariCamera" -> when (c.method) {
+                "set" -> CameraBridge().set(c.str(0) ?: return false)
+                else -> return false
+            }
+            "canariDeviceLock" -> when (c.method) {
+                "unlockedAndActive" -> answerDeviceLock(c.id ?: return false, c.nonce ?: return false)
+                else -> return false
+            }
             "canariAudio" -> when (c.method) {
                 // The page's first message: it learns the ringer mode now, before any tone asks.
                 "hello" -> pushRingerMode()
@@ -575,7 +603,7 @@ class MainActivity : TauriActivity() {
                     "dndRegrantAnswered" -> call.dndRegrantAnswered(c.str(0) ?: return false)
                     "openCallChannelSettings" -> call.openCallChannelSettings()
                     "pageLoaded" -> call.pageLoaded()
-                    "isDndRegrantOwed" -> answerDndRegrantOwed(call, c.id ?: return false)
+                    "isDndRegrantOwed" -> answerDndRegrantOwed(call, c.id ?: return false, c.nonce ?: return false)
                     else -> return false
                 }
             }
@@ -593,7 +621,7 @@ class MainActivity : TauriActivity() {
      * goes back to the page from the UI thread. A read that throws is logged at error level and answered
      * `false` (nothing is asked; the next launch asks again), so the page's Promise never hangs.
      */
-    private fun answerDndRegrantOwed(call: CallBridge.JsInterface, id: Int) {
+    private fun answerDndRegrantOwed(call: CallBridge.JsInterface, id: Int, nonce: Int) {
         Log.d("MainActivity", "canariCall.isDndRegrantOwed: reading off the UI thread")
         bridgeIo.execute {
             val owed = try {
@@ -602,7 +630,7 @@ class MainActivity : TauriActivity() {
                 Log.e("MainActivity", "canariCall.isDndRegrantOwed: the read failed, answered false: ${e.javaClass.simpleName}") // log-safe: class name only
                 false
             }
-            runOnUiThread { runOnPage(answerScript(id, owed)) }
+            runOnUiThread { runOnPage(answerScript(id, nonce, owed)) }
         }
     }
 
@@ -1027,20 +1055,35 @@ class MainActivity : TauriActivity() {
      * the fact the call-only unlock needs before it opens a session over a ringing call (owner
      * decision of 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`).
      * Read at the moment of the question: `KeyguardManager.isDeviceLocked` (false once the phone's
-     * own PIN, pattern or biometric was passed, or when the phone has no lock) and [isInForeground]
+     * own PIN, pattern or biometric was passed, or when the phone has no lock) and [isInForeground] (read by [answerDeviceLock]
      * (set in onResume, cleared in onPause - the activity on screen). A read that throws answers
      * locked, logged: the call then waits for the app lock, as before.
      */
-    private inner class DeviceLockBridge {
-        @JavascriptInterface
-        fun unlockedAndActive(): Boolean = try {
-            val locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
-            val resumed = isInForeground
-            Log.d("MainActivity", "canariDeviceLock: locked=$locked resumed=$resumed") // log-safe: two booleans of the keyguard and the lifecycle, no content
-            !locked && resumed
-        } catch (e: Exception) {
-            Log.e("MainActivity", "canariDeviceLock: reading the keyguard failed - answered locked", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
-            false
+    private fun deviceUnlocked(): Boolean = try {
+        val locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
+        Log.d("MainActivity", "canariDeviceLock: locked=$locked") // log-safe: one boolean of the keyguard, no content
+        !locked
+    } catch (e: Exception) {
+        Log.e("MainActivity", "canariDeviceLock: reading the keyguard failed - answered locked", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
+        false
+    }
+
+    /**
+     * Answers `canariDeviceLock.unlockedAndActive()` (a Promise on the page): the keyguard binder call runs
+     * off the UI thread like [answerDndRegrantOwed], and [isInForeground] is read AGAIN on the UI thread
+     * that delivers the answer and ANDed with it, so a pause during the binder read answers false (the
+     * page never hears "active" for a window that was already gone). A failed read answers false (locked),
+     * so the Promise never hangs.
+     */
+    private fun answerDeviceLock(id: Int, nonce: Int) {
+        Log.d("MainActivity", "canariDeviceLock: asked, reading the keyguard off the UI thread")
+        bridgeIo.execute {
+            val unlocked = deviceUnlocked()
+            runOnUiThread {
+                val ok = unlocked && isInForeground
+                Log.d("MainActivity", "canariDeviceLock: unlocked=$unlocked resumed=$isInForeground -> $ok") // log-safe: three booleans
+                runOnPage(answerScript(id, nonce, ok))
+            }
         }
     }
 

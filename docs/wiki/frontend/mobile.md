@@ -2733,10 +2733,15 @@ line** (`page bridges: this WebView lacks a feature they need`); there is no fal
 `addJavascriptInterface`, which would reopen the hole. The page says a missing port once
 (`window.canariBridge is absent`). Messages now run on the UI thread, where they ran on a binder thread.
 The native half is compiled only by CI's Android build; `androidBridgesTransport.test.ts` runs the real
-shim against a recording port and reads `MainActivity` as text for the dispatch table. **Still
-`addJavascriptInterface`, a follow-up with the same recipe:** `canariIme`, `canariDeepLink`,
-`canariDeviceLock`, `canariWakes`, `canariProcessExit`, `canariPrivacyScreen`, `canariCamera`,
-`canariTurn`.
+shim against a recording port and reads `MainActivity` as text for the dispatch table.
+
+**Four more moved onto the port (2026-12-26):** `canariIme.pageReady`, `canariPrivacyScreen.set(bool)` and `canariCamera.set(state)` are fire-and-forget (same page API, same shim). `canariDeviceLock.unlockedAndActive()` now returns a Promise (`deviceLock.ts` awaits it; its caller was already async): the shell reads `isInForeground` at the message, then the keyguard binder call on `bridgeIo`, and a failed read answers locked, logged.
+
+**Answers carry a per-document nonce (2026-12-26).** Request ids restart at 1 in every document, so an answer in flight when the page reloaded could settle the new document's request 1. The shim draws a random nonce at start, sends it as `n` with every ask, and `__canariBridgeAnswer(id, nonce, value)` ignores (a warning) an answer whose nonce is not its own; the shell echoes the nonce from the request (`answerScript`). `canariDeviceLock` also re-reads `isInForeground` on the UI thread that delivers the answer and ANDs it with the keyguard result, so a pause during the binder read answers false.
+
+**Privacy fails safe.** On a WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` (or when the shim asset cannot be read) the page can never ask for `FLAG_SECURE`, so `secureWithoutBridges` sets it for the WHOLE session, still logging the missing capability at error: a referent space is never open unprotected.
+
+**Still `addJavascriptInterface`, and why each waits:** `canariDeepLink.claim` and `canariWakes.begin/proven` are read SYNCHRONOUSLY by their callers (`deepLinkClaims.ts` returns the claim to a sync caller, `wakeSession.ts` hands the session number to the registration), so each needs its callers made async and a proof the order they hold (claim before acting, `begin` before the registration is sent) survives a round trip. `canariProcessExit.take` is read synchronously in `installAppLogFlushTriggers`, before the marker is set. `canariTurn` runs inside the draw hold across a turn: its round trip must be MEASURED on the Mi 9T before it is accepted (reading in the backlog entry).
 
 ### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
 
