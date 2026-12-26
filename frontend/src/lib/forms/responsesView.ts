@@ -47,11 +47,24 @@ export function filterOf(
   sub: Pick<Submission, 'paymentStatus' | 'holdsSeat'>
 ): Exclude<ResponseFilter, 'all'> | null {
   const status = sub.paymentStatus;
-  if (status === 'paid' || status === 'paid_over_capacity') return 'paid';
+  if (status === 'paid' || status === 'paid_over_capacity' || status === 'paid_deposit')
+    return 'paid';
   if (status === 'pending_cash') return 'unpaid';
   if (status === 'refunded') return 'refunded';
   if (isAbandoned(sub)) return 'abandoned';
   return null;
+}
+
+/**
+ * What the answer has actually paid: its total, except while only the deposit of a payment in two
+ * times landed (`paid_deposit`), when it is the deposit - the rest is owed, not collected. The
+ * server's `totalPaid` is the whole price from the send, so summing it would overstate the till.
+ */
+export function receivedCents(
+  sub: Pick<Submission, 'paymentStatus' | 'totalPaid' | 'depositCents'>
+): number {
+  if (sub.paymentStatus === 'paid_deposit') return sub.depositCents ?? 0;
+  return sub.totalPaid || 0;
 }
 
 /**
@@ -136,7 +149,7 @@ export function responsesSummary(
       if (isGuestAnswer(sub, anonymous)) summary.guests += 1;
     }
     const filter = filterOf(sub);
-    const cents = sub.totalPaid || 0;
+    const cents = receivedCents(sub);
     if (filter === 'paid') {
       // Never more than the answer paid: a standing cannot give back what was not received.
       const back = Math.min(Math.max(partialRefundedCents(sub), 0), cents);

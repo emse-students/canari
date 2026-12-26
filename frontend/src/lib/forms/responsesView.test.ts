@@ -4,6 +4,7 @@ import {
   filterCounts,
   filterOf,
   isAbandoned,
+  receivedCents,
   responsesSummary,
   seatsTaken,
   visibleResponses,
@@ -60,6 +61,18 @@ describe('what "Toutes" counts', () => {
     const counts = filterCounts([live, past]);
     expect(counts.all).toBe(1);
     expect(counts.abandoned).toBe(1);
+  });
+
+  it('counts a deposit-only answer as paid for the deposit alone, never its whole total', () => {
+    const depositOnly = {
+      ...sub('d1', 'paid_deposit'),
+      totalPaid: 10000,
+      depositCents: 3000,
+    } as Submission;
+    expect(filterOf(depositOnly)).toBe('paid');
+    expect(receivedCents(depositOnly)).toBe(3000);
+    expect(receivedCents({ ...depositOnly, paymentStatus: 'paid' })).toBe(10000);
+    expect(responsesSummary([depositOnly], false).collectedCents).toBe(3000);
   });
 
   it('keeps a pending answer counted when an older server sent no verdict', () => {
