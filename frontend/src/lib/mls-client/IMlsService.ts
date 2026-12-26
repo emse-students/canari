@@ -1,4 +1,5 @@
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
+import type { SocketTicket } from '$lib/mls-client/socketTicket';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import type { BaseStoreRefusal } from './baseStoreAnswer';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
@@ -1537,9 +1538,11 @@ export interface IMlsService {
    * any open in flight. The caller fetches the token, so a refused refresh is the caller's
    * `SessionExpiredError` and never an unauthenticated open (Tauri, proxies and ITP need it in the URL).
    * `fence` is {@link socketFence}, read BEFORE that token fetch: a pause landing during the fetch
-   * makes the open settle as `GatewayOpenAbandonedError`, opening nothing.
+   * makes the open settle as `GatewayOpenAbandonedError`, opening nothing. `ticket`, when the caller
+   * minted one ({@link SocketTicket}), is sent in the URL instead of the token if it still fits the
+   * device the open runs under; the token stays the primary path until the version floor covers tickets.
    */
-  connect(token: string, fence: number): Promise<void>;
+  connect(token: string, fence: number, ticket?: SocketTicket): Promise<void>;
   /** The socket fence a caller of {@link connect} reads before its token fetch; moved by every pause. */
   socketFence(): number;
   /**

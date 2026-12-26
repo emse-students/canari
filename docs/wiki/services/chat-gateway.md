@@ -45,7 +45,8 @@ nginx runs `auth_request` before the HTTP routes; the gateway also verifies the 
 ### WebSocket authentication
 
 The token is read from the `canari_ws_token` cookie, else from `?token=` (a native socket cannot
-forward the WebView's cookies) in `socket_token`. A missing or invalid token is a `401`.
+forward the WebView's cookies) in `socket_token`. A client may send a single-use `?ticket=` instead, redeemed once in
+Redis ([socket-ticket](socket-ticket.md)). A missing or invalid token is a `401`.
 `decode_socket_claims` accepts two kinds:
 
 - an ACCESS token (ES256 under core-service's public key, or HS256 with `JWT_SECRET` only inside the rolling window, [access tokens](../access-token-keys.md); `type` claim absent or `access`): the member socket.

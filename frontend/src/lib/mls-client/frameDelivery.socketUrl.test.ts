@@ -44,6 +44,17 @@ describe('the gateway socket URL', () => {
     expect(redacted).not.toContain('secret-token');
   });
 
+  it('carries a ticket INSTEAD of the token, never both, and masks it in the logged form', () => {
+    const { url, redacted } = gatewaySocketUrl('wss://example.test', 'd1', 'access-tok', 'tkt');
+    const query = new URL(url).searchParams;
+
+    expect(query.get('ticket')).toBe('tkt');
+    expect(query.get('token')).toBeNull();
+    expect(url).not.toContain('access-tok');
+    expect(redacted).not.toContain('tkt');
+    expect(redacted).toContain('ticket=***');
+  });
+
   it.each([
     ['WebMlsService', webMlsService],
     ['TauriMlsService', tauriMlsService],

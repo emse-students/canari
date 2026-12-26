@@ -18,7 +18,7 @@ reason, no history (the changelog and git keep that).
 ## Services (`apps/`)
 
 - chat-delivery ([index](services/chat-delivery.md)): queue, groups, devices, jobs, MLS routes, push, link preview
-- chat-gateway: [WebSocket and gateway](services/chat-gateway.md), [presence](services/chat-gateway-presence.md)
+- chat-gateway: [WebSocket and gateway](services/chat-gateway.md), [presence](services/chat-gateway-presence.md), [socket ticket](services/socket-ticket.md)
 - core-service: [overview](services/core-service.md), [users](services/core-service-users.md), [avatars](services/core-service-avatars.md)
 - [association-creation-requests](association-creation-requests.md): a student asks for an association, the BDE decides
 - social-service: [index](services/social-service.md), [channels](services/social-service-channels.md), [communities](services/social-service-communities.md), [posts](services/social-service-posts.md), [associations](services/social-service-associations.md), [reels](services/reels.md)

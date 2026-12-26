@@ -457,6 +457,17 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
+
+**What:** `/api/ws` still accepts the access token in `?token=` (and the `canari_ws_token` cookie), beside the
+single-use `?ticket=` a client that has the mint sends instead ([socket ticket](services/socket-ticket.md)). Builds
+without the mint send the token; a build with it sends the token only when the mint failed.
+**Removal:** once `minClientVersion` is at the first release carrying the client mint (read from
+`GET /api/version` on both estates, never inferred; [the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)): make `socket_token` read the cookie only on `/api/ws` and answer a `?token=`
+401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
+server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the mail relay and
+call socket carry tickets too). Not built: the refusal is dated, not written.
+
 ### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
