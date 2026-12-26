@@ -14,7 +14,7 @@ in the act's OWN transaction, so an act that rolls back leaves no row:
 
 | Act | Where | When |
 | --- | --- | --- |
-| `nickname_cleared` | `CommunityNicknamesService.set` | a moderator clears ANOTHER member's nickname. A set, a member clearing their own name and a moderator clearing their own are not moderation acts. |
+| `nickname_cleared` | `CommunityNicknamesService.set` | a moderator clears ANOTHER member's nickname, and the write really cleared one (a row updated that held a name). A set, a member clearing their own name and a moderator clearing their own are not moderation acts. |
 | `community_message_removed` | `ChannelService.deleteChannelMessage` | a moderator removes a message that is not theirs. An author's own delete writes nothing, nor does a delete that found the row already gone. |
 
 The platform admin's clear of a reported nickname stays what it was: a `platform` row of the global
@@ -49,14 +49,21 @@ community. Additive; rollback in the file's header.
 
 90 days, ONE number for every journal row (`HANDLED_MODERATION_RECORD_DAYS`): the weekly
 `purgeModerationJournal` deletes by `createdAt`, and the read stops at the same window so a row the purge
-has not reached yet is not served. A deleted community's rows are unreadable (no moderator) and expire the
-same way. The account erasure anonymises the actor id like every journal row.
+has not reached yet is not served. A deleted community's journal rows are NOT removed with it: they are unreadable (no
+moderator is left) and expire with the same 90-day purge. The account erasure anonymises the actor id like every journal row.
+
+## Rolling deploy
+
+Migration 257 runs before the new image replaces the old one; for that short window the old
+`readJournal` has no community filter, so a community row (ids only) could show in the global journal.
+Accepted: no community row exists before the new image writes the first one.
 
 ## Screen
 
 Community salon side panel, members list: a "Journal de modération" button shown to the viewer when the
 server's `viewerCanModerate` is true, opening `CommunityModerationJournal.svelte` (read afresh at each
-opening, newest first, 50 per page, read-only). The strings are Paraglide `community_journal_*`.
+opening, newest first, 50 per page, read-only). A 403 is the designed answer for a former moderator: it
+renders a refusal line and no warning; a real failure warns, and a failed "load more" keeps the rows. The strings are Paraglide `community_journal_*`.
 
 ## Proof
 

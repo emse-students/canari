@@ -7784,6 +7784,7 @@
   "community_journal_intro": "Ce que les modérateurs de cette communauté ont fait à ses membres et à ses messages, gardé 90 jours. Seuls les modérateurs actuels de cette communauté peuvent le lire.",
   "community_journal_empty": "Aucun acte de modération depuis 90 jours.",
   "community_journal_load_failed": "Le journal n'a pas pu être chargé.",
+  "community_journal_refused": "Tu ne peux plus lire ce journal : seuls les modérateurs actuels de cette communauté le peuvent.",
   "community_journal_act_message_removed": "a supprimé le message d'un membre",
   "community_journal_act_nickname_cleared": "a effacé le pseudo de",
   "community_journal_act_unknown": "a pris une mesure de modération",

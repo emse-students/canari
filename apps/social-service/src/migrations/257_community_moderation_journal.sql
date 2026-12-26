@@ -17,6 +17,11 @@
 -- every existing row still passes) and one CHECK that holds on every existing row ('community' is a new
 -- value). No existing row is read or changed. Idempotent for CD.
 --
+-- ROLLING DEPLOY. Migrations run before the services are replaced, so for a short window the OLD image
+-- still serves `GET /api/moderation/journal` without the new `actedAs <> 'community'` filter: a community
+-- row (ids and kinds only, no name, no text) could briefly show in the global journal to whoever that
+-- read already served. Accepted (lead, 2026-12-27): nothing writes a community row until the new image runs.
+--
 -- ROLLBACK. An older image never reads the column; the widened CHECKs only matter to a row it never writes:
 --   DELETE FROM moderation_journal WHERE "actedAs" = 'community';
 --   ALTER TABLE moderation_journal DROP CONSTRAINT IF EXISTS "CHK_moderation_journal_community_place";

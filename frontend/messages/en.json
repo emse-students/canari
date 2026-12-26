@@ -7784,6 +7784,7 @@
   "community_journal_intro": "What this community's moderators did to its members and messages, kept for 90 days. Only the current moderators of this community can read it.",
   "community_journal_empty": "No moderation act in the last 90 days.",
   "community_journal_load_failed": "The journal could not be loaded.",
+  "community_journal_refused": "You can no longer read this journal: only the current moderators of this community can.",
   "community_journal_act_message_removed": "removed a member's message",
   "community_journal_act_nickname_cleared": "cleared the nickname of",
   "community_journal_act_unknown": "took a moderation act",

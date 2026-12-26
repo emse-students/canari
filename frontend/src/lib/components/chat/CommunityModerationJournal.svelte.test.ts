@@ -26,7 +26,7 @@ vi.mock('$lib/services/ChannelService', async (orig) => ({
 
 import CommunityModerationJournal from './CommunityModerationJournal.svelte';
 import { m } from '$lib/paraglide/messages';
-import { COMMUNITY_JOURNAL_PAGE } from '$lib/services/ChannelService';
+import { ChannelApiError, COMMUNITY_JOURNAL_PAGE } from '$lib/services/ChannelService';
 import { seedUserDisplayName } from '$lib/utils/users/displayName';
 
 const mounted: (() => void)[] = [];
@@ -96,14 +96,39 @@ describe('CommunityModerationJournal', () => {
     expect(document.querySelector('[data-community-journal-empty]')).not.toBeNull();
   });
 
-  it('a refusal (a moderator who lost the role) shows an error and no line', async () => {
-    listCommunityJournal.mockRejectedValue(new Error('403'));
+  it('a refusal (a moderator who lost the role) renders the refusal state and logs no warning', async () => {
+    listCommunityJournal.mockRejectedValue(
+      new ChannelApiError(403, 'JOURNAL_REQUIRES_MODERATION', 'refused')
+    );
     await render();
-    expect(document.querySelector('[data-community-journal-error]')?.textContent).toContain(
-      m.community_journal_load_failed()
+    expect(document.querySelector('[data-community-journal-refused]')?.textContent).toContain(
+      m.community_journal_refused()
     );
     expect(rows()).toEqual([]);
-    expect(document.querySelector('[data-community-journal-empty]')).toBeNull();
+    expect(document.querySelector('[data-community-journal-error]')).toBeNull();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('a real failure shows the error state and warns', async () => {
+    listCommunityJournal.mockRejectedValue(new Error('network'));
+    await render();
+    expect(document.querySelector('[data-community-journal-error]')).not.toBeNull();
+    expect(document.querySelector('[data-community-journal-refused]')).toBeNull();
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('a failed second page keeps the loaded rows and shows a small inline error', async () => {
+    const full = Array.from({ length: COMMUNITY_JOURNAL_PAGE }, (_, i) => line({ id: `r${i}` }));
+    listCommunityJournal.mockResolvedValueOnce(full).mockRejectedValueOnce(new Error('network'));
+    await render();
+    const more = [...document.querySelectorAll('button')].find((b) =>
+      (b.textContent ?? '').includes(m.moderation_journal_more())
+    ) as HTMLButtonElement;
+    more.click();
+    await settle();
+    expect(rows()).toHaveLength(COMMUNITY_JOURNAL_PAGE);
+    expect(document.querySelector('[data-community-journal-more-error]')).not.toBeNull();
+    expect(document.querySelector('[data-community-journal-error]')).toBeNull();
   });
 
   it('a full page offers the next one, asked from the rows already held', async () => {

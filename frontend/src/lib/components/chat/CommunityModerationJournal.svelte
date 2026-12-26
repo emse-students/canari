@@ -12,6 +12,7 @@
     type CommunityJournalRowDto,
   } from '$lib/services/ChannelService';
   import { communityNicknameScope } from '$lib/utils/users/conversationNicknames.svelte';
+  import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
   import { intlLocale } from '$lib/utils/intlLocale';
 
   /**
@@ -33,7 +34,12 @@
   let rows = $state<CommunityJournalRowDto[]>([]);
   let loading = $state(false);
   let hasMore = $state(false);
+  /** The server refused the read: the viewer no longer moderates this community (the designed answer). */
+  let refused = $state(false);
+  /** A real failure of the first page: nothing to show. */
   let failed = $state(false);
+  /** A real failure of a later page: the loaded rows stay, a small line says so. */
+  let moreFailed = $state(false);
 
   const scope = $derived(communityNicknameScope(workspaceId));
 
@@ -41,16 +47,30 @@
     const offset = more ? rows.length : 0;
     loading = true;
     failed = false;
+    refused = false;
+    moreFailed = false;
     try {
       const page = await channelService.listCommunityJournal(workspaceId, offset);
       rows = more ? [...rows, ...page] : page;
       hasMore = page.length >= COMMUNITY_JOURNAL_PAGE;
     } catch (e) {
-      // A 403 is the answer of a viewer who no longer moderates: nothing is shown, and it is said.
-      console.warn(`[JOURNAL] community ${workspaceId.slice(0, 8)} unreadable: ${String(e)}`);
-      failed = true;
-      if (!more) rows = [];
-      hasMore = false;
+      if (refusalStatus(e) === 403) {
+        // The designed answer for a moderator who lost the role (or never was one): not a failure.
+        console.info(
+          `[JOURNAL] community ${workspaceId.slice(0, 8)}: refused (${refusalCode(e) ?? '403'})`
+        );
+        refused = true;
+        rows = [];
+        hasMore = false;
+      } else {
+        console.warn(`[JOURNAL] community ${workspaceId.slice(0, 8)} unreadable: ${String(e)}`);
+        if (more) moreFailed = true;
+        else {
+          failed = true;
+          rows = [];
+          hasMore = false;
+        }
+      }
     } finally {
       loading = false;
     }
@@ -70,7 +90,11 @@
 <Modal variant="form" {open} {onClose} title={m.community_journal_title()} maxWidth="max-w-md">
   <div class="flex flex-col gap-4 px-1 pb-2">
     <p class="text-text-muted text-sm leading-relaxed">{m.community_journal_intro()}</p>
-    {#if failed}
+    {#if refused}
+      <p class="text-text-muted text-sm" data-community-journal-refused>
+        {m.community_journal_refused()}
+      </p>
+    {:else if failed}
       <p class="text-accent-text text-xs font-medium" data-community-journal-error>
         {m.community_journal_load_failed()}
       </p>
@@ -105,7 +129,12 @@
         </li>
       {/each}
     </ol>
-    {#if hasMore}
+    {#if moreFailed}
+      <p class="text-accent-text text-xs font-medium" data-community-journal-more-error>
+        {m.community_journal_load_failed()}
+      </p>
+    {/if}
+    {#if hasMore || moreFailed}
       <div class="flex justify-center">
         <Button variant="secondary" {loading} disabled={loading} onclick={() => void load(true)}>
           {m.moderation_journal_more()}
