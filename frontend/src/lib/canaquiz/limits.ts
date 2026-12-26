@@ -13,13 +13,20 @@ export const MAX_ACCEPTED_ANSWERS = 4;
 export const MAX_TYPED_ANSWER_LENGTH = 20;
 export const MIN_ORDER_ITEMS = 3;
 export const MAX_ORDER_ITEMS = 4;
+export const MAX_SLIDER_SPAN = 1000;
 export const MAX_SLIDE_BODY_LENGTH = 500;
 export const MIN_TIME_LIMIT_SEC = 5;
 export const MAX_TIME_LIMIT_SEC = 120;
 export const DEFAULT_TIME_LIMIT_SEC = 20;
 export const POINTS_STEPS: readonly number[] = [0, 1000, 2000];
 
-export const SCORED_KINDS = ['multiple_choice', 'true_false', 'typed_answer', 'ordering'] as const;
+export const SCORED_KINDS = [
+  'multiple_choice',
+  'true_false',
+  'typed_answer',
+  'ordering',
+  'slider',
+] as const;
 export const UNSCORED_KINDS = ['poll', 'slide'] as const;
 export const KINDS = [...SCORED_KINDS, ...UNSCORED_KINDS] as const;
 export type QuestionKind = (typeof KINDS)[number];
@@ -47,6 +54,9 @@ export const REASONS = [
   'accepted_duplicate',
   'items_count',
   'items_duplicate',
+  'slider_range',
+  'slider_correct',
+  'slider_margin',
   'slide_body',
   'config_invalid',
   'title_required',
