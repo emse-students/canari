@@ -4,9 +4,7 @@ import { deployedVersion } from '../platform/deployed-version';
 import { deployBuild } from '../platform/deploy-build';
 import { publicRetention, type PublicRetention } from '../platform/retention';
 import type {
-  CallAnswerUnlockMode,
   CallsMode,
-  CheckpointSkipMode,
   LivesMode,
   MailMode,
   GroupCallsMode,
@@ -60,23 +58,21 @@ export type AppVersionResponse = {
     mode: LivesMode;
   };
   /**
-   * The server's switch for WP-CHECKPOINT-SKIP (`platform_config.checkpoint_skip_mode`): `on` lets a
-   * client leave the MLS checkpoint of a live receive-only drain to the next existing trigger, until
-   * its own count of unsaved receive generations is reached. NOTHING IS ENFORCED HERE - the
-   * checkpoint is the client's own durability - so a client that cannot read the field stays `off`.
+   * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the checkpoint-skip switch was removed
+   * (2026-12-26), a receive-only drain always defers its checkpoint, and every client from the build
+   * that introduced it up reads an absent field as `off`. So it is published as the constant `on`
+   * until the floor passes the last client that reads it (`1.12.3`).
    */
   checkpointSkip: {
-    mode: CheckpointSkipMode;
+    mode: 'on';
   };
   /**
-   * The server's switch for answering a call without the app lock
-   * (`platform_config.call_answer_unlock_mode`, owner decision of 2026-12-05): `on` lets a phone
-   * join a call answered on its native ring before the PIN or the fingerprint, the messages and the
-   * feed held behind the keypad until it is passed. NOTHING IS ENFORCED HERE - the lock is the
-   * client's own screen - so a client that cannot read the field stays `off`.
+   * LEGACY SHIM, same fate: the call-answer-without-lock switch was removed (2026-12-26), a native
+   * answer always joins under the keypad, and an older phone reads an absent field as `off` (it
+   * would then wait for the app lock). Published as the constant `on`.
    */
   callAnswerUnlock: {
-    mode: CallAnswerUnlockMode;
+    mode: 'on';
   };
   /**
    * LEGACY SHIM (docs/wiki/legacy-compatibility.md): the live-replays switch was removed, replays are
@@ -237,8 +233,8 @@ export class VersionService {
         relay: platform.callRelay,
       },
       lives: { mode: platform.livesMode },
-      checkpointSkip: { mode: platform.checkpointSkipMode },
-      callAnswerUnlock: { mode: platform.callAnswerUnlockMode },
+      checkpointSkip: { mode: 'on' },
+      callAnswerUnlock: { mode: 'on' },
       liveReplays: { mode: 'on' },
       mail: { mode: platform.mailMode },
       push: { mode: 'wake' },

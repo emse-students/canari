@@ -19,6 +19,11 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
+> **2026-12-26: the switch is REMOVED** (it was `on` in production from 2026-12-14, four stables ago): K = 100 is now
+> unconditional on native mobile, `checkpointSkip.mode` is published as the constant `on` for old clients, and the
+> column is a dead column until its held drop. The text below is the measured reasoning and the protocol; where it
+> speaks of the switch or a LIVE answer, read "always on, native mobile".
+
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*
 
 **ANSWERED 2026-10-18 (user): yes, but ONLY after the Mi 9T crash measurement below.** The

@@ -75,8 +75,6 @@ describe('PlatformService', () => {
       callsMode: 'off' as const,
       livesMode: 'off' as const,
       pushMode: 'full' as const,
-      checkpointSkipMode: 'off' as const,
-      callAnswerUnlockMode: 'off' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
@@ -99,8 +97,6 @@ describe('PlatformService', () => {
       callsMode: 'off' as const,
       livesMode: 'off' as const,
       pushMode: 'full' as const,
-      checkpointSkipMode: 'off' as const,
-      callAnswerUnlockMode: 'off' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
@@ -125,8 +121,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -183,15 +177,6 @@ describe('PlatformService', () => {
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ livesMode: 'off' }));
   });
 
-  it('ensureDefaults creates the row with the checkpoint skip OFF - every drain checkpoints until an admin says otherwise', async () => {
-    repo.findOne.mockResolvedValue(null);
-    repo.save.mockImplementation(async (row) => row as PlatformConfig);
-
-    await service.ensureDefaults();
-
-    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ checkpointSkipMode: 'off' }));
-  });
-
   it('ensureDefaults creates the row with group calls OFF - no group call may start until an admin says otherwise', async () => {
     repo.findOne.mockResolvedValue(null);
     repo.save.mockImplementation(async (row) => row as PlatformConfig);
@@ -221,8 +206,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -297,8 +280,6 @@ describe('PlatformService', () => {
         callsMode: 'off',
         livesMode: 'off',
         pushMode: 'full',
-        checkpointSkipMode: 'off',
-        callAnswerUnlockMode: 'off',
         mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
@@ -381,8 +362,6 @@ describe('PlatformService', () => {
         callsMode: 'off',
         livesMode: 'off',
         pushMode: 'full',
-        checkpointSkipMode: 'off',
-        callAnswerUnlockMode: 'off',
         mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
@@ -450,8 +429,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -483,8 +460,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       pushMode: 'full',
-      checkpointSkipMode: 'off',
-      callAnswerUnlockMode: 'off',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -557,36 +532,6 @@ describe('PlatformService', () => {
       expect.objectContaining({ pushMode: expect.anything() })
     );
     expect(inserted).not.toHaveBeenCalled();
-  });
-
-  it('updateConfig moves the checkpoint-skip switch, logs it at warn with the actor, and touches nothing else', async () => {
-    const existing = rowWithMin('0.13.0');
-    existing.pushMode = 'wake';
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-
-    const result = await service.updateConfig({ checkpointSkipMode: 'on' }, ADMIN);
-
-    expect(result.checkpointSkipMode).toBe('on');
-    expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { checkpointSkipMode: 'on' });
-    expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
-      'checkpointSkipMode off -> on by=aaaaaaaa'
-    );
-    warn.mockRestore();
-  });
-
-  it('updateConfig moves the call-answer switch, logs it at warn with the actor, and touches nothing else', async () => {
-    const existing = rowWithMin('0.13.0');
-    existing.pushMode = 'wake';
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-
-    const result = await service.updateConfig({ callAnswerUnlockMode: 'on' }, ADMIN);
-
-    expect(result.callAnswerUnlockMode).toBe('on');
-    expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { callAnswerUnlockMode: 'on' });
-    expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
-      'callAnswerUnlockMode off -> on by=aaaaaaaa'
-    );
-    warn.mockRestore();
   });
 
   it('updateConfig moves the mail switch, logs it at warn with the actor, and touches nothing else', async () => {

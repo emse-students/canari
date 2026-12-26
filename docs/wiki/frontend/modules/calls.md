@@ -34,7 +34,7 @@ items were kept; measurements, narratives and per-alpha lists were cut). Source 
 | The native ring: PushKit/CallKit, the Android full-screen ring, the five switches (WP-C5, WP-C6) | [calls-native-ring](calls-native-ring.md) |
 | An answer or decline given on the ring, the iPhone PushKit visibility, the PIN-gate ring, the handover | [calls-answer-from-ring](calls-answer-from-ring.md) |
 | The answer joins on its own group (1.8.4, 1.8.6, 1.8.7) | [calls-answer-group-current](calls-answer-group-current.md) |
-| Answering without the app lock (option B, `call_answer_unlock_mode`) | [calls-answer-without-app-lock](calls-answer-without-app-lock.md) |
+| Answering without the app lock (option B, always on since 2026-12-26) | [calls-answer-without-app-lock](calls-answer-without-app-lock.md) |
 | A network blip (CALL-WIFI), a call that never connected, the call permission (decisions (6), (7)) | [calls-resilience-and-permission](calls-resilience-and-permission.md) |
 | Group calls: D-A (mesh up to 4 audio, 3 video), WP-GC1 per-sender keys, WP-GC2, WP-GC8 one device per user | [calls-group-mesh](calls-group-mesh.md) |
 | Group rings and rooms: WP-GC6, WP-GC7, the ongoing group call joined, a member admitted while it rings | [calls-group-rings-and-rooms](calls-group-rings-and-rooms.md) |

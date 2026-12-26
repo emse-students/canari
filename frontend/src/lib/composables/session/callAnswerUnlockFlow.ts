@@ -16,7 +16,6 @@ import {
   holdAppLockForCall,
   releaseAppLockHold,
 } from '$lib/stores/callAnswerUnlock.svelte';
-import type { CallAnswerUnlockMode } from '$lib/utils/appVersion';
 
 /** What the call-only unlock reads and calls - injected. */
 export interface CallAnswerUnlockFlowDeps {
@@ -27,13 +26,6 @@ export interface CallAnswerUnlockFlowDeps {
   nativeAnswerHeld: () => boolean;
   /** A phone app. */
   phone: boolean;
-  /**
-   * The switch as this device last heard it (`callAnswerUnlockHint`), read with no network: only an
-   * `on` is worth confirming, so a switch that is off costs a cold start nothing.
-   */
-  modeHint: () => CallAnswerUnlockMode;
-  /** The switch confirmed by ONE live `/api/version` answer (`confirmCallAnswerUnlockLive`). */
-  confirmModeLive: () => Promise<CallAnswerUnlockMode>;
   /** The phone is unlocked and the app active, read natively now (`deviceUnlockedAndActive`). */
   deviceUnlockedAndActive: () => Promise<boolean>;
   /** This account's key is hardware-held. */
@@ -59,7 +51,7 @@ export async function openSessionForAnsweredCall(
   deps: CallAnswerUnlockFlowDeps
 ): Promise<CallAnswerUnlockOutcome> {
   // The cheap facts first: no answer held, nothing to ask and no line to write - this is every
-  // ordinary launch. Then the hint: a switch this device heard as off costs no round trip.
+  // ordinary launch.
   if (!deps.nativeAnswerHeld()) return 'refused';
   const refuse = (refusal: string): CallAnswerUnlockOutcome => {
     deps.log(
@@ -68,20 +60,17 @@ export async function openSessionForAnsweredCall(
     return 'refused';
   };
   if (!deps.phone) return refuse('not-a-phone');
-  if (deps.modeHint() !== 'on') return refuse('switch-off (hint)');
   const deviceUnlockedAndActive = await deps.deviceUnlockedAndActive();
   if (!deviceUnlockedAndActive) return refuse('phone-locked');
-  const mode = await deps.confirmModeLive();
-  const keyHardwareHeld = mode === 'on' ? await deps.keyHardwareHeld(deps.userId) : false;
-  // The phone is read AGAIN, as the LAST await before the hold: the confirmation can take seconds,
+  const keyHardwareHeld = await deps.keyHardwareHeld(deps.userId);
+  // The phone is read AGAIN, as the LAST await before the hold: the key read can take a moment,
   // and a phone locked meanwhile must not get a session. Nothing is awaited between this read and
   // the hold below, so it is the state the hold is taken in.
-  const stillUnlockedAndActive = mode === 'on' ? await deps.deviceUnlockedAndActive() : false;
+  const stillUnlockedAndActive = await deps.deviceUnlockedAndActive();
   const verdict = decideCallAnswerUnlock({
     // Read AGAIN after the awaits: an answer can expire or be taken while they ran.
     nativeAnswerHeld: deps.nativeAnswerHeld(),
     phone: deps.phone,
-    mode,
     deviceUnlockedAndActive: deviceUnlockedAndActive && stillUnlockedAndActive,
     keyHardwareHeld,
     // LAST, and synchronous up to the hold below: nothing can start between the read and the hold.
