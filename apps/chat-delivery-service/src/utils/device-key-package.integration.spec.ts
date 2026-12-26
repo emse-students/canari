@@ -22,7 +22,6 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
-import type Redis from 'ioredis';
 import { KeyPackage } from '../entities/key-package.entity';
 import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
 import { GroupMember } from '../entities/group-member.entity';
@@ -114,11 +113,9 @@ maybe('register-device writes its key package row in one statement (PostgreSQL)'
       ds.getRepository(KeyPackage),
       ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(GroupMember),
-      ds.getRepository(Group),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(RevokedDevice),
-      {} as unknown as Redis,
       ds,
       {} as unknown as MessagingService,
       { record: async () => undefined } as never
