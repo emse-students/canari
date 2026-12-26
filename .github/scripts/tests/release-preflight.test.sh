@@ -799,9 +799,11 @@ fi
 # THE GATES STAY WIRED: a server-only release is asked what guards production, and not what only a store needs.
 PFS="$HERE/../release-preflight.sh"
 for step in 'no advisory touches' 'production MiConnect would take'; do
-  if grep -A2 -F "$step" "$PFS" | grep -q 'kind_ships_production'; then pass "gate '$step' is asked of a server-only release"; else fail "gate '$step' skips a server-only release"; fi
+  CTX="$(grep -A2 -F "$step" "$PFS")"
+  if grep -q 'kind_ships_production' <<<"$CTX"; then pass "gate '$step' is asked of a server-only release"; else fail "gate '$step' skips a server-only release"; fi
 done
-if grep -A2 -F 'the stable (or server-only release) is its latest' "$PFS" | grep -q 'kind_ships_production'; then pass 'the dev-served gate is asked of a server-only release'; else fail 'a server-only release skips the dev-served gate'; fi
+CTX="$(grep -A2 -F 'the stable (or server-only release) is its latest' "$PFS")"
+if grep -q 'kind_ships_production' <<<"$CTX"; then pass 'the dev-served gate is asked of a server-only release'; else fail 'a server-only release skips the dev-served gate'; fi
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
