@@ -40,7 +40,7 @@ const ALL = Object.keys(CANARI_BRIDGE_SPEC);
 
 /** A page window with a recording `canariBridge` port, the shim installed for [names]. */
 function page(names: string[] = ALL, withPort = true) {
-  const posted: Array<{ b: string; m: string; a: unknown[]; i?: number }> = [];
+  const posted: Array<{ b: string; m: string; a: unknown[]; i?: number; n?: number }> = [];
   const win: Record<string, unknown> = {};
   if (withPort) win.canariBridge = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
   canariBridgesInstall(win, names);
