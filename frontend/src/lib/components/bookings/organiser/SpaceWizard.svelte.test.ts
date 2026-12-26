@@ -10,6 +10,8 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 
 const createSpace = vi.hoisted(() => vi.fn());
+const showToast = vi.hoisted(() => vi.fn());
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: (...a: unknown[]) => showToast(...a) }));
 /** The poster's upload, answered when the test chooses: the window the review named. */
 const upload = vi.hoisted(() => ({ resolve: (_: unknown) => {} }));
 
@@ -119,7 +121,8 @@ beforeEach(() => {
   ];
   setLocale('fr', { reload: false });
   createSpace.mockReset();
-  createSpace.mockResolvedValue({ id: 'space-1', resourceId: 'col-1' });
+  showToast.mockReset();
+  createSpace.mockResolvedValue({ id: 'space-1', resourceId: 'col-1', hoursSaved: true });
 });
 
 afterEach(() => {
@@ -129,6 +132,19 @@ afterEach(() => {
 });
 
 describe('SpaceWizard', () => {
+  it('opens the created space and tells the organiser when its hours were not saved', async () => {
+    createSpace.mockResolvedValue({ id: 'space-1', resourceId: 'col-1', hoursSaved: false });
+    const { onCreated } = open('assoc-1');
+    button(m.bookings_wizard_next()).click();
+    flushSync();
+    button(m.bookings_wizard_next()).click();
+    flushSync();
+    button(m.bookings_tab_create_button()).click();
+    await settle();
+    expect(onCreated).toHaveBeenCalledWith('space-1');
+    expect(showToast).toHaveBeenCalledWith(m.bookings_wizard_hours_not_saved(), 'error');
+  });
+
   it('walks the three steps and creates the space in ONE call', async () => {
     const { onCreated } = open('assoc-1');
     expect(heading()).toBe(m.bookings_wizard_step_what());

@@ -6890,6 +6890,7 @@
   "bookings_personal_title": "Mes espaces",
   "bookings_personal_empty": "Aucun espace personnel pour l'instant.",
   "bookings_wizard_title": "Nouvel espace",
+  "bookings_wizard_hours_not_saved": "Espace créé, mais ses horaires n'ont pas pu être enregistrés. Réglez-les dans l'éditeur.",
   "bookings_wizard_skip": "Je règle tout moi-même",
   "bookings_wizard_steps_label": "Étapes de la création",
   "bookings_wizard_step_what": "C'est quoi ?",

@@ -6899,6 +6899,7 @@
   "bookings_personal_title": "My spaces",
   "bookings_personal_empty": "No personal space yet.",
   "bookings_wizard_title": "New space",
+  "bookings_wizard_hours_not_saved": "Space created, but its hours could not be saved. Set them in the editor.",
   "bookings_wizard_skip": "I'll set everything myself",
   "bookings_wizard_steps_label": "Creation steps",
   "bookings_wizard_step_what": "What is it?",
