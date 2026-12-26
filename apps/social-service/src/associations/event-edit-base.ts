@@ -32,6 +32,9 @@ function minute(value: Date | string | null | undefined): number | null {
  * a recurrence) never refuses an edit nobody contradicted, and an edit sending only the changed fields
  * cannot overwrite what it did not touch.
  *
+ * Texts are compared TRIMMED on both sides: the write trims what it stores, so a legacy untrimmed
+ * stored value must not read as a change the member never saw.
+ *
  * @throws ConflictException `EVENT_EDIT_STALE` when a named field changed since.
  */
 export function assertEventEditBase(
@@ -43,8 +46,12 @@ export function assertEventEditBase(
 ): void {
   if (!base) return;
   const stale: string[] = [];
-  if (base.title !== undefined && (ev.title ?? '') !== base.title) stale.push('title');
-  if (base.description !== undefined && (ev.description ?? '') !== (base.description ?? '')) {
+  if (base.title !== undefined && (ev.title ?? '').trim() !== base.title.trim())
+    stale.push('title');
+  if (
+    base.description !== undefined &&
+    (ev.description ?? '').trim() !== (base.description ?? '').trim()
+  ) {
     stale.push('description');
   }
   if (base.startsAt !== undefined && minute(ev.startsAt) !== minute(base.startsAt)) {

@@ -32,6 +32,12 @@ describe('assertEventEditBase', () => {
     ).not.toThrow();
   });
 
+  it('compares texts trimmed: a legacy untrimmed stored title is no change', () => {
+    expect(() =>
+      assertEventEditBase({ ...ev, title: '  Soiree ' }, { title: 'Soiree' })
+    ).not.toThrow();
+  });
+
   it('ignores a field the edit did not name (an organiser moved the date meanwhile)', () => {
     const moved = { ...ev, startsAt: new Date('2027-01-05T19:00:00.000Z') };
     expect(() => assertEventEditBase(moved, { title: 'Soiree' })).not.toThrow();
@@ -44,15 +50,16 @@ describe('assertEventEditBase', () => {
     ['endsAt', { endsAt: '2026-12-30T21:00:00.000Z' }],
     ['kind', { kind: 'break' }],
   ])('refuses with a typed 409 when %s changed since', (_name, base) => {
+    let thrown: unknown;
     try {
       assertEventEditBase(ev, base);
-      throw new Error('expected a refusal');
     } catch (e) {
-      expect(e).toBeInstanceOf(ConflictException);
-      expect((e as ConflictException).getResponse()).toMatchObject({
-        statusCode: 409,
-        code: EVENT_EDIT_STALE,
-      });
+      thrown = e;
     }
+    expect(thrown).toBeInstanceOf(ConflictException);
+    expect((thrown as ConflictException).getResponse()).toMatchObject({
+      statusCode: 409,
+      code: EVENT_EDIT_STALE,
+    });
   });
 });

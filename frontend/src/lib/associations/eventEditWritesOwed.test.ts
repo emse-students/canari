@@ -180,6 +180,20 @@ describe('planEventEdit', () => {
     ).toEqual({ kind: 'direct' });
   });
 
+  it('never owes a date of a recurring event (the server would drop it), but owes its text', () => {
+    const series = { ...original, recurrence: { freq: 'weekly' } as never };
+    expect(planEventEdit({ ...series, startsAt: '2027-01-02T19:00:00.000Z' }, series)).toEqual({
+      kind: 'direct',
+    });
+    expect(planEventEdit({ ...series, endsAt: '2027-01-02T21:00:00.000Z' }, series)).toEqual({
+      kind: 'direct',
+    });
+    expect(planEventEdit({ ...series, title: 'new' }, series)).toEqual({
+      kind: 'owed',
+      update: { title: 'new', base: { title: 'Soiree' } },
+    });
+  });
+
   it('sends nothing owed for the co-organisers when only the title changed', () => {
     const plan = planEventEdit({ ...original, title: 'z' }, original);
     expect(plan.kind === 'owed' && 'coOwnerIds' in plan.update).toBe(false);

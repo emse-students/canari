@@ -6,7 +6,8 @@
  * those fields alone, plus `base`: the value each one had when the form opened. The server refuses an
  * event that no longer holds them with a typed 409 `EVENT_EDIT_STALE` (`event-edit-base.ts`), so an edit
  * replayed days later never overwrites a date, a co-organiser or a recurrence an organiser changed
- * meanwhile, and never touches a field the member did not. An edit that changes anything else
+ * meanwhile, and never touches a field the member did not. A DATE of a recurring event is not owed
+ * either (the server ignores a date sent without its rule). An edit that changes anything else
  * (co-organisers, recurrence, registration, reach, form link, presentation) is NOT owed: it is sent
  * directly as before and told when the link is down.
  *
@@ -98,6 +99,16 @@ export function planEventEdit(
     }
   }
   if (changedPlain.length === 0) return { kind: 'none' };
+  // A STORED SERIES KEEPS ITS DATES AND ITS RULE FOR A PATCH WITHOUT `recurrence` (the server's
+  // `seriesDatesLocked`: it answers 200 and changes the text only), so an owed date change would be
+  // reported as sent and silently dropped. A date of a series is sent directly, with its rule.
+  if (
+    original.recurrence != null &&
+    (changedPlain.includes('startsAt') || changedPlain.includes('endsAt'))
+  ) {
+    console.log('[EVENT-OWED] a date of a recurring event is not owable, sent directly');
+    return { kind: 'direct' };
+  }
   const changed: Record<string, unknown> = {};
   const base: Record<string, unknown> = {};
   for (const key of changedPlain) {
