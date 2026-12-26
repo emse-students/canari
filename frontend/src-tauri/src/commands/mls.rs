@@ -919,6 +919,27 @@ pub(crate) async fn key_package_a_clef_privee(
     .map_err(|e| e.to_string())?
 }
 
+/// Whether a public key package lists the conversation-kind type: false for a pre-phase-1 package
+/// the server may still hold, which the one-time pool remint retires.
+#[tauri::command]
+pub(crate) async fn key_package_annonce_le_type_de_conversation(
+    key_package_bytes: Vec<u8>,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let manager_state = state.mls_manager.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let lock = manager_state
+            .lock()
+            .map_err(|_| "Failed to lock state".to_string())?;
+        let manager = crate::state::live_manager(&lock)?;
+        manager
+            .key_package_lists_conversation_kind(&key_package_bytes)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Mints a key package round - the last-resort fallback (republished while valid) and `count`
 /// one-time packages - and checkpoints the state that holds their private halves.
 ///

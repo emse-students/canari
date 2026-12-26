@@ -6430,6 +6430,8 @@ export abstract class BaseMlsService implements IMlsService {
       );
     }
 
+    await this.remintLegacyOneTimePool(published);
+
     if (orphanIds.length > 0) {
       const pruned = await this.delivery.pruneOwnPrekeys(orphanIds);
       // `false` is the refused or unreachable prune, already logged by the delivery api: no "purged" line.
@@ -6440,6 +6442,59 @@ export abstract class BaseMlsService implements IMlsService {
       }
     }
   }
+
+  /**
+   * ONE-TIME REMINT of the pre-phase-1 pool (`dm-marker-signed-in-the-group-context`): a one-time
+   * KeyPackage whose leaf capabilities lack the conversation-kind type cannot join a group carrying
+   * the marker, and the server keeps handing it out until it is gone. So when the server still
+   * lists one, the whole pool goes through {@link republishKeyMaterial} - the purge, the forget of
+   * exactly what the server confirmed deleting, then a fresh mint that lists the type.
+   *
+   * THE TRIGGER IS WHAT THE SERVER HOLDS, decided from each package's own bytes: no flag, no clock.
+   * That is what makes it idempotent (after the purge the server lists none, so the next
+   * connection does nothing) and keeps a locally held legacy bundle a peer already consumed, which
+   * the server no longer lists, from retriggering it forever. The static fallback is not touched
+   * here: a legacy one is simply not republished (`existing_last_resort_key_package`), a fresh one
+   * is minted, and the old bundle stays until it expires.
+   *
+   * Best-effort and logged: a refusal (a follower tab) or a failed purge leaves the pool for the next
+   * connection, which decides again from the server.
+   */
+  private async remintLegacyOneTimePool(
+    published: Array<{ id: string; keyPackage: Uint8Array }>
+  ): Promise<void> {
+    let legacy = 0;
+    for (const { keyPackage } of published) {
+      try {
+        if (!(await this.keyPackageListsConversationKind(keyPackage))) legacy++;
+      } catch (e) {
+        console.warn(
+          `[MLS] remint: a published prekey could not be read, counted as current: ${String(e).slice(0, 200)}`
+        );
+      }
+    }
+    if (legacy === 0) return;
+    const deviceKey = this.currentDeviceKeyB64;
+    if (!deviceKey) {
+      console.warn(
+        `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type but no device key is held yet; retried next connection`
+      );
+      return;
+    }
+    console.log(
+      `[MLS] remint: ${legacy}/${published.length} published prekey(s) predate the conversation-kind type - purging and minting a fresh pool`
+    );
+    try {
+      await this.republishKeyMaterial(deviceKey);
+    } catch (e) {
+      console.warn(
+        `[MLS] remint: the pool was not reminted this connection, the next one decides again: ${String(e).slice(0, 200)}`
+      );
+    }
+  }
+
+  /** Whether a public KeyPackage lists the conversation-kind type in its leaf capabilities. */
+  protected abstract keyPackageListsConversationKind(keyPackageBytes: Uint8Array): Promise<boolean>;
 
   /** True if the local keystore still holds the private key for the given public KeyPackage. */
   protected abstract keyPackageHasPrivate(keyPackageBytes: Uint8Array): Promise<boolean>;
