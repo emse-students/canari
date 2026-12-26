@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { guardedStorageRead } from '$lib/utils/browserStorage';
 
 /**
  * WHAT THE OS LETS THIS INSTALL'S NOTIFICATIONS DO - read through ONE typed command, reported to the
@@ -77,11 +78,13 @@ export function markPermissionPromptShown(): void {
 
 /** Whether the OS permission dialog was ever opened on this install; false when unreadable. */
 export function permissionPromptShown(): boolean {
-  try {
-    return localStorage.getItem(PROMPT_SHOWN_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return guardedStorageRead(
+    'Push',
+    'reading the permission-prompt mark',
+    'taken as never shown',
+    () => localStorage.getItem(PROMPT_SHOWN_KEY) === '1',
+    false
+  );
 }
 
 /**

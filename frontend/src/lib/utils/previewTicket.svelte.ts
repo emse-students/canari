@@ -1,5 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
+import { routineFailure, swallowed } from '$lib/utils/swallowed';
 
 /**
  * THE CLIENT HALF OF THE LINK-PREVIEW IMAGE TICKET.
@@ -78,8 +79,9 @@ export async function ensurePreviewTicket(): Promise<void> {
           '[previewTicket] the ticket answer carries no gifTicket - GIFs cannot be relayed'
         );
       }
-    } catch {
+    } catch (e) {
       // Offline, or no session - both leave the previous ticket in place and cost only an image.
+      swallowed('previewTicket', 'the preview ticket refresh', 'w', routineFailure)(e);
     } finally {
       inflight = null;
     }

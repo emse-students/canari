@@ -1,6 +1,6 @@
 import { swallowed } from '$lib/utils/swallowed';
 import { Log } from '$lib/utils/Log';
-import { guardedStorage } from '$lib/utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
 import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -309,18 +309,25 @@ const lastConnectedKey = ACCOUNT_KEY.lastConnected;
 type ConnectionRecord = { at: number; store: string | null | undefined };
 
 function readLastConnected(userId: string, deviceId: string): ConnectionRecord | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the last connection',
+    'taken as not connected recently; the sweep runs',
+    () => localStorage.getItem(lastConnectedKey(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(lastConnectedKey(userId, deviceId));
-    if (!raw) return null;
     const legacy = Number(raw);
     if (Number.isFinite(legacy)) return { at: legacy, store: undefined };
     const parsed = JSON.parse(raw) as Partial<{ at: unknown; store: unknown }>;
     const at = Number(parsed?.at);
     if (!Number.isFinite(at)) return null;
     return { at, store: typeof parsed.store === 'string' ? parsed.store : null };
-  } catch {
-    // Unreadable storage is not "connected recently" - fall through to sweeping, which is the
+  } catch (e) {
+    // An unreadable record is not "connected recently" - fall through to sweeping, which is the
     // answer that cannot lose a message.
+    Log.w('historyReconcile', 'the last-connection record is malformed - ignored', String(e));
     return null;
   }
 }
@@ -452,9 +459,15 @@ function readOpenSweepRecord(
   store: string | null,
   now: number
 ): OpenSweep | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the open sweep',
+    'taken as no sweep open; the sweep starts again',
+    () => localStorage.getItem(ACCOUNT_KEY.openSweep(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(ACCOUNT_KEY.openSweep(userId, deviceId));
-    if (!raw) return null;
     const held = JSON.parse(raw) as Partial<OpenSweep>;
     // A sweep owed for another store is another sweep: nothing in it is evidence about this one.
     if (held.store !== store || !Array.isArray(held.groupIds)) return null;
@@ -470,7 +483,8 @@ function readOpenSweepRecord(
       groupIds: held.groupIds,
       attempts: held.attempts && typeof held.attempts === 'object' ? held.attempts : {},
     };
-  } catch {
+  } catch (e) {
+    Log.w('historyReconcile', 'the open-sweep record is malformed - ignored', String(e));
     return null;
   }
 }
@@ -592,9 +606,15 @@ function readAuditRecord(
   deviceId: string,
   store?: string | null
 ): AuditRecord | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the audit record',
+    'taken as owed; the audit runs again',
+    () => localStorage.getItem(auditKey(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(auditKey(userId, deviceId));
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuditRecord>;
     // A record from an EARLIER generation is not a weaker record, it is a record of a different
     // question - discarding it is what makes a bump mean "ask everyone again".
@@ -606,9 +626,10 @@ function readAuditRecord(
       groupIds: Array.isArray(parsed.groupIds) ? parsed.groupIds : [],
       store: written,
     };
-  } catch {
-    // Unreadable or malformed storage owes the audit, for the same reason unreadable storage sweeps:
-    // it is the answer that cannot leave a conversation unrepaired.
+  } catch (e) {
+    // A malformed record owes the audit, for the same reason unreadable storage sweeps: it is the
+    // answer that cannot leave a conversation unrepaired.
+    Log.w('historyReconcile', 'the audit record is malformed - the audit is owed', String(e));
     return null;
   }
 }

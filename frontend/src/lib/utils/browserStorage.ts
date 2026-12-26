@@ -49,6 +49,29 @@ function speaksAt(n: number): boolean {
 }
 
 /**
+ * Counts one failed storage call and says so: on the first occurrence of each (tag, what, fault),
+ * then with a running count on the 10th, 100th, 1000th... Shared by {@link guardedStorage} and
+ * {@link guardedStorageRead}. The line carries the error NAME only (see `guardedStorage`).
+ */
+function reportStorageFault(
+  tag: string,
+  what: string,
+  consequence: string,
+  cause: unknown,
+  lossLevel: 'd' | 'w'
+): void {
+  const error = new BrowserStorageError(what, cause);
+  const key = `${tag}|${what}|${error.fault}`;
+  const n = (counts.get(key) ?? 0) + 1;
+  counts.set(key, n);
+  if (!speaksAt(n)) return;
+  const name = cause instanceof Error ? cause.name : typeof cause;
+  const line = `${what} not done (${error.fault}${n > 1 ? `, ${n} times` : ''}) - ${consequence}`;
+  if (error.fault === 'unavailable' && lossLevel === 'd') Log.d(tag, line, name);
+  else Log.w(tag, line, name);
+}
+
+/**
  * Runs one storage operation and answers whether it completed. A throw is classified, typed as a
  * {@link BrowserStorageError} and LOGGED: on the first occurrence of each (tag, what, fault), then
  * with a running count on the 10th, 100th, 1000th..., so a 4 s heartbeat on a full disk is not a
@@ -68,19 +91,58 @@ export function guardedStorage(
   op: () => void,
   lossLevel: 'd' | 'w' = 'd'
 ): boolean {
+  return guardedStorageRead(
+    tag,
+    what,
+    consequence,
+    () => {
+      op();
+      return true;
+    },
+    false,
+    lossLevel
+  );
+}
+
+/**
+ * The read twin of {@link guardedStorage}: answers what `op` returned, or `fallback` when the
+ * storage call threw. The throw is classified and logged exactly as `guardedStorage` does (once
+ * per cause, a count on the 10th, never the message), so a read that falls back leaves a line
+ * instead of passing for "nothing stored". Never throws.
+ */
+export function guardedStorageRead<T>(
+  tag: string,
+  what: string,
+  consequence: string,
+  op: () => T,
+  fallback: T,
+  lossLevel: 'd' | 'w' = 'd'
+): T {
   try {
-    op();
-    return true;
+    return op();
   } catch (cause) {
-    const error = new BrowserStorageError(what, cause);
-    const key = `${tag}|${what}|${error.fault}`;
-    const n = (counts.get(key) ?? 0) + 1;
-    counts.set(key, n);
-    if (!speaksAt(n)) return false;
-    const name = cause instanceof Error ? cause.name : typeof cause;
-    const line = `${what} not done (${error.fault}${n > 1 ? `, ${n} times` : ''}) - ${consequence}`;
-    if (error.fault === 'unavailable' && lossLevel === 'd') Log.d(tag, line, name);
-    else Log.w(tag, line, name);
-    return false;
+    reportStorageFault(tag, what, consequence, cause, lossLevel);
+    return fallback;
   }
+}
+
+/**
+ * `sessionStorage` when the page may use it, else `null`. Reading the global itself can throw
+ * (`SecurityError` under blocked site data), so the access is touched here and a refusal is
+ * classified and logged like any storage fault; an engine with no `sessionStorage` at all is
+ * simply `null`, a fact of the platform and not a fault.
+ */
+export function sessionStorageOrNull(tag: string): Storage | null {
+  return guardedStorageRead<Storage | null>(
+    tag,
+    'opening sessionStorage',
+    'running without per-tab storage',
+    () => {
+      if (typeof sessionStorage === 'undefined') return null;
+      // Touch it: a denied storage throws on ACCESS, and some engines only on the first call.
+      sessionStorage.getItem('');
+      return sessionStorage;
+    },
+    null
+  );
 }

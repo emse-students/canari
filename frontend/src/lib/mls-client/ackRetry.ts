@@ -1,4 +1,6 @@
 import { assertAnsweredByApi } from '$lib/utils/apiJson';
+import { guardedStorageRead } from '$lib/utils/browserStorage';
+import { Log } from '$lib/utils/Log';
 
 const PENDING_ACK_STORAGE_KEY = 'canari_pending_message_acks';
 const ACK_BACKOFF_MS = [500, 2000, 5000] as const;
@@ -30,11 +32,18 @@ interface PendingAckPayload {
 /** Reads persisted ACK ids from sessionStorage (survives reload). */
 export function readPersistedPendingAcks(): PendingAckPayload | null {
   if (typeof sessionStorage === 'undefined') return null;
+  const raw = guardedStorageRead(
+    'ackRetry',
+    'reading the pending acks',
+    'none are re-sent after this reload; the server re-delivers them',
+    () => sessionStorage.getItem(PENDING_ACK_STORAGE_KEY),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(PENDING_ACK_STORAGE_KEY);
-    if (!raw) return null;
     return JSON.parse(raw) as PendingAckPayload;
-  } catch {
+  } catch (e) {
+    Log.w('ackRetry', 'the persisted pending acks are not JSON - dropped', String(e).slice(0, 120));
     return null;
   }
 }

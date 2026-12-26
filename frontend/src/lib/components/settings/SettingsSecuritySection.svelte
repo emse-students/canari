@@ -128,8 +128,9 @@
         if (!cancelled) {
           deviceCount = devices.length;
         }
-      } catch {
-        // MLS not ready yet
+      } catch (e) {
+        // The device list is a nicety: the count stays unknown, and the reason is in the log.
+        appendLog(`[SETTINGS] the device count could not be read: ${String(e)}`);
       }
     }
     const cleanup = createPausableInterval(() => void poll(), 30_000);
