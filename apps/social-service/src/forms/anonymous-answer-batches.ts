@@ -151,6 +151,16 @@ export const SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET: readonly string[] = [
   'seats',
   'seatNames',
   'earlyBirdPercent',
+  // An anonymous form takes no money, so no payment in two times (`assertDepositConfig`): none of the deposit's
+  // columns is ever written on such an answer.
+  'depositCents',
+  'depositPaidAt',
+  'balanceRequestedAt',
+  'balancePaidAt',
+  'balanceReminderNotifiedAt',
+  'balanceRecordedAt',
+  'depositOrderRef',
+  'depositVendorToken',
   // A manager's review (G-REVIEW) is refused on an anonymous form (`FORM_REVIEW_ANONYMOUS`): no joined
   // answer is ever reviewed, and a status would single one answer out.
   'reviewStatus',

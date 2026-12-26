@@ -677,6 +677,22 @@ export class FormsController {
   }
 
   /**
+   * PAYS THE BALANCE OF THE CALLER'S OWN ANSWER PAID IN TWO TIMES (`FormsService.payBalance`, G-DEPOSIT):
+   * a new Lydia request for what remains after the deposit. Only the submitter; another person's
+   * answer is a 404. Answers what a submit answers (`checkoutUrl`, or `alreadyPaid`).
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post('submissions/:submissionId/pay-balance')
+  @HttpCode(200)
+  payBalance(
+    @Param('submissionId') submissionId: string,
+    @Headers('x-user-id') xUserId: string,
+    @Body() dto: ResumePaymentDto
+  ) {
+    return this.service.payBalance(submissionId, xUserId, dto);
+  }
+
+  /**
    * SETTLES THE CALLER'S OWN FAILED CARD PAYMENT IN PERSON INSTEAD ("Payer en direct",
    * `FormsService.switchToCash`, owner decision of 2026-11-23): the same answer, its online request
    * settled at Lydia first, now waits for cash until the form's deadline. Only the submitter: a

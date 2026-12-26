@@ -505,6 +505,66 @@ maybe('Lydia refunds against PostgreSQL', () => {
     expect((await refundOf(record.id))[0].sideEffect).toBe('seat-freed');
   });
 
+  it('a payment in two times: each part is refunded through ITS OWN request, and the seat is freed with the last part', async () => {
+    const { record: deposit, submission, buyer, formId } = await formPayment(false, 3000);
+    const depositRef = `form:${submission.id}:de000001`;
+    const balanceRef = `form:${submission.id}:ba000001`;
+    // The answer's own order_ref is the LAST request's (the balance's); each record names its own.
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "lydiaOrderRef" = $2 WHERE id = $1`,
+      [submission.id, balanceRef]
+    );
+    await ds.query(
+      `UPDATE purchase_records SET "lydiaOrderRef" = $2, "lydiaVendorToken" = $3 WHERE id = $1`,
+      [deposit.id, depositRef, VENDOR]
+    );
+    const balance = await ds.getRepository(PurchaseRecord).save(
+      ds.getRepository(PurchaseRecord).create({
+        userId: buyer,
+        source: 'form',
+        formId,
+        submissionId: submission.id,
+        amountCents: 7000,
+        paymentMethod: 'online',
+        status: 'paid',
+        associationId: ASSO,
+        productName: 'Trip',
+        lydiaOrderRef: balanceRef,
+        lydiaVendorToken: VENDOR,
+      })
+    );
+    const statusOfAnswer = async () =>
+      (await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [submission.id]))[0]
+        .paymentStatus;
+
+    await service.refund(ASSO, deposit.id, MANAGER, total());
+    const [, first] = post.mock.calls[0] as [string, { orderRef: string; amountCents: number }];
+    expect(first).toMatchObject({ orderRef: depositRef, amountCents: 3000 });
+    // The other part is still held: the answer keeps its seat.
+    expect(await statusOfAnswer()).toBe('paid');
+    expect((await refundOf(deposit.id))[0].sideEffect).toBe('part-refunded-seat-kept');
+
+    await service.refund(ASSO, balance.id, MANAGER, total());
+    const [, second] = post.mock.calls[1] as [string, { orderRef: string; amountCents: number }];
+    expect(second).toMatchObject({ orderRef: balanceRef, amountCents: 7000 });
+    expect(await statusOfAnswer()).toBe('refunded');
+    expect((await refundOf(balance.id))[0].sideEffect).toBe('seat-freed');
+  });
+
+  it('a TOTAL refund of the DEPOSIT alone, the balance never paid, frees the seat of a paid_deposit answer', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "paymentStatus" = 'paid_deposit' WHERE id = $1`,
+      [submission.id]
+    );
+    await service.refund(ASSO, record.id, MANAGER, total());
+    const [after] = await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [
+      submission.id,
+    ]);
+    expect(after.paymentStatus).toBe('refunded');
+    expect((await refundOf(record.id))[0].sideEffect).toBe('seat-freed');
+  });
+
   it('a TOTAL refund of a form answer gives the freed seat to the first in line, told after its commit', async () => {
     const { record, submission } = await formPayment(false);
     await ds.query(`UPDATE forms SET "maxSubmissions" = 1 WHERE id = $1`, [submission.formId]);

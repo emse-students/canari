@@ -200,11 +200,16 @@ export async function promoteWaitingRow(
   plan: PromotionPlan
 ): Promise<PromotedAnswer> {
   if (plan.paidRowId) {
-    const converted = await manager.update(
-      Submission,
-      { id: plan.paidRowId, paymentStatus: 'paid_over_capacity' },
-      { paymentStatus: 'paid', promotedAt: () => 'now()' }
-    );
+    // A payment in two times whose balance is unpaid becomes `paid_deposit`, not `paid`: the money that
+    // landed is the deposit (`form-instalments.ts`), and the balance is still asked.
+    const [convertedRows] = (await manager.query(
+      `UPDATE submissions SET "paymentStatus" =
+              CASE WHEN "depositCents" IS NOT NULL AND "balancePaidAt" IS NULL THEN 'paid_deposit' ELSE 'paid' END,
+              "promotedAt" = now()
+        WHERE id = $1 AND "paymentStatus" = 'paid_over_capacity' RETURNING id`,
+      [plan.paidRowId]
+    )) as [Array<{ id: string }>, number];
+    const converted = { affected: convertedRows.length };
     const left = await manager.delete(Submission, { id: row.id, paymentStatus: WAITING });
     if (converted.affected !== 1 || left.affected !== 1) {
       throw new Error(

@@ -93,6 +93,11 @@ describe('FormsService - the seat a pending payment holds', () => {
     cashExpiresAt?: Date | null;
     cashReminderDueAt?: Date | null;
     cashReminderNotifiedAt?: Date | null;
+    /** The deposit frozen with the answer (migration 256) and where its two payments stand. */
+    depositCents?: number | null;
+    depositPaidAt?: Date | null;
+    balanceRequestedAt?: Date | null;
+    balancePaidAt?: Date | null;
   };
   type Flag = 'cotisationGrantedAt' | 'purchaseRecordedAt' | 'organiserNotifiedAt';
   /** What a payment resume writes when it reopens a released answer (`resumePayment`). */
@@ -136,6 +141,8 @@ describe('FormsService - the seat a pending payment holds', () => {
     allowOnlinePayment?: boolean;
     /** An anonymous form (it takes no money); default false. */
     anonymous?: boolean;
+    /** The deposit per seat of a payment in two times (G-DEPOSIT); default none. */
+    depositCents?: number | null;
   }) {
     let now = T0;
     // A seeded row naming a request was issued to the form's Business ('vendor'), as `submit` writes.
@@ -151,6 +158,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       title: 'Gala',
       maxSubmissions: opts.maxSubmissions,
       maxSeatsPerAnswer: opts.maxSeatsPerAnswer ?? 1,
+      depositCents: opts.depositCents ?? null,
       associationId: 'asso1',
       grantsCotisation: opts.grantsCotisation ?? true,
       cotisationVariantKey: null,
@@ -722,7 +730,14 @@ describe('FormsService - the seat a pending payment holds', () => {
     it('counts every other seat-holding state whatever its age', () => {
       const branches = seatHoldingWhere('f1').map((clause) => clause.paymentStatus);
       // `payment_due`: a waiting answer promoted on a paid form, held by the online hold (waitlist.ts).
-      expect(branches).toEqual(['paid', 'free', 'pending', 'pending_cash', 'payment_due']);
+      expect(branches).toEqual([
+        'paid',
+        'paid_deposit',
+        'free',
+        'pending',
+        'pending_cash',
+        'payment_due',
+      ]);
     });
   });
 
@@ -4924,6 +4939,82 @@ describe('FormsService - the seat a pending payment holds', () => {
       jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
       await service.submit('f1', { userId: 'u1', answers: {} } as any).catch(() => undefined);
       expect(associationsService.revertLydiaReadinessAfterRefusal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a payment in two times at the send (G-DEPOSIT, form-instalments.ts)', () => {
+    const plan = (over: Partial<Parameters<typeof makeStore>[0]> = {}) =>
+      makeStore({
+        maxSubmissions: 10,
+        basePrice: 10000,
+        depositCents: 3000,
+        grantsCotisation: false,
+        provider: 'lydia',
+        rows: [],
+        ...over,
+      });
+    const asked = (core: ReturnType<typeof makeStore>['core']) =>
+      core.calls
+        .filter((c) => c.route === 'create-checkout-session')
+        .map((c) => c.body.lineItems[0].price_data.unit_amount);
+
+    it('asks the DEPOSIT at the send and freezes it, with the whole total, on the row', async () => {
+      const { service, rows, core } = plan();
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([3000]);
+      expect(rows[0]).toMatchObject({
+        totalPaid: 10000,
+        depositCents: 3000,
+        paymentStatus: 'pending',
+      });
+    });
+
+    it('multiplies the deposit by the seats, as the total', async () => {
+      const { service, rows, core } = plan({ maxSeatsPerAnswer: 3 });
+      await service.submit('f1', {
+        userId: 'u1',
+        answers: {},
+        seats: 2,
+        seatNames: ['Guest'],
+      } as any);
+      expect(asked(core)).toEqual([6000]);
+      expect(rows[0]).toMatchObject({ totalPaid: 20000, depositCents: 6000 });
+    });
+
+    it('asks the whole total, with no deposit on the row, when the plan would leave a part under the minimum', async () => {
+      const { service, rows, core } = plan({ basePrice: 3049 });
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([3049]);
+      expect(rows[0].depositCents).toBeNull();
+    });
+
+    it('is untouched on a form with no plan', async () => {
+      const { service, rows, core } = plan({ depositCents: null });
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([10000]);
+      expect(rows[0].depositCents).toBeNull();
+    });
+
+    it('resumes with the deposit FROZEN on the answer, never the form as edited since', async () => {
+      const { service, core, form } = plan({
+        rows: [
+          row({
+            id: 'ans',
+            paymentStatus: 'expired',
+            paymentRequestedAt: ago(2 * HOLD_MS),
+            paymentRequestId: '555',
+            stripeSessionId: 'uuid-old',
+            lines: null,
+            priceLockedItemIds: [],
+            totalPaid: 10000,
+            depositCents: 3000,
+          }),
+        ],
+      });
+      core.cancelAnswer = 'cancelled';
+      form.depositCents = 9000;
+      await service.resumePayment('ans', 'u1', { payerEmail: 'payer@example.org' });
+      expect(asked(core)).toEqual([3000]);
     });
   });
 });

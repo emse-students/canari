@@ -122,6 +122,10 @@ export interface CreateFormPayload {
   earlyBirdPercent?: number | null;
   /** ISO 8601 - the early-bird price ends at this instant; null clears it. */
   earlyBirdEndsAt?: string | null;
+  /** Payment in two times (migration 256): the deposit per seat in cents, with the balance date; null for one payment. */
+  depositCents?: number | null;
+  /** ISO 8601 - the balance is due before this instant; movable, read live. */
+  balanceDueAt?: string | null;
   /**
    * A limited form's waiting list (migration 183, owner decision of 2026-11-23): past the capacity,
    * a member's answer waits in line and a freed place registers the first.
@@ -742,6 +746,27 @@ export async function resumeSubmissionPayment(
   return res.json();
 }
 
+/**
+ * ASKS THE BALANCE of the caller's own answer paid in two times (G-DEPOSIT): a new Lydia request
+ * for what the deposit left, handed to Lydia like a checkout. The server owns the amount and the
+ * rules; a refusal carries its typed `code` (`FORM_BALANCE_NOT_DUE`, `PAYMENT_IN_PROGRESS`...).
+ */
+export async function payBalance(
+  submissionId: string,
+  payload: { payerEmail?: string; successUrl?: string; cancelUrl?: string }
+): Promise<{ submissionId: string; checkoutUrl?: string; alreadyPaid?: boolean }> {
+  const res = await apiFetch(
+    `${socialUrl()}/api/forms/submissions/${encodeURIComponent(submissionId)}/pay-balance`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw await refusal(res, 'Failed to pay the balance');
+  return res.json();
+}
+
 /** What a switch to cash answers: the answer now waits for cash, or its card payment landed. */
 export interface CashSwitchReply {
   submissionId: string;
@@ -819,6 +844,11 @@ export interface Submission {
   seats?: number;
   /** The other guests' names, one per extra seat; null for one seat. */
   seatNames?: string[] | null;
+  /** The deposit this answer owes up front, frozen at its send (migration 256); null for one payment. */
+  depositCents?: number | null;
+  /** When the deposit landed, and when the balance did (ISO); null until each. */
+  depositPaidAt?: string | null;
+  balancePaidAt?: string | null;
   /** The early-bird percent this answer was charged under, frozen at its send; null if none. */
   earlyBirdPercent?: number | null;
   /** The manager's review of this answer (migration 252): null while not reviewed. */
@@ -1099,6 +1129,9 @@ export interface ExportLabels {
   /** Headers of the payment-method and payment-reference columns, written on a paid form (G-EXPORT). */
   method: string;
   reference: string;
+  /** Headers of the deposit and balance-left columns, written on a form paid in two times (G-DEPOSIT). */
+  deposit?: string;
+  balanceLeft?: string;
   /** What each stored payment method reads as (`online`, `cash`). */
   methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
@@ -1169,6 +1202,8 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     comment: m.form_export_col_comment(),
     method: m.form_export_col_method(),
     reference: m.form_export_col_reference(),
+    deposit: m.form_deposit_column(),
+    balanceLeft: m.form_balance_left_column(),
     methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),

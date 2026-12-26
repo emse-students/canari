@@ -273,6 +273,42 @@ export class Submission {
   earlyBirdPercent: number | null;
 
   /**
+   * The deposit THIS answer owes, frozen when it was sent (migration 256, `form-instalments.ts`):
+   * null = paid in one time; the balance is `totalPaid - depositCents`. A `paid_deposit` row holds
+   * its seat with the balance unpaid.
+   */
+  @Column({ type: 'integer', nullable: true })
+  depositCents: number | null;
+
+  /** When the deposit's payment landed (`markPaid`); null until then. */
+  @Column({ type: 'timestamptz', nullable: true })
+  depositPaidAt: Date | null;
+
+  /** When the balance's request was issued; null while it was never asked. Names the row's request as the balance's. */
+  @Column({ type: 'timestamptz', nullable: true })
+  balanceRequestedAt: Date | null;
+
+  /** When the balance's payment landed (`markPaid`); the answer is `paid` from then. */
+  @Column({ type: 'timestamptz', nullable: true })
+  balancePaidAt: Date | null;
+
+  /** The claim of the ONE notice before the form's balance date: set when told, released if it failed. */
+  @Column({ type: 'timestamptz', nullable: true })
+  balanceReminderNotifiedAt: Date | null;
+
+  /** The claim of the balance's purchase record (`purchaseRecordedAt` is the deposit's). */
+  @Column({ type: 'timestamptz', nullable: true })
+  balanceRecordedAt: Date | null;
+
+  /** The order_ref of the DEPOSIT's request, copied when it settled (the balance request replaces the row's own). */
+  @Column({ type: 'varchar', length: 64, nullable: true, select: false })
+  depositOrderRef: string | null;
+
+  /** The Business the DEPOSIT's request was issued to, copied when it settled. */
+  @Column({ type: 'varchar', length: 256, nullable: true, select: false })
+  depositVendorToken: string | null;
+
+  /**
    * A manager's review of this answer (migration 252, `answer-review.ts`): `shortlisted`,
    * `accepted` or `rejected`, NULL while not reviewed. Never in a view the submitter reads.
    */

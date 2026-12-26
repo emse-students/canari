@@ -79,6 +79,12 @@ export function providerRefusalMessage(err: unknown, guest = false): string | nu
   if (err instanceof SocialApiError && err.code === PAYMENT_NOT_SWITCHABLE) {
     return m.form_payment_not_switchable();
   }
+  if (err instanceof SocialApiError && err.code === FORM_BALANCE_NOT_DUE) {
+    return m.form_balance_not_due();
+  }
+  if (err instanceof SocialApiError && err.code === FORM_DEPOSIT_CONFIG) {
+    return m.form_deposit_config_refused();
+  }
   if (err instanceof SocialApiError && err.code === FORM_CASH_NOT_OFFERED) {
     return m.form_cash_not_offered();
   }
@@ -392,6 +398,12 @@ const PAYMENT_NOT_SWITCHABLE = 'PAYMENT_NOT_SWITCHABLE';
  * guest, takes it with no deadline (`payment-cash-switch.ts`).
  */
 const FORM_CASH_NOT_OFFERED = 'FORM_CASH_NOT_OFFERED';
+
+/** The body `code` of the 409 a balance request gets on an answer with no balance to ask (`form-instalments.ts`). */
+const FORM_BALANCE_NOT_DUE = 'FORM_BALANCE_NOT_DUE';
+
+/** The body `code` of the 400 a form save gets when its payment plan fits no form (`form-instalments.ts`). */
+const FORM_DEPOSIT_CONFIG = 'FORM_DEPOSIT_CONFIG';
 
 /**
  * The body `code` of the 409 a manager's cash validation gets on an answer paid ONLINE meanwhile (a

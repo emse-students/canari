@@ -25,7 +25,7 @@ export interface PaymentMethodRow {
 /** The method words an export can carry, by key. */
 export type PaymentMethodKey = 'cash' | 'online';
 
-const MONEY_LANDED = new Set(['paid', 'paid_over_capacity', 'refunded']);
+const MONEY_LANDED = new Set(['paid', 'paid_deposit', 'paid_over_capacity', 'refunded']);
 
 /** The method of a row, or `null` when none applies (see the header). */
 export function paymentMethodOf(row: PaymentMethodRow): PaymentMethodKey | null {

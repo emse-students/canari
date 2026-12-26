@@ -29,10 +29,14 @@ import { LydiaReconciliationService } from './lydia-reconciliation.service';
 import { FormWaitlistNoticeService } from './waitlist-notice.service';
 import type { NotificationType } from '../push/notification-client-floor';
 import type { DueCashReminder } from './cash-reminder';
+import type { DueBalanceReminder } from './balance-reminder';
 import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
+
+/** The bell row of the one notice before the balance of a payment in two times is due (`balance-reminder.ts`). */
+export const FORM_BALANCE_DUE_TYPE = 'form_balance_due';
 
 /** Retention durations for unbounded-growth data tables. */
 const GC_NOTIFICATION_DAYS = 90;
@@ -277,6 +281,7 @@ export class FormReminderScheduler {
   @Cron('0 * * * *')
   async expireStaleCashPayments() {
     await this.remindExpiringCashPayments();
+    await this.remindBalancesDue();
     try {
       const count = await this.formsService.expireStalecashPayments();
       if (count > 0) {
@@ -338,6 +343,59 @@ export class FormReminderScheduler {
       }
     }
     if (due.length > 0) this.logger.log(`[CASH] reminders: ${told} sent of ${due.length} due`);
+  }
+
+  /**
+   * One bell row per answer whose balance (a payment in two times, `balance-reminder.ts`) is due soon:
+   * CLAIMED on the row first (`claimBalanceReminder`), written, and RELEASED when writing it failed so
+   * the next run retries - one notice, never two. A try per row. No push: the row opens the form,
+   * where the answer and its "Pay the balance" button are.
+   */
+  async remindBalancesDue(): Promise<void> {
+    let due: DueBalanceReminder[];
+    try {
+      due = await this.formsService.dueBalanceReminders();
+    } catch (e: unknown) {
+      this.logger.warn('[BALANCE] could not read the balance reminders due', e);
+      return;
+    }
+    let told = 0;
+    for (const r of due) {
+      try {
+        if (!(await this.formsService.claimBalanceReminder(r.submissionId))) continue;
+      } catch (e: unknown) {
+        this.logger.warn(`[BALANCE] reminder claim failed for ${r.submissionId}`, e);
+        continue;
+      }
+      try {
+        await this.notifications.createNotification({
+          recipientId: r.userId,
+          type: FORM_BALANCE_DUE_TYPE,
+          postId: r.formId,
+          ...this.formReminderActor(r),
+          text: r.formTitle ?? '',
+          skipPush: true,
+        });
+        told++;
+        this.logger.log(
+          `[BALANCE] reminder sent: userId=${r.userId.slice(0, 8)} submission=${r.submissionId.slice(0, 8)}`
+        );
+      } catch (e: unknown) {
+        this.logger.error(
+          `[BALANCE] reminder NOT written for ${r.submissionId} - released for the next run`,
+          e
+        );
+        await this.formsService
+          .releaseBalanceReminder(r.submissionId)
+          .catch((err: unknown) =>
+            this.logger.error(
+              `[BALANCE] reminder release failed for ${r.submissionId}: the member will not be told`,
+              err
+            )
+          );
+      }
+    }
+    if (due.length > 0) this.logger.log(`[BALANCE] reminders: ${told} sent of ${due.length} due`);
   }
 
   /** Set while `expireStalePendingPayments` runs, so a slow run is not overlapped by the next tick. */

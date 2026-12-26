@@ -31,6 +31,11 @@ const SUBMITTER_FIELDS = [
   'seats',
   'seatNames',
   'earlyBirdPercent',
+  // Payment in two times (migration 256, `form-instalments.ts`): the deposit frozen with the answer and
+  // when each part landed - what the page says is paid and what remains.
+  'depositCents',
+  'depositPaidAt',
+  'balancePaidAt',
 ] as const;
 
 /**

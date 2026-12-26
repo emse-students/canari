@@ -227,6 +227,17 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { resolveCheckoutCallbackUrl } from '../common/checkout-callback-url';
 import { withSubmissionReturnKey } from './return-url-key';
 import { formOrderRef } from './form-order-ref';
+import { BALANCE_REMINDER_DUE_SQL, type DueBalanceReminder } from './balance-reminder';
+import {
+  amountDueNow,
+  assertDepositConfig,
+  balanceAskable,
+  balanceOf,
+  depositFor,
+  paidSoFar,
+  phaseOf,
+  statusForLandedPayment,
+} from './form-instalments';
 import { requestAccountOf } from './request-account';
 import {
   GUEST_RECEIPT_NOT_FOUND,
@@ -578,7 +589,11 @@ export interface SubmitClient {
 type FormItemLike = AnswerQuestion & AnswerFormatRule & { id: string; label: string };
 
 /** The durable flags a landed payment's effects are claimed through (migrations 084 and 102). */
-type FulfilmentFlag = 'cotisationGrantedAt' | 'purchaseRecordedAt' | 'organiserNotifiedAt';
+type FulfilmentFlag =
+  | 'cotisationGrantedAt'
+  | 'purchaseRecordedAt'
+  | 'balanceRecordedAt'
+  | 'organiserNotifiedAt';
 
 /** The 400 refusing a create's idempotency key on an edit. */
 export const FORM_CREATE_KEY_ON_EDIT = 'FORM_CREATE_KEY_ON_EDIT';
@@ -1214,6 +1229,7 @@ export class FormsService {
     this.assertFormOptionsCoherent(input);
     this.assertPublicConfigValid(input);
     assertSeatsAndEarlyBirdConfig(input);
+    assertDepositConfig(input);
     assertMultipleChoiceGridOneGroup(
       input.priceMatrix as PriceMatrix | null | undefined,
       (input.items ?? []) as PricedItem[]
@@ -2227,8 +2243,13 @@ export class FormsService {
         input.earlyBirdEndsAt !== undefined ? input.earlyBirdEndsAt : form.earlyBirdEndsAt,
       earlyBirdPercent:
         input.earlyBirdPercent !== undefined ? input.earlyBirdPercent : form.earlyBirdPercent,
+      // The deposit plan, as the form WILL be saved (`!== undefined`: an explicit null clears it).
+      depositCents: input.depositCents !== undefined ? input.depositCents : form.depositCents,
+      balanceDueAt: input.balanceDueAt !== undefined ? input.balanceDueAt : form.balanceDueAt,
+      associationId: input.associationId ?? form.associationId,
     } as CreateFormDto & { anonymous: boolean };
     assertSeatsAndEarlyBirdConfig(effective);
+    assertDepositConfig(effective);
     this.assertFormOptionsCoherent(effective, form as unknown as CreateFormDto);
     this.assertPublicConfigValid(effective);
     const keptSplits = assertMultipleChoiceGridOneGroup(
@@ -2966,7 +2987,8 @@ export class FormsService {
    * if it failed, so the next replay of the same payment retries exactly what is missing. No clock.
    */
   private async fulfilPayment(
-    submission: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentStatus'>,
+    submission: Pick<Submission, 'id' | 'formId' | 'userId' | 'totalPaid' | 'paymentStatus'> &
+      Partial<Pick<Submission, 'depositCents' | 'depositPaidAt' | 'balancePaidAt'>>,
     seatGiven: boolean,
     how: {
       grantedBy: string;
@@ -3021,56 +3043,120 @@ export class FormsService {
         grant = granted;
       }
     }
-    if (
-      form.associationId &&
-      submission.totalPaid > 0 &&
-      (await this.claimFulfilment(submission.id, 'purchaseRecordedAt'))
-    ) {
-      try {
-        const delivered = await this.formTierDelivered(form, submission, seatGiven, grant);
-        // The Business the answer's request was issued to (migration 169): kept on the record, so
-        // the payment keeps it if the answer is ever deleted. `select: false` on the answer.
-        const lydiaVendorToken =
-          how.paymentMethod === 'online'
-            ? ((
-                (await this.submissionRepo.findOne({
+    // The money that landed, part by part (`form-instalments.ts`): an answer paid in one time has ONE
+    // part, its whole total; one paid in two times has the deposit once it landed and the balance once
+    // it landed, each recorded ONCE under its own claim and its own order_ref, so each is refunded
+    // through its own request.
+    if (form.associationId && submission.totalPaid > 0) {
+      for (const part of this.landedParts(submission)) {
+        if (!(await this.claimFulfilment(submission.id, part.flag))) continue;
+        try {
+          const delivered = await this.formTierDelivered(form, submission, seatGiven, grant);
+          // The Business the part's request was issued to (migration 169): kept on the record, so
+          // the payment keeps it if the answer is ever deleted. `select: false` on the answer.
+          const refs =
+            how.paymentMethod === 'online'
+              ? ((await this.submissionRepo.findOne({
                   where: { id: submission.id },
-                  select: { id: true, lydiaVendorToken: true },
-                })) ?? null
-              )?.lydiaVendorToken ?? null)
-            : null;
-        if (how.paymentMethod === 'online' && !lydiaVendorToken) {
-          // Since migration 120 every issued request writes it: an online payment without one is
-          // a writer that skipped it, and the platform's flux will count this payment nowhere.
-          this.logger.error(
-            `[PurchaseRecord] submission ${submission.id}: online payment recorded with NO Business ` +
-              '(lydiaVendorToken) - counted nowhere by the Lydia flux'
+                  select: {
+                    id: true,
+                    lydiaVendorToken: true,
+                    lydiaOrderRef: true,
+                    depositVendorToken: true,
+                    depositOrderRef: true,
+                  },
+                })) ?? null)
+              : null;
+          const lydiaVendorToken =
+            (part.deposit ? refs?.depositVendorToken : refs?.lydiaVendorToken) ?? null;
+          if (how.paymentMethod === 'online' && !lydiaVendorToken) {
+            // Since migration 120 every issued request writes it: an online payment without one is
+            // a writer that skipped it, and the platform's flux will count this payment nowhere.
+            this.logger.error(
+              `[PurchaseRecord] submission ${submission.id}: online payment recorded with NO Business ` +
+                '(lydiaVendorToken) - counted nowhere by the Lydia flux'
+            );
+          }
+          await this.purchaseRecordService.create({
+            userId: submission.userId,
+            source: 'form',
+            formId: submission.formId,
+            submissionId: submission.id,
+            amountCents: part.amountCents,
+            paymentMethod: how.paymentMethod,
+            status: receivedStatus(delivered),
+            associationId: form.associationId,
+            productName: form.title ?? 'Formulaire',
+            lydiaVendorToken,
+            // Only a part of a plan names its own order_ref: a whole payment is the answer's own.
+            lydiaOrderRef: part.planned
+              ? ((part.deposit ? refs?.depositOrderRef : refs?.lydiaOrderRef) ?? null)
+              : null,
+          });
+          this.logger.log(
+            `[PurchaseRecord] submission ${submission.id}: ${part.label} ${part.amountCents} cents recorded`
           );
+        } catch (e) {
+          this.logger.error(
+            `[PurchaseRecord] Failed to record ${how.paymentMethod} purchase (${part.label}) for submission ` +
+              `${submission.id} - released for the next replay`,
+            e
+          );
+          await this.releaseFulfilment(submission.id, part.flag);
         }
-        await this.purchaseRecordService.create({
-          userId: submission.userId,
-          source: 'form',
-          formId: submission.formId,
-          submissionId: submission.id,
-          amountCents: submission.totalPaid,
-          paymentMethod: how.paymentMethod,
-          status: receivedStatus(delivered),
-          associationId: form.associationId,
-          productName: form.title ?? 'Formulaire',
-          lydiaVendorToken,
-        });
-      } catch (e) {
-        this.logger.error(
-          `[PurchaseRecord] Failed to record ${how.paymentMethod} purchase for submission ` +
-            `${submission.id} - released for the next replay`,
-          e
-        );
-        await this.releaseFulfilment(submission.id, 'purchaseRecordedAt');
       }
     }
     if (submission.paymentStatus === 'paid_over_capacity') {
       await this.alertOrganisersOnce(submission, form);
     }
+  }
+
+  /**
+   * The payments of an answer that LANDED, each as one purchase record to write (`landedParts`):
+   * the whole total of an answer paid in one time, or the deposit and/or the balance of one paid in
+   * two times, with the claim flag that makes each recorded exactly once.
+   */
+  private landedParts(
+    row: Pick<Submission, 'totalPaid'> &
+      Partial<Pick<Submission, 'depositCents' | 'depositPaidAt' | 'balancePaidAt'>>
+  ): Array<{
+    flag: FulfilmentFlag;
+    amountCents: number;
+    deposit: boolean;
+    planned: boolean;
+    label: string;
+  }> {
+    if (row.depositCents == null) {
+      return [
+        {
+          flag: 'purchaseRecordedAt',
+          amountCents: row.totalPaid,
+          deposit: false,
+          planned: false,
+          label: 'payment',
+        },
+      ];
+    }
+    const parts: ReturnType<FormsService['landedParts']> = [];
+    if (row.depositPaidAt) {
+      parts.push({
+        flag: 'purchaseRecordedAt',
+        amountCents: row.depositCents,
+        deposit: true,
+        planned: true,
+        label: 'deposit',
+      });
+    }
+    if (row.balancePaidAt) {
+      parts.push({
+        flag: 'balanceRecordedAt',
+        amountCents: row.totalPaid - row.depositCents,
+        deposit: false,
+        planned: true,
+        label: 'balance',
+      });
+    }
+    return parts;
   }
 
   /**
@@ -3755,6 +3841,15 @@ export class FormsService {
       form.earlyBirdEndsAt ? await this.beforeInstant(form.earlyBirdEndsAt) : false
     );
     const totalCents = applyAnswerFactors(quotedCents, { seats, earlyBirdPercent });
+    // THE DEPOSIT, FROZEN WITH THE ANSWER (`form-instalments.ts`): what this answer owes at the send,
+    // null when it is paid in one time (no plan, a guest, or a part under the provider's minimum). A
+    // resume and the balance read this, never the form as edited since.
+    const depositCents = guest ? null : depositFor(form, totalCents, seats);
+    if (depositCents !== null) {
+      this.logger.debug(
+        `[FORMS] submit ${formTag(form)}: paid in two times, deposit ${depositCents} of ${totalCents} cents`
+      );
+    }
     if (seats > 1 || earlyBirdPercent !== null) {
       this.logger.debug(
         `[FORMS] submit ${formTag(form)}: quoted ${quotedCents} cents, seats=${seats} ` +
@@ -4133,6 +4228,7 @@ export class FormsService {
             seats,
             seatNames,
             earlyBirdPercent,
+            depositCents,
             respondentIdentity,
             totalPaid: totalCents,
             paymentStatus: WAITING,
@@ -4176,6 +4272,7 @@ export class FormsService {
           existingPending.seats = seats;
           existingPending.seatNames = seatNames;
           existingPending.earlyBirdPercent = earlyBirdPercent;
+          existingPending.depositCents = depositCents;
           // The retry is a new submit: what it carries of the respondent is read again with it.
           existingPending.respondentIdentity = respondentIdentity;
           existingPending.totalPaid = totalCents;
@@ -4213,6 +4310,7 @@ export class FormsService {
             seats,
             seatNames,
             earlyBirdPercent,
+            depositCents,
             totalPaid: totalCents,
             paymentStatus: totalCents > 0 ? 'pending' : 'free',
             paymentMethod: null,
@@ -4301,8 +4399,10 @@ export class FormsService {
     }
 
     if (totalCents > 0) {
-      return this.issueOnlineRequest(form, savedSubmission.id, totalCents, {
+      // The deposit when the answer is paid in two times, else the whole total (`amountDueNow`).
+      return this.issueOnlineRequest(form, savedSubmission.id, depositCents ?? totalCents, {
         issuedFor: 'submit',
+        part: depositCents !== null ? 'deposit' : undefined,
         guest,
         receiptToken: receipt?.token ?? null,
         userId: input.userId,
@@ -4595,8 +4695,11 @@ export class FormsService {
     }
     await this.tellPromoted(promotedHere);
 
-    return this.issueOnlineRequest(form, submissionId, row.totalPaid, {
+    // A resume asks what the row's plan owes NOW (`amountDueNow`): the deposit of an answer paid in two
+    // times, never its whole total.
+    return this.issueOnlineRequest(form, submissionId, amountDueNow(row), {
       issuedFor: 'resume',
+      part: row.depositCents !== null ? 'deposit' : undefined,
       guest: false,
       receiptToken: null,
       userId: callerId,
@@ -5444,7 +5547,12 @@ export class FormsService {
     totalCents: number,
     opts: {
       /** Which path issues it: what a request withheld from a moved row answers is worded for it. */
-      issuedFor: 'submit' | 'resume';
+      issuedFor: 'submit' | 'resume' | 'balance';
+      /**
+       * Which payment of an answer paid in two times this request carries (`form-instalments.ts`):
+       * named to the payer at Lydia, and the BALANCE is issued on a `paid_deposit` row, never a `pending` one.
+       */
+      part?: 'deposit' | 'balance';
       guest: boolean;
       /** The guest's receipt, minted by `submit` for a guest paying online; null for a member. */
       receiptToken: string | null;
@@ -5460,7 +5568,9 @@ export class FormsService {
       {
         price_data: {
           currency,
-          product_data: { name: `${form.title} (Registration)` },
+          product_data: {
+            name: `${form.title} (${opts.part === 'deposit' ? 'Deposit' : opts.part === 'balance' ? 'Balance' : 'Registration'})`,
+          },
           unit_amount: totalCents,
         },
         quantity: 1,
@@ -5476,6 +5586,9 @@ export class FormsService {
     let reverted = false;
     // Whether an issuing call was SENT: a failure after it may have left a request at Lydia.
     let sent = false;
+    // The status the row holds while this request is issued: `pending` for an answer's first (or only)
+    // payment, `paid_deposit` for the BALANCE of one paid in two times (its seat is held already).
+    const issuingOn = opts.part === 'balance' ? 'paid_deposit' : 'pending';
     try {
       // If the form belongs to an association, route payment via its connected account
       if (form.associationId) {
@@ -5567,7 +5680,7 @@ export class FormsService {
         const written = await this.submissionRepo.update(
           {
             id: submissionId,
-            paymentStatus: 'pending',
+            paymentStatus: issuingOn,
             paymentRequestId: IsNull(),
             stripeSessionId: IsNull(),
           },
@@ -5628,7 +5741,7 @@ export class FormsService {
 
       if (!sessionUrl) {
         // Core answered, but with no URL: whether Lydia created a request is not known.
-        await this.releaseUnissuedRow(submissionId, 'issue-unknown');
+        await this.releaseUnissued(submissionId, opts.part, 'issue-unknown');
         return {
           message: data.message || 'Payment service did not return a checkout URL',
           submissionId: submissionId,
@@ -5650,7 +5763,7 @@ export class FormsService {
         const named = await this.submissionRepo.update(
           {
             id: submissionId,
-            paymentStatus: 'pending',
+            paymentStatus: issuingOn,
             paymentRequestId: IsNull(),
             stripeSessionId: IsNull(),
           },
@@ -5683,8 +5796,9 @@ export class FormsService {
       // answered with a TYPED refusal (`coreRefusedRequest`), nothing exists at Lydia; any other
       // failure after the call was sent (a timeout, a 5xx, an untyped 4xx) leaves its outcome
       // unknown, recorded so a resume is not offered.
-      await this.releaseUnissuedRow(
+      await this.releaseUnissued(
         submissionId,
+        opts.part,
         sent && !coreRefusedRequest(err) ? 'issue-unknown' : 'unissued'
       );
       const cause = lydiaReadinessRefusal(err);
@@ -5706,8 +5820,11 @@ export class FormsService {
    * the form is to be reloaded).
    */
   private issueWithdrawn(issuedFor: string | undefined): ConflictException {
+    this.logger.log(
+      `[Forms] a ${issuedFor ?? 'unknown'} payment request was withdrawn: its row moved`
+    );
     return new ConflictException(
-      issuedFor === 'resume'
+      issuedFor !== 'submit'
         ? {
             statusCode: 409,
             code: PAYMENT_NOT_RESUMABLE,
@@ -6626,6 +6743,177 @@ export class FormsService {
   }
 
   /**
+   * What a failed issue leaves of its row, by the payment it carried: the first (or only) payment
+   * releases the `pending` answer (`releaseUnissuedRow`), the BALANCE of a plan only gives its claim
+   * back - the answer is `paid_deposit` and keeps its seat whatever happens to the second request.
+   */
+  private async releaseUnissued(
+    submissionId: string,
+    part: 'deposit' | 'balance' | undefined,
+    origin: 'unissued' | 'issue-unknown'
+  ): Promise<void> {
+    if (part !== 'balance') return this.releaseUnissuedRow(submissionId, origin);
+    if (origin === 'issue-unknown') {
+      // The call was sent and failed: a payable request may exist that the row does not name. The row
+      // keeps its claim (`balanceRequestedAt`) and its order_ref: no second request is issued until
+      // the claim's hold lapses, then the next press READS that order_ref at Lydia first.
+      this.logger.warn(
+        `[Forms] balance of submission ${submissionId}: the issuing call failed after it was sent - its outcome at Lydia is unknown, ` +
+          'no new request until the hold lapses and the order_ref has been read'
+      );
+      return;
+    }
+    // Nothing exists at Lydia: the claim goes back, so the member may press again at once.
+    const released = await this.submissionRepo
+      .createQueryBuilder()
+      .update()
+      .set({ lydiaOrderRef: null, lydiaVendorToken: null, balanceRequestedAt: null })
+      .where('id = :id', { id: submissionId })
+      .andWhere('"paymentStatus" = :s', { s: 'paid_deposit' })
+      .andWhere('"paymentRequestId" IS NULL AND "stripeSessionId" IS NULL')
+      .andWhere('"balancePaidAt" IS NULL')
+      .execute();
+    this.logger.log(
+      `[Forms] balance of submission ${submissionId}: no request was issued - ${released.affected ? 'claim given back' : 'row already moved, left as is'}`
+    );
+  }
+
+  /**
+   * PAYS THE BALANCE OF AN ANSWER PAID IN TWO TIMES (G-DEPOSIT, `form-instalments.ts`): a NEW Lydia
+   * request for what remains, issued on the member's demand and reminded before the form's date.
+   * Only the submitter; the answer must hold its seat on its deposit (`paid_deposit`).
+   *
+   * NEVER TWO PAYABLE REQUESTS FOR ONE BALANCE, from durable state and Lydia's word, as a resume:
+   * - the balance request already issued is SETTLED at Lydia first (`settleOpenRequest`): cancelled or
+   *   read dead it can never be paid; read PAID the answer is `paid` and nothing new is issued;
+   * - a claim (`balanceRequestedAt`) naming no request is a request being issued now, refused while its
+   *   hold runs (`PAYMENT_IN_PROGRESS`), READ by its order_ref once the hold lapsed (the issue's outcome
+   *   was unknown);
+   * - under the form's seat lock and the row's, the row must still be the one read, and the claim is
+   *   written in the same transaction as the ids are cleared.
+   * The seat is NOT judged again: the answer holds it from the deposit, and NOTHING here cancels it.
+   */
+  async payBalance(
+    submissionId: string,
+    callerId: string,
+    input: { payerEmail?: string; successUrl?: string; cancelUrl?: string }
+  ): Promise<SubmitOutcome> {
+    this.logger.debug(`[Forms] payBalance ${submissionId} by ${callerId.slice(0, 8)}`);
+    const row = await this.submissionRepo.findOne({ where: { id: submissionId } });
+    if (!row || !row.userId || row.userId !== callerId) {
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
+    }
+    if (phaseOf(row) === 'settled' && row.paymentStatus === 'paid') {
+      this.logger.log(`[Forms] payBalance ${submissionId}: already paid in full`);
+      return { submissionId, alreadyPaid: true };
+    }
+    if (!balanceAskable(row)) {
+      this.logger.log(
+        `[Forms] payBalance ${submissionId} refused: ${row.paymentStatus}, phase ${phaseOf(row)}`
+      );
+      throw new ConflictException(formAreaRefusal('FORM_BALANCE_NOT_DUE'));
+    }
+    const form = await this.formRepo.findOne({ where: respondentFormWhere(row.formId) });
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+    await this.assertRespondentReach(form, callerId);
+    if (!acceptsOnline(form)) {
+      this.logger.log(`[Forms] balance refused on ${formTag(form)}: online not offered`);
+      throw new ConflictException({
+        statusCode: 409,
+        code: FORM_ONLINE_PAYMENT_NOT_OFFERED,
+        message: 'This form is paid in cash only.',
+      });
+    }
+    const business = await this.submissionRepo.findOne({
+      where: { id: submissionId },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
+    });
+    if (row.balanceRequestedAt) {
+      if (row.paymentRequestId || row.stripeSessionId) {
+        // The balance request the member walked away from: settled at Lydia before anything new.
+        const settled = await this.settleOpenRequest(row, form);
+        if (settled === 'paid') {
+          this.logger.log(
+            `[Forms] payBalance ${submissionId}: the previous request was paid - no new request`
+          );
+          return { submissionId, alreadyPaid: true };
+        }
+      } else if (await this.balanceClaimLive(submissionId)) {
+        throw this.resumeRefused(submissionId, row.paymentStatus, PAYMENT_IN_PROGRESS);
+      } else if (business?.lydiaOrderRef) {
+        // A request issued with an unknown outcome, past its hold: READ at Lydia by its order_ref.
+        const read = await this.settleIssueUnknown(
+          row,
+          business.lydiaOrderRef,
+          business.lydiaVendorToken ?? '',
+          { withinHold: false, clearWhenFree: true }
+        );
+        if (read === 'paid') return { submissionId, alreadyPaid: true };
+      }
+    }
+    await this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
+      await this.assertAssociationLiveUnderLock(manager, form, 'submit');
+      await lockFormSeats(manager, form.id);
+      const locked = await manager.findOne(Submission, {
+        where: { id: submissionId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
+      // The row the settle was about, unchanged: another press or a callback moved it otherwise.
+      const changed =
+        locked.paymentRequestId !== row.paymentRequestId ||
+        locked.stripeSessionId !== row.stripeSessionId ||
+        !!locked.cashSwitchClaimId;
+      if (!balanceAskable(locked) || changed) {
+        throw this.resumeRefused(submissionId, locked.paymentStatus, PAYMENT_IN_PROGRESS);
+      }
+      if (
+        locked.balanceRequestedAt &&
+        !locked.paymentRequestId &&
+        !locked.stripeSessionId &&
+        (await this.balanceClaimLive(submissionId, manager))
+      ) {
+        throw this.resumeRefused(submissionId, locked.paymentStatus, PAYMENT_IN_PROGRESS);
+      }
+      // The claim, naming NO request until Lydia answers (what a concurrent press refuses on), its hold
+      // started on the database clock. The deposit's own order_ref and Business were kept apart when it
+      // settled (`markPaid`), so clearing the row's own loses nothing.
+      await manager.update(Submission, submissionId, {
+        paymentRequestId: null,
+        stripeSessionId: null,
+        lydiaOrderRef: null,
+        lydiaVendorToken: null,
+        balanceRequestedAt: () => 'now()',
+      });
+      this.logger.log(
+        `[Forms] payBalance ${submissionId}: balance of ${balanceOf(locked)} cents claimed, a request is issued`
+      );
+    });
+    return this.issueOnlineRequest(form, submissionId, balanceOf(row), {
+      issuedFor: 'balance',
+      part: 'balance',
+      guest: false,
+      receiptToken: null,
+      userId: callerId,
+      payerEmail: input.payerEmail,
+      successUrl: input.successUrl,
+      cancelUrl: input.cancelUrl,
+    });
+  }
+
+  /** Whether the balance claim of a row is still within its hold (the database clock, like every hold). */
+  private async balanceClaimLive(
+    submissionId: string,
+    manager: EntityManager = this.submissionRepo.manager
+  ): Promise<boolean> {
+    const rows: unknown[] = await manager.query(
+      `SELECT 1 FROM submissions WHERE id = $1 AND "balanceRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL}`,
+      [submissionId]
+    );
+    return rows.length > 0;
+  }
+
+  /**
    * Deletes a submission. Requires form manager access. AN ANSWER WHOSE PAYMENT WAS RECEIVED IS NEVER
    * DELETED (owner, 2026-11-14): it is refunded or cancelled instead, so the money it carries keeps
    * its trace - a typed 409 `FORM_ANSWER_PAID`. The status is tested IN the delete's own WHERE, so a
@@ -6873,11 +7161,26 @@ export class FormsService {
         if (SETTLED_PAYMENT_STATUSES.has(submission.paymentStatus)) {
           return { submission, status: submission.paymentStatus, replay: true };
         }
+        // WHICH PAYMENT THIS SETTLES, from the row alone (`form-instalments.ts`): the deposit while it
+        // is unpaid, the balance once its request was issued. A `paid_deposit` row whose balance was
+        // never asked is the deposit's OWN confirmation arriving again: a replay, nothing recorded twice.
+        const phase = phaseOf(submission);
+        if (phase === 'balance-not-asked' && submission.paymentStatus === 'paid_deposit') {
+          return { submission, status: submission.paymentStatus, replay: true };
+        }
+        if (phase === 'balance-asked' && submission.paymentStatus !== 'paid_deposit') {
+          // The balance's request read paid on an answer that is not holding its deposit any more
+          // (refunded, released): the money landed on nothing. Said at ERROR, the refund is owed.
+          this.logger.error(
+            `[Forms] markPaid on submission ${submissionId}: the BALANCE request was paid but the answer is ` +
+              `${submission.paymentStatus} - recorded on the row, a refund of the balance is owed`
+          );
+        }
         const holdsSeat =
           (await manager.count(Submission, {
             where: seatHoldingWhere(submission.formId, { id: submissionId }),
           })) > 0;
-        let status = 'paid';
+        let status: string = 'paid';
         if (!holdsSeat) {
           const form = await manager.findOne(Form, {
             where: { id: submission.formId },
@@ -6954,6 +7257,29 @@ export class FormsService {
           );
           submission.paymentMethod = null;
         }
+        // The deposit of a plan holds the seat with the balance unpaid; the balance completes it.
+        const landed = statusForLandedPayment(
+          phase,
+          status === 'paid_over_capacity' ? 'paid_over_capacity' : 'paid'
+        );
+        if (phase === 'deposit') {
+          submission.depositPaidAt = new Date();
+          // The row's own request is replaced by the balance's: the deposit's order_ref and Business
+          // are kept apart now, in this transaction, for its refund and its purchase record.
+          await manager.query(
+            `UPDATE submissions SET "depositOrderRef" = "lydiaOrderRef", "depositVendorToken" = "lydiaVendorToken" WHERE id = $1`,
+            [submissionId]
+          );
+          this.logger.log(
+            `[Forms] markPaid ${submissionId}: DEPOSIT of ${submission.depositCents} cents landed -> ${landed}, balance ${balanceOf(submission)} cents to come`
+          );
+        } else if (phase === 'balance-asked') {
+          submission.balancePaidAt = new Date();
+          this.logger.log(
+            `[Forms] markPaid ${submissionId}: BALANCE of ${balanceOf(submission)} cents landed -> ${landed}`
+          );
+        }
+        status = landed;
         submission.paymentStatus = status;
         // A switch to cash's claim ends with the payment it found (a crash between its settle and
         // its release would otherwise leave one on a paid row).
@@ -6969,7 +7295,7 @@ export class FormsService {
         // so the person KEEPS their place in line (decision of 2026-11-23, forms.md): when their
         // turn comes, the promotion converts this paid answer to `paid` instead of opening a second
         // one (`planPromotion`), and the refund is owed only if they are never promoted.
-        if (submission.userId && status === 'paid') {
+        if (submission.userId && (status === 'paid' || status === 'paid_deposit')) {
           const [left] = (await manager.query(
             `DELETE FROM submissions WHERE "formId" = $1 AND "userId" = $2 AND "paymentStatus" = $3
                 AND id <> $4 RETURNING id`,
@@ -7028,11 +7354,15 @@ export class FormsService {
 
     // Run on a replay too: each effect is flagged on the row, so this finishes only what a previous
     // call left undone (a failed grant, a crash after the commit) and repeats nothing.
-    await this.fulfilPayment(submission, outcome.status === 'paid', {
-      grantedBy: 'system',
-      paymentMethod: 'online',
-      metadata: { submissionId, sessionId: sessionId ?? null },
-    });
+    await this.fulfilPayment(
+      submission,
+      outcome.status === 'paid' || outcome.status === 'paid_deposit',
+      {
+        grantedBy: 'system',
+        paymentMethod: 'online',
+        metadata: { submissionId, sessionId: sessionId ?? null },
+      }
+    );
     return { ok: true };
   }
 
@@ -7433,7 +7763,10 @@ export class FormsService {
     statuses: ReadonlySet<string> = CONFIRMABLE_PAYMENT_STATUSES
   ): string | null {
     const sessionId = submission.stripeSessionId;
-    if (!statuses.has(submission.paymentStatus) || !sessionId) {
+    // The BALANCE of a plan is read on the row that holds its seat: `paid_deposit` with a request issued.
+    const awaitingBalance =
+      submission.paymentStatus === 'paid_deposit' && phaseOf(submission) === 'balance-asked';
+    if ((!statuses.has(submission.paymentStatus) && !awaitingBalance) || !sessionId) {
       this.logger.debug(
         `[Forms] ${by} ${submission.id}: ${submission.paymentStatus}, nothing to ask the provider`
       );
@@ -8224,6 +8557,48 @@ export class FormsService {
     return false;
   }
 
+  /**
+   * The answers owed their ONE notice before the balance of a payment in two times is due
+   * (`balance-reminder.ts`): holding their seat on the deposit, the balance unpaid, the form's date
+   * ahead and within the lead, not told. Read on the database clock.
+   */
+  async dueBalanceReminders(): Promise<DueBalanceReminder[]> {
+    const rows: DueBalanceReminder[] = await this.submissionRepo.query(
+      `SELECT s.id AS "submissionId", s."userId", s."formId", f.title AS "formTitle",
+              f."associationId", a.name AS "associationName", a."logoUrl" AS "associationLogoUrl"
+         FROM submissions s
+         JOIN forms f ON f.id = s."formId"
+         LEFT JOIN associations a ON a.id = f."associationId"
+        WHERE ${BALANCE_REMINDER_DUE_SQL}`
+    );
+    this.logger.debug(`[Forms] balance reminders due: ${rows.length}`);
+    return rows;
+  }
+
+  /**
+   * Stamps `balanceReminderNotifiedAt` IF the answer is still owed its notice (the SAME predicate as the
+   * scan), and says whether this run is the one that set it - THE STAMP IS THE CLAIM: a replica
+   * overlapping a deploy, or a balance paid meanwhile, tells nobody.
+   */
+  async claimBalanceReminder(submissionId: string): Promise<boolean> {
+    const [, affected] = (await this.submissionRepo.query(
+      `UPDATE submissions s SET "balanceReminderNotifiedAt" = now()
+         FROM forms f
+        WHERE s.id = $1 AND f.id = s."formId" AND ${BALANCE_REMINDER_DUE_SQL}`,
+      [submissionId]
+    )) as [unknown, number];
+    if (affected > 0) return true;
+    this.logger.log(
+      `[Forms] balance reminder for ${submissionId} not claimed: already told, paid, or no longer due`
+    );
+    return false;
+  }
+
+  /** Releases a claim whose notice could not be written, so the next run tells the member. */
+  async releaseBalanceReminder(submissionId: string): Promise<void> {
+    await this.submissionRepo.update(submissionId, { balanceReminderNotifiedAt: null });
+  }
+
   /** Releases a claim whose notice could not be written, so the next run tells the member. */
   async releaseCashReminder(submissionId: string): Promise<void> {
     await this.submissionRepo.update(submissionId, { cashReminderNotifiedAt: null });
@@ -8924,6 +9299,22 @@ export class FormsService {
       headers.push({ header: accountingWords.method, key: 'method', width: 14 });
       headers.push({ header: accountingWords.reference, key: 'reference', width: 36 });
     }
+    // The deposit and the balance still owed (G-DEPOSIT, `form-instalments.ts`): on a form that sets a
+    // plan, or holding an answer paid in two times. The status column says where the answer stands.
+    const planColumns =
+      form.requiresPayment &&
+      (form.depositCents != null || submissions.some((s) => s.depositCents != null));
+    const planWords = planColumns && labels.deposit && labels.balanceLeft ? labels : null;
+    if (planColumns && !planWords) {
+      this.logger.debug(
+        `[LEGACY] export of ${formId.slice(0, 8)} without the deposit words (a build older than the ` +
+          'payment in two times): both columns left out'
+      );
+    }
+    if (planWords) {
+      headers.push({ header: planWords.deposit as string, key: 'deposit', width: 14 });
+      headers.push({ header: planWords.balanceLeft as string, key: 'balanceLeft', width: 14 });
+    }
     // When the respondent last changed the answer (migration 166): on a form that allows it, or
     // holding an answer changed while it did. Blank on an answer never changed. No history is kept.
     const editedColumn = form.allowAnswerEdit || submissions.some((s) => s.editedAt != null);
@@ -9040,6 +9431,16 @@ export class FormsService {
           );
         row.method = method ? (methodWord ?? method) : '';
         row.reference = method === 'online' ? (sub.paymentRequestId ?? '') : '';
+      }
+      if (planWords) {
+        // The deposit this answer owes (blank on an answer paid in one time), and what remains of the
+        // total once what landed is counted - only where money counts (a released or refunded row owes none).
+        row.deposit = sub.depositCents != null ? sub.depositCents / 100 : '';
+        row.balanceLeft =
+          sub.depositCents != null &&
+          ['paid', 'paid_deposit', 'paid_over_capacity'].includes(sub.paymentStatus)
+            ? (sub.totalPaid - paidSoFar(sub)) / 100
+            : '';
       }
       if (editedColumn) row.editedAt = sub.editedAt ? new Date(sub.editedAt) : null;
 

@@ -58,6 +58,17 @@ export class Form {
   earlyBirdPercent: number | null;
 
   /**
+   * The deposit PER SEAT an answer owes at the send (migration 256, `form-instalments.ts`); with
+   * `balanceDueAt`, both or neither. Null = one payment, as every form was.
+   */
+  @Column({ type: 'integer', nullable: true })
+  depositCents: number | null;
+
+  /** The date before which the balance is asked and its reminder told (migration 256). Organiser-set, movable. */
+  @Column({ type: 'timestamptz', nullable: true })
+  balanceDueAt: Date | null;
+
+  /**
    * Whether a member's answer given once every place is taken waits in line instead of being
    * refused (migration 183, owner 2026-11-23, opt-in: off by default). It takes effect only where
    * `waitlistApplies` says so - a limited, named, single-answer form (`waitlist.ts`) - and turning

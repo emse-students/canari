@@ -110,3 +110,46 @@ export function seatsConfigPayload(
     earlyBirdEndsAt: complete ? new Date(state.earlyBirdEndsAt).toISOString() : null,
   };
 }
+
+/** The server's provider minimum for ONE payment: a deposit under it is refused (migration 256). */
+export const DEPOSIT_MIN_CENTS = 50;
+
+/**
+ * The payment-in-two-times fields of a form save (G-DEPOSIT), from what the editor holds. The
+ * deposit is typed in euros per seat and sent in cents. Both halves are needed, and the form must be
+ * one the server accepts a plan on (an association's online-only charging form, named answers, no
+ * cotisation): anything else is sent as cleared (`null`), so a saved form never keeps a half plan
+ * and the server's `FORM_DEPOSIT_CONFIG` refusal stays a backstop, not the normal path.
+ */
+export function depositConfigPayload(
+  state: {
+    /** Euros per seat, as typed; undefined or 0 for none. */
+    depositEuros: number | undefined;
+    /** A local date-time string, or empty. */
+    balanceDueAt: string;
+  },
+  ctx: {
+    anonymous: boolean;
+    requiresPayment: boolean;
+    isPublic: boolean;
+    allowCashPayment: boolean;
+    allowOnlinePayment: boolean;
+    grantsCotisation: boolean;
+    hasAssociation: boolean;
+  }
+): { depositCents: number | null; balanceDueAt: string | null } {
+  const eligible =
+    ctx.requiresPayment &&
+    !ctx.anonymous &&
+    !ctx.isPublic &&
+    !ctx.allowCashPayment &&
+    ctx.allowOnlinePayment &&
+    !ctx.grantsCotisation &&
+    ctx.hasAssociation;
+  const cents = Math.round((state.depositEuros ?? 0) * 100);
+  const complete = eligible && cents >= DEPOSIT_MIN_CENTS && !!state.balanceDueAt;
+  return {
+    depositCents: complete ? cents : null,
+    balanceDueAt: complete ? new Date(state.balanceDueAt).toISOString() : null,
+  };
+}

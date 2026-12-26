@@ -1,4 +1,4 @@
-# Seats per answer, an early-bird price, and payment in instalments (design, 2026-12-25)
+# Seats per answer, an early-bird price, and payment in instalments (2026-12-25, G-DEPOSIT built 2026-12-26)
 
 Decided by the owner on 2026-12-25 ([decisions](../../decisions/2026-12-25/forms-seats-earlybird-instalments.md)); the audit
 gaps G-SEATS, G-DATEPRICE and G-DEPOSIT ([audit, section 5](../../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked)).
@@ -46,16 +46,50 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   is judged by the server. A payer who sent after the instant is charged the full price and told (the answer's total is
   what the payment shows). No re-quote at the send is needed because the SEND is the freeze.
 
-## G-DEPOSIT: payment in instalments (recommended shape, owner 2026-12-25)
+## G-DEPOSIT: payment in two times (built 2026-12-26, migration 256)
 
-- A paid form may set a **deposit** (cents) and a **balance due date**. The answer owes the deposit at sign-up (one Lydia
-  request), then the balance before the date (a second request, issued on the member's demand from the answer and
-  reminded by a notice before the date).
-- **The seat is held from the deposit** (`paid_deposit` status) and counts like a paid one. **Nothing cancels automatically**
-  when the balance is missing: the association decides (it sees the unpaid balances in the responses list and cancels or
-  refunds by hand).
-- **One Lydia request per instalment**, each with its own order reference; a refund of a partial payment goes through the
-  existing partial-refund path for the amount actually paid.
+**What a form says.** `depositCents` (PER SEAT, at least 50 cents, the provider minimum) and `balanceDueAt`, both or neither
+(`forms_deposit_chk`). The editor sends them cleared unless the form is one the plan fits; the server is the backstop and
+refuses a bad plan with the typed 400 `FORM_DEPOSIT_CONFIG` (`assertDepositConfig`, `form-instalments.ts`): an association's
+form only, named answers (not anonymous), not public, online payment on and cash off (a cash part cannot be matched to a
+deposit), no cotisation granted, and a form that charges. A guest never has a plan (no account to ask the balance from).
+
+**What an answer freezes.** At the send the answer stores `depositCents = min(total, formDeposit * seats)` (null for one payment,
+and null when either part would fall under 50 cents). The total already carries the seats and the frozen early-bird price
+(G-DATEPRICE), so the plan applies to THAT total; the balance is `totalPaid - depositCents`. A resume of an unpaid first request
+asks the deposit again, never the total. The balance DATE is read live from the form and may be moved by the organisers.
+
+**The state machine.** `pending` -> (deposit lands) `paid_deposit` -> (balance lands) `paid`. `paid_deposit` HOLDS the seat and
+counts everywhere `paid` counts (capacity, option quotas, results, waiting-list notices, the product-grid totals); it is NOT a
+settled status for the answer-edit lock. A deposit that lands over capacity stays `paid_over_capacity`; its later conversion
+by the waiting list goes to `paid_deposit` while a balance is owed. **Nothing cancels an unpaid balance**: the association
+sees `paid_deposit` rows, past the date, in the responses and decides (cancel or refund by hand).
+
+**The balance is asked on the member's demand** (`POST /forms/submissions/:id/pay-balance`, `payBalance`): ownership, the
+answer is `paid_deposit`, else the typed 409 `FORM_BALANCE_NOT_DUE`; the claim is stamped by `balanceRequestedAt` (database
+clock) and held for the same 30 minutes as any pending request (`PENDING_HOLD_CUTOFF_SQL`); an open or unknown-outcome request is
+read at Lydia before a new one is issued, exactly as a resume. Callbacks settle from the row's OWN stored request; a deposit
+request is never settled as a balance (`lydiaRequestToRead`).
+
+**One request, one record, one refund per part.** The deposit's `order_ref` and vendor token are copied to
+`depositOrderRef` / `depositVendorToken` in `markPaid`'s transaction before the balance overwrites the row's current pair.
+`fulfilPayment` records each landed part under its own claim flag (`purchaseRecordedAt` for the deposit or the whole,
+`balanceRecordedAt` for the balance), each `purchase_records` row carrying its own `lydiaOrderRef`. `RefundsService.targetsOf`
+refunds a record through ITS request; `withdraw` frees the seat only with the LAST received part refunded
+(`part-refunded-seat-kept` otherwise).
+
+**The reminder.** One bell notice `form_balance_due` per answer, 3 days before `balanceDueAt`, from the hourly scheduler
+(`remindBalancesDue`, claim by `balanceReminderNotifiedAt`, released on a failed write). No push (client floor 1.12.6, free of
+the engagement cap); a balance paid or a date moved past the lead stops it.
+
+**What the screens show.** The editor (Advanced settings) types the deposit in euros per seat and the date; the member's fill
+page says "deposit X per seat now, balance before DATE", and, on their own `paid_deposit` answer, a "Pay the balance" button
+(the amount is the server's, never computed on the client); the responses table shows the deposit and whether the balance
+came; the export has two columns (deposit, balance left) on a form with a plan.
+
+**Decisions taken here, reversible** (the entry left them open): the deposit is per seat; the balance is asked by the member
+from the answer and not pushed to them; one reminder, 3 days before; the balance date is movable and read live; a plan needs an
+online-only association form.
 
 ## Status (2026-12-25)
 
@@ -77,6 +111,5 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   PostgreSQL (seats counted, concurrent parties never exceeding the capacity, the line blocked by its head, a late payment,
   the early-bird freeze). **Integration specs need `SOCIAL_IT_DATABASE_URL`: they run in CI, not on a workstation.**
 
-**Not built, and why**: G-DEPOSIT (the instalment state machine, one Lydia request per instalment, the balance reminder and
-the refund of a partial payment are a payment-lock slice of their own: its integration specs belong to that build); the
-per-guest MENU at the gala (the option quota would count per guest); the seat and early-bird columns of the export.
+**Not built, and why**: the per-guest MENU at the gala (the option quota would count per guest) and the seat and early-bird
+columns of the export.

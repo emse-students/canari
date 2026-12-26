@@ -48,7 +48,7 @@
   import FormAssociationPicker from '$lib/components/forms/FormAssociationPicker.svelte';
   import FormSection from '$lib/components/forms/FormSection.svelte';
   import FormAdvancedSettings from '$lib/components/forms/FormAdvancedSettings.svelte';
-  import { seatsConfigPayload } from '$lib/forms/seats';
+  import { depositConfigPayload, seatsConfigPayload } from '$lib/forms/seats';
   import FormPaymentSection from '$lib/components/forms/FormPaymentSection.svelte';
   import FormQuestionsSection from '$lib/components/forms/FormQuestionsSection.svelte';
   import FormSaveBar from '$lib/components/forms/FormSaveBar.svelte';
@@ -163,6 +163,8 @@
   let maxSeatsPerAnswer = $state<number | undefined>(undefined);
   let earlyBirdPercent = $state<number | undefined>(undefined);
   let earlyBirdEndsAt = $state('');
+  let depositEuros = $state<number | undefined>(undefined);
+  let balanceDueAt = $state('');
   let cotisation = $state(emptyCotisationSettings());
   let priceMatrix = $state<PriceMatrix | null>(null);
   let formations = $state<FormationOption[]>([]);
@@ -446,6 +448,8 @@
       f.maxSeatsPerAnswer && f.maxSeatsPerAnswer > 1 ? f.maxSeatsPerAnswer : undefined;
     earlyBirdPercent = f.earlyBirdPercent ?? undefined;
     earlyBirdEndsAt = isoToDatetimeLocal(f.earlyBirdEndsAt);
+    depositEuros = f.depositCents != null ? f.depositCents / 100 : undefined;
+    balanceDueAt = isoToDatetimeLocal(f.balanceDueAt);
     imageUrl = f.imageUrl ?? null;
     items = fromFormItems(f.items ?? [], requiresPayment);
     // What was just loaded is the baseline: only an edit after it is saved. Taken once the
@@ -722,6 +726,18 @@
       ...seatsConfigPayload(
         { maxSeatsPerAnswer, earlyBirdPercent, earlyBirdEndsAt },
         { anonymous, requiresPayment }
+      ),
+      ...depositConfigPayload(
+        { depositEuros, balanceDueAt },
+        {
+          anonymous,
+          requiresPayment,
+          isPublic,
+          allowCashPayment,
+          allowOnlinePayment,
+          grantsCotisation: cotisation.grantsCotisation,
+          hasAssociation: !!associationId,
+        }
       ),
       // A draft has no answer yet: its anonymity and its association are still its builder's
       // choice (server-checked). A published form's association is absent - "leave it" - as the
@@ -1102,6 +1118,8 @@
       bind:maxSeatsPerAnswer
       bind:earlyBirdPercent
       bind:earlyBirdEndsAt
+      bind:depositEuros
+      bind:balanceDueAt
     />
 
     <FormSaveBar

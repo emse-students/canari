@@ -108,10 +108,15 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the association-request notices and the event reminder, 1.12.4) renders every type.
-    expect(notificationTypesRenderableBy('1.12.4')).toHaveLength(
+    // The build carrying the highest floor (the balance notice of a payment in two times, 1.12.6) renders every type.
+    expect(notificationTypesRenderableBy('1.12.6')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
+  });
+
+  it('serves the balance notice of a payment in two times from 1.12.6 only (G-DEPOSIT)', () => {
+    expect(notificationTypesRenderableBy('1.12.5')).not.toContain('form_balance_due');
+    expect(notificationTypesRenderableBy('1.12.6-alpha.1')).toContain('form_balance_due');
   });
 
   it('serves the three payment-queue notices from 1.8.5 only (owner, 2026-12-01)', () => {

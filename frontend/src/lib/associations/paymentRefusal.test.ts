@@ -38,6 +38,13 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(err)).toBe(m.form_payment_issue_withdrawn());
   });
 
+  it('words a balance asked too soon and a payment plan no form fits from their codes', () => {
+    const notDue = new SocialApiError('no balance', 'FORM_BALANCE_NOT_DUE', 409);
+    expect(providerRefusalMessage(notDue)).toBe(m.form_balance_not_due());
+    const config = new SocialApiError('bad plan', 'FORM_DEPOSIT_CONFIG', 400);
+    expect(providerRefusalMessage(config)).toBe(m.form_deposit_config_refused());
+  });
+
   it('words a cash switch refused after its card request was cancelled from its code', () => {
     const err = new SocialApiError('lost', 'CASH_SWITCH_LOST_AFTER_CANCEL', 409);
     expect(providerRefusalMessage(err)).toBe(m.form_cash_switch_lost_after_cancel());

@@ -906,9 +906,24 @@ export class RefundsService implements OnApplicationBootstrap {
     const formId = target.ok ? target.formId : null;
     if (submissionId && formId) {
       await lockFormSeats(manager, formId);
+      // A payment in two times has TWO records (`form-instalments.ts`): refunding one part leaves the
+      // answer registered while the other is still held - the association decides the rest, by
+      // refunding that part too. The seat is freed with the LAST received part (this one is already
+      // marked refunded above), and a plan whose deposit alone was paid frees it with the deposit.
+      const [{ remaining }] = (await manager.query(
+        `SELECT count(*)::int AS remaining FROM purchase_records
+          WHERE "submissionId" = $1 AND id <> $2 AND status = ANY($3::text[])`,
+        [submissionId, record.id, RECEIVED_PURCHASE_STATUSES]
+      )) as { remaining: number }[];
+      if (remaining > 0) {
+        this.logger.log(
+          `[LYDIA-REFUND] ${refund.id}: a part of answer ${submissionId} refunded, ${remaining} part(s) still held - the seat is kept`
+        );
+        return 'part-refunded-seat-kept';
+      }
       await manager.query(
         `UPDATE submissions SET "paymentStatus" = 'refunded'
-          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_over_capacity')`,
+          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_deposit', 'paid_over_capacity')`,
         [submissionId]
       );
       // The freed seat goes to the first in line of the form's waiting list, under the lock just
@@ -1025,6 +1040,15 @@ export class RefundsService implements OnApplicationBootstrap {
           grantsCotisation: boolean;
         }[])
       : [];
+    // The parts of a payment in two times name their OWN request (migration 256): the answer's own
+    // order_ref is the LAST one, so a refund of the deposit read it would be sent to the balance's.
+    const ownRefs = answerIds.length
+      ? ((await manager.query(
+          `SELECT id, "lydiaOrderRef", "lydiaVendorToken" FROM purchase_records
+            WHERE id = ANY($1::uuid[]) AND "lydiaOrderRef" IS NOT NULL`,
+          [records.filter((r) => r.submissionId).map((r) => r.id)]
+        )) as { id: string; lydiaOrderRef: string; lydiaVendorToken: string | null }[])
+      : [];
     for (const record of records) {
       if (out.has(record.id)) continue;
       if (record.source === 'product') {
@@ -1055,14 +1079,20 @@ export class RefundsService implements OnApplicationBootstrap {
         continue;
       }
       const answer = answers.find((a) => a.id === record.submissionId);
-      if (!answer?.lydiaOrderRef || !answer.lydiaVendorToken) {
+      const own = ownRefs.find((r) => r.id === record.id);
+      const orderRef = own?.lydiaOrderRef ?? answer?.lydiaOrderRef;
+      const vendorToken = own?.lydiaOrderRef ? own.lydiaVendorToken : answer?.lydiaVendorToken;
+      if (!answer || !orderRef || !vendorToken) {
+        this.logger.warn(
+          `[LYDIA-REFUND] payment ${record.id}: no order_ref or Business to refund through (own refs: ${own ? 'yes' : 'no'})`
+        );
         out.set(record.id, { ok: false, reason: 'untraceable' });
         continue;
       }
       out.set(record.id, {
         ok: true,
-        orderRef: answer.lydiaOrderRef,
-        vendorToken: answer.lydiaVendorToken,
+        orderRef,
+        vendorToken,
         withdrawal: answer.grantsCotisation ? 'form-membership' : 'form',
         submissionId: answer.id,
         formId: answer.formId,
