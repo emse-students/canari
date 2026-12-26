@@ -281,7 +281,19 @@ impl MlsManager {
         if let Some(rt) = ratchet_tree {
             join_builder = join_builder.with_ratchet_tree(rt);
         }
-        let staged_welcome = join_builder.build().map_err(|e| {
+        let staged = join_builder.build();
+        // openmls deletes the one-time private bundle the Welcome was addressed to INSIDE the staging
+        // above, whether it then succeeds or refuses (`GroupAlreadyExists` for a parallel Welcome).
+        // That is the one deletion proven by the device itself: a consumed KeyPackage never serves
+        // again. The snapshot cache must hear of it on every outcome, or `save_state` hands back a
+        // snapshot that still holds the dead bundle and a reload resurrects it for 84 days.
+        // Over-invalidating only costs a rebuild.
+        log::debug!(
+            "process_welcome: staging answered ({}), the consumed bundle's deletion is persisted",
+            if staged.is_ok() { "ok" } else { "refused" }
+        );
+        self.mark_state_dirty();
+        let staged_welcome = staged.map_err(|e| {
             MlsError::OpenMls(format!(
                 "Join error (staged): {:?} [n_secrets={}]",
                 e,
