@@ -48,6 +48,7 @@ export const MODERATION_ACTS = [
   'game_unbanned',
   'nickname_cleared',
   'moderation_read',
+  'community_message_removed',
 ] as const;
 export type ModerationAct = (typeof MODERATION_ACTS)[number];
 
@@ -60,16 +61,19 @@ export type JournalAct = ModerationAct | 'bio_erased';
 /**
  * The authority the actor used, stored per row: `platform` (a platform admin), `moderator` (a BDE's
  * or an institution's `MODERATE` member), `bureau` (a `POST_AS_ASSO` holder of the place's
- * association, acting as its owner), `author` (a person on their own personal post or live).
+ * association, acting as its owner), `author` (a person on their own personal post or live),
+ * `community` (a moderator of a community on its own members and messages: autonomous, no link with
+ * any association, read ONLY through the community's own route, {@link readCommunityJournal}, never
+ * by the global read).
  */
-export type ActedAs = 'platform' | 'moderator' | 'bureau' | 'author';
+export type ActedAs = 'platform' | 'moderator' | 'bureau' | 'author' | 'community';
 
 /**
  * What the CALLER knows of its authority: staff (`platform` / `moderator`, {@link staffCapacity}), or
  * the place's `owner` - which the journal itself resolves to `bureau` (an association's place) or
  * `author` (a person's), from the place it reads in the same transaction.
  */
-export type JournalCapacity = 'platform' | 'moderator' | 'owner';
+export type JournalCapacity = 'platform' | 'moderator' | 'owner' | 'community';
 
 /** A staff act's capacity: the platform admin's claim, or a scoped `MODERATE` holder's. */
 export function staffCapacity(isGlobalAdmin: boolean): JournalCapacity {
@@ -85,7 +89,9 @@ export type JournalTarget =
   /** A person; `inLive` when the act was a live's owner's (a viewer removed): the live is the place. */
   | { kind: 'user'; id: string; inLive?: string }
   | { kind: 'report'; id: string }
-  | { kind: 'game_score'; id: string; playerId: string };
+  | { kind: 'game_score'; id: string; playerId: string }
+  /** A community member's message removed by a moderator; `channelId` is its salon (the row's parent). */
+  | { kind: 'community_message'; id: string; channelId: string };
 
 /** One act, as its caller states it. */
 export interface JournalEntry {
@@ -94,6 +100,11 @@ export interface JournalEntry {
   actorId: string;
   target: JournalTarget;
   reason?: string | null;
+  /**
+   * The community the act was taken in: REQUIRED with the `community` capacity, refused with any
+   * other. An id only - the server holds no community name in clear and a row never copies one.
+   */
+  communityId?: string;
   /**
    * The accounts to TELL, for an act that notifies and whose person the journal cannot name: a removed
    * comment's writers (the row's place is the post). A post's author, a live's broadcaster and a muted
@@ -263,6 +274,9 @@ async function placeOf(db: Queryable, target: JournalTarget): Promise<Place | nu
       return { ...NO_PLACE, authorId: target.playerId };
     case 'report':
       return reportPlace(db, target.id);
+    case 'community_message':
+      // A community's act has no association or author place: its scope is the community id.
+      return NO_PLACE;
   }
 }
 
@@ -271,6 +285,7 @@ function parentOf(target: JournalTarget): string | null {
   if (target.kind === 'comment') return target.postId;
   if (target.kind === 'live_chat') return target.liveId;
   if (target.kind === 'user') return target.inLive ?? null;
+  if (target.kind === 'community_message') return target.channelId;
   return null;
 }
 
@@ -292,11 +307,22 @@ function parentOf(target: JournalTarget): string | null {
 export async function journalModerationAct(db: Queryable, entry: JournalEntry): Promise<void> {
   // The journal's own latest row stands in for CONTENT gone since; a person or a game score always
   // has its place (the person), and a report resolves its own content above.
+  const inCommunity = entry.capacity === 'community';
+  if (inCommunity !== (entry.communityId !== undefined)) {
+    // A community row with no community could be read by nobody; a community id on another capacity
+    // would leak a peer-visible row into a community's private journal.
+    logger.error(
+      `[JOURNAL] ${entry.act} by ${entry.actorId.slice(0, 8)}: capacity ${entry.capacity} and communityId ${entry.communityId ?? 'none'} disagree - refused`
+    );
+    throw new Error('journal entry: a community capacity and a community id go together');
+  }
   const k = entry.target.kind;
   const content = k === 'post' || k === 'comment' || k === 'live' || k === 'live_chat';
-  const place =
-    (await placeOf(db, entry.target)) ??
-    (content ? await lastJournaledPlace(db, k, entry.target.id) : null);
+  // A community act is scoped by its community alone: no association, no author place.
+  const place = inCommunity
+    ? NO_PLACE
+    : ((await placeOf(db, entry.target)) ??
+      (content ? await lastJournaledPlace(db, k, entry.target.id) : null));
   if (!place) {
     logger.warn(
       `[JOURNAL] ${entry.act} on ${entry.target.kind} ${entry.target.id.slice(0, 12)}: no place left to scope it, only the platform admin and the actor will read it`
@@ -308,8 +334,9 @@ export async function journalModerationAct(db: Queryable, entry: JournalEntry): 
   const reason = entry.reason?.trim() ? entry.reason.trim() : null;
   await db.query(
     `INSERT INTO moderation_journal (act, "actedAs", "targetKind", "targetId", "parentId",
-       "placeAssociationId", "placeAuthorId", "publisherAssociationId", "actorId", reason)
-     VALUES ($1, $2, $3, $4, $5, $6::uuid, $7, $8::uuid, $9, $10)
+       "placeAssociationId", "placeAuthorId", "publisherAssociationId", "actorId", reason,
+       "placeCommunityId")
+     VALUES ($1, $2, $3, $4, $5, $6::uuid, $7, $8::uuid, $9, $10, $11::uuid)
      ON CONFLICT ("actorId", "targetKind", "targetId") WHERE act = 'moderation_read' DO NOTHING`,
     [
       entry.act,
@@ -322,11 +349,14 @@ export async function journalModerationAct(db: Queryable, entry: JournalEntry): 
       where.publisherAssociationId,
       entry.actorId,
       reason,
+      entry.communityId ?? null,
     ]
   );
   logger.log(
     `[JOURNAL] ${entry.act} by ${entry.actorId.slice(0, 8)} as ${actedAs} on ${entry.target.kind} ${entry.target.id.slice(0, 12)}`
   );
+  // No bell notice follows a community act: `noticeFromJournal` tells only the acts of NOTICE_ACTIONS, which
+  // name a PLACE (a BDE, an institution, the platform) and a community is none of them.
   // THE NOTICE, from the row just written and in the same transaction (decision 14): the person acted
   // on is told which place acted, never who. A target's own person is named by its place.
   await noticeFromJournal(
@@ -466,7 +496,7 @@ export async function readJournal(
        LEFT JOIN associations a ON a.id = j."placeAssociationId"
        LEFT JOIN users actor ON actor.id = j."actorId"
        LEFT JOIN users target ON target.id = ${TARGET_PERSON_SQL}
-      WHERE ${scope}
+      WHERE j."actedAs" <> 'community' AND ${scope}
       ORDER BY j."createdAt" DESC, j.id DESC
       LIMIT $2 OFFSET $3`,
     [
@@ -484,4 +514,46 @@ export async function readJournal(
     reasonParts: r.reason ? splitReason(r.reason) : null,
     createdAt: new Date(r.createdAt).toISOString(),
   }));
+}
+
+/** One row of a community's own journal, as its current moderators read it: ids and kinds only. */
+export interface CommunityJournalRow {
+  id: string;
+  act: ModerationAct;
+  /** The moderator who acted - an account id, named by the client in the community's own scope. */
+  actorId: string;
+  targetKind: JournalTarget['kind'];
+  /** The member a nickname was cleared for, or the removed message's id. */
+  targetId: string;
+  /** The salon of a removed message; null for a nickname. */
+  parentId: string | null;
+  createdAt: string;
+}
+
+/**
+ * A COMMUNITY'S OWN JOURNAL (owner, 2026-12-26): the `community` rows of one community, newest first,
+ * within the retention window. The CALLER has proven the viewer is a CURRENT moderator of
+ * `communityId` (`CommunityJournalService`): the scope is read from the moderator set at the read and
+ * is never copied onto a row, so a former moderator reads nothing, not even his own lines - there is
+ * no `actorId = viewer` clause here, by design. No name is read or served: not the community's (the
+ * server holds none in clear), not a person's, never a message's text.
+ */
+export async function readCommunityJournal(
+  db: Queryable,
+  communityId: string,
+  page: { limit: number; offset: number }
+): Promise<CommunityJournalRow[]> {
+  const limit = Math.max(1, Math.min(page.limit, 200));
+  const offset = Math.max(0, page.offset);
+  const rows: (Omit<CommunityJournalRow, 'createdAt'> & { createdAt: Date })[] = await db.query(
+    `SELECT j.id::text, j.act, j."actorId", j."targetKind", j."targetId", j."parentId", j."createdAt"
+       FROM moderation_journal j
+      WHERE j."actedAs" = 'community' AND j."placeCommunityId" = $1::uuid
+        AND j."createdAt" > now() - make_interval(days => $2)
+      ORDER BY j."createdAt" DESC, j.id DESC
+      LIMIT $3 OFFSET $4`,
+    [communityId, HANDLED_MODERATION_RECORD_DAYS, limit, offset]
+  );
+  logger.debug(`[JOURNAL] community ${communityId.slice(0, 8)} read: ${rows.length} row(s)`);
+  return rows.map((r) => ({ ...r, createdAt: new Date(r.createdAt).toISOString() }));
 }

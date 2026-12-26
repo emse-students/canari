@@ -36,6 +36,7 @@ import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import type { RedisService } from '../common/redis';
 import type { ReelPurgeOutcome } from '../internal/reel-media';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -120,6 +121,8 @@ maybe('a salon reel purge against PostgreSQL (migration 122)', () => {
     await q(`ALTER TABLE channel_messages DROP COLUMN "reelMediaId"`);
     await q(clientIdMigration);
     await q(fanoutMigration);
+    // A moderator's delete journals itself in its transaction (migrations 195 and 257).
+    await createModerationJournal(ds);
     const members = ds.getRepository(ChannelMember);
     service = new ChannelService(
       ds.getRepository(Workspace),

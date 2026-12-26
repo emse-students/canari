@@ -83,6 +83,24 @@ export interface ReportedNicknameDto {
   createdAt: string;
 }
 
+/** How many journal rows one read asks for; a full page means there may be older ones. */
+export const COMMUNITY_JOURNAL_PAGE = 50;
+
+/**
+ * One line of a community's own moderation journal (`GET /channels/workspaces/:id/moderation-journal`):
+ * ids and act kinds only - never a name, never a message's text. `targetId` is the member whose
+ * nickname was cleared (`nickname_cleared`), or the removed message (`community_message_removed`).
+ */
+export interface CommunityJournalRowDto {
+  id: string;
+  act: 'nickname_cleared' | 'community_message_removed';
+  actorId: string;
+  targetKind: 'user' | 'community_message';
+  targetId: string;
+  parentId: string | null;
+  createdAt: string;
+}
+
 /**
  * A community's ONE live invite link. The bounds travel with the token because a link a human can
  * reason about has to show what bounds it - a token alone cannot say whether it expires.
@@ -1637,6 +1655,18 @@ export class ChannelService {
   async listReportedNicknames(workspaceId: string): Promise<ReportedNicknameDto[]> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-reports`
+    );
+    await this.handleError(res);
+    return res.json();
+  }
+
+  /**
+   * One page of a community's own moderation journal, newest first, for its CURRENT moderators (a 403
+   * `JOURNAL_REQUIRES_MODERATION` for anyone else, a former moderator included). Ids and kinds only.
+   */
+  async listCommunityJournal(workspaceId: string, offset = 0): Promise<CommunityJournalRowDto[]> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/moderation-journal?limit=${COMMUNITY_JOURNAL_PAGE}&offset=${offset}`
     );
     await this.handleError(res);
     return res.json();

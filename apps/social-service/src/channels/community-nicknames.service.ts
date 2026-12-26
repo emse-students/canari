@@ -183,6 +183,18 @@ export class CommunityNicknamesService {
     const rows = await this.writeNickname(workspaceId, actor, target, normalized.value, {
       // A moderator's write replaces the version a report may name: those reports are handled.
       reviewReportsOnReplaced: moderating,
+      // A moderator's CLEAR of another member's name is an act its co-moderators read (owner,
+      // 2026-12-06); a member clearing their own name, and a set, are not moderation acts.
+      journal:
+        moderating && actor !== target && normalized.value === null
+          ? {
+              act: 'nickname_cleared',
+              capacity: 'community',
+              communityId: workspaceId,
+              actorId: actor,
+              target: { kind: 'user', id: target },
+            }
+          : undefined,
     });
     if (!rows?.[0]) {
       // The target left between the read above and this write: the membership is gone, and the
@@ -217,7 +229,10 @@ export class CommunityNicknamesService {
     opts: {
       reviewReportsOnReplaced: boolean;
       onlyIfReported?: string;
-      /** The platform admin's clear is an act its peers read (decision 13), journaled in this write. */
+      /**
+       * The clear is an act its peers read, journaled in this write: the platform admin's (decision 13)
+       * or a community moderator's (`community` capacity, read only by that community's moderators).
+       */
       journal?: JournalEntry;
     }
   ): Promise<NicknameRow[] | null> {
