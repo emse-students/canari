@@ -21,7 +21,8 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 > **2026-12-26: the switch is REMOVED** (it was `on` in production from 2026-12-14, four stables ago): K = 100 is now
 > unconditional on native mobile, `checkpointSkip.mode` is published as the constant `on` for old clients, and the
-> column is a dead column until its held drop. The text below is the measured reasoning and the protocol; where it
+> column is a dead column until its held drop. Native builds therefore defer from the FIRST drain (before: offline cold
+> starts and the window before the first `/api/version` answer checkpointed every drain). The text below is the measured reasoning and the protocol; where it
 > speaks of the switch or a LIVE answer, read "always on, native mobile".
 
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*

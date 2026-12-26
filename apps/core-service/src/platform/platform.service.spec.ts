@@ -177,6 +177,17 @@ describe('PlatformService', () => {
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ livesMode: 'off' }));
   });
 
+  it('ensureDefaults creates the row with the two dead columns ON, never the SQL default off', async () => {
+    repo.findOne.mockResolvedValue(null);
+    repo.save.mockImplementation(async (row) => row as PlatformConfig);
+
+    await service.ensureDefaults();
+
+    expect(repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ checkpointSkipMode: 'on', callAnswerUnlockMode: 'on' })
+    );
+  });
+
   it('ensureDefaults creates the row with group calls OFF - no group call may start until an admin says otherwise', async () => {
     repo.findOne.mockResolvedValue(null);
     repo.save.mockImplementation(async (row) => row as PlatformConfig);

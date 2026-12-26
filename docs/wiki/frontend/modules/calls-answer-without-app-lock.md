@@ -35,6 +35,7 @@ something the person holding the phone may answer.
   a dead column until its held drop ([backlog](../../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md)).
   `/api/version` still publishes `callAnswerUnlock: { mode: 'on' }` as a constant for the clients that read it
   ([legacy-compatibility](../../legacy-compatibility.md#the-call-answer-and-checkpoint-skip-fields-of-apiversion-published-as-constants-2026-12-26)).
+  A held answer therefore opens with no server round trip (nothing to confirm).
   An old key `canari.callAnswerUnlock.hint` may linger in a device's local storage; nothing reads it.
 - **Who may open the call-only session** - `decideCallAnswerUnlock` (`stores/callAnswerUnlock.svelte.ts`),
   each refusal named in the log (`[CALL_UNLOCK]`): a FRESH answer from the native ring is held
