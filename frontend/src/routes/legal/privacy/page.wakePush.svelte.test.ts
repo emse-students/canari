@@ -57,6 +57,18 @@ describe('the privacy policy and the wake-up push', () => {
   it('keeps the content push said for an app older than 1.12.0', () => {
     expect(recipients(render())).toContain('antérieure à la 1.12.0');
   });
+
+  it('names every push that is NOT a wake for an app up to date (producers guard): rings, mail check, untraced activity, live', () => {
+    const text = recipients(render());
+    for (const word of [
+      "sonnerie d'un appel",
+      'vérification des nouveaux e-mails',
+      'mots fixes et neutres',
+      "annonce d'un direct",
+    ]) {
+      expect(text).toContain(word);
+    }
+  });
 });
 
 describe('the privacy policy and "Ce que voit le serveur"', () => {

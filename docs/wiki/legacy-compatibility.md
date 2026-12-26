@@ -2169,7 +2169,7 @@ stores serve it; then delete the route and its method, with its specs, and this 
 
 **Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
 **Built (2026-12-26):** the privacy page renders a fixed wake sentence and no longer reads `push.mode` ([content-free-push section 14](protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)); it ships in `1.12.4`.
-**Removal condition:** minClientVersion at or above `1.12.4`; then delete the field and its test.
+**Removal condition:** `minClientVersion` at or above `1.12.4`; then delete the field and its test.
 
 ### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
 
