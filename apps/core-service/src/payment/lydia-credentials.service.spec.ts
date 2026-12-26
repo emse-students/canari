@@ -8,7 +8,6 @@ const ADMIN = 'admin-user-id-0001';
 function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResult } = {}) {
   const vault = {
     storeProvider: jest.fn().mockResolvedValue(undefined),
-    seedProviderPair: jest.fn().mockResolvedValue(true),
     holdsBusiness: jest.fn(async (v: string) => v !== 'v-nobody'),
     claimDailyCheck: jest.fn().mockResolvedValue('claim-1'),
     completeDailyCheck: jest.fn().mockResolvedValue(true),
@@ -19,9 +18,6 @@ function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResul
     recordProviderCheck: jest.fn().mockResolvedValue(undefined),
     recordBusinessCheck: jest.fn().mockResolvedValue(true),
     providerPair: jest
-      .fn()
-      .mockResolvedValue({ providerToken: 'stored-pub', providerPrivateToken: null }),
-    healedProviderPair: jest
       .fn()
       .mockResolvedValue({ providerToken: 'stored-pub', providerPrivateToken: null }),
     businessTokens: jest.fn().mockResolvedValue(['v-active', 'v-standby', 'v-gone']),
@@ -226,81 +222,43 @@ describe('LydiaCredentialsService - the daily check covers every Business key', 
   });
 });
 
-describe('LydiaCredentialsService - the env pair seeds an empty vault, once, as a pair', () => {
-  const OLD = { ...process.env };
+describe('LydiaCredentialsService - the boot reading of the vault', () => {
   const EMPTY = { providerToken: null, providerPrivateToken: null };
-  afterEach(() => {
-    process.env = { ...OLD };
-    jest.restoreAllMocks();
-  });
+  beforeEach(() => jest.restoreAllMocks());
+  afterEach(() => jest.restoreAllMocks());
   const logs = () => ({
-    warn: jest.spyOn(Logger.prototype, 'warn'),
-    error: jest.spyOn(Logger.prototype, 'error'),
+    warn: jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined),
+    error: jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined),
   });
   const text = (spy: jest.SpyInstance) => spy.mock.calls.map((c) => String(c[0])).join('\n');
 
-  it('asks the vault to heal (one seeding read) when it holds none and the env carries a pair', async () => {
+  it('a vault holding the public token says nothing, and the environment is read by nothing', async () => {
     process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
-    const { service, vault } = make();
-    vault.providerPair.mockResolvedValue(EMPTY);
-    await service.seedFromEnv();
-    expect(vault.healedProviderPair).toHaveBeenCalledTimes(1);
-    expect(vault.storeProvider).not.toHaveBeenCalled();
-  });
-
-  it('reads the env for nothing once the vault holds the pair, and says the lines can go', async () => {
-    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
-    const { service, vault } = make();
-    const { warn } = logs();
-    await service.seedFromEnv();
-    expect(vault.seedProviderPair).not.toHaveBeenCalled();
-    expect(text(warn)).toContain('read by nothing');
-  });
-
-  it('a held vault and no env says nothing and seeds nothing', async () => {
-    delete process.env.LYDIA_PROVIDER_TOKEN;
-    delete process.env.LYDIA_PROVIDER_PRIVATE_TOKEN;
     const { service, vault } = make();
     const { warn, error } = logs();
-    await service.seedFromEnv();
-    expect(vault.seedProviderPair).not.toHaveBeenCalled();
-    expect(text(warn) + text(error)).not.toContain('LYDIA_PROVIDER');
+    await service.logVaultState();
+    expect(text(warn) + text(error)).toBe('');
+    expect(vault.storeProvider).not.toHaveBeenCalled();
+    delete process.env.LYDIA_PROVIDER_TOKEN;
   });
 
-  it('an empty vault and no environment public token is an ERROR: payments are off', async () => {
-    delete process.env.LYDIA_PROVIDER_TOKEN;
-    process.env.LYDIA_PROVIDER_PRIVATE_TOKEN = 'env-priv';
+  it('an empty vault is an ERROR (payments are off) and NEVER falls back to the environment', async () => {
+    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
     const { service, vault } = make();
     vault.providerPair.mockResolvedValue(EMPTY);
     const { error } = logs();
-    await service.seedFromEnv();
-    expect(vault.seedProviderPair).not.toHaveBeenCalled();
+    await service.logVaultState();
     expect(text(error)).toContain('payments are OFF');
+    expect(vault.storeProvider).not.toHaveBeenCalled();
+    delete process.env.LYDIA_PROVIDER_TOKEN;
   });
 
-  it('a vault that cannot answer at boot seeds nothing, logged and never thrown (the next read seeds)', async () => {
-    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
+  it('a vault that cannot answer is a WARN, logged and never thrown', async () => {
     const { service, vault } = make();
     vault.providerPair.mockRejectedValue(new Error('down'));
     const { warn } = logs();
-    await expect(service.seedFromEnv()).resolves.toBeUndefined();
-    expect(vault.healedProviderPair).not.toHaveBeenCalled();
-    expect(text(warn)).toContain('next read');
-  });
-
-  it('a seed that fails is logged, never thrown', async () => {
-    process.env.LYDIA_PROVIDER_TOKEN = 'env-pub';
-    const { service, vault } = make();
-    vault.providerPair.mockResolvedValue(EMPTY);
-    vault.healedProviderPair.mockRejectedValue(new Error('down'));
-    await expect(service.seedFromEnv()).resolves.toBeUndefined();
-  });
-
-  it('the admin screen read heals the vault, and a failing heal does not break the screen', async () => {
-    const { service, vault } = make();
-    vault.healedProviderPair.mockRejectedValue(new Error('HTTP 404'));
-    await expect(service.overview()).resolves.toBeDefined();
-    expect(vault.healedProviderPair).toHaveBeenCalledTimes(1);
+    await expect(service.logVaultState()).resolves.toBeUndefined();
+    expect(text(warn)).toContain('asks again');
   });
 });
 

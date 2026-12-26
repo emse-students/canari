@@ -60,7 +60,7 @@ export class PaymentService {
 
   constructor(private readonly platformService: PlatformService) {
     this.lydiaProvider = new LydiaPaymentProvider({ LYDIA_ENV: process.env.LYDIA_ENV }, () =>
-      this.vault.healedProviderPair()
+      this.vault.providerPair()
     );
   }
 

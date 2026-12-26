@@ -580,8 +580,6 @@ services:
       # homologation pair, and `LYDIA_ENV` is a LITERAL here rather than `${LYDIA_ENV:-...}`: nothing
       # in the environment can point dev's core-service at Lydia's production base URL.
       LYDIA_ENV: homologation
-      LYDIA_PROVIDER_TOKEN: ${LYDIA_PROVIDER_TOKEN:-}
-      LYDIA_PROVIDER_PRIVATE_TOKEN: ${LYDIA_PROVIDER_PRIVATE_TOKEN:-}
       FORM_URL: http://mesh:3014
       FORM_SERVICE_URL: http://mesh:3014
       # chat-delivery through the mesh: the code's default names it directly, around its rotation.

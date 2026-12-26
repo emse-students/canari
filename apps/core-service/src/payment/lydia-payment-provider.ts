@@ -1104,6 +1104,17 @@ export class LydiaPaymentProvider implements PaymentProvider {
     return { providerToken, key: providerPrivateToken };
   }
 
+  /**
+   * THE MEASURE of the Provider private token check (backlog entry lydia-credentials-follow-up, reading
+   * procedure there): one line per signed cashier call carrying ONLY the endpoint and Lydia's answer
+   * code - no token, no signature, no phone, no association. `444` is the signature refused; `0`,
+   * `3`, `102` and `103` are answers Lydia gives AFTER it accepted the signature (or checked the
+   * object first: the order is what a controlled run on homologation settles).
+   */
+  private logPrivateTokenReading(path: string, answer: string): void {
+    this.logger.log(`[LYDIA-PRIVATE-TOKEN-CHECK] ${path} answered ${answer}`);
+  }
+
   /** One cashier call through `postForm`, its failures typed (see `addBusinessHolder`). */
   private async cashierCall(
     associationId: string,
@@ -1112,7 +1123,14 @@ export class LydiaPaymentProvider implements PaymentProvider {
     timeoutMs: number = LYDIA_CALL_TIMEOUT_MS
   ): Promise<Record<string, unknown>> {
     try {
-      return await this.postForm<Record<string, unknown>>(`/api/${path}`, fields, [], timeoutMs);
+      const answered = await this.postForm<Record<string, unknown>>(
+        `/api/${path}`,
+        fields,
+        [],
+        timeoutMs
+      );
+      this.logPrivateTokenReading(path, '0');
+      return answered;
     } catch (err: unknown) {
       if (err instanceof HttpException && !(err instanceof BadRequestException)) throw err;
       const providerCode =
@@ -1120,6 +1138,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
           ? String((err.getResponse() as { providerCode?: unknown })?.providerCode ?? '')
           : '';
       const tag = `[LYDIA-CASHIER] association ${associationId}: ${path}`;
+      if (providerCode) this.logPrivateTokenReading(path, providerCode);
       if (providerCode === '444') {
         this.logger.error(`${tag} refused the signature (444)`);
         throw new BadGatewayException({
