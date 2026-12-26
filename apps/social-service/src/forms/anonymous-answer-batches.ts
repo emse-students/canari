@@ -146,6 +146,12 @@ export const SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET: readonly string[] = [
   // A switch to cash in progress: an anonymous form takes no money, and the switch refuses it
   // (`cashSwitchRowRefusal`), so no anonymous answer is ever claimed.
   'cashSwitchClaimId',
+  // A manager's review (G-REVIEW) is refused on an anonymous form (`FORM_REVIEW_ANONYMOUS`): no joined
+  // answer is ever reviewed, and a status would single one answer out.
+  'reviewStatus',
+  'reviewNote',
+  'reviewedBy',
+  'reviewedAt',
 ];
 
 /**

@@ -84,6 +84,13 @@ describe('classifyIncomingDecryptError', () => {
     ).toBe('same-epoch-refusal');
   });
 
+  it('reads the typed native EpochGap (its Display text) as a gap, wrapped or not', () => {
+    // `MlsError::EpochGap` keeps this exact wording across the WASM boundary; native wraps it.
+    const text = 'Process error: epoch gap [msg_epoch=28, group_epoch=27]';
+    expect(classifyIncomingDecryptError(text)).toBe('epoch-gap');
+    expect(classifyIncomingDecryptError(`GAP_QUEUED:642f389a:${text}`)).toBe('epoch-gap');
+  });
+
   it('ne lit pas un refus a sa propre epoque comme un gap, meme enveloppe par le natif', () => {
     // `SenderRatchetGap` is the native catch-all, so it wraps this refusal in `GAP_QUEUED` and
     // writes a retry row for it. Read as an epoch gap on the web, it goes through a commit replay

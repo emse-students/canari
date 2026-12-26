@@ -32,6 +32,7 @@ import {
   profileCorrectionPendingSql,
   reportPendingSql,
 } from './admin-queue-sql';
+import { REQUEST_MAY_DECIDE_SQL } from '../associations/association-request-decision-sql';
 import { adminQueueRefusal } from '../common/admin-queue-refusal-codes';
 
 /**
@@ -43,6 +44,7 @@ export const ADMIN_QUEUE_KEYS = [
   'moderation',
   'profile-corrections',
   'alumni-duplicates',
+  'association-requests',
 ] as const;
 
 /** One of {@link ADMIN_QUEUE_KEYS}. */
@@ -194,6 +196,14 @@ export class AdminQueuesService {
     const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
     const columns: string[] = [];
     const scans: string[] = [];
+    // The creation requests the caller may DECIDE (the queue page's own predicate): a BDE's
+    // MANAGE_ASSO holder, or a platform admin for a BDE nobody manages. The door is "may decide
+    // somewhere"; a student who filed one holds no door, so the queue is absent for them, never zero.
+    const decidesSomewhere = await this.associations.isAssociationSuperAdmin(userId);
+    if (isGlobalAdmin || decidesSomewhere) {
+      columns.push(`(SELECT count(*)::int FROM association_creation_requests r
+          WHERE r.status = 'pending' AND ${REQUEST_MAY_DECIDE_SQL}) AS "association-requests"`);
+    }
     if (isGlobalAdmin) {
       columns.push(`(SELECT count(*)::int FROM profile_correction_requests pcr
           WHERE ${profileCorrectionPendingSql('pcr')}) AS "profile-corrections"`);
@@ -224,6 +234,9 @@ export class AdminQueuesService {
       const value = rows[0]?.[key];
       if (typeof value === 'number') counts[key] = value;
     }
+    // A platform admin who holds no seat and has no rescue request to decide has no queue: absent.
+    if (!decidesSomewhere && counts['association-requests'] === 0)
+      delete counts['association-requests'];
     const unseen: AdminQueueUnseen = {};
     for (const key of SEEN_QUEUE_KEYS) {
       const value = rows[0]?.[`${key}_unseen`];

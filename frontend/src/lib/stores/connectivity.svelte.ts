@@ -380,6 +380,29 @@ class ConnectivityStore {
   }
 
   /**
+   * ASKS FOR ONE PROBE RUN ALTHOUGH THE BROWSER SAYS "NO NETWORK", for a caller refused on the
+   * browser's word alone (the auth gate's no-network spell, `auth.ts`). `navigator.onLine === false`
+   * proves nothing: a WebView that missed its `online` event keeps it false after the link is back, and
+   * then NOTHING sends a request, so nothing could ever answer to lift it (cold-start item d). The
+   * answer of this probe is that proof: `notifyServerReachable` sets `isOnline` and emits the
+   * reconnect, which ends the spell. Same bounds as every probe run (single-flight, a fixed ladder of
+   * attempts, never while the app is off screen on a phone); no timer and no loop of its own.
+   *
+   * @param reason Short name of who asked, for the log line.
+   */
+  requestProbeDespiteBrowser(reason: string): void {
+    this.ensureGlobalListeners();
+    if (this.isOnline) {
+      this.requestReachabilityProbe(reason);
+      return;
+    }
+    console.debug(
+      `[CONNECTIVITY] a refused caller asked for a probe despite the browser (${reason})`
+    );
+    void this.probeUntilReachable(PROBE_DELAYS_AFTER_ONLINE_MS, reason, true);
+  }
+
+  /**
    * Probes the server until it answers, over a bounded number of attempts (see
    * {@link PROBE_DELAYS_AFTER_ONLINE_MS}). SINGLE-FLIGHT: a second trigger while one runs joins it
    * rather than starting another, so a flapping link cannot multiply probes. The answer itself is
@@ -392,7 +415,11 @@ class ConnectivityStore {
    * the screen (`probeOwedOnScreen`), which starts it afresh. A web or desktop tab is not paused by
    * its OS and keeps probing ({@link probePausesOffScreen}).
    */
-  private async probeUntilReachable(delaysMs: readonly number[], reason: string): Promise<void> {
+  private async probeUntilReachable(
+    delaysMs: readonly number[],
+    reason: string,
+    despiteBrowser = false
+  ): Promise<void> {
     if (!this.probe || this.probing) return;
     this.probing = true;
     try {
@@ -401,7 +428,8 @@ class ConnectivityStore {
         const pause = delaysMs[attempt] * (0.75 + Math.random() * 0.5);
         if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
         // Someone else answered, or the link left again: nothing left to find out.
-        if ((this.serverReachable && !this.reconnectOwed) || !this.isOnline) return;
+        if ((this.serverReachable && !this.reconnectOwed) || (!this.isOnline && !despiteBrowser))
+          return;
         if (this.stopProbingOffScreen(reason)) return;
         // THROUGH THE STACK THAT EARNED THE VERDICT: only its answer can lift it.
         const answered = await this.probe(this.unreachableStack ?? undefined).catch(() => false);

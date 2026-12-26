@@ -161,7 +161,19 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
 
         val (iv, ciphertext) = cipherData
 
+        // AFTER onSaveInstanceState androidx.biometric's authenticate() just returns: no sheet, no
+        // callback, and the invoke (hence `initialiser_mls`) would wait forever. A typed dismissal
+        // instead: the key is there, the user can retry from the foreground.
+        if ((activity as androidx.fragment.app.FragmentActivity).supportFragmentManager.isStateSaved) {
+            val refusal = SheetRead.notInForeground()
+            android.util.Log.w("KeystorePlugin", "getKeyBytes: the activity state is saved (not in the foreground) - no sheet can be raised -> PROMPT_DISMISSED")
+            invoke.reject(refusal.message, refusal.code)
+            return
+        }
         val executor = ContextCompat.getMainExecutor(activity)
+        // ONLY A TERMINAL CALLBACK ANSWERS THIS CALL (`pure/SheetRead.kt`): a finger the sensor did not
+        // recognise leaves the sheet open for another try.
+        val sheet = SheetRead()
         val biometricPrompt = BiometricPrompt(
             activity as androidx.fragment.app.FragmentActivity, executor,
             object : BiometricPrompt.AuthenticationCallback() {
@@ -169,6 +181,10 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
                     result: BiometricPrompt.AuthenticationResult
                 ) {
                     super.onAuthenticationSucceeded(result)
+                    if (sheet.onSucceeded() != SheetRead.Step.Resolve) {
+                        android.util.Log.w("KeystorePlugin", "getKeyBytes: success after the call was answered - ignored")
+                        return
+                    }
                     try {
                         // Cipher init + decrypt after successful biometric UX gate.
                         val cipher = getDecryptionCipherForAlias(args.alias, iv)
@@ -186,7 +202,7 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
                         ret.put("keyBytes", keyB64)
                         invoke.resolve(ret)
                     } catch (e: Exception) {
-                        invoke.reject("Decryption failed: ${e.message}")
+                        invoke.reject("Decryption failed: ${e.message}", SheetRead.KEY_READ_FAILED)
                     }
                 }
 
@@ -196,19 +212,21 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
                     super.onAuthenticationError(errorCode, errString)
                     // A dismissed sheet is a typed answer: the key is in the Keystore, it was not
                     // asked for. Every other error (lockout, no hardware) keeps its numeric message.
-                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                        errorCode == BiometricPrompt.ERROR_CANCELED
-                    ) {
-                        invoke.reject("Authentication dismissed: $errorCode", PROMPT_DISMISSED)
-                    } else {
-                        invoke.reject("Authentication error: $errorCode")
-                    }
+                    val step = sheet.onError(errorCode)
+                    // Only a number and a fixed word reach the log (`describe` returns literals).
+                    val code = errorCode
+                    val kind = SheetRead.describe(step)
+                    android.util.Log.i("KeystorePlugin", "getKeyBytes: sheet ended with error $code -> $kind")
+                    if (step is SheetRead.Step.Reject) invoke.reject(step.message, step.code)
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
-                    invoke.reject("Authentication failed")
+                    // NOT an answer: the sheet is still open and the user may try again. Rejecting here
+                    // was read by Rust as an empty keystore (`keystore_empty`) and raised the PIN keypad
+                    // over a sheet that then succeeded (owner's log, 2026-12-25).
+                    val kind = SheetRead.describe(sheet.onFailedAttempt())
+                    android.util.Log.i("KeystorePlugin", "getKeyBytes: finger not recognised - sheet stays open, $kind")
                 }
             })
 
@@ -629,6 +647,13 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
         invoke: Invoke,
         then: (Cipher) -> Unit
     ) {
+        // Same hang as `getKeyBytes`: no sheet and no callback once the state is saved.
+        if ((activity as androidx.fragment.app.FragmentActivity).supportFragmentManager.isStateSaved) {
+            val refusal = SheetRead.notInForeground()
+            android.util.Log.w("KeystorePlugin", "bound key sheet: the activity state is saved (not in the foreground) -> PROMPT_DISMISSED")
+            invoke.reject(refusal.message, refusal.code)
+            return
+        }
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(result)

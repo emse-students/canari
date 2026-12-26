@@ -38,6 +38,7 @@ const EVERY_CODE: LoginErrorCode[] = [
   'reseal_owed_elsewhere',
   'keystore_empty',
   'biometric_dismissed',
+  'keystore_read_failed',
   'device_revoked',
   'server_unreachable',
   'state_written_by_another_tab',
@@ -119,6 +120,7 @@ describe('isExpectedLoginOutcome', () => {
       'reseal_owed_elsewhere',
       'keystore_empty',
       'biometric_dismissed',
+      'keystore_read_failed',
       'server_unreachable',
       'state_written_by_another_tab',
     ]);

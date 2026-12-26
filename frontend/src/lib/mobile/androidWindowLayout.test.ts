@@ -57,7 +57,8 @@ describe('Android window layout (anti-regression)', () => {
     // `uiMode` is in configChanges, so a live OS theme switch never recreates the activity and the
     // icons chosen at start stay: white on a white page. Only a run on a phone shows the pixels;
     // this pins the two ends of the bridge so neither can be dropped silently.
-    expect(mainActivity).toContain('addJavascriptInterface(ThemeBridge(), "canariTheme")');
+    expect(mainActivity).toContain('"canariTheme" -> {');
+    expect(mainActivity).toContain('"set" -> theme.set(');
     expect(mainActivity).toContain('isAppearanceLightStatusBars = light');
     expect(mainActivity).toContain('isAppearanceLightNavigationBars = light');
     const store = readFileSync(resolve(here, '../stores/themeStore.svelte.ts'), 'utf8');
@@ -67,7 +68,7 @@ describe('Android window layout (anti-regression)', () => {
   it('declares the gesture exclusions of both edges through the canariGestures bridge', () => {
     // Both ends pinned: a regenerated activity dropping the interface would silently bring back the
     // reply swipe that closes the conversation (Mi 9T, 2026-10-14), and no other gate sees it.
-    expect(mainActivity).toContain('addJavascriptInterface(GestureBridge(), "canariGestures")');
+    expect(mainActivity).toContain('"canariGestures" -> {');
     expect(mainActivity).toContain('ViewCompat.setSystemGestureExclusionRects');
     const page = readFileSync(resolve(here, './edgeGestureExclusion.ts'), 'utf8');
     expect(page).toContain('setRightBand');
@@ -217,9 +218,7 @@ describe('Android window layout (anti-regression)', () => {
   it('lets the page ask for an orientation through the canariOrientation bridge', () => {
     // Both ends pinned: a regenerated activity dropping the interface would leave every video and
     // camera screen portrait, and no compile notices.
-    expect(mainActivity).toContain(
-      'addJavascriptInterface(OrientationBridge(), "canariOrientation")'
-    );
+    expect(mainActivity).toContain('"canariOrientation" -> when (c.method) {');
     expect(mainActivity).toContain('OrientationMode.parse(mode)');
     const page = readFileSync(resolve(here, './screenOrientation.svelte.ts'), 'utf8');
     expect(page).toContain('canariOrientation');

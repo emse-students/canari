@@ -52,6 +52,7 @@ import {
 import { MessagingService } from '../services/messaging.service';
 import { creationStatesAGroupName, servedConversationName } from '../utils/sealed-group-name';
 import { RouteParams } from '../common/route-params';
+import { CreateGroupBodyDto, SetGroupImageBodyDto } from './groups-bodies.dto';
 
 /**
  * MIRRORED BY `GROUP_ROWS_MAX_GROUPS` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`, which
@@ -278,20 +279,7 @@ export class GroupsController {
    * group with no recorded creator is bootstrapped by nobody. A body `createdBy` naming another
    * account is refused 403 before anything is written.
    */
-  async createGroup(
-    @Body()
-    body: {
-      /** A DM's canonical `self::peer` key only - a group's name is refused (sealed names, slice C). */
-      name?: string | null;
-      createdBy: string;
-      isGroup?: boolean;
-      creatorDeviceId?: string;
-      kind?: string;
-      /** `kind: 'self'` only: end a live self group no other device holds, then write a new one. */
-      replaceUnheld?: boolean;
-    },
-    @Headers('x-user-id') headerUserId?: string
-  ) {
+  async createGroup(@Body() body: CreateGroupBodyDto, @Headers('x-user-id') headerUserId?: string) {
     const traceId = this.makeTraceId('create-grp');
     const header = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     const caller = header ? canonicalUserId(header) : null;
@@ -663,7 +651,7 @@ export class GroupsController {
    */
   async setGroupImage(
     @Param('groupId') groupId: string,
-    @Body() body: { mediaId: string | null },
+    @Body() body: SetGroupImageBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');

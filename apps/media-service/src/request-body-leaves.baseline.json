@@ -2,5 +2,5 @@
   "exemptProperties": {},
   "over": {},
   "unbounded": [],
-  "untyped": ["MediaController.initUploadSession"]
+  "untyped": []
 }

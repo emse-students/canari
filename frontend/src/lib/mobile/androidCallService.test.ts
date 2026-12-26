@@ -37,7 +37,7 @@ function host(withBridge = true) {
     ringStop: (callId, arg) => calls.push({ method: 'ringStop', arg, callId }),
     isDndRegrantOwed: () => {
       calls.push({ method: 'isDndRegrantOwed', arg: '' });
-      return dndOwed;
+      return Promise.resolve(dndOwed);
     },
     dndRegrantAnswered: (arg) => calls.push({ method: 'dndRegrantAnswered', arg }),
     openCallChannelSettings: () => calls.push({ method: 'openCallChannelSettings', arg: '' }),
@@ -598,11 +598,11 @@ describe('the calls channel Do Not Disturb ask (Canari ring, 2026-11-01)', () =>
 
   type Shown = { message: string; action: { label: string; run: () => void }; onClose: () => void };
 
-  it('asks when native says the old channel had it; the button answers it and opens the settings', () => {
+  it('asks when native says the old channel had it; the button answers it and opens the settings', async () => {
     dndOwed = true;
     const { h, calls } = host();
     const shown: Shown[] = [];
-    askCallChannelDndIfOwed(h, (message, action, onClose) =>
+    await askCallChannelDndIfOwed(h, (message, action, onClose) =>
       shown.push({ message, action, onClose })
     );
     expect(shown).toHaveLength(1);
@@ -617,11 +617,11 @@ describe('the calls channel Do Not Disturb ask (Canari ring, 2026-11-01)', () =>
     ]);
   });
 
-  it('closing the notice answers it too, without opening anything', () => {
+  it('closing the notice answers it too, without opening anything', async () => {
     dndOwed = true;
     const { h, calls } = host();
     const shown: Shown[] = [];
-    askCallChannelDndIfOwed(h, (message, action, onClose) =>
+    await askCallChannelDndIfOwed(h, (message, action, onClose) =>
       shown.push({ message, action, onClose })
     );
     shown[0].onClose();
@@ -631,10 +631,19 @@ describe('the calls channel Do Not Disturb ask (Canari ring, 2026-11-01)', () =>
     ]);
   });
 
-  it('shows nothing when nothing is owed, or with no bridge', () => {
+  it('shows nothing when nothing is owed, or with no bridge', async () => {
     const shown: string[] = [];
-    askCallChannelDndIfOwed(host().h, (message) => shown.push(message));
-    askCallChannelDndIfOwed(host(false).h, (message) => shown.push(message));
+    await askCallChannelDndIfOwed(host().h, (message) => shown.push(message));
+    await askCallChannelDndIfOwed(host(false).h, (message) => shown.push(message));
     expect(shown).toEqual([]);
+  });
+
+  it('a bridge that cannot answer shows nothing and is said at error level', async () => {
+    const { h } = host();
+    h.canariCall!.isDndRegrantOwed = () => Promise.reject(new Error('the bridge port is absent'));
+    const shown: string[] = [];
+    await askCallChannelDndIfOwed(h, (message) => shown.push(message));
+    expect(shown).toEqual([]);
+    expect(logs.some((l) => l.includes('ERROR asking the shell'))).toBe(true);
   });
 });

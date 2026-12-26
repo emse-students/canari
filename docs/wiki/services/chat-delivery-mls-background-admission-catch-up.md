@@ -87,12 +87,38 @@ stale phone's app (charter principle 2).
   refusal after an accepted wake wakes nobody. The 30-day expiry is garbage collection, not logic. No
   migration (reversible: delete the method and the call). The scripts were run once against `redis:7-alpine`
   (jest has no Lua engine; its double re-implements the contract).
+- **The two refusals that were left out are in (2026-12-25).** (1) `queued_frame_would_strand`, refused by the
+  gate on `send-welcome-and-commit` since #5267, is a second reason in the same trigger (the stranded device is
+  the committer, so a current device is the right answer). (2) The phone's own `catch-up-too-far` and
+  `queued-frame-would-strand` prepare refusals happen BEFORE any commit, so the server saw nothing: the service
+  now reports them on `POST mls/push/admission-refused` (PushSecret, caller must be an admitted member, `refusal`
+  an allowlist of four tokens, `PHONE_ADMISSION_REFUSALS` here and `BackgroundWelcomeAnswer.REPORTED_REFUSALS` there).
+  The route calls `renotifyAfterPhoneRefusal`, which reads the server epoch from the group row (never from the
+  phone, so the once-per-epoch claim cannot be forged open) and calls the same `renotifyCurrentMembersOfStaleAdd`.
+  **The order is the guarantee.** The refusing phone holds the group's add-lock while it settles, and a woken
+  device that asks for it meanwhile reads `acquired=false` and DROPS the request, with the claim already spent.
+  So the phone reports ONLY AFTER its own release by token succeeded (`BackgroundWelcomeAnswer.releaseThenReport`,
+  tested on the JVM); a failed release reports nothing (a non-2xx or `released:false` logs at warn, only an exception at error), and the request waits for the phone's
+  app as before. `send-welcome-and-commit` itself wakes
+  nobody on `epoch_mismatch` or `queued_frame_would_strand`: it records a durable marker
+  `stale_refusal_pending:<group>:<refuser>:<device>`, a Redis SET with one member per requester (a second refusal
+  for another requester adds its own entry, never overwrites the first; no epoch is stored, the service re-reads
+  it; added in ONE atomic Lua step (SADD + EXPIRE), bounded at 8 requesters at add time with a warn for a dropped one; each add resets the 24 h TTL, which is garbage collection only, never the mechanism), and `release-add-lock` takes it atomically (Lua SMEMBERS + DEL) when the release TOOK
+  EFFECT (the response BODY says `released:true`: the server answers 200 `{released:false}` when the hold lapsed and
+  another device may hold the lock, and then the phone reports nothing and logs a warning) and calls the same `renotifyAfterPhoneRefusal`. That is how builds that predate the report (1.12.3
+  lost the server wake with this change) are still re-notified, hanging on the release, not on a delay. A new
+  phone does both (release, then report); the once-per-epoch claim wakes once. 409 without a release, a release
+  without a marker, or a release that did not take effect wake nobody. A server-side release was tried and
+  refused on review: it can only release by owner, which would delete a newer acquisition of the same device
+  (a foreground's) in the middle of its Add. The only caller of `send-welcome-and-commit` is this Android path
+  (web and iOS commit through the JWT route, which never woke). A contract spec pins the server allowlist to the
+  Kotlin `REPORTED_REFUSALS` and the Android wiring's source shape.
+  The route answers at once and wakes in the background; a wake that reached nobody releases its claim,
+  so a later report at the same epoch may wake again, bounded by the throttler.
+  The report is best effort and not retried: a lost one leaves the request to the phone's app, as before; the
+  phone repeats it only when the ask is replayed, and the claim makes that at most one wake per epoch.
 - **Left out, deliberately.** (b), draining the stale phone's queue from the background, stays refused (a
-  second reader of the queue). The phone-side `catch-up-too-far` refusal (before any commit is sent) tells the
-  server nothing, so it wakes nobody yet; that needs a phone-to-server report, kept in
-  [the entry](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md). `queued-frame-would-strand` is
-  also refused by the SERVER on this route since #5267 (`queued_frame_would_strand`, 409) and is not
-  re-notified either: only `epoch_mismatch` is.
+  second reader of the queue).
 
 **Reading on the Mi 9T, 1.12.3-alpha.2 on dev, `push_mode = wake` (2026-12-23, PARTIAL, the entry stays).** The rig held the
 API with `tools/cross-client-harness/devfault.mjs` (strict Private DNS, applied on the first `run start group=` line, so the
@@ -118,4 +144,4 @@ groups offline (a group with a seat online FORWARDS the ask and never wakes the 
 
 ## A phone whose queue forbids the catch-up stays with the app's open (decided 2026-12-24)
 
-A phone whose queue forbids the catch-up (the "N+4" of the sitting, or one frame at `E-1` queued) is refused by the background with `catch-up-too-far`, because writing the jump would strand a frame still queued for the app; the app's open admits it. Decided on review: leave it (nothing is lost, the delay is the cost); draining the queue from the background is refused (a second reader of the queue); the follow-up is [a current member's device answers sooner](../backlog.d/mls-epoch-mismatch-renotifies-a-current-member.md).
+A phone whose queue forbids the catch-up (the "N+4" of the sitting, or one frame at `E-1` queued) is refused by the background with `catch-up-too-far`, because writing the jump would strand a frame still queued for the app; the app's open admits it. Decided on review: leave it (nothing is lost, the delay is the cost); draining the queue from the background is refused (a second reader of the queue); the phone now reports the refusal and a current member's device answers sooner (see "A refused stale Add wakes the current members").

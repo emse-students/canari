@@ -94,11 +94,17 @@ that sent one and reads none back (`SUCCESSOR_NOT_APPLIED`, permanent, at error)
 name is written in both services, and a drift would otherwise be a 200 that anonymised the money.
 The successor's own erasure clears every `successorId` naming it, matched on its Canari id and on the
 subject its merge rows captured (`account_erasure_successor`), under the merge-row lock: a successor
-read after that erasure committed is never written. **Not covered:** a duplicate's social call
-already IN FLIGHT with `?successor=` when the successor's erasure commits moves the rows onto the
-erased id, possibly after that erasure's social pass ran; and a restore replay
-([below](#a-restore-replays-the-erasures)) re-erases WITHOUT the successor, since the journal export
-carries none - both are in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-four-windows-still-open)
+read after that erasure committed is never written. **A restore replay carries the successor
+(2026-12-25):** the journal export lists `successors` (the digest of each duplicate whose social job
+holds one, completed or pending, and the account its top-ups followed), and `replayAfterRestore`
+re-erases the duplicate WITH it (`mergeId` null, the target's live `users` row read under its subject
+lock, so a target erased meanwhile gives no successor and one erased after clears it like any other).
+An older export without `successors` replays as before. Social REFUSES any erasure query parameter it
+does not list (`ERASURE_KNOWN_PARAMS`, a 400 before anything is erased), so a core ahead of social
+fails loudly instead of anonymising what a new parameter promised to move; core's test pins its
+parameter set to that list. **Not covered:** a duplicate's social call already IN FLIGHT with
+`?successor=` when the successor's erasure commits moves the rows onto the erased id, possibly after
+that erasure's social pass ran - open in [the open races entry](backlog.d/backups-retention-and-gdpr.md#p2---erasure-of-owed-le-cercle-top-ups-two-windows-still-open)
 ([profiles-and-access](alumni-merge.md)).
 
 **What would make it wrong is reported.** Every failed attempt is a `warn` naming the service, the

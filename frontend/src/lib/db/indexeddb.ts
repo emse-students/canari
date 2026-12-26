@@ -1080,6 +1080,7 @@ export class IndexedDbStorage implements IStorage {
       serverLastMessageAt,
       hasRealMessage,
       admittedAt,
+      neutralPlaceholder,
       ...rest
     } = r;
     const positive = (v: unknown): v is number =>
@@ -1110,6 +1111,8 @@ export class IndexedDbStorage implements IStorage {
       ...(typeof hasRealMessage === 'boolean' ? { hasRealMessage } : {}),
       // A positive server time or nothing, like `nameAt`.
       ...(positive(admittedAt) ? { admittedAt } : {}),
+      // Only an explicit `true` is the marker.
+      ...(neutralPlaceholder === true ? { neutralPlaceholder: true as const } : {}),
     };
   }
 

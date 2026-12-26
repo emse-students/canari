@@ -1778,7 +1778,11 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     }
     // THE MAP KEY IS THE ROW'S `id` (chat.md, "One key per conversation"): the key the thread was
     // queued under, or the one a re-key moved it to - no other form of it exists to try.
-    const key = movedKeyOf(conversationId) ?? conversationId;
+    // An EXISTING own row wins over a recorded move (as `homeOfRows` does): a move is only for a key
+    // that no longer has a row.
+    const key = conversations.has(conversationId)
+      ? conversationId
+      : (movedKeyOf(conversationId) ?? conversationId);
     const convo = conversations.get(key);
     if (!convo) return null;
     const idx = convo.messages.findIndex((m) => m.id === messageId && (!requireOwn || m.isOwn));
@@ -5739,7 +5743,42 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     if (result.rowDeleted && queued) {
       await settleTakeOfSend(queued, `a send was withdrawn (${reason})`, queue);
     }
+    // WHAT NAMES A MESSAGE THAT WILL NEVER LEAVE IS RETIRED WITH IT. An edit, a reaction or a pin
+    // queued behind an unsent message is held by `dependsOnAny` only while the message is unsent; once
+    // it is withdrawn the hold lifted and the frame went out naming a message nobody receives, which
+    // every peer then kept as a parked mutation for ever. Only a withdrawal that is GUARANTEED (never
+    // on the wire, `withdrawn`) retires them: a frame that may be stored still needs its edits.
+    if (result.withdrawn && queued && queued.kind !== 'control') {
+      await retireDependentControls(messageId, reason, queue);
+    }
     return result;
+  }
+
+  /** Withdraws the queued control frames whose proto names `messageId` (byte match, as `dependsOnAny`). */
+  async function retireDependentControls(
+    messageId: string,
+    reason: Exclude<WithdrawReason, 'other-tab'>,
+    queue: OutboxEntry[]
+  ): Promise<void> {
+    const named = new Set([messageId]);
+    const dependents = queue.filter(
+      // CONTROL FRAMES ONLY: an unsent reply quoting the withdrawn message is the member's own text,
+      // never lost with it (charter principle 2); it stays and is sent with its quote as text.
+      (e) => e.id !== messageId && e.kind === 'control' && dependsOnAny(e, named)
+    );
+    if (dependents.length === 0) return;
+    log(
+      `[OUTBOX] ${messageId.slice(0, 8)}... withdrawn: retiring ${dependents.length} queued frame(s) that name it`
+    );
+    for (const dependent of dependents) {
+      try {
+        await withdrawRow(dependent.id, reason, queue, true);
+      } catch (e) {
+        log(
+          `[OUTBOX] ${dependent.id.slice(0, 8)}... could not be retired with its message: ${String(e)}`
+        );
+      }
+    }
   }
 
   /** {@link withdraw}'s body over the queue it read: the row, the snapshots, the mirror, the session. */

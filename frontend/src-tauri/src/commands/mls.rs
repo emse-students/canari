@@ -302,14 +302,16 @@ impl InstallGuard {
     /// the drop's level ([`StateLoadRefusal::is_keystore_key_unavailable`],
     /// [`StateLoadRefusal::is_sealed_under_another_key`]), never its message.
     fn refused(&mut self, refusal: &StateLoadRefusal) {
-        self.outcome =
-            if refusal.is_keystore_key_unavailable() || refusal.is_keystore_prompt_dismissed() {
-                InstallOutcome::NoKeystoreKey
-            } else if refusal.is_sealed_under_another_key() {
-                InstallOutcome::SealedUnderAnotherKey
-            } else {
-                InstallOutcome::Refused
-            };
+        self.outcome = if refusal.is_keystore_key_unavailable()
+            || refusal.is_keystore_prompt_dismissed()
+            || refusal.is_keystore_read_failed()
+        {
+            InstallOutcome::NoKeystoreKey
+        } else if refusal.is_sealed_under_another_key() {
+            InstallOutcome::SealedUnderAnotherKey
+        } else {
+            InstallOutcome::Refused
+        };
     }
 
     /// The session this attempt's selection claimed - every step after the selection needs it.
@@ -2076,11 +2078,13 @@ pub(crate) async fn recevoir_message_bytes(
                 // optimistic render wrote this message already (WP-ECHO-1).
                 DecryptErrorKind::OwnMessage => Err(err_str),
 
-                // "Process error:" = OpenMLS error on the same epoch -> likely a Sender Ratchet gap
-                // (future generation received) -> queued in SQLite for retry.
-                DecryptErrorKind::SenderRatchetGap => {
+                // `SenderRatchetGap` = a generic OpenMLS "Process error:" at our epoch, read as a
+                // ratchet gap; `EpochGap` = a frame naming a LATER epoch (typed at the throw). Both
+                // are closed by a catch-up -> queued in SQLite for retry.
+                DecryptErrorKind::SenderRatchetGap | DecryptErrorKind::EpochGap => {
                     log::warn!(
-                        "[GAP] Sender Ratchet gap for group={} - message queued in SQLite",
+                        "[GAP] {:?} for group={} - message queued in SQLite",
+                        kind,
                         group_id
                     );
                     let ts = std::time::SystemTime::now()
@@ -2619,8 +2623,14 @@ mod tests {
         let old_pin_in_prose = StateLoadRefusal::from("STATE_KEY_MISMATCH: a sentence".to_string());
         let altered = StateLoadRefusal::from(mls_core::MlsError::StateAltered("tag".into()));
         let untyped = StateLoadRefusal::from("KEYSTORE_KEY_UNAVAILABLE: a sentence".to_string());
+        let read_failed =
+            StateLoadRefusal::from(mls_core::MlsError::KeystoreReadFailed("lockout".into()));
+        let read_failed_in_prose =
+            StateLoadRefusal::from("KEYSTORE_READ_FAILED: a sentence".to_string());
         for (refusal, expected) in [
             (no_key, InstallOutcome::NoKeystoreKey),
+            (read_failed, InstallOutcome::NoKeystoreKey),
+            (read_failed_in_prose, InstallOutcome::Refused),
             (old_pin, InstallOutcome::SealedUnderAnotherKey),
             (old_pin_in_prose, InstallOutcome::Refused),
             (altered, InstallOutcome::Refused),

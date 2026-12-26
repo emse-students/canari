@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Headers, Param, Put, UseGuards } from '@nestjs/common';
+import { BellLevelBodyDto } from './follow-bodies.dto';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import {
   AccountBellsService,
@@ -47,7 +48,7 @@ export class AccountBellsController {
     @Headers('x-user-id') userId: string,
     @Param('kind') kind: string,
     @Param('targetId') targetId: string,
-    @Body() body: { level?: unknown }
+    @Body() body: BellLevelBodyDto
   ): Promise<{ level: BellLevel }> {
     return this.bells.setLevel(userId, kind as BellTargetKind, targetId, body?.level as BellLevel);
   }

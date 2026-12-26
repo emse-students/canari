@@ -327,8 +327,8 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
 /// Appends one line of the push service to the log the page takes into the in-app log
 /// (`commands/native_push_log.rs`, Kotlin `NativePushLog`): a WARN or ERROR line, or with `info`
 /// set a deliberately recorded INFO line, which has its own budget so it can never evict the
-/// others. True when written; a refusal is said here and the caller says it again in logcat, where
-/// this crate's log may not reach.
+/// others. Answers a `mobile::native_answer` token: `ok` when written, else `failed:<cause>`; a
+/// refusal is said here and the caller says it again in logcat, where this crate's log may not reach.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_fr_emse_canari_NativePushLog_nativeAppendPushLog<'a>(
@@ -337,7 +337,8 @@ pub extern "system" fn Java_fr_emse_canari_NativePushLog_nativeAppendPushLog<'a>
     data_dir: jni::objects::JString<'a>,
     line: jni::objects::JString<'a>,
     info: jni::sys::jboolean,
-) -> jni::sys::jboolean {
+) -> jni::objects::JString<'a> {
+    use mobile::native_answer::{answer, PushLogCause};
     let stream = if info != 0 {
         commands::native_push_log::Stream::Info
     } else {
@@ -345,17 +346,22 @@ pub extern "system" fn Java_fr_emse_canari_NativePushLog_nativeAppendPushLog<'a>
     };
     let dir: Option<String> = env.get_string(&data_dir).ok().map(Into::into);
     let text: Option<String> = env.get_string(&line).ok().map(Into::into);
-    let (Some(dir), Some(text)) = (dir, text) else {
-        log::error!("[NATIVE_PUSH_LOG] jni-string");
-        return 0;
-    };
-    match commands::native_push_log::append(std::path::Path::new(&dir), stream, &text) {
-        Ok(()) => 1,
-        Err(e) => {
-            log::error!("[NATIVE_PUSH_LOG] append refused: {e}");
-            0
+    let result = match (dir, text) {
+        (Some(dir), Some(text)) => {
+            // `append` errs only from the log file's own I/O.
+            commands::native_push_log::append(std::path::Path::new(&dir), stream, &text).map_err(
+                |e| {
+                    log::error!("[NATIVE_PUSH_LOG] append refused: {e}");
+                    PushLogCause::Io
+                },
+            )
         }
-    }
+        _ => {
+            log::error!("[NATIVE_PUSH_LOG] jni-string");
+            Err(PushLogCause::Jni)
+        }
+    };
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Whether the seed mirror under `dataDir` holds a session: 1 yes, 0 no, -1 it cannot be read.
@@ -626,6 +632,30 @@ pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesErase<'a>(
     })
 }
 
+/// A Java string of `answer`, else of the fixed `fallback`, else a NULL `jstring`: a panic inside an
+/// `extern "system"` function aborts the process, so a string that cannot be built is logged and
+/// answered null (Kotlin's try/catch around the call reads it as unreadable) and never unwrapped.
+#[cfg(target_os = "android")]
+fn jstring_or_null<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    answer: &str,
+    fallback: &str,
+) -> jni::objects::JString<'a> {
+    match env.new_string(answer) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("[JNI_ANSWER] answer string not built ({e}) - sending the fixed fallback");
+            match env.new_string(fallback) {
+                Ok(s) => s,
+                Err(e2) => {
+                    log::error!("[JNI_ANSWER] fallback string not built ({e2}) - answering null");
+                    jni::objects::JString::from(jni::objects::JObject::null())
+                }
+            }
+        }
+    }
+}
+
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
 /// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
 /// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
@@ -675,8 +705,43 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
         )
     })()
     .unwrap_or_else(|| unreadable.to_string());
-    env.new_string(&answer)
-        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
+    jstring_or_null(&mut env, &answer, unreadable)
+}
+
+/// The names this phone holds for a salon (`channel_names.json`, sealed, written by the WebView),
+/// for a salon push that names its channel by id only (sealed community state, E2c): `dataDir`, the
+/// account in `push_context.json`, the salon's id as the push carries it, and `cacheKeyB64`, the
+/// install's native cache key. Answers `{"title","workspace","channel"}` or `{"title":null,"reason":
+/// "<token>"}` (`commands::channel_names::channel_names_answer`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeChannelNames<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    channel_id: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let unreadable = r#"{"title":null,"reason":"jni-arguments"}"#;
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let channel: String = env.get_string(&channel_id).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
+        Some(
+            commands::channel_names::channel_names_answer(
+                std::path::Path::new(&dir),
+                &user,
+                key.as_ref(),
+                &channel,
+            )
+            .to_string(),
+        )
+    })()
+    .unwrap_or_else(|| unreadable.to_string());
+    jstring_or_null(&mut env, &answer, unreadable)
 }
 
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one
@@ -980,29 +1045,25 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
 /// the worker hands it the directory alone (as iOS's `canari_native_cleanup_pending_db` does).
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_fr_emse_canari_MlsBackgroundWorker_nativeProcessBackgroundTasks(
-    mut env: jni::JNIEnv,
-    _class: jni::objects::JClass,
-    files_dir: jni::objects::JString,
-) -> jni::sys::jboolean {
-    let files_dir_str: String = match env.get_string(&files_dir) {
-        Ok(s) => s.into(),
-        Err(e) => {
+pub extern "C" fn Java_fr_emse_canari_MlsBackgroundWorker_nativeProcessBackgroundTasks<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _class: jni::objects::JClass<'a>,
+    files_dir: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    use mobile::native_answer::{answer, SweepCause};
+    let result = (|| -> Result<(), SweepCause> {
+        let files_dir_str: String = env.get_string(&files_dir).map(Into::into).map_err(|e| {
             log::error!("Background Worker: files dir unreadable from JNI: {e}");
-            return 0;
-        }
-    };
-
-    match mobile::background::cleanup_pending_db(std::path::Path::new(&files_dir_str)) {
-        Ok(()) => {
-            log::info!("Background Worker completed successfully");
-            1
-        }
-        Err(e) => {
-            log::error!("Background Worker failed: {e}");
-            0
-        }
-    }
+            SweepCause::Jni
+        })?;
+        mobile::background::cleanup_pending_db(std::path::Path::new(&files_dir_str))
+            .map(|()| log::info!("Background Worker completed successfully"))
+            .map_err(|e| {
+                log::error!("Background Worker failed: {e}");
+                e.cause
+            })
+    })();
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Prepares a background Welcome: builds it and STAGES the Add in `mls.bin`, with its submission
@@ -1288,14 +1349,14 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProce
     use mobile::background::BackgroundJoinError::Jni;
     // A marshalling fault is thrown as `Jni`: nothing the Welcome says can be judged (NOT_YET).
     let result = (|| -> Result<(), mobile::background::BackgroundJoinError> {
-        let jni = |e: jni::errors::Error| Jni(e.to_string());
-        let files_dir_str: String = env.get_string(&files_dir).map_err(jni)?.into();
-        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni)?;
-        let key_b64_str: String = env.get_string(&key_b64).map_err(jni)?.into();
-        let user_id_str: String = env.get_string(&user_id).map_err(jni)?.into();
-        let device_id_str: String = env.get_string(&device_id).map_err(jni)?.into();
-        let welcome_b64_str: String = env.get_string(&welcome_b64).map_err(jni)?.into();
-        let rt_b64_str: String = env.get_string(&ratchet_tree_b64).map_err(jni)?.into();
+        let jni_err = |e: jni::errors::Error| Jni(e.to_string());
+        let files_dir_str: String = env.get_string(&files_dir).map_err(jni_err)?.into();
+        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni_err)?;
+        let key_b64_str: String = env.get_string(&key_b64).map_err(jni_err)?.into();
+        let user_id_str: String = env.get_string(&user_id).map_err(jni_err)?.into();
+        let device_id_str: String = env.get_string(&device_id).map_err(jni_err)?.into();
+        let welcome_b64_str: String = env.get_string(&welcome_b64).map_err(jni_err)?.into();
+        let rt_b64_str: String = env.get_string(&ratchet_tree_b64).map_err(jni_err)?.into();
 
         mobile::background::process_welcome_background_with_key(
             std::path::Path::new(&files_dir_str),
@@ -1391,33 +1452,46 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeKeyGr
 
 /// Settles `userId`'s push-join attempt. `state` is `joined` (`a` = scope kind, `b` = scope id),
 /// `refused`, `lost` or `retryable` (`a` = the reason token), or `deferred` (`a` = the reason, `b` =
-/// the base epoch). `cacheKeyB64` seals the ledger, as for the claim. Returns whether the ledger was
-/// written - false too when the slot is no longer that account's (a switch parked its ledger).
+/// the base epoch). `cacheKeyB64` seals the ledger, as for the claim. Answers a
+/// `mobile::native_answer` token: `ok` when the ledger was written, `declined:slot-moved` when the
+/// slot is no longer that account's (a switch parked its ledger: a fact, not a fault), else
+/// `failed:<cause>`.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeKeyGroupJoinSettle(
-    mut env: jni::JNIEnv,
-    _service: jni::objects::JObject,
-    files_dir: jni::objects::JString,
-    cache_key_b64: jni::objects::JString,
-    user_id: jni::objects::JString,
-    group_id: jni::objects::JString,
-    state: jni::objects::JString,
-    a: jni::objects::JString,
-    b: jni::objects::JString,
-) -> jni::sys::jboolean {
+pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeKeyGroupJoinSettle<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    files_dir: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    group_id: jni::objects::JString<'a>,
+    state: jni::objects::JString<'a>,
+    a: jni::objects::JString<'a>,
+    b: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
     use mobile::key_group_join::{settle, Settlement};
-    let result = (|| -> Result<bool, String> {
-        let dir: String = env
-            .get_string(&files_dir)
-            .map_err(|e| e.to_string())?
-            .into();
-        let key = key_group_join_ledger_key(&mut env, &cache_key_b64)?;
-        let user: String = env.get_string(&user_id).map_err(|e| e.to_string())?.into();
-        let gid: String = env.get_string(&group_id).map_err(|e| e.to_string())?.into();
-        let state: String = env.get_string(&state).map_err(|e| e.to_string())?.into();
-        let a: String = env.get_string(&a).map_err(|e| e.to_string())?.into();
-        let b: String = env.get_string(&b).map_err(|e| e.to_string())?.into();
+    use mobile::native_answer::{answer, SettleCause};
+    let jni_err = |e: jni::errors::Error| {
+        log::error!("[KG_PUSH_JOIN] settle: JNI argument unreadable: {e}");
+        SettleCause::Jni
+    };
+    let result = (|| -> Result<(), SettleCause> {
+        let dir: String = env.get_string(&files_dir).map_err(jni_err)?.into();
+        let key = key_group_join_ledger_key(&mut env, &cache_key_b64).map_err(|e| {
+            log::error!("[KG_PUSH_JOIN] settle: ledger key unreadable: {e}");
+            SettleCause::Jni
+        })?;
+        let user: String = env.get_string(&user_id).map_err(jni_err)?.into();
+        let gid: String = env.get_string(&group_id).map_err(jni_err)?.into();
+        let state: String = env.get_string(&state).map_err(jni_err)?.into();
+        let a: String = env.get_string(&a).map_err(jni_err)?.into();
+        let b: String = env.get_string(&b).map_err(jni_err)?.into();
+        let bad = |why: String| {
+            log::error!("[KG_PUSH_JOIN] settle: {why}");
+            SettleCause::BadSettlement
+        };
         let settlement = match state.as_str() {
             "joined" => Settlement::Joined {
                 scope_kind: a,
@@ -1430,21 +1504,22 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeKeyGr
                 reason: a,
                 base_epoch: b
                     .parse::<u64>()
-                    .map_err(|e| format!("deferred base epoch '{b}': {e}"))?,
+                    .map_err(|e| bad(format!("deferred base epoch '{b}': {e}")))?,
             },
-            other => return Err(format!("unknown settlement '{other}'")),
+            other => return Err(bad(format!("unknown settlement '{other}'"))),
         };
-        settle(std::path::Path::new(&dir), &key, &user, &gid, &settlement)
-    })();
-    match result {
-        Ok(true) => 1,
-        // `slot_is_accounts_held` has said why at WARN.
-        Ok(false) => 0,
-        Err(e) => {
-            log::error!("[KG_PUSH_JOIN] settle failed: {e}");
-            0
+        // `settle` types its failure where `with_ledger` throws it.
+        match settle(std::path::Path::new(&dir), &key, &user, &gid, &settlement) {
+            Ok(true) => Ok(()),
+            // `slot_is_accounts_held` has said why at WARN.
+            Ok(false) => Err(SettleCause::SlotMoved),
+            Err(e) => {
+                log::error!("[KG_PUSH_JOIN] settle failed: {e}");
+                Err(e.cause)
+            }
         }
-    }
+    })();
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Builds the external commit and stages the post-join state - see
@@ -1520,30 +1595,35 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativePrepa
         .unwrap_or_else(|_| env.new_string("{\"ok\":false}").unwrap())
 }
 
-/// Installs `userId`'s staged post-join state once the server accepted the commit. False = LOST.
+/// Installs `userId`'s staged post-join state once the server accepted the commit. Answers a
+/// `mobile::native_answer` token: `ok`, or `failed:<cause>` = LOST (the server holds a leaf this
+/// device has no state for), the cause typed where `finish_key_group_join` throws it.
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeFinishKeyGroupJoin(
-    mut env: jni::JNIEnv,
-    _service: jni::objects::JObject,
-    files_dir: jni::objects::JString,
-    user_id: jni::objects::JString,
-) -> jni::sys::jboolean {
-    let result = (|| -> Result<usize, String> {
-        let dir: String = env
-            .get_string(&files_dir)
-            .map_err(|e| e.to_string())?
-            .into();
-        let user: String = env.get_string(&user_id).map_err(|e| e.to_string())?.into();
+pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeFinishKeyGroupJoin<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    files_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    use mobile::native_answer::{answer, FinishCause};
+    let result = (|| -> Result<(), FinishCause> {
+        let jni_err = |e: jni::errors::Error| {
+            log::error!("[KG_PUSH_JOIN] finish: JNI argument unreadable: {e}");
+            FinishCause::Jni
+        };
+        let dir: String = env.get_string(&files_dir).map_err(jni_err)?.into();
+        let user: String = env.get_string(&user_id).map_err(jni_err)?.into();
         mobile::key_group_join::finish_key_group_join(std::path::Path::new(&dir), &user)
+            .map(|_| ())
+            .map_err(|e| {
+                log::error!("[KG_PUSH_JOIN] finish FAILED - the server holds a leaf this device has no state for: {e}");
+                e.cause
+            })
     })();
-    match result {
-        Ok(_) => 1,
-        Err(e) => {
-            log::error!("[KG_PUSH_JOIN] finish FAILED - the server holds a leaf this device has no state for: {e}");
-            0
-        }
-    }
+    mobile::native_answer::jni_token(&mut env, answer(result))
 }
 
 /// Deletes `userId`'s staged post-join state of a commit the server did not accept - only while the
@@ -1701,13 +1781,13 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeSendM
     // goes from here - the retry ends with the nudge and the entries stay sendable for the app.
     // Classified here, where each is thrown.
     let result = (|| -> Result<serde_json::Value, SendBatchError> {
-        let jni = |e: jni::errors::Error| SendBatchError::not_yet(format!("jni: {e}"));
-        let files_dir_str: String = env.get_string(&files_dir).map_err(jni)?.into();
-        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni)?;
-        let key_b64_str: String = env.get_string(&key_b64).map_err(jni)?.into();
-        let user_id_str: String = env.get_string(&user_id).map_err(jni)?.into();
-        let device_id_str: String = env.get_string(&device_id).map_err(jni)?.into();
-        let entries_str: String = env.get_string(&entries_json).map_err(jni)?.into();
+        let jni_err = |e: jni::errors::Error| SendBatchError::not_yet(format!("jni: {e}"));
+        let files_dir_str: String = env.get_string(&files_dir).map_err(jni_err)?.into();
+        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni_err)?;
+        let key_b64_str: String = env.get_string(&key_b64).map_err(jni_err)?.into();
+        let user_id_str: String = env.get_string(&user_id).map_err(jni_err)?.into();
+        let device_id_str: String = env.get_string(&device_id).map_err(jni_err)?.into();
+        let entries_str: String = env.get_string(&entries_json).map_err(jni_err)?.into();
         let entries = mobile::background::parse_outbox_entries_json(&entries_str)
             .map_err(SendBatchError::never)?;
 

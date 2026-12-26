@@ -238,11 +238,17 @@ class KeystorePlugin: Plugin {
       invoke.reject("Authentication dismissed (OSStatus \(status))", code: "PROMPT_DISMISSED")
       return
     }
-    guard status == errSecSuccess,
-      let data = item as? Data
-    else {
-      // Key not found (or another refusal) - return null, don't error.
+    // NULL ONLY WHEN THE ITEM IS ABSENT: Rust reads null as "nothing stored", which the login calls
+    // an empty keystore. Any other refusal (a lockout, `errSecInteractionNotAllowed`, an entitlement
+    // hiccup) is a failed READ, typed KEY_READ_FAILED, exactly as `getKeyBytesUnattended` below.
+    if status == errSecItemNotFound {
       invoke.resolve(["keyBytes": NSNull()])
+      return
+    }
+    guard status == errSecSuccess, let data = item as? Data else {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] getKeyBytes: ERROR item read failed (status=\(status, privacy: .public)) - KEY_READ_FAILED")
+      invoke.reject("Keychain read failed (OSStatus \(status))", code: "KEY_READ_FAILED")
       return
     }
 

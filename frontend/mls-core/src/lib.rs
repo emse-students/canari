@@ -198,6 +198,17 @@ pub enum MlsError {
     /// sent looking for a wiped keystore (owner's Android log, 2026-11-25).
     #[error("KEYSTORE_PROMPT_DISMISSED: {0}")]
     KeystorePromptDismissed(String),
+    /// Biometric mode, and the keystore READ ITSELF failed: a lockout after too many refused fingers,
+    /// a hardware or sensor error, or a decrypt failure. The key may well be there - the read ended
+    /// before it could be given - so it is NOT [`Self::KeystoreKeyUnavailable`] (a real "nothing stored"),
+    /// and not a dismissal either (the user did not close the sheet). Like both it says nothing about
+    /// the saved state and destroys nothing: the caller hands the user to the PIN keypad. It exists so
+    /// that a REFUSED READ is never called an empty keystore (owner's Android log, 2026-12-25, where a
+    /// refused finger was). `keystore_empty` still has other producers, listed in the wiki
+    /// (`auth.md`, "A fingerprint the sensor did not recognise"): a resolved null, a stale key found
+    /// and deleted (`resolve_at_rest_key`), a re-key under way, an empty session key after init.
+    #[error("KEYSTORE_READ_FAILED: {0}")]
+    KeystoreReadFailed(String),
     /// An EXTERNAL commit whose Remove proposals reach beyond the joiner's own prior leaf, refused
     /// before it merged (RFC 9420 section 12.4.3.2; `messaging.rs`, `refuse_foreign_external_remove`).
     ///
@@ -212,6 +223,18 @@ pub enum MlsError {
     /// They go to the ERROR line only.
     #[error("FOREIGN_EXTERNAL_REMOVE: same-epoch refusal {0}")]
     ForeignExternalRemove(String),
+
+    /// A frame naming an epoch AHEAD of the group's (`msg_epoch > group_epoch`), refused before
+    /// `process_message` runs: this device missed at least one commit. Typed at the throw
+    /// (`messaging.rs`) so no consumer reads it from prose; the text keeps the `epoch gap` wording
+    /// the web classifier (`classifyIncomingDecryptError`) still reads across the WASM boundary.
+    ///
+    /// Retryable like [`DecryptErrorKind::SenderRatchetGap`] - a catch-up closes it - but a kind of
+    /// its own, SEPARATE from the native `EpochAhead` answer (read from the frame header before MLS
+    /// is asked, designed and silent): an `EpochGap` that survives a catch-up means the replay
+    /// stopped early, and is a visible defect.
+    #[error("Process error: epoch gap [msg_epoch={msg_epoch}, group_epoch={group_epoch}]")]
+    EpochGap { msg_epoch: u64, group_epoch: u64 },
 }
 
 /// Classification of an incoming decryption error. THE single source of native string-matching on
@@ -224,8 +247,13 @@ pub enum DecryptErrorKind {
     /// NEW message at a consumed generation. Only the frame's bytes tell the two apart, which is
     /// why this reaches the frontend as an error rather than as "nothing to show".
     SecretReuse,
-    /// OpenMLS error on the same epoch: Sender Ratchet gap (future generation) -> queue/retry.
+    /// The generic `Process error:` arm: an OpenMLS error at our own epoch no arm above names, read
+    /// as a sender ratchet gap -> queue/retry. A frame naming a LATER epoch is [`Self::EpochGap`].
     SenderRatchetGap,
+    /// The frame names an epoch ahead of ours ([`MlsError::EpochGap`]): a catch-up closes it -> queue
+    /// and retry, like `SenderRatchetGap`. Never the native `EpochAhead` answer: one that survives a
+    /// catch-up is a defect (the replay stopped early) and stays visible.
+    EpochGap,
     /// `TooDistantInTheFuture`: the generation is further ahead than OpenMLS will derive forward
     /// (`maximum_forward_distance`), because this device missed a long run of that sender's frames.
     /// Like `SecretReuse` it will NEVER decrypt - queueing it for retry only accumulates dead rows -
@@ -295,6 +323,7 @@ impl MlsError {
         match self {
             MlsError::KeystoreKeyUnavailable(_) => Some(KEYSTORE_KEY_UNAVAILABLE),
             MlsError::KeystorePromptDismissed(_) => Some(KEYSTORE_PROMPT_DISMISSED),
+            MlsError::KeystoreReadFailed(_) => Some(KEYSTORE_READ_FAILED),
             other => other.state_verdict_code(),
         }
     }
@@ -311,7 +340,7 @@ impl MlsError {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StateLoadRefusal {
     /// One of `STATE_ALTERED`, `STATE_KEY_MISMATCH`, `STATE_UNDECRYPTABLE`, `IDENTITY_MISMATCH`,
-    /// `KEYSTORE_KEY_UNAVAILABLE`, `SLOT_MOVE_UNFINISHED`, `SLOT_OWNER_UNRECORDED`, `RESET_UNSETTLED`,
+    /// `KEYSTORE_KEY_UNAVAILABLE`, `KEYSTORE_PROMPT_DISMISSED`, `KEYSTORE_READ_FAILED`, `SLOT_MOVE_UNFINISHED`, `SLOT_OWNER_UNRECORDED`, `RESET_UNSETTLED`,
     /// or `None`.
     pub code: Option<&'static str>,
     /// The failure's own text - evidence for a reader of the logs, never a discriminator. For a
@@ -329,6 +358,9 @@ const KEYSTORE_KEY_UNAVAILABLE: &str = "KEYSTORE_KEY_UNAVAILABLE";
 
 /// The code of [`MlsError::KeystorePromptDismissed`], written and tested through this one constant.
 const KEYSTORE_PROMPT_DISMISSED: &str = "KEYSTORE_PROMPT_DISMISSED";
+
+/// The code of [`MlsError::KeystoreReadFailed`], written and tested through this one constant.
+const KEYSTORE_READ_FAILED: &str = "KEYSTORE_READ_FAILED";
 
 /// The code of [`MlsError::StateSealedUnderAnotherKey`] - one constant for the code written
 /// ([`MlsError::state_verdict_code`]) and the code tested
@@ -365,6 +397,12 @@ impl StateLoadRefusal {
     /// there, unread. The same recovery as [`Self::is_keystore_key_unavailable`], a different fact.
     pub fn is_keystore_prompt_dismissed(&self) -> bool {
         self.code == Some(KEYSTORE_PROMPT_DISMISSED)
+    }
+
+    /// True when the keystore read itself failed (`KEYSTORE_READ_FAILED`: a lockout, a hardware error,
+    /// a decrypt failure). Never an empty keystore: the same keypad, a different fact.
+    pub fn is_keystore_read_failed(&self) -> bool {
+        self.code == Some(KEYSTORE_READ_FAILED)
     }
 
     /// True when the saved state is framed under ANOTHER device key (`STATE_KEY_MISMATCH`): the PIN
@@ -435,7 +473,8 @@ impl From<MlsError> for StateLoadRefusal {
             | MlsError::StateUndecryptable(detail)
             | MlsError::StateIdentityMismatch(detail)
             | MlsError::KeystoreKeyUnavailable(detail)
-            | MlsError::KeystorePromptDismissed(detail) => detail,
+            | MlsError::KeystorePromptDismissed(detail)
+            | MlsError::KeystoreReadFailed(detail) => detail,
             other => other.to_string(),
         };
         Self { code, message }
@@ -459,6 +498,7 @@ impl MlsError {
         match self {
             MlsError::Unrecoverable(_) => DecryptErrorKind::Unrecoverable,
             MlsError::Evicted(_) => DecryptErrorKind::Evicted,
+            MlsError::EpochGap { .. } => DecryptErrorKind::EpochGap,
             MlsError::ForeignExternalRemove(_) => DecryptErrorKind::SameEpochRefusal,
             MlsError::OpenMls(s) if s.contains("SecretReuseError") => DecryptErrorKind::SecretReuse,
             // Before the generic `Process error:` arm: a too-far-ahead generation IS a process

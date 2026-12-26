@@ -92,9 +92,10 @@ describe('the bridge, both sides of the WebView', () => {
   });
 
   it('canariCall is registered only when the service is in the merged manifest', () => {
-    expect(activityKt).toMatch(
-      /if \(CallBridge\.serviceDeclared\(this\)\) \{\s*webView\.addJavascriptInterface\(CallBridge\.JsInterface\(applicationContext\), "canariCall"\)/
+    expect(activityKt).toContain(
+      'val callBridge = if (CallBridge.serviceDeclared(this)) CallBridge.JsInterface(applicationContext) else null'
     );
+    expect(activityKt).toContain('if (callBridge != null) names += "canariCall"');
     expect(bridgeTs).toContain('canariCall?: AndroidCallBridge');
   });
 
@@ -113,7 +114,7 @@ describe('the bridge, both sides of the WebView', () => {
     ]) {
       expect(bridgeKt).toMatch(
         // Every metacharacter, backslash included, so the signature is matched as literal text.
-        new RegExp(`@JavascriptInterface\\s+fun ${method.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+        new RegExp(`fun ${method.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
       );
     }
     for (const method of [
@@ -123,7 +124,7 @@ describe('the bridge, both sides of the WebView', () => {
       'pageLoaded(): void;',
       'ringStart(json: string): void;',
       'ringStop(callId: string, reason: string): void;',
-      'isDndRegrantOwed(): boolean;',
+      'isDndRegrantOwed(): Promise<boolean>;',
       'dndRegrantAnswered(how: string): void;',
       'openCallChannelSettings(): void;',
       'askFocus(callId: string, why: string): void;',

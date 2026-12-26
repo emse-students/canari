@@ -20,6 +20,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { BindDeviceBodyDto, OidcCallbackBodyDto } from './auth-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -77,27 +78,10 @@ import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
 import { HandoffMintDto } from './handoff/handoff-mint.dto';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { RestoreAssertionBodyDto, RestoreRegistrationBodyDto } from './restore-bodies.dto';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { RouteParams } from '../common/route-params';
 import { isAccessTokenType } from './access-token-type';
-
-interface OidcCallbackDto {
-  code: string;
-  redirect_uri: string;
-  /**
-   * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
-   * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  code_verifier?: string;
-  /**
-   * The person ticked "ordinateur de passage" before leaving for MiConnect (owner decision of
-   * 2026-12-03): this computer is not theirs, so the session is a passing one and its device ends with
-   * it (`AuthSession.visitor`, docs/wiki/visitor-sign-in.md). Absent or false: an ordinary sign-in.
-   */
-  visitor?: boolean;
-}
 
 /**
  * The typed refusals of `POST /auth/oidc/callback` when MiConnect will not redeem the code. The
@@ -164,29 +148,6 @@ interface SessionDto {
   deviceId: string | null;
   /** A passing-computer sign-in, whose device ends with it (docs/wiki/visitor-sign-in.md). */
   visitor: boolean;
-}
-
-/** Body of `PUT /auth/sessions/current/device`. */
-interface BindDeviceDto {
-  deviceId?: unknown;
-}
-
-/** Body of `POST /auth/restore/registration`. */
-interface RestoreRegistrationDto {
-  response?: unknown;
-  /** What the phone did: true when the key went to the Google backup, false on the second path. */
-  cloudBackup?: unknown;
-  /**
-   * The id of the key THIS INSTALL registered last for this session, or null. A key the session
-   * holds under any other id was not registered by this install, and replacing it is logged as the
-   * eviction of a foreign key (docs/wiki/account-restore.md, threat model).
-   */
-  previousCredentialId?: unknown;
-}
-
-/** Body of `POST /auth/restore/assertion`. */
-interface RestoreAssertionDto {
-  response?: unknown;
 }
 
 /** The account as a sign-in answers it - the MiConnect callback and a restore return the same shape. */
@@ -733,7 +694,7 @@ export class AuthController {
   @Post('oidc/callback')
   @HttpCode(200)
   async oidcCallback(
-    @Body() body: OidcCallbackDto,
+    @Body() body: OidcCallbackBodyDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response
   ): Promise<
@@ -1394,7 +1355,7 @@ export class AuthController {
   @Throttle({ default: { limit: RESTORE_REGISTER_LIMIT_PER_MINUTE, ttl: 60_000 } })
   async restoreRegistration(
     @Req() req: Request,
-    @Body() body: RestoreRegistrationDto
+    @Body() body: RestoreRegistrationBodyDto
   ): Promise<{ registered: true; credentialId: string }> {
     this.requireRestoreAvailable();
     const { userId, sessionId, tokenId } = await this.restoreRegistrationCaller(req);
@@ -1487,7 +1448,7 @@ export class AuthController {
   async restoreAssertion(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body() body: RestoreAssertionDto
+    @Body() body: RestoreAssertionBodyDto
   ): Promise<IssuedSession> {
     this.requireRestoreAvailable();
     if (!body?.response || typeof body.response !== 'object') {
@@ -1574,7 +1535,7 @@ export class AuthController {
   @HttpCode(200)
   async bindCurrentSessionDevice(
     @Req() req: Request,
-    @Body() body: BindDeviceDto
+    @Body() body: BindDeviceBodyDto
   ): Promise<{ bound: true }> {
     const { userId } = await this.requireAccessToken(req);
     const sessionId = this.currentSessionId(req);

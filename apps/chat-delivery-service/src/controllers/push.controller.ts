@@ -21,7 +21,24 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import { IsString, MaxLength } from 'class-validator';
 import Redis from 'ioredis';
+import {
+  AcquireAddLockPushBodyDto,
+  BlindBannerBodyDto,
+  ChannelReadPushBodyDto,
+  CommitsPushBodyDto,
+  KeyGroupBasePushBodyDto,
+  KeyGroupJoinPushBodyDto,
+  MailCheckBodyDto,
+  MembershipActivePushBodyDto,
+  PushUnavailableBodyDto,
+  RefreshPushTokenBodyDto,
+  RegisterPushTokenBodyDto,
+  ReleaseAddLockPushBodyDto,
+  SendMessagePushBodyDto,
+  SendWelcomeAndCommitPushBodyDto,
+} from './push-bodies.dto';
 import { PushToken } from '../entities/push-token.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { KeyPackage } from '../entities/key-package.entity';
@@ -42,7 +59,16 @@ import { acquireAddLock, releaseAddLock } from '../utils/add-lock';
 import { parseVoipTokenField } from '../utils/voip-token';
 import { PAYLOAD_RELATION, materializeDeliveries } from '../utils/queued-payload';
 import { parseSessionId } from '../utils/session-id';
-import { isPublicMlsFrame } from '../utils/mls-frame-epoch';
+import { QUEUED_FRAME_WOULD_STRAND_REASON, isPublicMlsFrame } from '../utils/mls-frame-epoch';
+import { cutDeviceId, cutUserId } from '../utils/log-repeat';
+import {
+  STALE_REFUSAL_ADD_LUA,
+  STALE_REFUSAL_MARKER_GC_SECONDS,
+  STALE_REFUSAL_MAX_REQUESTERS,
+  STALE_REFUSAL_TAKE_LUA,
+  staleRefusalMarkerKey,
+  type StaleRefusalMarker,
+} from '../utils/stale-add-renotify';
 import { MessagingService, activationRefusalException } from '../services/messaging.service';
 import {
   buildEnvelopeAnswer,
@@ -52,7 +78,6 @@ import {
 import { parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
-import { cutDeviceId } from '../utils/log-repeat';
 import { parseWakeDeviceReport, WAKE_DEVICE_REPORT_HEADER } from '../utils/wake-device-report';
 import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
 import { coreUrl, mediaUrl, socialUrl } from '../internal/service-urls';
@@ -130,6 +155,50 @@ export const BLIND_BANNER_REFUSALS: ReadonlySet<string> = new Set([
   'empty-text',
   'exception',
   'unstated',
+]);
+
+/**
+ * The body of `mls/push/admission-refused`: six short strings (six leaves), so the request-body
+ * budget reads a bound from here. `refusal` is still checked against `PHONE_ADMISSION_REFUSALS` by
+ * the handler (an allowlist, a 400 otherwise).
+ */
+export class AdmissionRefusedPushRequest {
+  @IsString()
+  @MaxLength(256)
+  userId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  deviceId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  groupId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  requesterUserId!: string;
+
+  @IsString()
+  @MaxLength(256)
+  requesterDeviceId!: string;
+
+  @IsString()
+  @MaxLength(64)
+  refusal!: string;
+}
+
+/**
+ * The refusals `mls/push/admission-refused` accepts, all saying "this phone is behind its group and
+ * cannot answer": the phone's own prepare refusals (`background.rs`, hyphenated) and the gate's two
+ * commit-time 409s on `send-welcome-and-commit` (underscored), which the phone reports after its own
+ * add-lock release. Pinned on the Kotlin side by `BackgroundWelcomeAnswer.REPORTED_REFUSALS`.
+ */
+export const PHONE_ADMISSION_REFUSALS: ReadonlySet<string> = new Set([
+  'catch-up-too-far',
+  'queued-frame-would-strand',
+  'epoch_mismatch',
+  QUEUED_FRAME_WOULD_STRAND_REASON,
 ]);
 
 /**
@@ -387,7 +456,7 @@ export class PushController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/push/unavailable')
   reportPushUnavailable(
-    @Body() body: { deviceId: string; platform?: string; reason?: string },
+    @Body() body: PushUnavailableBodyDto,
     @Headers('x-user-id') userIdRaw: string
   ): { recorded: true } {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
@@ -405,6 +474,167 @@ export class PushController {
         `reason=${reason || 'unstated'}`
     );
     return { recorded: true };
+  }
+
+  /**
+   * Records that `refuser` was refused a stale or stranding Add for `requester`, to be acted on by
+   * its add-lock release (see `sendWelcomeAndCommitPush`). Never throws: a lost marker leaves the
+   * request to the phone's app (or to its own report), and says so.
+   */
+  private async recordStaleRefusal(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    epoch: number | undefined,
+    traceId: string
+  ): Promise<void> {
+    this.logger.debug(
+      `[BG_WELCOME][${traceId}] recording the stale refusal of ${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)} group=${groupId} epoch=${epoch}`
+    );
+    // No epoch gate: the marker stores none (the service re-reads the group's epoch at the wake), so
+    // a refusal that carried none loses nothing; `epoch` is for the log line only.
+    try {
+      // ONE SET PER REFUSING DEVICE, one member per requester: a second refusal for another
+      // requester ADDS its own entry (the same requester is the same member), nothing is overwritten.
+      const marker: StaleRefusalMarker = {
+        requesterUserId: requester.userId,
+        requesterDeviceId: requester.deviceId,
+      };
+      const key = staleRefusalMarkerKey(groupId, refuser.userId, refuser.deviceId);
+      // ONE ATOMIC STEP (SADD + EXPIRE in a Lua script), bounded at STALE_REFUSAL_MAX_REQUESTERS.
+      // Each add resets the key's 24 h TTL: garbage collection only, never the mechanism.
+      const size = Number(
+        await this.redis.eval(
+          STALE_REFUSAL_ADD_LUA,
+          1,
+          key,
+          JSON.stringify(marker),
+          String(STALE_REFUSAL_MAX_REQUESTERS),
+          String(STALE_REFUSAL_MARKER_GC_SECONDS)
+        )
+      );
+      if (size < 0) {
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] stale-refusal marker FULL (${STALE_REFUSAL_MAX_REQUESTERS} requesters) group=${groupId} - this requester is dropped, it waits for the phone's app`
+        );
+        return;
+      }
+      this.logger.debug(
+        `[BG_WELCOME][${traceId}] stale-refusal marker holds ${size} requester(s) epoch=${epoch ?? 'none'}`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] stale-refusal marker NOT recorded, the release will not re-notify: ${String(e)}`
+      );
+    }
+  }
+
+  /**
+   * Takes the marker of `holder` (atomically, once) after a SUCCESSFUL add-lock release and wakes the
+   * group's current devices for the refused request. Not awaited by the caller, never rejects.
+   */
+  private async renotifyAfterRelease(
+    groupId: string,
+    holder: { userId: string; deviceId: string },
+    traceId: string
+  ): Promise<void> {
+    try {
+      const raw = await this.redis.eval(
+        STALE_REFUSAL_TAKE_LUA,
+        1,
+        staleRefusalMarkerKey(groupId, holder.userId, holder.deviceId)
+      );
+      const members = Array.isArray(raw)
+        ? (raw as unknown[]).filter((m) => typeof m === 'string')
+        : [];
+      if (members.length === 0) {
+        this.logger.debug(
+          `[BG_WELCOME][${traceId}] release without a stale-refusal marker - nobody re-notified`
+        );
+        return;
+      }
+      this.logger.log(
+        `[BG_WELCOME][${traceId}] add-lock released after ${members.length} stale refusal(s) group=${groupId} - re-notifying the current devices`
+      );
+      if (members.length > STALE_REFUSAL_MAX_REQUESTERS) {
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] ${members.length - STALE_REFUSAL_MAX_REQUESTERS} stale-refusal requester(s) over the cap are NOT re-notified`
+        );
+      }
+      for (const m of (members as string[]).slice(0, STALE_REFUSAL_MAX_REQUESTERS)) {
+        const marker = JSON.parse(m) as StaleRefusalMarker;
+        await this.messagingService.renotifyAfterPhoneRefusal(
+          groupId,
+          holder,
+          { userId: marker.requesterUserId, deviceId: marker.requesterDeviceId },
+          traceId
+        );
+      }
+    } catch (e) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] re-notification after the release failed: ${String(e)}`
+      );
+    }
+  }
+
+  /**
+   * A SHUT PHONE REFUSING A WELCOME REQUEST ON ITS OWN, BEFORE ANY COMMIT IS SENT, tells the server
+   * (2026-12-25). The native prepare refuses `catch-up-too-far` (the stale base cannot be caught up
+   * without stranding a queued frame) or `queued-frame-would-strand`; the server saw nothing, so
+   * the request waited for that phone's app, which may stay shut for days (charter principle 2).
+   * The report wakes the group's other CURRENT devices (`renotifyCurrentMembersOfStaleAdd`: only
+   * while the ask is open, once per server epoch). The phone sends it AFTER its own token release of
+   * the add-lock succeeded (a woken device would otherwise find it held and drop the request); a
+   * failed release reports nothing. The other waker is `release-add-lock` itself, for a build that
+   * does not report (it takes the marker the 409 recorded); the claim dedups the two. A wake that reached nobody
+   * releases its claim, so a later report at the same epoch may wake again; that is bounded by the
+   * route's throttler.
+   *
+   * `refusal` is an ALLOWLIST (anything else is a 400: a client cannot name the line it likes), and
+   * the caller must be an admitted member of the group. Not awaited, never rejecting: the phone
+   * has nothing to do with the answer beyond logging it.
+   *
+   * Auth: PushSecret (no JWT).
+   */
+  @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
+  @Post('mls/push/admission-refused')
+  async reportAdmissionRefusedPush(
+    @Headers('authorization') authHeader: string,
+    @Body() body: AdmissionRefusedPushRequest
+  ) {
+    const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
+    const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
+    const groupId = sanitizeQueryValue(body.groupId ?? '', 'groupId');
+    const requesterUserId = sanitizeQueryValue(body.requesterUserId ?? '', 'requesterUserId');
+    const requesterDeviceId = sanitizeQueryValue(body.requesterDeviceId ?? '', 'requesterDeviceId');
+    await this.verifyPushSecretAuth(authHeader, userId, deviceId);
+    const traceId = `bg-ref-${crypto.randomUUID().slice(0, 8)}`;
+    if (typeof body.refusal !== 'string' || !PHONE_ADMISSION_REFUSALS.has(body.refusal)) {
+      this.logger.warn(
+        `[BG_WELCOME][${traceId}] admission-refused report with an unknown refusal from ${userId}:${deviceId} - 400`
+      );
+      throw new BadRequestException('unknown refusal');
+    }
+    await this.messagingService.assertCallerActsOnGroup('ADMISSION_REFUSED_PUSH', groupId, userId);
+    this.logger.log(
+      `[BG_WELCOME][${traceId}] phone refused ${body.refusal} group=${groupId} refuser=${cutUserId(userId)}:${cutDeviceId(deviceId)} requester=${cutUserId(requesterUserId)}:${cutDeviceId(requesterDeviceId)}`
+    );
+    // Answered at once and woken in the background (as the commit path does): a slow push provider
+    // must not make the phone log a false "no answer". The service never rejects; the catch is the
+    // last line against an unhandled rejection.
+    void this.messagingService
+      .renotifyAfterPhoneRefusal(
+        groupId,
+        { userId, deviceId },
+        { userId: requesterUserId, deviceId: requesterDeviceId },
+        traceId
+      )
+      .catch((e: unknown) =>
+        this.logger.warn(
+          `[BG_WELCOME][${traceId}] phone-refusal re-notification failed: ${String(e)}`
+        )
+      );
+    return { status: 'reported' };
   }
 
   /**
@@ -430,18 +660,7 @@ export class PushController {
    */
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Post('mls/push/blind-banner')
-  reportBlindBanner(
-    @Body()
-    body: {
-      userId?: string;
-      deviceId?: string;
-      channelId?: unknown;
-      platform?: unknown;
-      missing?: unknown;
-      held?: unknown;
-      refused?: unknown;
-    }
-  ): { recorded: true } {
+  reportBlindBanner(@Body() body: BlindBannerBodyDto): { recorded: true } {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -484,7 +703,7 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Post('mls/push/channel-read')
   async markChannelReadForPush(
-    @Body() body: { userId?: string; deviceId?: string; channelId?: unknown; at?: unknown }
+    @Body() body: ChannelReadPushBodyDto
   ): Promise<{ at: number | null }> {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
@@ -540,17 +759,7 @@ export class PushController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/push/register')
   async registerPushToken(
-    @Body()
-    body: {
-      token: string;
-      deviceId: string;
-      platform?: string;
-      voipToken?: string | null;
-      locale?: string;
-      wake?: boolean;
-      wakeVersion?: number;
-      groupCallVersion?: number;
-    },
+    @Body() body: RegisterPushTokenBodyDto,
     @Headers('x-user-id') userIdRaw: string,
     @Headers('x-session-id') sessionIdRaw?: string
   ) {
@@ -1116,7 +1325,7 @@ export class PushController {
   @Post('mls/push/mail-check')
   @HttpCode(200)
   async setMailCheck(
-    @Body() body: { deviceId?: string; subscribed?: unknown },
+    @Body() body: MailCheckBodyDto,
     @Headers('x-user-id') userIdRaw: string
   ): Promise<{ subscribed: boolean }> {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
@@ -1161,7 +1370,7 @@ export class PushController {
   @Post('mls/push/refresh-token')
   async refreshPushTokenViaSecret(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; token?: string; voipToken?: string }
+    @Body() body: RefreshPushTokenBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1227,7 +1436,7 @@ export class PushController {
   @Post('mls/push/membership-active')
   async markMembershipActivePush(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; groupId: string }
+    @Body() body: MembershipActivePushBodyDto
   ) {
     // `sanitizeIdentityValue` for the two that get STORED: this door creates an `active`
     // membership from nothing, which is the shape of the 2026-08-27 placeholder defect, and it
@@ -1262,7 +1471,7 @@ export class PushController {
   @Post('mls/push/acquire-add-lock')
   async acquireAddLockPush(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; groupId: string }
+    @Body() body: AcquireAddLockPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1281,8 +1490,7 @@ export class PushController {
   @Delete('mls/push/release-add-lock')
   async releaseAddLockPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: { userId: string; deviceId: string; groupId: string; token?: string; owed?: unknown }
+    @Body() body: ReleaseAddLockPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1300,6 +1508,15 @@ export class PushController {
       token,
       body.owed
     );
+    // A STALE REFUSAL AWAITS THIS RELEASE (recorded at the 409): now that the lock is really free, the
+    // group's current devices are asked. Only on a release that took effect; answered at once.
+    if (released) {
+      void this.renotifyAfterRelease(
+        groupId,
+        { userId, deviceId },
+        `bg-rel-${crypto.randomUUID().slice(0, 8)}`
+      );
+    }
     return { released };
   }
 
@@ -1364,20 +1581,7 @@ export class PushController {
   @Post('mls/push/send-welcome-and-commit')
   async sendWelcomeAndCommitPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      targetUserId: string;
-      targetDeviceId: string;
-      welcomePayload: string;
-      ratchetTreePayload?: string;
-      commitPayload: string;
-      baseEpoch: number;
-      /** The external-join base of the epoch this commit creates (COMM-22), base64. */
-      groupInfo?: string;
-    }
+    @Body() body: SendWelcomeAndCommitPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1522,23 +1726,25 @@ export class PushController {
       const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
       if (validation.reason === 'admit_redundant') this.logger.debug(line);
       else this.logger.warn(line);
-      // A STALE BASE: the group's other CURRENT devices are asked the same question, once per
-      // epoch (the claim lives in the service). Not awaited - the phone reads its 409 at once - and
-      // never rejecting.
-      if (validation.reason === 'epoch_mismatch') {
-        void this.messagingService
-          .renotifyCurrentMembersOfStaleAdd(
-            groupId,
-            { userId, deviceId },
-            { userId: targetUserId, deviceId: targetDeviceId },
-            validation.currentEpoch,
-            traceId
-          )
-          .catch((e: unknown) =>
-            this.logger.warn(
-              `[BG_WELCOME][${traceId}] stale-Add re-notification failed unexpectedly: ${String(e)}`
-            )
-          );
+      // NO WAKE HERE, ON PURPOSE: a stale base or a queue the Add would strand says THIS phone is
+      // behind its group and the other devices should answer, but the refusing phone still holds the
+      // group's add-lock while it settles this 409, and a device woken now would read
+      // `acquired=false` and DROP the request with the once-per-epoch claim spent. The server must
+      // not release a lock it cannot tell the acquisition of (an owner release would delete a
+      // foreground's newer one). So the wake hangs on the phone's OWN release by token: this records
+      // a durable marker, `release-add-lock` takes it and wakes once that release succeeded, and a
+      // new build also reports on `admission-refused` (the once-per-epoch claim dedups the two).
+      if (
+        validation.reason === 'epoch_mismatch' ||
+        validation.reason === QUEUED_FRAME_WOULD_STRAND_REASON
+      ) {
+        await this.recordStaleRefusal(
+          groupId,
+          { userId, deviceId },
+          { userId: targetUserId, deviceId: targetDeviceId },
+          validation.currentEpoch,
+          traceId
+        );
       }
       throw backgroundWelcomeRefusal({
         status: 'rejected',
@@ -1572,13 +1778,7 @@ export class PushController {
   @Post('mls/push/commits')
   async getCommitsPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      sinceEpoch: number;
-    }
+    @Body() body: CommitsPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1606,7 +1806,7 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Throttle({ default: { limit: KEY_GROUP_PUSH_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/push/key-group-base')
-  async getKeyGroupBasePush(@Body() body: { userId: string; deviceId: string; groupId: string }) {
+  async getKeyGroupBasePush(@Body() body: KeyGroupBasePushBodyDto) {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1624,23 +1824,13 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Throttle({ default: { limit: KEY_GROUP_PUSH_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/push/key-group-join')
-  async submitKeyGroupJoinPush(
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      baseEpoch: number;
-      proto: string;
-      groupInfo?: string;
-    }
-  ) {
+  async submitKeyGroupJoinPush(@Body() body: KeyGroupJoinPushBodyDto) {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
     return this.messagingService.submitKeyGroupJoinForPush(
       {
-        groupId: body.groupId ?? '',
+        groupId: (body.groupId as string | undefined) ?? '',
         deviceId,
         senderId: userId,
         baseEpoch: body.baseEpoch,
@@ -1661,16 +1851,7 @@ export class PushController {
   @Post('mls/push/send')
   async sendMessagePush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      proto: string;
-      messageId?: string;
-      silent?: boolean;
-      durable?: boolean;
-    }
+    @Body() body: SendMessagePushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');

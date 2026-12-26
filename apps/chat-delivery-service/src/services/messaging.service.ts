@@ -945,7 +945,7 @@ export function readAddressedDevices(body: SendMessageBody): Set<string> | null 
  * fan-out, the background Welcome), which call {@link MessagingService.sendMessage} directly and never
  * cross this route. `recipientDevices` is here because {@link readAddressedDevices} validates it.
  */
-const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
+export const CLIENT_SEND_FIELDS: ReadonlySet<string> = new Set([
   'proto',
   'groupId',
   'senderId',
@@ -10380,6 +10380,44 @@ export class MessagingService {
         `[WELCOME_RENOTIFY][${traceId}] group=${groupId} requester=${who} FAILED - the refusal stands, nobody (more) re-notified: ${String(e)}`
       );
       if (claim) await this.releaseRenotifyClaim(claim, traceId);
+      return { woken: 0, reason: 'failed' };
+    }
+  }
+
+  /**
+   * THE PHONE'S OWN REFUSAL, REPORTED (`mls/push/admission-refused`): the same re-notification as a
+   * refused stale Add, for the refusal the server never saw. The server epoch is read HERE from the
+   * group row (durable state), never taken from the phone, so the once-per-epoch claim cannot be
+   * forged open by a client naming an epoch. Never throws.
+   */
+  async renotifyAfterPhoneRefusal(
+    groupId: string,
+    refuser: { userId: string; deviceId: string },
+    requester: { userId: string; deviceId: string },
+    traceId: string
+  ): Promise<{ woken: number; reason: string }> {
+    this.logger.debug(
+      `[WELCOME_RENOTIFY][${traceId}] phone refusal reported group=${groupId} refuser=${cutUserId(refuser.userId)}:${cutDeviceId(refuser.deviceId)}`
+    );
+    try {
+      const group = await this.groupRepo.findOne({ where: { id: groupId } });
+      if (!group) {
+        this.logger.warn(
+          `[WELCOME_RENOTIFY][${traceId}] group=${groupId} not found - a phone refusal re-notified nobody`
+        );
+        return { woken: 0, reason: 'no-group' };
+      }
+      return await this.renotifyCurrentMembersOfStaleAdd(
+        groupId,
+        refuser,
+        requester,
+        group.activeEpoch,
+        traceId
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[WELCOME_RENOTIFY][${traceId}] group=${groupId} phone refusal FAILED - nobody re-notified: ${String(e)}`
+      );
       return { woken: 0, reason: 'failed' };
     }
   }

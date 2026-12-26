@@ -52,9 +52,11 @@ expect true frontend/src-tauri/gen/android/app/src/main/java/fr/emse/canari/push
 expect true frontend/src-tauri/android-tests/src/test/kotlin/fr/emse/canari/RestoreOriginTest.kt
 expect true frontend/src-tauri/plugins/x/android/src/main/java/pure/Thing.kt
 expect true frontend/src-tauri/plugins/tauri-plugin-restore/android/src/main/java/pure/ApkKeyHash.kt
+expect true frontend/src-tauri/patches/tauri-plugin-keystore/android/src/main/java/pure/SheetRead.kt
 expect true libs/contracts/restore-apk-key-hash.cases.json
 echo "and not on what it does not:"
 expect false frontend/src-tauri/plugins/tauri-plugin-restore/android/src/main/java/RestorePlugin.kt
+expect false frontend/src-tauri/patches/tauri-plugin-keystore/android/src/main/java/KeystorePlugin.kt
 expect false frontend/src/lib/services/restoreCredential.ts
 
 echo

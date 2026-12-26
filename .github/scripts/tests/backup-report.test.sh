@@ -71,6 +71,10 @@ facts_for() {
     printf 'cercle_archive_size=%q\n' 16690144
     printf 'cercle_members=%q\n' 'MANIFEST.txt le_cercle.db.gz'
     printf 'cercle_offsite_size=%q\n' 16690144
+    printf 'rt_state=%q\n' ok
+    printf 'rt_epoch=%q\n' "$AFTER"
+    printf 'rt_archive=%q\n' canari-backup-20260930-033002.tar.gz
+    printf 'rt_detail=%q\n' 'auth_db restored (users=2)'
     printf 'hv_state=%q\n' read
     printf 'hv_error=%q\n' ''
     printf 'hv_count=%q\n' 3
@@ -130,6 +134,21 @@ if [ "$(verdict "$(facts_for 'offsite_archive_size=disabled' 'offsite_snapshot=d
   pass "an empty BACKUP_SSH_HOST is a decision, not a finding"
 else
   fail "a disabled offsite was reported as a failure"
+fi
+
+printf '\nthe nightly restore test (restore-test.sh), as the report reads it\n'
+# -----------------------------------------------------------------------------
+expect "the newest archive FAILED its restore test" \
+  "does not restore" "rt_state=failed" "rt_detail=table public.users carries 2 rows in the dump and 1 after the restore"
+expect "a restore test that last passed over 36 h ago is not proof any more" \
+  "over 36 h ago" "rt_epoch=$((NOW - 40 * 3600))"
+expect "an unreadable restore-test result is a finding, not a silent pass" \
+  "unreadable" "rt_state=unreadable"
+if [ "$(verdict "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" = "0" ] &&
+  [[ "$(text_of "$(facts_for 'rt_state=absent' 'rt_epoch=0' 'rt_archive=')")" == *"restore test has never run"* ]]; then
+  pass "a restore test that never ran is a NOTICE (not red until the host schedules it), and says so"
+else
+  fail "an absent restore test was a finding, or passed silently"
 fi
 
 printf '\nthe nights of 2026-09-26 to 2026-09-30, shape by shape\n'

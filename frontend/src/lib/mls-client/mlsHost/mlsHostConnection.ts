@@ -12,6 +12,7 @@ import {
   type MlsHostSnapshot,
   type TabToHost,
 } from './mlsHostProtocol';
+import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 
 /** Why a worker would not open a view for this tab: a TYPE carries it, never the message. */
 export type MlsHostUnavailableReason =
@@ -406,6 +407,9 @@ export class MlsHostConnection {
     this.deps.log(
       `[MLS-HOST] effect ${effect.kind} from the worker (${this.effectListeners.size} listener(s))`
     );
+    // THE TREE CHANGE IS THIS TAB'S OWN BUSINESS, not a listener's: the worker applied a commit, and
+    // what memoises a read of that tree lives in the page.
+    if (effect.kind === 'group-tree-changed') noteGroupTreeChanged(effect.groupId, effect.why);
     for (const listener of this.effectListeners) {
       try {
         listener(effect);

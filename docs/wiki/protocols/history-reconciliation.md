@@ -2138,6 +2138,8 @@ server (no member device has undelivered frames for it, nobody has posted in it 
 survivor), never by a clock. The cost is an alias-aware reader everywhere a conversation is read by
 id. What is left: [backlog](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#p2---a-crossed-11-pair-what-the-1611-fix-left-owners-decision-of-2026-11-12).
 
+**Since #5363 (conservative trade):** a held duplicate next to an UNHELD one is no longer folded. Only held groups whose own MLS tree confirms the peer feed the rule above, so an unheld group the server lists as a 1:1 can neither survive nor cause a server delete of the real one; the pair stays two rows until the unheld one is held or retired. An empty local group list folds nothing.
+
 ##### The design of the one thread (2026-12-20, not built)
 
 Written so the build can be cut in slices; nothing below exists in code.

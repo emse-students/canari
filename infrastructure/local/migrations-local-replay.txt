@@ -74,6 +74,7 @@ skip apps/chat-delivery-service/src/migrations/225_queued_message_pull_keyset_in
 replay apps/chat-delivery-service/src/migrations/241_mls_group_info_written_by.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/chat-delivery-service/src/migrations/242_queued_message_queue_epoch_index.sql DO $$ is not schema-only
 replay apps/chat-delivery-service/src/migrations/243_key_package_composed_titles_version.sql SET timeout, ADD COLUMN IF NOT EXISTS
+skip apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql ALTER TABLE queued_message is not schema-only
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only
@@ -361,4 +362,6 @@ replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET
 replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 replay apps/social-service/src/migrations/246_association_creation_requests.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/249_calendar_event_recurrence.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE TABLE
 skip apps/social-service/src/migrations/250_event_participation.sql CREATE OR REPLACE is not schema-only
+replay apps/social-service/src/migrations/252_submission_review.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction

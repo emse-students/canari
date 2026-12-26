@@ -7,6 +7,7 @@ import {
   reportAlreadyToldSql,
 } from './admin-queue-sql';
 import { REPORT_REGULATORS_SQL } from './admin-queue-signal.service';
+import { REQUEST_MAY_DECIDE_SQL } from '../associations/association-request-decision-sql';
 import { socialDeepLink } from '../push/push-target';
 import { NotificationPushFailedError } from '../posts/post-notifications.service';
 
@@ -30,6 +31,8 @@ describe('AdminQueuesService', () => {
   function make(opts: {
     moderates?: boolean;
     validates?: boolean;
+    /** The caller holds MANAGE_ASSO in some BDE (`isAssociationSuperAdmin`): the requests door. */
+    decides?: boolean;
     admins?: string[];
     /** The moderators whose scope covers the report (`REPORT_REGULATORS_SQL`'s `scope` role). */
     inScope?: string[];
@@ -73,6 +76,7 @@ describe('AdminQueuesService', () => {
     const associations = {
       isContentModerator: jest.fn().mockResolvedValue(opts.moderates ?? false),
       isUserBdeAdmin: jest.fn().mockResolvedValue(opts.validates ?? false),
+      isAssociationSuperAdmin: jest.fn().mockResolvedValue(opts.decides ?? false),
     };
     const notifications = {
       createNotifications: jest.fn(
@@ -145,6 +149,31 @@ describe('AdminQueuesService', () => {
       const { service, query } = make({ validates: true, row: { agenda: 1 } });
       expect(await service.pendingCounts('val', false)).toEqual({ agenda: 1 });
       expect(query.mock.calls[0][0]).not.toContain('content_reports');
+    });
+
+    it("counts the creation requests a BDE manager may decide, by the queue page's own predicate", async () => {
+      const { service, query } = make({ decides: true, row: { 'association-requests': 2 } });
+      expect(await service.pendingCounts('mgr', false)).toEqual({ 'association-requests': 2 });
+      const sql = query.mock.calls[0][0] as string;
+      expect(sql).toContain(REQUEST_MAY_DECIDE_SQL);
+      expect(sql).toContain("r.status = 'pending'");
+      expect(query.mock.calls[0][1]).toEqual(['mgr', false]);
+    });
+
+    it('counts the creation requests for a global admin too, and never for an account that decides none', async () => {
+      const admin = make({ row: { 'association-requests': 1 } });
+      expect(await admin.service.pendingCounts('adm', true)).toMatchObject({
+        'association-requests': 1,
+      });
+      // An admin holding no seat with nothing to rescue has no queue: absent, not zero.
+      const idle = make({ row: { 'association-requests': 0, moderation: 0 } });
+      expect(await idle.service.pendingCounts('adm', true)).not.toHaveProperty(
+        'association-requests'
+      );
+      // A student, or a moderator who holds no MANAGE_ASSO: the queue is ABSENT, never zero.
+      const mod = make({ moderates: true, row: { moderation: 3 } });
+      expect(await mod.service.pendingCounts('mod', false)).toEqual({ moderation: 3 });
+      expect(mod.query.mock.calls[0][0]).not.toContain('association_creation_requests');
     });
 
     it('answers nothing, and reads nothing, for a member with no tier', async () => {

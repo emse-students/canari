@@ -189,6 +189,17 @@ describe('recordReelPurged', () => {
     expect(storage.rowOf(DM, 'dup')!.mediaPurgedAt).toBeUndefined();
   });
 
+  it('an existing own row wins over a recorded move: the purge lands on the row it was opened from', async () => {
+    const { useMessaging } = await import('./useMessaging.svelte');
+    recordConversationMove(DM, OTHER);
+    const storage = fakeStorage([row('dup', DM), row('dup', OTHER)]);
+    const ctx = ctxFor({ [DM]: [msg('dup')], [OTHER]: [msg('dup')] }, storage, DM);
+    await useMessaging().recordReelPurged(DM, 'dup', 44, ctx);
+    expect(ctx.conversations.get(DM)!.messages[0].mediaPurgedAt).toBe(44);
+    expect(ctx.conversations.get(OTHER)!.messages[0].mediaPurgedAt).toBeUndefined();
+    forgetConversationMoves();
+  });
+
   it('a key whose conversation does not hold the row accuses and touches neither memory nor disk', async () => {
     const { useMessaging } = await import('./useMessaging.svelte');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

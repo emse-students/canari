@@ -104,13 +104,14 @@ database, legacy cotisations - configure or inspect, nothing waits there):
 | `profile-corrections` | `profile_correction_requests.status = 'pending'` (an `applying` claim is in an admin's hands) | a global admin only | - |
 | `moderation` | `content_reports.status = 'pending'` (not reviewed, not dismissed) | a global admin (all) or a content moderator (`isContentModerator`) | `reportInBdeScopeSql` - what the queue page lists for that moderator |
 | `agenda` | `association_calendar_events.status = 'pending'` | a global admin ONLY for an event no active manager holds (`eventHasManagerSql`, owner 2026-12-16, [decision](../../decisions/2026-12-16/global-admin-agenda-badge-only-without-a-manager.md); the page lists all), or an event validator (`isUserBdeAdmin`) | `holdsBdeAgendaRightOverSql` - each event's own `canValidate` |
+| `association-requests` | `association_creation_requests.status = 'pending'` (the decision queue of [association-creation-requests](../../association-creation-requests.md)) | a BDE's `MANAGE_ASSO` holder for the requests of their BDE, a global admin only for a BDE nobody manages (`REQUEST_MAY_DECIDE_SQL`, the queue page's own predicate); absent for a student who only filed one | `MAY_DECIDE` - the one decider predicate; told by `AdminQueueSignal` to the same two arms |
 | `alumni-duplicates` | core's `alumni_duplicate_flags` row not `resolvedAt`, with NO live `alumni_merges` row that is MARKED or completed (`alumniDuplicatePendingSql`: a merge only requested - the editor write interrupted - removes nothing; a cancelled mark brings it back) | a global admin only | - |
 
 The predicates are one fragment each (`apps/social-service/src/admin-queues/admin-queue-sql.ts`),
 read by the counts, the bell gates and the announcement alike.
 
 **The counts: `GET /api/moderation/admin-queues`** (`AdminQueuesController`) answers
-`{ counts: { agenda?, moderation?, 'profile-corrections'?, 'alumni-duplicates'? } }` from the queues' own rows in ONE
+`{ counts: { agenda?, moderation?, 'profile-corrections'?, 'alumni-duplicates'?, 'association-requests'? } }` from the queues' own rows in ONE
 statement, at every read - no counter is kept, so a count is right after a reload, on another device,
 and the moment another admin handles an item. Open to every signed-in caller; a queue the caller
 cannot act on is ABSENT (a member with no tier gets `{}`), never zero, so the route tells nobody the

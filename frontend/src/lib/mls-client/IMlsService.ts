@@ -88,7 +88,11 @@ export interface OneDeviceAddResult {
 }
 import type { ForkFinding } from './integrityFindings';
 import type { CommitInvitation } from './commitSubmission';
-import { KeystoreKeyUnavailableError, KeystorePromptDismissedError } from './mlsStateLoadError';
+import {
+  KeystoreKeyUnavailableError,
+  KeystorePromptDismissedError,
+  KeystoreReadFailedError,
+} from './mlsStateLoadError';
 import type { OwedInvitationReplanner, UnrecordedInvitationTeller } from './owedInvitations';
 
 export type { FrameDelivery };
@@ -658,6 +662,15 @@ export function isKeystoreKeyUnavailable(error: unknown): boolean {
  */
 export function isKeystorePromptDismissed(error: unknown): boolean {
   return error instanceof KeystorePromptDismissedError;
+}
+
+/**
+ * True when an MLS init failed because the keystore read itself failed (a lockout, a hardware error,
+ * a decrypt failure): the key may be there. Read from the TYPE {@link KeystoreReadFailedError}; it is
+ * NEVER {@link isKeystoreKeyUnavailable}, which alone may be called an empty keystore.
+ */
+export function isKeystoreReadFailed(error: unknown): boolean {
+  return error instanceof KeystoreReadFailedError;
 }
 
 /**
@@ -1743,7 +1756,8 @@ export interface IMlsService {
   /**
    * Commits were APPLIED to `groupId` - by a replay of the commit log (`attemptCommitReplay`), the
    * one path that applies commits outside the frame queue. A lost invitation waiting on the group
-   * (its tree unconfirmed, another device's Add holding the lock) is re-planned.
+   * (its tree unconfirmed, another device's Add holding the lock) is re-planned, and the page hears the
+   * group's TREE moved (`environment.groupTreeChanged`).
    */
   notifyCommitsApplied(groupId: string): void;
   /**

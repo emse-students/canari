@@ -139,7 +139,7 @@ fn a_future_epoch_frame_is_still_a_gap() {
         .expect_err("a frame from an epoch we have not reached is a gap");
     assert_eq!(
         err.decrypt_kind(),
-        DecryptErrorKind::SenderRatchetGap,
+        DecryptErrorKind::EpochGap,
         "the gap fast-fail must not be swallowed by the residue arm: got {err:?}"
     );
     assert!(

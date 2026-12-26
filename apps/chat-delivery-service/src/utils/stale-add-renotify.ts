@@ -98,3 +98,55 @@ export function pickRenotifyTargets(
   pick.overCap = Math.max(0, eligible.length - max);
   return pick;
 }
+
+/**
+ * The durable "a stale refusal awaits its device's lock release" marker of (group, refusing device).
+ *
+ * WHY: the refusing phone holds the group's add-lock while it settles its 409, and a device woken
+ * before the release finds it held and drops the request. The server cannot release that lock itself
+ * (it cannot tell the acquisition), so the wake hangs on the phone's OWN release by token: the 409
+ * records this marker and wakes nobody; `release-add-lock` takes it and wakes once the release
+ * succeeded. The marker's expiry is garbage collection only, never the mechanism. User ids are
+ * lower-cased so the two doors name the same key.
+ */
+export function staleRefusalMarkerKey(groupId: string, userId: string, deviceId: string): string {
+  return `stale_refusal_pending:${groupId}:${userId.trim().toLowerCase()}:${deviceId}`;
+}
+
+/** GC of the marker key only: an unreleased marker is simply never taken. */
+export const STALE_REFUSAL_MARKER_GC_SECONDS = 24 * 3600;
+
+/**
+ * Atomic take of the marker (KEYS[1], a SET of requesters): every member once, then the key is gone,
+ * so two releases wake once. A SET, not a string: two refusals of one device for two requesters before
+ * one release each keep their own entry instead of the second overwriting the first.
+ */
+export const STALE_REFUSAL_TAKE_LUA = `
+local v = redis.call('smembers', KEYS[1])
+redis.call('del', KEYS[1])
+return v`;
+
+/** The most requesters one marker holds, enforced AT ADD TIME by {@link STALE_REFUSAL_ADD_LUA}: the set is really bounded. */
+export const STALE_REFUSAL_MAX_REQUESTERS = 8;
+
+/**
+ * Adds one requester to the marker set (KEYS[1]) in ONE atomic step: SADD and EXPIRE together, so a
+ * failure cannot leave a member without a TTL or report a recorded marker as lost. ARGV = member,
+ * max members, GC seconds. Answers the set size, or -1 when the set is full and the member is new
+ * (dropped, the caller says so at warn). EACH ADD RESETS THE TTL to a full day: the expiry is garbage
+ * collection only (a marker nobody releases is simply never taken), never the mechanism.
+ */
+export const STALE_REFUSAL_ADD_LUA = `
+if redis.call('sismember', KEYS[1], ARGV[1]) == 0 and redis.call('scard', KEYS[1]) >= tonumber(ARGV[2]) then return -1 end
+redis.call('sadd', KEYS[1], ARGV[1])
+redis.call('expire', KEYS[1], tonumber(ARGV[3]))
+return redis.call('scard', KEYS[1])`;
+
+/**
+ * What one marker member carries: the request that was refused. No epoch: the service re-reads the
+ * group's epoch itself, so storing one would only invite trusting it.
+ */
+export interface StaleRefusalMarker {
+  requesterUserId: string;
+  requesterDeviceId: string;
+}
