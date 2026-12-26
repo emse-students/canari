@@ -40,7 +40,12 @@ pub fn conversation_kind_extension_type() -> ExtensionType {
 /// [`CONVERSATION_KIND_MARKER_OPEN`] is `false`; phase 2 builds the marker here (and must set the
 /// creator leaf's capabilities in `create_group` along with it, see the module doc).
 pub fn new_group_extensions() -> Result<Extensions<GroupContext>, MlsError> {
-    if CONVERSATION_KIND_MARKER_OPEN {
+    new_group_extensions_with(CONVERSATION_KIND_MARKER_OPEN)
+}
+
+/// [`new_group_extensions`] with the gate given (`create_group_gated` passes it, tests open it).
+pub(crate) fn new_group_extensions_with(open: bool) -> Result<Extensions<GroupContext>, MlsError> {
+    if open {
         log::error!("new_group_extensions: the marker gate is open but phase 2 is not built");
         return Err(MlsError::OpenMls(
             "conversation-kind marker gate open but not built".to_string(),
@@ -163,7 +168,8 @@ fn read_varint(bytes: &[u8]) -> Result<(usize, &[u8]), ConversationKindError> {
             }
             Ok((len, rest))
         }
-        _ => Err(ConversationKindError::BadUserId),
+        // A 4- or 8-byte prefix is a length no marker may carry, and never the minimal form.
+        _ => Err(ConversationKindError::NotCanonical),
     }
 }
 
@@ -337,6 +343,15 @@ mod tests {
         assert_eq!(ConversationKind::decode(&unsorted), Err(NotCanonical));
         let same = [&[1u8, 0, 1][..], b"a", &[1], b"a"].concat();
         assert_eq!(ConversationKind::decode(&same), Err(SameUser));
+        // A 4-byte (0b10) and an 8-byte (0b11) prefix are not a length a marker carries.
+        assert_eq!(
+            ConversationKind::decode(&[1, 0, 0x80, 0, 0, 1]),
+            Err(NotCanonical)
+        );
+        assert_eq!(
+            ConversationKind::decode(&[1, 0, 0xC0, 0, 0, 0, 0, 0, 0, 1]),
+            Err(NotCanonical)
+        );
         assert_eq!(DirectUsers::new("a", "a"), Err(SameUser));
         assert_eq!(DirectUsers::new("", "a"), Err(BadUserId));
     }
@@ -349,6 +364,20 @@ mod tests {
         alice.create_group("g-gate".to_string()).unwrap();
         let group = alice.groups.get("g-gate").expect("group");
         assert_eq!(group.extensions().iter().count(), 0);
+        // THE WIRING: the creation reads the gate. Open, it refuses and creates nothing.
+        let mut bob = device("bob");
+        assert!(bob.create_group_gated("g-open".to_string(), true).is_err());
+        assert!(!bob.groups.contains_key("g-open"));
+        bob.create_group_gated("g-shut".to_string(), false).unwrap();
+        assert_eq!(
+            bob.groups
+                .get("g-shut")
+                .unwrap()
+                .extensions()
+                .iter()
+                .count(),
+            0
+        );
     }
 
     /// PHASE 1: every KeyPackage a device publishes lists the type, the fallback as well as the pool.

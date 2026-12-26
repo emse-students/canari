@@ -1432,7 +1432,9 @@ impl MlsManager {
     /// type (one-time and fallback alike): the pre-phase-1 pool. Decided from each package's own
     /// bytes. It only LISTS them: retiring one is the purge-then-forget path, fed by what the server
     /// confirms it deleted (`forget_key_packages`), never by a delete here, because a peer may hold a
-    /// served copy and a Welcome built on a forgotten bundle is lost.
+    /// served copy and a Welcome built on a forgotten bundle is lost. **A legacy FALLBACK is never fed
+    /// to that path**: the server hands it out without deleting it, so it only expires on its own
+    /// (84 days); only one-time packages are retired this way.
     pub fn key_packages_lacking_kind(&self) -> Result<Vec<Vec<u8>>, MlsError> {
         let storage = self.provider.storage();
         let values = storage
@@ -1648,7 +1650,8 @@ impl MlsManager {
             // A FALLBACK BUILT BEFORE PHASE 1 IS NOT REPUBLISHED, so a fresh one (with the type) is
             // minted: decided from the package's own capabilities, never from a clock or a flag.
             if !crate::conversation_kind::capabilities_list_kind(kp.leaf_node().capabilities()) {
-                log::info!("existing_last_resort_key_package: a held fallback lacks the conversation-kind type, not reused");
+                // Debug: it repeats every round until the fallback expires; `without_kind` of the census carries the fact.
+                log::debug!("existing_last_resort_key_package: a held fallback lacks the conversation-kind type, not reused");
                 return;
             }
             let life = kp.life_time();
