@@ -3104,8 +3104,13 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
     expect(deps.saveConversation).toHaveBeenCalledWith('g1');
     expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
 
+    // The sweep that comes back costs NOTHING: no server read, no new attempt, whatever the throttle.
+    const metaReads = deps.mlsService.getGroupMeta.mock.calls.length;
+    const membershipReads = deps.mlsService.getDeviceMemberships.mock.calls.length;
     await requestReAdd('g1', deps);
     expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+    expect(deps.mlsService.getGroupMeta.mock.calls.length).toBe(metaReads);
+    expect(deps.mlsService.getDeviceMemberships.mock.calls.length).toBe(membershipReads);
   });
 
   it('the D1 self-join reads the same refusal: nothing joined, row re-typed', async () => {

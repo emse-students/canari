@@ -52,3 +52,31 @@ fn bytes_that_are_no_group_info_are_refused() {
     let me = device("alice", "dev1");
     assert!(me.external_join_tree_identities(&[1, 2, 3]).is_err());
 }
+
+#[test]
+fn a_removed_device_leaves_a_blank_leaf_that_does_not_hide_the_account_alone() {
+    // phone adds laptop, then removes it: the tree keeps a BLANK leaf slot. An honest account-only
+    // tree must still read as the account's own, so the refusal never fires on a healthy "Mes notes".
+    let mut phone = device("alice", "dev1");
+    let mut laptop = device("alice", "dev2");
+    phone.create_group("g-blank".to_string()).expect("create");
+    let kp = laptop.generate_key_package().expect("kp");
+    phone.add_members_bulk("g-blank", &[&kp]).expect("add");
+    phone.merge_pending_commit_for("g-blank").expect("merge");
+    phone
+        .remove_members_for_devices("g-blank", &["alice:dev2"])
+        .expect("remove");
+    phone
+        .merge_pending_commit_for("g-blank")
+        .expect("merge removal");
+    let info = phone.export_group_info("g-blank").expect("group info");
+
+    let leaves = device("alice", "dev3")
+        .external_join_tree_identities(&info)
+        .expect("tree identities");
+    assert_eq!(
+        leaves,
+        vec!["alice:dev1".to_string()],
+        "blank slots are not leaves"
+    );
+}

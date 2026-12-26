@@ -538,6 +538,8 @@ const EXTERNAL_JOIN_FACT_PASSES = 6;
  * instance's own and vanishes with it; entries live only for the span of one call.
  */
 const externalJoinFlights = new WeakMap<object, Map<string, Promise<ExternalJoinOutcome>>>();
+/** The flights of {@link externalJoinFlights} that run the own-tree check (`onlyThisUser: 'ask'`). */
+const ownTreeCheckedFlights = new WeakMap<Promise<ExternalJoinOutcome>, true>();
 
 /**
  * Abstract base class shared by WebMlsService (WASM) and TauriMlsService (Rust native).
@@ -11066,6 +11068,15 @@ export abstract class BaseMlsService implements IMlsService {
     externalJoinFlights.set(this, flights);
     const running = flights.get(groupId);
     if (running) {
+      // A JOIN THAT ASKS FOR THE OWN-TREE CHECK NEVER TAKES THE ANSWER OF A FLIGHT THAT SKIPPED IT:
+      // it waits that flight out (one join per group at a time still holds) and then runs its own.
+      if (opts.onlyThisUser === 'ask' && !ownTreeCheckedFlights.has(running)) {
+        console.log(
+          `[MLS] externalJoin ${groupId.slice(0, 8)}... in flight WITHOUT the own-tree check - waiting it out, then joining with the check`
+        );
+        await running.catch(() => undefined);
+        return this.externalJoin(groupId, opts);
+      }
       console.log(`[MLS] externalJoin ${groupId.slice(0, 8)}... already in flight - awaiting it`);
       return running;
     }
@@ -11539,6 +11550,7 @@ export abstract class BaseMlsService implements IMlsService {
       this.messageScheduler.noteGroupCommitSettled(groupId);
     });
     flights.set(groupId, attempt);
+    if (opts.onlyThisUser === 'ask') ownTreeCheckedFlights.set(attempt, true);
     return attempt;
   }
 

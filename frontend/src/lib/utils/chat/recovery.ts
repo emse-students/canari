@@ -499,6 +499,10 @@ export async function requestReAdd(
   // Idempotence: an already-dead conversation does not restart a network recovery.
   const known = findByGroupId(deps.conversations, groupId)?.[1];
   if (known?.lifecycle === 'removed') return;
+  // A GROUP THE SERVER LABELLED "MES NOTES" WHOSE TREE WAS FOREIGN is not recovered on the label for
+  // the session: checked HERE, before any server read, throttle arm or not-ready marker, so the
+  // cadence costs nothing. Silent like the `removed` return: {@link refuseNotOwnTree} said why, once, at warn.
+  if (refusedAsNotOwnTree.has(groupId)) return;
 
   // Throttle: this seam is invoked by the watchdog every poll and by reactive paths on demand.
   // Cap it to one attempt per RECOVERY_TIMEOUT_MS per group. The marker is set only once we commit
@@ -900,12 +904,6 @@ export async function requestReAdd(
       : meta.isGroup
         ? ({ asANewPerson: 'ask' } as const)
         : {};
-  if (refusedAsNotOwnTree.has(groupId)) {
-    deps.log(
-      `[READD] ${groupId.slice(0, 8)}... labelled self but its tree is not this account's alone - not joined on the label`
-    );
-    return;
-  }
   // AN ASK ALREADY PUT AS A NEW PERSON, AND NOTHING MOVED SINCE: the same join would read the same
   // tree and put the same ask ({@link askedAsANewPersonAt}). Nothing is fetched or asked; the pair
   // and the seat read above are what end the wait.

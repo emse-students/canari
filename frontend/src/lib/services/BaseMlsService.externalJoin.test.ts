@@ -691,6 +691,34 @@ describe('BaseMlsService.externalJoin', () => {
       vi.restoreAllMocks();
     });
 
+    it('never takes the answer of a flight that skipped the own-tree check', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const ctx = makeCtx({
+        externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1', 'other:dev-9']),
+      });
+      ctx.externalJoin = (g: string, o: typeof selfOpts) =>
+        (
+          BaseMlsService.prototype.externalJoin as unknown as (
+            g: string,
+            o: typeof selfOpts
+          ) => Promise<ExternalJoinOutcome>
+        ).call(ctx, g, o);
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+      let answer!: (v: unknown) => void;
+      ctx.delivery.submitCommit.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+      // A plain join is in flight (no check asked), then a self join of the same group arrives.
+      const plain = joinAsking(ctx, 'g');
+      await vi.waitFor(() => expect(ctx.delivery.submitCommit).toHaveBeenCalled());
+      const checked = joinSelf(ctx, 'g');
+      answer({ accepted: true, newEpoch: 6 });
+
+      expect(await plain).toEqual({ joined: true });
+      expect(await checked).toEqual({ joined: false, reason: 'not_own_tree' });
+      expect(ctx.externalJoinTreeIdentitiesIn).toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
     it('is not read for a join that did not ask (an ordinary conversation)', async () => {
       const ctx = makeCtx();
       ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
