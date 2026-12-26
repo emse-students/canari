@@ -419,17 +419,12 @@ export class DeviceRevokedError extends Error {
 
 /**
  * The delivery service refused this device id because ITS OWNER REVOKED IT
- * (`DEVICE_REVOKED_BY_OWNER`) - or because the refusal did not say who did, which is read the same
- * way (see {@link classifyRevokedDeviceRefusal}). There is no cure ON this device: it must never
+ * (`DEVICE_REVOKED_BY_OWNER`) - or because the refusal did not say it was retired, which is read the
+ * same way (see {@link classifyRevokedDeviceRefusal}). There is no cure ON this device: it must never
  * enrol again under any id; it signs out and returns to a fresh install (`wipeRevokedDevice`).
- * `reasonStated` is false when the cause was not stated (a server older than the reason), for the
- * line that accuses it.
  */
 export class DeviceRevokedByOwnerError extends Error {
-  constructor(
-    readonly deviceId: string,
-    readonly reasonStated: boolean
-  ) {
+  constructor(readonly deviceId: string) {
     super(`Device ${deviceId} was revoked by its owner`);
     this.name = 'DeviceRevokedByOwnerError';
   }
@@ -439,11 +434,10 @@ export class DeviceRevokedByOwnerError extends Error {
  * Types a device-creating call's 403 by WHO banned the id, from the body's `code` and `reason` -
  * never from its prose. `null` when the response is not such a refusal.
  *
- * ONLY AN EXPLICIT `reason: 'retired'` IS A LICENCE TO RE-ENROL. `DEVICE_REVOKED` without it is a
- * server older than the reason, which cannot tell a retired id from a revoked device: that is read as
- * the owner's revocation, the reading that wipes this device rather than letting a possibly-disowned
- * one back in - and it is said at `error`, because it costs the user a sign-out
- * (`docs/wiki/legacy-compatibility.md`).
+ * ONLY AN EXPLICIT `reason: 'retired'` IS A LICENCE TO RE-ENROL. `DEVICE_REVOKED` without it (no
+ * reason, or one this client does not know) is read as the owner's revocation, the reading that wipes
+ * this device rather than letting a possibly-disowned one back in - and it is said at `error`,
+ * because it costs the user a sign-out (`docs/wiki/legacy-compatibility.md`).
  */
 async function classifyRevokedDeviceRefusal(
   response: Response,
@@ -454,13 +448,13 @@ async function classifyRevokedDeviceRefusal(
     response.clone(),
     '[deviceBinding]'
   );
-  if (body?.code === DEVICE_REVOKED_BY_OWNER) return new DeviceRevokedByOwnerError(deviceId, true);
+  if (body?.code === DEVICE_REVOKED_BY_OWNER) return new DeviceRevokedByOwnerError(deviceId);
   if (body?.code !== 'DEVICE_REVOKED') return null;
   if (body.reason === 'retired') return new DeviceRevokedError(deviceId);
   console.error(
-    `[MLS] the server refused device ${sanitizeForLog(deviceId)} as revoked WITHOUT saying who revoked it (reason=${sanitizeForLog(String(body.reason))}) - read as revoked by its owner: no re-enrolment, the device signs out and is wiped`
+    `[MLS] the server refused device ${sanitizeForLog(deviceId)} as revoked without reason 'retired' (reason=${sanitizeForLog(String(body.reason))}) - read as revoked by its owner: no re-enrolment, the device signs out and is wiped`
   );
-  return new DeviceRevokedByOwnerError(deviceId, false);
+  return new DeviceRevokedByOwnerError(deviceId);
 }
 
 /**
