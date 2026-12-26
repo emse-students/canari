@@ -345,11 +345,9 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ds.getRepository(KeyPackage),
       ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(GroupMember),
-      ds.getRepository(Group),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(RevokedDevice),
-      redis as unknown as Redis,
       ds,
       messaging,
       { record: jest.fn() } as unknown as DeviceSignatureKeysService

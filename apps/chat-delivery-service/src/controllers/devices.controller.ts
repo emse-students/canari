@@ -9,7 +9,6 @@ import {
   Body,
   Param,
   Query,
-  Inject,
   Headers,
   BadRequestException,
   NotFoundException,
@@ -22,7 +21,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual, DataSource, EntityManager, In, Not } from 'typeorm';
 import * as crypto from 'crypto';
-import Redis from 'ioredis';
 import {
   KeyPackage,
   KEY_PACKAGE_LIFETIME_DAYS,
@@ -31,7 +29,6 @@ import {
 import { OneTimeKeyPackage, usableOneTimePackage } from '../entities/one-time-key-package.entity';
 import { parseNotificationState, parsePushOutcome, pushPresenceLine } from '../utils/push-coverage';
 import { GroupMember } from '../entities/group-member.entity';
-import { Group } from '../entities/group.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
 import { writePendingSeats } from '../utils/group-membership';
 import { PushToken } from '../entities/push-token.entity';
@@ -106,15 +103,12 @@ export class DevicesController {
     private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(GroupMember)
     private groupMemberRepo: Repository<GroupMember>,
-    @InjectRepository(Group)
-    private groupRepo: Repository<Group>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)
     private pushTokenRepo: Repository<PushToken>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @Inject('REDIS_CLIENT') private readonly redis: Redis,
     private readonly dataSource: DataSource,
     private readonly messagingService: MessagingService,
     private readonly deviceSignatureKeys: DeviceSignatureKeysService

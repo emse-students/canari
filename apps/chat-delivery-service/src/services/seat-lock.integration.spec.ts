@@ -1046,11 +1046,9 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
         ds.getRepository(KeyPackage),
         ds.getRepository(OneTimeKeyPackage),
         ds.getRepository(GroupMember),
-        ds.getRepository(Group),
         ds.getRepository(DeviceGroupMembership),
         ds.getRepository(PushToken),
         ds.getRepository(RevokedDevice),
-        redis as unknown as Redis,
         ds,
         {} as unknown as MessagingService,
         { record: async () => undefined } as never
