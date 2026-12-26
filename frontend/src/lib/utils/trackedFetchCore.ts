@@ -31,13 +31,24 @@
 import type { TrackedRequest, TrackRequestOptions } from '$lib/stores/connectivity.svelte';
 import { TransportFailureError, stackOfAnswer } from '$lib/utils/transportFailure';
 import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
-import { markIfSuspended, noteAnswerAfterEdge, suspensionStamp } from '$lib/utils/suspensionEpoch';
+import {
+  isLinkUnprovenSinceEdge,
+  markIfSuspended,
+  noteAnswerAfterEdge,
+  suspensionStamp,
+} from '$lib/utils/suspensionEpoch';
 import { NotFromApiError, responseOrigin } from '$lib/utils/apiJson';
 import { speaksJsonOnly } from '$lib/utils/jsonRoutes';
 import { loggedRequestPath } from '$lib/utils/requestPath';
 import { raiseIfSuspended } from '$lib/utils/suspensionRefusal';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { StuckReadResentError, headLedger, originOf, type HeadLedger } from './stuckReadResend';
+import {
+  StuckReadResentError,
+  headLedger,
+  markResent,
+  originOf,
+  type HeadLedger,
+} from './stuckReadResend';
 import {
   bodyByteLength,
   classOfMethod,
@@ -77,6 +88,11 @@ interface TrackedFetchOptions {
    * the reason): the answer is returned instead of thrown as {@link AccountSuspendedError}.
    */
   readsSuspension?: boolean;
+  /**
+   * Opt-in to the stuck-read re-send (`stuckReadResend.ts`): asked at send time, true when this GET
+   * may be cut and replayed once. Absent = never. `apiFetch` offers its first attempt only.
+   */
+  mayResend?: () => boolean;
 }
 
 /** The signature of {@link trackedFetch}, whichever tracker counts. */
@@ -109,7 +125,7 @@ async function trackedFetchWith(
     init.method ?? 'GET',
     url,
     bytes,
-    () => fetchResendingStuckRead(fetchImpl, url, init, requestClass, deadlineMs),
+    () => fetchResendingStuckRead(fetchImpl, url, init, requestClass, deadlineMs, opts.mayResend),
     opts.readsSuspension === true
   );
 }
@@ -117,7 +133,8 @@ async function trackedFetchWith(
 /**
  * {@link fetchUnderDeadline} plus the proof-based re-send of a stuck idempotent read
  * (`stuckReadResend.ts`). Every request numbers itself and reports its head to the ledger (the
- * evidence); only GET/HEAD reads under a deadline can be condemned by it, once.
+ * evidence); only a GET/HEAD read that opted in (`mayResend`) and was sent in the resume window
+ * (`inResumeWindow`) can be condemned by it, once.
  */
 export async function fetchResendingStuckRead(
   fetchImpl: typeof fetch,
@@ -125,56 +142,58 @@ export async function fetchResendingStuckRead(
   init: RequestInit,
   requestClass: RequestClass,
   deadlineMs: number,
-  ledger: HeadLedger = headLedger
+  mayResend: (() => boolean) | undefined,
+  ledger: HeadLedger = headLedger,
+  inResumeWindow: () => boolean = isLinkUnprovenSinceEdge
 ): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase();
   const origin = originOf(url);
   const seq = ledger.begin();
-  const resendable =
-    (method === 'GET' || method === 'HEAD') && requestClass === 'read' && deadlineMs > 0;
-  const noteHead = (res: Response): Response => {
-    ledger.headArrived(origin, seq);
-    return res;
-  };
-  if (!resendable) {
-    return noteHead(await fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs));
+  let headSeen = false;
+  // Set in the fetch continuation itself, synchronously: a plugin-http hop between the head and the
+  // deadline wrapper's resolution cannot let a condemn land on a read whose head already arrived.
+  const observed: typeof fetch = (u, i) =>
+    fetchImpl(u, i).then((res) => {
+      headSeen = true;
+      ledger.headArrived(origin, seq);
+      return res;
+    });
+  const watchable =
+    (method === 'GET' || method === 'HEAD') &&
+    requestClass === 'read' &&
+    deadlineMs > 0 &&
+    mayResend !== undefined &&
+    mayResend() &&
+    inResumeWindow();
+  if (!watchable) {
+    return fetchUnderDeadline(observed, url, init, requestClass, deadlineMs);
   }
 
-  const caller = init.signal;
-  const first = new AbortController();
-  const onCallerAbort = (): void => first.abort(caller?.reason);
-  if (caller) {
-    if (caller.aborted) first.abort(caller.reason);
-    else caller.addEventListener('abort', onCallerAbort, { once: true });
-  }
+  const handle: { abort?: (reason: unknown) => void } = {};
   const startedAt = Date.now();
   let condemned = false;
   const unwatch = ledger.watch(origin, seq, () => {
+    if (headSeen) return;
     condemned = true;
     const path = loggedRequestPath(url);
     const waited = Date.now() - startedAt;
     console.warn(
-      `[REQUEST] ${method} ${path} has no response after ${waited} ms while a later request to the same origin answered - stuck on a dead connection, re-sending once`
+      `[STUCK_READ] condemned ${method} ${path} after ${waited} ms: a later request to the same origin answered in the resume window, re-sending once`
     );
-    first.abort(new StuckReadResentError(method, path, waited));
+    handle.abort?.(new StuckReadResentError(method, path, waited));
   });
   try {
-    const res = await fetchUnderDeadline(
-      fetchImpl,
-      url,
-      { ...init, signal: first.signal },
-      requestClass,
-      deadlineMs
-    );
-    // The caller's abort listener STAYS on success: the body guard still listens to `first.signal`,
-    // so an abort after the head must keep reaching it (it is `once`, and inert once settled).
-    return noteHead(res);
+    return await fetchUnderDeadline(observed, url, init, requestClass, deadlineMs, handle);
   } catch (e) {
-    caller?.removeEventListener('abort', onCallerAbort);
-    if (!condemned || caller?.aborted) throw e;
+    if (!condemned || init.signal?.aborted) throw e;
     // The second attempt is the ordinary one: full deadline, never condemned again.
-    console.debug(`[REQUEST] ${method} ${loggedRequestPath(url)} re-sent`);
-    return noteHead(await fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs));
+    console.debug(`[STUCK_READ] ${method} ${loggedRequestPath(url)} re-sent`);
+    try {
+      return await fetchUnderDeadline(observed, url, init, requestClass, deadlineMs);
+    } catch (e2) {
+      markResent(e2);
+      throw e2;
+    }
   } finally {
     unwatch();
   }

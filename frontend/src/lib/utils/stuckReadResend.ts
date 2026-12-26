@@ -1,30 +1,33 @@
 /**
- * A GET that sits on a dead pooled connection is re-sent as soon as the link proves it is alive.
+ * A GET sent in the RESUME WINDOW that sits on a dead pooled connection is re-sent once the link
+ * proves it is alive.
  *
  * WHY IT EXISTS (read on a phone, 1.12.3). After the app was backgrounded, the WebView kept pooled
  * sockets the OS had already killed. A GET written to one gets NO response and no error: it waited
  * its whole 20 s read deadline while other requests (on fresh sockets) answered in tens of
  * milliseconds. The retry that `apiFetch` makes after the deadline answered at once.
  *
- * THE PROOF, NOT A TIMER. "A request SENT AFTER this idempotent read, to the same origin, has
- * already got its response head" proves the link and the server deliver, so a read still headless
- * after that is stuck on its own connection, not slow on the wire. It is aborted and sent again ONCE,
- * on whatever connection the engine picks now. The only time involved is a floor
- * ({@link STUCK_MIN_WAIT_MS}) under which a read is never judged, so a read that merely lost a race
- * to a faster route is left alone; it is not what decides.
+ * THE PROOF, AND ITS WINDOW. A dead pooled socket can only exist for a request sent after a resume
+ * and before the first response head that proves the link alive since the pause
+ * (`isLinkUnprovenSinceEdge`, suspensionEpoch.ts). Only a read SENT IN THAT WINDOW is watched. It is
+ * condemned when a request sent AFTER it, to the same origin, gets its response head: the link
+ * delivers, so this read is stuck on its own socket. It is aborted and sent again ONCE. Outside the
+ * window nothing is ever condemned, so a slow endpoint under normal load keeps its full deadline and
+ * is never executed twice. Nothing here is a timer.
+ *
+ * WHAT IT COSTS IF WRONG. A heavy GET sent at the resume, ahead of faster requests that answer first,
+ * is cut and replayed once: the server computes it twice, one time per resume. The log line
+ * `[STUCK_READ] condemned` is the counter for that rate.
  *
  * WHAT IT NEVER DOES. A POST, PUT or DELETE is never re-sent (only GET and HEAD are idempotent: the
- * first attempt may have reached the server). A lone slow read on an idle link has no later answer to
- * be compared with, so it keeps its full deadline. A re-sent read is not re-sent again: its second
- * failure is the ordinary deadline and the ordinary `apiFetch` retry.
+ * first attempt may have reached the server). Only callers that opt in are watched (`apiFetch`'s
+ * first attempt, no explicit deadline, not offline), so a logical request is re-sent at most once:
+ * `apiFetch`'s own deadline retry is not watchable and is skipped after a re-send.
  *
  * WHAT THE WEBVIEW ALLOWS. JavaScript has no handle on the engine's socket pool (no "close idle
  * sockets" call in `fetch`, in Android's WebView or in WKWebView), so avoiding the pooled sockets of
  * before a pause is not possible from here; detecting a dead one by proof is.
  */
-
-/** Minimum age of a read before an answer to a later request can condemn it (see header). */
-export const STUCK_MIN_WAIT_MS = 2_000;
 
 /** Why a first attempt was cut: typed at the abort, never read from a sentence. */
 export class StuckReadResentError extends Error {
@@ -43,6 +46,19 @@ interface PendingRead {
   seq: number;
   startedAt: number;
   condemn: () => void;
+}
+
+/** Errors raised by a re-sent attempt: the logical request has used its one re-send. */
+const resentFailures = new WeakSet<object>();
+
+/** Marks `error` as the failure of an attempt that was itself a re-send. */
+export function markResent(error: unknown): void {
+  if (typeof error === 'object' && error !== null) resentFailures.add(error);
+}
+
+/** True when `error` ended a request that had already been re-sent (no further retry is owed). */
+export function wasResent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && resentFailures.has(error);
 }
 
 /** Who is in flight, and which requests have already got their head, per origin. */
@@ -69,8 +85,6 @@ export class HeadLedger {
   headArrived(origin: string, seq: number): void {
     for (const p of this.pending.values()) {
       if (p.origin !== origin || p.seq >= seq) continue;
-      const waited = this.now() - p.startedAt;
-      if (waited < STUCK_MIN_WAIT_MS) continue;
       this.pending.delete(p.seq);
       p.condemn();
     }

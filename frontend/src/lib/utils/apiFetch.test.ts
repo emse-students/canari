@@ -219,6 +219,49 @@ describe('apiFetch while the browser reports no network', () => {
     }
   });
 
+  it('re-sends a GET stuck in the resume window ONCE per logical request: no deadline retry after it', async () => {
+    const edge = (foreground: boolean) => {
+      (window as unknown as Record<string, unknown>).__canariForeground = foreground;
+      window.dispatchEvent(new CustomEvent('canari:foreground', { detail: { foreground } }));
+    };
+    refreshStatus = 200;
+    await apiFetch(TARGET); // installs the suspension listener on a screen that answered
+    setToken(freshAccessToken());
+    fetchMock.mockClear();
+    const routed = fetchMock.getMockImplementation();
+    // Every attempt at the feed hangs until aborted; the resume window is open (back from a pause).
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!String(url).includes('/api/social/feed')) return Promise.resolve(new Response('{}'));
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(init.signal?.reason ?? new DOMException('x', 'AbortError'))
+        );
+      });
+    });
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      edge(false);
+      edge(true);
+      const stuck = apiFetch(TARGET).catch((e: unknown) => e);
+      await apiFetch('https://example.test/api/social/other'); // a LATER request answers
+      await vi.advanceTimersByTimeAsync(0);
+      expect(callsTo('/api/social/feed')).toHaveLength(2); // the original and its ONE re-send
+      await vi.advanceTimersByTimeAsync(25_000); // the re-send hits its own deadline
+      const err = await stuck;
+      expect(err).toMatchObject({ name: 'RequestDeadlineError' });
+      await vi.advanceTimersByTimeAsync(5_000);
+      // No third attempt from the deadline retry: one re-send per logical request.
+      expect(callsTo('/api/social/feed')).toHaveLength(2);
+      expect(warn.mock.calls.join('\n')).toContain('already re-sent once');
+    } finally {
+      warn.mockRestore();
+      if (routed) fetchMock.mockImplementation(routed);
+      vi.useRealTimers();
+      edge(true);
+    }
+  });
+
   it('releases a GET parked for the foreground when the session ends, and replays nothing', async () => {
     const edge = (foreground: boolean) => {
       (window as unknown as Record<string, unknown>).__canariForeground = foreground;
