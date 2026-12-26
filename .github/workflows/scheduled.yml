@@ -1140,8 +1140,7 @@ jobs:
   #
   # IT RIDES THE MONDAY CRON, and reports through issues rather than a red run: a run goes red only
   # when THIS reporter is broken (an unread image, a gh refusal, a build that fails with no finding).
-  # What it does NOT do yet is trigger the server-only release for a digest bump already on `main`:
-  # that release kind does not exist, and the backlog entry says what is still owed.
+  # The server-only release for a digest bump already on `main` is the `server-release` job below.
   # Trivy is installed as `code-analysis.yml`'s `image-scan` does, pinned by version and SHA-256.
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   deployed-images:
@@ -1214,6 +1213,79 @@ jobs:
           IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/deployed-findings.tsv
           DEPLOYED_IMAGE_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
         run: bash .github/scripts/deployed-image-issues.sh
+
+      # THE FINDINGS TRAVEL TO `server-release` below, which decides whether a server-only release is due.
+      - name: Hand the findings to the release decision
+        uses: actions/upload-artifact@v7
+        with:
+          name: deployed-findings
+          path: ${{ runner.temp }}/deployed-findings.tsv
+          retention-days: 1
+          if-no-files-found: error
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  # A DIGEST BUMP ALREADY ON `main` GOES TO PRODUCTION WITHOUT THE STORES (owner, 2026-11-19)
+  #
+  # `server-release-trigger.sh` reads the weekly findings and, when the vulnerable digest is gone from
+  # `main` AND from the latest pre-release (the commit a server-only release ships, which dev has
+  # served), publishes `vX.Y.Z-server.N` - or, with the switch off or the publication refused, opens ONE
+  # issue naming the exact command. THE SWITCH IS THE REPOSITORY VARIABLE `SERVER_RELEASE_AUTO_TRIGGER`
+  # (`true`; the lead's to flip, like every feature switch). The App token is minted ONLY when it is on:
+  # a release published with `GITHUB_TOKEN` raises no `release` event, so only the App's can start
+  # `release.yml`. The environment is declared at job level because the mint needs it (and the run is
+  # on `main`, which the environment allows).
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  server-release:
+    name: Server-only release, when a digest bump is due
+    needs: deployed-images
+    if: >
+      !cancelled() && needs.deployed-images.result == 'success' && (
+      github.event.schedule == '0 4 * * 1' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all", "deployed-images"]'), inputs.job)))
+    runs-on: ubuntu-24.04
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
+    environment: automerge-app
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # The fallback report IS an issue.
+      issues: write
+    concurrency:
+      group: server-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: deployed-findings
+          path: ${{ runner.temp }}/findings
+
+      - name: Mint the identity that may publish a release
+        id: app-token
+        if: ${{ vars.SERVER_RELEASE_AUTO_TRIGGER == 'true' && inputs.dry_run != true }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          # LEAST PRIVILEGE: publishing a release is a `contents: write` call, and nothing else.
+          permission-contents: write
+
+      - name: Decide, and publish or report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          REPO_DIR: ${{ github.workspace }}
+          MAIN_REF: origin/main
+          IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/findings/deployed-findings.tsv
+          SERVER_RELEASE_AUTO: ${{ vars.SERVER_RELEASE_AUTO_TRIGGER == 'true' && 'true' || 'false' }}
+          SERVER_RELEASE_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: bash .github/scripts/server-release-trigger.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # A VENDORED FORK IS A DEPENDENCY NOTHING ELSE WATCHES

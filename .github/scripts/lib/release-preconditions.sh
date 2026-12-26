@@ -30,7 +30,14 @@
 # Prints one verdict; the caller switches on the first word:
 #   stable                a production release
 #   prerelease <label>    a tester release, bound for the dev estate
+#   server <N>            a SERVER-ONLY release (`vX.Y.Z-server.N`, 2026-12-26): the servers of the latest
+#                         pre-release of X.Y.Z, put into production with no store build and no bump
 #   invalid <why>         not a version this project can release
+#
+# HOW `-server.N` FITS THE HYPHEN RULE. The hyphen still means "not a stable": it carries no store
+# version, no `store/whats-new.txt` and no release notes. It is carved out of the generic label
+# BEFORE that branch, by the exact shape `-server.<digits>`, so `-alpha.N` and every other label read
+# as before and `bump-app-version.sh`'s store band (which parses `-alpha.N` only) never sees it.
 release_kind() {
   local v="${1#v}"
   case "$v" in
@@ -38,11 +45,89 @@ release_kind() {
   esac
   if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf 'stable\n'
+  elif [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+-server\.([0-9]+)$ ]]; then
+    printf 'server %s\n' "${BASH_REMATCH[1]}"
   elif [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z.]+)$ ]]; then
     printf 'prerelease %s\n' "${BASH_REMATCH[1]}"
   else
     printf 'invalid %s is not major.minor.patch[-label]\n' "$v"
   fi
+}
+
+# DOES THIS KIND DEPLOY PRODUCTION? A stable and a server-only release do, so the gates that guard
+# production (dev has served the commit, no advisory, MiConnect's pin) ask both. Stated once.
+kind_ships_production() {
+  case "${1%% *}" in
+    stable|server) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# IS A SERVER-ONLY RELEASE ALLOWED TO TAKE THIS NUMBER? Gate 2's question for `vX.Y.Z-server.N`.
+#
+# It ships the servers of X.Y.Z's latest pre-release, so it makes sense only while X.Y.Z is still on
+# its way: once the stable `vX.Y.Z` exists, production already runs that tree or a newer one and
+# this would put OLDER code back. And N must rise, because production's images are tagged by the
+# release's tag and a rerun of a lower number would move them back.
+#
+# args:   <version being released>   stdin: every `v*` tag name, one per line
+# stdout: `current`             the stable of X.Y.Z has not shipped and no higher server release exists
+#         `shipped v<X.Y.Z>`    the stable of this version exists - REFUSE
+#         `stale <tag>`         a server release of X.Y.Z with a higher number exists - REFUSE
+#         `undecidable <why>`   no evidence either way, which is not permission
+classify_server_release() {
+  local want="${1#v}" core n tag best=0 best_tag='' have_self=0
+  local -a tags=()
+  if ! [[ "$want" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-server\.([0-9]+)$ ]]; then
+    printf 'undecidable %s is not a server-only version\n' "${want:-(empty)}"
+    return 0
+  fi
+  core="${BASH_REMATCH[1]}"
+  n="${BASH_REMATCH[2]}"
+  while IFS= read -r tag; do
+    tag="${tag%$'\r'}"
+    [ -n "$tag" ] && tags+=("$tag")
+  done
+  if [ "${#tags[@]}" -eq 0 ]; then
+    printf 'undecidable no tag was listed\n'
+    return 0
+  fi
+  for tag in "${tags[@]}"; do
+    [ "$tag" = "v$want" ] && have_self=1
+    if [ "$tag" = "v$core" ]; then
+      printf 'shipped v%s\n' "$core"
+      return 0
+    fi
+    if [[ "$tag" =~ ^v${core//./\.}-server\.([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt "$best" ]; then
+      best="${BASH_REMATCH[1]}"
+      best_tag="$tag"
+    fi
+  done
+  # The release's own tag is listed whenever it was published; its absence is a partial answer.
+  if [ "$have_self" -ne 1 ]; then
+    printf 'undecidable v%s itself is not in the tag list, so the list is incomplete\n' "$want"
+    return 0
+  fi
+  if [ "$best" -gt "$n" ]; then
+    printf 'stale %s\n' "$best_tag"
+  else
+    printf 'current\n'
+  fi
+}
+
+# THE NEXT SERVER-ONLY TAG FOR A VERSION - the weekly scan's answer to "which tag do I cut?".
+# args:   <X.Y.Z>   stdin: every `v*` tag name, one per line
+# stdout: `v<X.Y.Z>-server.<N+1>` (N = the highest existing number, 0 when none)
+next_server_tag() {
+  local core="${1#v}" tag n best=0
+  while IFS= read -r tag; do
+    tag="${tag%$'\r'}"
+    if [[ "$tag" =~ ^v${core//./\.}-server\.([0-9]+)$ ]]; then
+      n="${BASH_REMATCH[1]}"
+      [ "$n" -gt "$best" ] && best="$n"
+    fi
+  done
+  printf 'v%s-server.%s\n' "$core" "$((best + 1))"
 }
 
 # HAS THE DEV ESTATE ALREADY SERVED THE COMMIT THIS RELEASE WOULD PUT IN PRODUCTION?
@@ -133,6 +218,8 @@ latest_prerelease_tag() {
   local -a tags=()
   local tag
   while IFS= read -r tag; do
+    # A `-server.N` tag is a server-only release OF this version, never one of its pre-releases.
+    [[ "$tag" =~ ^v${want//./\.}-server\.[0-9]+$ ]] && continue
     [[ "$tag" =~ ^v${want//./\.}-[0-9A-Za-z.]+$ ]] && tags+=("$tag")
   done
   [ "${#tags[@]}" -eq 0 ] && return 0

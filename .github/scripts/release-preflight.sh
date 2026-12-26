@@ -8,6 +8,9 @@
 # 2026-09-03, when the bump's push was rejected and the whole chain quietly declined to run. This is
 # the same mechanism, used on purpose.
 #
+# A SERVER-ONLY RELEASE (`vX.Y.Z-server.N`) answers 1, 2 (its own currency question), 3, 4, 6, 7 and 8; 5 and 9 are
+# stable-only because no store and no new version is involved (docs/wiki/cicd.md, server-only releases).
+#
 # THE NINE QUESTIONS, in the order that makes a refusal cheapest to read:
 #
 #   1. Is the version a version?          - a typo must not reach a store band computation
@@ -71,6 +74,8 @@ hint()   { printf '          %s\n' "$1"; }
 
 [ -n "$VERSION" ]    || { printf 'VERSION is not set\n' >&2; exit 2; }
 [ -n "$TARGET_SHA" ] || { printf 'TARGET_SHA is not set\n' >&2; exit 2; }
+# X.Y.Z of the release: a pre-release and a server-only release both name the version they belong to.
+CORE="${VERSION%%-*}"
 
 printf 'release preflight - %s at %s\n' "$VERSION" "${TARGET_SHA:0:8}"
 
@@ -84,6 +89,9 @@ case "$KIND" in
     ;;
   prerelease)
     ok "$VERSION is a PRE-RELEASE (${KIND_VERDICT#prerelease }) - the dev estate and the tester programmes"
+    ;;
+  server)
+    ok "$VERSION is a SERVER-ONLY release (number ${KIND_VERDICT#server }) - production's servers, no store, no version bump"
     ;;
   *)
     refuse "${KIND_VERDICT#invalid }"
@@ -116,6 +124,33 @@ case "$ON_MAIN" in
     hint 'problem, and no release should be started on a guess.'
     ;;
 esac
+
+# Gate 2's second question, server-only releases (2026-12-26): its stable has not shipped and its number rises.
+if [ "$KIND" = 'server' ]; then
+  if TAGS="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)"; then
+    SERVER_STATE="$(printf '%s\n' "$TAGS" | classify_server_release "$VERSION")"
+  else
+    SERVER_STATE="undecidable the tag list could not be read: $(printf '%s' "$TAGS" | tail -3 | tr '\n' ' ')"
+  fi
+  case "$SERVER_STATE" in
+    current)
+      ok "v$CORE has not shipped and no higher server-only number exists for it"
+      ;;
+    'shipped '*)
+      refuse "${SERVER_STATE#shipped } has already been released"
+      hint 'A server-only release ships the servers of the version still on its way. Production runs that'
+      hint 'tree or a newer one, and this would put older code back. Cut the next version'"'"'s pre-release.'
+      ;;
+    'stale '*)
+      refuse "${SERVER_STATE#stale } is newer than $VERSION and has already been released"
+      hint 'A rerun re-reads the same tag and would move production back: cut a NEW tag with a higher number.'
+      ;;
+    *)
+      refuse "could not tell whether this number may be used - ${SERVER_STATE#undecidable }"
+      hint 'An unreadable answer is not permission.'
+      ;;
+  esac
+fi
 
 # Gate 2's second question, pre-releases only: nothing newer has already shipped. The `main still
 # points at it` half used to refuse a stale pre-release by accident; `classify_prerelease_currency`
@@ -188,15 +223,17 @@ case "$CHECK_CONCLUSION" in
 esac
 
 # -- 4 -------------------------------------------------------------------------------------------
-step 'the stable is its latest pre-release, and the dev estate has already served it'
-if [ "$KIND" != 'stable' ]; then
+# A server-only release is asked exactly what a stable is: it builds its version's latest pre-release's
+# commit, the tag was published on that commit, and the dev estate has served it.
+step 'the stable (or server-only release) is its latest pre-release, and the dev estate has already served it'
+if ! kind_ships_production "$KIND"; then
   ok 'not asked of a pre-release - deploying dev IS what a pre-release is for'
 else
   # FIRST: the stable builds EXACTLY its latest pre-release's commit, whatever `main` holds (owner,
   # 2026-11-14). Re-derived here from the API rather than trusted from the resolve step, so the
   # commit the arms build is asserted and not only computed; `classify_stable_source` carries why.
-  if ALPHA_TAGS="$(gh api "repos/$REPO/git/matching-refs/tags/v${VERSION}-" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)"; then
-    ALPHA_TAG="$(printf '%s\n' "$ALPHA_TAGS" | latest_prerelease_tag "$VERSION")"
+  if ALPHA_TAGS="$(gh api "repos/$REPO/git/matching-refs/tags/v${CORE}-" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)"; then
+    ALPHA_TAG="$(printf '%s\n' "$ALPHA_TAGS" | latest_prerelease_tag "$CORE")"
   else
     ALPHA_TAG=''
   fi
@@ -215,7 +252,7 @@ else
       ;;
     *)
       refuse "could not tell which commit the stable must build - ${SOURCE#undecidable }"
-      hint "A stable ships the latest v${VERSION}-alpha.N; cut one first: gh release create v${VERSION}-alpha.1 --prerelease"
+      hint "A stable or server-only release ships the latest v${CORE}-alpha.N; cut one first: gh release create v${CORE}-alpha.1 --prerelease"
       ;;
   esac
 
@@ -279,7 +316,7 @@ fi
 # -- 5 -------------------------------------------------------------------------------------------
 step 'the App Store release notes are written for this version'
 if [ "$KIND" != 'stable' ]; then
-  ok 'not asked of a pre-release - a pre-release goes to TestFlight, which takes no release notes'
+  ok 'not asked of a pre-release or a server-only release - no store receives anything but a stable'
 else
   # THE SAME CODE THE SUBMISSION RUNS, on purpose. Apple REQUIRES release notes and refuses the
   # submission without them, so the question has to be asked somewhere; asking it here costs a
@@ -338,7 +375,7 @@ fi
 
 # -- 7 -------------------------------------------------------------------------------------------
 step 'no advisory touches what this stable ships'
-if [ "$KIND" != 'stable' ]; then
+if ! kind_ships_production "$KIND"; then
   ok 'not asked of a pre-release - dev and the tester tracks are where a fresh advisory is found'
 else
   # THE PULL-REQUEST AUDIT, ASKED AGAIN AT THE MOMENT OF SHIPPING (owner, 2026-11-17). The commit
@@ -351,7 +388,7 @@ fi
 
 # -- 8 -------------------------------------------------------------------------------------------
 step "production MiConnect would take this stable's authentik pin"
-if [ "$KIND" != 'stable' ]; then
+if ! kind_ships_production "$KIND"; then
   ok "not asked of a pre-release - its own first step refuses what would stop the test stack's upgrade"
 else
   # THE MORNING'S VERDICT, CARRIED TO WHERE THE DECISION IS MADE: `serve-prod` puts MiConnect on the
@@ -363,7 +400,7 @@ fi
 # -- 9 -------------------------------------------------------------------------------------------
 step 'no reading is owed against this stable'
 if [ "$KIND" != 'stable' ]; then
-  ok 'not asked of a pre-release - the readings are taken ON a pre-release, that is what it is for'
+  ok 'not asked of a pre-release or a server-only release - a server-only release names no new version'
 else
   # THE BACKLOG OF THE TREE BEING SHIPPED, asked once more at the moment of shipping. The readings
   # checklist (`docs/wiki/plan.md`, generated) is the owner's rule made mechanical: zero readings

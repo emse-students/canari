@@ -3882,7 +3882,53 @@ opens nor closes anything** - an outage proves no recovery - and a refused issue
 each transition against a `gh` stub, and the deployed mode of `image-scan.sh` against a fake `trivy`.
 The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
 evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
-entry says so. Still owed: the server-only release kind, and the trigger from a finding to it.
+entry says so. The server-only release kind and the trigger from a finding to it are built
+([next section](#server-only-releases-vxyz-servern-2026-12-26)).
+
+### Server-only releases, `vX.Y.Z-server.N` (2026-12-26)
+
+**What it is.** A third release kind for a change that touches no client: a digest bump of a server
+image. It deploys production's servers from X.Y.Z's latest pre-release commit, with **no store build, no
+version bump, no `store/whats-new.txt`, no release branch and no landing on `main`**. The owner allowed
+the change to `release_kind()` and `release-preflight.sh` for this chantier (2026-12-26).
+
+**How it fits the hyphen rule.** The hyphen still means "not a stable": no store receives it. The exact
+shape `-server.<digits>` is carved out of the generic label BEFORE the pre-release branch, so
+`-alpha.N` reads as before and `bump-app-version.sh`'s band (it parses `-alpha.N` only) never sees a
+server tag. `latest_prerelease_tag` skips server tags, otherwise one would be taken for the latest alpha.
+CLAUDE.md's definition stands: a stable is the tag with no hyphen.
+
+**How to cut one.** `gh release create vX.Y.Z-server.N --prerelease --target <latest alpha's commit>
+--generate-notes`, where X.Y.Z is the newest version with a pre-release and no stable. It is published
+FLAGGED as a pre-release (GitHub's "latest" stays the stable; the `released` event is refused for this
+kind) and the target is the same assertion as a stable's: the workflow files run from the tag's commit.
+
+**Which of the nine gates apply.** 1 version (the shape), 2 on `main` plus its own currency (the
+stable of X.Y.Z has not shipped, no higher `-server.M` exists: `classify_server_release`), 3 `CI passed`
+on the commit, 4 exactly the latest pre-release's commit, tag published on it, **dev has served it**
+(the same classifiers as a stable), 6 held migrations, 7 advisories, 8 MiConnect's pin. **5 (release
+notes) and 9 (readings) are stable-only**: no store, no new version. `kind_ships_production()` is the one
+statement of which kinds production's gates ask.
+
+**What runs.** `release.yml` resolves the kind once (`kind` output). The bump job writes nothing and hands
+down the approved commit; `android` and `ios` are skipped; `build` builds the PRODUCTION estate (the
+pre-release bit stays true, so notes and the stable-only jobs leave it alone); `serve-prod-server` calls
+`serve-prod.yml`, the library the stable uses, behind the build alone. The deploy is the stable's:
+rolling replacement, the previous container back in rotation when a health check fails,
+`prod-released` moved last, so a rerun of the previous stable is the rollback. **Honest limit: every
+service shares one image tag, so the web bundle and SSR of that pre-release commit reach production
+too.** A strictly server-only tree (the stable's own commit plus the bump) needs a hotfix branch flow
+that does not exist; the commit is a pre-release dev already serves, and a web bundle one pre-release
+ahead is the cost.
+
+**The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`) runs
+`server-release-trigger.sh` on the findings: due when the vulnerable digest is gone from `main` AND from
+the latest pre-release (until a pre-release carries the bump it WAITS: dev must serve the commit).
+Switch `SERVER_RELEASE_AUTO_TRIGGER=true` (repository variable, the lead's): it mints the App token
+(a release made with `GITHUB_TOKEN` raises no `release` event) and publishes. Off, or refused: ONE issue
+"Server-only release due: vX.Y.Z-server.N" with the exact command, refreshed, never doubled.
+`server-release-trigger.test.sh` and the new `release-preflight.test.sh` / `release-chain.test.sh` cases
+hold it.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 

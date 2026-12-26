@@ -301,7 +301,10 @@ fi
 # each call drew the other call's jobs as skipped rows that were not "not taken this time" but
 # INCAPABLE of running. Measured on v0.16.4 (run 34057019347), the last stable to reach the end: 22
 # rows, 5 skipped, 4 of those 5 structurally impossible.
-DUPES="$(grep -oE 'uses: \./\.github/workflows/[a-z-]+\.yml' "$WF/release.yml" | sort | uniq -d | tr '\n' ' ')"
+# ONE DECLARED EXCEPTION (2026-12-26): `serve-prod.yml` is called by `serve-prod` (a stable, behind both stores)
+# and by `serve-prod-server` (a server-only release, behind none). The library has no phase parameter, so
+# both calls draw the SAME rows and one of the two is a single skipped caller row - nothing impossible.
+DUPES="$(grep -oE 'uses: \./\.github/workflows/[a-z-]+\.yml' "$WF/release.yml" | grep -v 'serve-prod\.yml' | sort | uniq -d | tr '\n' ' ')"
 if [ -z "${DUPES// /}" ]; then
   pass 'no workflow is called twice - every row a release draws is a row that can run'
 else
@@ -1043,6 +1046,44 @@ if grep -qE '^  enumerate-services:' "$WF/build.yml" && grep -q 'ALL_SERVICES=('
   pass 'build.yml still builds every service every release, so the v<version> tag exists for all of them'
 else
   fail 'build.yml selects services again - a service not rebuilt has no v<version> image and the prod deploy cannot resolve it'
+fi
+
+printf '\na server-only release (vX.Y.Z-server.N, 2026-12-26) skips every store and the bump, and deploys production alone\n'
+RY="$WF/release.yml"
+for job in android ios; do
+  JB="$(sed -n "/^  $job:\$/,/^  [a-z][a-z-]*:\$/p" "$RY")"
+  if grep -qE "^    if: needs\.preflight\.outputs\.kind != 'server'$" <<<"$JB"; then
+    pass "the $job arm is skipped for a server-only release"
+  else
+    fail "the $job arm would run for a server-only release - a store build for a server-only change"
+  fi
+done
+SP_BLOCK="$(sed -n '/^  serve-prod:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qE "^    if: needs\.preflight\.outputs\.kind == 'stable'$" <<<"$SP_BLOCK"; then
+  pass 'serve-prod is the stable only, behind both stores'
+else
+  fail "serve-prod no longer reads kind == 'stable' - a server-only release would wait for stores that are skipped, or a stable would skip them"
+fi
+SS_BLOCK="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qE "^    needs: \[preflight, bump, build\]$" <<<"$SS_BLOCK" \
+  && grep -qE "^    if: needs\.preflight\.outputs\.kind == 'server'$" <<<"$SS_BLOCK" \
+  && grep -q 'serve-prod.yml' <<<"$SS_BLOCK" && ! grep -q 'always()' <<<"$SS_BLOCK"; then
+  pass 'serve-prod-server needs the build only, for kind == server, with no always()'
+else
+  fail 'serve-prod-server is missing or no longer gated on the server-only kind'
+fi
+SD_BLOCK="$(sed -n '/^  serve-dev:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -q "kind == 'prerelease' && 'dev'" "$RY"; then
+  pass 'dev and the dev build follow kind == prerelease, so a server-only release builds the PRODUCTION estate and never serves dev'
+else
+  fail 'the dev estate or the dev build would take a server-only release'
+fi
+BUMP_BLOCK="$(sed -n '/^  bump:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if [ "$(grep -cF "        if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$BUMP_BLOCK")" -eq 2 ] \
+  && grep -qF "if: \${{ needs.preflight.outputs.kind == 'server' }}" <<<"$BUMP_BLOCK"; then
+  pass 'the bump and its push are skipped for a server-only release, which builds the commit the preflight approved'
+else
+  fail 'a server-only release would bump manifests and push a release branch'
 fi
 
 printf '\n'

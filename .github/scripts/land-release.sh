@@ -42,6 +42,11 @@ KIND="$(release_kind "$VERSION")"
 KIND="${KIND%% *}"
 case "$KIND" in
   stable | prerelease) ;;
+  server)
+    # A server-only release writes no manifest and no changelog (2026-12-26): nothing owes `main` anything.
+    echo "land-release: $VERSION is a server-only release - nothing to land"
+    exit 0
+    ;;
   *)
     echo "::error::$VERSION is not a version this project releases" >&2
     exit 1

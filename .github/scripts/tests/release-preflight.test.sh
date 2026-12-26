@@ -761,6 +761,48 @@ else
 fi
 rm -rf "$G9"
 
+printf '\na server-only release (vX.Y.Z-server.N) is its own kind, and the hyphen rule still holds\n'
+kind '1.12.5-server.1'  'server 1'            'the exact shape -server.N is a server-only release'
+kind 'v1.12.5-server.12' 'server 12'           'a leading v is stripped and the number is carried out'
+kind '1.12.5-server'    'prerelease server'   'a bare "server" label is not the shape: it stays an ordinary label'
+kind '1.12.5-server.1.2' 'prerelease server.1.2' 'neither is a longer label'
+kind '1.12.5-alpha.1'   'prerelease alpha.1'  'an alpha is untouched'
+for k in 'stable' 'server 3'; do
+  if kind_ships_production "$k"; then pass "$k deploys production"; else fail "$k does not deploy production"; fi
+done
+if kind_ships_production 'prerelease alpha.1'; then fail 'a pre-release was taken as production'; else pass 'a pre-release does not deploy production'; fi
+
+if [ "$(printf 'v1.2.3-alpha.1\nv1.2.3-server.9\nv1.2.3-alpha.2\n' | latest_prerelease_tag 1.2.3)" = 'v1.2.3-alpha.2' ]; then
+  pass 'a server-only tag is never the latest pre-release of its version'
+else
+  fail 'latest_prerelease_tag counted a server-only tag as a pre-release'
+fi
+
+srv() {
+  local got
+  got="$(printf '%s\n' "$2" | classify_server_release "$1")"
+  if [ "$got" = "$3" ]; then pass "$4"; else fail "$4 - expected '$3', got '$got'"; fi
+}
+srv 1.2.3-server.1 $'v1.2.3-alpha.1\nv1.2.3-server.1' 'current' 'the first server-only number of a version still on its way is current'
+srv 1.2.3-server.2 $'v1.2.3-server.1\nv1.2.3-server.2' 'current' 'the highest number is current'
+srv 1.2.3-server.1 $'v1.2.3-server.1\nv1.2.3-server.2' 'stale v1.2.3-server.2' 'a rerun of a lower number is refused as stale'
+srv 1.2.3-server.1 $'v1.2.3-server.1\nv1.2.3' 'shipped v1.2.3' 'once the stable shipped, a server-only release would put older code back'
+srv 1.2.3-server.1 $'v1.2.3-alpha.1' 'undecidable v1.2.3-server.1 itself is not in the tag list, so the list is incomplete' 'a list without the release own tag is partial and refused'
+srv 1.2.3-server.1 '' 'undecidable no tag was listed' 'an empty list is refused'
+srv 1.2.3-alpha.1 'v1.2.3-alpha.1' 'undecidable 1.2.3-alpha.1 is not a server-only version' 'an alpha is not asked this question'
+if [ "$(printf 'v1.2.3-server.1\nv1.2.4-server.7\nv1.2.3-server.2\n' | next_server_tag 1.2.3)" = 'v1.2.3-server.3' ]; then
+  pass 'the next number follows the highest of the SAME version'
+else
+  fail 'next_server_tag miscounted'
+fi
+
+# THE GATES STAY WIRED: a server-only release is asked what guards production, and not what only a store needs.
+PFS="$HERE/../release-preflight.sh"
+for step in 'no advisory touches' 'production MiConnect would take'; do
+  if grep -A2 -F "$step" "$PFS" | grep -q 'kind_ships_production'; then pass "gate '$step' is asked of a server-only release"; else fail "gate '$step' skips a server-only release"; fi
+done
+if grep -A2 -F 'the stable (or server-only release) is its latest' "$PFS" | grep -q 'kind_ships_production'; then pass 'the dev-served gate is asked of a server-only release'; else fail 'a server-only release skips the dev-served gate'; fi
+
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
   printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"
