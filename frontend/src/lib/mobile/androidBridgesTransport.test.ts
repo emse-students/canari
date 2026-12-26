@@ -51,6 +51,40 @@ function page(names: string[] = ALL, withPort = true) {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe('the four bridges that joined the port keep the API their callers use', () => {
+  it('canariIme, canariPrivacyScreen and canariCamera post one message each', () => {
+    const { win, posted } = page();
+    (win.canariIme as { pageReady(): void }).pageReady();
+    (win.canariPrivacyScreen as { set(hold: boolean): void }).set(true);
+    (win.canariCamera as { set(state: string): void }).set('on');
+    expect(posted).toEqual([
+      { b: 'canariIme', m: 'pageReady', a: [] },
+      { b: 'canariPrivacyScreen', m: 'set', a: [true] },
+      { b: 'canariCamera', m: 'set', a: ['on'] },
+    ]);
+  });
+
+  it('canariDeviceLock.unlockedAndActive() is a Promise settled by the shell answer', async () => {
+    const { win, posted } = page();
+    const ask = (
+      win.canariDeviceLock as { unlockedAndActive(): Promise<boolean> }
+    ).unlockedAndActive();
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariDeviceLock', m: 'unlockedAndActive', a: [] });
+    expect(typeof asked.i).toBe('number');
+    (win.__canariBridgeAnswer as (id: number, v: boolean) => void)(asked.i!, false);
+    await expect(ask).resolves.toBe(false);
+  });
+
+  it('their Kotlin dispatch reads each argument typed and answers the keyguard off the UI thread', () => {
+    expect(mainActivity).toContain('"set" -> PrivacyScreenBridge().set(c.bool(0) ?: return false)');
+    expect(mainActivity).toContain('"set" -> CameraBridge().set(c.str(0) ?: return false)');
+    expect(mainActivity).toContain('"pageReady" -> ImeBridge().pageReady()');
+    const ask = mainActivity.slice(mainActivity.indexOf('private fun answerDeviceLock(id: Int) {'));
+    expect(ask.slice(0, ask.indexOf('\n    }\n'))).toContain('bridgeIo.execute');
+  });
+});
+
 describe('the page API is the one the callers use', () => {
   it('canariTheme: set, setStatusBarHidden and setGround post one message each', () => {
     const { win, posted } = page();

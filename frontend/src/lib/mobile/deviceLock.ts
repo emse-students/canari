@@ -17,7 +17,7 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
 
 /** `window.canariDeviceLock` on Android (`MainActivity.onWebViewCreate`). */
 interface AndroidDeviceLockBridge {
-  unlockedAndActive(): boolean;
+  unlockedAndActive(): Promise<boolean>;
 }
 
 /** `window.webkit.messageHandlers.canariDeviceLock` on iOS: a reply handler, so `postMessage` resolves. */
@@ -44,7 +44,7 @@ export async function deviceUnlockedAndActive(log: (msg: string) => void): Promi
       return false;
     }
     try {
-      const unlocked = bridge.unlockedAndActive() === true;
+      const unlocked = (await bridge.unlockedAndActive()) === true;
       log(`[CALL_UNLOCK] device lock (Android): unlockedAndActive=${unlocked}`);
       return unlocked;
     } catch (e) {

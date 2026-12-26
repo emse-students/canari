@@ -29,13 +29,13 @@ afterEach(() => {
 describe('Android', () => {
   it('answers the bridge: unlocked and resumed', async () => {
     platform.android = true;
-    (window as unknown as W).canariDeviceLock = { unlockedAndActive: () => true };
+    (window as unknown as W).canariDeviceLock = { unlockedAndActive: async () => true };
     await expect(deviceUnlockedAndActive(log)).resolves.toBe(true);
   });
 
   it('locked (or paused) is false', async () => {
     platform.android = true;
-    (window as unknown as W).canariDeviceLock = { unlockedAndActive: () => false };
+    (window as unknown as W).canariDeviceLock = { unlockedAndActive: async () => false };
     await expect(deviceUnlockedAndActive(log)).resolves.toBe(false);
   });
 
@@ -43,7 +43,7 @@ describe('Android', () => {
     platform.android = true;
     await expect(deviceUnlockedAndActive(log)).resolves.toBe(false);
     (window as unknown as W).canariDeviceLock = {
-      unlockedAndActive: () => {
+      unlockedAndActive: async () => {
         throw new Error('keyguard');
       },
     };

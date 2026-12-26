@@ -553,17 +553,23 @@ describe('an answer on the ring reaches the server at the tap (late-answer fix, 
 describe('the phone unlocked is a native fact (M4, security review of #4470)', () => {
   it('Android: canariDeviceLock answers !isDeviceLocked && resumed', () => {
     const main = read('android/app/src/main/java/fr/emse/canari/MainActivity.kt');
-    expect(main).toContain(
-      'webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")'
-    );
+    // The page asks through the origin-checked message port, never an addJavascriptInterface.
+    expect(main).not.toContain('"canariDeviceLock")');
+    expect(main).toContain('"unlockedAndActive" -> answerDeviceLock(c.id ?: return false)');
     const bridge = between(
       main,
-      'private inner class DeviceLockBridge {',
-      '\n    }\n',
-      'DeviceLockBridge'
+      'private fun deviceUnlockedAndActive(resumed: Boolean)',
+      '\n\n',
+      'deviceUnlockedAndActive'
     );
+    const ask = between(
+      main,
+      'private fun answerDeviceLock(id: Int) {',
+      '\n    }\n',
+      'answerDeviceLock'
+    );
+    expect(ask).toContain('val resumed = isInForeground');
     expect(bridge).toContain('.isDeviceLocked');
-    expect(bridge).toContain('val resumed = isInForeground');
     expect(bridge).toContain('!locked && resumed');
     // A read that fails is LOCKED, never unlocked.
     expect(bridge).toMatch(/catch \(e: Exception\) \{[\s\S]*?false\s*\}/);

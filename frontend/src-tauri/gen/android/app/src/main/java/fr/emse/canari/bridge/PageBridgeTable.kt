@@ -4,7 +4,7 @@ package fr.emse.canari.bridge
 enum class ArgType { STRING, INT, BOOL }
 
 /**
- * THE METHOD TABLE OF THE SIX PAGE BRIDGES: bridge -> method -> argument types, in order. It is the
+ * THE METHOD TABLE OF THE PAGE BRIDGES: bridge -> method -> argument types, in order. It is the
  * Kotlin reading of `libs/contracts/android-page-bridges.json` (the shim's spec and `MainActivity`'s
  * dispatch are read against the same file), and `PageBridgeTest` fails when the two differ. A call is
  * dispatched only when [matchesSignature] holds, so a wrong argument is refused and logged before any
@@ -28,6 +28,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
         "pullMediaVolume" to emptyList(),
     ),
     "canariOrientation" to mapOf("set" to listOf(ArgType.STRING)),
+    "canariIme" to mapOf("pageReady" to emptyList()),
+    "canariPrivacyScreen" to mapOf("set" to listOf(ArgType.BOOL)),
+    "canariCamera" to mapOf("set" to listOf(ArgType.STRING)),
+    "canariDeviceLock" to mapOf("unlockedAndActive" to emptyList()),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
@@ -43,7 +47,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
 )
 
 /** The methods the shell answers (they carry an id): a request, not a notification. */
-val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf("canariCall" to "isDndRegrantOwed")
+val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf(
+    "canariCall" to "isDndRegrantOwed",
+    "canariDeviceLock" to "unlockedAndActive",
+)
 
 /**
  * Whether this call names a known method and carries exactly its declared arguments, each of its
