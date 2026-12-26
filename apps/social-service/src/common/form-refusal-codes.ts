@@ -97,7 +97,7 @@ export const FORM_REFUSALS = {
   ],
   FORM_EARLY_BIRD_CONFIG: [400, 'The early-bird price of this form is not valid.'],
   FORM_DEPOSIT_CONFIG: [400, 'The deposit of this form is not valid.'],
-  FORM_BALANCE_NOT_DUE: [409, 'This answer has no balance to pay.'],
+  FORM_BALANCE_NOT_ASKABLE: [409, 'This answer has no balance to pay.'],
   FORM_REVIEW_INVALID: [
     400,
     'A review is a known status and/or a note of bounded length; neither was given or one is invalid.',

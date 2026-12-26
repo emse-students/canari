@@ -37,7 +37,8 @@ function make(canManage = true) {
     { manager: {} } as any,
     associations as any,
     { tell: jest.fn() } as any,
-    { tell: jest.fn() } as any
+    { tell: jest.fn() } as any,
+    { settleBefore: jest.fn() } as any
   );
   return { service, associations };
 }
@@ -191,7 +192,8 @@ describe('RefundsService - the manager check and the recording of an answer', ()
       refundRepo as any,
       {} as any,
       { tell: jest.fn() } as any,
-      { tell: jest.fn() } as any
+      { tell: jest.fn() } as any,
+      { settleBefore: jest.fn() } as any
     );
     const settle = jest
       .spyOn(service as unknown as { settle: () => Promise<unknown> }, 'settle')
@@ -397,7 +399,8 @@ describe("RefundsService.describeDelegated - a delegated child's payments the re
       { manager: { query, find } } as any,
       {} as any,
       { tell: jest.fn() } as any,
-      { tell: jest.fn() } as any
+      { tell: jest.fn() } as any,
+      { settleBefore: jest.fn() } as any
     );
     return service;
   }

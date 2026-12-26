@@ -21,6 +21,7 @@ import {
   promoteFromWaitlist,
   type PromotedAnswer,
 } from '../../forms/waitlist';
+import { FormBalanceSettlement } from '../../forms/balance-settlement';
 import { FormWaitlistNoticeService } from '../../forms/waitlist-notice.service';
 import {
   LISTED_PURCHASE_STATUSES,
@@ -195,7 +196,9 @@ export class RefundsService implements OnApplicationBootstrap {
     private readonly notifier: LydiaRefundNotifier,
     // The waiting list's one notice: a total refund of a form answer frees its seat, and whoever
     // the refund's transaction promoted is told right after its commit.
-    private readonly waitlistNotice: FormWaitlistNoticeService
+    private readonly waitlistNotice: FormWaitlistNoticeService,
+    // A refund of a form payment settles the answer's open balance request first.
+    private readonly balanceSettlement: FormBalanceSettlement
   ) {}
 
   /** Refuses anyone but a MANAGE_PAYOUT_ACCOUNT holder of the association (403). */
@@ -333,6 +336,7 @@ export class RefundsService implements OnApplicationBootstrap {
         message: 'A refund needs a kind, a reason and, when partial, a positive amount in cents',
       });
     }
+    await this.settleOpenBalance(purchaseRecordId);
     // ONE connection carries the whole refund - the claim, the call stamp, the outcome and its
     // fallback mark - so a refund never waits on a second pool connection while holding this one. The
     // call lock taken INSIDE the claim's transaction (session level, so it outlives the commit) is
@@ -387,6 +391,29 @@ export class RefundsService implements OnApplicationBootstrap {
         ).releasePostgresConnection(new Error('lydia refund call lock not released'));
       }
     }
+  }
+
+  /**
+   * BEFORE ANYTHING ELSE, an answer paid in two times has its open balance request settled at Lydia
+   * (`FormsService.settleBalanceBeforeRefund`): cancelled, or read paid and recorded. Refunding past
+   * it would free the seat while the member can still pay a request nothing records. A payment that is
+   * not a form answer's, or a refund of an unknown payment (the claim answers that), skips it.
+   */
+  private async settleOpenBalance(purchaseRecordId: string): Promise<void> {
+    const rows = (await this.refundRepo.manager.query(
+      `SELECT "submissionId" FROM purchase_records WHERE id = $1 AND source = 'form' AND "submissionId" IS NOT NULL`,
+      [purchaseRecordId]
+    )) as { submissionId: string }[];
+    if (rows.length === 0) {
+      this.logger.debug(
+        `[LYDIA-REFUND] ${purchaseRecordId}: not a form answer's payment, no balance to settle`
+      );
+      return;
+    }
+    this.logger.log(
+      `[LYDIA-REFUND] ${purchaseRecordId}: settling the open balance request of answer ${rows[0].submissionId} first`
+    );
+    await this.balanceSettlement.settleBefore(rows[0].submissionId);
   }
 
   /**
@@ -910,9 +937,20 @@ export class RefundsService implements OnApplicationBootstrap {
       // answer registered while the other is still held - the association decides the rest, by
       // refunding that part too. The seat is freed with the LAST received part (this one is already
       // marked refunded above), and a plan whose deposit alone was paid frees it with the deposit.
+      // COUNTED FROM THE LOCKED ROW AS WELL AS THE RECORDS: a part is paid when `markPaid` committed,
+      // and its record is written just after (`fulfilPayment`), so a balance paid but not yet recorded
+      // is a held part the records alone would miss. The parts paid (the row's stamps, one for a single
+      // payment) minus the records already refunded, or the other received records, whichever is more.
       const [{ remaining }] = (await manager.query(
-        `SELECT count(*)::int AS remaining FROM purchase_records
-          WHERE "submissionId" = $1 AND id <> $2 AND status = ANY($3::text[])`,
+        `SELECT GREATEST(
+                  (SELECT count(*)::int FROM purchase_records
+                    WHERE "submissionId" = s.id AND id <> $2 AND status = ANY($3::text[])),
+                  (CASE WHEN s."depositCents" IS NULL THEN 1
+                        ELSE (s."depositPaidAt" IS NOT NULL)::int + (s."balancePaidAt" IS NOT NULL)::int END)
+                  - (SELECT count(*)::int FROM purchase_records
+                      WHERE "submissionId" = s.id AND status = 'refunded')
+                ) AS remaining
+           FROM submissions s WHERE s.id = $1 FOR UPDATE`,
         [submissionId, record.id, RECEIVED_PURCHASE_STATUSES]
       )) as { remaining: number }[];
       if (remaining > 0) {

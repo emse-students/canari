@@ -749,7 +749,7 @@ export async function resumeSubmissionPayment(
 /**
  * ASKS THE BALANCE of the caller's own answer paid in two times (G-DEPOSIT): a new Lydia request
  * for what the deposit left, handed to Lydia like a checkout. The server owns the amount and the
- * rules; a refusal carries its typed `code` (`FORM_BALANCE_NOT_DUE`, `PAYMENT_IN_PROGRESS`...).
+ * rules; a refusal carries its typed `code` (`FORM_BALANCE_NOT_ASKABLE`, `PAYMENT_IN_PROGRESS`...).
  */
 export async function payBalance(
   submissionId: string,

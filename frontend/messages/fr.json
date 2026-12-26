@@ -6018,7 +6018,7 @@
   "form_balance_due_note_nodate": "Ton acompte est reçu. Règle le solde quand tu veux.",
   "form_balance_pay_button": "Payer le solde",
   "form_balance_pay_failed": "Le paiement du solde n'a pas pu démarrer. Réessaie dans un instant.",
-  "form_balance_not_due": "Il n'y a pas de solde à régler sur cette réponse.",
+  "form_balance_not_askable": "Il n'y a pas de solde à régler sur cette réponse.",
   "form_deposit_config_refused": "Le paiement en deux fois n'est possible que sur un formulaire d'association, nominatif, non public, payé en ligne uniquement et sans cotisation.",
   "form_deposit_column": "Acompte",
   "form_balance_left_column": "Solde restant",

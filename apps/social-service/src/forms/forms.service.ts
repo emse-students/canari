@@ -227,6 +227,7 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { resolveCheckoutCallbackUrl } from '../common/checkout-callback-url';
 import { withSubmissionReturnKey } from './return-url-key';
 import { formOrderRef } from './form-order-ref';
+import { FormBalanceSettlement } from './balance-settlement';
 import { BALANCE_REMINDER_DUE_SQL, type DueBalanceReminder } from './balance-reminder';
 import {
   amountDueNow,
@@ -763,12 +764,15 @@ export class FormsService {
     private readonly usage?: UsageActivity,
     // The waiting list's one notice (`waitlist-notice.service.ts`). Always injected by Nest; a unit
     // spec that never promotes anyone may leave it out, and a promotion told without it is an ERROR.
-    private readonly waitlistNotice?: FormWaitlistNoticeService
+    private readonly waitlistNotice?: FormWaitlistNoticeService,
+    // The seam a refund settles an open balance request through (`balance-settlement.ts`).
+    balanceSettlement?: FormBalanceSettlement
   ) {
     this.onlineCollects = onlineCollectsThrough(associationsService);
     // What a converted promotion buys runs after the commit of WHICHEVER promoter converted it - a
     // refund or an association collecting again included (`FormWaitlistNoticeService.afterCommit`).
     waitlistNotice?.registerConversionFulfiller((ids) => this.fulfilConvertedPromotions(ids));
+    balanceSettlement?.register((submissionId) => this.settleBalanceBeforeRefund(submissionId));
   }
 
   /**
@@ -6779,6 +6783,117 @@ export class FormsService {
   }
 
   /**
+   * What a balance claim left behind is settled at Lydia BEFORE anything else is done for the row (a
+   * new request, a refund): a request the member walked away from is cancelled or read dead, one read
+   * PAID is recorded (`markPaid`); a claim naming no request is a request being issued, refused while
+   * its hold runs (`PAYMENT_IN_PROGRESS`) and READ by its order_ref once it lapsed. Answers `paid`, or
+   * `open-closed` when nothing payable remains. The ONE settle `payBalance` and a refund share.
+   */
+  private async settlePreviousBalanceRequest(
+    row: Submission,
+    form: Form,
+    business: Pick<Submission, 'lydiaOrderRef' | 'lydiaVendorToken'> | null
+  ): Promise<'paid' | 'open-closed'> {
+    if (row.paymentRequestId || row.stripeSessionId) {
+      return (await this.settleOpenRequest(row, form)) === 'paid' ? 'paid' : 'open-closed';
+    }
+    if (await this.balanceClaimLive(row.id)) {
+      throw this.resumeRefused(row.id, row.paymentStatus, PAYMENT_IN_PROGRESS);
+    }
+    if (business?.lydiaOrderRef) {
+      const read = await this.settleIssueUnknown(
+        row,
+        business.lydiaOrderRef,
+        business.lydiaVendorToken ?? '',
+        { withinHold: false, clearWhenFree: true }
+      );
+      if (read === 'paid') return 'paid';
+    }
+    return 'open-closed';
+  }
+
+  /**
+   * A balance request Lydia reads dead (`declined`, `cancelled-or-expired`): only the CLAIM is given
+   * back - the ids and the claim stamp, conditional on the row still naming that very request and
+   * still being `paid_deposit` - so the answer keeps its seat and the member may ask again. Answers
+   * whether the row moved.
+   */
+  async releaseDeadBalanceRequest(
+    submissionId: string,
+    sessionId: string,
+    state: RequestState
+  ): Promise<boolean> {
+    const done = await this.submissionRepo
+      .createQueryBuilder()
+      .update()
+      .set({
+        paymentRequestId: null,
+        stripeSessionId: null,
+        lydiaOrderRef: null,
+        lydiaVendorToken: null,
+        balanceRequestedAt: null,
+      })
+      .where('id = :id', { id: submissionId })
+      .andWhere('"paymentStatus" = :s', { s: 'paid_deposit' })
+      .andWhere('"stripeSessionId" = :sid', { sid: sessionId })
+      .andWhere('"balancePaidAt" IS NULL')
+      .execute();
+    this.logger.log(
+      `[Forms] balance request ${sessionId} of answer ${submissionId} is ${state} at the provider - ${done.affected ? 'claim given back, the seat is kept' : 'row already moved, left as is'}`
+    );
+    return !!done.affected;
+  }
+
+  /**
+   * BEFORE A REFUND OF AN ANSWER PAID IN TWO TIMES (`RefundsService`, through `FormBalanceSettlement`):
+   * the balance request the member may still hold open is settled at Lydia, so a refund that frees the
+   * seat never leaves a payable request behind it (a payment on it would land on an answer holding
+   * nothing, with no purchase record). Read PAID it is recorded now (the refund then goes on with the
+   * balance a held part); cancelled or read dead it is cleared from the row. A request being issued
+   * this very moment refuses the refund with `PAYMENT_IN_PROGRESS` (the manager repeats it).
+   */
+  async settleBalanceBeforeRefund(submissionId: string): Promise<void> {
+    this.logger.log(`[Forms] refund of answer ${submissionId}: settling its balance request first`);
+    const row = await this.submissionRepo.findOne({ where: { id: submissionId } });
+    if (!row || row.paymentStatus !== 'paid_deposit' || !row.balanceRequestedAt) {
+      this.logger.debug(
+        `[Forms] refund of answer ${submissionId}: no open balance request (${row?.paymentStatus ?? 'row gone'})`
+      );
+      return;
+    }
+    const form = await this.formRepo.findOne({ where: { id: row.formId } });
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+    const business = await this.submissionRepo.findOne({
+      where: { id: submissionId },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
+    });
+    const settled = await this.settlePreviousBalanceRequest(row, form, business);
+    if (settled === 'paid') {
+      this.logger.log(
+        `[Forms] refund of answer ${submissionId}: its balance request was PAID - recorded, the refund goes on with both parts held`
+      );
+      return;
+    }
+    const cleared = await this.submissionRepo
+      .createQueryBuilder()
+      .update()
+      .set({
+        paymentRequestId: null,
+        stripeSessionId: null,
+        lydiaOrderRef: null,
+        lydiaVendorToken: null,
+        balanceRequestedAt: null,
+      })
+      .where('id = :id', { id: submissionId })
+      .andWhere('"paymentStatus" = :s', { s: 'paid_deposit' })
+      .andWhere('"balancePaidAt" IS NULL')
+      .execute();
+    this.logger.log(
+      `[Forms] refund of answer ${submissionId}: its balance request is closed at Lydia - ${cleared.affected ? 'claim cleared' : 'row already moved, left as is'}`
+    );
+  }
+
+  /**
    * PAYS THE BALANCE OF AN ANSWER PAID IN TWO TIMES (G-DEPOSIT, `form-instalments.ts`): a NEW Lydia
    * request for what remains, issued on the member's demand and reminded before the form's date.
    * Only the submitter; the answer must hold its seat on its deposit (`paid_deposit`).
@@ -6811,7 +6926,7 @@ export class FormsService {
       this.logger.log(
         `[Forms] payBalance ${submissionId} refused: ${row.paymentStatus}, phase ${phaseOf(row)}`
       );
-      throw new ConflictException(formAreaRefusal('FORM_BALANCE_NOT_DUE'));
+      throw new ConflictException(formAreaRefusal('FORM_BALANCE_NOT_ASKABLE'));
     }
     const form = await this.formRepo.findOne({ where: respondentFormWhere(row.formId) });
     if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
@@ -6829,26 +6944,11 @@ export class FormsService {
       select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     if (row.balanceRequestedAt) {
-      if (row.paymentRequestId || row.stripeSessionId) {
-        // The balance request the member walked away from: settled at Lydia before anything new.
-        const settled = await this.settleOpenRequest(row, form);
-        if (settled === 'paid') {
-          this.logger.log(
-            `[Forms] payBalance ${submissionId}: the previous request was paid - no new request`
-          );
-          return { submissionId, alreadyPaid: true };
-        }
-      } else if (await this.balanceClaimLive(submissionId)) {
-        throw this.resumeRefused(submissionId, row.paymentStatus, PAYMENT_IN_PROGRESS);
-      } else if (business?.lydiaOrderRef) {
-        // A request issued with an unknown outcome, past its hold: READ at Lydia by its order_ref.
-        const read = await this.settleIssueUnknown(
-          row,
-          business.lydiaOrderRef,
-          business.lydiaVendorToken ?? '',
-          { withinHold: false, clearWhenFree: true }
+      if ((await this.settlePreviousBalanceRequest(row, form, business)) === 'paid') {
+        this.logger.log(
+          `[Forms] payBalance ${submissionId}: the previous request was paid - no new request`
         );
-        if (read === 'paid') return { submissionId, alreadyPaid: true };
+        return { submissionId, alreadyPaid: true };
       }
     }
     await this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
@@ -7159,6 +7259,20 @@ export class FormsService {
           return { submission, status: submission.paymentStatus, replay: true, stale: true };
         }
         if (SETTLED_PAYMENT_STATUSES.has(submission.paymentStatus)) {
+          if (
+            submission.paymentStatus !== 'paid' &&
+            phaseOf(submission) === 'balance-asked' &&
+            sessionId !== undefined
+          ) {
+            // The balance's request was paid on an answer that left `paid_deposit` while it was open
+            // (a refund of the deposit, `RefundsService`, settles that request first: reaching this is
+            // a request issued in the window after that settle). Nothing records the money, so it is
+            // said here, at ERROR, for the refund it is owed.
+            this.logger.error(
+              `[Forms] markPaid on submission ${submissionId}: the BALANCE request ${sessionId} was PAID but the answer is ` +
+                `${submission.paymentStatus} - the money is on no purchase record, a refund of ${balanceOf(submission)} cents is owed`
+            );
+          }
           return { submission, status: submission.paymentStatus, replay: true };
         }
         // WHICH PAYMENT THIS SETTLES, from the row alone (`form-instalments.ts`): the deposit while it
@@ -7267,7 +7381,8 @@ export class FormsService {
           // The row's own request is replaced by the balance's: the deposit's order_ref and Business
           // are kept apart now, in this transaction, for its refund and its purchase record.
           await manager.query(
-            `UPDATE submissions SET "depositOrderRef" = "lydiaOrderRef", "depositVendorToken" = "lydiaVendorToken" WHERE id = $1`,
+            `UPDATE submissions SET "depositOrderRef" = "lydiaOrderRef", "depositVendorToken" = "lydiaVendorToken",
+                "depositRequestId" = "paymentRequestId" WHERE id = $1`,
             [submissionId]
           );
           this.logger.log(
@@ -7643,6 +7758,14 @@ export class FormsService {
     if (!(await this.isCallbackPayee(submission, callback.vendorToken, 'confirm'))) {
       return { outcome: 'other-account' };
     }
+    if (callback.requestId && submission.depositRequestId === callback.requestId) {
+      // Lydia repeating the DEPOSIT's callback after the balance request replaced the row's own ids:
+      // the deposit already landed (its id was copied when it settled), nothing to read or accuse.
+      this.logger.debug(
+        `[Forms] confirm callback for submission ${submissionId}: the DEPOSIT's own request ${callback.requestId} again - a replay`
+      );
+      return { outcome: 'deposit-request-replay' };
+    }
     if (
       callback.requestId &&
       submission.paymentRequestId &&
@@ -7764,8 +7887,11 @@ export class FormsService {
   ): string | null {
     const sessionId = submission.stripeSessionId;
     // The BALANCE of a plan is read on the row that holds its seat: `paid_deposit` with a request issued.
+    // A `refunded` row with a balance request still open is read as well: its payment, if it landed
+    // anyway, is accused at ERROR by `markPaid` instead of passing unread.
     const awaitingBalance =
-      submission.paymentStatus === 'paid_deposit' && phaseOf(submission) === 'balance-asked';
+      (submission.paymentStatus === 'paid_deposit' || submission.paymentStatus === 'refunded') &&
+      phaseOf(submission) === 'balance-asked';
     if ((!statuses.has(submission.paymentStatus) && !awaitingBalance) || !sessionId) {
       this.logger.debug(
         `[Forms] ${by} ${submission.id}: ${submission.paymentStatus}, nothing to ask the provider`

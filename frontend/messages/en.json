@@ -6027,7 +6027,7 @@
   "form_balance_due_note_nodate": "Your deposit is received. Pay the balance whenever you like.",
   "form_balance_pay_button": "Pay the balance",
   "form_balance_pay_failed": "The balance payment could not start. Try again in a moment.",
-  "form_balance_not_due": "There is no balance to pay on this answer.",
+  "form_balance_not_askable": "There is no balance to pay on this answer.",
   "form_deposit_config_refused": "Payment in two times only works on a named, non-public association form paid online only, with no cotisation.",
   "form_deposit_column": "Deposit",
   "form_balance_left_column": "Balance left",

@@ -50,6 +50,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
   let service: RefundsService;
   let notifier: { tell: jest.Mock };
   let waitlistNotice: { afterCommit: jest.Mock };
+  let settleBefore: jest.Mock;
   let post: jest.SpyInstance;
 
   const options = (synchronize: boolean, entities: Function[]) => ({
@@ -123,6 +124,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
     );
     await ds.initialize();
     notifier = { tell: jest.fn().mockResolvedValue(undefined) };
+    settleBefore = jest.fn().mockResolvedValue(undefined);
     waitlistNotice = { afterCommit: jest.fn().mockResolvedValue(undefined) };
     service = Object.assign(Object.create(RefundsService.prototype) as object, {
       logger: new Logger('RefundsService'),
@@ -134,6 +136,8 @@ maybe('Lydia refunds against PostgreSQL', () => {
       },
       notifier,
       waitlistNotice,
+      // The open balance request of a plan is settled by FormsService (`forms-deposit.integration.spec.ts`).
+      balanceSettlement: { settleBefore },
     }) as unknown as RefundsService;
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
@@ -143,6 +147,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
   beforeEach(() => {
     post = jest.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
     notifier.tell.mockClear();
+    settleBefore.mockClear();
   });
   afterEach(() => post.mockRestore());
 
@@ -511,7 +516,8 @@ maybe('Lydia refunds against PostgreSQL', () => {
     const balanceRef = `form:${submission.id}:ba000001`;
     // The answer's own order_ref is the LAST request's (the balance's); each record names its own.
     await ds.query(
-      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "lydiaOrderRef" = $2 WHERE id = $1`,
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "lydiaOrderRef" = $2,
+         "depositPaidAt" = now(), "balancePaidAt" = now() WHERE id = $1`,
       [submission.id, balanceRef]
     );
     await ds.query(
@@ -551,10 +557,35 @@ maybe('Lydia refunds against PostgreSQL', () => {
     expect((await refundOf(balance.id))[0].sideEffect).toBe('seat-freed');
   });
 
+  it('a balance paid but not yet recorded is a held part: refunding the deposit keeps the seat', async () => {
+    const { record: deposit, submission } = await formPayment(false, 3000);
+    // `markPaid` committed the balance, its purchase record is written just after (`fulfilPayment`).
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "depositPaidAt" = now(),
+         "balancePaidAt" = now(), "paymentStatus" = 'paid' WHERE id = $1`,
+      [submission.id]
+    );
+    await service.refund(ASSO, deposit.id, MANAGER, total());
+    const [after] = await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [
+      submission.id,
+    ]);
+    expect(after.paymentStatus).toBe('paid');
+    expect((await refundOf(deposit.id))[0].sideEffect).toBe('part-refunded-seat-kept');
+  });
+
+  it("settles the answer's open balance request BEFORE it refunds a part of it", async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    await service.refund(ASSO, record.id, MANAGER, total());
+    expect(settleBefore).toHaveBeenCalledWith(submission.id);
+    // Before the Lydia call, never after: the refund must not run past an open request.
+    expect(settleBefore.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
+  });
+
   it('a TOTAL refund of the DEPOSIT alone, the balance never paid, frees the seat of a paid_deposit answer', async () => {
     const { record, submission } = await formPayment(false, 3000);
     await ds.query(
-      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "paymentStatus" = 'paid_deposit' WHERE id = $1`,
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "depositPaidAt" = now(),
+         "paymentStatus" = 'paid_deposit' WHERE id = $1`,
       [submission.id]
     );
     await service.refund(ASSO, record.id, MANAGER, total());

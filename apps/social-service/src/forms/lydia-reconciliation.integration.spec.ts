@@ -310,6 +310,65 @@ RESET lock_timeout;`
     expect(sweep.takeCounts().forms).toMatchObject({ examined: 1, settled: 1, errors: 0 });
   });
 
+  /** An answer holding its seat on a deposit whose BALANCE request (`n`) was claimed `minutesAgo` minutes ago. */
+  async function balanceAnswer(formId: string, n: number, minutesAgo: number): Promise<string> {
+    const row = await ds.getRepository(Submission).save(
+      ds.getRepository(Submission).create({
+        formId,
+        userId: `user-${n}`,
+        answers: {},
+        totalPaid: 1500,
+        depositCents: 500,
+        depositPaidAt: new Date(),
+        paymentStatus: 'paid_deposit',
+        stripeSessionId: uuid(n),
+        paymentRequestId: String(7000 + n),
+        lydiaVendorToken: VENDOR_WITH_KEY,
+      })
+    );
+    await ds.query(
+      `UPDATE submissions SET "balanceRequestedAt" = now() - make_interval(mins => $2) WHERE id = $1`,
+      [row.id, minutesAgo]
+    );
+    return row.id;
+  }
+
+  it('finds a LOST balance callback: an open balance request read paid completes the answer', async () => {
+    const formId = await paidForm();
+    const ended = await balanceAnswer(formId, 30, 31);
+    const live = await balanceAnswer(formId, 31, 5);
+    await sweep.sweepFormPayments(await cutoffNow());
+    const row = async (id: string) =>
+      (
+        await ds.query(`SELECT "paymentStatus", "balancePaidAt" FROM submissions WHERE id = $1`, [
+          id,
+        ])
+      )[0];
+    expect(verifiedReads).toBe(1);
+    expect(await row(ended)).toMatchObject({ paymentStatus: 'paid' });
+    expect((await row(ended)).balancePaidAt).not.toBeNull();
+    // A balance still inside its own hold is the payer's to finish.
+    expect(await row(live)).toMatchObject({ paymentStatus: 'paid_deposit', balancePaidAt: null });
+  });
+
+  it('a DEAD balance request gives its claim back and keeps the seat; the next tick reads nothing', async () => {
+    lydia = { state: 'cancelled-or-expired', raw: '6', verification: 'verified' };
+    const formId = await paidForm();
+    const id = await balanceAnswer(formId, 32, 40);
+    await sweep.sweepFormPayments(await cutoffNow());
+    const [after] = await ds.query(
+      `SELECT "paymentStatus", "balanceRequestedAt", "stripeSessionId" FROM submissions WHERE id = $1`,
+      [id]
+    );
+    expect(after).toEqual({
+      paymentStatus: 'paid_deposit',
+      balanceRequestedAt: null,
+      stripeSessionId: null,
+    });
+    await sweep.sweepFormPayments(await cutoffNow());
+    expect(verifiedReads).toBe(1);
+  });
+
   it('records ONE payment when the sweep and seven payer returns settle it at once', async () => {
     const formId = await paidForm();
     const id = await pendingAnswer(formId, 10, 31);

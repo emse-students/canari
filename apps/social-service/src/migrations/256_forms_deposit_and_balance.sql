@@ -9,8 +9,8 @@
 --   payment's own settlement (`markPaid`) and by the balance request's issue.
 -- `submissions."balanceReminderNotifiedAt"`: the claim of the ONE notice before the balance date (like the cash reminder).
 -- `submissions."balanceRecordedAt"`: the claim of the balance's purchase record (`purchaseRecordedAt` is the deposit's).
--- `submissions."depositOrderRef"` / `"depositVendorToken"`: the Lydia order_ref and Business of the DEPOSIT's request, copied
---   when it settled: the balance request replaces the row's own, and a refund of each part needs its own.
+-- `submissions."depositOrderRef"` / `"depositVendorToken"` / `"depositRequestId"`: the Lydia order_ref, Business and numeric
+--   request id of the DEPOSIT's request, copied when it settled (the id tells a repeated deposit callback from a foreign one): the balance request replaces the row's own, and a refund of each part needs its own.
 -- `purchase_records."lydiaOrderRef"`: the order_ref a payment was made under, written for the parts of a plan, so each part is
 --   refunded through ITS request (NULL = the answer's own, as before).
 --
@@ -21,7 +21,7 @@
 -- not know: roll back only with no such answer):
 --   ALTER TABLE forms DROP CONSTRAINT IF EXISTS forms_deposit_chk;
 --   ALTER TABLE purchase_records DROP COLUMN IF EXISTS "lydiaOrderRef";
---   ALTER TABLE submissions DROP COLUMN IF EXISTS "depositVendorToken", DROP COLUMN IF EXISTS "depositOrderRef", DROP COLUMN IF EXISTS "balanceRecordedAt",
+--   ALTER TABLE submissions DROP COLUMN IF EXISTS "depositRequestId", DROP COLUMN IF EXISTS "depositVendorToken", DROP COLUMN IF EXISTS "depositOrderRef", DROP COLUMN IF EXISTS "balanceRecordedAt",
 --     DROP COLUMN IF EXISTS "balanceReminderNotifiedAt", DROP COLUMN IF EXISTS "balancePaidAt", DROP COLUMN IF EXISTS "balanceRequestedAt",
 --     DROP COLUMN IF EXISTS "depositPaidAt", DROP COLUMN IF EXISTS "depositCents";
 --   ALTER TABLE forms DROP COLUMN IF EXISTS "balanceDueAt", DROP COLUMN IF EXISTS "depositCents";
@@ -40,6 +40,7 @@ ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "balanceReminderNotifiedAt" tim
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "balanceRecordedAt" timestamptz;
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "depositOrderRef" varchar(64);
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "depositVendorToken" varchar(256);
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "depositRequestId" varchar(32);
 ALTER TABLE purchase_records ADD COLUMN IF NOT EXISTS "lydiaOrderRef" varchar(64);
 
 ALTER TABLE forms DROP CONSTRAINT IF EXISTS forms_deposit_chk;

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Submission } from './entities/submission.entity';
+import { balanceOf } from './form-instalments';
 import { FormsService } from './forms.service';
 import type { RequestState } from './seat-hold';
 import { readVerifiedRequestState, type VerifiedRequestRead } from './verified-request-state';
@@ -221,10 +222,18 @@ export class LydiaReconciliationService {
     if (!isLydiaReconcileEnabled()) return;
     const due = await this.submissionRepo
       .createQueryBuilder('s')
-      .where(`s."paymentStatus" = 'pending'`)
+      // `pending` online answers, AND the answers paid in two times whose BALANCE request is open: a
+      // balance callback lost is found here, without the member pressing again (G-DEPOSIT).
+      .where(
+        `(s."paymentStatus" = 'pending' OR (s."paymentStatus" = 'paid_deposit' AND s."balanceRequestedAt" IS NOT NULL AND s."balancePaidAt" IS NULL))`
+      )
       .andWhere(`s."stripeSessionId" ~* '^[0-9a-f]{32}$'`)
       // An instant, as the expiry compares it (`FormsService.expireStalePendingPayments`).
-      .andWhere(`s."paymentRequestedAt" <= CAST(:cutoff AS timestamptz)`, { cutoff })
+      // A balance's hold counts from ITS claim (`balanceRequestedAt`), the deposit's stamp is older.
+      .andWhere(
+        `(CASE WHEN s."paymentStatus" = 'paid_deposit' THEN s."balanceRequestedAt" ELSE s."paymentRequestedAt" END) <= CAST(:cutoff AS timestamptz)`,
+        { cutoff }
+      )
       .orderBy('s.paymentRequestedAt', 'DESC')
       .limit(RECONCILE_BATCH + 1)
       .getMany();
@@ -462,30 +471,39 @@ export class LydiaReconciliationService {
       this.logger.warn(`[RECONCILE] ${what}: no issuing Business recorded - not read`);
       return 'skipped-unverified';
     }
-    if (!(row.totalPaid > 0)) {
+    // What the request asks: the whole total, or - on a row that holds its seat on a deposit - the balance.
+    const balance = row.paymentStatus === 'paid_deposit';
+    const expected = balance ? balanceOf(row) : row.totalPaid;
+    if (!(expected > 0)) {
       this.logger.error(`[RECONCILE] ${what}: pending online with no amount - not read`);
       return 'skipped-unverified';
     }
     let read: VerifiedRequestRead;
     try {
-      read = await readVerifiedRequestState({ sessionId }, payee, row.totalPaid);
+      read = await readVerifiedRequestState({ sessionId }, payee, expected);
     } catch (err: unknown) {
       this.logger.warn(
         `[RECONCILE] ${what}: request/state unavailable (${errorText(err)}) - left for the expiry`
       );
       return 'unavailable';
     }
-    const verified = this.verified(what, read, row.totalPaid);
+    const verified = this.verified(what, read, expected);
     if (!verified) return read.verification === 'refused' ? 'refused' : 'skipped-unverified';
     const { state } = verified;
     if (state === 'paid') {
       const { ok } = await this.formsService.markPaid(row.id, sessionId, true);
       this.logger.log(
-        `[RECONCILE] ${what}: PAID at Lydia (verified, ${row.totalPaid} cents) - ${
+        `[RECONCILE] ${what}: PAID at Lydia (verified, ${expected} cents${balance ? ', the balance' : ''}) - ${
           ok ? 'recorded' : 'a retry replaced the request meanwhile, nothing written'
         }`
       );
       return ok ? 'settled' : 'unchanged';
+    }
+    if (balance && (state === 'declined' || state === 'cancelled-or-expired')) {
+      // A dead BALANCE request: the answer keeps its seat, only the claim is given back, so the
+      // row leaves this scan and the member may ask again (`FormsService.releaseDeadBalanceRequest`).
+      const released = await this.formsService.releaseDeadBalanceRequest(row.id, sessionId, state);
+      return released ? 'released' : 'unchanged';
     }
     if (state === 'declined' || state === 'cancelled-or-expired') {
       const released = await this.formsService.releaseSettledRefusedRow(

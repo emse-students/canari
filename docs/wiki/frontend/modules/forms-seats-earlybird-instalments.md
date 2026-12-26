@@ -66,17 +66,29 @@ by the waiting list goes to `paid_deposit` while a balance is owed. **Nothing ca
 sees `paid_deposit` rows, past the date, in the responses and decides (cancel or refund by hand).
 
 **The balance is asked on the member's demand** (`POST /forms/submissions/:id/pay-balance`, `payBalance`): ownership, the
-answer is `paid_deposit`, else the typed 409 `FORM_BALANCE_NOT_DUE`; the claim is stamped by `balanceRequestedAt` (database
+answer is `paid_deposit`, else the typed 409 `FORM_BALANCE_NOT_ASKABLE` (not askable: paid in full, refunded, or never a plan); the claim is stamped by `balanceRequestedAt` (database
 clock) and held for the same 30 minutes as any pending request (`PENDING_HOLD_CUTOFF_SQL`); an open or unknown-outcome request is
 read at Lydia before a new one is issued, exactly as a resume. Callbacks settle from the row's OWN stored request; a deposit
 request is never settled as a balance (`lydiaRequestToRead`).
+
+**A refund settles the open balance request FIRST** (`RefundsService` -> `FormBalanceSettlement` ->
+`FormsService.settleBalanceBeforeRefund`, before the refund's claim): the request is cancelled at Lydia and the claim cleared,
+or read PAID and recorded (both parts are then held); one being issued this very moment refuses the refund (409
+`PAYMENT_IN_PROGRESS`, repeat it). Without it a refund that freed the seat would leave a request the member could still pay,
+with no record. Should money arrive anyway on an answer that left `paid_deposit` (a request issued in the window after the
+settle), the callback and the return read the `refunded` row and `markPaid` says it at ERROR, naming the refund owed. The
+seam is a registration (`balance-settlement.ts`) because the forms module imports the associations module, not the reverse.
+The reconciliation sweep also reads open balance requests (`paid_deposit` with a claim past its 30-minute hold), so a lost
+balance callback is found; a dead request gives only its claim back, the seat is kept. The deposit's numeric request id is kept
+(`depositRequestId`) so Lydia repeating the deposit's callback after the balance was asked is a replay, not an accusation.
 
 **One request, one record, one refund per part.** The deposit's `order_ref` and vendor token are copied to
 `depositOrderRef` / `depositVendorToken` in `markPaid`'s transaction before the balance overwrites the row's current pair.
 `fulfilPayment` records each landed part under its own claim flag (`purchaseRecordedAt` for the deposit or the whole,
 `balanceRecordedAt` for the balance), each `purchase_records` row carrying its own `lydiaOrderRef`. `RefundsService.targetsOf`
 refunds a record through ITS request; `withdraw` frees the seat only with the LAST received part refunded
-(`part-refunded-seat-kept` otherwise).
+(`part-refunded-seat-kept` otherwise), counted from the LOCKED row's paid stamps as well as the records, so a balance paid but
+not yet recorded still counts as held.
 
 **The reminder.** One bell notice `form_balance_due` per answer, 3 days before `balanceDueAt`, from the hourly scheduler
 (`remindBalancesDue`, claim by `balanceReminderNotifiedAt`, released on a failed write). No push (client floor 1.12.6, free of

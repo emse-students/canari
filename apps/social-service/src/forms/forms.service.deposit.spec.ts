@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { FormsService } from './forms.service';
 import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
@@ -47,6 +47,7 @@ describe('FormsService - payment in two times', () => {
           const r = byId(params[0] as string);
           r.depositOrderRef = r.lydiaOrderRef;
           r.depositVendorToken = r.lydiaVendorToken;
+          r.depositRequestId = r.paymentRequestId;
           copyRefs.push(r.id);
           return [[], 1];
         }
@@ -356,7 +357,7 @@ describe('FormsService - payment in two times', () => {
         }
         expect(thrown).toBeInstanceOf(ConflictException);
         expect(JSON.stringify((thrown as ConflictException).getResponse())).toContain(
-          'FORM_BALANCE_NOT_DUE'
+          'FORM_BALANCE_NOT_ASKABLE'
         );
         expect(issue).not.toHaveBeenCalled();
       }
@@ -473,6 +474,139 @@ describe('FormsService - payment in two times', () => {
       expect(read({ ...asked, balanceRequestedAt: null })).toBeNull();
       // Paid in full: settled.
       expect(read({ ...asked, paymentStatus: 'paid', balancePaidAt: T0 })).toBeNull();
+    });
+  });
+
+  describe('money arriving where the answer no longer holds its seat', () => {
+    const refundedWithBalance = (over: Row = {}) =>
+      planRow({
+        paymentStatus: 'refunded',
+        depositPaidAt: T0,
+        purchaseRecordedAt: T0,
+        balanceRequestedAt: T0,
+        stripeSessionId: '00112233445566778899aabbccddeeff',
+        ...over,
+      });
+
+    it('a balance request paid on a REFUNDED answer is accused at ERROR and records nothing', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const { service, rows, created } = makeStore([refundedWithBalance()]);
+      await service.markPaid('s1', '00112233445566778899aabbccddeeff');
+      expect(rows[0].paymentStatus).toBe('refunded');
+      expect(created).toHaveLength(0);
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'BALANCE request 00112233445566778899aabbccddeeff was PAID but the answer is refunded'
+        )
+      );
+    });
+
+    it('a refunded row with NO balance request stays a silent replay (nothing to accuse)', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const { service } = makeStore([refundedWithBalance({ balanceRequestedAt: null })]);
+      await service.markPaid('s1', '00112233445566778899aabbccddeeff');
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('reads the request of a refunded row while its balance request is out, so a payment is seen', () => {
+      const { service } = makeStore([]);
+      expect((service as any).lydiaRequestToRead(refundedWithBalance(), 'test')).toBe(
+        '00112233445566778899aabbccddeeff'
+      );
+    });
+
+    it("recognises the DEPOSIT's own request repeated after the balance was asked: a replay, no ERROR", async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const { service } = makeStore([
+        planRow({
+          paymentStatus: 'paid_deposit',
+          depositPaidAt: T0,
+          balanceRequestedAt: T0,
+          depositRequestId: 'dep-request',
+          paymentRequestId: 'bal-request',
+        }),
+      ]);
+      jest.spyOn(service as any, 'isCallbackPayee').mockResolvedValue(true);
+      await expect(
+        service.confirmPaymentFromCallback('s1', {
+          vendorToken: 'vendor',
+          requestId: 'dep-request',
+        })
+      ).resolves.toEqual({ outcome: 'deposit-request-replay' });
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it("still accuses a request that is neither the deposit's nor the row's", async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      const { service } = makeStore([
+        planRow({
+          paymentStatus: 'paid_deposit',
+          depositPaidAt: T0,
+          balanceRequestedAt: T0,
+          depositRequestId: 'dep-request',
+          paymentRequestId: 'bal-request',
+        }),
+      ]);
+      jest.spyOn(service as any, 'isCallbackPayee').mockResolvedValue(true);
+      await service
+        .confirmPaymentFromCallback('s1', { vendorToken: 'vendor', requestId: 'stranger' })
+        .catch(() => undefined);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('names request stranger'));
+    });
+  });
+
+  describe('settleBalanceBeforeRefund', () => {
+    const open = (over: Row = {}) =>
+      planRow({
+        paymentStatus: 'paid_deposit',
+        depositPaidAt: T0,
+        balanceRequestedAt: T0,
+        ...over,
+      });
+    beforeEach(() => {
+      for (const level of ['log', 'debug', 'warn'] as const) {
+        jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+      }
+    });
+
+    it('settles nothing on an answer with no open balance request', async () => {
+      const { service } = makeStore([open({ balanceRequestedAt: null })]);
+      const settle = jest.spyOn(service as any, 'settlePreviousBalanceRequest');
+      await service.settleBalanceBeforeRefund('s1');
+      expect(settle).not.toHaveBeenCalled();
+    });
+
+    it('clears the claim once the request is closed at Lydia, the seat kept', async () => {
+      const { service, byId } = makeStore([open()]);
+      jest.spyOn(service as any, 'settlePreviousBalanceRequest').mockResolvedValue('open-closed');
+      await service.settleBalanceBeforeRefund('s1');
+      expect(byId('s1')).toMatchObject({
+        paymentStatus: 'paid_deposit',
+        paymentRequestId: null,
+        stripeSessionId: null,
+        balanceRequestedAt: null,
+      });
+    });
+
+    it('leaves the row to its recorded payment when the balance was found PAID', async () => {
+      const { service, byId } = makeStore([open()]);
+      jest.spyOn(service as any, 'settlePreviousBalanceRequest').mockResolvedValue('paid');
+      await service.settleBalanceBeforeRefund('s1');
+      expect(byId('s1').balanceRequestedAt).toEqual(T0);
+      expect(byId('s1').paymentRequestId).toBe('dep-request');
+    });
+
+    it('refuses the refund while a request is being issued, and clears nothing', async () => {
+      const { service, byId } = makeStore([open()]);
+      jest
+        .spyOn(service as any, 'settlePreviousBalanceRequest')
+        .mockRejectedValue(new ConflictException('in progress'));
+      await expect(service.settleBalanceBeforeRefund('s1')).rejects.toBeInstanceOf(
+        ConflictException
+      );
+      expect(byId('s1').balanceRequestedAt).toEqual(T0);
     });
   });
 });

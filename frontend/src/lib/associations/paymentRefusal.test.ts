@@ -38,9 +38,9 @@ describe('providerRefusalMessage', () => {
     expect(providerRefusalMessage(err)).toBe(m.form_payment_issue_withdrawn());
   });
 
-  it('words a balance asked too soon and a payment plan no form fits from their codes', () => {
-    const notDue = new SocialApiError('no balance', 'FORM_BALANCE_NOT_DUE', 409);
-    expect(providerRefusalMessage(notDue)).toBe(m.form_balance_not_due());
+  it('words a balance that cannot be asked and a payment plan no form fits from their codes', () => {
+    const notDue = new SocialApiError('no balance', 'FORM_BALANCE_NOT_ASKABLE', 409);
+    expect(providerRefusalMessage(notDue)).toBe(m.form_balance_not_askable());
     const config = new SocialApiError('bad plan', 'FORM_DEPOSIT_CONFIG', 400);
     expect(providerRefusalMessage(config)).toBe(m.form_deposit_config_refused());
   });

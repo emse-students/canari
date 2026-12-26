@@ -544,7 +544,8 @@ describe('LydiaReconciliationService sweeps', () => {
     await service.sweepProductCheckouts();
     const forms = repos.submissionRepo.createQueryBuilder.mock.results[0].value;
     expect(forms.andWhere).toHaveBeenCalledWith(
-      `s."paymentRequestedAt" <= CAST(:cutoff AS timestamptz)`,
+      // A balance's hold counts from its own claim, the deposit's stamp is older.
+      `(CASE WHEN s."paymentStatus" = 'paid_deposit' THEN s."balanceRequestedAt" ELSE s."paymentRequestedAt" END) <= CAST(:cutoff AS timestamptz)`,
       {
         cutoff: CUTOFF,
       }

@@ -304,6 +304,10 @@ export class Submission {
   @Column({ type: 'varchar', length: 64, nullable: true, select: false })
   depositOrderRef: string | null;
 
+  /** The numeric request id of the DEPOSIT's request, copied when it settled (a repeated callback of it is a replay). */
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  depositRequestId: string | null;
+
   /** The Business the DEPOSIT's request was issued to, copied when it settled. */
   @Column({ type: 'varchar', length: 256, nullable: true, select: false })
   depositVendorToken: string | null;
