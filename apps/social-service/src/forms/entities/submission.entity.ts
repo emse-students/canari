@@ -254,6 +254,25 @@ export class Submission {
   @Column({ type: 'timestamptz', nullable: true })
   promotionNotifiedAt: Date | null;
 
+  /**
+   * A manager's review of this answer (migration 252, `answer-review.ts`): `shortlisted`,
+   * `accepted` or `rejected`, NULL while not reviewed. Never in a view the submitter reads.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  reviewStatus: string | null;
+
+  /** The manager's private memo on this answer (migration 252), at most `REVIEW_NOTE_MAX` characters. */
+  @Column({ type: 'text', nullable: true })
+  reviewNote: string | null;
+
+  /** The manager who last changed the review (migration 252): the audit line of a note about a person. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  reviewedBy: string | null;
+
+  /** When the review was last changed (migration 252). */
+  @Column({ type: 'timestamptz', nullable: true })
+  reviewedAt: Date | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

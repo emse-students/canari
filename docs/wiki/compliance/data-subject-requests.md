@@ -88,9 +88,12 @@ erasure makes for a member's answer (`submissions`: `"userId"` NULL, `answers = 
 
 ```sql
 UPDATE submissions
-   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, answers = '{}'::jsonb
+   SET "guestLastName" = NULL, "guestFirstName" = NULL, "guestEmail" = NULL, answers = '{}'::jsonb,
+       "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
  WHERE id = ANY(:'ids'::uuid[]) AND "userId" IS NULL;
 ```
+
+**The manager's review of the answer** (migration 252, G-REVIEW: `reviewStatus`, `reviewNote`, `reviewedAt`, `reviewedBy`, [reviewing an answer](../frontend/modules/forms-answer-review.md)) is an opinion about the person: it is cleared with the rest (the statement above), and a member's is NULLed by the account erasure. **The note is excluded from every view the respondent gets** (`submission.projection.ts`), so an Art. 15 request for it is answered BY HAND: read the `reviewStatus` and `reviewNote` of the person's rows (member: `"userId" = :'id'`; guest: the ids found above) and give them in the reply; an Art. 17 request clears them as above.
 
 Why not `DELETE`: a paid row is the association's accounting record (amount, status, Lydia request
 ids, `lines`; basis 6.1.c in C8), its `purchase_records` row points at it, and a waiting row holds

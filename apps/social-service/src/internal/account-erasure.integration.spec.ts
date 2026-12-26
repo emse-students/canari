@@ -202,9 +202,11 @@ maybe('account erasure against PostgreSQL', () => {
       `INSERT INTO content_reports ("contentType", "contentId", "reporterId") VALUES ('user', $1, 'x')`,
       [ERASED]
     );
-    await client.query(`INSERT INTO submissions ("userId", answers) VALUES ($1, '{"q":"mine"}')`, [
-      ERASED,
-    ]);
+    await client.query(
+      `INSERT INTO submissions ("userId", answers, "reviewStatus", "reviewNote", "reviewedBy", "reviewedAt")
+       VALUES ($1, '{"q":"mine"}', 'rejected', 'a memo about mine', 'some-manager', now())`,
+      [ERASED]
+    );
     // Somebody else's post carrying the erased account's comment, like, reaction and vote.
     await client.query(
       `INSERT INTO posts ("authorId", markdown, reactions, comments, polls)
@@ -493,10 +495,13 @@ maybe('account erasure against PostgreSQL', () => {
     // A submission keeps its seat and loses its answers.
     const subs = await client.query(
       `SELECT count(*)::int AS seats,
-              count(*) FILTER (WHERE answers::text LIKE '%mine%')::int AS named
+              count(*) FILTER (WHERE answers::text LIKE '%mine%')::int AS named,
+              count(*) FILTER (WHERE "reviewNote" IS NOT NULL OR "reviewStatus" IS NOT NULL
+                                  OR "reviewedAt" IS NOT NULL)::int AS reviewed
          FROM submissions`
     );
-    expect(subs.rows[0]).toEqual({ seats: submissionsBefore, named: 0 });
+    // The opinion a manager wrote about the erased person goes with them; the seat stays.
+    expect(subs.rows[0]).toEqual({ seats: submissionsBefore, named: 0, reviewed: 0 });
 
     // The queue's final pass: nothing left, nothing changes, nothing fails, nothing withheld again.
     const again = await erase();

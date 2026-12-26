@@ -108,7 +108,12 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "userId" varchar(255),
       ADD COLUMN IF NOT EXISTS answers jsonb NOT NULL DEFAULT '{}',
       ADD COLUMN IF NOT EXISTS "respondentIdentity" jsonb,
-      ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64);
+      ADD COLUMN IF NOT EXISTS "paymentSettledBy" varchar(64),
+      -- A manager's review of an answer (migration 252): the erasure nulls it with the answer.
+      ADD COLUMN IF NOT EXISTS "reviewStatus" varchar(16),
+      ADD COLUMN IF NOT EXISTS "reviewNote" text,
+      ADD COLUMN IF NOT EXISTS "reviewedBy" varchar(255),
+      ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz;
     -- A payment delegation request (delegation_requested's gate).
     CREATE TABLE IF NOT EXISTS associations (id uuid PRIMARY KEY);
     ALTER TABLE associations
