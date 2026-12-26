@@ -10,6 +10,8 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 **Left**, ranked on [the page](../frontend/notification-to-conversation-latency.md#what-is-left-after-f9-to-f13-ranked-by-evidence-2026-10-12): the thread mount (~0.3 s of main thread, the same work as the salon-page mount of [community-open-budget](../frontend/community-open-budget.md)); the ~150-250 ms each request pays behind the edge; F6-F8 not built; a salon's stored page drawn before key-ready. F4 (no-PIN path as the expected one) is the owner's call; T1 (push to banner) needed the owner's own console secret and is dropped (2026-12-07 rule).
 
+**Built 2026-12-26:** the unlock reads (biometric flag, keystore, cadence, vault) start beside the two gates of the Android cold start instead of after them ([page](../frontend/notification-to-conversation-latency.md#the-unlock-reads-run-beside-the-gates-2026-12-26-reading-owed)); the token refresh and the MLS init stay serialized on purpose (the init overlapped with the refresh needs the MLS deep review). The first cold tap of the next alpha reads `[UNLOCK_FACTS]` against `login-start`.
+
 **Not built 2026-12-24 (owed on the bench, prose, no reading entry):** the thread mount, F6-F8 and the stored-page-before-key-ready item each need the CDP instrument of the page and a signed-in phone run; the first cold-start tap of the next alpha on the Mi 9T is the measurement that ranks them.
 
 **Check:** the cold-start tap on the Mi 9T (`am start` of `fr.emse.canari://chat/<groupId>` on a killed app) and the iPhone, timings from the `[TAP #n]` lines and `[WORKSPACE-LOAD] community listing waits`, against the last alpha.

@@ -175,10 +175,17 @@ describe('the login carries the vault owner from the vault to the init', () => {
   const native = auth.slice(auth.indexOf('export async function nativeStorageLoginImpl('));
 
   it('reads the vault for the account signing in, on both platforms', () => {
-    expect(native.slice(0, 3000)).toContain('await loadDeviceKey(userId);');
-    expect(native.slice(0, 3000)).toContain('vaultOwnerUnproven: !vaulted.ownerProven');
+    expect(native.slice(0, 4500)).toContain('await loadDeviceKey(userId);');
+    expect(native.slice(0, 4500)).toContain('vaultOwnerUnproven: !vaulted.ownerProven');
     expect(shell).toContain('await loadDeviceKey(savedUser)');
     expect(shell).toContain('{ vaultOwnerUnproven: !vaulted.ownerProven }');
+  });
+
+  it('hands the vault read made beside the gates to the native login, which reads it only without one', () => {
+    expect(shell).toContain('isBiometricConfigured,\n              unlockFacts.vault');
+    expect(native.slice(0, 4500)).toContain(
+      'early?.read ? early.value : await loadDeviceKey(userId)'
+    );
   });
 
   it('hands the flag to init, refuses before init with no state, and types the refusal', () => {

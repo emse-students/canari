@@ -645,8 +645,9 @@ export function useChatSession() {
     /** On Tauri/Android without biometrics, reads PIN from push_context.json and logs in silently. */
     nativeStorageLogin: (
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
-      biometricConfigured?: boolean
-    ) => nativeStorageLoginImpl(ctx, cb, biometricConfigured),
+      biometricConfigured?: boolean,
+      earlyVault?: Promise<import('./session/unlockFacts').EarlyVault>
+    ) => nativeStorageLoginImpl(ctx, cb, biometricConfigured, earlyVault),
     /** Retrieves the PIN from the biometric keystore and delegates to login(). */
     biometricLogin: (
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
