@@ -1,0 +1,3 @@
+### Changed - the privacy policy says every push is a wake-up, and the retired push switch is unmapped
+
+The privacy page no longer reads `push.mode` from `/api/version`: it states, as a fixed sentence, that Google and Apple receive only a wake-up signal for an app up to date (Android and iPhone, conversations, salons, feed, forms), and names the one content push left, an app older than `1.12.0`. core-service stops mapping the inert `platform_config.push_mode` column. The content push for a device below the wake floor, and the column itself, stay until the production readings of the entry hold ([content-free push](docs/wiki/protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)).

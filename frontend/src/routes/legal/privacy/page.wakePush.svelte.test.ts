@@ -1,20 +1,18 @@
 // @vitest-environment happy-dom
 /**
- * THE POLICY'S GOOGLE PARAGRAPH IS THE SWITCH'S VALUE (content-free push, reading 5): the wake
- * sentence only when `serverPushMode()` says `wake`, the full description otherwise - including
- * before any answer, so the page never claims less than the estate sends.
+ * THE POLICY'S PUSH PARAGRAPH IS A FIXED WAKE SENTENCE (content-free push, section 12, WP-W7): every
+ * push is a wake since 2026-12-24, so the page no longer reads an estate switch and says the same
+ * before, after and without any `/api/version` answer. The one content push left is named: an app
+ * older than 1.12.0.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-
-const mode = vi.hoisted(() => ({ value: 'full' as 'full' | 'wake' }));
 
 vi.mock('$app/state', () => ({
   page: { url: new URL('https://canari.test/legal/privacy') },
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   refreshAppVersionCheck: () => new Promise(() => {}),
-  serverPushMode: () => mode.value,
   serverRetention: () => null,
 }));
 
@@ -44,21 +42,20 @@ afterEach(() => {
   while (mounted.length) mounted.pop()!();
 });
 
-describe('the privacy policy and push_mode', () => {
-  it('describes the full payload while the switch reads full (and before any answer)', () => {
-    mode.value = 'full';
-    const text = recipients(render());
-    expect(text).toContain("le nom de l'expéditeur et le nom du groupe ou du salon.");
-    expect(text).not.toContain(m.legal_privacy_push_wake_google());
-  });
-
-  it('describes the wake-up signal while the switch reads wake', () => {
-    mode.value = 'wake';
+describe('the privacy policy and the wake-up push', () => {
+  it('says every push is a wake-up signal, with no estate switch to read', () => {
     const text = recipients(render());
     expect(text).toContain(m.legal_privacy_push_wake_google().replace(/\s+/g, ' '));
-    expect(text).not.toContain(
-      "Google reçoit le jeton de l'appareil et la notification elle-même : le message chiffré"
-    );
+    expect(text).toContain(m.legal_privacy_push_wake_apple().replace(/\s+/g, ' '));
+  });
+
+  it('never states the old unconditional full description', () => {
+    const text = recipients(render());
+    expect(text).not.toContain('la notification elle-même : le message chiffré, et');
+  });
+
+  it('keeps the content push said for an app older than 1.12.0', () => {
+    expect(recipients(render())).toContain('antérieure à la 1.12.0');
   });
 });
 
@@ -69,7 +66,7 @@ describe('the privacy policy and "Ce que voit le serveur"', () => {
       '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
     );
     expect(link).not.toBeNull();
-    expect(target.textContent).toContain('24/12/2026');
+    expect(target.textContent).toContain('26/12/2026');
   });
 
   it('no longer says a post attachment is simply encrypted before sending', () => {
