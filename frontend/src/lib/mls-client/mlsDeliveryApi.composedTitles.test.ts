@@ -39,9 +39,10 @@ describe('composedTitlesVersion on register-device', () => {
     expect((await registerBody(1)).composedTitlesVersion).toBe(1);
   });
 
-  it('is 1 for Android native only', () => {
+  it('is 1 for Android and iOS native only', () => {
     expect(composedTitlesVersionForNative('android')).toBe(1);
-    for (const os of ['ios', 'web', 'windows', 'macos', 'linux', 'desktop', '']) {
+    expect(composedTitlesVersionForNative('ios')).toBe(1);
+    for (const os of ['web', 'windows', 'macos', 'linux', 'desktop', '']) {
       expect(composedTitlesVersionForNative(os)).toBe(0);
     }
   });

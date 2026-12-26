@@ -26,7 +26,7 @@ The WebView now restates the names its rail draws into `channel_names.json` (`co
 - **The title rule** is `compose_channel_title` (`<community> - #<salon>`), and `lookup_channel_title` is what the native readers call (`ChannelNameAbsent` tokens for their log line).
 - **Lifecycle.** Whole-set restatement, skipped when unchanged, one write in flight, a failed or keyless write stays owed, hiding the app flushes, no timer. Sign-out and account deletion remove the owner's copy (`forget_channel_names`, `remove_account_push_and_name_files`); a factory wipe takes the data directory whole.
 - **Decision (reversible, taken without the owner):** the data directory only in this PR. The iOS App Group copy needs a stem in `backup_exclusion.rs` and `ShareCapture.rootStems` (held equal by a source test), so it comes with the iOS reader.
-- **Remaining E2c PRs, in order:** (4) the iOS extension and `canari_push.mm`, with the App Group copy and its stem. The re-read on a SEED's arrival (web, independent) is a fifth. PR 2 (the server half) and PR 3 are below.
+- **Remaining E2c PRs, in order:** (4) the iOS extension and `canari_push.mm`, with the App Group copy and its stem: BUILT 2026-12-26, below. The re-read on a SEED's arrival (web, independent) is a fifth. PR 2 (the server half) and PR 3 are below.
 
 ### E2c, PR 3 of 4 - the Android reader (built 2026-12-24)
 
@@ -43,3 +43,12 @@ The WebView now restates the names its rail draws into `channel_names.json` (`co
 ### The silent `channel_read` push (checked 2026-12-26)
 
 Both `channel_read` call sites (`markChannelRead`, the bulk unread clear) send `CHANNEL_READ_PUSH_TITLE` (`Canari`) and `data` with ids only, no `workspaceName` or `channelName`, so this push is not a reader of the names. The channel message push is the one left, and it is the E2c server switch's business (PR 2).
+
+### E2c, PR 4 of 4 - the iOS reader (built 2026-12-26)
+
+The twin of the Android reader, symmetric with the `group_names.json` path.
+
+- **Copy.** `store_channel_names` restates the set into the data directory AND the App Group (`mirror_dirs`, as `group_names`), under `BackgroundTime` on iOS; `forget_channel_names` removes both; the account deletion already walked the group, and the factory wipe (`wipe_group_names`) now removes `channel_names.json` and its scratch. Stem `channel_names` (mirror, kept at sign-out) is in `OURS_STEMS` and `ShareCapture.rootStems`, held equal by `nativeCacheSeal.test.ts`.
+- **Reader.** `canari_native_channel_names` (`ios_ffi.rs`, both C headers, four strings pinned by `ffi_arity.rs`) answers the same JSON as the JNI call. `NotificationService.heldChannelNames` (App Group) and `CanariHeldChannelNames` (`canari_push.mm`, data directory) ask it ONLY when the push carries neither name; a miss is the accused case (a notice line with the fixed Rust token) and the banner reads the unnamed-salon word. A community with no name gives `#<salon>`, as the Rust title rule does (the Kotlin twin falls back to the unnamed word in that case).
+- **Capability.** iOS builds now state `composedTitlesVersion: 1` (`composedTitlesVersionForNative`). The server switch `PUSH_DEVICE_COMPOSED_TITLES` stays OFF: the lead flips it after this build is the store floor.
+- **Verification.** Rust: cargo test and clippy; mutation proofs: a header missing a parameter fails the arity test, a `rootStems` row removed fails `nativeCacheSeal.test.ts`. Swift and Objective-C are verified by CI's iOS compile only and have not run on a phone: see the `Reading owed` entry.

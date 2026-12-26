@@ -473,6 +473,33 @@ pub unsafe extern "C" fn canari_native_unnamed_group_title(
     ))
 }
 
+/// The names this phone holds for a salon (`channel_names.json`, sealed, restated by the WebView into
+/// the App Group and the data directory): `data_dir` is the directory to read, `user_id` the account
+/// in `push_context.json`, `channel_id` the id a salon push carries, `cache_key_b64` the install's
+/// native cache key. Answers `{"title","workspace","channel"}` or `{"title":null,"reason":<token>}`;
+/// free with `canari_free_string`. NULL arguments answer `null-argument`. FFI mirror of the Android
+/// JNI `nativeChannelNames`, and the same implementation behind it
+/// (`commands::channel_names::channel_names_answer`).
+#[no_mangle]
+pub unsafe extern "C" fn canari_native_channel_names(
+    data_dir: *const c_char,
+    user_id: *const c_char,
+    channel_id: *const c_char,
+    cache_key_b64: *const c_char,
+) -> *mut c_char {
+    if data_dir.is_null() || user_id.is_null() || channel_id.is_null() || cache_key_b64.is_null() {
+        log::error!("[CHANNEL_NAMES] ffi: null argument - no name read");
+        return json_to_c_string(serde_json::json!({ "title": null, "reason": "null-argument" }));
+    }
+    let cache_key = crate::native_cache::platform_key(&str_from_c_str(cache_key_b64));
+    json_to_c_string(crate::commands::channel_names::channel_names_answer(
+        &path_from_c_str(data_dir),
+        &str_from_c_str(user_id),
+        cache_key.as_ref(),
+        &str_from_c_str(channel_id),
+    ))
+}
+
 /// The key of one message in the announced-messages ledger (`mobile::announced::announce_key`):
 /// `<conversation>:<sender>:<instant>`, built here only so the extension and the page's command
 /// spell it once. NULL when the message cannot be keyed (no conversation, no sender, no instant).
