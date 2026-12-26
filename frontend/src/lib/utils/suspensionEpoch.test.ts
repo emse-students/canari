@@ -257,3 +257,17 @@ describe('what the suspension says about itself', () => {
     expect(epoch.currentSuspensionEpoch()).toBe(first + 2);
   });
 });
+
+describe('the resume window (isLinkUnprovenSinceEdge)', () => {
+  it('is false at cold start on screen, true after a screen edge, false after the first gateway answer', async () => {
+    vi.resetModules();
+    (window as unknown as Record<string, unknown>).__canariForeground = true;
+    const fresh = await import('./suspensionEpoch');
+    expect(fresh.isLinkUnprovenSinceEdge()).toBe(false);
+    foregroundEdge(false);
+    foregroundEdge(true);
+    expect(fresh.isLinkUnprovenSinceEdge()).toBe(true);
+    fresh.noteAnswerAfterEdge();
+    expect(fresh.isLinkUnprovenSinceEdge()).toBe(false);
+  });
+});
