@@ -66,7 +66,7 @@ viewer (a close action, not a link), the admin, forms, mail and chat-area files.
   2.3-2.4:1 at the 50-60% every field used), 5.2:1 in dark. `placeholder:text-text-placeholder` and the `::placeholder` rules read it;
   `darkContrast.test.ts` holds 3:1 in BOTH themes (the light skip is gone) and refuses a `placeholder:text-text-muted/NN` or a
   percentage mix in a `::placeholder` rule. A different strength is one number in one line. The faded-element allowlist of
-  `mutedTextOpacity.test.ts` holds only the forms files of #5266 and two decorative cases; the admin and mail files are already clean.
+  `mutedTextOpacity.test.ts` holds only the forms files of #5266 and one decorative case; the admin and mail files are already clean.
 - **Directory, forms and shop stay as they are on the desktop (a decision, so the row closes).** The directory's contact card is a
   76-line modal with no address of its own: a route per person would be a new public page for no gain (the profile page already is
   that route), and a modal reads well at 1280 and 1920 px. The forms list opens a responses table (`tool` width, nothing to put in a
@@ -86,3 +86,9 @@ the shape, the back arrow, Escape and the one history entry come from the shared
 `Modal.formCallSites.svelte.test.ts` pins the overlay class of the two that mount cheaply. Left as dialogs on purpose: a single
 reason field (suspension, refusal, mute, report), a choice (avatar, share) and the people-list bottom sheets. The document manager's
 three small `ModalOverlay` sheets (a file name, a password, a rename) are one-field flush bottom sheets and stay.
+
+## 2026-12-25: the composer hint joined the token (lead, reversible)
+
+The contenteditable composer cannot use `::placeholder`, so its hint is a span; it was the last text element faded by its own
+`text-text-muted/60`. It now carries `text-text-placeholder` (the one 80% token), and its entry left the allowlist of
+`mutedTextOpacity.test.ts`, which holds one decorative case. `MentionComposerInput.placeholder.svelte.test.ts` pins the class.
