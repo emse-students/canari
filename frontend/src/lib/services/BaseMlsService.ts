@@ -11078,6 +11078,7 @@ export abstract class BaseMlsService implements IMlsService {
         console.log(
           `[MLS] externalJoin ${groupId.slice(0, 8)}... in flight WITHOUT the own-tree check - waiting it out, then joining with the check`
         );
+        // A TAIL: the flight's own caller reads its rejection; this wait only needs it to be over.
         await running.catch(() => undefined);
         return this.externalJoin(groupId, opts);
       }
