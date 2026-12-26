@@ -9,6 +9,7 @@ import { LATEST_GENERATOR_VERSION, type GeneratorVersion, type MinesweeperConfig
 import { invalidateBoards } from './boardCache';
 import { packMoves } from './movePacking';
 import { loadOwedDeclares, oweDeclare, settleDeclare, type OwedDeclare } from './owedDeclares';
+import { LOSS_SUMMARY_EVENT, type LossSummary } from './lossSummary';
 import type { ReplaySource, TimedMove } from './replay';
 import type { MinesweeperAchievementsView, UnlockedAchievement } from './achievements';
 
@@ -115,9 +116,24 @@ interface MinesweeperPlayerTotals {
   fastestPace: number | null;
 }
 
+/** The records a profile shows to every member: the best run of wins and the best 3BV a second of one win. */
+export interface MinesweeperPlayerRecords {
+  bestStreak: number;
+  bestBbbvPerSec: number | null;
+}
+
+/** What only the player sees (docs/wiki/frontend/modules/minesweeper-stats.md): bests, and the run in progress. */
+export interface MinesweeperOwnFigures {
+  currentStreak: number;
+  medianBestMs: number | null;
+  medianBestBbbvPerSec: number | null;
+  cleanestWinPercent: number | null;
+  bestLossClearedPercent: number | null;
+}
+
 /**
  * A player's RANKED profile, as `GET minesweeper/users/:userId/profile` answers it. What OTHERS see is what the player
- * achieved: `played`, `lost` and `winRate` are present ONLY when `self` is true (the server leaves the keys out
+ * achieved: `played` and `lost` are present ONLY when `self` is true (the server leaves the keys out
  * otherwise). `visible: false` is the whole answer for a player the caller may not see, whatever the reason.
  */
 export type MinesweeperPlayerProfile =
@@ -139,10 +155,12 @@ export type MinesweeperPlayerProfile =
       /** Latest wins, newest first. */
       recent: MinesweeperRecentWin[];
       totals: MinesweeperPlayerTotals;
+      /** The achievements any member may see (owner, 2026-12-26): records only, nothing of a defeat. */
+      records: MinesweeperPlayerRecords;
+      /** Only the player's own profile carries it: records and bests, never a running mean. */
+      own?: MinesweeperOwnFigures;
       played?: number;
       lost?: number;
-      /** 0..1, null before the first ranked game. */
-      winRate?: number | null;
     };
 
 /** The profile of a player that is visible: what the figures screen draws. */
@@ -380,6 +398,23 @@ export async function saveMedalChoice(
   return withMedalDefaults(await res.json());
 }
 
+/**
+ * Reports the summary of a ranked game that was LOST or LEFT (owner, 2026-12-26), so the player's own totals count every
+ * ranked game. DURABLE BEFORE SENT, like a declaration: owed until the server answers, sent again at the next natural
+ * moment (`resendOwedDeclares`). BEST EFFORT: it never throws, and the game is never blocked on it.
+ */
+export async function reportMinesweeperLoss(
+  challengeId: string,
+  loss: LossSummary,
+  until?: number
+): Promise<void> {
+  const entry: OwedDeclare = { event: LOSS_SUMMARY_EVENT, challengeId, loss };
+  if (until !== undefined) entry.until = until;
+  oweDeclare(entry);
+  const { settled } = await postDeclare(entry);
+  if (settled) settleDeclare(entry);
+}
+
 /** A fact the phone saw that the server cannot (it names the fact, never the achievement it settles). */
 export type AchievementEvent =
   | 'tutorial_done'
@@ -460,13 +495,14 @@ export async function resendOwedDeclares(): Promise<UnlockedAchievement[]> {
 async function postDeclare(
   entry: OwedDeclare
 ): Promise<{ settled: boolean; unlocked: UnlockedAchievement[] }> {
-  const { event, challengeId } = entry;
+  const { event, challengeId, loss } = entry;
   Log.d('minesweeper', `declare achievement event=${event} challenge=${challengeId ?? '-'}`);
   try {
-    const res = await apiFetch(`${minesweeperBase()}/achievements/declare`, {
+    // A loss summary goes to its own route; every other event is a declaration.
+    const res = await apiFetch(`${minesweeperBase()}/${loss ? 'losses' : 'achievements/declare'}`, {
       method: 'POST',
       headers: languageHeader(),
-      body: JSON.stringify({ event, challengeId }),
+      body: JSON.stringify(loss ? { challengeId, ...loss } : { event, challengeId }),
     });
     if (!res.ok) {
       const code = await refusalCode(res);

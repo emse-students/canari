@@ -53,7 +53,7 @@ const profile = (self: boolean) => ({
     winsWithoutFlag: 1,
     fastestPace: 2.2,
   },
-  ...(self ? { played: 6, lost: 3, winRate: 0.5 } : {}),
+  ...(self ? { played: 6, lost: 3 } : {}),
 });
 
 let app: ReturnType<typeof mount> | null = null;

@@ -856,9 +856,12 @@
           téléphone ou sur ordinateur), jamais un identifiant ni un modèle d'appareil. Seuls les
           administrateurs de la plateforme les lisent, avec la part de vos parties classées
           commencées que vous avez gagnées, calculée à la lecture ; le pointeur et l'appareil ne
-          servent jamais à refuser ni à signaler une victoire. La modération peut retirer un score
-          ou exclure un joueur du classement ; l'exclusion garde son motif, l'administrateur qui l'a
-          prononcée et sa date. Tout est supprimé avec votre compte.
+          servent jamais à refuser ni à signaler une victoire. Si vous perdez ou quittez une partie
+          classée, votre téléphone en envoie un court résumé (durée, cases ouvertes, mines trouvées,
+          drapeaux posés, jamais les coups), que vous seul voyez dans vos statistiques. La
+          modération peut retirer un score ou exclure un joueur du classement ; l'exclusion garde
+          son motif, l'administrateur qui l'a prononcée et sa date. Tout est supprimé avec votre
+          compte.
         </dd>
       </div>
       <div>
@@ -1317,7 +1320,10 @@
             </td>
           </tr>
           <tr>
-            <td>Démineur : parties classées, scores, exclusions du classement</td>
+            <td>
+              Démineur : parties classées, résumés des parties perdues, scores, exclusions du
+              classement
+            </td>
             <td>
               Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé
             </td>

@@ -3,6 +3,7 @@
  * shape of the answer for the player and for everybody else (owner, 2026-12-17).
  */
 import { CHALLENGE, createBoard, revealCell } from './engine/game';
+import { threeBv } from './minesweeper.figures';
 import { honestWin } from './honest-play.it-fixture';
 import {
   replayFacts,
@@ -70,6 +71,14 @@ describe('replayFacts', () => {
     });
   });
 
+  it("reads the board's 3BV from the replay, the one a board measured after the first dig has", () => {
+    const board = createBoard(CHALLENGE, SEED, 2);
+    revealCell(board, 9, 16);
+    const facts = replayFacts(BOARD, honest);
+    expect(facts?.bbbv).toBe(threeBv(board));
+    expect(facts?.bbbv).toBeGreaterThan(0);
+  });
+
   it('is null for a log that no longer replays to a win', () => {
     expect(replayFacts(BOARD, honest.slice(0, 3))).toBeNull();
   });
@@ -108,11 +117,22 @@ describe('totalsOf and shapeProfile', () => {
   });
 
   it('gives the player their games played, lost and rate, and another member NOT ONE KEY of them', () => {
-    const own = shapeProfile(record, totals, true, { played: 9, lost: 6, winRate: 1 / 3 });
-    expect(own).toMatchObject({ visible: true, self: true, played: 9, lost: 6 });
-    const other = shapeProfile(record, totals, false, { played: 9, lost: 6, winRate: 1 / 3 });
-    expect(other).toMatchObject({ visible: true, self: false, won: 3 });
-    for (const key of ['played', 'lost', 'winRate']) expect(Object.keys(other)).not.toContain(key);
-    expect(JSON.stringify(other)).not.toMatch(/lost|played|winRate/i);
+    const records = { bestStreak: 4, bestBbbvPerSec: 3.2 };
+    const figures = {
+      currentStreak: 2,
+      medianBestMs: 90_000,
+      medianBestBbbvPerSec: 3,
+      cleanestWinPercent: 95,
+      bestLossClearedPercent: 80,
+    };
+    const losses = { played: 9, lost: 6 };
+    const own = shapeProfile(record, totals, true, records, losses, figures);
+    expect(own).toMatchObject({ visible: true, self: true, played: 9, lost: 6, own: figures });
+    const other = shapeProfile(record, totals, false, records, losses, figures);
+    expect(other).toMatchObject({ visible: true, self: false, won: 3, records });
+    for (const key of ['played', 'lost', 'winRate', 'own']) {
+      expect(Object.keys(other)).not.toContain(key);
+    }
+    expect(JSON.stringify(other)).not.toMatch(/lost|played|winRate|bestLoss|median/i);
   });
 });

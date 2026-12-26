@@ -12,7 +12,7 @@ vi.mock('$lib/utils/appVersion', () => ({
   withClientVersionHeader: (h: Record<string, string> = {}) => h,
 }));
 
-import { declareMinesweeperAchievement, resendOwedDeclares } from './api';
+import { declareMinesweeperAchievement, reportMinesweeperLoss, resendOwedDeclares } from './api';
 import { loadOwedDeclares } from './owedDeclares';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
@@ -139,5 +139,28 @@ describe('declareMinesweeperAchievement', () => {
     apiFetch.mockResolvedValue(new Response('', { status: 401 }));
     await declareMinesweeperAchievement('legacy_entry');
     expect(loadOwedDeclares()).toHaveLength(1);
+  });
+});
+
+describe('reportMinesweeperLoss', () => {
+  const loss = { durationMs: 41_000, cellsOpened: 120, minesFound: 7, flagsPlaced: 9 };
+
+  it('posts the summary to the losses route, and settles the debt on the 2xx', async () => {
+    apiFetch.mockResolvedValue(new Response(JSON.stringify({ recorded: true }), { status: 201 }));
+    await reportMinesweeperLoss('ch-1', loss);
+    const [url, init] = apiFetch.mock.calls[0];
+    expect(String(url)).toContain('/losses');
+    expect(JSON.parse(init.body)).toEqual({ challengeId: 'ch-1', ...loss });
+    expect(loadOwedDeclares()).toEqual([]);
+  });
+
+  it('keeps the summary owed, with its figures, while the network is down, and sends it again later', async () => {
+    apiFetch.mockRejectedValue(new Error('offline'));
+    await reportMinesweeperLoss('ch-1', loss);
+    expect(loadOwedDeclares()).toEqual([{ event: 'loss_summary', challengeId: 'ch-1', loss }]);
+    apiFetch.mockResolvedValue(new Response('{}', { status: 201 }));
+    await resendOwedDeclares();
+    expect(String(apiFetch.mock.calls.at(-1)?.[0])).toContain('/losses');
+    expect(loadOwedDeclares()).toEqual([]);
   });
 });

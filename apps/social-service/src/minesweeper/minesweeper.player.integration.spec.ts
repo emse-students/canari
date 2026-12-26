@@ -249,7 +249,7 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     if (!own.visible) throw new Error('hidden');
     // 2 ranked games lost on top of 4 won: 6 played, 2 lost.
     expect(own).toMatchObject({ won: 4, played: 6, lost: 2 });
-    expect(own.winRate).toBeCloseTo(4 / 6);
+    expect(Object.keys(own)).not.toContain('winRate');
 
     const other = await player.profile('ann', 'bob');
     expect(other).toMatchObject({ visible: true, self: false, won: 4 });

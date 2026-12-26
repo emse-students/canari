@@ -13,6 +13,7 @@ import {
 } from './minesweeper.achievements';
 import { createCheatWatch, watchReveal } from './cheat';
 import { verifySolve, type GeneratorVersion, type MinesweeperMove } from './engine/game';
+import { threeBv } from './minesweeper.figures';
 
 /** What a win's replay says, the six facts migration 217 / 221 wrote at the submit and the flags of migration 231. */
 export interface ReplayFacts {
@@ -23,6 +24,8 @@ export interface ReplayFacts {
   wrongFlags: number;
   allMinesFlagged: boolean;
   hasEight: boolean;
+  /** The board's 3BV (`threeBv`), null when the log is a single move (no board was placed before the last one). */
+  bbbv: number | null;
 }
 
 /** The board a win was played on, as its challenge stored it. */
@@ -45,12 +48,15 @@ export function replayFacts(
 ): ReplayFacts | null {
   const watch = createCheatWatch();
   const tally = createAchievementTally();
+  let bbbv: number | null = null;
   const result = verifySolve(
     board.seed,
     moves,
     { width: board.width, height: board.height, mineCount: board.mineCount },
     board.generatorVersion as GeneratorVersion,
     (b, move) => {
+      // Mines are placed by the first move: the board observed before the second one is the whole board.
+      if (bbbv === null && b.minesPlaced) bbbv = threeBv(b);
       observeAchievementMove(tally, b, move);
       if (move.type === 'reveal') watchReveal(watch, b, move.y * b.width + move.x);
     }
@@ -64,6 +70,7 @@ export function replayFacts(
     wrongFlags: tally.wrongFlags,
     allMinesFlagged: allMinesFlagged(tally),
     hasEight: tally.hasEight,
+    bbbv,
   };
 }
 
@@ -135,11 +142,38 @@ export interface RankedRecord {
   recent: Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: string }>;
 }
 
-/** The games the player started, which only they are shown. */
+/** The games the player started, which only they are shown. No rate: one more lost game would lower it. */
 export interface OwnLosses {
   played: number;
   lost: number;
-  winRate: number | null;
+}
+
+/**
+ * The ACHIEVEMENTS every member may see on a profile (owner, 2026-12-26): records only, built from wins and from the
+ * runs of wins, so they say nothing of a defeat. The best streak is read over every started ranked game, but only the
+ * number leaves the server.
+ */
+export interface PlayerRecords {
+  bestStreak: number;
+  /** The best 3BV a second of one win, one decimal; null before a win whose board has been measured. */
+  bestBbbvPerSec: number | null;
+}
+
+/**
+ * What only the PLAYER sees (owner, 2026-12-26). Records and bests, never a running mean: a median over the ten best
+ * games cannot go down when one more game is played (docs/wiki/frontend/modules/minesweeper-stats.md).
+ */
+export interface OwnFigures {
+  /** Wins in a row now; the screen shows it only from 2. */
+  currentStreak: number;
+  /** Median of the ten fastest wins, null under three wins. */
+  medianBestMs: number | null;
+  /** Median of the ten best 3BV a second, null under three measured wins. */
+  medianBestBbbvPerSec: number | null;
+  /** The best share of one win's clicks that were useful, a whole percent, null without a measured win. */
+  cleanestWinPercent: number | null;
+  /** The best share of a board a lost or left game cleared, a whole percent, null without a summary. */
+  bestLossClearedPercent: number | null;
 }
 
 /**
@@ -149,24 +183,29 @@ export interface OwnLosses {
  */
 export type PlayerProfile =
   | { visible: false }
-  | ({ visible: true; self: boolean; totals: PlayerTotals } & RankedRecord & Partial<OwnLosses>);
+  | ({ visible: true; self: boolean; totals: PlayerTotals; records: PlayerRecords } & RankedRecord &
+      Partial<OwnLosses> & { own?: OwnFigures });
 
 /**
  * THE ONE PLACE THAT DECIDES WHAT OTHERS SEE: `losses` is given only for the player themselves, so another member's
- * answer has NO `played`, `lost` or `winRate` key at all (not a null: a key that is absent cannot be read out of the
- * payload), and every total in it is a win.
+ * answer has NO `played` or `lost` key at all (not a null: a key that is absent cannot be read out of the
+ * payload), and every total in it is a win. The same holds for `own`, the figures only the player sees.
  */
 export function shapeProfile(
   record: RankedRecord,
   totals: PlayerTotals,
   self: boolean,
-  losses?: OwnLosses
+  records: PlayerRecords,
+  losses?: OwnLosses,
+  own?: OwnFigures
 ): PlayerProfile {
   return {
     visible: true,
     self,
     ...record,
     totals,
+    records,
     ...(self && losses ? losses : {}),
+    ...(self && own ? { own } : {}),
   };
 }

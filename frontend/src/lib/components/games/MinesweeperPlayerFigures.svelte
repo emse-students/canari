@@ -14,13 +14,21 @@
   /**
    * THE ONE FIGURES SCREEN OF A MINESWEEPER PLAYER (owner, 2026-12-17: it replaces every older block of player figures):
    * the Stats tab of the Games page and the player page draw it, nothing else does. A hero card with the record and what
-   * it gained since the first ranked win, the tiles (ranks, wins, and - for the player alone - the games played and the
-   * rate), the totals over the ranked wins, and the last wins as bars with the record in gold. No average, no median
-   * (owner, 2026-12-16). What is drawn for another member is built only from keys the server sends them: nothing of a defeat.
-   * docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md.
+   * it gained since the first ranked win, the tiles (ranks, wins, and - for the player alone - the games played), the
+   * records (streaks, 3BV a second, and for the player the medians of their ten best), the totals (over EVERY ranked game
+   * for the player, over the wins for another member) and the last wins as bars with the record in gold.
+   *
+   * THE OWNER'S RULE (2026-12-26: "Pas les stats décourageant de jouer : je ne veux pas faire baisser ma moyenne"): no
+   * headline figure that one more game can visibly worsen. So records and bests only - no win rate, no running mean, no
+   * message of a lost streak, and a defeat appears once, as the best a lost game cleared. What is drawn for another
+   * member is built only from keys the server sends them: nothing of a defeat.
+   * docs/wiki/frontend/modules/minesweeper-stats.md, docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md.
    */
   const self = $derived(profile.self);
   const totals = $derived(profile.totals);
+  /** A server older than this build sends no records (rolling deploy): the tiles are then simply absent. */
+  const records = $derived(profile.records ?? { bestStreak: 0, bestBbbvPerSec: null });
+  const own = $derived(profile.own);
 
   /** What the record gained since the first ranked win; null when there is no first win, or no gain to show. */
   const gainMs = $derived.by(() => {
@@ -65,24 +73,85 @@
           },
         ]),
     { label: m.minesweeper_stats_won(), value: String(profile.won), sub: null },
-    // Only the player is ever told of their games played and their rate: the keys do not reach anyone else.
+    // Only the player is ever told of their games played: the key does not reach anyone else. No rate, ever: one
+    // more lost game would lower it.
     ...(profile.played === undefined
+      ? []
+      : [{ label: m.minesweeper_stats_played(), value: String(profile.played), sub: null }]),
+  ]);
+
+  /** The records: bests and the run in progress, never a mean. The current streak shows only from 2, and is never reset out loud. */
+  const recordTiles = $derived([
+    ...(records.bestStreak > 0
+      ? [
+          {
+            label: m.minesweeper_records_streak_best(),
+            value: String(records.bestStreak),
+            sub: m.minesweeper_records_streak_sub(),
+          },
+        ]
+      : []),
+    ...(own && own.currentStreak >= 2
+      ? [
+          {
+            label: m.minesweeper_records_streak_now(),
+            value: String(own.currentStreak),
+            sub: m.minesweeper_records_streak_sub(),
+          },
+        ]
+      : []),
+    ...(records.bestBbbvPerSec == null
       ? []
       : [
           {
-            label: m.minesweeper_stats_played(),
-            value: String(profile.played),
-            sub:
-              profile.winRate == null
-                ? null
-                : m.minesweeper_stats_games_rate({
-                    rate: String(Math.round(profile.winRate * 100)),
-                  }),
+            label: m.minesweeper_records_bbbv_best(),
+            value: m.minesweeper_records_bbbv_value({ rate: String(records.bestBbbvPerSec) }),
+            sub: m.minesweeper_records_bbbv_sub(),
           },
         ]),
-    ...(profile.lost === undefined
+    ...(own?.medianBestMs == null
+      ? []
+      : [
+          {
+            label: m.minesweeper_records_median_time(),
+            value: formatDurationMs(own.medianBestMs),
+            sub: null,
+          },
+        ]),
+    ...(own?.medianBestBbbvPerSec == null
+      ? []
+      : [
+          {
+            label: m.minesweeper_records_median_bbbv(),
+            value: m.minesweeper_records_bbbv_value({ rate: String(own.medianBestBbbvPerSec) }),
+            sub: null,
+          },
+        ]),
+    ...(own?.cleanestWinPercent == null
+      ? []
+      : [
+          {
+            label: m.minesweeper_records_clean(),
+            value: m.minesweeper_records_percent({ pct: String(own.cleanestWinPercent) }),
+            sub: m.minesweeper_records_clean_sub(),
+          },
+        ]),
+  ]);
+
+  /** The player's own lost or left games, once: how many, and the furthest one got. Never drawn for another member. */
+  const lossTiles = $derived([
+    ...(profile.lost === undefined || profile.lost === 0
       ? []
       : [{ label: m.minesweeper_stats_lost(), value: String(profile.lost), sub: null }]),
+    ...(own?.bestLossClearedPercent == null
+      ? []
+      : [
+          {
+            label: m.minesweeper_losses_furthest(),
+            value: m.minesweeper_records_percent({ pct: String(own.bestLossClearedPercent) }),
+            sub: m.minesweeper_losses_furthest_sub(),
+          },
+        ]),
   ]);
 
   const totalTiles = $derived([
@@ -96,7 +165,7 @@
     {
       label: m.minesweeper_totals_time(),
       value: formatPlayTime(totals.playTimeMs),
-      sub: m.minesweeper_totals_time_sub(),
+      sub: self ? m.minesweeper_totals_time_sub_self() : m.minesweeper_totals_time_sub(),
     },
     {
       label: m.minesweeper_totals_guesses(),
@@ -157,6 +226,21 @@
   {/each}
 </dl>
 
+{#if recordTiles.length > 0}
+  <h3 class="text-text-muted text-2xs mt-4 mb-1.5 font-bold">
+    {self ? m.minesweeper_records_title_self() : m.minesweeper_records_title_other()}
+  </h3>
+  <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="player-records">
+    {#each recordTiles as tile (tile.label)}
+      <div class="bg-cn-surface border-cn-border rounded-lg border px-3 py-2.5">
+        <dt class="text-text-muted text-xs">{tile.label}</dt>
+        <dd class="text-text-main font-mono text-lg font-bold tabular-nums">{tile.value}</dd>
+        {#if tile.sub}<dd class="text-text-muted text-2xs">{tile.sub}</dd>{/if}
+      </div>
+    {/each}
+  </dl>
+{/if}
+
 <h3 class="text-text-muted text-2xs mt-4 mb-1.5 font-bold">
   {self ? m.minesweeper_totals_title_self() : m.minesweeper_totals_title_other()}
 </h3>
@@ -176,6 +260,19 @@
       wins: String(totals.wins),
     })}
   </p>
+{/if}
+
+{#if lossTiles.length > 0}
+  <h3 class="text-text-muted text-2xs mt-4 mb-1.5 font-bold">{m.minesweeper_losses_title()}</h3>
+  <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3" data-testid="player-losses">
+    {#each lossTiles as tile (tile.label)}
+      <div class="bg-cn-surface border-cn-border rounded-lg border px-3 py-2.5">
+        <dt class="text-text-muted text-xs">{tile.label}</dt>
+        <dd class="text-text-main font-mono text-lg font-bold tabular-nums">{tile.value}</dd>
+        {#if tile.sub}<dd class="text-text-muted text-2xs">{tile.sub}</dd>{/if}
+      </div>
+    {/each}
+  </dl>
 {/if}
 
 {#if bars.length > 0}

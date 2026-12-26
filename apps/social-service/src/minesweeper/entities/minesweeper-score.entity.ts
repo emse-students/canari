@@ -133,6 +133,10 @@ export class MinesweeperScore {
   @Column({ type: 'boolean', nullable: true })
   allMinesFlagged!: boolean | null;
 
+  /** The 3BV of the board (the fewest clicks that clear it), read from the replay; NULL until read (migration 254). */
+  @Column({ type: 'int', nullable: true })
+  bbbv!: number | null;
+
   /** True when the board held a safe cell showing 8 ("Super 8"). NULL before. */
   @Column({ type: 'boolean', nullable: true })
   hasEight!: boolean | null;

@@ -20,6 +20,7 @@ export const MINESWEEPER_REFUSALS = {
   MINESWEEPER_MEDAL_NOT_EARNED: [400, 'A medal of the choice is not earned'],
   MINESWEEPER_MEDAL_STRIP_FULL: [400, 'The strip holds at most five medals'],
   MINESWEEPER_MEDAL_DUPLICATE: [400, 'A medal is named twice in the choice'],
+  MINESWEEPER_LOSS_INVALID: [400, 'The loss summary cannot be true of this board'],
   MINESWEEPER_NOT_BANNED: [404, 'That user is not banned'],
   MINESWEEPER_BAN_SELF: [400, 'You cannot ban yourself'],
   MINESWEEPER_REPLAY_NOT_KEPT: [404, 'No replay was kept for this score'],

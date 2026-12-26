@@ -77,7 +77,20 @@ get<MinesweeperPlayerProfile>('/api/minesweeper/users/:id/profile', (_req, { id 
       winsWithoutFlag: 2,
       fastestPace: 2.6,
     },
-    ...(self ? { played: 14, lost: 5, winRate: 9 / 14 } : {}),
+    records: { bestStreak: 4, bestBbbvPerSec: 3.4 },
+    ...(self
+      ? {
+          played: 14,
+          lost: 5,
+          own: {
+            currentStreak: 2,
+            medianBestMs: 71_000,
+            medianBestBbbvPerSec: 2.9,
+            cleanestWinPercent: 92,
+            bestLossClearedPercent: 78,
+          },
+        }
+      : {}),
   };
 });
 get<MinesweeperAchievementsView>('/api/minesweeper/achievements', () => ({
