@@ -340,6 +340,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
+	@bash .github/scripts/tests/authentik-compose-params.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs
 	@bun .github/scripts/tests/image-prod-deps.test.mjs
@@ -423,6 +424,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/image-scan-allowlist.test.mjs
 	@bash .github/scripts/tests/host-update-report.test.sh
 	@bash .github/scripts/tests/backup-report.test.sh
+	@bash .github/scripts/tests/backup-restore-test.test.sh
 	@bash .github/scripts/tests/backup-encryption.test.sh
 	@bash .github/scripts/tests/backup-recipient-install.test.sh
 	@bash .github/scripts/tests/backup-retention.test.sh

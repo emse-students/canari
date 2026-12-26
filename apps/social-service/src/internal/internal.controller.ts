@@ -33,6 +33,7 @@ import {
   ERASURE_SUCCESSOR_PARAM,
   eraseSocialRows,
   erasureSuccessor,
+  unknownErasureParams,
   keptPostMediaIds,
 } from './account-erasure';
 import type { EntityManager } from 'typeorm';
@@ -348,10 +349,21 @@ export class InternalController {
   async deleteUserData(
     @Param('userId') userId: string,
     @Headers('x-internal-secret') headerSecret: string,
-    @Query(ERASURE_SUCCESSOR_PARAM) successorParam?: unknown
+    @Query(ERASURE_SUCCESSOR_PARAM) successorParam?: unknown,
+    @Query() query?: unknown
   ) {
     assertInternalSecret(headerSecret);
     const who = userId.slice(0, 8);
+    const unknown = unknownErasureParams(query);
+    if (unknown.length > 0) {
+      // Refused before anything is erased: a newer core may carry a promise this build cannot keep.
+      this.logger.warn(
+        `[INTERNAL_DELETE] refused for user=${who}: unknown parameter(s) ${unknown
+          .map((k) => sanitizeLog(k).slice(0, 40))
+          .join(',')}`
+      );
+      throw new BadRequestException(internalAreaRefusal('ERASURE_PARAM_UNKNOWN'));
+    }
     const successor = erasureSuccessor(userId, successorParam);
     if (successor === undefined) {
       this.logger.warn(`[INTERNAL_DELETE] refused for user=${who}: a malformed successor`);

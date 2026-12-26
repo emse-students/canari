@@ -1,3 +1,4 @@
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
@@ -39,11 +40,12 @@ function loadRetentionRead(): { days: ServedRetention['days']; readAt: number } 
 
 function saveRetentionRead(read: { days: ServedRetention['days']; readAt: number }): void {
   if (typeof sessionStorage === 'undefined') return;
-  try {
-    sessionStorage.setItem(RETENTION_READ_KEY, JSON.stringify(read));
-  } catch {
-    /* quota / private mode */
-  }
+  guardedStorage(
+    'appVersionCheck',
+    'caching the retention read',
+    'the next load asks the server again',
+    () => sessionStorage.setItem(RETENTION_READ_KEY, JSON.stringify(read))
+  );
 }
 
 let lastCheck = $state<AppVersionCheckResult | null>(null);
@@ -85,15 +87,17 @@ function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
 
 function saveCachedServerInfo(info: NonNullable<ReturnType<typeof parseServerVersionInfo>>): void {
   if (typeof sessionStorage === 'undefined') return;
-  try {
-    // The WIRE shape, the one `loadCachedServerInfo` parses: see `serverVersionInfoToWire`.
-    sessionStorage.setItem(
-      CACHED_SERVER_VERSION_KEY,
-      JSON.stringify(serverVersionInfoToWire(info))
-    );
-  } catch {
-    /* quota / private mode */
-  }
+  guardedStorage(
+    'appVersionCheck',
+    'caching the server version',
+    'the next load asks the server again',
+    () =>
+      // The WIRE shape, the one `loadCachedServerInfo` parses: see `serverVersionInfoToWire`.
+      sessionStorage.setItem(
+        CACHED_SERVER_VERSION_KEY,
+        JSON.stringify(serverVersionInfoToWire(info))
+      )
+  );
 }
 
 /** Applies cached server metadata so gates can show before the network round-trip. */

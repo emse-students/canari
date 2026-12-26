@@ -61,7 +61,7 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
 
 **Built**: G-SEATS and G-DATEPRICE, in one pull request.
 
-- Migration `253_forms_seats_and_early_bird.sql` is purely additive (constant defaults, CHECKs that hold on every
+- Migration `255_forms_seats_and_early_bird.sql` is purely additive (constant defaults, CHECKs that hold on every
   existing row): it rewrites nothing and takes only a short lock.
 - One seat is one unit everywhere a row was counted: `countSeatsTaken` is a `SUM(seats)` under the form's row lock,
   `seatsFit` decides a join, the waiting list promotes by FREE SEATS and its head that does not fit BLOCKS the line (a

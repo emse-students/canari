@@ -72,6 +72,12 @@ import type { RevocationReason } from '../entities/revoked-device.entity';
 import { RefusalCode } from '../utils/refusal-codes';
 import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
 import { RouteParams } from '../common/route-params';
+import {
+  PruneDevicePrekeysBodyDto,
+  RegisterDeviceBodyDto,
+  RegisterPrekeysBodyDto,
+  UpdateDeviceMetadataBodyDto,
+} from './devices-bodies.dto';
 
 /**
  * Why a device cannot be handed a KeyPackage right now - and whether that is for ever.
@@ -337,25 +343,7 @@ export class DevicesController {
   @Post('mls/register-device')
   /** Registers a new device (KeyPackage + deviceId) on the server. */
   async registerDevice(
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      keyPackage: string;
-      /** ISO 8601, the package's own MLS lifetime end. Absent from clients older than 2026-09-16. */
-      notAfter?: unknown;
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /** What the device's last push registration came to - see `parsePushOutcome`. */
-      pushOutcome?: unknown;
-      /** What the OS lets notifications do - see `parseNotificationState`. Absent from old clients. */
-      notificationState?: unknown;
-      /** The "Mes notes" capability of the build (`parseSelfConversationVersion`). Absent from old clients. */
-      selfConversationVersion?: unknown;
-      /** The "composed titles" capability of the build (`parseComposedTitlesVersion`). Absent from every build before E2c. */
-      composedTitlesVersion?: unknown;
-    },
+    @Body() body: RegisterDeviceBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     // IDENTITIES, not query values: this path creates a KeyPackage and a `pending` membership in
@@ -568,7 +556,7 @@ export class DevicesController {
   @Post('mls/register-device/prekeys')
   /** Bulk-uploads one-time prekeys for the current device. */
   async registerDevicePrekeys(
-    @Body() body: { userId: string; deviceId: string; keyPackages: unknown },
+    @Body() body: RegisterPrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const userId = sanitizeQueryValue(body.userId, 'userId');
@@ -645,18 +633,7 @@ export class DevicesController {
   async updateDeviceMetadata(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body()
-    body: {
-      deviceName?: string;
-      deviceOs?: string;
-      deviceAppVersion?: string;
-      /**
-       * What the OS lets notifications do - `parseNotificationState`. Sent when the state CHANGES
-       * (a permission answered, a switch flipped in the settings), so the daily count does not
-       * read a stale one until the next unlock.
-       */
-      notificationState?: unknown;
-    },
+    @Body() body: UpdateDeviceMetadataBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeUserId = sanitizeQueryValue(userId, 'userId');
@@ -1057,7 +1034,7 @@ export class DevicesController {
   async pruneDevicePrekeys(
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
-    @Body() body: { ids: unknown },
+    @Body() body: PruneDevicePrekeysBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ status: string; deleted: number }> {
     const safeUserId = sanitizeQueryValue(userId, 'userId');

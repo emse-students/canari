@@ -206,13 +206,15 @@
         associationId,
         getAssociation
       );
-    } catch {
-      // Ignore - the user may belong to none, which simply means personal forms only.
+    } catch (error) {
+      // The user may belong to none (personal forms only), but a failed read looks the same: say so.
+      Log.w('forms', 'managed associations not loaded - personal forms only', error);
     }
     try {
       formations = await fetchFormations();
-    } catch {
+    } catch (error) {
       // The formation criterion offers nothing, and says so. Every other criterion still works.
+      Log.w('forms', 'formations not loaded - the formation criterion offers nothing', error);
     }
   });
 

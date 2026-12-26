@@ -3,6 +3,8 @@
   import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import AnswerReview from './AnswerReview.svelte';
+  import { reviewStatusClass, reviewStatusLabel } from '$lib/forms/answerReview';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { reportClipped } from '$lib/actions/reportClipped';
@@ -13,6 +15,7 @@
     downloadFormAnswerFile,
     fileAnswerWords,
     type FormItem,
+    type ReviewStatus,
     type Submission,
   } from '$lib/forms/api';
   import { FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
@@ -124,6 +127,16 @@
       submissions.map((sub) => [sub.id, answeredItems(items ?? [], sub.answers, words, sub.lines)])
     );
   });
+
+  /**
+   * The reviews just saved, by submission id: what the pill and the panel read before the list is
+   * fetched again. A manager's review is drawn on every NAMED form and never on an anonymous one
+   * (the server refuses it there, `answer-review.ts`).
+   */
+  let reviews = $state<Record<string, { status: ReviewStatus | null; note: string | null }>>({});
+  const reviewable = $derived(!anonymous);
+  const reviewOf = (sub: Submission) =>
+    reviews[sub.id] ?? { status: sub.reviewStatus ?? null, note: sub.reviewNote ?? null };
 
   /** The file being downloaded, so its control can say so. */
   let downloadingFileId = $state<string | null>(null);
@@ -244,6 +257,20 @@
   {/if}
 {/snippet}
 
+{#snippet reviewPill(sub: Submission)}
+  {@const review = reviewOf(sub)}
+  {#if review.status}
+    <span
+      class="ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap {reviewStatusClass(
+        review.status
+      )}"
+      data-testid="review-pill"
+    >
+      {reviewStatusLabel(review.status)}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet submitter(sub: Submission)}
   {#if isGuestAnswer(sub, anonymous)}
     {@const given = guestShownName(sub)}
@@ -260,6 +287,7 @@
   {:else}
     {submitterName(sub)}
   {/if}
+  {@render reviewPill(sub)}
 {/snippet}
 
 <!-- Disabled, rather than absent, when the panel holds nothing new: the control keeps its place in
@@ -270,9 +298,8 @@
     size="compact"
     icon
     onclick={() => toggle(sub.id)}
-    disabled={panelAddsNothing(answered, drawn, (itemId) =>
-      clippedCells.has(cellKey(sub.id, itemId))
-    )}
+    disabled={!reviewable &&
+      panelAddsNothing(answered, drawn, (itemId) => clippedCells.has(cellKey(sub.id, itemId)))}
     aria-expanded={expanded[sub.id] === true}
     aria-label={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
     title={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
@@ -351,6 +378,18 @@
         </div>
       {/each}
     </dl>
+  {/if}
+  {#if reviewable}
+    {@const review = reviewOf(sub)}
+    {#key sub.id}
+      <AnswerReview
+        {formId}
+        submissionId={sub.id}
+        status={review.status}
+        note={review.note}
+        onSaved={(saved) => (reviews = { ...reviews, [sub.id]: saved })}
+      />
+    {/key}
   {/if}
 {/snippet}
 

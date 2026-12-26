@@ -419,7 +419,11 @@ export class MailSession {
       token = parseAuth(await this.soap.call(authRequest(name, password))).token;
     } catch (err) {
       if (epoch !== this.epoch) throw superseded();
-      throw this.settle(classifyMailFailure(err, 'auth'), name);
+      const failure = classifyMailFailure(err, 'auth');
+      // The reading of D8 (docs/wiki/mail-client-transport.md): the fault code Partage answers to a
+      // sign-in for a mailbox that is gone. No address, no password.
+      Log.i('MAIL', `the AuthRequest was answered ${failure.code} (${failure.kind})`);
+      throw this.settle(failure, name);
     }
     if (epoch !== this.epoch) {
       await this.endQuietly(token);

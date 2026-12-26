@@ -27,7 +27,7 @@ const SUBMITTER_FIELDS = [
   'createdAt',
   // When the respondent last changed the answer (migration 166): the managers' "modifiee le".
   'editedAt',
-  // The seats the answer takes, the guests' names and the early-bird percent it was charged (migration 253).
+  // The seats the answer takes, the guests' names and the early-bird percent it was charged (migration 255).
   'seats',
   'seatNames',
   'earlyBirdPercent',
@@ -53,6 +53,10 @@ const MANAGER_FIELDS = [
   // waited became a registration - what the manager's list draws the line and its promotions from.
   'waitlistOrder',
   'promotedAt',
+  // The manager's own review (migration 252, `answer-review.ts`): about a person, so only here.
+  'reviewStatus',
+  'reviewNote',
+  'reviewedAt',
 ] as const;
 
 export type SubmitterSubmissionView = Pick<Submission, (typeof SUBMITTER_FIELDS)[number]>;

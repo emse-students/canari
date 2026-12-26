@@ -152,7 +152,7 @@ export const QUOTA_COUNTED_SQL = `(
  * (the row being written or edited, which must not count against itself). One scan of the form's
  * answers; `itemIds` keeps the lateral expansion to the limited questions only.
  *
- * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 253): one answer names one option
+ * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 255): one answer names one option
  * for its whole party, so a party of three taking an option takes three places of it
  * (`seats-and-early-bird.ts`; a per-guest menu is not built). One seat is the old count of rows.
  */

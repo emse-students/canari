@@ -141,7 +141,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     // A seeded row naming a request was issued to the form's Business ('vendor'), as `submit` writes.
     const rows: Row[] = opts.rows.map((row) => ({
       lydiaVendorToken: row.stripeSessionId || row.paymentRequestId ? 'vendor' : null,
-      // One seat, as every answer before migration 253 (the column is never null).
+      // One seat, as every answer before migration 255 (the column is never null).
       seats: 1,
       ...row,
     }));
@@ -301,7 +301,7 @@ describe('FormsService - the seat a pending payment holds', () => {
         async ({ where }: { where: Record<string, unknown>[] }) =>
           rows.filter((r) => matches(r, where)).length
       ),
-      // The seats counted by SUM (migration 253): a row with no `seats` is one seat.
+      // The seats counted by SUM (migration 255): a row with no `seats` is one seat.
       sum: jest.fn(async (_column: string, where: Record<string, unknown>[]) =>
         rows.filter((r) => matches(r, where)).reduce((n, r) => n + ((r as any).seats ?? 1), 0)
       ),

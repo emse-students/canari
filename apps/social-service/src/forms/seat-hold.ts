@@ -320,7 +320,7 @@ export async function countSeatsTaken(
   formId: string,
   exceptUserId?: string | null
 ): Promise<number> {
-  // The SUM of seats (migration 253, `seats-and-early-bird.ts`), never a count of rows.
+  // The SUM of seats (migration 255, `seats-and-early-bird.ts`), never a count of rows.
   const answers = (await manager.sum(Submission, 'seats', seatHoldingWhere(formId))) ?? 0;
   return answers + (await countLiveSeatHolds(manager, formId, exceptUserId));
 }

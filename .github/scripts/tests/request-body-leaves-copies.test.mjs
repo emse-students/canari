@@ -52,4 +52,15 @@ for (const app of APPS) {
     }
   }
 }
+// An app whose bodies are ALL classes keeps it so: its `untyped` list is empty for good (a new inline
+// or `unknown` body would be invisible to the leaf guard and to the pipe's whitelist).
+for (const app of ['chat-delivery-service', 'core-service', 'media-service']) {
+  const baseline = JSON.parse(
+    readFileSync(join(ROOT, 'apps', app, 'src', 'request-body-leaves.baseline.json'), 'utf8')
+  );
+  if (baseline.untyped.length > 0) {
+    console.error(`${app}: request-body-leaves.baseline.json lists untyped bodies (${baseline.untyped.join(', ')}): give each a class`);
+    process.exit(1);
+  }
+}
 console.log(`request-body-leaves: ${APPS.length} identical copies`);

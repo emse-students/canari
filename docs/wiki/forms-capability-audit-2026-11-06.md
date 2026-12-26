@@ -297,7 +297,7 @@ Impact = how many of the section-3 use cases it unblocks. Effort S < 1 day, M 2-
 | 10 | **G-SEATS** a +1 counted as a seat (a ticket quantity that counts toward `maxSubmissions`, with one name per seat) | ticketing, gala (2) | M-L: capacity counts `seats` not rows (migration: `submissions.seats int default 1`), every capacity read changes | payments/over-booking |
 | 11 | G-SECTIONS pages and "go to section"; conditions on a grid answer | long trips/recruitment forms (2) | M: a `section` item type + client paging; server unchanged (visibility already judged) | low |
 | 12 | G-DATEPRICE early-bird (a `date` dimension: before/after an instant, judged on the DB clock at submit) | ticketing, gala (2) | M: `pricing/*` new criterion, both sides | payments: a late payment of an early-bird answer keeps its price (the row's) |
-| 13 | G-REVIEW status/notes/tags per answer for managers | recruitment (1, high value there) | M: migration (`submissions.reviewStatus`, a notes table) | privacy (notes about people: register of processing) |
+| 13 | **G-REVIEW (BUILT 2026-12-25, [forms](frontend/modules/forms-answer-review.md), status and one note, no tags)** status/notes/tags per answer for managers | recruitment (1, high value there) | M: migration (`submissions.reviewStatus`, a notes table) | privacy (notes about people: register of processing) |
 | 14 | G-PROMO codes | ticketing, merch (2) | L: codes table, usage counts under lock, refusal codes | payments + abuse |
 | 15 | G-DATE / G-TIME question types | trips, sign-ups (2) | S | low |
 | 16 | G-CONFIRM an organiser-written confirmation text shown after submit (and a push to members) | all paid forms | S-M (text on the form, rendered by both success pages) | low; e-mail stays out (PP2) |

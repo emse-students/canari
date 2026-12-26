@@ -1,0 +1,39 @@
+{
+  "_doc": "The page-to-shell method table of the six Android bridges (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariCall). One contract, three readers: the shim assets/canari-bridges.js (androidBridgesTransport.test.ts), the Kotlin table bridge/PageBridgeTable.kt and its JVM test PageBridgeTest, and the text of MainActivity's dispatch (the same test). 'args' are the JSON argument types in order (string, int, bool); 'ask' is a request answered by the shell (carries an id); 'internal' is sent by the shim itself, never called by a page.",
+  "port": "canariBridge",
+  "bridges": {
+    "canariTheme": {
+      "set": { "args": ["string"] },
+      "setStatusBarHidden": { "args": ["bool"] },
+      "setGround": { "args": ["string"] }
+    },
+    "canariGestures": {
+      "setRightBand": { "args": ["int", "int"] },
+      "clearRightBand": { "args": [] },
+      "setLeftBand": { "args": ["int", "int"] },
+      "clearLeftBand": { "args": [] }
+    },
+    "canariBack": {
+      "setOverlayDepth": { "args": ["int"] }
+    },
+    "canariAudio": {
+      "hello": { "args": [], "internal": true },
+      "pullMediaVolume": { "args": [] }
+    },
+    "canariOrientation": {
+      "set": { "args": ["string"] }
+    },
+    "canariCall": {
+      "start": { "args": ["string"] },
+      "update": { "args": ["string"] },
+      "stop": { "args": ["string", "string"] },
+      "askFocus": { "args": ["string", "string"] },
+      "ringStart": { "args": ["string"] },
+      "ringStop": { "args": ["string", "string"] },
+      "dndRegrantAnswered": { "args": ["string"] },
+      "openCallChannelSettings": { "args": [] },
+      "pageLoaded": { "args": [] },
+      "isDndRegrantOwed": { "args": [], "ask": true }
+    }
+  }
+}

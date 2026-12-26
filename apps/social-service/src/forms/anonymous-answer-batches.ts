@@ -151,6 +151,12 @@ export const SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET: readonly string[] = [
   'seats',
   'seatNames',
   'earlyBirdPercent',
+  // A manager's review (G-REVIEW) is refused on an anonymous form (`FORM_REVIEW_ANONYMOUS`): no joined
+  // answer is ever reviewed, and a status would single one answer out.
+  'reviewStatus',
+  'reviewNote',
+  'reviewedBy',
+  'reviewedAt',
 ];
 
 /**

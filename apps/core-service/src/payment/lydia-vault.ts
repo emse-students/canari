@@ -54,8 +54,6 @@ const TIMEOUT_MS = 10_000;
  */
 export class LydiaVault {
   private readonly logger = new Logger(LydiaVault.name);
-  /** The vault refused the seed because a private-only row exists; cleared when a read shows a public token. */
-  private seedRefusedForRow = false;
 
   private config() {
     return { ...internalSocialRequestConfig(), timeout: TIMEOUT_MS };
@@ -73,44 +71,6 @@ export class LydiaVault {
     };
   }
 
-  /**
-   * The Provider pair, healed: when the vault ANSWERS that it holds no public token and the legacy
-   * `LYDIA_PROVIDER_*` environment carries one, the pair is seeded (the vault decides under its lock and
-   * never replaces a held row) and returned. The accusing line is logged by the ONE caller whose seed wrote.
-   * A refusal because a private-only row exists is remembered (one ERROR, no re-seed per call). The decision rests on a vault answer, never on a boot
-   * call: a 404 from a not-yet-rolled social-service replica or a transport failure THROWS here (it is
-   * not "empty") and ends nothing, so the next read - a payment, the daily check, the admin screen -
-   * asks again. Every reader of the pair goes through this one method.
-   */
-  async healedProviderPair(): Promise<LydiaProviderCredentials> {
-    const held = await this.providerPair();
-    if (held.providerToken) {
-      this.seedRefusedForRow = false;
-      return held;
-    }
-    const publicToken = process.env.LYDIA_PROVIDER_TOKEN?.trim();
-    if (!publicToken || this.seedRefusedForRow) return held;
-    const privateToken = process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || null;
-    const written = await this.seedProviderPair(publicToken, privateToken, 'seed');
-    if (written) {
-      this.logger.error(
-        '[LYDIA-CREDENTIALS] the vault held no Provider public token: seeded it from the legacy environment pair - paste it on Admin > Plateforme and remove the environment lines'
-      );
-      return { providerToken: publicToken, providerPrivateToken: privateToken };
-    }
-    const after = await this.providerPair();
-    if (!after.providerToken) {
-      // A DEFINITE answer: a row exists (a private token pasted alone) but no public one, and the
-      // vault never pairs the env public token with another Provider's private one. Do not re-ask on
-      // every call; an admin pasting the public token (seen by the next read) clears this.
-      this.seedRefusedForRow = true;
-      this.logger.error(
-        '[LYDIA-CREDENTIALS] the vault holds a Provider private token but no public one, and refuses the environment seed: Lydia payments are OFF until an admin pastes the public token on Admin > Plateforme'
-      );
-    }
-    return after;
-  }
-
   /** Stores (replaces) a Provider credential an admin pasted. */
   async storeProvider(
     kind: VaultProviderStatus['kind'],
@@ -124,21 +84,6 @@ export class LydiaVault {
       { kind, value, actor, ...(check ? { check } : {}) },
       this.config()
     );
-  }
-
-  /** Seeds an EMPTY vault with the pair (both or none, never replacing); whether it was written. */
-  async seedProviderPair(
-    publicToken: string,
-    privateToken: string | null,
-    actor: string
-  ): Promise<boolean> {
-    this.logger.debug('[LYDIA-CREDENTIALS] seeding the Provider pair');
-    const { data } = await axios.post<{ written: boolean }>(
-      internalLydiaCredentialsUrl('provider-seed'),
-      { publicToken, ...(privateToken ? { privateToken } : {}), actor },
-      this.config()
-    );
-    return data?.written === true;
   }
 
   /** Whether an association holds the Business of this vendor token. */

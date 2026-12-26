@@ -318,8 +318,9 @@
       void loadOrderedCells(id, stored);
       try {
         formations = await fetchFormations();
-      } catch {
+      } catch (error) {
         // The formation criterion offers nothing, and says so. Every other criterion still works.
+        Log.w('forms', 'formations not loaded - the formation criterion offers nothing', error);
       }
     } catch (e: unknown) {
       console.warn(`[forms-editor] form ${id} not loaded: ${e}`);

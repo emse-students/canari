@@ -43,17 +43,17 @@ export class Form {
   maxSubmissions: number;
 
   /**
-   * How many seats ONE answer may take (migration 253, `seats-and-early-bird.ts`): 1 = one seat per
+   * How many seats ONE answer may take (migration 255, `seats-and-early-bird.ts`): 1 = one seat per
    * answer, as every form was. Capacity counts the SUM of seats.
    */
   @Column({ type: 'smallint', default: 1 })
   maxSeatsPerAnswer: number;
 
-  /** The instant the early-bird price ends (migration 253); with `earlyBirdPercent`, both or neither. */
+  /** The instant the early-bird price ends (migration 255); with `earlyBirdPercent`, both or neither. */
   @Column({ type: 'timestamptz', nullable: true })
   earlyBirdEndsAt: Date | null;
 
-  /** The early-bird discount on the whole answer total, in percent (migration 253). */
+  /** The early-bird discount on the whole answer total, in percent (migration 255). */
   @Column({ type: 'smallint', nullable: true })
   earlyBirdPercent: number | null;
 

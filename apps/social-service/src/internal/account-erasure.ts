@@ -174,8 +174,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'document_reviewer_grants.userId': { action: 'delete' },
   'read_grants.user_id': { action: 'delete' },
-  // The named reader's switch "voit les commentaires" (migration 132): theirs, gone with them.
-  'read_grant_readers.user_id': { action: 'delete' },
   // The claim already turned the legacy row into a `user_tags` row (deleted above); what is left is
   // the name it was matched on, which is the last nominative trace.
   'legacy_cotisations.claimedByUserId': { action: 'delete' },
@@ -249,9 +247,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
-  // The names of the OTHER guests a member typed for their seats (migration 253): third parties' names
+  // The names of the OTHER guests a member typed for their seats (migration 255): third parties' names
   // kept with the member's answer, so they go with the account; the seat count stays (`seats`).
   'submissions.seatNames': { action: 'delete', via: 'userId' },
+  // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
+  // answered, so it goes with their account, answer by answer; the manager who wrote it is
+  // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
+  'submissions.reviewStatus': { action: 'delete', via: 'userId' },
+  'submissions.reviewNote': { action: 'delete', via: 'userId' },
+  'submissions.reviewedAt': { action: 'delete', via: 'userId' },
+  'submissions.reviewedBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -326,7 +331,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'content_reports.reviewedBy': { action: 'anonymise' },
   'content_reports.reportedUserId': { action: 'anonymise' },
   'read_grants.granted_by': { action: 'anonymise' },
-  'read_grant_readers.updated_by': { action: 'anonymise' },
   // WP-PIN (migration 127): a pin is the space's promotion, not the pinner's - it stays, unsigned.
   'post_space_pins.pinned_by': { action: 'anonymise' },
   'read_grant_journal.user_id': { action: 'anonymise' },
@@ -1070,7 +1074,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL,
+           "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
+           WHERE "userId" = $1`,
+  },
+  {
+    label: 'submissions_reviewed_by',
+    sql: `UPDATE submissions SET "reviewedBy" = $2 WHERE "reviewedBy" = $1`,
   },
   {
     label: 'submissions_settled_by',
@@ -1876,6 +1886,23 @@ export function jsonStringLikePattern(userId: string): string {
  * `ERASURE_SUCCESSOR_PARAM`): the account an Alumni duplicate was merged into (D52).
  */
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
+
+/**
+ * Every query parameter the erasure call understands. A name outside this list is REFUSED
+ * ({@link unknownErasureParams}): during a deploy where core-service is ahead of this service, a
+ * parameter that carries a promise (like the successor, which moves money) would otherwise be
+ * ignored by a 200 that anonymised what it was meant to move. Add a name here in the same change
+ * that makes the route act on it.
+ */
+export const ERASURE_KNOWN_PARAMS: readonly string[] = [ERASURE_SUCCESSOR_PARAM];
+
+/** The names in an erasure call's query that {@link ERASURE_KNOWN_PARAMS} does not list. */
+export function unknownErasureParams(query: unknown): string[] {
+  if (query === null || typeof query !== 'object') return [];
+  return Object.keys(query as Record<string, unknown>).filter(
+    (k) => !ERASURE_KNOWN_PARAMS.includes(k)
+  );
+}
 
 /**
  * The successor an erasure call names: null when it names none, the id when it names another live

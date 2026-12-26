@@ -4,7 +4,7 @@
  * form starts from the served reach, a changed and complete reach is sent, an incomplete one holds
  * the save, and an untouched one is never named - absent leaves the stored reach alone.
  */
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import EditPostForm from './EditPostForm.svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
@@ -40,11 +40,18 @@ vi.mock('$lib/associations/api', async (orig) => ({
   listLinkableValidatedCalendarEvents: () => Promise.resolve([]),
 }));
 
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
+
 afterAll(adoptTransitionAnimations());
 
 const mounted: Record<string, unknown>[] = [];
 
+beforeEach(() => signInForOwedWrites('user-a'));
+
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   updatePost.mockClear();

@@ -1,5 +1,5 @@
--- Migration 253: SEATS PER ANSWER AND AN EARLY-BIRD PRICE (G-SEATS, G-DATEPRICE; owner, 2026-12-25;
--- docs/wiki/frontend/modules/forms-seats-earlybird-instalments.md). (251 and 252 are held by other changes: a gap is harmless.)
+-- Migration 255: SEATS PER ANSWER AND AN EARLY-BIRD PRICE (G-SEATS, G-DATEPRICE; owner, 2026-12-25;
+-- docs/wiki/frontend/modules/forms-seats-earlybird-instalments.md). (251 to 254 are held by other changes: a gap is harmless.)
 --
 -- `forms."maxSeatsPerAnswer"`: how many seats ONE answer may take (1 = today's form, the default every existing form keeps).
 -- `forms."earlyBirdEndsAt"` / `forms."earlyBirdPercent"`: an early-bird discount on the whole answer total until an instant;
@@ -23,10 +23,10 @@ SET lock_timeout = '5s';
 
 BEGIN;
 
-ALTER TABLE forms ADD COLUMN IF NOT EXISTS "maxSeatsPerAnswer" smallint NOT NULL DEFAULT 1;
+ALTER TABLE forms ADD COLUMN IF NOT EXISTS "maxSeatsPerAnswer" smallint NOT NULL DEFAULT '1';
 ALTER TABLE forms ADD COLUMN IF NOT EXISTS "earlyBirdEndsAt" timestamptz;
 ALTER TABLE forms ADD COLUMN IF NOT EXISTS "earlyBirdPercent" smallint;
-ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "seats" smallint NOT NULL DEFAULT 1;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "seats" smallint NOT NULL DEFAULT '1';
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "seatNames" jsonb;
 ALTER TABLE submissions ADD COLUMN IF NOT EXISTS "earlyBirdPercent" smallint;
 

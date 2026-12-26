@@ -1,8 +1,8 @@
 /**
  * THE LYDIA CREDENTIALS VAULT AGAINST A REAL POSTGRESQL (migration 244).
  *
- * What the SQL-text fake of `lydia-credentials.service.spec.ts` cannot prove: that a second seed
- * replaces no row (and that four simultaneous seeds write once), that webhooks and checks are FOLDED
+ * What the SQL-text fake of `lydia-credentials.service.spec.ts` cannot prove: that webhooks and checks
+ * are FOLDED
  * (N identical messages leave ONE row with a count, so a repeated message neither grows the table
  * nor pushes the manual validation off the account's screen), that the per-kind read is bounded, that
  * a verdict is bound to the key it ran on, and that the daily check is claimed once per period from
@@ -32,7 +32,7 @@ const ASSO = '00000000-0000-4000-8000-0000000002a1';
 const VENDOR = 'vendor-token-of-the-vault-it';
 const migration = (name: string) => readFileSync(join(__dirname, '../migrations', name), 'utf8');
 
-maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)', () => {
+maybe('Lydia credentials vault: folded journal, one claim (PostgreSQL)', () => {
   const schema = `lydia_vault_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let ds: DataSource;
@@ -95,30 +95,6 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
   };
 
   const count = async (sql: string): Promise<number> => Number((await ds.query(sql))[0].n);
-
-  it('a second seed replaces no row, and four simultaneous seeds write once', async () => {
-    await ds.query(`DELETE FROM lydia_platform_credentials`);
-    const results = await Promise.all(
-      [1, 2, 3, 4].map((i) => vault.seedProviderPair(`env-public-${i}`, `env-private-${i}`, 'seed'))
-    );
-    expect(results.filter(Boolean)).toHaveLength(1);
-    const first = await vault.providerPair();
-    await expect(vault.seedProviderPair('later-public', 'later-private', 'seed')).resolves.toBe(
-      false
-    );
-    await expect(vault.providerPair()).resolves.toEqual(first);
-    expect(await count(`SELECT count(*) AS n FROM lydia_platform_credentials`)).toBe(2);
-  });
-
-  it('a pasted public token is never paired with the env private token', async () => {
-    await ds.query(`DELETE FROM lydia_platform_credentials`);
-    await vault.setProvider('provider_public', 'pasted-public', 'admin-1', 'ok');
-    await expect(vault.seedProviderPair('env-public', 'env-private', 'seed')).resolves.toBe(false);
-    await expect(vault.providerPair()).resolves.toEqual({
-      providerToken: 'pasted-public',
-      providerPrivateToken: null,
-    });
-  });
 
   it('N identical webhooks leave ONE row per event, and the manual validation stays on screen', async () => {
     await appendLydiaAccountEvent(ds.manager, {

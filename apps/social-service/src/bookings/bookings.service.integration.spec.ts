@@ -177,7 +177,7 @@ maybe('BookingsService against PostgreSQL (WP-B3)', () => {
     await createNotificationPreferenceTable((sql) => q(sql));
     await q(
       `CREATE TABLE associations (id uuid PRIMARY KEY, name varchar, archived boolean NOT NULL DEFAULT false,
-         "logoUrl" varchar, "logoMediaId" uuid)`
+         "logoUrl" varchar, "logoMediaId" uuid, type varchar NOT NULL DEFAULT 'association')`
     );
     // The profile columns the campus predicate reads (`reader-spaces.ts`). Every account of this
     // file is an ICM Saint-Etienne student unless a test says otherwise, and every association

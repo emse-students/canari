@@ -23,6 +23,22 @@ import { EntityManager, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { IsString, MaxLength } from 'class-validator';
 import Redis from 'ioredis';
+import {
+  AcquireAddLockPushBodyDto,
+  BlindBannerBodyDto,
+  ChannelReadPushBodyDto,
+  CommitsPushBodyDto,
+  KeyGroupBasePushBodyDto,
+  KeyGroupJoinPushBodyDto,
+  MailCheckBodyDto,
+  MembershipActivePushBodyDto,
+  PushUnavailableBodyDto,
+  RefreshPushTokenBodyDto,
+  RegisterPushTokenBodyDto,
+  ReleaseAddLockPushBodyDto,
+  SendMessagePushBodyDto,
+  SendWelcomeAndCommitPushBodyDto,
+} from './push-bodies.dto';
 import { PushToken } from '../entities/push-token.entity';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { KeyPackage } from '../entities/key-package.entity';
@@ -440,7 +456,7 @@ export class PushController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/push/unavailable')
   reportPushUnavailable(
-    @Body() body: { deviceId: string; platform?: string; reason?: string },
+    @Body() body: PushUnavailableBodyDto,
     @Headers('x-user-id') userIdRaw: string
   ): { recorded: true } {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
@@ -644,18 +660,7 @@ export class PushController {
    */
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Post('mls/push/blind-banner')
-  reportBlindBanner(
-    @Body()
-    body: {
-      userId?: string;
-      deviceId?: string;
-      channelId?: unknown;
-      platform?: unknown;
-      missing?: unknown;
-      held?: unknown;
-      refused?: unknown;
-    }
-  ): { recorded: true } {
+  reportBlindBanner(@Body() body: BlindBannerBodyDto): { recorded: true } {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -698,7 +703,7 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Post('mls/push/channel-read')
   async markChannelReadForPush(
-    @Body() body: { userId?: string; deviceId?: string; channelId?: unknown; at?: unknown }
+    @Body() body: ChannelReadPushBodyDto
   ): Promise<{ at: number | null }> {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
@@ -754,17 +759,7 @@ export class PushController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/push/register')
   async registerPushToken(
-    @Body()
-    body: {
-      token: string;
-      deviceId: string;
-      platform?: string;
-      voipToken?: string | null;
-      locale?: string;
-      wake?: boolean;
-      wakeVersion?: number;
-      groupCallVersion?: number;
-    },
+    @Body() body: RegisterPushTokenBodyDto,
     @Headers('x-user-id') userIdRaw: string,
     @Headers('x-session-id') sessionIdRaw?: string
   ) {
@@ -1330,7 +1325,7 @@ export class PushController {
   @Post('mls/push/mail-check')
   @HttpCode(200)
   async setMailCheck(
-    @Body() body: { deviceId?: string; subscribed?: unknown },
+    @Body() body: MailCheckBodyDto,
     @Headers('x-user-id') userIdRaw: string
   ): Promise<{ subscribed: boolean }> {
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
@@ -1375,7 +1370,7 @@ export class PushController {
   @Post('mls/push/refresh-token')
   async refreshPushTokenViaSecret(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; token?: string; voipToken?: string }
+    @Body() body: RefreshPushTokenBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1441,7 +1436,7 @@ export class PushController {
   @Post('mls/push/membership-active')
   async markMembershipActivePush(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; groupId: string }
+    @Body() body: MembershipActivePushBodyDto
   ) {
     // `sanitizeIdentityValue` for the two that get STORED: this door creates an `active`
     // membership from nothing, which is the shape of the 2026-08-27 placeholder defect, and it
@@ -1476,7 +1471,7 @@ export class PushController {
   @Post('mls/push/acquire-add-lock')
   async acquireAddLockPush(
     @Headers('authorization') authHeader: string,
-    @Body() body: { userId: string; deviceId: string; groupId: string }
+    @Body() body: AcquireAddLockPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1495,8 +1490,7 @@ export class PushController {
   @Delete('mls/push/release-add-lock')
   async releaseAddLockPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: { userId: string; deviceId: string; groupId: string; token?: string; owed?: unknown }
+    @Body() body: ReleaseAddLockPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1587,20 +1581,7 @@ export class PushController {
   @Post('mls/push/send-welcome-and-commit')
   async sendWelcomeAndCommitPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      targetUserId: string;
-      targetDeviceId: string;
-      welcomePayload: string;
-      ratchetTreePayload?: string;
-      commitPayload: string;
-      baseEpoch: number;
-      /** The external-join base of the epoch this commit creates (COMM-22), base64. */
-      groupInfo?: string;
-    }
+    @Body() body: SendWelcomeAndCommitPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1797,13 +1778,7 @@ export class PushController {
   @Post('mls/push/commits')
   async getCommitsPush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      sinceEpoch: number;
-    }
+    @Body() body: CommitsPushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1831,7 +1806,7 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Throttle({ default: { limit: KEY_GROUP_PUSH_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/push/key-group-base')
-  async getKeyGroupBasePush(@Body() body: { userId: string; deviceId: string; groupId: string }) {
+  async getKeyGroupBasePush(@Body() body: KeyGroupBasePushBodyDto) {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
@@ -1849,23 +1824,13 @@ export class PushController {
   @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
   @Throttle({ default: { limit: KEY_GROUP_PUSH_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Post('mls/push/key-group-join')
-  async submitKeyGroupJoinPush(
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      baseEpoch: number;
-      proto: string;
-      groupInfo?: string;
-    }
-  ) {
+  async submitKeyGroupJoinPush(@Body() body: KeyGroupJoinPushBodyDto) {
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');
     return this.messagingService.submitKeyGroupJoinForPush(
       {
-        groupId: body.groupId ?? '',
+        groupId: (body.groupId as string | undefined) ?? '',
         deviceId,
         senderId: userId,
         baseEpoch: body.baseEpoch,
@@ -1886,16 +1851,7 @@ export class PushController {
   @Post('mls/push/send')
   async sendMessagePush(
     @Headers('authorization') authHeader: string,
-    @Body()
-    body: {
-      userId: string;
-      deviceId: string;
-      groupId: string;
-      proto: string;
-      messageId?: string;
-      silent?: boolean;
-      durable?: boolean;
-    }
+    @Body() body: SendMessagePushBodyDto
   ) {
     const userId = sanitizeQueryValue(body.userId ?? '', 'userId');
     const deviceId = sanitizeQueryValue(body.deviceId ?? '', 'deviceId');

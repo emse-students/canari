@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { Log } from '$lib/utils/Log';
 import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
@@ -1493,6 +1494,12 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
     _noNetworkSpellFailure &&
     (_noNetworkSpellSuspended ? !isAppOnScreen() : connectivity.browserReportsNoNetwork())
   ) {
+    // THE BROWSER'S WORD ALONE HOLDS THIS SPELL, so a refused caller asks the app for the proof it can
+    // make: one probe (single-flight, bounded). A stale `navigator.onLine === false` with the server
+    // back would otherwise hold every caller until an `online` event or a foreground that may never
+    // come, because a refused caller sends nothing that could answer. A suspension spell is ended by
+    // the foreground edge and is not asked about here.
+    if (!_noNetworkSpellSuspended) connectivity.requestProbeDespiteBrowser('refresh held');
     if (!_refreshHeldForNoNetwork) {
       _refreshHeldForNoNetwork = true;
       alog(
@@ -2506,8 +2513,8 @@ export async function hasStoredSession(): Promise<boolean> {
       try {
         await recoverSessionWithoutSavedUser();
         uid = currentUserId();
-      } catch {
-        /* cookie absent or expired */
+      } catch (error) {
+        Log.d('auth', 'no silent recovery without a saved user - cookie absent or expired', error);
       }
     }
     if (!uid) {

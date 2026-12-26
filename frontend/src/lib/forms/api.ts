@@ -116,9 +116,9 @@ export interface CreateFormPayload {
   currency: string;
   items: FormItem[];
   maxSubmissions?: number;
-  /** Seats one answer may take (1 or absent: one); capacity counts seats (migration 253, `seats.ts`). */
+  /** Seats one answer may take (1 or absent: one); capacity counts seats (migration 255, `seats.ts`). */
   maxSeatsPerAnswer?: number;
-  /** The early-bird discount on the whole answer total, 1 to 90; null clears it (migration 253). */
+  /** The early-bird discount on the whole answer total, 1 to 90; null clears it (migration 255). */
   earlyBirdPercent?: number | null;
   /** ISO 8601 - the early-bird price ends at this instant; null clears it. */
   earlyBirdEndsAt?: string | null;
@@ -815,12 +815,44 @@ export interface Submission {
   deletedFileIds?: string[];
   /** The live files of this submission, by id: the name a manager's download is saved under. */
   fileNames?: Record<string, string>;
-  /** The seats this answer takes (migration 253); absent from a server that predates it. */
+  /** The seats this answer takes (migration 255); absent from a server that predates it. */
   seats?: number;
   /** The other guests' names, one per extra seat; null for one seat. */
   seatNames?: string[] | null;
   /** The early-bird percent this answer was charged under, frozen at its send; null if none. */
   earlyBirdPercent?: number | null;
+  /** The manager's review of this answer (migration 252): null while not reviewed. */
+  reviewStatus?: ReviewStatus | null;
+  /** The manager's private memo on this answer (migration 252); null if none. */
+  reviewNote?: string | null;
+}
+
+/** The statuses of a manager's review of an answer (G-REVIEW), mirrored by `answer-review.ts`. */
+export const REVIEW_STATUSES = ['shortlisted', 'accepted', 'rejected'] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+/** The longest review note, mirrored by `REVIEW_NOTE_MAX` of `answer-review.ts`. */
+export const REVIEW_NOTE_MAX = 1000;
+
+/**
+ * A MANAGER REVIEWS ONE ANSWER (G-REVIEW): a key left out is kept, `null` clears. Form managers
+ * only; refused 409 `FORM_REVIEW_ANONYMOUS` on an anonymous form. Answers the stored review.
+ */
+export async function reviewSubmission(
+  formId: string,
+  submissionId: string,
+  patch: { status?: ReviewStatus | null; note?: string | null }
+): Promise<{ reviewStatus: ReviewStatus | null; reviewNote: string | null }> {
+  Log.d('FORMS', `reviewing submission ${submissionId.slice(0, 8)} of form ${formId.slice(0, 8)}`);
+  const res = await apiFetch(
+    `${socialUrl()}/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/review`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }
+  );
+  if (!res.ok) throw await refusal(res, 'Failed to save the review');
+  return res.json();
 }
 
 /** Returns all submissions for a form with submitter names (form manager only). */

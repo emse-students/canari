@@ -246,6 +246,7 @@ import { receivedStatus } from '../users/entities/purchase-record.entity';
 import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { toManagerView, toSubmitterView, type OwnAnswerView } from './submission.projection';
 import { respondentGroupRefusal, respondentIds } from './form-respondents';
+import type { ReviewPatch } from './answer-review';
 import {
   askedFields,
   askedGuestFields,
@@ -8637,6 +8638,84 @@ export class FormsService {
         ),
       };
     });
+  }
+
+  /**
+   * A MANAGER REVIEWS ONE ANSWER (G-REVIEW, `answer-review.ts`): sets or clears its status and its
+   * private note. The caller has already been parsed (`parseReviewPatch`); the reader gate runs
+   * HERE so no route can reach the write without it. Refused `409 FORM_REVIEW_ANONYMOUS` on an
+   * anonymous form (no person to judge), `404` on an answer that is not this form's. Writes who and
+   * when with the change, and answers the manager's view of the row's review.
+   */
+  async reviewSubmission(
+    formId: string,
+    submissionId: string,
+    callerId: string,
+    isGlobalAdmin: boolean,
+    patch: ReviewPatch
+  ): Promise<{
+    reviewStatus: string | null;
+    reviewNote: string | null;
+    reviewedAt: Date | null;
+  }> {
+    this.logger.debug(
+      `[FORMS] review of submission ${submissionId.slice(0, 8)} on form ${formId.slice(0, 8)} by ${callerId.slice(0, 8)}: ` +
+        `status=${'status' in patch ? (patch.status ?? 'cleared') : 'kept'} note=${'note' in patch ? (patch.note ? 'set' : 'cleared') : 'kept'}`
+    );
+    const form = await this.assertFormAnswersReader(formId, callerId, isGlobalAdmin);
+    if (form.anonymous) {
+      this.logger.log(
+        `[FORMS] review of submission ${submissionId.slice(0, 8)} refused: form ${formId.slice(0, 8)} is anonymous`
+      );
+      throw new ConflictException(formAreaRefusal('FORM_REVIEW_ANONYMOUS'));
+    }
+    const sub = await this.submissionRepo.findOne({ where: { id: submissionId, formId } });
+    if (!sub) {
+      this.logger.log(
+        `[FORMS] review refused: submission ${submissionId.slice(0, 8)} is not on form ${formId.slice(0, 8)}`
+      );
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
+    }
+    // ONE statement, only the keys sent: a status saved while another manager saves the note keeps
+    // both (no read-merge-write), and the row's account must still be the one just read, so a review
+    // never lands on a seat the account erasure anonymised in between (`account-erasure.ts`).
+    const params: unknown[] = [];
+    const bind = (value: unknown): string => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    const statusExpr =
+      'status' in patch ? `${bind(patch.status ?? null)}::varchar` : '"reviewStatus"';
+    const noteExpr = 'note' in patch ? `${bind(patch.note ?? null)}::text` : '"reviewNote"';
+    const sets: string[] = [];
+    if ('status' in patch) sets.push(`"reviewStatus" = ${statusExpr}`);
+    if ('note' in patch) sets.push(`"reviewNote" = ${noteExpr}`);
+    // A review emptied of both parts is no review: nobody is shown as "reviewed" with nothing in it.
+    const emptyExpr = `(${statusExpr} IS NULL AND ${noteExpr} IS NULL)`;
+    const caller = bind(callerId);
+    sets.push(`"reviewedBy" = CASE WHEN ${emptyExpr} THEN NULL ELSE ${caller}::varchar END`);
+    sets.push(`"reviewedAt" = CASE WHEN ${emptyExpr} THEN NULL ELSE now() END`);
+    const where = `id = ${bind(submissionId)} AND "formId" = ${bind(formId)} AND "userId" IS NOT DISTINCT FROM ${bind(sub.userId)}::varchar`;
+    const [rows] = (await this.submissionRepo.manager.query(
+      `UPDATE submissions SET ${sets.join(', ')} WHERE ${where} RETURNING "reviewStatus", "reviewNote", "reviewedAt"`,
+      params
+    )) as [
+      { reviewStatus: string | null; reviewNote: string | null; reviewedAt: Date | null }[],
+      number,
+    ];
+    if (rows.length === 0) {
+      // Erased, moved or deleted between the read and the write: nothing is written.
+      this.logger.warn(
+        `[FORMS] review of submission ${submissionId.slice(0, 8)} lost a race: the row changed since it was read`
+      );
+      throw new ConflictException(formAreaRefusal('FORM_REVIEW_ROW_CHANGED'));
+    }
+    const stored = rows[0];
+    this.logger.log(
+      `[FORMS] submission ${submissionId.slice(0, 8)} of form ${formId.slice(0, 8)} reviewed by ${callerId.slice(0, 8)}: ` +
+        `status=${stored.reviewStatus ?? 'none'} note=${stored.reviewNote ? 'yes' : 'no'}`
+    );
+    return stored;
   }
 
   /**

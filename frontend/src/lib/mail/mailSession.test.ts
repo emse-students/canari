@@ -217,6 +217,18 @@ describe('MailSession.signIn', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it('logs the fault code a refused AuthRequest was answered, without the address or password', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    const info = vi.spyOn(Log, 'i');
+    await expect(s.signIn(ADDRESS, 'wrong', true)).rejects.toMatchObject({
+      kind: 'bad_credentials',
+    });
+    const lines = info.mock.calls.map(([, line]) => String(line));
+    expect(lines).toContain('the AuthRequest was answered account.AUTH_FAILED (bad_credentials)');
+    expect(lines.some((l) => l.includes(ADDRESS) || l.includes('wrong'))).toBe(false);
+  });
+
   it('remembers the password SEALED under the device key, never in the clear (D6)', async () => {
     const server = mailbox();
     const { s } = session(server);
