@@ -43,6 +43,21 @@ export class Form {
   maxSubmissions: number;
 
   /**
+   * How many seats ONE answer may take (migration 255, `seats-and-early-bird.ts`): 1 = one seat per
+   * answer, as every form was. Capacity counts the SUM of seats.
+   */
+  @Column({ type: 'smallint', default: 1 })
+  maxSeatsPerAnswer: number;
+
+  /** The instant the early-bird price ends (migration 255); with `earlyBirdPercent`, both or neither. */
+  @Column({ type: 'timestamptz', nullable: true })
+  earlyBirdEndsAt: Date | null;
+
+  /** The early-bird discount on the whole answer total, in percent (migration 255). */
+  @Column({ type: 'smallint', nullable: true })
+  earlyBirdPercent: number | null;
+
+  /**
    * Whether a member's answer given once every place is taken waits in line instead of being
    * refused (migration 183, owner 2026-11-23, opt-in: off by default). It takes effect only where
    * `waitlistApplies` says so - a limited, named, single-answer form (`waitlist.ts`) - and turning

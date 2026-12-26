@@ -90,6 +90,12 @@ export const FORM_REFUSALS = {
     400,
     'A public form must accept several answers: a guest cannot be recognised a second time.',
   ],
+  FORM_SEATS_CONFIG: [400, 'The seats per answer of this form are not valid.'],
+  FORM_SEATS_INVALID: [
+    400,
+    'The seats asked for, or the guests named, are not valid for this form.',
+  ],
+  FORM_EARLY_BIRD_CONFIG: [400, 'The early-bird price of this form is not valid.'],
   FORM_REVIEW_INVALID: [
     400,
     'A review is a known status and/or a note of bounded length; neither was given or one is invalid.',

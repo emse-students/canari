@@ -247,6 +247,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // The names of the OTHER guests a member typed for their seats (migration 255): third parties' names
+  // kept with the member's answer, so they go with the account; the seat count stays (`seats`).
+  'submissions.seatNames': { action: 'delete', via: 'userId' },
   // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
   // answered, so it goes with their account, answer by answer; the manager who wrote it is
   // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
@@ -1071,7 +1074,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL,
            "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
            WHERE "userId" = $1`,
   },

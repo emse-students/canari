@@ -255,6 +255,24 @@ export class Submission {
   promotionNotifiedAt: Date | null;
 
   /**
+   * The seats this answer takes (migration 255, `seats-and-early-bird.ts`): capacity is the SUM of
+   * these over the rows that hold a seat, never a count of rows. 1 on every answer before it.
+   */
+  @Column({ type: 'smallint', default: 1 })
+  seats: number;
+
+  /** The names of the OTHER guests (`seats - 1` of them); null for one seat (migration 255). */
+  @Column({ type: 'jsonb', nullable: true })
+  seatNames: string[] | null;
+
+  /**
+   * The early-bird percent APPLIED to this answer, frozen when it was sent (migration 255, judged on
+   * the database clock); null when none applied. A resume reads this, never the form.
+   */
+  @Column({ type: 'smallint', nullable: true })
+  earlyBirdPercent: number | null;
+
+  /**
    * A manager's review of this answer (migration 252, `answer-review.ts`): `shortlisted`,
    * `accepted` or `rejected`, NULL while not reviewed. Never in a view the submitter reads.
    */
