@@ -78,3 +78,39 @@ fn a_welcome_refused_after_consuming_its_bundle_still_persists_the_consumption()
     );
     assert_eq!(reloaded.key_package_census_at(now()).unwrap().one_time, 0);
 }
+
+/// The refusal that matters most: `build_from_welcome` itself fails AFTER openmls consumed the
+/// bundle (here the GroupInfo AEAD check, the Welcome's last field, with one flipped byte).
+#[test]
+fn a_welcome_that_fails_inside_build_from_welcome_still_persists_the_consumption() {
+    let mut alice = device("alice-corrupt");
+    let mut bob = device("bob-corrupt");
+    let gid = "g-consumed-2";
+    alice.create_group(gid.to_string()).expect("create_group");
+    let kp = bob.generate_key_package().expect("kp");
+    let (_, w, _, _) = alice.add_members_bulk(gid, &[&kp]).expect("add");
+    alice.merge_pending_commit_for(gid).expect("confirm");
+    let mut w = w.expect("welcome");
+    let rt = alice.export_ratchet_tree_for(gid).expect("tree");
+    *w.last_mut().expect("bytes") ^= 0x01;
+
+    bob.save_state().expect("settle the snapshot");
+    assert_eq!(bob.key_package_census_at(now()).unwrap().one_time, 1);
+    let refused = bob.process_welcome(&w, Some(&rt));
+    assert!(
+        refused.is_err(),
+        "a corrupted welcome joins nothing: {refused:?}"
+    );
+    assert!(
+        !bob.key_package_has_private(&kp).unwrap(),
+        "openmls consumed the bundle before refusing"
+    );
+
+    let snapshot = bob.save_state().expect("save after the refused welcome");
+    let reloaded =
+        MlsManager::load_or_create("bob-corrupt", "dev1", Some(snapshot)).expect("reload");
+    assert!(
+        !reloaded.key_package_has_private(&kp).unwrap(),
+        "the consumed bundle came back from the persisted state"
+    );
+}

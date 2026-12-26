@@ -1054,13 +1054,16 @@ was consumed by a Welcome this device processed (openmls deletes a one-time bund
 (`not_after`, 84 days) is the bound for everything else. "The server no longer lists it" stays
 refuted (above): a server confirmation can only ever REMOVE a deletion from this list, never add one.
 
-**The gap found in (1).** openmls consumes the bundle inside the staging, BEFORE `process_welcome`'s
-guards, and a staging refused afterwards (`GroupAlreadyExists`, a parallel Welcome for a group the
-device holds) returned without invalidating the snapshot cache: `save_state` returned the cached
+**The gap found in (1).** openmls 0.9.2 consumes the bundle inside `StagedWelcome::build_from_welcome`
+(`new_from_welcome` -> `keys_for_welcome` -> `delete_key_package`), BEFORE the checks that can still
+refuse the Welcome (HPKE decrypt, PSKs, GroupInfo decrypt, capabilities, ciphersuite) and before
+`process_welcome`'s guards or the later `GroupAlreadyExists` (a parallel Welcome for a group the
+device holds). Each such refusal returned without invalidating the snapshot cache: `save_state` returned the cached
 CBOR still holding the consumed bundle, so the deletion reached `mls.bin` only when some unrelated
 mutation happened to rebuild it, and a reload before that resurrected a dead bundle. Idempotence is
-the durable state itself: the snapshot is marked dirty on every staging outcome, a pure
-over-invalidation. Test `consumed_bundle_is_persisted.rs` (fails without the `mark_state_dirty`).
+the durable state itself: the snapshot is marked dirty on every `build_from_welcome` outcome, a pure
+over-invalidation. Tests `consumed_bundle_is_persisted.rs` (a corrupted GroupInfo and a parallel
+Welcome; both fail without the `mark_state_dirty`).
 
 **Not built, on purpose.** An "expired AND the server no longer serves it" delete adds nothing: the
 load-time prune already takes an expired bundle on `not_after` alone, and a Welcome built on an expired

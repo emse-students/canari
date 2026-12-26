@@ -497,9 +497,10 @@ impl MlsManager {
                 // THE PILE'S SIZE IS ALWAYS PRINTED, not only when it is among the three heaviest:
                 // a bounded pile and an unbounded one read the same on a line that omits it (a Mi 9T
                 // 2026-12-26 showed no KeyPackage row at all, which proves "under 187 KB" and no more).
-                let key_packages = self
-                    .key_package_count()
-                    .map_or_else(|e| format!("unavailable ({e})"), |n| n.to_string());
+                let key_packages = rows
+                    .iter()
+                    .find(|r| r.label == "KeyPackage")
+                    .map_or(0, |r| r.entries);
                 format!(
                     "{total}B total; {head}; {} key packages; {}, {} legacy bare leaves; app ledgers {}",
                     key_packages,
