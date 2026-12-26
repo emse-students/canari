@@ -70,7 +70,7 @@ pub fn capabilities_list_kind(capabilities: &Capabilities) -> bool {
 /// (a leaf validates locally that its capabilities cover the extensions it uses, and a peer re-runs
 /// that validation).
 pub fn leaf_capabilities(last_resort: bool) -> Capabilities {
-    log::debug!("leaf_capabilities: last_resort={last_resort}");
+    log::debug!("leaf_capabilities: last_resort={last_resort}"); // log-safe: a boolean flag, never content
     let mut extensions = vec![conversation_kind_extension_type()];
     if last_resort {
         extensions.push(ExtensionType::LastResort);
