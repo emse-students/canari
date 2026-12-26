@@ -1271,6 +1271,23 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Every leaf identity (`userId:deviceId`) of the tree a served GroupInfo carries, in leaf order,
+    /// read before any commit is built (`MlsManager::external_join_tree_identities`).
+    #[wasm_bindgen]
+    pub fn external_join_tree_identities(
+        &self,
+        group_info_bytes: Vec<u8>,
+    ) -> Result<js_sys::Array, JsValue> {
+        let identities = self
+            .manager
+            .external_join_tree_identities(&group_info_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(identities
+            .into_iter()
+            .map(|id| JsValue::from_str(&id))
+            .collect())
+    }
+
     /// Join a group via an external commit built from a served GroupInfo. The returned group is at
     /// the new epoch with the commit STAGED: submit the commit for server epoch validation (against
     /// the GroupInfo's base epoch), then `merge_pending_commit` on accept, or `forget_group` +
