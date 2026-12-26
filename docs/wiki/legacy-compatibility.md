@@ -1413,10 +1413,7 @@ reached the constant and its two reads go.
 **Shim (decided by the lead, 2026-12-26):** openmls refuses a Welcome, a commit path and an Update whose leaf capabilities do
 not list a group-context extension the group carries, so a marked group cannot be joined by a client without the capability.
 Phase 1 (every new KeyPackage and external-join leaf lists the type) ships in `1.12.4`; phase 2 (creating marked groups) is NOT built.
-**Gate for phase 2:** the server's minimum client version is at or above the first version shipping phase 1 (read it from
-`gh release list`), AND the server stops serving KeyPackages lacking the capability (pre-floor pool leftovers). A creation that still
-meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place
-([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
+**The gate is a constant:** `CONVERSATION_KIND_MARKER_OPEN = false` in `frontend/mls-core/src/conversation_kind.rs`, read by `create_group` through `new_group_extensions` (a test pins that a new group carries no group-context extension while it is `false`; open without phase 2 built, it refuses). **It flips only when all three hold:** (1) the server's minimum client version is at or above the first version shipping phase 1 (read it from `gh release list`); (2) a MEASURED ZERO of key packages lacking the type, read from the `key package census` load line, whose tail now reads `N without the kind type` (`key_package_census_at`, `without_kind`), on every bench device, plus a one-off count over the served rows (each served package parsed for its leaf capabilities; no such script exists yet: owed before the flip); (3) the server stops serving packages lacking the capability. A creation that still meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place ([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
 
 ### No date yet - a bare `userId` MLS credential, written by builds before 2026-07-24
 
