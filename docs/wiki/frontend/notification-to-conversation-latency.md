@@ -745,3 +745,13 @@ Expected timeline, killed app, known salon (Mi 9T, 179 groups): before - tap, ro
 
 **Left.** A salon's stored message page is not drawn before key-ready: its history still draws at key-ready through the F4 path, so a salon tap selects instantly but fills a moment later.
 
+
+## The unlock reads run beside the gates (2026-12-26, reading owed)
+
+**What serialized.** On a killed start under Tauri, `startLoginFlow` awaited, in a chain: the unsettled PIN reset, the native call answer, then the biometric flag, the keystore presence, the prompt cadence and (without biometrics) the vault slot, and only then called the login. The last four read nothing the first two write; each is a native or storage round trip (`get_native_flags`, `hasKeyBytes`, the vault blob), so the chain paid them one by one before `login-start`.
+
+**What changed.** `composables/session/unlockFacts.ts` (`startUnlockFacts`) starts the flag at once, then `flag -> keystore -> cadence` or `flag -> vault`, while the two gates run. The caller still awaits both gates first and takes every branch itself; the vault read is handed to `nativeStorageLoginImpl` as an optional promise (`earlyVault`), which falls back to its own read only when none was given (the web and PIN paths). Nothing is installed into the session by the early reads, so a gate that ends the flow leaves nothing behind; a read nobody awaits is logged once and never an unhandled rejection. No timer and no new fallback: the order is data (a promise), not a delay.
+
+**Expected gain, NOT measured.** At most the sum of the four overlapped round trips minus the longer gate: the Mi 9T IPC cost is tens of milliseconds each, so expect ~50-150 ms before `login-start` on the vault path, ~30-100 ms on the biometric path. The ~0.6 s token refresh and the ~0.5 s MLS init stay serialized on purpose: the first gates the revocation answer, and an init overlapped with a refresh that can end the session would be orphaned by the session-expired return (not built, needs the MLS deep review).
+
+**The exact reading (Mi 9T, killed app).** `adb shell am force-stop fr.emse.canari`, then `adb shell am start -a android.intent.action.VIEW -d fr.emse.canari://chat/<groupId>`; in the in-app log read `[UNLOCK_FACTS] vault read after N ms` (or `biometric facts ready after N ms`) against the line `[TAP #n] router ready` and the `login-start` mark of `window.__canariBootBench.get()`: before this change `login-start` followed the vault read by a full IPC each; now the facts line must come BEFORE the call-answer gate's end. Compare `login-start` and `[TAP #n] selected` of three runs against alpha.1 (the 2.7 s median, [table](#the-numbers-mi-9t-2026-10-11-medians-with-min-max-ms-after-the-tap)).

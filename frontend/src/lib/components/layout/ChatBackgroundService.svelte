@@ -44,6 +44,8 @@
   import { internalPath, isReportingPath, loginAfterSessionExpiry } from '$lib/utils/internalPath';
   import { m } from '$lib/paraglide/messages';
   import { BiometricService } from '$lib/services/biometric';
+  import { joinDeviceKeyLock } from '$lib/db/deviceKeyGate';
+  import { startUnlockFacts } from '$lib/composables/session/unlockFacts';
   import {
     isBiometricPromptDue,
     recordPromptedBiometricUnlock,
@@ -2526,6 +2528,23 @@
           return;
         }
         globalSession.userId = savedUser;
+        // THE READS OF THE UNLOCK DECISION START NOW, BESIDE THE TWO GATES BELOW (the unsettled
+        // reset and the call answer). They read nothing the gates write, so the chain "gate, gate,
+        // flag, keystore, cadence, vault" ran six round trips in a row for no reason; the gates still
+        // decide first and every branch is still taken here, the answers are only already there.
+        const unlockFacts = startUnlockFacts(savedUser, {
+          isBiometricConfigured: () => BiometricService.isConfigured(),
+          keystoreAliasOf: (uid) => {
+            const storedDeviceId = localStorage.getItem(ACCOUNT_KEY.deviceId(uid));
+            return storedDeviceId === null ? null : keystoreAlias(uid, storedDeviceId);
+          },
+          isKeyPresent: (alias) => BiometricService.isKeyPresent(alias),
+          isPromptDue: () => isBiometricPromptDue(),
+          joinKeyLock: (uid) => joinDeviceKeyLock(uid),
+          loadVault: (uid) => loadDeviceKey(uid),
+          log: appendLog,
+          now: () => performance.now(),
+        });
         // BEFORE ANY UNLOCK: a reset a page that is gone left unsettled holds this account's state
         // set apart, and only the server's answer settles it (round 9 of the review of #2919). A
         // committed one leaves nothing to unlock: the gate it opened is the whole flow (round 10).
@@ -2550,18 +2569,15 @@
         // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
-        const isBiometricConfigured = await BiometricService.isConfigured();
+        const isBiometricConfigured = await unlockFacts.configured;
 
         if (isBiometricConfigured) {
-          const deviceKey = ACCOUNT_KEY.deviceId(savedUser);
-          const storedDeviceId = localStorage.getItem(deviceKey);
-          const hasExistingDevice = storedDeviceId !== null;
+          // Already read beside the gates; `null` is "no stored device id", the old
+          // `hasExistingDevice === false`.
+          const biometricFacts = await unlockFacts.biometric;
 
-          if (hasExistingDevice) {
-            const alias = keystoreAlias(savedUser, storedDeviceId);
-            const keyPresent = await BiometricService.isKeyPresent(alias).catch(() => false);
-
-            if (keyPresent) {
+          if (biometricFacts !== null) {
+            if (biometricFacts.keyPresent) {
               biometricAttempted = true;
               biometricConfigured = true;
               biometricCancelled = false;
@@ -2569,7 +2585,7 @@
               // the key is read unattended and no sheet is shown - the in-app one included, which
               // would otherwise say "touch the sensor" for a read that asks nothing. A failure lands
               // on the PIN modal, whose "use biometrics" button always prompts.
-              const promptDue = await isBiometricPromptDue();
+              const promptDue = biometricFacts.promptDue;
               showBiometricSheet = promptDue;
               // A keystore read with no prompt due asks nobody: the unlock is unattended (F1).
               if (promptDue) noteUnlockNeedsMember();
@@ -2619,7 +2635,8 @@
                 ...sessionCb(),
                 onLoginFailed: onSavedPinFailed,
               },
-              isBiometricConfigured
+              isBiometricConfigured,
+              unlockFacts.vault
             );
             if (ok) return;
           }
