@@ -4,6 +4,8 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { clientVersionAtLeast } from '../common/client-version';
 import {
+  ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
+  ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
   CAMPUS_TREND_MIN_CLIENT_VERSION,
   HEADERLESS_CLIENT_VERSION,
   MIN_APP_VERSION_DATA_KEY,
@@ -155,6 +157,19 @@ describe('notificationTypesRenderableBy', () => {
     expect(notificationTypesRenderableBy('1.8.3-alpha.1')).toContain('admin_alumni_duplicate');
     expect(PUSH_KEY_MIN_CLIENT.social_admin_alumni_duplicate).toBe(
       NOTIFICATION_TYPE_MIN_CLIENT.admin_alumni_duplicate
+    );
+  });
+
+  it('withholds the merge-done PUSH below 1.12.4 while its bell row shows from 1.10.1', () => {
+    expect(notificationTypesRenderableBy('1.10.1')).toContain('alumni_merge_done');
+    expect(NOTIFICATION_TYPE_MIN_CLIENT.alumni_merge_done).toBe(
+      ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION
+    );
+    expect(PUSH_KEY_MIN_CLIENT.social_alumni_merge_done).toBe(
+      ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION
+    );
+    expect(clientVersionAtLeast('1.12.3-alpha.7', ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION)).toBe(
+      false
     );
   });
 

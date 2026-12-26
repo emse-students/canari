@@ -538,6 +538,19 @@ visit after the update, ahead of the contextual hints (one help per visit, so th
   does not parse: nobody, and an error line at boot** - a typo never widens it. Core-service logs
   what the variable resolved to once at boot (`[PROFILE_PHOTO_PROMPT]`). **The gate stays**: the
   limit is the owner's standing choice, not a rollout step.
+- **NOT OFFERED TO A PERSON MIGALLERY REFUSES (2026-12-26).** The invite opens MiGallery, so
+  `profilePhotoPromptEligible` is also `false` when the gallery's own door would stop the person
+  (`MigalleryAdmissionService`, core-service `platform/`): the Alumni gate rule of the handoff mint
+  (`alumniGateAdmits`, one implementation, `libs/contracts/alumni-access.json`) run over the person's
+  MiConnect facts, read through `MiconnectReaderClient` and only while MiConnect still binds that gate
+  in its recognised shape. Three answers: admitted, REFUSED (invite hidden, one `[PROFILE_PHOTO_PROMPT]`
+  line), UNKNOWN (facts unreadable, gate unrecognised, no MiConnect uuid: the invite is SHOWN and an
+  accusing error or warn line says why - never a guess from the promo). **The cache holds the facts,
+  not the verdict, and is keyed by durable state, no TTL:** the account's synced cursus, posts and
+  Alumni-link columns plus the creation instant of its newest session (a sign-in is what writes the
+  Alumni cotisant read at MiConnect). The verdict is recomputed against today's Paris date at each
+  call, so a window closing needs no expiry. Not seen until the next sign-in: a group added at
+  MiConnect with no sign-in since; the cost is one invite late, never a locked door.
 - **The rule is one pure function**, `profilePhotoPromptStage` (`guides/profilePhotoPromptStage.ts`):
   no photo + never shown -> first; shown, under 30 days -> nothing; 30 days or more and still none
   -> reminder; reminder shown -> never; a photo, or no answer -> never. Each help's `eligible` asks

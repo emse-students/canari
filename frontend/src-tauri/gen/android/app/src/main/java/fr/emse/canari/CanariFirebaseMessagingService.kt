@@ -9662,6 +9662,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_admin_alumni_duplicate_title),
                 res.getString(R.string.notif_social_admin_alumni_duplicate_body)
             )
+            // An admin's merge of the reader's old account completed (2026-12-26): fixed sentences.
+            "social_alumni_merge_done" -> Pair(
+                res.getString(R.string.notif_social_alumni_merge_done_title),
+                res.getString(R.string.notif_social_alumni_merge_done_body)
+            )
             "social_community_nickname_report" -> Pair(
                 res.getString(R.string.notif_social_community_nickname_report_title),
                 res.getString(R.string.notif_social_community_nickname_report_body)

@@ -1101,7 +1101,7 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
 
 **`event_reminder` (2026-12-24)**: the reminder before an agenda event a person took part in, bell row and push key `social_event_reminder` (category `events`), floor `1.12.4` (`EVENT_REMINDER_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-24/event-participation-and-reminders.md)).
 
-**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row from floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) and, since 2026-12-26, a push key `social_alumni_merge_done` with its own floor `1.12.4` (`ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION`: a build below it is skipped by chat-delivery, never shown an unknown key) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
 
 **`association_request_pending` and `association_request_decided` (owner, 2026-12-24)**: a student's association request told to its BDE's managers, and its answer to the requester, bell rows only (no push key), floor `1.12.4` (`ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION`) ([association-creation-requests](association-creation-requests.md#notices-bell-rows-no-push)).
 

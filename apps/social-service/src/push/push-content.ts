@@ -50,6 +50,7 @@ export type PushContentKey =
   | 'social_admin_profile_correction'
   | 'social_admin_report'
   | 'social_admin_alumni_duplicate'
+  | 'social_alumni_merge_done'
   | 'social_community_nickname_report'
   | 'social_booking_cancelled'
   | 'social_booking_withdrawn'
@@ -166,6 +167,7 @@ export type PushContent = {
    * - the three live moderation keys (`social_live_cut`, `_suspended`, `_withdrawn`): nothing, always
    *   empty - the reason is a WORD, so it stays on the in-app row, which the client words
    * - the two form reminder keys: nothing, always empty
+   * - `social_alumni_merge_done`: nothing, always empty - the sentence is fixed
    * - the three admin queue keys (`social_admin_profile_correction`, `social_admin_report`,
    *   `social_admin_alumni_duplicate`) and `social_community_nickname_report`: nothing,
    *   always empty - the content-free rule
@@ -1196,6 +1198,21 @@ export function adminAlumniDuplicateContent(): PushContent {
     arg: '',
     legacyTitle: 'Doublon Alumni à rattacher',
     legacyBody: 'Un compte créé par Alumni ressemble à un compte existant.',
+  };
+}
+
+/**
+ * An admin's merge of the reader's old account into their Alumni one completed (D48, 2026-12-26): a
+ * fixed sentence, no name and no fragment - which accounts were merged is not for a lock screen. The
+ * tap opens the notifications page, where the bell row says it.
+ */
+export function alumniMergeDoneContent(): PushContent {
+  return {
+    key: 'social_alumni_merge_done',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Comptes rattachés',
+    legacyBody: 'Ton ancien compte a été rattaché à ton compte Alumni.',
   };
 }
 

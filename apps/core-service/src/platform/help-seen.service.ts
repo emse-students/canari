@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { HelpSeen } from './entities/help-seen.entity';
 import { User } from '../users/entities/user.entity';
+import { MigalleryAdmissionService } from './migallery-admission.service';
 import { HELP_IDS, type HelpId } from './help-ids';
 import {
   PROFILE_PHOTO_PROMPT_SPACES_ENV,
@@ -27,7 +28,8 @@ export class HelpSeenService implements OnModuleInit {
     @InjectRepository(HelpSeen)
     private readonly repo: Repository<HelpSeen>,
     @InjectRepository(User)
-    private readonly users: Repository<User>
+    private readonly users: Repository<User>,
+    private readonly gallery: MigalleryAdmissionService
   ) {}
 
   /** Says once what the prompt's variable resolved to; a value that does not parse is an error. */
@@ -51,7 +53,8 @@ export class HelpSeenService implements OnModuleInit {
   /**
    * Whether this account is offered the profile-photo prompt: its space is one of the variable's.
    * Decided here, from the profile the server holds, so the client never guesses it and widening the
-   * set needs no release. TEMPORARY, see `profile-photo-prompt-spaces.ts`.
+   * set needs no release, AND the gallery admits the person (`MigalleryAdmissionService`: hidden only
+   * when MiGallery refuses them, shown when that cannot be known). TEMPORARY, see `profile-photo-prompt-spaces.ts`.
    */
   async profilePhotoPromptEligible(userId: string): Promise<boolean> {
     if (this.promptSpaces.spaces.length === 0) return false;
@@ -60,7 +63,17 @@ export class HelpSeenService implements OnModuleInit {
         where: { id: userId },
         select: { id: true, campus: true, cursus: true },
       });
-      return isPromptEligible(user, this.promptSpaces.spaces);
+      if (!isPromptEligible(user, this.promptSpaces.spaces)) return false;
+      // The invite opens MiGallery: not for a person the gallery refuses. Unknown (null) shows it,
+      // already said at error by the admission read - never a guess from the promo.
+      const admitted = await this.gallery.admits(userId);
+      if (admitted === false) {
+        this.logger.log(
+          `[PROFILE_PHOTO_PROMPT] ${userId.slice(0, 8)} is refused by MiGallery - the invite is not offered`
+        );
+        return false;
+      }
+      return true;
     } catch (e) {
       // ISOLATED: a temporary prompt must never fail the seen-help read every guided help depends on.
       this.logger.warn(
