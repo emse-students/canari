@@ -1221,6 +1221,16 @@ impl MlsManager {
     /// its capabilities cover the extensions it uses, and a peer re-runs that validation on the
     /// KeyPackage it was handed.
     fn build_key_package(&self, last_resort: bool) -> Result<DatedKeyPackage, MlsError> {
+        self.build_key_package_with(last_resort, true)
+    }
+
+    /// [`Self::build_key_package`], where `advertise_kind` false builds the package as a client from
+    /// before the conversation-kind capability did (only the unit tests ask for that).
+    pub(crate) fn build_key_package_with(
+        &self,
+        last_resort: bool,
+        advertise_kind: bool,
+    ) -> Result<DatedKeyPackage, MlsError> {
         let ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
         let credential_with_key = CredentialWithKey {
@@ -1228,17 +1238,23 @@ impl MlsManager {
             signature_key: self.keypair.public().into(),
         };
 
+        // EVERY leaf advertises the conversation-kind extension type (phase 1 of the signed marker,
+        // `conversation_kind.rs`); the fallback also declares `LastResort`.
         let mut builder = KeyPackage::builder();
-        if last_resort {
+        if advertise_kind {
             builder = builder
-                .mark_as_last_resort()
-                .leaf_node_capabilities(Capabilities::new(
-                    None,
-                    None,
-                    Some(&[ExtensionType::LastResort]),
-                    None,
-                    None,
-                ));
+                .leaf_node_capabilities(crate::conversation_kind::leaf_capabilities(last_resort));
+        } else if last_resort {
+            builder = builder.leaf_node_capabilities(Capabilities::new(
+                None,
+                None,
+                Some(&[ExtensionType::LastResort]),
+                None,
+                None,
+            ));
+        }
+        if last_resort {
+            builder = builder.mark_as_last_resort();
         }
 
         let key_package_bundle = builder

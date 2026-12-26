@@ -137,7 +137,7 @@ impl MlsManager {
         // explicit ratchet_tree needed. The builder API replaces the deprecated
         // join_by_external_commit (OpenMLS >= 0.7.1).
         let leaf_node_parameters = LeafNodeParameters::builder()
-            .with_capabilities(Capabilities::default())
+            .with_capabilities(crate::conversation_kind::leaf_capabilities(false))
             .with_extensions(Extensions::default())
             .build();
 

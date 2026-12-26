@@ -18,6 +18,12 @@ After #5363 a DM is confirmed by its MLS tree (this account plus exactly one pee
 
 **Rejected.** (a) A leaf-node extension on the creator's leaf: needs no support from the others, but a leaf refresh or the creator's removal loses it, and it is one member's assertion. (b) A signed application message (kind statement): absent at Welcome time, when the verdict is needed, and replay depends on history. (c) A server-signed label: that is the label we refuse.
 
-**Not buildable without the lead's decision** (questions): see the hand-back of the pull request; they are the version floor, the refusal-versus-unmarked fallback, the extension type number, and whether a legacy two-person group staying ambiguous is acceptable.
+### Decided by the lead (2026-12-26)
 
-**Done when** a two-person group created as a group cannot be confirmed as a DM whatever the server flags, and a test shows it; then delete this entry.
+1. **Floor:** phase 2 is allowed only once the server's minimum client version is at or above the first version shipping phase 1 ([legacy-compatibility](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability), like the D1 gate).
+2. **No silent fallback:** when phase 2 turns on, the server also stops serving KeyPackages lacking the capability (pre-floor pool leftovers), so the case cannot arise. A DM creation that still meets one refuses with a TYPED error logged at warning level; it never creates an unmarked group in its place.
+3. **Type:** `0xF1CA`, private range; Canari lists no other custom type (`LastResort` is registered). The value and the wire shape (`version u8`, `kind u8`, two sorted one-byte-prefixed user ids for a Direct) are pinned in `conversation_kind.rs` tests.
+4. **Legacy two-person groups stay ambiguous for now.** A later GroupContextExtensions commit could mark them once every member advertises the capability; not planned.
+5. **Phase 1 ships in 1.12.4** (BUILT in this pull request: `leaf_capabilities` for every KeyPackage, the fallback and the external-join leaf; tests: every new package lists the type, an old-style package still joins an unmarked group).
+
+**Left (phase 2), what this entry still owes:** set the extension at `create_group`, read it through mls-core, mls-wasm and the Tauri commands into `directTreeVerdict`, the server's KeyPackage filter, and the typed refusal. Retarget when the floor is reached.
