@@ -24,13 +24,15 @@
  *
  * Everything happens in a throwaway schema, created first and dropped at the end.
  */
-import * as fs from 'fs-extra';
-import * as os from 'os';
-import * as path from 'path';
 import { randomBytes, randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
-import { LivenessLostError, MediaIndex, baseFileOf } from './media-index';
+import {
+  FRESH_START_DIGEST,
+  ImportMarkMissingError,
+  LivenessLostError,
+  MediaIndex,
+} from './media-index';
 import { MEDIA_INDEX_LOCK, PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { MEMBER_UPLOAD_OVER_BUDGET, MediaService } from './media.service';
 import { erasedOwnerKey } from './erased-owners';
@@ -52,7 +54,6 @@ const LEDGER = { ledger: true } as const;
 maybe('the media index on PostgreSQL', () => {
   const schema = `media_it_${randomBytes(6).toString('hex')}`;
   const pools: Pool[] = [];
-  const dirs: string[] = [];
   let admin: Client;
   let logged: Record<'log' | 'warn' | 'error' | 'debug', string[]>;
   const backends: Array<PostgresIndexBackend<Entry>> = [];
@@ -90,11 +91,12 @@ maybe('the media index on PostgreSQL', () => {
     return p;
   }
 
-  async function replica(file: string | null = null): Promise<MediaIndex<Entry>> {
+  /** A booted replica; `freshStart` (default on, as the local stack) lets an EMPTY database start without the mark. */
+  async function replica(freshStart = true): Promise<MediaIndex<Entry>> {
     const store = backend();
-    const index = new MediaIndex<Entry>(store, file);
+    const index = new MediaIndex<Entry>(store);
     backendOf.set(index, store);
-    await index.boot();
+    await index.boot(freshStart);
     return index;
   }
 
@@ -103,13 +105,6 @@ maybe('the media index on PostgreSQL', () => {
     await admin.query(
       `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks, ${schema}.media_upload_ledger, ${schema}.media_upload_sessions CASCADE`
     );
-  }
-
-  /** A file in a throwaway directory. */
-  function tmpFile(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-index-it-'));
-    dirs.push(dir);
-    return path.join(dir, 'media_metadata.json');
   }
 
   /**
@@ -166,7 +161,6 @@ maybe('the media index on PostgreSQL', () => {
     await endConnections();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.end();
-    for (const dir of dirs) fs.removeSync(dir);
   });
 
   beforeEach(() => {
@@ -362,86 +356,25 @@ maybe('the media index on PostgreSQL', () => {
     expect(rows[0].n).toBe(0);
   });
 
-  it('imports a JSON index written by a build without Postgres: the rows it names, NULL for the rest', async () => {
+  it('refuses to boot a database that has no import mark - rows or not - and starts fresh only when asked, on an empty one', async () => {
     await truncate();
-    const running = await replica();
-    await running.section(() => {
-      running.items[A] = { ownerId: 'stale' };
-      running.items[C] = { ownerId: 'gone-since' };
-      running.erasedOwners['c'.repeat(64)] = 1;
-    });
-    // A rollback: the build without Postgres started from the last snapshot, which held every row.
-    await admin.query(
-      `INSERT INTO ${schema}.media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
-       ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq`,
-      [running.watermark]
+    // An estate: no mark, nothing asked -> refused, naming the fix.
+    await expect(replica(false)).rejects.toThrow(ImportMarkMissingError);
+    // The local stack and the CI boot: an EMPTY database starts fresh, and the mark is written.
+    const fresh = await replica(true);
+    expect(fresh.watermark).toBe(0);
+    const marks = await admin.query<{ digest: string }>(
+      `SELECT digest FROM ${schema}.media_index_marks WHERE name = 'import'`
     );
-    const file = tmpFile();
-    await fs.writeJson(file, {
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
-      erasedOwners: { [DIGEST]: 9 },
+    expect(marks.rows.map((r) => r.digest)).toEqual([FRESH_START_DIGEST]);
+    await fresh.section(() => {
+      fresh.items[A] = { ownerId: 'alice' };
     });
-
-    const booted = await replica(file);
-    expect(booted.committedCopy()).toEqual({
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
-      erasedOwners: { [DIGEST]: 9 },
-    });
-    expect(
-      logged.warn.some((w) => w.includes('imported as the truth: 3 row(s) written, 2 removed'))
-    ).toBe(true);
-    // The replica already running learns of all of it at its next section.
-    expect(await running.section(() => ({ ...running.items }))).toEqual({
-      [A]: { ownerId: 'alice' },
-      [B]: { ownerId: 'bob' },
-    });
-
-    // The import mark is durable state: a second boot on the same file imports nothing, and the
-    // file is never written back (read-only since slice 5).
-    expect(await fs.readJson(file)).not.toHaveProperty('postgresSeq');
-    logged.warn = [];
-    await replica(file);
-    expect(logged.warn.filter((w) => w.includes('imported as the truth'))).toEqual([]);
-  });
-
-  it('imports a file ONCE: the same bytes found again after the import revert nothing', async () => {
-    await truncate();
-    const file = tmpFile();
-    const unstamped = { items: { [A]: { ownerId: 'alice' } }, erasedOwners: {} };
-    await fs.writeJson(file, unstamped);
-    const first = await replica(file);
-    await first.section(() => {
-      delete first.items[A];
-      first.items[B] = { ownerId: 'bob' };
-    });
-    await first.settle();
-    // A second replica booting on the pre-Postgres file, still on disk because nothing rewrites it.
-    const second = await replica(file);
-    expect(second.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
-    const { rows } = await admin.query(
-      `SELECT name, seq::int AS seq FROM ${schema}.media_index_marks WHERE name = 'import'`
-    );
-    expect(rows).toEqual([{ name: 'import', seq: 1 }]);
-  });
-
-  it('refuses a file that would revert rows committed after the last snapshot, at ERROR', async () => {
-    await truncate();
-    const running = await replica();
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice' };
-    });
-    const file = tmpFile();
-    await fs.writeJson(file, { items: { [C]: { ownerId: 'carol' } }, erasedOwners: {} });
-    const booted = await replica(file);
-    expect(booted.committedCopy().items).toEqual({ [A]: { ownerId: 'alice' } });
-    expect(
-      logged.error.some((e) =>
-        e.includes('Postgres holds 1 row(s) committed after the last snapshot written (seq 0')
-      )
-    ).toBe(true);
-    // The file is read-only here: refused means left as it is, never set aside.
-    expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
-    logged.error = [];
+    // Durable: the next boot, flag off, passes like an estate's.
+    expect(Object.keys((await replica(false)).committedCopy().items)).toEqual([A]);
+    // A mark lost over ROWS is never repaired by the flag.
+    await admin.query(`DELETE FROM ${schema}.media_index_marks WHERE name = 'import'`);
+    await expect(replica(true)).rejects.toThrow(ImportMarkMissingError);
   });
 
   it('reaps removal rows past the horizon, never the one holding the highest seq', async () => {
@@ -477,59 +410,6 @@ maybe('the media index on PostgreSQL', () => {
       one.items[C] = {};
     });
     expect(one.watermark).toBe(before + 1);
-  });
-
-  it('merges a rollback against its base: its changes applied, rows it never saw kept', async () => {
-    await truncate();
-    const file = tmpFile();
-    const running = await replica(file);
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice' };
-      running.items[B] = { ownerId: 'bob' };
-      running.erasedOwners[DIGEST] = 5;
-    });
-    // What the last build to write a snapshot left: the file and its base, stamped.
-    const state = { ...running.committedCopy(), postgresSeq: running.watermark };
-    await fs.writeJson(baseFileOf(file), state);
-    await running.close();
-    // Committed after the snapshot, by a replica writing no file: the rollback never sees it.
-    const other = await replica();
-    await other.section(() => {
-      other.items[C] = { ownerId: 'carol' };
-    });
-    await fs.writeJson(file, {
-      items: { [B]: { ownerId: 'bob' }, [D]: { ownerId: 'dan' } },
-      erasedOwners: {},
-    });
-    const booted = await replica(file);
-    expect(booted.committedCopy()).toEqual({
-      items: { [B]: { ownerId: 'bob' }, [C]: { ownerId: 'carol' }, [D]: { ownerId: 'dan' } },
-      erasedOwners: {},
-    });
-    expect(
-      logged.warn.some((w) =>
-        w.includes('merged: what it changed from its base, 1 row(s) written, 2 removed')
-      )
-    ).toBe(true);
-  });
-
-  it('imports, not refuses, after an import whose boot snapshot never landed and a rollback', async () => {
-    await truncate();
-    await backend().boot({
-      items: { [A]: { ownerId: 'alice' } },
-      erasedOwners: {},
-      digest: 'first',
-      readBase: () => null,
-      isGone: () => false,
-    });
-    const file = tmpFile();
-    await fs.writeJson(file, {
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
-      erasedOwners: {},
-    });
-    const booted = await replica(file);
-    expect(Object.keys(booted.committedCopy().items).sort()).toEqual([A, B]);
-    expect(logged.error).toEqual([]);
   });
 
   it('a replica behind the reap reloads whole, and sees the removal it never read', async () => {
@@ -592,44 +472,6 @@ maybe('the media index on PostgreSQL', () => {
     expect(logged.warn.filter((w) => w.includes('reloading the whole index'))).toEqual([]);
     expect(two.watermark).toBe(top + 1);
     expect(await one.section(() => Object.keys(one.items).sort())).toEqual([B, D]);
-  });
-
-  it('a merge never undoes an erasure or a delete committed after the base', async () => {
-    await truncate();
-    const file = tmpFile();
-    const running = new MediaIndex<Entry>(backend(), file, undefined, (e) => Boolean(e.purgedAt));
-    await running.boot();
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice' };
-      running.items[B] = { ownerId: 'bob' };
-      running.erasedOwners[DIGEST] = 100;
-    });
-    await fs.writeJson(baseFileOf(file), {
-      ...running.committedCopy(),
-      postgresSeq: running.watermark,
-    });
-    await running.close();
-    const base = await fs.readJson(baseFileOf(file));
-    const other = await replica();
-    await other.section(() => {
-      other.items[A] = { purgedAt: 5 };
-      other.erasedOwners[DIGEST] = 200;
-      delete other.items[B];
-    });
-    await fs.writeJson(file, {
-      items: {
-        [A]: { ownerId: 'alice', holds: { chat: null } },
-        [B]: { ownerId: 'bob', holds: { chat: null } },
-      },
-      erasedOwners: { [DIGEST]: 150 },
-    });
-    expect(base.postgresSeq).toBeGreaterThan(0);
-    const booted = new MediaIndex<Entry>(backend(), file, undefined, (e) => Boolean(e.purgedAt));
-    await booted.boot();
-    expect(booted.committedCopy()).toEqual({
-      items: { [A]: { purgedAt: 5 } },
-      erasedOwners: { [DIGEST]: 200 },
-    });
   });
 
   it('a section whose session the server ends fails alone: the process lives, the next one runs', async () => {

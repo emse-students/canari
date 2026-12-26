@@ -176,10 +176,15 @@ expect "an unreadable restic password is the report being blind, not a pass" \
 printf '\nan archive a restore would find partial\n'
 # ═════════════════════════════════════════════════════════════════════════════
 expect "no Authentik dump while one is expected" "has no authentik_db.sql.gz" \
-  "members=MANIFEST.txt media_meta.tar.gz postgres_auth_db.sql.gz"
+  "members=MANIFEST.txt postgres_auth_db.sql.gz"
 expect "no Canari database dump" "has no postgres_auth_db.sql.gz" \
   "members=MANIFEST.txt authentik_db.sql.gz media_meta.tar.gz"
 expect "a dump without pg_dump's closing line" "the dump was cut" "incomplete=authentik_db.sql.gz"
+if [ "$(verdict "$(facts_for 'members=MANIFEST.txt authentik_db.sql.gz postgres_auth_db.sql.gz' 'media_meta_ok=no')")" = "0" ]; then
+  pass "a NEW archive (no media_meta.tar.gz member) is whole: the legacy member is no longer wanted"
+else
+  fail "an archive without media_meta.tar.gz was reported as a finding"
+fi
 expect "a media_meta that does not decompress" "does not decompress" "media_meta_ok=no"
 expect "an offsite copy of a different size" "one disk holds the only whole copy" "offsite_archive_size=1234"
 expect "an offsite copy absent" "one disk holds the only whole copy" "offsite_archive_size=absent"

@@ -13,12 +13,13 @@
 # and reads the volumes it actually mounted.
 #
 # WHAT IT HOLDS.
-#   1. backup-objects.sh mounts exactly garage_data, garage_meta and media_meta of the project.
+#   1. backup-objects.sh mounts exactly garage_data and garage_meta of the project (never media_meta: the legacy
+#      index volume is gone since 2026-12-26).
 #   2. No script of infrastructure/backup names `live_segments` (its README.md, which says why the
 #      volume is left out, is the one file allowed to).
 #   3. Since slice 5 of the media move the segments live in garage-live (asserted below) and the
-#      compose files carry no `live_segments` or upload-sessions volume; media-service's one volume,
-#      media_meta, is read-only and its deploy mode is `overlap`.
+#      compose files carry no `live_segments` or upload-sessions volume; media-service mounts NO volume at
+#      all (no media_meta either) and its deploy mode is `overlap`.
 #
 # Run by `make test-ci-scripts`.
 # =================================================================================================
@@ -70,11 +71,12 @@ fi
 # The volume sources: every argument after a `-v` whose source is a NAMED volume of the project.
 mounted="$(awk 'prev == "-v" { print } { prev = $0 }' "$TMP/docker.log" |
   sed -n 's/^proj_\([^:]*\):.*/\1/p' | sort -u | tr '\n' ' ')"
-expected="garage_data garage_meta media_meta "
+expected="garage_data garage_meta "
 if [ "$mounted" = "$expected" ]; then pass "it mounts exactly: $expected"; else
   fail "it mounts [$mounted], the allowlist is [$expected]"
 fi
 case " $mounted " in
+  *" media_meta "*) fail "it mounts media_meta: the legacy index volume is gone" ;;
   *" live_segments "*) fail "it mounts live_segments: every replay would be in the snapshots" ;;
   *) pass "it never mounts live_segments" ;;
 esac
@@ -104,12 +106,11 @@ for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compo
   else
     pass "$compose: media-service mounts neither live_segments nor upload_sessions"
   fi
-  # Its one remaining volume is the pre-Postgres JSON index, read once: READ-ONLY, which is what lets
-  # the service overlap (deploy-replace.test.sh refuses `overlap` on a writable volume).
-  if grep -q -- '- media_meta:/app/media_meta:ro$' <<<"$block"; then
-    pass "$compose: media-service mounts media_meta read-only"
+  # The pre-Postgres JSON index volume is gone (2026-12-26): no mount, no volume definition.
+  if grep -q -e media_meta <<<"$block" || grep -q -e '^  media_meta:' "$file"; then
+    fail "$compose: media_meta is back (the legacy index volume was removed)"
   else
-    fail "$compose: media-service must mount media_meta:/app/media_meta:ro"
+    pass "$compose: media-service mounts no media_meta"
   fi
 done
 for compose in docker-compose.prod.yml docker-compose.dev.yml; do

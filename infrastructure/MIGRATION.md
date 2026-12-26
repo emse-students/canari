@@ -533,26 +533,17 @@ cd /home/canari/canari
 RESTORE_GPG_KEY_FILE=<private key file> ./infrastructure/backup/restore.sh --latest-from-mitv --yes
 ```
 
-Restores PostgreSQL (`auth_db`), Garage (media, in `garage_data`/`garage_meta`), media_meta,
-and the Authentik database. No separate bucket/key bootstrap is needed afterwards: Garage's
+Restores PostgreSQL (`auth_db`), Garage (media, in `garage_data`/`garage_meta`),
+and the Authentik database (a `media_meta.tar.gz` member in an older archive is ignored, with a log line). No separate bucket/key bootstrap is needed afterwards: Garage's
 `--default-bucket` startup flag (see `infrastructure/docker-compose.prod.yml`) re-provisions
 the bucket/key from `GARAGE_ACCESS_KEY_ID`/`GARAGE_SECRET_ACCESS_KEY` on every boot, and is a no-op when
 the restored volumes already contain them. See [backup/README.md](backup/README.md).
 
 **The media index is in `auth_db` since 2026-12-05** (three tables, media-service migration 001; it
-reads the same `DB_*` as core-service, no new secret). The restored `media_meta` file carries
-`postgresSeq` and is therefore NEVER imported over the restored tables - the database is the index.
-`backup.sh` archives `media_meta` BEFORE it dumps `auth_db`, so a file from the same archive is never
-ahead of the database. A file that IS ahead (`postgresSeq` above the restored rows: a database and a
-file from two different nights) is logged at ERROR at the first boot, moved aside as
-`media_metadata.json.ahead-of-postgres-<seq>-<epoch ms>` (a name that never overwrites another; the
-sweep deletes it after 7 days), and never imported: the database restored is the index, and the file
-aside is the evidence of what it lacks. Restore `media_metadata.postgres.json` (the base) with the main
-file - both are in `media_meta`. A `media_meta` restored from before 2026-12-05 has no `postgresSeq`
-and is imported at the first boot, as the truth, over an EMPTY index; over rows it never saw it is
-MERGED against the base (only what that build changed is applied), and refused at ERROR only when the
-base is missing
-([media-service](../docs/wiki/services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05)).
+reads the same `DB_*` as core-service, no new secret). Since 2026-12-26 the legacy `media_meta` volume is neither
+mounted, archived nor read: the restored database IS the index. media-service refuses to boot when the restored
+`media_index_marks` has no `import` row (a database older than the import): restore a newer one or run the previous
+release once ([media-service](../docs/wiki/services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05)).
 
 **Live segments and replays are NOT restored, by design** (owner decision D2, 2026-11-09): they sit
 on the volumes of the `garage-live` node (`garage_live_meta`, `garage_live_data`, bucket `canari-live`),

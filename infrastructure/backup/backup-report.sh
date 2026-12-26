@@ -366,7 +366,8 @@ judge() {
   fi
 
   if [ -n "$archive" ]; then
-    local want="MANIFEST.txt media_meta.tar.gz postgres_auth_db.sql.gz" w
+    # media_meta.tar.gz is no longer a member (2026-12-26): older archives still hold it, tolerated below.
+    local want="MANIFEST.txt postgres_auth_db.sql.gz" w
     [ "$authentik_expected" = "yes" ] && want="$want authentik_db.sql.gz"
     for w in $want; do
       case " $members " in

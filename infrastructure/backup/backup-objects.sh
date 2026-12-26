@@ -75,7 +75,6 @@ restic_as() {
     --user "$user" \
     -v "${CANARI_COMPOSE_PROJECT}_garage_data":/data/garage_data:ro \
     -v "${CANARI_COMPOSE_PROJECT}_garage_meta":/data/garage_meta:ro \
-    -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data/media_meta:ro \
     -v "$RESTIC_REPO_DIR":/repo \
     -v "$RESTIC_CACHE_DIR":/cache \
     -v "$RESTIC_PASSWORD_FILE":/pw:ro \
@@ -105,7 +104,7 @@ fi
 # the next night's run unable to write.
 log "Backing up the object volumes…"
 backup_status=0
-restic_as 0:0 backup /data/garage_data /data/garage_meta /data/media_meta \
+restic_as 0:0 backup /data/garage_data /data/garage_meta \
   --host canari \
   --tag objects \
   --exclude-caches || backup_status=$?
