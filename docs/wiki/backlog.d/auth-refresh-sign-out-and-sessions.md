@@ -30,7 +30,7 @@ iPhone and the Mi 9T, start a sign-in with that `redirect_uri` and verify `ASWeb
 hand the callback back to the app (not to Safari or Chrome) with the code and state; (3) only then register it on the
 production providers, ship the client using it, and later drop the custom scheme.
 
-### P3 - the WebSocket credential: the mail relay and the call socket, then the query refusal (design improvement, 2026-11-13)
+### P3 - the WebSocket credential moves out of the URL (design improvement, 2026-11-13)
 
 **Built 2026-12-26:** the single-use ticket for `/api/ws` ([socket-ticket](../services/socket-ticket.md)): mint
 endpoint, atomic redemption in the gateway's Redis, bound to account and device, client mint with the query
