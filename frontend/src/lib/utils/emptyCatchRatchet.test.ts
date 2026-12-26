@@ -12,8 +12,6 @@ import { countEmptyCatchBlocks } from '../../test/silentCatches';
  */
 const ALLOWED: Record<string, number> = {
   'lib/associations/api.ts': 1,
-  'lib/components/settings/SettingsSecuritySection.svelte': 1,
-  'lib/composables/session/sessionConnection.ts': 3,
   'lib/crypto/deviceRecoveryCode.ts': 1,
   'lib/live/api.ts': 1,
   'lib/media.ts': 1,
@@ -21,10 +19,9 @@ const ALLOWED: Record<string, number> = {
   'lib/mls-client/catchupBenchmark.ts': 3,
   'lib/mls-client/messagePipeline/setupMessageHandler.ts': 1,
   'lib/mls-client/mlsRecoveryMetrics.ts': 1,
-  'lib/mobile/deepLinkClaims.ts': 1,
   'lib/mobile/nseOutcomes.ts': 1,
   'lib/seo/injectedSeo.ts': 1,
-  'lib/services/BaseMlsService.ts': 2,
+  'lib/services/BaseMlsService.ts': 1,
   'lib/stores/keyboardHeightMemory.ts': 1,
   'lib/utils/apiRefusalError.ts': 1,
   'lib/utils/apiUrl.ts': 1,
@@ -40,7 +37,6 @@ const ALLOWED: Record<string, number> = {
   'lib/utils/composerTransfer.ts': 1,
   'lib/utils/faviconCandidates.ts': 1,
   'lib/utils/inAppBrowserAllowlist.ts': 1,
-  'lib/utils/previewTicket.svelte.ts': 1,
   'lib/utils/sealedEntry.ts': 1,
   'test/noRealNetwork.ts': 1,
 };

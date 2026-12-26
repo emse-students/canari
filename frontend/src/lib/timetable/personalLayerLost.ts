@@ -1,4 +1,5 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { guardedStorageRead } from '$lib/utils/browserStorage';
 
 /**
  * A durable, content-free mark that this device DROPPED a personal-layer snapshot it was sent (no device
@@ -19,20 +20,24 @@ export function markPersonalLayerLost(userId: string): void {
 
 /** Whether a snapshot was dropped here and not yet made up for. */
 export function personalLayerWasLost(userId: string): boolean {
-  try {
-    return localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId)) !== null;
-  } catch {
-    return false;
-  }
+  return guardedStorageRead(
+    'CAL-PERSONAL',
+    'reading the dropped-snapshot mark',
+    'taken as not lost; the device does not announce its layer',
+    () => localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId)) !== null,
+    false
+  );
 }
 
 /** The value of the current mark (changes with every mark), or `null` when there is none. */
 export function personalLayerLostToken(userId: string): string | null {
-  try {
-    return localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId));
-  } catch {
-    return null;
-  }
+  return guardedStorageRead<string | null>(
+    'CAL-PERSONAL',
+    'reading the dropped-snapshot token',
+    'taken as no mark',
+    () => localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId)),
+    null
+  );
 }
 
 /**

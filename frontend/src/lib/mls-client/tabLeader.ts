@@ -17,7 +17,7 @@
 // localStorage. Falls back to the heartbeat approach on platforms where
 // navigator.locks is unavailable (Tauri WebKitGTK, very old browsers).
 
-import { guardedStorage } from '../utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '../utils/browserStorage';
 import { Log } from '../utils/Log';
 import { leadHoldsInFlight, onLeadHoldsReleased } from './leadHolds';
 import { TAB_ID } from '../utils/tabIdentity';
@@ -530,13 +530,17 @@ function clearPromotionReload(): void {
 
 /** Reads and clears the mark: one reload reclaims once, never for the rest of the tab's life. */
 function consumePromotionReload(): boolean {
-  try {
-    const marked = sessionStorage.getItem(PROMOTION_RELOAD_KEY) !== null;
-    sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
-    return marked;
-  } catch {
-    return false;
-  }
+  return guardedStorageRead(
+    'tabLeader',
+    'consuming the promotion mark',
+    'taken as no reload owed; the tab does not reclaim the lead',
+    () => {
+      const marked = sessionStorage.getItem(PROMOTION_RELOAD_KEY) !== null;
+      sessionStorage.removeItem(PROMOTION_RELOAD_KEY);
+      return marked;
+    },
+    false
+  );
 }
 
 /**
@@ -691,13 +695,17 @@ function clearPredecessorMark(): void {
 
 /** Reads and removes the mark: one successor reads it, never a later page of this tab. */
 function consumePredecessorMark(): string | null {
-  try {
-    const mark = sessionStorage.getItem(PREDECESSOR_KEY);
-    sessionStorage.removeItem(PREDECESSOR_KEY);
-    return mark;
-  } catch {
-    return null;
-  }
+  return guardedStorageRead<string | null>(
+    'tabLeader',
+    'consuming the predecessor mark',
+    'taken as no predecessor',
+    () => {
+      const mark = sessionStorage.getItem(PREDECESSOR_KEY);
+      sessionStorage.removeItem(PREDECESSOR_KEY);
+      return mark;
+    },
+    null
+  );
 }
 
 /** Whether this document was started by a reload of the tab (the Navigation Timing record). */

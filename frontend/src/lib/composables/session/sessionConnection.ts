@@ -288,8 +288,9 @@ export function pauseConnectionImpl(ctx: SessionContext): void {
   try {
     const svc = ctx.ensureMls();
     svc.pauseSocket();
-  } catch {
-    // Service not initialised - safe to ignore.
+  } catch (e) {
+    // `ensureMls` builds the client on demand, so a throw here is a failure of the pause itself.
+    appendLog(`[LIFECYCLE] the gateway socket could not be paused: ${String(e)}`);
   }
   ctx.setIsWsConnected(false);
   appendLog('[LIFECYCLE] App in background - connection paused.');
@@ -349,8 +350,9 @@ export async function resumeConnectionImpl(
     let socketOpen: boolean | null = null;
     try {
       socketOpen = ctx.ensureMls()?.isWsOpen() ?? null;
-    } catch {
-      // Service not initialised - `null` says exactly that, and is not the same as `false`.
+    } catch (e) {
+      // `null` says the socket could not be asked, and is not the same as `false`.
+      appendLog(`[LIFECYCLE] Resume: the socket state could not be read: ${String(e)}`);
     }
     cb.log(`[LIFECYCLE] Resume: already connected (flag=true, socket=${String(socketOpen)}).`);
     return;
@@ -400,8 +402,8 @@ export function startConnectionWatchdogImpl(ctx: SessionContext, cb: ChatSession
     try {
       const svc = ctx.ensureMls();
       if (svc?.isWsOpen()) return;
-    } catch {
-      // Service not initialised.
+    } catch (e) {
+      appendLog(`[WS] Watchdog: the socket state could not be read, reconnecting: ${String(e)}`);
     }
     if (ctx.isWsConnected()) ctx.setIsWsConnected(false);
     if (ctx.timers.reconnect !== null || ctx.isReconnecting()) return;

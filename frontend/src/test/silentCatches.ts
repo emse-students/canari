@@ -154,3 +154,70 @@ export function countEmptyCatchBlocks(text: string, fileName = 'file.ts'): numbe
   visit(source);
   return n;
 }
+
+/** The storage globals whose access throws on a denied or full origin. */
+const STORAGE_GLOBAL = /\b(local|session)Storage\b/;
+
+/**
+ * How many `try { ...localStorage / sessionStorage... } catch { }` blocks of `text` answer with no
+ * call and no `throw` in the handler: the storage fault is swallowed unspoken (`return null`, a
+ * bare comment). A handler that calls anything (`Log.w`, `console.warn`, `guardedStorage`) or
+ * rethrows is not counted; so a storage call goes through `guardedStorage` / `guardedStorageRead`
+ * (`utils/browserStorage.ts`), which classify the throw and say it once.
+ */
+export function countSilentStorageCatches(text: string, fileName = 'file.ts'): number {
+  if (fileName.endsWith('.svelte')) {
+    const root = parseSvelte(text, { modern: true }) as unknown as Node;
+    let n = 0;
+    const seen = new Set<object>();
+    const speaks = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object') return false;
+      if (Array.isArray(value)) return value.some(speaks);
+      const node = value as Node;
+      if (node.type === 'CallExpression' || node.type === 'ThrowStatement') return true;
+      return Object.keys(node).some((key) => speaks(node[key]));
+    };
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || seen.has(value)) return;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item);
+        return;
+      }
+      const node = value as Node & { start?: number; end?: number };
+      const block = node.block as (Node & { start: number; end: number }) | undefined;
+      if (node.type === 'TryStatement' && node.handler && block) {
+        const tried = text.slice(block.start, block.end);
+        if (STORAGE_GLOBAL.test(tried) && !speaks((node.handler as Node).body)) n++;
+      }
+      for (const key of Object.keys(node)) visit(node[key]);
+    };
+    visit(root);
+    return n;
+  }
+  const source = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
+  const speaks = (node: ts.Node): boolean =>
+    ts.isCallExpression(node) ||
+    ts.isThrowStatement(node) ||
+    ts.forEachChild(node, speaks) === true;
+  let n = 0;
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isTryStatement(node) &&
+      node.catchClause &&
+      STORAGE_GLOBAL.test(node.tryBlock.getText(source)) &&
+      !speaks(node.catchClause.block)
+    ) {
+      n++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return n;
+}

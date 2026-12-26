@@ -53,6 +53,7 @@
  * waits. A call's hangup never overtakes its invitation; two salon messages typed quickly keep their
  * order.
  */
+import { guardedStorageRead } from '$lib/utils/browserStorage';
 import type { MemberRemovalOutcome } from '$lib/utils/chat/groupActions';
 import type { SealedChannelMessage } from '$lib/utils/graine/channelSeal';
 import type { SalonPost } from '$lib/utils/chat/channelPost';
@@ -887,24 +888,36 @@ const nextOrderKey = createOrderKeys(() => Date.now());
  */
 const CARRIED_REQUESTER_KEY = 'canari_tab_commit_requester';
 const carriedRequester: string | null = (() => {
+  if (typeof sessionStorage === 'undefined') return null;
+  const carried = guardedStorageRead<string | null>(
+    'TAB-COMMIT',
+    'consuming the carried requester id',
+    'a fresh id is made; the requests of before the reload are not adopted',
+    () => {
+      const value = sessionStorage.getItem(CARRIED_REQUESTER_KEY);
+      sessionStorage.removeItem(CARRIED_REQUESTER_KEY);
+      return value;
+    },
+    null
+  );
+  if (carried === null) return null;
+  let navigation: PerformanceNavigationTiming | undefined;
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const carried = sessionStorage.getItem(CARRIED_REQUESTER_KEY);
-    sessionStorage.removeItem(CARRIED_REQUESTER_KEY);
-    if (carried === null) return null;
-    const [navigation] = performance.getEntriesByType(
-      'navigation'
-    ) as PerformanceNavigationTiming[];
-    if (navigation?.type !== 'reload') {
-      console.warn(
-        `[TAB-COMMIT] a carried requester id reached a page that is not a reload (${navigation?.type ?? 'unknown'}) - a duplicated tab, not adopted`
-      );
-      return null;
-    }
-    return carried;
-  } catch {
+    navigation = (performance.getEntriesByType('navigation') as PerformanceNavigationTiming[])[0];
+  } catch (e) {
+    // Module load: a throw here would break the page, so the id is simply not adopted.
+    console.warn(
+      `[TAB-COMMIT] the navigation record could not be read - id not adopted: ${String(e)}`
+    );
     return null;
   }
+  if (navigation?.type !== 'reload') {
+    console.warn(
+      `[TAB-COMMIT] a carried requester id reached a page that is not a reload (${navigation?.type ?? 'unknown'}) - a duplicated tab, not adopted`
+    );
+    return null;
+  }
+  return carried;
 })();
 /** @internal The requester id this page adopts, if its load carried one - for tests. */
 export function carriedTabCommitRequester(): string | null {
