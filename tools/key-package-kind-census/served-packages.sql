@@ -8,7 +8,7 @@
 -- The output holds public key packages (their credentials name a user): keep it in the pipe, never
 -- in a file, a log or a chat.
 
-BEGIN TRANSACTION READ ONLY;
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
 SELECT 'one_time', "keyPackage"
   FROM one_time_key_package
