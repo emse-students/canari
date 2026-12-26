@@ -97,6 +97,22 @@ Concurrent `complete`s, claims and takeovers are described on [state](media-stat
 
 Parts leave through `uploadXhr`, never the Tauri-patched `window.fetch` (`hooks.client.ts`): the plugin path buffers a body several times over, so two 4 MiB parts in flight would double that footprint on a phone.
 
+## A 2xx that is not the API stored nothing (captive portal, 2026-12-25)
+
+Every upload route answers JSON (the session routes, the legacy chunk routes, the single request). A
+captive portal or a rewriting proxy answers ANY request `200 text/html`, and that 200 is not the
+server's verdict: nothing reached media-service. The client used to count it as success: a part
+answered by a portal was recorded as held (`received.add`), a chunk likewise, so `complete` was
+asked over parts the server never saw, and a portal's page on `init` or `complete` died as a
+`SyntaxError` that no predicate reads as a transport failure.
+
+Now `uploadResumable` and the legacy path in `media.ts` read the answer through `apiJson.ts`:
+`readApiJson` on init, status, complete and the single request, `assertAnsweredByApi` on a part and
+a chunk (whose body is not needed). The result is `NotFromApiError`, a transport failure: the part
+is not held, the session is kept, the next attempt re-reads the server's list and sends the part
+again. Tests: `resumableUpload.test.ts` (captive portal block) and `media.chunkLifecycle.test.ts`;
+each fails without the change. No clock is involved: the discriminator is the content type.
+
 ## How to verify
 
 - `upload-session.service.spec.ts` (two replicas over one store, caps, claims, expiry, chunk routes, erasure),

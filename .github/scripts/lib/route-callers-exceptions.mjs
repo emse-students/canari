@@ -215,20 +215,6 @@ export const EXCEPTIONS = [
   })),
   // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
-    route: 'PUT /api/media/upload/session/:id/parts/:index',
-    category: 'built-indirectly',
-    evidence: { file: 'frontend/src/lib/utils/resumableUpload.ts', includes: '/parts/${i}' },
-    reason:
-      'the resumable upload sends each part through a port whose base (media.ts) is joined to this path in another file',
-  },
-  {
-    route: 'POST /api/media/upload/session/:id/complete',
-    category: 'built-indirectly',
-    evidence: { file: 'frontend/src/lib/utils/resumableUpload.ts', includes: '/complete`' },
-    reason:
-      'the resumable upload completes its session through the same port, base and path joined in two files',
-  },
-  {
     route: 'POST /api/forms/:id/close',
     category: 'built-indirectly',
     evidence: { file: 'frontend/src/lib/forms/api.ts', includes: "closed ? 'close' : 'reopen'" },

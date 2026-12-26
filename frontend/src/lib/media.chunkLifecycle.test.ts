@@ -54,8 +54,8 @@ class FakeXhr {
     this.url = url;
   }
   setRequestHeader() {}
-  getResponseHeader() {
-    return this.contentType;
+  getResponseHeader(name: string) {
+    return name.toLowerCase() === 'content-type' ? this.contentType : null;
   }
   abort() {}
   send() {
@@ -78,6 +78,8 @@ class FakeXhr {
 const { MediaService } = await import('$lib/media');
 const { UploadAbortedError } = await import('$lib/utils/uploadXhr');
 const { uploadRefusalCause } = await import('$lib/utils/mediaErrors');
+const { NotFromApiError } = await import('$lib/utils/apiJson');
+const { isTransportFailure } = await import('$lib/utils/transportFailure');
 
 const THREE_CHUNKS = 20_000_000;
 const fileOf = (bytes: number) =>
@@ -107,6 +109,26 @@ describe('a chunked upload that ends without an object', () => {
     await vi.waitFor(() => expect(deletes).toEqual(['/upload/chunk/u1']));
     expect(calls.filter((c) => c === '/upload/chunk/u1')).toHaveLength(2);
     expect(calls).not.toContain('/upload/chunk/u1/complete');
+  });
+
+  it('a captive portal 200 HTML on a chunk is no stored chunk: a transport failure, never reaching complete', async () => {
+    plan = (_u, i) => (i === 1 ? { status: 200, contentType: 'text/html' } : { status: 200 });
+    const err = await new MediaService(undefined, instant)
+      .encryptAndUpload(fileOf(THREE_CHUNKS), 't', undefined, 'ephemeral', {})
+      .catch((e: unknown) => e);
+    expect(isTransportFailure(err)).toBe(true);
+    expect(uploadRefusalCause(err)).toBeNull();
+    expect(calls).not.toContain('/upload/chunk/u1/complete');
+    await vi.waitFor(() => expect(deletes).toEqual(['/upload/chunk/u1']));
+  });
+
+  it('a captive portal 200 HTML on the single-request route is a transport failure, not a SyntaxError', async () => {
+    plan = () => ({ status: 200, contentType: 'text/html' });
+    const err = await new MediaService(undefined, instant)
+      .encryptAndUpload(fileOf(1000), 't', undefined, 'ephemeral', {})
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFromApiError);
+    expect(isTransportFailure(err)).toBe(true);
   });
 
   it('releases the session on a refusal, which is final', async () => {

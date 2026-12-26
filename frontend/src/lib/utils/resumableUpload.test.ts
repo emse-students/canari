@@ -16,6 +16,7 @@ import { hexDecode, hexEncode } from '$lib/mediaCrypto';
 import { MediaUploadError, UPLOAD_COMPLETING, uploadRefusalCause } from '$lib/utils/mediaErrors';
 import { UploadAbortedError, UploadNetworkError } from '$lib/utils/uploadXhr';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { NotFromApiError } from '$lib/utils/apiJson';
 import { FakeSessionServer } from '../../test/fakeUploadSessionServer';
 
 /** The part size these tests ask for: small, so a 40 kB file has 4 parts and the suite stays fast. */
@@ -936,5 +937,66 @@ describe('uploadResumable gives back a session it stops using (review of #3661)'
     });
     expect(server.sessions.get(old)!.closed).toBe(true);
     await decrypts(server, done.mediaId, done.keyHex, done.ivHex, plaintext);
+  });
+});
+
+describe('uploadResumable under a captive portal (a 2xx that is not the API)', () => {
+  it('a part answered 200 text/html is NOT held: the attempt ends as a transport failure and the part is re-sent', async () => {
+    const server = new FakeSessionServer();
+    const row = rowStore();
+    const plaintext = plaintextOf();
+    server.fault = (method, path, n) =>
+      method === 'PUT' && path.endsWith('/parts/1') && n === 1 ? { edge: 200 } : undefined;
+    const committedSeen: number[] = [];
+    const err = await up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      persist: row.persist,
+      port: server.port(),
+      transport: { onProgress: (p) => committedSeen.push(p.committed ?? 0) },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFromApiError);
+    expect(isTransportFailure(err)).toBe(true);
+    // The server never held part 1, and the session is kept for the next attempt.
+    const id = row.last!.uploadId!;
+    expect(server.sessions.get(id)!.received.has(1)).toBe(false);
+    // ...and the client did not count it either: progress never reached part 1's bytes.
+    expect(committedSeen.at(-1)).toBe(server.sessions.get(id)!.received.size * PART);
+    expect(server.sessions.get(id)!.closed).not.toBe(true);
+    const done = await up({
+      plaintext,
+      retentionClass: 'chat-reel',
+      state: row.last,
+      persist: row.persist,
+      port: server.port(),
+    });
+    await decrypts(server, done.mediaId, done.keyHex, done.ivHex, plaintext);
+  });
+
+  it('a session init answered 200 text/html opened nothing: a transport failure, not a SyntaxError', async () => {
+    const server = new FakeSessionServer();
+    server.fault = (method, path) => (method === 'POST' && path === '' ? { edge: 200 } : undefined);
+    const err = await up({
+      plaintext: plaintextOf(),
+      retentionClass: 'chat-reel',
+      persist: rowStore().persist,
+      port: server.port(),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFromApiError);
+  });
+
+  it('a complete answered 200 text/html is a transport failure and the session is kept', async () => {
+    const server = new FakeSessionServer();
+    const row = rowStore();
+    server.fault = (method, path) =>
+      method === 'POST' && path.endsWith('/complete') ? { edge: 200 } : undefined;
+    const err = await up({
+      plaintext: plaintextOf(),
+      retentionClass: 'chat-reel',
+      persist: row.persist,
+      port: server.port(),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFromApiError);
+    expect(server.sessions.get(row.last!.uploadId!)!.closed).not.toBe(true);
   });
 });
