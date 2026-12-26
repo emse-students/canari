@@ -6984,7 +6984,7 @@ export class FormsService {
         this.logger.log(
           `[Forms] payBalance ${submissionId} refused: a refund of one of its payments is pending`
         );
-        throw this.resumeRefused(submissionId, locked.paymentStatus, PAYMENT_IN_PROGRESS);
+        throw new ConflictException(formAreaRefusal('FORM_BALANCE_REFUND_PENDING'));
       }
       if (
         locked.balanceRequestedAt &&

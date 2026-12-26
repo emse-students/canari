@@ -28,6 +28,8 @@ import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { PostNotification } from '../posts/entities/post-notification.entity';
 import { LydiaRefund } from '../associations/refunds/lydia-refund.entity';
+import { RefundsService } from '../associations/refunds/refunds.service';
+import { randomUUID } from 'node:crypto';
 import { FormsService } from './forms.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
@@ -284,41 +286,64 @@ maybe('payment in two times, against PostgreSQL', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  /** What `RefundsService.claim` commits for a form payment: the answer's row locked, the pending row written. */
-  async function claimRefund(submissionId: string, hold?: { release: () => void }) {
-    const [record] = await ds.query(
-      `INSERT INTO purchase_records (id, "userId", source, "submissionId", "amountCents", status, "productName", "paymentMethod", "associationId")
-         VALUES (gen_random_uuid(), 'u', 'form', $1, 3000, 'paid', 'Trip', 'online', $2) RETURNING id`,
-      [submissionId, ASSO]
+  /**
+   * The REAL `RefundsService.claim` on its own connection, left uncommitted: it is what locks the answer's
+   * row and writes the pending refund. Only the two lookups that read tables this spec does not build
+   * (the payment's Business and the association's Businesses) are answered by hand.
+   */
+  async function realClaim(submissionId: string) {
+    const record = await ds.getRepository(PurchaseRecord).save(
+      ds.getRepository(PurchaseRecord).create({
+        userId: U(7),
+        source: 'form',
+        submissionId,
+        amountCents: 3000,
+        status: 'paid',
+        productName: 'Trip',
+        paymentMethod: 'online',
+        associationId: ASSO,
+      } as Partial<PurchaseRecord>)
     );
+    const refunds = Object.assign(Object.create(RefundsService.prototype) as object, {
+      logger: new Logger('RefundsService'),
+      targetOf: async () => ({
+        ok: true,
+        vendorToken: VENDOR,
+        orderRef: 'o',
+        submissionId,
+        formId: null,
+        withdrawal: 'form',
+      }),
+      businessesOf: async () => [VENDOR],
+    }) as unknown as { claim: (...args: unknown[]) => Promise<unknown> };
     const runner = ds.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
-    await runner.query(`SELECT id FROM submissions WHERE id = $1 FOR UPDATE`, [submissionId]);
-    await runner.query(
-      `INSERT INTO lydia_refunds (id, "purchaseRecordId", "associationId", "vendorToken", "orderRef", kind, "amountCents",
-         reason, "idempotencyKey", status, "requestedByUserId") VALUES (gen_random_uuid(), $1, $2, 'v', 'o', 'total', 3000, 'r',
-         gen_random_uuid(), 'pending', 'm')`,
-      [record.id, ASSO]
+    await refunds.claim(
+      runner.manager,
+      ASSO,
+      record.id,
+      'manager',
+      { kind: 'total', idempotencyKey: randomUUID(), reason: 'r' },
+      'r'
     );
     return {
       commit: async () => {
         await runner.commitTransaction();
         await runner.release();
       },
-      hold,
     };
   }
 
-  it("REFUND FIRST: a press that waits on the claim's row lock is refused once the pending refund commits, and issues nothing", async () => {
+  it("REFUND FIRST (the real claim): a press that waits on the claim's row lock is refused once the pending refund commits, and issues nothing", async () => {
     const formId = await makeForm();
     const id = await plan(formId, U(7));
-    const claim = await claimRefund(id);
+    const claim = await realClaim(id);
     // The press blocks on the row the claim holds, then reads the pending refund it committed.
     const press = refusal(service.payBalance(id, U(7), {}));
     await new Promise((resolve) => setTimeout(resolve, 300));
     await claim.commit();
-    expect(await press).toMatchObject({ status: 409, code: 'PAYMENT_IN_PROGRESS' });
+    expect(await press).toMatchObject({ status: 409, code: 'FORM_BALANCE_REFUND_PENDING' });
     expect(calls('create-checkout-session')).toBe(0);
     expect((await rowOf(id)).balanceRequestedAt).toBeNull();
   });
@@ -364,6 +389,18 @@ maybe('payment in two times, against PostgreSQL', () => {
     expect(records).toEqual([{ amountCents: 7000, status: 'paid' }]);
     takeLogged('error', /was PAID but the answer is refunded/, 1);
     takeLogged('error', /./, { min: 0, max: 20 });
+  });
+
+  it('the callback of a REFUNDED answer with a balance request reads it, and the payment is recorded', async () => {
+    const formId = await makeForm();
+    const id = await plan(formId, U(6), { requested: true, status: 'refunded' });
+    stateAnswer = 'paid';
+    await service.confirmPaymentFromCallback(id, { vendorToken: VENDOR, requestId: '9001' });
+    expect(calls('request-state')).toBeGreaterThanOrEqual(1);
+    expect((await rowOf(id)).balancePaidAt).not.toBeNull();
+    takeLogged('error', /was PAID but the answer is refunded/, 1);
+    takeLogged('error', /./, { min: 0, max: 20 });
+    takeLogged('warn', /./, { min: 0, max: 20 });
   });
 
   it('a balance request paid on a REFUNDED answer is read and said at ERROR, never a silent replay', async () => {

@@ -60,6 +60,7 @@ export type RefundSideEffect =
   | 'cotisation-not-held'
   | 'seat-freed'
   | 'part-refunded-seat-kept'
+  | 'part-refunded'
   | 'seat-freed-cotisation-revoked'
   | 'seat-freed-cotisation-not-held'
   | 'purchase-refunded'

@@ -419,3 +419,86 @@ describe("RefundsService.describeDelegated - a delegated child's payments the re
     expect(refunds).toEqual([]);
   });
 });
+
+describe('RefundsService.claim - a form payment orders itself against a balance press', () => {
+  // The REAL `claim`, a fake manager that records the order of its writes: the answer's row is locked
+  // BEFORE the pending refund is written (what `payBalance` waits on and then reads), and a payment
+  // that is not a form answer's locks nothing. The database half is refunds.integration.spec.ts.
+  function run(record: Record<string, unknown>) {
+    const events: string[] = [];
+    const chain: any = {
+      select: () => chain,
+      where: () => chain,
+      andWhere: () => chain,
+      getRawOne: async () => ({ sum: 0 }),
+    };
+    const manager: any = {
+      findOne: jest.fn(async (entity: { name?: string }) =>
+        entity?.name === 'PurchaseRecord' ? record : null
+      ),
+      createQueryBuilder: () => chain,
+      query: jest.fn(
+        async (sql: string) => void events.push(`query:${sql.replace(/\s+/g, ' ').trim()}`)
+      ),
+      create: (_entity: unknown, values: object) => values,
+      save: jest.fn(async (values: object) => {
+        events.push('save-pending-refund');
+        return { id: 'r1', ...values };
+      }),
+    };
+    const service = new RefundsService(
+      { manager: {} } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { settleBefore: jest.fn() } as any
+    );
+    Object.assign(service, {
+      targetOf: async () => ({
+        ok: true,
+        vendorToken: 'v',
+        orderRef: 'o',
+        submissionId: 's1',
+        formId: 'f1',
+        withdrawal: 'form',
+      }),
+      businessesOf: async () => ['v'],
+    });
+    const claim = (service as any).claim(
+      manager,
+      'a1',
+      'p1',
+      'u1',
+      { kind: 'total', idempotencyKey: 'k' },
+      'reason'
+    ) as Promise<unknown>;
+    return { claim, events };
+  }
+
+  it("locks the answer's row BEFORE it writes the pending refund", async () => {
+    const { claim, events } = run({
+      id: 'p1',
+      source: 'form',
+      submissionId: 's1',
+      associationId: 'a1',
+      amountCents: 3000,
+    });
+    await claim;
+    expect(events).toEqual([
+      'query:SELECT id FROM submissions WHERE id = $1 FOR UPDATE',
+      'save-pending-refund',
+    ]);
+  });
+
+  it("locks nothing for a payment that is not a form answer's", async () => {
+    const { claim, events } = run({
+      id: 'p1',
+      source: 'product',
+      submissionId: null,
+      associationId: 'a1',
+      amountCents: 3000,
+    });
+    await claim;
+    expect(events).toEqual(['save-pending-refund']);
+  });
+});

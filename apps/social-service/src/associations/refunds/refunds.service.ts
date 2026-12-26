@@ -786,6 +786,7 @@ export class RefundsService implements OnApplicationBootstrap {
     )) as { id: string }[];
     let swept = 0;
     for (const { id } of open) {
+      let notSent = false;
       try {
         const marked = await manager.transaction(async (tx) => {
           const [lock] = (await tx.query(
@@ -793,15 +794,33 @@ export class RefundsService implements OnApplicationBootstrap {
             [id]
           )) as { free: boolean }[];
           if (!lock?.free) return false;
+          // A call that STARTED and has no answer may have refunded (`no-answer`, a manager checks Lydia).
+          // A claim that never started (`calledAt` unset: a settle refused and its withdrawal failed, or
+          // a crash before the call) sent NOTHING: it is `refused` / `not-sent`, the truth, and it frees
+          // the payment and the answer's balance instead of asking a manager to check Lydia for nothing.
           const rows: unknown[] = await tx.query(
-            `UPDATE lydia_refunds SET "outcome" = 'no-answer'
+            `UPDATE lydia_refunds
+                SET status = CASE WHEN "calledAt" IS NULL THEN 'refused' ELSE status END,
+                    "outcome" = CASE WHEN "calledAt" IS NULL THEN 'not-sent' ELSE 'no-answer' END,
+                    "answeredAt" = CASE WHEN "calledAt" IS NULL THEN now() ELSE "answeredAt" END
               WHERE id = $1 AND status = 'pending' AND "outcome" IS NULL AND ${CALL_OVER_SQL.replace('$1', '$2')}
-              RETURNING id`,
+              RETURNING id, "outcome"`,
             [id, REFUND_CALL_BOUND_MS]
           );
-          return (Array.isArray(rows[0]) ? (rows[0] as unknown[]) : rows).length > 0;
+          const done = (Array.isArray(rows[0]) ? (rows[0] as unknown[]) : rows) as {
+            outcome: string;
+          }[];
+          if (done.length > 0 && done[0].outcome === 'not-sent') {
+            this.logger.warn(
+              `[LYDIA-REFUND] ${id}: it never reached Lydia (no call started) - marked not-sent, nothing was refunded`
+            );
+            notSent = true;
+          }
+          return done.length > 0;
         });
-        if (marked) {
+        if (marked && notSent) {
+          swept++;
+        } else if (marked) {
           swept++;
           this.logger.error(
             `[LYDIA-REFUND] ${id}: its call was abandoned (no process holds it) - marked no-answer, ` +
@@ -998,11 +1017,22 @@ export class RefundsService implements OnApplicationBootstrap {
         );
         return 'part-refunded-seat-kept';
       }
-      await manager.query(
+      const freed = (await manager.query(
         `UPDATE submissions SET "paymentStatus" = 'refunded'
-          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_deposit', 'paid_over_capacity')`,
+          WHERE id = $1 AND "paymentStatus" IN ('paid', 'paid_deposit', 'paid_over_capacity') RETURNING id`,
         [submissionId]
-      );
+      )) as unknown[];
+      // `[rows, count]` or the rows, by driver version: the rows are what says whether a seat moved.
+      const freedRows = Array.isArray(freed[0]) ? (freed[0] as unknown[]) : freed;
+      if (freedRows.length === 0 && withdrawal === 'form') {
+        // The answer already left its seat (its other part was refunded first, a late balance paid on a
+        // refunded answer is refunded now): no seat changes, so nobody is promoted and the refund does
+        // not claim a freed seat.
+        this.logger.log(
+          `[LYDIA-REFUND] ${refund.id}: answer ${submissionId} holds no seat any more - the payment is refunded, no seat change, no promotion`
+        );
+        return 'part-refunded';
+      }
       // The freed seat goes to the first in line of the form's waiting list, under the lock just
       // taken and in this transaction (`waitlist.ts`), told by `settle` after the commit.
       //

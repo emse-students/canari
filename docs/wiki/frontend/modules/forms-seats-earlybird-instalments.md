@@ -79,7 +79,7 @@ the Lydia refund -> the seat is freed. A press that committed BEFORE the claim i
 or read PAID and recorded (both parts are then held), or - the request being issued this very moment - the refund is
 withdrawn (its pending row deleted, nothing was sent) and refused with 409, to be repeated. Nothing is stamped and nothing
 needs clearing: the mark IS the pending refund row, so a crash leaves exactly what the abandoned-call sweep already resolves
-(`sweepAbandoned`, `no-answer` until a manager reads Lydia), never a clock guess. The row lock is never held across the
+(`sweepAbandoned`: `no-answer` until a manager reads Lydia when the call had started, `not-sent` and refused at once, the payment free again, when no call ever started), never a clock guess. A press that meets a pending refund gets its own typed 409 `FORM_BALANCE_REFUND_PENDING` (contact the association), not the generic resume refusal. The row lock is never held across the
 Lydia call. Should money arrive anyway on an answer that left `paid_deposit`, the callback, the return and the
 reconciliation sweep (which also reads `refunded` rows still carrying a balance request) find it, and `markPaid` says it at
 ERROR AND records it as the balance payment it is (`balancePaidAt`, a purchase record), so the association refunds it from the
@@ -94,7 +94,7 @@ callback after the balance was asked is a replay, not an accusation.
 `fulfilPayment` records each landed part under its own claim flag (`purchaseRecordedAt` for the deposit or the whole,
 `balanceRecordedAt` for the balance), each `purchase_records` row carrying its own `lydiaOrderRef`. `RefundsService.targetsOf`
 refunds a record through ITS request; `withdraw` frees the seat only with the LAST received part refunded
-(`part-refunded-seat-kept` otherwise), counted from the LOCKED row's paid stamps as well as the records, so a balance paid but
+(`part-refunded-seat-kept` otherwise; `part-refunded` when a late balance record is refunded after the deposit already was: no seat changes, nobody is promoted), counted from the LOCKED row's paid stamps as well as the records, so a balance paid but
 not yet recorded still counts as held.
 
 **The reminder.** One bell notice `form_balance_due` per answer, 3 days before `balanceDueAt`, from the hourly scheduler

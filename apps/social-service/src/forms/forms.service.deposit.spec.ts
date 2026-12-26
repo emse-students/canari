@@ -444,7 +444,7 @@ describe('FormsService - payment in two times', () => {
       );
       const issue = jest.spyOn(service as any, 'issueOnlineRequest');
       await expect(service.payBalance('s1', 'u1', {})).rejects.toMatchObject({
-        response: { code: 'PAYMENT_IN_PROGRESS' },
+        response: { code: 'FORM_BALANCE_REFUND_PENDING' },
       });
       expect(issue).not.toHaveBeenCalled();
       expect(byId('s1').balanceRequestedAt).toBeNull();

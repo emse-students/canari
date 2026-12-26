@@ -6034,6 +6034,7 @@
   "form_status_paid_deposit": "Deposit paid",
   "form_answer_deposit_settled": "Paid in two times (deposit {deposit}, balance settled)",
   "form_answer_deposit_owed": "Paid in two times (deposit {deposit}, balance owed)",
+  "form_balance_refund_pending": "The association is processing a refund of this registration, so the balance cannot be paid for now. Contact them to find out where your registration stands.",
   "form_early_bird_hint": "Judged when the answer is sent, on the server clock; a late payment keeps the reduced price.",
   "form_answer_party_seats": [
     {
