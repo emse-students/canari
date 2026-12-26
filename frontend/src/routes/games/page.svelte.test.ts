@@ -175,7 +175,10 @@ describe('the games page', () => {
       ?.click();
     await settle();
     expect(api.stats).toHaveBeenCalledOnce();
-    expect(document.querySelector('[data-testid="games-stats"]')?.textContent).toContain('60 %');
+    const stats = document.querySelector('[data-testid="games-stats"]')?.textContent ?? '';
+    expect(stats).toContain('Parties classées');
+    // No win rate on the screen (owner, 2026-12-26): one more lost game would lower it.
+    expect(stats).not.toContain('60 %');
     expect(document.querySelector('[data-testid="games-ranking"]')).toBeNull();
   });
 

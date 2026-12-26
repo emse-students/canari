@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * THE STATS TAB OF THE GAMES PAGE (owner, 2026-12-17: it draws the same figures as the player page). Pinned: it asks
- * the server for the CALLER'S OWN profile on mount, draws the figures component (with the games played, the rate and the
+ * the server for the CALLER'S OWN profile on mount, draws the figures component (with the games played and the
  * losses only the player is shown), the achievements strip linked to the own player page, and says so when the profile
  * cannot be loaded.
  */
@@ -47,6 +47,14 @@ const PROFILE = {
     winsWithoutFlag: 1,
     fastestPace: 2.4,
   },
+  records: { bestStreak: 2, bestBbbvPerSec: 3.1 },
+  own: {
+    currentStreak: 0,
+    medianBestMs: null,
+    medianBestBbbvPerSec: null,
+    cleanestWinPercent: null,
+    bestLossClearedPercent: 64,
+  },
 };
 
 let component: ReturnType<typeof mount> | null = null;
@@ -83,7 +91,9 @@ describe('MinesweeperStats', () => {
       'Parties classées',
       'Victoires',
       'Perdues ou abandonnées',
-      '25 %',
+      'Plus grande avancée',
+      '64 %',
+      'Meilleure série',
       'Rang #4',
       '41000ms',
       'meilleur : Rang #2',
@@ -92,6 +102,9 @@ describe('MinesweeperStats', () => {
     ]) {
       expect(text).toContain(part);
     }
+    // No win rate: one more lost game would lower it (owner, 2026-12-26).
+    expect(text).not.toContain('25 %');
+    expect(text).not.toContain('de victoires');
     expect(
       document.querySelector('[role="img"][aria-label="Temps de tes dernières victoires"]')
     ).not.toBeNull();

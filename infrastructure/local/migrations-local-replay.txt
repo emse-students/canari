@@ -365,3 +365,4 @@ replay apps/social-service/src/migrations/246_association_creation_requests.sql 
 replay apps/social-service/src/migrations/249_calendar_event_recurrence.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction, CREATE TABLE
 skip apps/social-service/src/migrations/250_event_participation.sql CREATE OR REPLACE is not schema-only
 replay apps/social-service/src/migrations/252_submission_review.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
+replay apps/social-service/src/migrations/254_minesweeper_loss_summaries.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS

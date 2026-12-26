@@ -1,7 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { sameSideOfReviewCohort } from '../review-cohort';
+import { minesweeperAreaRefusal } from '../common/minesweeper-refusal-codes';
+import type { RecordMinesweeperLossDto } from './dto/record-minesweeper-loss.dto';
+import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
 import { MinesweeperAchievementsService } from './minesweeper.achievements.service';
 import { MinesweeperService } from './minesweeper.service';
@@ -11,9 +20,20 @@ import {
   replayFacts,
   shapeProfile,
   totalsOf,
+  type OwnFigures,
   type PlayerProfile,
+  type PlayerRecords,
   type TotalsRow,
 } from './minesweeper.player';
+import {
+  NO_LOSSES,
+  clearedPercent,
+  lossFactsFault,
+  medianOfBest,
+  streaksOf,
+  withLosses,
+  type LossAggregate,
+} from './minesweeper.figures';
 
 /**
  * The ONE global lock of the facts drain (`pg_try_advisory_xact_lock`): whichever replica holds it replays, the others
@@ -57,13 +77,171 @@ export class MinesweeperPlayerService {
       this.logger.debug(`minesweeper profile hidden user=${userId} reason=no_win`);
       return { visible: false };
     }
-    if (!self) return shapeProfile(record, totalsOf(totals), false);
+    const outcomes = await this.minesweeper.startedOutcomes(userId);
+    const streaks = streaksOf(outcomes);
+    const records: PlayerRecords = {
+      bestStreak: streaks.best,
+      bestBbbvPerSec: await this.bestBbbvPerSec(userId),
+    };
+    // Another member's view is the wins' totals and the records, and nothing else: no summary is ever read for it.
+    if (!self) return shapeProfile(record, totalsOf(totals), false, records);
     const own = await this.minesweeper.stats(userId);
-    return shapeProfile(record, totalsOf(totals), true, {
-      played: own.played,
-      lost: own.lost,
-      winRate: own.winRate,
+    const losses = await this.lossAggregate(userId);
+    return shapeProfile(
+      record,
+      withLosses(totalsOf(totals), losses),
+      true,
+      records,
+      { played: own.played, lost: own.lost, winRate: own.winRate },
+      await this.ownFigures(userId, streaks.current, losses)
+    );
+  }
+
+  /** The best 3BV a second over the player's measured wins (a record: one more win cannot lower it). */
+  private async bestBbbvPerSec(userId: string): Promise<number | null> {
+    const [row] = (await this.scores.query(
+      `/* player:best-bbbv */
+      SELECT MAX(bbbv::float8 * 1000 / "durationMs") AS best FROM minesweeper_scores
+      WHERE "userId" = $1 AND bbbv > 0 AND "durationMs" > 0`,
+      [userId]
+    )) as Array<{ best: number | string | null }>;
+    return row?.best == null ? null : Math.round(Number(row.best) * 10) / 10;
+  }
+
+  /** The figures of the player's own screen: medians over the ten best, the cleanest win, the best loss. */
+  private async ownFigures(
+    userId: string,
+    currentStreak: number,
+    losses: LossAggregate
+  ): Promise<OwnFigures> {
+    this.logger.debug(`minesweeper own figures user=${userId}`);
+    const [times, rates, clean] = await Promise.all([
+      this.scores.query(
+        `/* player:best-times */
+        SELECT "durationMs" FROM minesweeper_scores WHERE "userId" = $1 ORDER BY "durationMs" ASC LIMIT 10`,
+        [userId]
+      ) as Promise<Array<{ durationMs: number }>>,
+      this.scores.query(
+        `/* player:best-rates */
+        SELECT bbbv::float8 * 1000 / "durationMs" AS rate FROM minesweeper_scores
+        WHERE "userId" = $1 AND bbbv > 0 AND "durationMs" > 0 ORDER BY rate DESC LIMIT 10`,
+        [userId]
+      ) as Promise<Array<{ rate: number | string }>>,
+      this.scores.query(
+        `/* player:cleanest */
+        SELECT MAX(("moveCount" - "wastedMoves")::float8 / "moveCount") AS best FROM minesweeper_scores
+        WHERE "userId" = $1 AND "wastedMoves" IS NOT NULL AND "moveCount" > 0`,
+        [userId]
+      ) as Promise<Array<{ best: number | string | null }>>,
+    ]);
+    const medianRate = medianOfBest(rates.map((r) => Number(r.rate)));
+    const cleanest = clean[0]?.best;
+    return {
+      currentStreak,
+      medianBestMs: medianOfBest(times.map((t) => Number(t.durationMs))),
+      medianBestBbbvPerSec: medianRate === null ? null : Math.round(medianRate * 10) / 10,
+      cleanestWinPercent: cleanest == null ? null : Math.round(Number(cleanest) * 100),
+      bestLossClearedPercent: losses.bestClearedPercent,
+    };
+  }
+
+  /** The sums over the player's own lost-game summaries; read for the player alone. */
+  private async lossAggregate(userId: string): Promise<LossAggregate> {
+    const [r] = (await this.scores.query(
+      `/* player:loss-totals */
+      SELECT COUNT(*)::int AS games,
+             COALESCE(SUM("minesFound"), 0)::int AS mines,
+             COALESCE(SUM("cellsOpened"), 0)::int AS cells,
+             COALESCE(SUM("flagsPlaced"), 0)::int AS flags,
+             COALESCE(SUM("durationMs"), 0)::float8 AS "playMs",
+             MAX("clearedPercent")::int AS best
+      FROM minesweeper_loss_summaries WHERE "userId" = $1`,
+      [userId]
+    )) as Array<Record<string, number | string | null>>;
+    if (!r || Number(r.games) === 0) return NO_LOSSES;
+    return {
+      games: Number(r.games),
+      mines: Number(r.mines),
+      cells: Number(r.cells),
+      flags: Number(r.flags),
+      playMs: Number(r.playMs),
+      bestClearedPercent: r.best === null ? null : Number(r.best),
+    };
+  }
+
+  /**
+   * Stores the summary of a ranked game the phone lost or left (owner, 2026-12-26). IDEMPOTENT on the challenge id: a
+   * summary already held answers `recorded: false` before any other check. The challenge must be the caller's (404
+   * otherwise, never confirmed to exist), started (a typed, retryable 409, as a declaration), and undecided: a won or
+   * rejected one is refused. The facts are checked against the challenge's own board, and the share cleared is worked
+   * out here, never trusted. Nothing here touches a rank or a score: a summary can only add to the player's own totals.
+   */
+  async recordLoss(userId: string, dto: RecordMinesweeperLossDto): Promise<{ recorded: boolean }> {
+    this.logger.debug(`minesweeper loss summary user=${userId} challenge=${dto.challengeId}`);
+    const em = this.scores.manager;
+    const challenge = await em.findOne(MinesweeperChallenge, {
+      where: { id: dto.challengeId },
+      select: {
+        id: true,
+        userId: true,
+        playedAt: true,
+        status: true,
+        width: true,
+        height: true,
+        mineCount: true,
+      },
     });
+    if (!challenge || challenge.userId !== userId) {
+      this.logger.warn(`minesweeper loss summary refused: unknown challenge user=${userId}`);
+      throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_FOUND'));
+    }
+    const held = (await em.query(
+      `SELECT 1 FROM minesweeper_loss_summaries WHERE "challengeId" = $1`,
+      [challenge.id]
+    )) as unknown[];
+    if (held.length > 0) {
+      this.logger.debug(`minesweeper loss summary already held user=${userId}`);
+      return { recorded: false };
+    }
+    if (challenge.playedAt === null) {
+      this.logger.warn(`minesweeper loss summary refused: not started user=${userId}`);
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'challenge_not_started',
+        message: 'Challenge was never started',
+      });
+    }
+    const won = await em.findOne(MinesweeperScore, {
+      where: { challengeId: challenge.id },
+      select: { id: true },
+    });
+    if (won || challenge.status === 'submitted' || challenge.status === 'rejected') {
+      this.logger.warn(`minesweeper loss summary refused: game not lost user=${userId}`);
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_LOST'));
+    }
+    const fault = lossFactsFault(dto, challenge);
+    if (fault !== null) {
+      this.logger.warn(`minesweeper loss summary refused: ${fault} user=${userId}`);
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_LOSS_INVALID', fault));
+    }
+    const rows = (await em.query(
+      `INSERT INTO minesweeper_loss_summaries
+         ("challengeId", "userId", "durationMs", "cellsOpened", "minesFound", "flagsPlaced", "clearedPercent")
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT ("challengeId") DO NOTHING
+       RETURNING "challengeId"`,
+      [
+        challenge.id,
+        userId,
+        dto.durationMs,
+        dto.cellsOpened,
+        dto.minesFound,
+        dto.flagsPlaced,
+        clearedPercent(dto.cellsOpened, challenge),
+      ]
+    )) as unknown[];
+    this.logger.log(`minesweeper loss summary stored user=${userId} recorded=${rows.length > 0}`);
+    return { recorded: rows.length > 0 };
   }
 
   /** ONE aggregate over the wins: board sizes from their challenges, the replay facts only where they are known. */
@@ -133,7 +311,7 @@ export class MinesweeperPlayerService {
         FROM minesweeper_scores s
         JOIN minesweeper_challenges c ON c.id = s."challengeId"
         JOIN minesweeper_replays r ON r."scoreId" = s.id
-        WHERE s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+        WHERE (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
         ORDER BY s."verifiedAt" ASC
         LIMIT $1
         `,
@@ -181,14 +359,15 @@ export class MinesweeperPlayerService {
               // The earlier facts are kept where they exist (the submit wrote them from the same replay).
               await row_em.query(
                 `UPDATE minesweeper_scores SET
-                   "flagsPlaced" = $2,
+                   "flagsPlaced" = COALESCE("flagsPlaced", $2),
                    "guessCount" = COALESCE("guessCount", $3),
                    "flagActions" = COALESCE("flagActions", $4),
                    "wastedMoves" = COALESCE("wastedMoves", $5),
                    "wrongFlags" = COALESCE("wrongFlags", $6),
                    "allMinesFlagged" = COALESCE("allMinesFlagged", $7),
-                   "hasEight" = COALESCE("hasEight", $8)
-                 WHERE id = $1 AND "flagsPlaced" IS NULL`,
+                   "hasEight" = COALESCE("hasEight", $8),
+                   "bbbv" = COALESCE("bbbv", $9)
+                 WHERE id = $1`,
                 [
                   row.scoreId,
                   facts.flagsPlaced,
@@ -198,6 +377,8 @@ export class MinesweeperPlayerService {
                   facts.wrongFlags,
                   facts.allMinesFlagged,
                   facts.hasEight,
+                  // 0 = measured and unmeasurable (a one-move log): never NULL again, so the drain never rereads the win.
+                  facts.bbbv ?? 0,
                 ]
               );
             });
@@ -241,7 +422,7 @@ export class MinesweeperPlayerService {
   private async pendingCount(em: EntityManager): Promise<number> {
     const [r] = (await em.query(`/* player:pending */
       SELECT COUNT(*)::int AS n FROM minesweeper_scores s
-      WHERE s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+      WHERE (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
         AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`)) as Array<{
       n: number;
     }>;
@@ -253,7 +434,7 @@ export class MinesweeperPlayerService {
     const [r] = (await this.scores.query(
       `/* player:pending-user */
       SELECT COUNT(*)::int AS n FROM minesweeper_scores s
-      WHERE s."userId" = $1 AND s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+      WHERE s."userId" = $1 AND (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
         AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`,
       [userId]
     )) as Array<{ n: number }>;

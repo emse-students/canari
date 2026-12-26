@@ -145,6 +145,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
   'minesweeper_medal_prefs.userId': { action: 'delete' },
+  'minesweeper_loss_summaries.userId': { action: 'delete' },
   // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
   // An account erased in between is owed nothing: the row goes with it.
   'external_notice_outbox.userId': { action: 'delete' },
@@ -952,6 +953,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'minesweeper_achievements',
     sql: `DELETE FROM minesweeper_achievements WHERE "userId" = $1`,
+  },
+  {
+    label: 'minesweeper_loss_summaries',
+    sql: `DELETE FROM minesweeper_loss_summaries WHERE "userId" = $1`,
   },
   { label: 'minesweeper_scores', sql: `DELETE FROM minesweeper_scores WHERE "userId" = $1` },
   {

@@ -40,8 +40,22 @@ const BASE: VisibleMinesweeperProfile = {
     winsWithoutFlag: 1,
     fastestPace: 2.7,
   },
+  records: { bestStreak: 3, bestBbbvPerSec: 4.2 },
 };
-const OWN: VisibleMinesweeperProfile = { ...BASE, self: true, played: 9, lost: 5, winRate: 4 / 9 };
+const OWN: VisibleMinesweeperProfile = {
+  ...BASE,
+  self: true,
+  played: 9,
+  lost: 5,
+  winRate: 4 / 9,
+  own: {
+    currentStreak: 2,
+    medianBestMs: 52_000,
+    medianBestBbbvPerSec: 3.6,
+    cleanestWinPercent: 94,
+    bestLossClearedPercent: 87,
+  },
+};
 
 let component: ReturnType<typeof mount> | null = null;
 function draw(profile: VisibleMinesweeperProfile) {
@@ -76,14 +90,27 @@ describe('MinesweeperPlayerFigures', () => {
     expect(text()).not.toContain('Médiane');
   });
 
+  it('shows another member the achievements (streak record, best 3BV a second) and nothing of their own medians', () => {
+    draw(BASE);
+    const records = document.querySelector('[data-testid="player-records"]')?.textContent ?? '';
+    for (const part of ['Meilleure série', '3', '4.2 3BV/s']) expect(records).toContain(part);
+    expect(text()).toContain('Ses réussites');
+    for (const word of ['Médiane', 'Série en cours', 'Partie la plus propre', 'Tes ']) {
+      expect(text()).not.toContain(word);
+    }
+    expect(document.querySelector('[data-testid="player-losses"]')).toBeNull();
+  });
+
   it("draws NO defeat, no games played and no rate for another member's profile", () => {
     draw(BASE);
     for (const word of [
       'Parties classées',
       'Perdues',
       'abandonnées',
+      'perdue',
       '% de victoires',
       'défaite',
+      'Plus grande avancée',
     ]) {
       expect(text()).not.toContain(word);
     }
@@ -91,17 +118,49 @@ describe('MinesweeperPlayerFigures', () => {
     expect(text()).toContain('Seules ses victoires classées sont comptées');
   });
 
-  it('gives the player their own games played, rate and losses, and says what is not counted', () => {
+  it('gives the player their games played, their records and bests, and counts their lost games in the totals', () => {
     draw(OWN);
     for (const part of [
       'Parties classées',
-      '44 % de victoires',
-      'Perdues ou abandonnées',
       'Ton record',
+      'Tes records',
+      'Série en cours',
+      'Médiane de tes 10 meilleurs temps',
+      '3.6 3BV/s',
+      'Partie la plus propre',
+      '94 %',
+      'Sur toutes tes parties classées',
     ]) {
       expect(text()).toContain(part);
     }
-    expect(text()).toContain("le serveur ne reçoit pas les coups d'une partie perdue");
+    expect(text()).toContain('Tes parties perdues ou quittées comptent aussi');
+  });
+
+  it('shows a lost game once, as the furthest the player got, and never a rate (nothing one more game can worsen)', () => {
+    draw(OWN);
+    const losses = document.querySelector('[data-testid="player-losses"]')?.textContent ?? '';
+    for (const part of ['Perdues ou abandonnées', '5', 'Plus grande avancée', '87 %']) {
+      expect(losses).toContain(part);
+    }
+    expect(text()).not.toContain('% de victoires');
+    expect(text()).not.toMatch(/moyenne|taux de victoire/i);
+  });
+
+  it('shows the current streak only from 2, and says nothing of a streak that ended', () => {
+    draw({ ...OWN, own: { ...OWN.own!, currentStreak: 1 } });
+    expect(text()).not.toContain('Série en cours');
+    expect(text()).toContain('Meilleure série');
+    unmount(component!);
+    component = null;
+    document.body.innerHTML = '';
+    draw({ ...OWN, own: { ...OWN.own!, currentStreak: 0 } });
+    expect(text()).not.toContain('Série en cours');
+    expect(text()).not.toMatch(/perdu(e)? ta série|série (brisée|interrompue)/i);
+  });
+
+  it('draws no lost-game block for a player who has none yet', () => {
+    draw({ ...OWN, lost: 0, own: { ...OWN.own!, bestLossClearedPercent: null } });
+    expect(document.querySelector('[data-testid="player-losses"]')).toBeNull();
   });
 
   it('says how many wins the replay-derived tiles cover while some are not read yet, and not otherwise', () => {
