@@ -22,7 +22,7 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   manager sees it and may promote by hand above capacity).
 - **A party can never exceed the WHOLE capacity**: a submit asking more seats than `maxSubmissions` is a typed 400
   (`FORM_SEATS_INVALID`), a form save with a capacity under `maxSeatsPerAnswer` or under the seats of an answer already
-  waiting is a typed 400 (`FORM_SEATS_CONFIG`), so no head can be unable to ever fit. A waiting row that nonetheless
+  waiting is a typed 400 (`FORM_SEATS_CONFIG`), so no head can be unable to ever fit. Both judgements run UNDER the form's seat lock: a save lowering the capacity takes it before reading the waiting parties, and `submit` re-reads the form under it and re-validates the seats, so a save and a join never interleave into a party the line could not promote. A waiting row that nonetheless
   exceeds the capacity (the two refusals failed) is SKIPPED by the promotion loop with a WARN each run (a signal, never a
   path) and the line goes on; a manager must act on it. A newcomer is told "full" when its seats do not fit.
 - **Price**: the whole answer total (`priceAnswer`) is multiplied by `seats`, in ONE seam shared by `submit` and

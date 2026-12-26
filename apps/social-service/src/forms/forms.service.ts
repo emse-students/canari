@@ -1573,15 +1573,18 @@ export class FormsService {
   /**
    * A capacity below the seats of a party already WAITING is refused: that party could never fit, and
    * the head of the line blocks everyone behind it, so the line would be stuck for good. The manager
-   * promotes or removes that answer first (typed 400 `FORM_SEATS_CONFIG`).
+   * promotes or removes that answer first (typed 400 `FORM_SEATS_CONFIG`). RUN UNDER THE FORM'S SEAT
+   * LOCK (`lockFormSeats`, taken by the caller): `submit` joins the line under the same lock and
+   * re-validates its seats against the form re-read there, so the two cannot interleave.
    */
   private async assertCapacityHoldsWaitingParties(
+    manager: EntityManager,
     formId: string,
     capacity: number | null | undefined
   ): Promise<void> {
     if (!capacity) return;
     const seats =
-      (await this.submissionRepo.maximum('seats', { formId, paymentStatus: WAITING })) ?? 0;
+      (await manager.maximum(Submission, 'seats', { formId, paymentStatus: WAITING })) ?? 0;
     if (seats > capacity) {
       this.logger.warn(
         `[WAITLIST] capacity ${capacity} refused on form ${formId.slice(0, 8)}: a waiting answer needs ${seats} seat(s)`
@@ -2225,7 +2228,6 @@ export class FormsService {
         input.earlyBirdPercent !== undefined ? input.earlyBirdPercent : form.earlyBirdPercent,
     } as CreateFormDto & { anonymous: boolean };
     assertSeatsAndEarlyBirdConfig(effective);
-    await this.assertCapacityHoldsWaitingParties(form.id, effective.maxSubmissions);
     this.assertFormOptionsCoherent(effective, form as unknown as CreateFormDto);
     this.assertPublicConfigValid(effective);
     const keptSplits = assertMultipleChoiceGridOneGroup(
@@ -2400,7 +2402,22 @@ export class FormsService {
     // transaction that saves it. A draft has no reminder yet - its publication writes them.
     const opensAfter = form.opensAt ? new Date(form.opensAt).getTime() : null;
     const moves = status === FORM_PUBLISHED && opensAfter !== opensBefore;
+    // A capacity LOWERED (or set where there was none) is judged against the parties already waiting,
+    // UNDER the form's seat lock: `submit` joins the line under the same lock, so a save and a join can
+    // never interleave into a waiting party the new capacity could not hold.
+    const lowersCapacity =
+      status === FORM_PUBLISHED &&
+      !!effective.maxSubmissions &&
+      (!capacityBefore || effective.maxSubmissions < capacityBefore);
     if (inTransaction) {
+      if (lowersCapacity) {
+        await lockFormSeats(inTransaction, formId);
+        await this.assertCapacityHoldsWaitingParties(
+          inTransaction,
+          formId,
+          effective.maxSubmissions
+        );
+      }
       if (citedAfter.length > 0) {
         await this.formItemImages.claimForSave(inTransaction, form.items, formId, userId);
       }
@@ -2419,12 +2436,21 @@ export class FormsService {
       status === FORM_PUBLISHED &&
       (capacityFreed(capacityBefore, form.maxSubmissions) ||
         (await this.submissionRepo.count({ where: { formId, paymentStatus: WAITING } })) > 0);
-    if (citedBefore.length === 0 && citedAfter.length === 0 && !moves && !promotes) {
+    if (
+      citedBefore.length === 0 &&
+      citedAfter.length === 0 &&
+      !moves &&
+      !promotes &&
+      !lowersCapacity
+    ) {
       return withStatus(await this.formRepo.save(written as Form));
     }
     let promoted: PromotedAnswer[] = [];
     const saved = await this.formRepo.manager.transaction(async (m) => {
-      if (promotes) await lockFormSeats(m, formId);
+      if (promotes || lowersCapacity) await lockFormSeats(m, formId);
+      if (lowersCapacity) {
+        await this.assertCapacityHoldsWaitingParties(m, formId, effective.maxSubmissions);
+      }
       if (citedBefore.length > 0 || citedAfter.length > 0) {
         await this.formItemImages.claimForSave(m, form.items, formId, userId);
       }
@@ -3872,6 +3898,19 @@ export class FormsService {
         // The association BEFORE the form: the lock order its delete takes (association first).
         await this.assertAssociationLiveUnderLock(manager, form, 'submit');
         await lockFormSeats(manager, id);
+        // THE SEATS ARE JUDGED AGAINST THE FORM AS IT IS UNDER THE LOCK: the one read before this
+        // transaction may predate a save that lowered the capacity (which takes the same lock and
+        // refuses a capacity under a waiting party), and a party joining on that stale read would be
+        // a waiting row the line could never promote.
+        // A single seat always fits a capacity of at least one, so only a party is re-judged.
+        if (seats > 1) {
+          const lockedForm = await manager.findOne(Form, {
+            where: { id },
+            select: { id: true, maxSeatsPerAnswer: true, maxSubmissions: true },
+          });
+          if (lockedForm) parseSeatsRequest(lockedForm, input);
+          else throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+        }
         // A NEW ANSWER NEVER TAKES A FREED PLACE AHEAD OF THE QUEUE: the first in line is promoted into
         // every free place BEFORE this answer's seat is counted, under the same lock (a hold that
         // lapsed before the expiry job said so is such a place).

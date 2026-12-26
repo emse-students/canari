@@ -109,6 +109,8 @@ describe('FormsService - the seat a pending payment holds', () => {
   function makeStore(opts: {
     maxSubmissions: number | null;
     rows: Row[];
+    /** The seats one answer may take (G-SEATS); default 1. */
+    maxSeatsPerAnswer?: number;
     basePrice?: number;
     allowMultipleSubmissions?: boolean;
     /** `lydia` reaches the fake core below; `disabled` stops a paid submit after its transaction. */
@@ -148,6 +150,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       id: 'f1',
       title: 'Gala',
       maxSubmissions: opts.maxSubmissions,
+      maxSeatsPerAnswer: opts.maxSeatsPerAnswer ?? 1,
       associationId: 'asso1',
       grantsCotisation: opts.grantsCotisation ?? true,
       cotisationVariantKey: null,
@@ -669,6 +672,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       transitions,
       claims,
       form,
+      formRepoMock: formRepo,
       advance: (ms: number) => (now = new Date(now.getTime() + ms)),
     };
   }
@@ -722,22 +726,64 @@ describe('FormsService - the seat a pending payment holds', () => {
     });
   });
 
+  describe('a party judged against the form as it is under the lock', () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `Guest ${i + 1}`);
+
+    it('refuses seats the capacity no longer holds, though the form read before the transaction allowed them', async () => {
+      const { service, rows, form, formRepoMock } = makeStore({
+        maxSubmissions: 10,
+        maxSeatsPerAnswer: 10,
+        rows: [],
+      });
+      // The read made before the transaction (stale) said 10; a save lowered the capacity to 5 since.
+      const stale = { ...form };
+      formRepoMock.findOne.mockImplementation(async () => ({ ...stale }));
+      form.maxSubmissions = 5;
+      form.maxSeatsPerAnswer = 5;
+      await expect(
+        service.submit('f1', { userId: 'u1', answers: {}, seats: 8, seatNames: names(7) } as any)
+      ).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_INVALID' }),
+        })
+      );
+      expect(rows).toHaveLength(0);
+    });
+
+    it('still takes a party the form holds', async () => {
+      const { service, rows } = makeStore({ maxSubmissions: 10, maxSeatsPerAnswer: 10, rows: [] });
+      await service.submit('f1', {
+        userId: 'u1',
+        answers: {},
+        seats: 3,
+        seatNames: names(2),
+      } as any);
+      expect(rows.map((r) => r.seats)).toEqual([3]);
+    });
+  });
+
   describe('a capacity under a waiting party', () => {
     it('is refused (400 FORM_SEATS_CONFIG): that party could never fit and would block the line', async () => {
       const { service } = makeStore({
         maxSubmissions: 8,
         rows: [row({ id: 'w', paymentStatus: 'waiting', seats: 6 } as any)],
       });
-      await expect((service as any).assertCapacityHoldsWaitingParties('f1', 4)).rejects.toThrow(
+      const manager = {
+        maximum: (_entity: unknown, column: string, where: Record<string, unknown>) =>
+          (service as any).submissionRepo.maximum(column, where),
+      };
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 4)
+      ).rejects.toThrow(
         expect.objectContaining({
           response: expect.objectContaining({ code: 'FORM_SEATS_CONFIG' }),
         })
       );
       await expect(
-        (service as any).assertCapacityHoldsWaitingParties('f1', 6)
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 6)
       ).resolves.toBeUndefined();
       await expect(
-        (service as any).assertCapacityHoldsWaitingParties('f1', null)
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', null)
       ).resolves.toBeUndefined();
     });
   });
