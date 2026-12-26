@@ -64,11 +64,24 @@ export class HelpSeenService implements OnModuleInit {
         select: { id: true, campus: true, cursus: true },
       });
       if (!isPromptEligible(user, this.promptSpaces.spaces)) return false;
+      // Nothing left to offer once the reminder was shown (the client never shows a third): no
+      // reason to ask MiConnect about a person the prompt is over for.
+      const finished = await this.repo.findOne({
+        where: { userId, helpId: 'prompt-profile-photo-reminder' },
+        select: { userId: true },
+      });
+      if (finished) {
+        this.logger.debug(
+          `[PROFILE_PHOTO_PROMPT] ${userId.slice(0, 8)}: prompt over, gallery not asked`
+        );
+        return false;
+      }
       // The invite opens MiGallery: not for a person the gallery refuses. Unknown (null) shows it,
       // already said at error by the admission read - never a guess from the promo.
       const admitted = await this.gallery.admits(userId);
       if (admitted === false) {
-        this.logger.log(
+        // An expected, repeating state (read at every app opening): debug, not a line per visit.
+        this.logger.debug(
           `[PROFILE_PHOTO_PROMPT] ${userId.slice(0, 8)} is refused by MiGallery - the invite is not offered`
         );
         return false;

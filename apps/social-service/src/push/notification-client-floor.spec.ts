@@ -14,7 +14,12 @@ import {
   notificationTypesRenderableBy,
 } from './notification-client-floor';
 import { PushService, UNTRACED_DATA_KEY } from './push.service';
-import { campusTrendContent, mentionContent, liveStartedContent } from './push-content';
+import {
+  alumniMergeDoneContent,
+  campusTrendContent,
+  mentionContent,
+  liveStartedContent,
+} from './push-content';
 
 /**
  * NEVER SEND A NOTIFICATION TO A CLIENT TOO OLD TO RENDER IT (owner, 2026-11-10). Two services and a
@@ -202,6 +207,19 @@ describe('PushService.notifyContent writes the key floor', () => {
     });
     expect(await sent(liveStartedContent('Ana', ''))).toMatchObject({
       [MIN_APP_VERSION_DATA_KEY]: '1.5.4',
+    });
+  });
+
+  it('carries the 1.12.4 floor with the merge-done key and its notifications target', async () => {
+    expect(
+      await sent(alumniMergeDoneContent(), {
+        type: 'social',
+        postId: 'm1',
+        target: 'notifications',
+      })
+    ).toMatchObject({
+      [MIN_APP_VERSION_DATA_KEY]: ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
+      target: 'notifications',
     });
   });
 

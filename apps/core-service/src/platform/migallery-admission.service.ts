@@ -17,7 +17,8 @@ export const ADMISSION_CACHE_MAX = 5000;
 interface CachedFacts {
   /** The durable state the facts were read under; a different key means the entry is void. */
   key: string;
-  facts: Omit<AlumniFacts, 'linked'>;
+  /** The facts, or `null` when they could not be known under this key (remembered, not re-asked). */
+  facts: Omit<AlumniFacts, 'linked'> | null;
 }
 
 /**
@@ -42,11 +43,16 @@ interface CachedFacts {
  * written, with no sign-in since - the answer is then late by at most that person's next sign-in,
  * and the cost of being late is one invite hidden or shown, never a locked door (MiGallery itself
  * decides who enters).
+ *
+ * AN UNKNOWN ANSWER IS CACHED UNDER THE SAME KEY: the facts unchanged, MiConnect would be asked the
+ * same question for the same reply, so it is asked and logged ONCE per key change, not once per app
+ * opening. An estate with no reader token (dev) is an expected state: one startup line, then quiet.
  */
 @Injectable()
 export class MigalleryAdmissionService {
   private readonly logger = new Logger(MigalleryAdmissionService.name);
   private readonly cache = new Map<string, CachedFacts>();
+  private unconfiguredSaid = false;
 
   /** The instant "today" is read from, in Paris - replaced by a spec. */
   now: () => Date = () => new Date();
@@ -60,6 +66,16 @@ export class MigalleryAdmissionService {
   /** `true` admitted, `false` refused, `null` unknown (see the class comment). Never throws. */
   async admits(userId: string): Promise<boolean | null> {
     this.logger.debug(`[MIGALLERY_ADMISSION] asked for ${userId.slice(0, 8)}`);
+    if (!this.reader.config()) {
+      // EXPECTED on an estate without the reader token (dev): said once, then quiet; invite shown.
+      if (!this.unconfiguredSaid) {
+        this.unconfiguredSaid = true;
+        this.logger.log(
+          '[MIGALLERY_ADMISSION] no MiConnect reader token on this estate - the photo invite is never hidden here'
+        );
+      }
+      return null;
+    }
     try {
       const user = await this.users.findOne({
         where: { id: userId },
@@ -75,17 +91,25 @@ export class MigalleryAdmissionService {
       const key = await this.keyOf(user);
       const cached = this.cache.get(userId);
       if (cached && cached.key === key) {
-        this.logger.debug(`[MIGALLERY_ADMISSION] ${userId.slice(0, 8)}: facts from the cache`);
-        return this.decide(userId, cached.facts);
+        this.logger.debug(`[MIGALLERY_ADMISSION] ${userId.slice(0, 8)}: answer from the cache`);
+        return cached.facts ? this.decide(userId, cached.facts) : null;
       }
-      const facts = await this.readFacts(userId, uuid);
-      if (!facts) return null;
+      let facts: Omit<AlumniFacts, 'linked'> | null = null;
+      try {
+        facts = await this.readFacts(userId, uuid);
+      } catch (e) {
+        // ACCUSING, ONCE per key: the facts could not be read, so the invite is shown on no evidence.
+        this.logger.error(
+          `[MIGALLERY_ADMISSION] ${userId.slice(0, 8)}: MiConnect facts unreadable - invite shown: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+      // Remembered either way: the same key would ask the same question and log the same line.
       this.remember(userId, { key, facts });
-      return this.decide(userId, facts);
+      return facts ? this.decide(userId, facts) : null;
     } catch (e) {
-      // ACCUSING: the facts could not be read, so the invite is shown on no evidence.
+      // The account or session read failed (our own database): not cached, said every time.
       this.logger.error(
-        `[MIGALLERY_ADMISSION] ${userId.slice(0, 8)}: MiConnect facts unreadable - invite shown: ${e instanceof Error ? e.message : String(e)}`
+        `[MIGALLERY_ADMISSION] ${userId.slice(0, 8)}: durable state unreadable - invite shown: ${e instanceof Error ? e.message : String(e)}`
       );
       return null;
     }
@@ -99,7 +123,13 @@ export class MigalleryAdmissionService {
       .where('s."userId" = :id', { id: user.id })
       .getRawOne<{ at: Date | string | null }>();
     const at = newest?.at ? new Date(newest.at).toISOString() : 'none';
-    return JSON.stringify([user.cursus ?? [], user.posts ?? [], user.alumniLinked ?? null, at]);
+    return JSON.stringify([
+      user.miconnectUuid ?? null,
+      user.cursus ?? [],
+      user.posts ?? [],
+      user.alumniLinked ?? null,
+      at,
+    ]);
   }
 
   /** Reads the account's facts and checks the gate is still the recognised one; null otherwise. */

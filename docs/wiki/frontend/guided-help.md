@@ -549,7 +549,7 @@ visit after the update, ahead of the contextual hints (one help per visit, so th
   not the verdict, and is keyed by durable state, no TTL:** the account's synced cursus, posts and
   Alumni-link columns plus the creation instant of its newest session (a sign-in is what writes the
   Alumni cotisant read at MiConnect). The verdict is recomputed against today's Paris date at each
-  call, so a window closing needs no expiry. Not seen until the next sign-in: a group added at
+  call, so a window closing needs no expiry. An UNKNOWN answer is remembered under the same key too, so it is asked and logged once per key change, not once per app opening; an estate with no reader token (dev) says so once at startup and stays quiet; and a person whose reminder was already shown (the prompt is over) is never looked up. Not seen until the next sign-in: a group added at
   MiConnect with no sign-in since; the cost is one invite late, never a locked door.
 - **The rule is one pure function**, `profilePhotoPromptStage` (`guides/profilePhotoPromptStage.ts`):
   no photo + never shown -> first; shown, under 30 days -> nothing; 30 days or more and still none

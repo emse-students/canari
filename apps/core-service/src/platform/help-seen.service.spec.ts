@@ -70,18 +70,20 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
   function serviceFor(
     value: string | undefined,
     profile: object | null,
-    verdict: boolean | null = true
+    verdict: boolean | null = true,
+    reminderSeen: object | null = null
   ) {
     if (value === undefined) delete process.env[ENV];
     else process.env[ENV] = value;
     const users = { findOne: jest.fn(async () => profile) };
     const gallery = { admits: jest.fn(async () => verdict) };
+    const repo = { findOne: jest.fn(async () => reminderSeen) };
     const service = new HelpSeenService(
-      {} as Repository<HelpSeen>,
+      repo as unknown as Repository<HelpSeen>,
       users as unknown as Repository<User>,
       gallery as unknown as MigalleryAdmissionService
     );
-    return { service, users, gallery };
+    return { service, users, gallery, repo };
   }
   const icmStEtienne = {
     id: 'u1',
@@ -99,7 +101,15 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
     const { service, gallery } = serviceFor('ICM:saint-etienne', icmStEtienne, false);
     await expect(service.profilePhotoPromptEligible('u1')).resolves.toBe(false);
     expect(gallery.admits).toHaveBeenCalledWith('u1');
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('refused by MiGallery'));
+    expect(log).not.toHaveBeenCalled(); // an expected repeating state: debug, never a line per visit
+  });
+
+  it('asks nothing of MiConnect once the reminder was shown: the prompt is over', async () => {
+    const { service, gallery } = serviceFor('ICM:saint-etienne', icmStEtienne, false, {
+      userId: 'u1',
+    });
+    await expect(service.profilePhotoPromptEligible('u1')).resolves.toBe(false);
+    expect(gallery.admits).not.toHaveBeenCalled();
   });
 
   it('shows the invite when the gallery answer is unknown (no guess), and asks nothing of a space not eligible', async () => {
