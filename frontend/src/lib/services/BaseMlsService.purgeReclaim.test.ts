@@ -121,7 +121,7 @@ describe('republishKeyMaterial completes the purge it starts', () => {
     const { ctx, generateKeyPackage, forgetKeyPackages } = makeCtx([toBase64(ONE)]);
     forgetKeyPackages.mockRejectedValue(new Error('keystore busy'));
 
-    await expect(republish(ctx)).resolves.toBeUndefined();
+    await expect(republish(ctx)).resolves.toBe(true);
     expect(generateKeyPackage).toHaveBeenCalledTimes(1);
   });
 

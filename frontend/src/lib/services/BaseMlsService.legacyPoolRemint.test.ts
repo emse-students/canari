@@ -22,7 +22,7 @@ const legacy = (n: number): Published => ({
 const current = (n: number): Published => ({ id: `cur-${n}`, keyPackage: new Uint8Array([1, n]) });
 
 function makeCtx(opts: { deviceKey?: string; throwOn?: (k: Uint8Array) => boolean } = {}) {
-  const republishKeyMaterial = vi.fn().mockResolvedValue(undefined);
+  const republishKeyMaterial = vi.fn().mockResolvedValue(true);
   return {
     ctx: {
       currentDeviceKeyB64: opts.deviceKey ?? 'device-key',
@@ -32,6 +32,7 @@ function makeCtx(opts: { deviceKey?: string; throwOn?: (k: Uint8Array) => boolea
         return k[0] === 1;
       }),
       republishKeyMaterial,
+      kindCurrentPrekeyIds: new Set<string>(),
     },
     republishKeyMaterial,
   };
@@ -62,6 +63,23 @@ describe('remintLegacyOneTimePool', () => {
     const { ctx, republishKeyMaterial } = makeCtx();
     await remint(ctx, [current(1), current(2)]);
     expect(republishKeyMaterial).not.toHaveBeenCalled();
+  });
+
+  it('says so when the republish was debounced, and does not claim a remint', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { ctx, republishKeyMaterial } = makeCtx();
+    republishKeyMaterial.mockResolvedValue(false);
+    await remint(ctx, [legacy(1)]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('debounced'));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('was purged'));
+  });
+
+  it('validates a package once per session: a current one is not re-read on the next connection', async () => {
+    const { ctx } = makeCtx();
+    const pool = [current(1), current(2)];
+    await remint(ctx, pool);
+    await remint(ctx, pool);
+    expect(ctx.keyPackageListsConversationKind).toHaveBeenCalledTimes(2);
   });
 
   it('does nothing for an empty server pool', async () => {

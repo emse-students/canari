@@ -1302,7 +1302,7 @@ export interface IMlsService {
    * private keys (`NoMatchingKeyPackage` error while processing a Welcome): without it, the
    * inviter keeps re-adding in a loop with the same orphaned KeyPackage.
    */
-  republishKeyMaterial(deviceKeyB64: string): Promise<void>;
+  republishKeyMaterial(deviceKeyB64: string): Promise<boolean>;
   /**
    * Proactive reconciliation: lists the one-time prekeys published on the server, validates
    * locally which ones we still hold a private key for, and purges the orphaned ones from the

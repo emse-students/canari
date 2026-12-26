@@ -35,29 +35,64 @@ describe('classify', () => {
 
 describe('census', () => {
   const row = (kind, b64) => `${kind}\t${b64}`;
+  const trailer = (kind, n) => `#count\t${kind}\t${n}`;
+  // psql -q -At output: rows then the database's own trailer per kind, no BEGIN/ROLLBACK tags.
+  const stream = (oneTime, fallback, counts = [oneTime.length, fallback.length]) =>
+    [
+      ...oneTime.map((b) => row('one_time', b)),
+      trailer('one_time', counts[0]),
+      ...fallback.map((b) => row('fallback', b)),
+      trailer('fallback', counts[1]),
+    ].join('\n');
 
   test('counts per kind and proves a zero only when nothing lacks or is unreadable', () => {
-    const ok = census(
-      [row('one_time', CURRENT), row('one_time', CURRENT), row('fallback', CURRENT_FALLBACK)].join('\n')
-    );
+    const ok = census(stream([CURRENT, CURRENT], [CURRENT_FALLBACK]));
     expect(ok.one_time).toEqual({ served: 2, lists: 2, lacks: 0, unreadable: 0 });
     expect(ok.fallback.served).toBe(1);
     expect(isZero(ok)).toBe(true);
   });
 
   test('one legacy row, wherever it sits, breaks the zero', () => {
-    expect(isZero(census([row('one_time', CURRENT), row('one_time', LEGACY)].join('\n')))).toBe(false);
-    expect(isZero(census([row('fallback', LEGACY_FALLBACK)].join('\n')))).toBe(false);
+    expect(isZero(census(stream([CURRENT, LEGACY], [CURRENT_FALLBACK])))).toBe(false);
+    expect(isZero(census(stream([CURRENT], [LEGACY_FALLBACK])))).toBe(false);
   });
 
   test('an unreadable or malformed line breaks the zero instead of hiding in it', () => {
-    expect(isZero(census([row('one_time', CURRENT), row('one_time', 'zz')].join('\n')))).toBe(false);
-    const m = census([row('one_time', CURRENT), 'nonsense line'].join('\n'));
+    expect(isZero(census(stream([CURRENT, 'zz'], [CURRENT_FALLBACK])))).toBe(false);
+    const m = census(stream([CURRENT], [CURRENT_FALLBACK]) + '\nnonsense line');
     expect(m.malformed).toBe(1);
     expect(isZero(m)).toBe(false);
   });
 
   test('a census of nothing proves nothing', () => {
     expect(isZero(census('\n\n'))).toBe(false);
+  });
+
+  test('psql tags in the stream (no -q) make it NOT ZERO, never silently ignored', () => {
+    const tagged = 'BEGIN\n' + stream([CURRENT], [CURRENT_FALLBACK]) + '\nROLLBACK';
+    expect(census(tagged).malformed).toBe(2);
+    expect(isZero(census(tagged))).toBe(false);
+  });
+
+  test('a stream cut after the first kind (failed second statement) is NOT ZERO: the kind block is missing', () => {
+    const cut = [row('one_time', CURRENT), trailer('one_time', 1)].join('\n');
+    const c = census(cut);
+    expect(c.trailerProblems).toEqual(['fallback: trailer missing']);
+    expect(isZero(c)).toBe(false);
+  });
+
+  test('a row count that differs from the database trailer is NOT ZERO', () => {
+    const c = census(stream([CURRENT], [CURRENT_FALLBACK], [2, 1]));
+    expect(c.trailerProblems).toEqual(['one_time: database counted 2, parsed 1']);
+    expect(isZero(c)).toBe(false);
+  });
+
+  test('a legitimately empty fallback kind with its trailer of 0 is complete', () => {
+    expect(isZero(census(stream([CURRENT], [])))).toBe(true);
+  });
+
+  test('a duplicated or non-numeric trailer is malformed', () => {
+    expect(census(stream([CURRENT], []) + '\n' + trailer('one_time', 1)).malformed).toBe(1);
+    expect(census(stream([CURRENT], []) + '\n#count\tfallback\tx').malformed).toBe(1);
   });
 });

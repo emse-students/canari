@@ -1043,3 +1043,13 @@ frame tells this device (`device_revoked` goes to the deleted device alone). Tes
 `BaseMlsService.joinAfterRegistration.test.ts` (a second join after the refusal mints nothing; a
 successful round lifts it).
 
+
+**A second purge trigger: the pre-capability pool (2026-12-26).** Besides the `NoMatchingKeyPackage`
+storm, `reconcilePublishedKeyPackages` now ends in `remintLegacyOneTimePool`: when a prekey the SERVER
+still lists lacks the conversation-kind type 0xF1CA in its leaf capabilities (read from the package's
+own bytes through `keyPackageListsConversationKind`), it runs `republishKeyMaterial` once, so the
+purge-then-forget path above retires the pool and a fresh one is minted. It is idempotent by
+construction (the server lists none afterwards) and validates a package once per session (a current
+one is cached by id). A debounced republish is logged as such and the next connection decides again.
+Why and when it goes: [the entry](../backlog.d/dm-marker-signed-in-the-group-context.md),
+[legacy-compatibility](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability).

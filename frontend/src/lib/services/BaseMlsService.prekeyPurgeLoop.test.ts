@@ -59,6 +59,13 @@ const reconcile = (ctx: unknown): Promise<void> =>
 describe('reconcilePublishedKeyPackages never undoes its own top-up', () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it('hands the server list to the legacy-pool remint', async () => {
+    const published = [{ id: 'id-1', keyPackage: kp(1) }];
+    const { ctx } = makeCtx(published, () => true, new Set());
+    await reconcile(ctx);
+    expect(ctx.remintLegacyOneTimePool).toHaveBeenCalledWith(published);
+  });
+
   it('refuses to purge the 49 of 50 it just published, and ACCUSES instead of staying silent', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const mine = Array.from({ length: 49 }, (_, i) => kp(i));
