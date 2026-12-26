@@ -209,7 +209,6 @@ maybe('the pull keyset cursor against PostgreSQL', () => {
       repo(GroupMember),
       repo(Group),
       repo(KeyPackage),
-      repo(OneTimeKeyPackage),
       repo(DeviceGroupMembership),
       repo(PushToken),
       repo(MlsCommitLog),

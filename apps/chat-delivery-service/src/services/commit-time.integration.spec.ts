@@ -161,7 +161,6 @@ maybe('the accepted-at arrival floor (PostgreSQL)', () => {
       ds.getRepository(GroupMember),
       ds.getRepository(Group),
       ds.getRepository(KeyPackage),
-      ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(MlsCommitLog),

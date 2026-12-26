@@ -180,7 +180,6 @@ maybe('the commit gate refuses an Add whose answer the seat already holds (Postg
       ds.getRepository(GroupMember),
       ds.getRepository(Group),
       ds.getRepository(KeyPackage),
-      ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(MlsCommitLog),

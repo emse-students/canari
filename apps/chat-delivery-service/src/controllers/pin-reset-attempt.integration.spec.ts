@@ -327,7 +327,6 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ds.getRepository(GroupMember),
       ds.getRepository(Group),
       ds.getRepository(KeyPackage),
-      ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(MlsCommitLog),

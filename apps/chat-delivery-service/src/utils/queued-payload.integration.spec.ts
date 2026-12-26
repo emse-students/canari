@@ -282,7 +282,6 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
         repo(GroupMember),
         repo(Group),
         repo(KeyPackage),
-        repo(OneTimeKeyPackage),
         repo(DeviceGroupMembership),
         repo(PushToken),
         repo(MlsCommitLog),
