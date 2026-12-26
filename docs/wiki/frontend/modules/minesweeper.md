@@ -85,6 +85,15 @@ game (it is about input, not ranking). Pinned by `page.svelte.test.ts`, `page.mo
 `MinesweeperStats.svelte.test.ts`, `MinesweeperModal.chrome.svelte.test.ts`. The two sections below
 describe the stats and paging mechanics, now on the page (page size 25, "Voir plus").
 
+**Why the ranking appeared after seconds, and the fix (2026-12-26).** The leaderboard SQL costs about 2 ms; the delay was
+the page: `onMount` awaited the record and the promo list before asking for the overall board, two sequential round trips,
+and every visit began on an empty spinner. Now the overall board starts at mount in parallel with those two reads (the
+promo tab still waits for the promo list and loads when it lands), and `frontend/src/lib/minesweeper/boardCache.ts` keeps
+the first page per scope IN MEMORY (module-level, never localStorage). A revisit draws the kept page in its first render,
+then replaces it with the fresh answer; a failed refresh keeps the kept page and says so (`games_load_error`) and logs.
+The copy is dropped when this user's own win is submitted (`submitMinesweeperChallenge`) and after an admin moderation
+action; an epoch refuses to write back an answer that was in flight at the drop. Pinned by `page.board.svelte.test.ts`.
+
 ## Three levels in an unranked game (owner, 2026-11-25)
 
 *"le demineur est vraiment super dur, la barriere a l'entree est terrifiante ... sans remettre en cause le niveau

@@ -24,6 +24,13 @@
     type MinesweeperPromo,
     type MinesweeperStanding,
   } from '$lib/minesweeper/api';
+  import {
+    boardEpoch,
+    boardKey,
+    invalidateBoards,
+    readBoard,
+    writeBoard,
+  } from '$lib/minesweeper/boardCache';
   import { currentUserId } from '$lib/stores/user';
   import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import { m } from '$lib/paraglide/messages';
@@ -52,9 +59,13 @@
   let promos = $state<MinesweeperPromo[]>([]);
   let myPromo = $state<number | null>(null);
   let promo = $state<number | null>(null);
-  let entries = $state<LeaderboardEntry[]>([]);
-  let total = $state(0);
-  let loading = $state(true);
+  /** The last overall page of an earlier visit, drawn at once while the fresh one loads (boardCache.ts). */
+  const keptOverall = readBoard(boardKey(undefined));
+  let entries = $state<LeaderboardEntry[]>(keptOverall?.entries ?? []);
+  let total = $state(keptOverall?.total ?? 0);
+  let loading = $state(keptOverall === null);
+  /** A fresh read failed while a kept page stays on screen: said above the list, never silent. */
+  let refreshFailed = $state(false);
   let loadingMore = $state(false);
   let failed = $state(false);
   /** Moves on with every fresh load, so an answer for a tab or promo left behind is dropped. */
@@ -111,6 +122,8 @@
       Log.d('games', `moderation action failed: ${String(e)}`);
       moderationFailed = true;
     }
+    // A failed action may still have landed (a lost answer): the kept pages are not trusted either way.
+    invalidateBoards('moderation settled');
     Log.d('games', 'moderation done: refreshing the board and the own record');
     await Promise.all([loadBoard(), loadStanding()]);
   }
@@ -161,25 +174,46 @@
     if (tab === 'stats') return;
     if (isAdmin) void loadBans();
     const mine = ++generation;
-    loading = true;
     failed = false;
+    refreshFailed = false;
     try {
       const scope = tab === 'promo' ? (promo ?? undefined) : undefined;
       if (tab === 'promo' && scope === undefined) {
+        loading = false;
         entries = [];
         total = 0;
         return;
       }
-      const page = await fetchMinesweeperLeaderboard(PAGE, 0, scope);
+      const key = boardKey(scope);
+      const kept = readBoard(key);
+      if (kept) {
+        Log.d('games', `ranking ${key}: kept page shown while the fresh one loads`);
+        entries = kept.entries;
+        total = kept.total;
+        loading = false;
+      } else {
+        loading = true;
+      }
+      const startedAt = boardEpoch();
+      let page: Awaited<ReturnType<typeof fetchMinesweeperLeaderboard>>;
+      try {
+        page = await fetchMinesweeperLeaderboard(PAGE, 0, scope);
+      } catch (e) {
+        if (mine !== generation) return;
+        Log.d('games', `ranking load failed: ${String(e)} (kept page ${kept ? 'stays' : 'none'})`);
+        if (kept) {
+          refreshFailed = true;
+        } else {
+          failed = true;
+          entries = [];
+          total = 0;
+        }
+        return;
+      }
+      writeBoard(key, page, startedAt);
       if (mine !== generation) return;
       entries = page.entries;
       total = page.total;
-    } catch (e) {
-      if (mine !== generation) return;
-      Log.d('games', `ranking load failed: ${String(e)}`);
-      failed = true;
-      entries = [];
-      total = 0;
     } finally {
       if (mine === generation) loading = false;
     }
@@ -220,6 +254,10 @@
   onMount(async () => {
     // A training finished before its medal existed was never declared: declare it now (once, only when missing).
     void declareTrainingIfMissing();
+    // The overall board needs neither the record nor the promos: it starts NOW, in parallel with them (it used to
+    // wait for both, two round trips before the first request for the page's main content).
+    Log.d('games', 'opening: overall board, own record and promos start together');
+    const board = loadBoard();
     // The record, the promos and the overall board are three independent reads: one failing blanks
     // only its own part.
     const [best, list] = await Promise.allSettled([fetchMinesweeperMe(), fetchMinesweeperPromos()]);
@@ -230,10 +268,12 @@
       myPromo = list.value.mine;
       // Opens on the reader's own promo when it has a ranking, else the newest one.
       promo = promos.some((p) => p.promo === myPromo) ? myPromo : (promos[0]?.promo ?? null);
+      // The promo tab was opened before the list came: its board was waiting on it.
+      if (tab === 'promo') void loadBoard();
     } else {
       Log.d('games', `promos failed: ${String(list.reason)}`);
     }
-    await loadBoard();
+    await board;
   });
 
   /** A record only from a verified time: the server answers nulls for a player with none. */
@@ -293,6 +333,12 @@
           options={promoOptions}
           onValueChange={selectPromo}
         />
+      {/if}
+
+      {#if refreshFailed && tab !== 'stats'}
+        <p class="text-red-err text-sm" role="alert" data-testid="games-refresh-failed">
+          {m.games_load_error()}
+        </p>
       {/if}
 
       {#if tab === 'stats'}
