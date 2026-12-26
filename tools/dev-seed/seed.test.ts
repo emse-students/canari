@@ -279,7 +279,9 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   },
   CHK_platform_config_push_mode: {
     sql: "push_mode IN ('full', 'wake')",
-    holds: oneOf('push_mode', ['full', 'wake']),
+    // The seed omits the inert column: the row is born with its default 'wake' (migration 054),
+    // which the CHECK admits; a value the seed did name must still be one of the two.
+    holds: oneOf('push_mode', ['full', 'wake'], true),
   },
   CHK_platform_config_checkpoint_skip_mode: {
     sql: "checkpoint_skip_mode IN ('off', 'on')",
