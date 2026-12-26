@@ -415,7 +415,7 @@ function runScript(file, args) {
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
-  const threw = out.find((l) => /^(?:[A-Za-z]*Error|Uncaught)\b/.test(l));
+  const threw = out.find((l) => /^(?:[A-Za-z]*Error|Uncaught|error:)/.test(l));
   return { ok: r.status === 0, status: r.status, tail: threw ?? out.at(-1) ?? "" };
 }
 

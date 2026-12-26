@@ -74,6 +74,16 @@ export async function aimUntilOpen({
         (rerendered ? ', the row was re-rendered under the pointer' : '')
     );
     if (await opened()) break;
+    if (landed && landed.modality === 'mouse' && !seen) {
+      // A MOUSE CLICK THE PAGE-SIDE RECORDER NEVER SAW is not a click that "landed": the pointer
+      // went down and up on different nodes (a keyed row replaced between the two, which no
+      // `click` event survives) or the page swallowed it before any listener. Nothing reached the
+      // application, so it has nothing to explain: aim again, and keep what was seen.
+      lastWasMiss = true;
+      aims[aims.length - 1] = `aim ${aim}: the mouse click was never observed by the page`;
+      log(`[rig] openConversation: ${aims[aims.length - 1]}${aim < 2 ? ' - aiming again' : ''}`);
+      continue;
+    }
     if (!rerendered) {
       // LANDED, NOTHING RE-RENDERED, NOTHING OPENED: the application's to explain. No second aim.
       log(
