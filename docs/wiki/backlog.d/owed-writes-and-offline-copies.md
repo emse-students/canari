@@ -8,7 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 28, 36, 40). The post edit,
 the post delete and the bio edit are queued since 1.12.6 ([posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126), the bio in [offline](../offline.md)).
-What is left: the typed fields of the association create and edit forms are kept on the device
+The event delete and the profile role-history delete are owed writes too (`eventDeleteWritesOwed.ts`, `roleHistoryDeleteOwed.ts`; [offline](../offline.md)). What is left: the typed fields of the association create and edit forms are kept on the device
 (`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses save.
 
 **What a fix has to say**: an event create can carry a client id and a delete is idempotent, with the

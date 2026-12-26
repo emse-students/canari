@@ -5,6 +5,7 @@ import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { calendarDayOf } from '$lib/calendar/feedEvents';
 import { eventKey } from '$lib/calendar/eventKey';
 import { readAgendaWindow } from '$lib/calendar/agendaCopy';
+import { withoutOwedEventDeletes } from '$lib/associations/eventDeleteWritesOwed';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 import {
@@ -369,7 +370,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
           ctx.load(rollingChunkRangeISO(windowStart, 0, count))
         );
         if (mine !== generation) return dropStale('reload');
-        events = read.events;
+        events = withoutOwedEventDeletes(read.events);
         fromCopy = read.fromCopy;
         loadedMonths = count;
       } else {
@@ -378,7 +379,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
           ctx.load(monthRangeISO(focusDate))
         );
         if (mine !== generation) return dropStale('reload');
-        events = read.events;
+        events = withoutOwedEventDeletes(read.events);
         fromCopy = read.fromCopy;
       }
     } catch {
@@ -403,7 +404,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
       );
       if (mine !== generation) return dropStale('loadMore');
       if (read.fromCopy) fromCopy = true;
-      events = mergeEventsById(events, read.events);
+      events = mergeEventsById(events, withoutOwedEventDeletes(read.events));
       loadedMonths += count;
       loadError = '';
     } catch {
