@@ -53,7 +53,8 @@
  * waits. A call's hangup never overtakes its invitation; two salon messages typed quickly keep their
  * order.
  */
-import { guardedStorageRead } from '$lib/utils/browserStorage';
+import { guardedStorageRead, sessionStorageOrNull } from '$lib/utils/browserStorage';
+import { errorName } from '$lib/utils/errorName';
 import type { MemberRemovalOutcome } from '$lib/utils/chat/groupActions';
 import type { SealedChannelMessage } from '$lib/utils/graine/channelSeal';
 import type { SalonPost } from '$lib/utils/chat/channelPost';
@@ -888,14 +889,16 @@ const nextOrderKey = createOrderKeys(() => Date.now());
  */
 const CARRIED_REQUESTER_KEY = 'canari_tab_commit_requester';
 const carriedRequester: string | null = (() => {
-  if (typeof sessionStorage === 'undefined') return null;
+  // Module load: the global itself throws when site data is blocked, so it is opened guarded.
+  const storage = sessionStorageOrNull('TAB-COMMIT');
+  if (!storage) return null;
   const carried = guardedStorageRead<string | null>(
     'TAB-COMMIT',
     'consuming the carried requester id',
     'a fresh id is made; the requests of before the reload are not adopted',
     () => {
-      const value = sessionStorage.getItem(CARRIED_REQUESTER_KEY);
-      sessionStorage.removeItem(CARRIED_REQUESTER_KEY);
+      const value = storage.getItem(CARRIED_REQUESTER_KEY);
+      storage.removeItem(CARRIED_REQUESTER_KEY);
       return value;
     },
     null
@@ -907,7 +910,7 @@ const carriedRequester: string | null = (() => {
   } catch (e) {
     // Module load: a throw here would break the page, so the id is simply not adopted.
     console.warn(
-      `[TAB-COMMIT] the navigation record could not be read - id not adopted: ${String(e)}`
+      `[TAB-COMMIT] the navigation record could not be read - id not adopted: ${errorName(e)}`
     );
     return null;
   }

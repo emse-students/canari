@@ -32,6 +32,7 @@
  */
 import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { appendLog } from './sessionLog';
+import { errorName } from './errorName';
 
 /** Where the per-day dedup marker lives. Not sensitive: opaque ids and a date. */
 const STORAGE_KEY = 'canari-media-touched';
@@ -72,7 +73,7 @@ function readTouched(): TouchedToday {
     return { day: empty.day, ids: parsed.ids.filter((id): id is string => typeof id === 'string') };
   } catch (e) {
     // A corrupt record must not break rendering: it is replaced at the next write.
-    appendLog(`[MEDIA-TOUCH] the touched-today record is malformed - ignored: ${String(e)}`);
+    appendLog(`[MEDIA-TOUCH] the touched-today record is malformed - ignored: ${errorName(e)}`);
     return empty;
   }
 }

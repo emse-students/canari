@@ -12,6 +12,7 @@
   } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
+  import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { globalSession as session, appendLog } from '$lib/stores/globalChatSingleton.svelte';
   import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
   import SettingsAlumniLinkRow from './SettingsAlumniLinkRow.svelte';
@@ -129,8 +130,9 @@
           deviceCount = devices.length;
         }
       } catch (e) {
-        // The device list is a nicety: the count stays unknown, and the reason is in the log.
-        appendLog(`[SETTINGS] the device count could not be read: ${String(e)}`);
+        // The device list is a nicety: the count stays unknown. Polled every 30 s, so an offline
+        // spell is a debug line with its reason, not a log line per tick.
+        swallowed('SETTINGS', 'the device count', 'w', routineFailure)(e);
       }
     }
     const cleanup = createPausableInterval(() => void poll(), 30_000);

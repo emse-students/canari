@@ -1,5 +1,6 @@
 import { swallowed } from '$lib/utils/swallowed';
 import { Log } from '$lib/utils/Log';
+import { errorName } from '$lib/utils/errorName';
 import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
 import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
@@ -327,7 +328,7 @@ function readLastConnected(userId: string, deviceId: string): ConnectionRecord |
   } catch (e) {
     // An unreadable record is not "connected recently" - fall through to sweeping, which is the
     // answer that cannot lose a message.
-    Log.w('historyReconcile', 'the last-connection record is malformed - ignored', String(e));
+    Log.w('historyReconcile', 'the last-connection record is malformed - ignored', errorName(e));
     return null;
   }
 }
@@ -484,7 +485,7 @@ function readOpenSweepRecord(
       attempts: held.attempts && typeof held.attempts === 'object' ? held.attempts : {},
     };
   } catch (e) {
-    Log.w('historyReconcile', 'the open-sweep record is malformed - ignored', String(e));
+    Log.w('historyReconcile', 'the open-sweep record is malformed - ignored', errorName(e));
     return null;
   }
 }
@@ -629,7 +630,7 @@ function readAuditRecord(
   } catch (e) {
     // A malformed record owes the audit, for the same reason unreadable storage sweeps: it is the
     // answer that cannot leave a conversation unrepaired.
-    Log.w('historyReconcile', 'the audit record is malformed - the audit is owed', String(e));
+    Log.w('historyReconcile', 'the audit record is malformed - the audit is owed', errorName(e));
     return null;
   }
 }

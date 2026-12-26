@@ -164,6 +164,10 @@ const STORAGE_GLOBAL = /\b(local|session)Storage\b/;
  * bare comment). A handler that calls anything (`Log.w`, `console.warn`, `guardedStorage`) or
  * rethrows is not counted; so a storage call goes through `guardedStorage` / `guardedStorageRead`
  * (`utils/browserStorage.ts`), which classify the throw and say it once.
+ *
+ * THIS RATCHET IS A FLOOR, NOT A PROOF: any call in the handler counts as speaking (a call that
+ * does nothing passes), and only the literal globals `localStorage` / `sessionStorage` are seen
+ * (a storage passed in as a parameter, or reached through `window.`-less aliases, is not).
  */
 export function countSilentStorageCatches(text: string, fileName = 'file.ts'): number {
   if (fileName.endsWith('.svelte')) {

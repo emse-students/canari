@@ -30,7 +30,7 @@ describe('storage READS that fail leave a typed line and answer their fallback',
     expect(permissionPromptShown()).toBe(false);
     expect(personalLayerWasLost('u1')).toBe(false);
     const lines = warn.mock.calls.map((c) => String(c[0]));
-    expect(lines.filter((l) => l.includes('reading the pending acks'))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('opening sessionStorage'))).toHaveLength(1);
     expect(lines.filter((l) => l.includes('reading the stay-signed-in flag'))).toHaveLength(1);
     expect(lines.filter((l) => l.includes('reading the permission-prompt mark'))).toHaveLength(1);
     expect(lines.filter((l) => l.includes('reading the dropped-snapshot mark'))).toHaveLength(1);
@@ -51,5 +51,27 @@ describe('storage READS that fail leave a typed line and answer their fallback',
     vi.spyOn(console, 'debug').mockImplementation(() => {});
     vi.stubGlobal('sessionStorage', refusingStorage('SecurityError'));
     expect(sessionStorageOrNull('T')).toBeNull();
+  });
+});
+
+describe('a sessionStorage whose getter throws does not break module evaluation', () => {
+  it('tabCommitDelegation and ackRetry load and answer their fallbacks', async () => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.stubGlobal('sessionStorage', undefined);
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    vi.resetModules();
+    try {
+      const delegation = await import('$lib/utils/chat/tabCommitDelegation');
+      expect(delegation.carriedTabCommitRequester()).toBeNull();
+      const ack = await import('$lib/mls-client/ackRetry');
+      expect(ack.readPersistedPendingAcks()).toBeNull();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'sessionStorage');
+    }
   });
 });

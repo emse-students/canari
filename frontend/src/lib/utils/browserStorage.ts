@@ -42,7 +42,7 @@ export function resetBrowserStorageReports(): void {
 }
 
 /** Whether the nth occurrence speaks: the first, then the 10th, 100th, 1000th... (no timer). */
-function speaksAt(n: number): boolean {
+export function speaksAtCount(n: number): boolean {
   if (n === 1) return true;
   for (let step = 10; step <= n; step *= 10) if (n === step) return true;
   return false;
@@ -64,7 +64,7 @@ function reportStorageFault(
   const key = `${tag}|${what}|${error.fault}`;
   const n = (counts.get(key) ?? 0) + 1;
   counts.set(key, n);
-  if (!speaksAt(n)) return;
+  if (!speaksAtCount(n)) return;
   const name = cause instanceof Error ? cause.name : typeof cause;
   const line = `${what} not done (${error.fault}${n > 1 ? `, ${n} times` : ''}) - ${consequence}`;
   if (error.fault === 'unavailable' && lossLevel === 'd') Log.d(tag, line, name);

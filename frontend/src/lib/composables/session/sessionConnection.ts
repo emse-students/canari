@@ -5,6 +5,8 @@
  */
 import { gotoLoginAfterExpiry } from '$lib/navigation/gotoLoginAfterExpiry';
 import { appendLog } from '$lib/utils/sessionLog';
+import { errorName } from '$lib/utils/errorName';
+import { speaksAtCount } from '$lib/utils/browserStorage';
 import { discoverMissingGroups } from '$lib/utils/chat/actions';
 import type { AbsentGroupVerdicts } from '$lib/utils/chat/groupSweep';
 import {
@@ -28,6 +30,9 @@ import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { isAccountSuspended } from '$lib/stores/accountSuspension';
+
+/** How many watchdog ticks could not read the socket state, for the once-per-cause line. */
+let watchdogReadFaults = 0;
 
 /** Connection watchdog duration - same value as RECOVERY_TIMEOUT_MS. */
 const CONNECTION_WATCHDOG_MS = RECOVERY_TIMEOUT_MS;
@@ -290,7 +295,7 @@ export function pauseConnectionImpl(ctx: SessionContext): void {
     svc.pauseSocket();
   } catch (e) {
     // `ensureMls` builds the client on demand, so a throw here is a failure of the pause itself.
-    appendLog(`[LIFECYCLE] the gateway socket could not be paused: ${String(e)}`);
+    appendLog(`[LIFECYCLE] the gateway socket could not be paused: ${errorName(e)}`);
   }
   ctx.setIsWsConnected(false);
   appendLog('[LIFECYCLE] App in background - connection paused.');
@@ -352,7 +357,7 @@ export async function resumeConnectionImpl(
       socketOpen = ctx.ensureMls()?.isWsOpen() ?? null;
     } catch (e) {
       // `null` says the socket could not be asked, and is not the same as `false`.
-      appendLog(`[LIFECYCLE] Resume: the socket state could not be read: ${String(e)}`);
+      appendLog(`[LIFECYCLE] Resume: the socket state could not be read: ${errorName(e)}`);
     }
     cb.log(`[LIFECYCLE] Resume: already connected (flag=true, socket=${String(socketOpen)}).`);
     return;
@@ -403,7 +408,13 @@ export function startConnectionWatchdogImpl(ctx: SessionContext, cb: ChatSession
       const svc = ctx.ensureMls();
       if (svc?.isWsOpen()) return;
     } catch (e) {
-      appendLog(`[WS] Watchdog: the socket state could not be read, reconnecting: ${String(e)}`);
+      // Every tick while it lasts: said on the first, then on the 10th, 100th...
+      watchdogReadFaults++;
+      if (speaksAtCount(watchdogReadFaults)) {
+        appendLog(
+          `[WS] Watchdog: the socket state could not be read (${watchdogReadFaults} times), reconnecting: ${errorName(e)}`
+        );
+      }
     }
     if (ctx.isWsConnected()) ctx.setIsWsConnected(false);
     if (ctx.timers.reconnect !== null || ctx.isReconnecting()) return;
