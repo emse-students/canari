@@ -10000,5 +10000,7 @@
   "admin_assoc_requests_cancel": "Annuler",
   "notif_association_request_pending_text": "demande la création de :",
   "notif_association_request_accepted_text": "Ta demande de création est acceptée :",
-  "notif_association_request_refused_text": "Ta demande de création est refusée :"
+  "notif_association_request_refused_text": "Ta demande de création est refusée :",
+  "event_edit_owed": "Modification conservée : elle sera envoyée dès le retour du réseau.",
+  "event_edit_not_applied": "Ta modification de l'événement « {title} » n'a pas pu être appliquée."
 }
