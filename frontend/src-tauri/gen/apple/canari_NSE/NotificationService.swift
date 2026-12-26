@@ -1746,6 +1746,41 @@ class NotificationService: UNNotificationServiceExtension {
     return nil
   }
 
+  /// The community and salon names this phone holds for the salon `channelId` (`channel_names.json`
+  /// in the App Group, sealed, restated by the app; Rust's `channel_names_answer`), or nil when it
+  /// holds none. Called only for a push that carries no names, so a miss is a defect upstream and is
+  /// said at `.notice` with the fixed Rust token; the banner then reads the unnamed-salon word, never a
+  /// wrong name. `workspace` is empty for a community with no usable name (the title is `#<salon>`).
+  /// Android twin: `CanariFirebaseMessagingService.heldChannelNames`.
+  private func heldChannelNames(_ channelId: String) -> (workspace: String, channel: String)? {
+    let short = channelId.prefix(8)
+    guard let ctx = loadPushContext() else {
+      NseLog.log.notice("[CanariNSE] [CHANNEL_NAMES] channel=\(short, privacy: .public) no push context - the push named nothing")
+      return nil
+    }
+    guard let dir = Self.appGroupDir() else {
+      NseLog.log.error("[CanariNSE] [CHANNEL_NAMES] channel=\(short, privacy: .public) ERROR no App Group container")
+      return nil
+    }
+    guard
+      let raw = canari_native_channel_names(
+        dir.path, ctx.userId, channelId, Self.retrieveNativeCacheKey())
+    else {
+      NseLog.log.error("[CanariNSE] [CHANNEL_NAMES] channel=\(short, privacy: .public) ERROR the names call returned nothing")
+      return nil
+    }
+    let json = String(cString: raw)
+    canari_free_string(raw)
+    let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    if answer["title"] is String, let channel = Self.nonEmpty(answer["channel"] as? String) {
+      NseLog.log.debug("[CanariNSE] [CHANNEL_NAMES] channel=\(short, privacy: .public) named by the names the device holds")
+      return (workspace: answer["workspace"] as? String ?? "", channel: channel)
+    }
+    let reason = answer["reason"] as? String ?? ""
+    NseLog.log.notice("[CanariNSE] [CHANNEL_NAMES] channel=\(short, privacy: .public) the push named nothing and no name is held (\(reason, privacy: .public))") // log-safe: reason is a fixed Rust token saying why the device copy is absent, never a name
+    return nil
+  }
+
   /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
   /// name the device holds for it, else `serverName` when the push still carries one (a server
   /// before sealed names slice C), else its other members' first names.
@@ -3074,8 +3109,17 @@ class NotificationService: UNNotificationServiceExtension {
     userInfo: [AnyHashable: Any], content: UNMutableNotificationContent
   ) {
     let channelId = Self.string(userInfo["channelId"]) ?? ""
-    let sentChannelName = Self.nonEmpty(Self.string(userInfo["channelName"]))
-    let workspaceName = Self.nonEmpty(Self.string(userInfo["workspaceName"])) ?? ""
+    let payloadChannelName = Self.nonEmpty(Self.string(userInfo["channelName"]))
+    let payloadWorkspaceName = Self.nonEmpty(Self.string(userInfo["workspaceName"]))
+    // THE NAMES COME FROM THE PAYLOAD WHEN IT CARRIES THEM (a server that still composes), and ONLY
+    // WHEN IT CARRIES NONE from this phone's own sealed copy (sealed community state, E2c). The
+    // payload's absence is the signal, so a push with its names costs no lookup. Android twin:
+    // `postChannelNotification`.
+    let held =
+      (payloadChannelName == nil && payloadWorkspaceName == nil && !channelId.isEmpty)
+      ? heldChannelNames(channelId) : nil
+    let sentChannelName = payloadChannelName ?? held?.channel
+    let workspaceName = payloadWorkspaceName ?? held?.workspace ?? ""
     let sessionId = Self.string(userInfo["senderSessionId"]) ?? ""
     // An index of 0 is the first message of every session, so this stays an Optional and the
     // guard below is on `nil` - never on a falsy zero.

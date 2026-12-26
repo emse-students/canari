@@ -101,6 +101,13 @@ char *canari_native_unnamed_group_title(const char *data_dir, const char *user_i
                                         const char *name_statement_json, int64_t server_at_ms,
                                         int32_t declared_kind);
 
+/// The names this phone holds for a salon, from the sealed channel_names.json under data_dir:
+/// user_id is push_context.json's account, channel_id the id a salon push carries, cache_key_b64 the
+/// install's native cache key. Returns `{"title","workspace","channel"}` or
+/// `{"title": null, "reason": <token>}`. Caller frees with canari_free_string.
+char *canari_native_channel_names(const char *data_dir, const char *user_id,
+                                  const char *channel_id, const char *cache_key_b64);
+
 unsigned char *canari_native_decrypt_media(
     const char *key_b64,
     const char *iv_b64,
