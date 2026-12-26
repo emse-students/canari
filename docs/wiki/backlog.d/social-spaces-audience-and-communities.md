@@ -4,26 +4,16 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### An institution reaches the staff of its campuses beyond posts: shop, partnerships, directory, lives (owner, 2026-11-19)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner on 2026-11-19** (*"Oui, par campus, comme les posts"*,
-[decisions](../decisions/owner-decisions-of-2026-11-19.md)). The audience audit of 2026-11-14 found a staff account
-(a campus, no cursus) sees nothing of an institution beyond its targeted posts: the shop
-(`ProductsService`, `associationVisibleToViewerSql`), the partnerships (`PartnershipsService`), the
-association directory and the institution's lives. They open to every staff account whose campus is
-one the institution's audience rules reach - the same campus test as the posts' door
-(`institutionReachStaffCampusDoorSql`), one SQL fragment shared, never a copy.
-
-**Owed:** the association-level visibility predicate gains that staff-by-campus disjunct for
-INSTITUTIONS only (an ordinary association is unchanged); integration specs per reader (staff of a
-reached campus sees it, staff of another campus does not); re-read the agenda subscription and the
-legacy no-reach posts and events against it; the as-built section of
-[profiles-and-access](../profiles-and-access.md). Reversible: one disjunct.
+**Narrowed 2026-12-25.** Built and removed from this entry: the institution staff-by-campus door of the
+association-level surfaces ([institution-reach](../institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25)),
+the `MANAGE_ASSO` comment (E3), the community-autonomy wording
+([decision](../decisions/2026-12-24/communities-are-autonomous.md)), the platform-admin elevation
+([decision](../decisions/2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md)), the homonym rule and
+label ([homonyms](../association-homonyms.md)) and association creation requests
+([requests](../association-creation-requests.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
+**Left, decided, each owner's-yes or held-migration work:** the community journal below; of the reform
+([reform](../spaces-and-audiences-reform.md)) WP-E (events per
+slice, held migration) and WP-R5's `openedAt` drop. The community journal is decided down to its readers and retention ([decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)): migration 251, held, buildable as written there.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
@@ -58,7 +48,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
-**Decided by the owner, 2026-12-06** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
+**Decided by the owner, 2026-12-06; readers (current moderators only) and retention (90 days) 2026-12-25, [decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
 
 Build: a community's nickname clears and message removals are journaled, for the community's own moderators to read, which needs a place kind the journal does not have (a community) and a fourth peer set (its moderators). Sits beside [the peers' journal](../moderation-and-blocking.md#the-moderation-journal-decision-13). A migration, so held for the owner's approval line unless the lead's delegation covers it.
 
