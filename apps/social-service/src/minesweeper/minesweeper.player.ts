@@ -142,11 +142,10 @@ export interface RankedRecord {
   recent: Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: string }>;
 }
 
-/** The games the player started, which only they are shown. */
+/** The games the player started, which only they are shown. No rate: one more lost game would lower it. */
 export interface OwnLosses {
   played: number;
   lost: number;
-  winRate: number | null;
 }
 
 /**
@@ -189,7 +188,7 @@ export type PlayerProfile =
 
 /**
  * THE ONE PLACE THAT DECIDES WHAT OTHERS SEE: `losses` is given only for the player themselves, so another member's
- * answer has NO `played`, `lost` or `winRate` key at all (not a null: a key that is absent cannot be read out of the
+ * answer has NO `played` or `lost` key at all (not a null: a key that is absent cannot be read out of the
  * payload), and every total in it is a win. The same holds for `own`, the figures only the player sees.
  */
 export function shapeProfile(

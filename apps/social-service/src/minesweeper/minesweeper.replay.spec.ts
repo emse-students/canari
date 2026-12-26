@@ -177,6 +177,22 @@ describe('submitting a timed log', () => {
     });
     expect(judgeNewWin).toHaveBeenCalledWith('user-1', 'score-1');
     expect(result).toMatchObject({ achievements: [{ id: 'pacifist', tier: 0 }] });
+    expect(storedScores.get('score-1')?.bbbv).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('a win replaces a loss summary already held for its challenge, so the game is never counted twice', async () => {
+    const { service, challenges } = build();
+    challenges.findOne.mockResolvedValue(challengeRow());
+    const moves = winningLog();
+    await service.submit('user-1', 'challenge-1', {
+      moves,
+      claimedDurationMs: moves[moves.length - 1].t,
+    });
+    const deletes = challenges.query.mock.calls.filter((c) =>
+      String(c[0]).includes('DELETE FROM minesweeper_loss_summaries')
+    );
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0][1]).toEqual(['challenge-1']);
   }, 60_000);
 
   it('a rejected log is judged for nothing', async () => {

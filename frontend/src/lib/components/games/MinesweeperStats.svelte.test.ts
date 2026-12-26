@@ -25,7 +25,6 @@ const PROFILE = {
   played: 8,
   won: 2,
   lost: 6,
-  winRate: 0.25,
   bestMs: 41000,
   firstMs: 90000,
   rank: 4,

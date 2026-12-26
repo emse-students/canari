@@ -47,7 +47,6 @@ const OWN: VisibleMinesweeperProfile = {
   self: true,
   played: 9,
   lost: 5,
-  winRate: 4 / 9,
   own: {
     currentStreak: 2,
     medianBestMs: 52_000,

@@ -132,7 +132,7 @@ export interface MinesweeperOwnFigures {
 
 /**
  * A player's RANKED profile, as `GET minesweeper/users/:userId/profile` answers it. What OTHERS see is what the player
- * achieved: `played`, `lost` and `winRate` are present ONLY when `self` is true (the server leaves the keys out
+ * achieved: `played` and `lost` are present ONLY when `self` is true (the server leaves the keys out
  * otherwise). `visible: false` is the whole answer for a player the caller may not see, whatever the reason.
  */
 export type MinesweeperPlayerProfile =
@@ -160,8 +160,6 @@ export type MinesweeperPlayerProfile =
       own?: MinesweeperOwnFigures;
       played?: number;
       lost?: number;
-      /** 0..1, null before the first ranked game. */
-      winRate?: number | null;
     };
 
 /** The profile of a player that is visible: what the figures screen draws. */

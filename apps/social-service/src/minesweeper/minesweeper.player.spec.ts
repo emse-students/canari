@@ -125,7 +125,7 @@ describe('totalsOf and shapeProfile', () => {
       cleanestWinPercent: 95,
       bestLossClearedPercent: 80,
     };
-    const losses = { played: 9, lost: 6, winRate: 1 / 3 };
+    const losses = { played: 9, lost: 6 };
     const own = shapeProfile(record, totals, true, records, losses, figures);
     expect(own).toMatchObject({ visible: true, self: true, played: 9, lost: 6, own: figures });
     const other = shapeProfile(record, totals, false, records, losses, figures);

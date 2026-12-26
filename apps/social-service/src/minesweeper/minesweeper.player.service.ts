@@ -92,7 +92,7 @@ export class MinesweeperPlayerService {
       withLosses(totalsOf(totals), losses),
       true,
       records,
-      { played: own.played, lost: own.lost, winRate: own.winRate },
+      { played: own.played, lost: own.lost },
       await this.ownFigures(userId, streaks.current, losses)
     );
   }
@@ -227,7 +227,8 @@ export class MinesweeperPlayerService {
     const rows = (await em.query(
       `INSERT INTO minesweeper_loss_summaries
          ("challengeId", "userId", "durationMs", "cellsOpened", "minesFound", "flagsPlaced", "clearedPercent")
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       SELECT $1::uuid, $2::varchar, $3::int, $4::int, $5::int, $6::int, $7::smallint
+       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_scores WHERE "challengeId" = $1)
        ON CONFLICT ("challengeId") DO NOTHING
        RETURNING "challengeId"`,
       [
@@ -311,9 +312,16 @@ export class MinesweeperPlayerService {
         FROM minesweeper_scores s
         JOIN minesweeper_challenges c ON c.id = s."challengeId"
         JOIN minesweeper_replays r ON r."scoreId" = s.id
-        WHERE (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
+        WHERE s.id IN (
+          SELECT id FROM (
+            (SELECT id, "verifiedAt" FROM minesweeper_scores
+             WHERE "flagsPlaced" IS NULL AND "factsUnreadable" IS NOT TRUE ORDER BY "verifiedAt" ASC LIMIT $1)
+            UNION
+            (SELECT id, "verifiedAt" FROM minesweeper_scores
+             WHERE "bbbv" IS NULL AND "factsUnreadable" IS NOT TRUE ORDER BY "verifiedAt" ASC LIMIT $1)
+          ) pending ORDER BY "verifiedAt" ASC LIMIT $1
+        )
         ORDER BY s."verifiedAt" ASC
-        LIMIT $1
         `,
         [limit]
       )) as Array<{
@@ -421,9 +429,15 @@ export class MinesweeperPlayerService {
   /** The wins still waiting for their facts, over all players (the partial index). */
   private async pendingCount(em: EntityManager): Promise<number> {
     const [r] = (await em.query(`/* player:pending */
-      SELECT COUNT(*)::int AS n FROM minesweeper_scores s
-      WHERE (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
-        AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`)) as Array<{
+      SELECT COUNT(*)::int AS n FROM (
+        SELECT s.id FROM minesweeper_scores s
+        WHERE s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+          AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)
+        UNION
+        SELECT s.id FROM minesweeper_scores s
+        WHERE s."bbbv" IS NULL AND s."factsUnreadable" IS NOT TRUE
+          AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)
+      ) pending`)) as Array<{
       n: number;
     }>;
     return r?.n ?? 0;
@@ -433,9 +447,15 @@ export class MinesweeperPlayerService {
   private async pendingFor(userId: string): Promise<number> {
     const [r] = (await this.scores.query(
       `/* player:pending-user */
-      SELECT COUNT(*)::int AS n FROM minesweeper_scores s
-      WHERE s."userId" = $1 AND (s."flagsPlaced" IS NULL OR s."bbbv" IS NULL) AND s."factsUnreadable" IS NOT TRUE
-        AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)`,
+      SELECT COUNT(*)::int AS n FROM (
+        SELECT s.id FROM minesweeper_scores s
+        WHERE s."userId" = $1 AND s."flagsPlaced" IS NULL AND s."factsUnreadable" IS NOT TRUE
+          AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)
+        UNION
+        SELECT s.id FROM minesweeper_scores s
+        WHERE s."userId" = $1 AND s."bbbv" IS NULL AND s."factsUnreadable" IS NOT TRUE
+          AND EXISTS (SELECT 1 FROM minesweeper_replays r WHERE r."scoreId" = s.id)
+      ) pending`,
       [userId]
     )) as Array<{ n: number }>;
     return r?.n ?? 0;

@@ -74,6 +74,13 @@ describe('recordLoss', () => {
     expect(insert?.params).toEqual([CHALLENGE_ID, 'alice', 30_000, 213, 5, 9, 50]);
   });
 
+  it('refuses to insert a summary for a challenge that already holds a win, in the statement itself (no check-then-write race)', async () => {
+    const { service, queries } = build();
+    await service.recordLoss('alice', dto());
+    const insert = queries.find((q) => q.sql.includes('INSERT INTO'));
+    expect(insert?.sql).toContain('NOT EXISTS (SELECT 1 FROM minesweeper_scores');
+  });
+
   it('is idempotent on the challenge id: a held summary answers at once and writes nothing', async () => {
     const { service, queries } = build({ held: true });
     await expect(service.recordLoss('alice', dto())).resolves.toEqual({ recorded: false });
@@ -209,7 +216,7 @@ describe('the profile another member sees', () => {
         recent: [],
       })),
       startedOutcomes: jest.fn(async () => [true, false, true, true]),
-      stats: jest.fn(async () => ({ played: 5, lost: 4, winRate: 0.2 })),
+      stats: jest.fn(async () => ({ played: 5, lost: 4 })),
     };
     const service = new MinesweeperPlayerService(
       scores as never,

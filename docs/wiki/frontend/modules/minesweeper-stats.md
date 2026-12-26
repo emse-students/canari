@@ -42,6 +42,7 @@ no loss medal.
   (`withLosses`: mines found, cells cleared, flags placed, play time); another member's totals stay the wins' totals and the
   summaries table is not even read for them (`minesweeper.losses.spec.ts` asserts it on the SQL log and on the JSON text).
   Erased with the account (`account-erasure.ts`).
+- **Never counted twice**: the insert is conditional on the challenge holding no score, and a win's submit deletes any summary of its challenge in the same transaction (a device that left the game while another won it). The win rate is gone from the wire too (`stats()` and the profile no longer carry it).
 - **Ranked only**: training never opens a challenge, so it is never counted.
 
 ## New figures

@@ -561,6 +561,11 @@ export class MinesweeperService {
       await this.challenges.manager.transaction(async (em) => {
         await em.save(MinesweeperChallenge, challenge);
         await em.save(MinesweeperScore, score);
+        // A summary of this challenge (a device that left the game while another won it) would count the game twice
+        // in the player's own totals: the win replaces it, decided by the row, in the same transaction.
+        await em.query(`DELETE FROM minesweeper_loss_summaries WHERE "challengeId" = $1`, [
+          challenge.id,
+        ]);
       });
     } catch (err) {
       // Two devices racing the same win: the unique index on `challengeId` let one in. The loser
@@ -935,7 +940,6 @@ export class MinesweeperService {
     return {
       played,
       lost: played - won,
-      winRate: played > 0 ? won / played : null,
       ...record,
     };
   }

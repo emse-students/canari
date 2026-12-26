@@ -82,7 +82,6 @@ get<MinesweeperPlayerProfile>('/api/minesweeper/users/:id/profile', (_req, { id 
       ? {
           played: 14,
           lost: 5,
-          winRate: 9 / 14,
           own: {
             currentStreak: 2,
             medianBestMs: 71_000,

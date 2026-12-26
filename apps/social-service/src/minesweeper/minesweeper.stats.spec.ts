@@ -127,7 +127,6 @@ describe('MinesweeperService.stats', () => {
       played: 0,
       won: 0,
       lost: 0,
-      winRate: null,
       bestMs: null,
       rank: null,
       firstMs: null,
@@ -151,7 +150,6 @@ describe('MinesweeperService.stats', () => {
     expect(stats.played).toBe(8);
     expect(stats.won).toBe(2);
     expect(stats.lost).toBe(6);
-    expect(stats.winRate).toBeCloseTo(0.25);
     expect(stats.bestMs).toBe(41_000);
     expect(stats.rank).toBe(4);
     expect(stats.recent.map((r) => r.scoreId)).toEqual(['a', 'b']);
@@ -181,7 +179,6 @@ describe('MinesweeperService.stats', () => {
     }).stats('me');
     expect(stats.played).toBe(3);
     expect(stats.lost).toBe(0);
-    expect(stats.winRate).toBe(1);
   });
 });
 

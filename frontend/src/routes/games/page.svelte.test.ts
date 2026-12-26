@@ -83,7 +83,6 @@ beforeEach(() => {
     played: 5,
     won: 3,
     lost: 2,
-    winRate: 0.6,
     bestMs: 61_000,
     firstMs: 90_000,
     bestRank: 2,
