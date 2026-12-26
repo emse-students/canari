@@ -187,8 +187,8 @@ fn the_summary_carries_every_axis_the_census_counts() {
     let c = m.key_package_census_at(at).expect("census");
     assert!(
         line.ends_with(&format!(
-            "{} mint instant(s), largest batch {}",
-            c.mint_instants, c.largest_batch
+            "{} mint instant(s), largest batch {}; {} without the kind type",
+            c.mint_instants, c.largest_batch, c.without_kind
         )),
         "the batch shape is what tells a wholesale remint from a top-up, and it is the half a \
          reader reaches for first; got: {line}"
