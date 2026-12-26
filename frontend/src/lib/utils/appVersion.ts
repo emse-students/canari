@@ -370,7 +370,7 @@ export async function fetchServerAppVersion(
  * ONE rung of the `/api/version` ladder: a single request bounded by the per-attempt deadline the
  * ladder uses, `null` when it gave no parsable answer. The whole ladder is built from it.
  */
-export async function fetchServerAppVersionOnce(
+async function fetchServerAppVersionOnce(
   fetchFn: typeof fetch = fetch
 ): Promise<ServerVersionInfo | null> {
   const controller = new AbortController();
