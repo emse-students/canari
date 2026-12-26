@@ -849,7 +849,7 @@ export function judgeFreshMark(facts: {
   }
   if (facts.bucketObjects > 0 && facts.acknowledged !== facts.bucketObjects) {
     throw new FreshMarkRefusedError(
-      `the media bucket holds ${facts.bucketObjects} object(s) that the empty index would not name (they would be unreachable, then reclaimed as ownerless). Re-run with --acknowledge-bucket-objects=${facts.bucketObjects} only if that is expected`
+      `the media bucket holds ${facts.bucketObjects} object(s) that the empty index would not name (they would answer 404, and with MEDIA_ORPHAN_RECLAIM_APPLY on they are re-registered as unclassified private entries that the classification pass and the idle or reclaim rules can later delete). Re-run with --acknowledge-bucket-objects=${facts.bucketObjects} only if that is expected`
     );
   }
   return 'mark';

@@ -112,9 +112,13 @@ makes the boot REFUSE to start, with `ImportMarkMissingError` naming the fix, wh
 this build would otherwise serve an index that never received the legacy file. A BRAND-NEW estate (no legacy file ever) uses the operator's one-shot `bun dist/cli/mark-fresh-index.js`
 (`cli/mark-fresh-index.ts`, `judgeFreshMark`, step in [MIGRATION](../../../infrastructure/MIGRATION.md#5-first-deployment)): it refuses unless the index tables are
 empty and the media bucket is empty (or the operator passes `--acknowledge-bucket-objects=N`, the count it prints), so an
-empty index beside a populated bucket is never accepted silently. No sweep DELETES an object the index does not name:
-the orphan reconciler re-registers it as ownerless, unclassified and private (`orphan-reclaim.ts`), but until then it
-answers 404. The local stack and the CI boot have a second way: a fresh start is also allowed
+empty index beside a populated bucket is never accepted silently. **Unindexed objects (what is true).** Nothing deletes
+an object the index does not name AT THE MOMENT it is found: until the reconciler runs it answers 404, and with
+`MEDIA_ORPHAN_RECLAIM_APPLY` on it is re-registered as an ownerless, unclassified, private entry (`orphan-reclaim.ts`),
+kept. But that entry then enters the normal life of an entry: the classification pass decides its class from the rows
+that name it, and the class's idle retention or the public-image and vault reclaim (delete outbox) CAN delete it, so
+with the apply switches on an unindexed object can end up deleted. That is why the command refuses a non-empty bucket
+without the exact count. The local stack and the CI boot have a second way: a fresh start is also allowed
 when the database is EMPTY (no row at all) and `TYPEORM_SYNCHRONIZE=1` (the local stack and the CI boot, never an estate, refused
 next to `NODE_ENV=production`): the boot then writes the mark with the digest `fresh-start`, so the next boot is judged like an
 estate boot. A missing mark over rows is refused even with the flag; a local database from before this change refuses too, and the fix is to wipe the local database volume. The fix on an estate is to run the previous release once

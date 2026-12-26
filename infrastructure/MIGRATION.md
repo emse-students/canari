@@ -507,8 +507,10 @@ the first bootstrap of a production box wants a stable one. The run will:
 
    It prints the number of objects in the media bucket and writes the mark only if the index tables are
    empty AND the bucket is empty; a non-empty bucket needs `--acknowledge-bucket-objects=N` (the printed
-   count) because an empty index would name none of those objects (they would be unreachable, then
-   re-registered as ownerless by the orphan reconciler, never deleted). Rows without a mark are always
+   count) because an empty index would name none of those objects: they answer 404, and with
+   `MEDIA_ORPHAN_RECLAIM_APPLY` on the reconciler re-registers each as an unclassified private entry (never deleted
+   at that step), after which the classification pass and the class's idle or reclaim rules CAN delete it
+   (media-state-postgres, "unindexed objects"). Rows without a mark are always
    refused (a lost import: restore a database that carries it). Idempotent, every decision logged
    (`[INDEX] mark-fresh-index`). Then rerun the deploy (`gh run rerun`, no new tag).
 
