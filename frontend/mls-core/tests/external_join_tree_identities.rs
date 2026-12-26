@@ -54,29 +54,33 @@ fn bytes_that_are_no_group_info_are_refused() {
 }
 
 #[test]
-fn a_removed_device_leaves_a_blank_leaf_that_does_not_hide_the_account_alone() {
-    // phone adds laptop, then removes it: the tree keeps a BLANK leaf slot. An honest account-only
-    // tree must still read as the account's own, so the refusal never fires on a healthy "Mes notes".
+fn a_removed_middle_device_leaves_a_blank_leaf_that_does_not_hide_the_account_alone() {
+    // Three devices, the MIDDLE one removed: the tree keeps a BLANK slot at leaf index 1 (removing the
+    // rightmost would only truncate the tree and prove nothing). An honest account-only tree must
+    // still read as the account's own, so the refusal never fires on a healthy "Mes notes".
     let mut phone = device("alice", "dev1");
     let mut laptop = device("alice", "dev2");
+    let mut tablet = device("alice", "dev3");
     phone.create_group("g-blank".to_string()).expect("create");
-    let kp = laptop.generate_key_package().expect("kp");
-    phone.add_members_bulk("g-blank", &[&kp]).expect("add");
-    phone.merge_pending_commit_for("g-blank").expect("merge");
+    for other in [&mut laptop, &mut tablet] {
+        let kp = other.generate_key_package().expect("kp");
+        phone.add_members_bulk("g-blank", &[&kp]).expect("add");
+        phone.merge_pending_commit_for("g-blank").expect("merge");
+    }
     phone
         .remove_members_for_devices("g-blank", &["alice:dev2"])
-        .expect("remove");
+        .expect("remove the middle device");
     phone
         .merge_pending_commit_for("g-blank")
         .expect("merge removal");
     let info = phone.export_group_info("g-blank").expect("group info");
 
-    let leaves = device("alice", "dev3")
+    let leaves = device("alice", "dev4")
         .external_join_tree_identities(&info)
         .expect("tree identities");
     assert_eq!(
         leaves,
-        vec!["alice:dev1".to_string()],
-        "blank slots are not leaves"
+        vec!["alice:dev1".to_string(), "alice:dev3".to_string()],
+        "the blank slot at index 1 is not a leaf"
     );
 }

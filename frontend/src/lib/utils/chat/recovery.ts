@@ -375,7 +375,13 @@ async function refuseNotOwnTree(groupId: string, deps: RecoveryDeps): Promise<vo
     `[READD] ${groupId.slice(0, 8)}... the server labels it Mes notes but its tree holds a leaf that is not this account's - not joined, row re-typed as a group`
   );
   refusedAsNotOwnTree.add(groupId);
-  cancelReAdd(groupId);
+  // ONLY THE THROTTLE AND THE ASK STATE GO, never `cancelReAdd`: its contract is "the group is healthy
+  // again" and it also releases the user's choice to hide the row and clears the no-holder banner. A
+  // forged label must not bring a foreign group the user hid back on the list.
+  lastReAddAt.delete(groupId);
+  noRepairerAt.delete(groupId);
+  askedAsANewPersonAt.delete(groupId);
+  noteAskedAsANewPerson(groupId, false);
   clearGroupNotReady(deps.userId, groupId);
   const key = findConversationKeyByGroupId(deps.conversations, groupId);
   if (key) {

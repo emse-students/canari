@@ -24,7 +24,14 @@ import { purgeLocalConversationRecord } from './groupActions';
 import { registerGroupFollower } from './groupFollowers';
 import { enumerateNotReadyGroups } from './notReadyRegistry';
 import { retireIfEvicted } from './eviction';
-import { isUnopenableHere, resetNoHolderReadings } from './noHolder.svelte';
+import {
+  hideUnopenable,
+  isHiddenFromList,
+  isUnopenableHere,
+  loadHiddenUnopenable,
+  releaseHiddenOnceActive,
+  resetNoHolderReadings,
+} from './noHolder.svelte';
 import { isAskedAsANewPerson } from './newPersonAsk.svelte';
 import {
   resetReportedUninvitedEntries,
@@ -3111,6 +3118,21 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
     expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
     expect(deps.mlsService.getGroupMeta.mock.calls.length).toBe(metaReads);
     expect(deps.mlsService.getDeviceMemberships.mock.calls.length).toBe(membershipReads);
+  });
+
+  it('a row the user hid stays hidden after the refusal (the forged label does not list it again)', async () => {
+    loadHiddenUnopenable('user-a');
+    hideUnopenable('user-a', 'g1');
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'not_own_tree' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.get('g1')).toMatchObject({ conversationType: 'group' });
+    expect(isHiddenFromList('g1', 'pending')).toBe(true);
+    releaseHiddenOnceActive('g1');
   });
 
   it('the D1 self-join reads the same refusal: nothing joined, row re-typed', async () => {
