@@ -57,7 +57,7 @@ describe('the reveal of a slider', () => {
   it('with no answer, still names the value and counts nothing', () => {
     const rev = buildReveal(0, q, []);
     expect(rev.correct).toEqual([42]);
-    expect(rev.counts).toEqual(new Array(10).fill(0));
+    expect(rev.counts).toEqual(Array.from({ length: 10 }, () => 0));
   });
 
   it('puts no margin on other kinds', () => {

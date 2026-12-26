@@ -84,7 +84,7 @@ export const CANAQUIZ_SLIDER_BUCKETS = 10;
 export function sliderCounts(min: number, max: number, values: readonly number[]): number[] {
   const span = max - min + 1;
   const bars = Math.min(CANAQUIZ_SLIDER_BUCKETS, span);
-  const counts = new Array<number>(bars).fill(0);
+  const counts = Array.from({ length: bars }, () => 0);
   for (const v of values) {
     if (!Number.isInteger(v) || v < min || v > max) continue;
     counts[Math.floor(((v - min) * bars) / span)] += 1;
