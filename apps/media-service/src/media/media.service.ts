@@ -23,6 +23,7 @@ import {
   datesFromBeforeTheErasure,
   openedBeforeTheErasure,
   erasedOwnerKey,
+  requireErasedOwnerSecret,
   erasedOwnerKeptMs,
 } from './erased-owners';
 import { MediaIndex } from './media-index';
@@ -68,13 +69,10 @@ export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
  * refuses the boot - a media-service with no index would answer every read as absent.
  */
 export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
-  // Every reservation keys its owner under a key derived from JWT_SECRET (`erasedOwnerKey`): without
-  // it every upload would fail in its section, so the boot refuses instead of answering 500s.
-  if (!process.env.JWT_SECRET) {
-    throw new Error(
-      'JWT_SECRET is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start'
-    );
-  }
+  // Every reservation keys its owner under a key derived from MEDIA_ERASED_OWNER_SECRET
+  // (`erasedOwnerKey`): without it every upload would fail in its section, so the boot refuses
+  // instead of answering 500s.
+  requireErasedOwnerSecret();
   // An estate that could verify NO access token (no public key, no open HS256 window) would answer
   // every request 500: refuse the boot instead, naming the missing key (`access-keys.ts`).
   accessKeys();

@@ -205,8 +205,8 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
 
   it('the guest join adds the token the controller mints', async () => {
     const { service, clock } = build({ guestsAllowed: true });
-    const previous = process.env.JWT_SECRET;
-    process.env.JWT_SECRET = 'wire-spec-secret';
+    const previous = process.env.CANAQUIZ_GUEST_TOKEN_SECRET;
+    process.env.CANAQUIZ_GUEST_TOKEN_SECRET = 'wire-spec-secret';
     try {
       const body = overTheWire(
         await new CanaquizGuestController(service, clock).join(
@@ -216,8 +216,8 @@ describe('CanaQuiz live-game wire shapes (libs/contracts/canaquiz-game-wire.json
       );
       expect(shapeOf(body)).toEqual(shapeOf(WIRE.guestJoined));
     } finally {
-      if (previous === undefined) delete process.env.JWT_SECRET;
-      else process.env.JWT_SECRET = previous;
+      if (previous === undefined) delete process.env.CANAQUIZ_GUEST_TOKEN_SECRET;
+      else process.env.CANAQUIZ_GUEST_TOKEN_SECRET = previous;
     }
   });
 

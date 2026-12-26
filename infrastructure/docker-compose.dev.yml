@@ -167,6 +167,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:?CANAQUIZ_GUEST_TOKEN_SECRET is required}
+      USAGE_KEY_SECRET: ${USAGE_KEY_SECRET:?USAGE_KEY_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -459,6 +462,8 @@ services:
       NODE_ENV: production
       PORT: "3011"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      MEDIA_ERASED_OWNER_SECRET: ${MEDIA_ERASED_OWNER_SECRET:?MEDIA_ERASED_OWNER_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -673,7 +678,9 @@ services:
       DB_DATABASE: auth_db
       CHANNELS_ENCRYPTION_SECRET: "${CHANNELS_ENCRYPTION_SECRET:?CHANNELS_ENCRYPTION_SECRET is required - see .env.example}"
       USER_SERVICE_URL: http://mesh:3012
-      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:?CANAQUIZ_GUEST_TOKEN_SECRET is required}
+      VSS_WORK_SECRET: ${VSS_WORK_SECRET:?VSS_WORK_SECRET is required}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       SERVICE_ACCOUNT_USER_ID: ${SERVICE_ACCOUNT_USER_ID:-}
       MEDIA_SERVICE_URL: http://mesh:3011

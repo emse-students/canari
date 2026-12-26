@@ -65,7 +65,7 @@ Four consequences:
 - **`lastAccessAt` is refreshed on every download**, so anything still being viewed never expires (window measures idleness, not age).
 - **Public assets are exempt** and permanent.
 - **Account deletion reaches a user's uploads**, but message deletion deliberately does not (forwarding copies the `MediaRef`, so blobs can be cited from conversations the deleter cannot see).
-- **An erased owner registers nothing afterwards**: the erasure records a keyed pseudonym of the id (HMAC under a key derived from `JWT_SECRET` under its own label) and the time first, and every upload path refuses a credential or session dating from before it with `410 OWNER_ERASED` (kept 24 h after the latest pass; a person who signs in again is not refused) ([wiki](../../docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)).
+- **An erased owner registers nothing afterwards**: the erasure records a keyed pseudonym of the id (HMAC under a key derived from `MEDIA_ERASED_OWNER_SECRET` under its own label) and the time first, and every upload path refuses a credential or session dating from before it with `410 OWNER_ERASED` (kept 24 h after the latest pass; a person who signs in again is not refused) ([wiki](../../docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)).
 - **New device or reinstall gets no media older than 30 days** - when the server responds `410` with `purgeReason = retention_expired`, the client renders an expired state.
 
 ## Startup
@@ -81,7 +81,8 @@ Requires running PostgreSQL, Garage (S3 store), and configured credentials.
 
 | Variable | Required | Description |
 |---|---|---|
-| `JWT_SECRET` | yes | root of the erased-owner and ledger keys; verifies legacy HS256 tokens inside the window |
+| `MEDIA_ERASED_OWNER_SECRET` | yes | root of the erased-owner and ledger keys; unset refuses the boot |
+| `JWT_SECRET` | only while the HS256 window is open | verifies legacy HS256 tokens inside the window |
 | `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | core-service's ES256 public key (SPKI DER base64); the boot is refused with no key and no open window |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | `open`, or unix seconds until which an HS256 access token is still verified |
 | `GARAGE_ENDPOINT` | yes | Garage host (`garage` in Compose) |

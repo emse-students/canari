@@ -9,12 +9,12 @@ const GAME = '11111111-1111-1111-1111-111111111111';
 const OTHER = '22222222-2222-2222-2222-222222222222';
 
 describe('CanaquizGuestController', () => {
-  const previous = process.env.JWT_SECRET;
+  const previous = process.env.CANAQUIZ_GUEST_TOKEN_SECRET;
   beforeAll(() => {
-    process.env.JWT_SECRET = SECRET;
+    process.env.CANAQUIZ_GUEST_TOKEN_SECRET = SECRET;
   });
   afterAll(() => {
-    process.env.JWT_SECRET = previous;
+    process.env.CANAQUIZ_GUEST_TOKEN_SECRET = previous;
   });
 
   const build = () => {

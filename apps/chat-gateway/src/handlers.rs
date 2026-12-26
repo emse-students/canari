@@ -314,7 +314,7 @@ pub async fn ws_handler(
     match decode_socket_claims(
         &token,
         &state.access_keys,
-        state.jwt_secret.as_bytes(),
+        state.guest_secret.as_bytes(),
         crate::access_token::now_secs(),
     ) {
         Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
@@ -1309,7 +1309,7 @@ mod tests {
     fn state() -> AppState {
         AppState::new(
             redis::Client::open("redis://127.0.0.1:1/").unwrap(),
-            SECRET.to_string(),
+            crate::state::DerivedSecrets::for_tests(SECRET),
             crate::access_token::AccessKeys::legacy_for_tests(SECRET),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )

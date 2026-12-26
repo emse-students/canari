@@ -4,9 +4,10 @@ import { join } from 'node:path';
 
 /**
  * The GUEST GAME TOKEN of CanaQuiz: what a visitor with no account holds to be a player. It is an
- * HS256 JWT, but NOT signed with `JWT_SECRET`: it is signed with a key DERIVED from it
- * ({@link deriveGuestKey}, HKDF-SHA256 under the label `quiz-guest/v1`), the way the gateway's usage
- * key and media's erased-owners key are. So the separation is STRUCTURAL: a guest token fails the
+ * HS256 JWT, but NOT signed with `JWT_SECRET`: it is signed with a key DERIVED from its own
+ * secret (`CANAQUIZ_GUEST_TOKEN_SECRET`, shared with the gateway that verifies it; {@link deriveGuestKey},
+ * HKDF-SHA256 under the label `quiz-guest/v1`), the way the gateway's usage key and media's
+ * erased-owners key have secrets of their own. So the separation is STRUCTURAL: a guest token fails the
  * signature check of every account verifier (core-service, the gateway's member path, media), and an
  * account token or a refresh token fails the guest check here, whatever its claims say; no verifier
  * has to remember to refuse the `quiz_guest` kind. Its `type` claim is checked as well, as a second
@@ -52,9 +53,9 @@ const CONTRACT = {
 } as const;
 
 /**
- * The key guest tokens are signed with: HKDF-SHA256 of `secret` (the platform's `JWT_SECRET`) under
- * the contract's salt and label. One way: a guest token tells nothing of `JWT_SECRET`. A rotation of
- * `JWT_SECRET` ends every guest token, which is harmless (a guest rejoins with the code).
+ * The key guest tokens are signed with: HKDF-SHA256 of `secret` (`CANAQUIZ_GUEST_TOKEN_SECRET`) under
+ * the contract's salt and label. One way: a guest token tells nothing of the secret. A rotation of
+ * it ends every guest token, which is harmless (a guest rejoins with the code).
  */
 export function deriveGuestKey(secret: string): Buffer {
   return Buffer.from(

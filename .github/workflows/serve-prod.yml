@@ -164,6 +164,11 @@ jobs:
           ACCESS_TOKEN_PUBLIC_KEY: ${{ secrets.ACCESS_TOKEN_PUBLIC_KEY }}
           ACCESS_TOKEN_SIGNING_KEY: ${{ secrets.ACCESS_TOKEN_SIGNING_KEY }}
           ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${{ secrets.ACCESS_TOKEN_LEGACY_HS256_UNTIL }}
+          # The derived keys' OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md).
+          CANAQUIZ_GUEST_TOKEN_SECRET: ${{ secrets.CANAQUIZ_GUEST_TOKEN_SECRET }}
+          MEDIA_ERASED_OWNER_SECRET: ${{ secrets.MEDIA_ERASED_OWNER_SECRET }}
+          USAGE_KEY_SECRET: ${{ secrets.USAGE_KEY_SECRET }}
+          VSS_WORK_SECRET: ${{ secrets.VSS_WORK_SECRET }}
           INTERNAL_SECRET: ${{ secrets.INTERNAL_SECRET }}
           SERVICE_ACCOUNT_USER_ID: ${{ secrets.SERVICE_ACCOUNT_USER_ID }}
           EXTERNAL_API_KEY: ${{ secrets.EXTERNAL_API_KEY }}

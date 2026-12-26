@@ -1,4 +1,5 @@
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
+import { vssWorkSecret } from '../secrets/own-secrets';
 import { type Hex, lp } from './vss-codec';
 
 /**
@@ -30,11 +31,9 @@ export function bitsFor(filed: number): number {
   return Math.min(MAX_WORK_BITS, WORK_BITS + Math.floor(filed / DEPOSITS_PER_BIT));
 }
 
-/** The MAC key, derived from the platform's secret under its own label, so neither opens the other. */
+/** The MAC key, derived from this service's own `VSS_WORK_SECRET` under its own label (never `JWT_SECRET`). */
 function macKey(): Buffer {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error('JWT_SECRET is required');
-  return Buffer.from(hkdfSync('sha256', secret, 'canari-vss', 'vss-work/v1', 32));
+  return Buffer.from(hkdfSync('sha256', vssWorkSecret(), 'canari-vss', 'vss-work/v1', 32));
 }
 
 function seal(dispositif: Hex, openHash: Hex, terms: Buffer): Buffer {

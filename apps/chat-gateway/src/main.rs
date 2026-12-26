@@ -151,18 +151,24 @@ async fn main() {
         }
     };
 
-    // JWT Secret
-    let jwt_secret = match std::env::var("JWT_SECRET") {
-        Ok(s) if !s.is_empty() => {
-            tracing::info!("JWT_SECRET configured ({} chars)", s.len());
-            s
-        }
-        Ok(_) => {
-            tracing::error!("JWT_SECRET is empty");
-            std::process::exit(1);
-        }
-        Err(_) => {
-            tracing::error!("JWT_SECRET missing. Generate with: openssl rand -hex 32");
+    // The HS256 window's secret, read ONLY to verify an HS256 access token while the rolling window
+    // is open (`access_token::AccessKeys`): empty is fine once the window is closed, and a window
+    // that is open with no secret is refused by `AccessKeys::from_env` below.
+    let jwt_secret = std::env::var("JWT_SECRET").unwrap_or_default();
+    if jwt_secret.is_empty() {
+        tracing::info!("JWT_SECRET is not set: no HS256 access token is verified (window closed)");
+    } else {
+        tracing::info!(
+            "JWT_SECRET configured ({} chars), read for the HS256 window only",
+            jwt_secret.len()
+        );
+    }
+    // The guest-token and usage secrets, each its own (docs/wiki/access-token-keys.md): refused at
+    // boot when missing, so a gateway never derives a key from nothing or from `JWT_SECRET`.
+    let derived_secrets = match state::DerivedSecrets::from_env() {
+        Ok(secrets) => secrets,
+        Err(e) => {
+            tracing::error!("{e}. Generate each with: openssl rand -hex 32");
             std::process::exit(1);
         }
     };
@@ -234,7 +240,7 @@ async fn main() {
                 std::process::exit(1);
             }
         };
-    let mut app_state = AppState::new(redis_client.clone(), jwt_secret, access_keys, audience);
+    let mut app_state = AppState::new(redis_client.clone(), derived_secrets, access_keys, audience);
     app_state.upgrade_origins = origin::UpgradeOrigins::parse(&allow_origin);
     app_state.catchup = core_suspensions.clone();
     if app_state.upgrade_origins == origin::UpgradeOrigins::Wildcard {

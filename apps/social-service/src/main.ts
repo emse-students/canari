@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import { assertReviewCohortConfigured } from './review-cohort';
 import { assertTrendThresholdConfigured } from './posts/trend-threshold';
+import { assertOwnSecretsConfigured } from './secrets/own-secrets';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import * as bodyParser from 'body-parser';
@@ -27,6 +28,9 @@ async function bootstrap() {
   // A bad CAMPUS_TREND_THRESHOLD stops the boot HERE too (posts/trend-threshold.ts): a typo never
   // silently means the default. The effective value is logged, so what a reading ran under is known.
   new Logger('CampusTrend').log(`[TREND_THRESHOLD] ${assertTrendThresholdConfigured()}`);
+  // The guest-token and VSS work secrets: a missing one stops the boot HERE, never a 500 at the
+  // first guest join (secrets/own-secrets.ts).
+  assertOwnSecretsConfigured(process.env);
   // The dev-only hold-departure seam: refuses to boot when named on any estate but dev's.
   assertDevFaultConfigured(process.env);
   const app = await NestFactory.create(AppModule);
