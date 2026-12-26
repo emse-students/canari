@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 /**
  * THE SECRETS THIS SERVICE KEYS ITS OWN DERIVED KEYS WITH (docs/wiki/access-token-keys.md, "What
  * is left", settled 2026-12-26). Until then the CanaQuiz guest-token key and the VSS work MAC were
- * both derived from the platform's the platform signing secret, so a break-in at any service holding it could
+ * both derived from the platform signing secret, so a break-in at any service holding it could
  * mint a guest token or a deposit challenge. Each key now has a secret of its own, held here (and,
  * for the guest token, by chat-gateway, which verifies it) and nowhere that signs an account token.
  *
