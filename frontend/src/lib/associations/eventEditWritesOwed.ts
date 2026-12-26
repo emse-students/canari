@@ -39,9 +39,9 @@ import {
 /** Owed kind of an event edit; target is the event id. */
 export const OWED_EVENT_EDIT = 'event-edit';
 /** The server's code for an owed edit written from a state the event no longer holds. */
-export const EVENT_EDIT_STALE = 'EVENT_EDIT_STALE';
+const EVENT_EDIT_STALE = 'EVENT_EDIT_STALE';
 /** The server's code for an event that does not exist (for this association). */
-export const EVENT_NOT_FOUND = 'EVENT_NOT_FOUND';
+const EVENT_NOT_FOUND = 'EVENT_NOT_FOUND';
 
 /** The plain-value fields an owed edit may change; anything else is sent directly. */
 const OWABLE_FIELDS = ['title', 'description', 'startsAt', 'endsAt', 'kind'] as const;
