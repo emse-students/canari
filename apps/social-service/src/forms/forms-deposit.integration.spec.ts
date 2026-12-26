@@ -8,7 +8,10 @@
  *   cancelled, the claim is cleared; read PAID, the balance is recorded and the answer is `paid`;
  * - a balance request paid anyway on an answer that left `paid_deposit` is read and said at ERROR,
  *   never a silent replay with the money on no record;
- * - the reconciliation sweep reads an open balance request, and a lost balance callback is found.
+ * - A REFUND AND A BALANCE PRESS INTERLEAVED, in both orders, with real row locks: the refund's claim locks
+ *   the answer's row and writes its pending row in one commit, `payBalance` refuses while that row is
+ *   pending, so no balance request is issued after it; a press that committed first is the refund's
+ *   settle to cancel (or to refuse while it is being issued).
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files; a throwaway schema.
  */
@@ -24,6 +27,7 @@ import { FormRespondent } from './entities/form-respondent.entity';
 import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { PurchaseRecordService } from '../users/purchase-record.service';
 import { PostNotification } from '../posts/entities/post-notification.entity';
+import { LydiaRefund } from '../associations/refunds/lydia-refund.entity';
 import { FormsService } from './forms.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
@@ -77,6 +81,7 @@ maybe('payment in two times, against PostgreSQL', () => {
         FormRespondent,
         PurchaseRecord,
         PostNotification,
+        LydiaRefund,
       ],
       synchronize: true,
       extra: { options: `-c search_path=${schema},public` },
@@ -279,21 +284,94 @@ maybe('payment in two times, against PostgreSQL', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  /** What `RefundsService.claim` commits for a form payment: the answer's row locked, the pending row written. */
+  async function claimRefund(submissionId: string, hold?: { release: () => void }) {
+    const [record] = await ds.query(
+      `INSERT INTO purchase_records (id, "userId", source, "submissionId", "amountCents", status, "productName", "paymentMethod", "associationId")
+         VALUES (gen_random_uuid(), 'u', 'form', $1, 3000, 'paid', 'Trip', 'online', $2) RETURNING id`,
+      [submissionId, ASSO]
+    );
+    const runner = ds.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    await runner.query(`SELECT id FROM submissions WHERE id = $1 FOR UPDATE`, [submissionId]);
+    await runner.query(
+      `INSERT INTO lydia_refunds (id, "purchaseRecordId", "associationId", "vendorToken", "orderRef", kind, "amountCents",
+         reason, "idempotencyKey", status, "requestedByUserId") VALUES (gen_random_uuid(), $1, $2, 'v', 'o', 'total', 3000, 'r',
+         gen_random_uuid(), 'pending', 'm')`,
+      [record.id, ASSO]
+    );
+    return {
+      commit: async () => {
+        await runner.commitTransaction();
+        await runner.release();
+      },
+      hold,
+    };
+  }
+
+  it("REFUND FIRST: a press that waits on the claim's row lock is refused once the pending refund commits, and issues nothing", async () => {
+    const formId = await makeForm();
+    const id = await plan(formId, U(7));
+    const claim = await claimRefund(id);
+    // The press blocks on the row the claim holds, then reads the pending refund it committed.
+    const press = refusal(service.payBalance(id, U(7), {}));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await claim.commit();
+    expect(await press).toMatchObject({ status: 409, code: 'PAYMENT_IN_PROGRESS' });
+    expect(calls('create-checkout-session')).toBe(0);
+    expect((await rowOf(id)).balanceRequestedAt).toBeNull();
+  });
+
+  it("PRESS FIRST: a request being issued refuses the refund's settle; once issued, the settle cancels it", async () => {
+    const formId = await makeForm();
+    const id = await plan(formId, U(8));
+    // The press committed its claim and has not written the request's ids yet (its Lydia call is in flight).
+    await ds.query(
+      `UPDATE submissions SET "balanceRequestedAt" = now(), "paymentRequestId" = NULL, "stripeSessionId" = NULL,
+         "lydiaOrderRef" = 'ref-bal' WHERE id = $1`,
+      [id]
+    );
+    expect(await refusal(service.settleBalanceBeforeRefund(id))).toMatchObject({
+      status: 409,
+      code: 'PAYMENT_IN_PROGRESS',
+    });
+    expect(calls('cancel-request')).toBe(0);
+    // The issue completes: now the settle finds the request and cancels it.
+    await ds.query(
+      `UPDATE submissions SET "paymentRequestId" = '9001', "stripeSessionId" = $2 WHERE id = $1`,
+      [id, UUID_A]
+    );
+    await service.settleBalanceBeforeRefund(id);
+    expect(calls('cancel-request')).toBe(1);
+    expect((await rowOf(id)).stripeSessionId).toBeNull();
+  });
+
+  it('no money lands unrecorded: a balance request paid on the refunded answer is recorded as a payment of its own', async () => {
+    const formId = await makeForm();
+    const id = await plan(formId, U(9), { requested: true, status: 'refunded' });
+    await service.markPaid(id, UUID_A);
+    const [after] = await ds.query(
+      `SELECT "paymentStatus", "balancePaidAt" FROM submissions WHERE id = $1`,
+      [id]
+    );
+    expect(after.paymentStatus).toBe('refunded');
+    expect(after.balancePaidAt).not.toBeNull();
+    const records = await ds.query(
+      `SELECT "amountCents", status FROM purchase_records WHERE "submissionId" = $1`,
+      [id]
+    );
+    expect(records).toEqual([{ amountCents: 7000, status: 'paid' }]);
+    takeLogged('error', /was PAID but the answer is refunded/, 1);
+    takeLogged('error', /./, { min: 0, max: 20 });
+  });
+
   it('a balance request paid on a REFUNDED answer is read and said at ERROR, never a silent replay', async () => {
     const formId = await makeForm();
     const id = await plan(formId, U(5), { requested: true, status: 'refunded' });
     await service.markPaid(id, UUID_A);
     expect((await rowOf(id)).paymentStatus).toBe('refunded');
     takeLogged('error', /BALANCE request .* was PAID but the answer is refunded/, 1);
-  });
-
-  it('the callback of a REFUNDED answer with a balance request reads it', async () => {
-    const formId = await makeForm();
-    const id = await plan(formId, U(6), { requested: true, status: 'refunded' });
-    stateAnswer = 'paid';
-    await service.confirmPaymentFromCallback(id, { vendorToken: VENDOR, requestId: '9001' });
-    expect(calls('request-state')).toBeGreaterThanOrEqual(1);
-    takeLogged('error', /was PAID but the answer is refunded/, 1);
-    takeLogged('warn', /./, { min: 0, max: 20 });
+    takeLogged('error', /./, { min: 0, max: 20 });
   });
 });

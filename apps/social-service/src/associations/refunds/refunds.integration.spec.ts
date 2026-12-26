@@ -581,6 +581,44 @@ maybe('Lydia refunds against PostgreSQL', () => {
     expect(settleBefore.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
   });
 
+  it('the refund is PENDING in the database from before the settle until its outcome: the mark a balance press refuses on', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    const pendingWhen: number[] = [];
+    const pendingNow = async () =>
+      (
+        await ds.query(
+          `SELECT count(*)::int AS n FROM lydia_refunds r JOIN purchase_records pr ON pr.id = r."purchaseRecordId"
+            WHERE pr."submissionId" = $1 AND r.status = 'pending'`,
+          [submission.id]
+        )
+      )[0].n as number;
+    settleBefore.mockImplementationOnce(async () => void pendingWhen.push(await pendingNow()));
+    post.mockImplementationOnce((async () => {
+      pendingWhen.push(await pendingNow());
+      return { data: { ok: true } };
+    }) as never);
+    await service.refund(ASSO, record.id, MANAGER, total());
+    // Pending when the answer's balance request is settled AND when Lydia is asked, never between gaps.
+    expect(pendingWhen).toEqual([1, 1]);
+    expect(await pendingNow()).toBe(0);
+  });
+
+  it('a settle that is refused withdraws the claim: nothing sent, no pending row left to block the answer', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    settleBefore.mockRejectedValueOnce(new Error('a balance request is being issued'));
+    await expect(service.refund(ASSO, record.id, MANAGER, total())).rejects.toThrow('being issued');
+    expect(post).not.toHaveBeenCalled();
+    const left = await ds.query(
+      `SELECT 1 FROM lydia_refunds r JOIN purchase_records pr ON pr.id = r."purchaseRecordId" WHERE pr."submissionId" = $1`,
+      [submission.id]
+    );
+    expect(left).toHaveLength(0);
+    takeLogged(
+      'warn',
+      /^\[LYDIA-REFUND\] [0-9a-f-]{36}: the open balance request could not be settled - claim withdrawn, nothing was sent$/
+    );
+  });
+
   it('a TOTAL refund of the DEPOSIT alone, the balance never paid, frees the seat of a paid_deposit answer', async () => {
     const { record, submission } = await formPayment(false, 3000);
     await ds.query(

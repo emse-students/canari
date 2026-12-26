@@ -336,7 +336,6 @@ export class RefundsService implements OnApplicationBootstrap {
         message: 'A refund needs a kind, a reason and, when partial, a positive amount in cents',
       });
     }
-    await this.settleOpenBalance(purchaseRecordId);
     // ONE connection carries the whole refund - the claim, the call stamp, the outcome and its
     // fallback mark - so a refund never waits on a second pool connection while holding this one. The
     // call lock taken INSIDE the claim's transaction (session level, so it outlives the commit) is
@@ -372,6 +371,16 @@ export class RefundsService implements OnApplicationBootstrap {
         );
         return toView(claim.replay);
       }
+      // THE ANSWER'S OPEN BALANCE REQUEST, settled now that the claim is committed: from the commit on, the
+      // pending refund is the durable mark `payBalance` refuses on, so no new balance request can be issued
+      // behind this settle (the claim locked the answer's row to order the two). A settle that cannot be
+      // done (a request being issued) withdraws the claim - nothing was sent - and refuses the refund.
+      try {
+        await this.settleOpenBalance(claim.row.purchaseRecordId);
+      } catch (err: unknown) {
+        await this.withdrawUncalledClaim(runner, claim.row.id);
+        throw err;
+      }
       // The start of the call, on the DATABASE clock and on this connection: what the sweep's
       // termination bound counts from. If it cannot be written, nothing is sent.
       await runner.query(`UPDATE lydia_refunds SET "calledAt" = now() WHERE id = $1`, [
@@ -394,7 +403,28 @@ export class RefundsService implements OnApplicationBootstrap {
   }
 
   /**
-   * BEFORE ANYTHING ELSE, an answer paid in two times has its open balance request settled at Lydia
+   * Gives a claim back that never reached Lydia (`calledAt` unset): the pending row is deleted, so a
+   * refund of the answer's other part, a balance request and the manager's retry are no longer held
+   * behind it. A row it cannot delete is the abandoned-call sweep's (`sweepAbandoned`), said at ERROR.
+   */
+  private async withdrawUncalledClaim(runner: QueryRunner, refundId: string): Promise<void> {
+    try {
+      await runner.query(
+        `DELETE FROM lydia_refunds WHERE id = $1 AND status = 'pending' AND "calledAt" IS NULL`,
+        [refundId]
+      );
+      this.logger.warn(
+        `[LYDIA-REFUND] ${refundId}: the open balance request could not be settled - claim withdrawn, nothing was sent`
+      );
+    } catch (err: unknown) {
+      this.logger.error(
+        `[LYDIA-REFUND] ${refundId}: claim could not be withdrawn after a refused settle - the abandoned-call sweep marks it: ${errorText(err)}`
+      );
+    }
+  }
+
+  /**
+   * AFTER THE CLAIM, an answer paid in two times has its open balance request settled at Lydia
    * (`FormsService.settleBalanceBeforeRefund`): cancelled, or read paid and recorded. Refunding past
    * it would free the seat while the member can still pay a request nothing records. A payment that is
    * not a form answer's, or a refund of an unknown payment (the claim answers that), skips it.
@@ -502,6 +532,15 @@ export class RefundsService implements OnApplicationBootstrap {
         message: 'The refunds would exceed the amount paid',
         remainingCents: Math.max(0, record.amountCents - sum),
       });
+    }
+    // A FORM ANSWER'S ROW IS LOCKED before the pending row is written, and the two commit together:
+    // `payBalance` takes the same row lock and refuses while a refund of any of the answer's payments is
+    // pending (`FormsService.pendingRefundOf`), so a balance request is never issued after this point,
+    // and one issued before it is the settle's to cancel. Durable state, no clock and nothing to clear.
+    if (record.source === 'form' && record.submissionId) {
+      await manager.query(`SELECT id FROM submissions WHERE id = $1 FOR UPDATE`, [
+        record.submissionId,
+      ]);
     }
     const row = await manager.save(
       manager.create(LydiaRefund, {

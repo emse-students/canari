@@ -225,13 +225,13 @@ export class LydiaReconciliationService {
       // `pending` online answers, AND the answers paid in two times whose BALANCE request is open: a
       // balance callback lost is found here, without the member pressing again (G-DEPOSIT).
       .where(
-        `(s."paymentStatus" = 'pending' OR (s."paymentStatus" = 'paid_deposit' AND s."balanceRequestedAt" IS NOT NULL AND s."balancePaidAt" IS NULL))`
+        `(s."paymentStatus" = 'pending' OR (s."paymentStatus" IN ('paid_deposit', 'refunded') AND s."depositCents" IS NOT NULL AND s."balanceRequestedAt" IS NOT NULL AND s."balancePaidAt" IS NULL))`
       )
       .andWhere(`s."stripeSessionId" ~* '^[0-9a-f]{32}$'`)
       // An instant, as the expiry compares it (`FormsService.expireStalePendingPayments`).
       // A balance's hold counts from ITS claim (`balanceRequestedAt`), the deposit's stamp is older.
       .andWhere(
-        `(CASE WHEN s."paymentStatus" = 'paid_deposit' THEN s."balanceRequestedAt" ELSE s."paymentRequestedAt" END) <= CAST(:cutoff AS timestamptz)`,
+        `(CASE WHEN s."paymentStatus" IN ('paid_deposit', 'refunded') THEN s."balanceRequestedAt" ELSE s."paymentRequestedAt" END) <= CAST(:cutoff AS timestamptz)`,
         { cutoff }
       )
       .orderBy('s.paymentRequestedAt', 'DESC')
@@ -472,7 +472,7 @@ export class LydiaReconciliationService {
       return 'skipped-unverified';
     }
     // What the request asks: the whole total, or - on a row that holds its seat on a deposit - the balance.
-    const balance = row.paymentStatus === 'paid_deposit';
+    const balance = row.paymentStatus === 'paid_deposit' || row.paymentStatus === 'refunded';
     const expected = balance ? balanceOf(row) : row.totalPaid;
     if (!(expected > 0)) {
       this.logger.error(`[RECONCILE] ${what}: pending online with no amount - not read`);

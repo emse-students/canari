@@ -71,16 +71,23 @@ clock) and held for the same 30 minutes as any pending request (`PENDING_HOLD_CU
 read at Lydia before a new one is issued, exactly as a resume. Callbacks settle from the row's OWN stored request; a deposit
 request is never settled as a balance (`lydiaRequestToRead`).
 
-**A refund settles the open balance request FIRST** (`RefundsService` -> `FormBalanceSettlement` ->
-`FormsService.settleBalanceBeforeRefund`, before the refund's claim): the request is cancelled at Lydia and the claim cleared,
-or read PAID and recorded (both parts are then held); one being issued this very moment refuses the refund (409
-`PAYMENT_IN_PROGRESS`, repeat it). Without it a refund that freed the seat would leave a request the member could still pay,
-with no record. Should money arrive anyway on an answer that left `paid_deposit` (a request issued in the window after the
-settle), the callback and the return read the `refunded` row and `markPaid` says it at ERROR, naming the refund owed. The
-seam is a registration (`balance-settlement.ts`) because the forms module imports the associations module, not the reverse.
-The reconciliation sweep also reads open balance requests (`paid_deposit` with a claim past its 30-minute hold), so a lost
-balance callback is found; a dead request gives only its claim back, the seat is kept. The deposit's numeric request id is kept
-(`depositRequestId`) so Lydia repeating the deposit's callback after the balance was asked is a replay, not an accusation.
+**A refund and the balance request are ordered by the database** (`RefundsService` -> `FormBalanceSettlement` ->
+`FormsService.settleBalanceBeforeRefund`). The refund's claim LOCKS the answer's row and writes its `pending` refund in ONE
+commit; `payBalance`, under the same row lock, refuses (409 `PAYMENT_IN_PROGRESS`) while a refund of any of the answer's
+payments is pending (`pendingRefundOf`). So the order is: claim (pending row) -> settle the open balance request at Lydia ->
+the Lydia refund -> the seat is freed. A press that committed BEFORE the claim is the settle's: cancelled and the claim cleared,
+or read PAID and recorded (both parts are then held), or - the request being issued this very moment - the refund is
+withdrawn (its pending row deleted, nothing was sent) and refused with 409, to be repeated. Nothing is stamped and nothing
+needs clearing: the mark IS the pending refund row, so a crash leaves exactly what the abandoned-call sweep already resolves
+(`sweepAbandoned`, `no-answer` until a manager reads Lydia), never a clock guess. The row lock is never held across the
+Lydia call. Should money arrive anyway on an answer that left `paid_deposit`, the callback, the return and the
+reconciliation sweep (which also reads `refunded` rows still carrying a balance request) find it, and `markPaid` says it at
+ERROR AND records it as the balance payment it is (`balancePaidAt`, a purchase record), so the association refunds it from the
+purchases list and the row leaves the scan; the answer stays `refunded`. The seam is a registration (`balance-settlement.ts`)
+because the forms module imports the associations module, not the reverse. The reconciliation sweep also reads open balance
+requests of `paid_deposit` rows past their 30-minute hold, so a lost balance callback is found; a dead request gives only its
+claim back, the seat is kept. The deposit's numeric request id is kept (`depositRequestId`) so Lydia repeating the deposit's
+callback after the balance was asked is a replay, not an accusation.
 
 **One request, one record, one refund per part.** The deposit's `order_ref` and vendor token are copied to
 `depositOrderRef` / `depositVendorToken` in `markPaid`'s transaction before the balance overwrites the row's current pair.

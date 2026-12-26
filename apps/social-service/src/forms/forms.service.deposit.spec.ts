@@ -15,7 +15,10 @@ describe('FormsService - payment in two times', () => {
 
   type Row = Record<string, any>;
 
-  function makeStore(rows: Row[], opts: { holdsSeat?: boolean; full?: boolean } = {}) {
+  function makeStore(
+    rows: Row[],
+    opts: { holdsSeat?: boolean; full?: boolean; pendingRefund?: boolean } = {}
+  ) {
     const form = {
       id: 'f1',
       title: 'Trip',
@@ -52,6 +55,9 @@ describe('FormsService - payment in two times', () => {
           return [[], 1];
         }
         if (sql.startsWith('DELETE FROM submissions')) return [[], 0];
+        // A refund of one of the answer's payments, still pending (`pendingRefundOf`).
+        if (sql.includes('FROM lydia_refunds'))
+          return opts.pendingRefund ? [{ '?column?': 1 }] : [];
         if (sql.includes('"balanceRequestedAt" >')) {
           const r = byId(params[0] as string);
           return r.balanceRequestedAt &&
@@ -422,6 +428,30 @@ describe('FormsService - payment in two times', () => {
     });
   });
 
+  describe('a refund pending on the answer', () => {
+    it('refuses the balance while a refund of one of its payments is pending, and claims nothing', async () => {
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const { service, byId, updates } = makeStore(
+        [
+          planRow({
+            paymentStatus: 'paid_deposit',
+            depositPaidAt: T0,
+            stripeSessionId: null,
+            paymentRequestId: null,
+          }),
+        ],
+        { pendingRefund: true }
+      );
+      const issue = jest.spyOn(service as any, 'issueOnlineRequest');
+      await expect(service.payBalance('s1', 'u1', {})).rejects.toMatchObject({
+        response: { code: 'PAYMENT_IN_PROGRESS' },
+      });
+      expect(issue).not.toHaveBeenCalled();
+      expect(byId('s1').balanceRequestedAt).toBeNull();
+      expect(updates).toHaveLength(0);
+    });
+  });
+
   describe('a failed issue of the balance', () => {
     it('gives the claim back and never touches the answer status or its seat', async () => {
       const { service, byId } = makeStore([
@@ -488,13 +518,15 @@ describe('FormsService - payment in two times', () => {
         ...over,
       });
 
-    it('a balance request paid on a REFUNDED answer is accused at ERROR and records nothing', async () => {
+    it('a balance request paid on a REFUNDED answer is accused at ERROR AND recorded, so it can be refunded', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
       const { service, rows, created } = makeStore([refundedWithBalance()]);
       await service.markPaid('s1', '00112233445566778899aabbccddeeff');
       expect(rows[0].paymentStatus).toBe('refunded');
-      expect(created).toHaveLength(0);
+      expect(rows[0].balancePaidAt).toBeInstanceOf(Date);
+      expect(created).toHaveLength(1);
+      expect(created[0]).toMatchObject({ amountCents: 7000, status: 'paid' });
       expect(error).toHaveBeenCalledWith(
         expect.stringContaining(
           'BALANCE request 00112233445566778899aabbccddeeff was PAID but the answer is refunded'

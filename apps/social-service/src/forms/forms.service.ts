@@ -6782,6 +6782,16 @@ export class FormsService {
     );
   }
 
+  /** Whether a refund of any payment of this answer is still `pending` (durable: its row, not a clock). */
+  private async pendingRefundOf(submissionId: string, manager: EntityManager): Promise<boolean> {
+    const rows = (await manager.query(
+      `SELECT 1 FROM lydia_refunds r JOIN purchase_records pr ON pr.id = r."purchaseRecordId"
+        WHERE pr."submissionId" = $1 AND r.status = 'pending' LIMIT 1`,
+      [submissionId]
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
   /**
    * What a balance claim left behind is settled at Lydia BEFORE anything else is done for the row (a
    * new request, a refund): a request the member walked away from is cancelled or read dead, one read
@@ -6834,7 +6844,7 @@ export class FormsService {
         balanceRequestedAt: null,
       })
       .where('id = :id', { id: submissionId })
-      .andWhere('"paymentStatus" = :s', { s: 'paid_deposit' })
+      .andWhere('"paymentStatus" IN (:...s)', { s: ['paid_deposit', 'refunded'] })
       .andWhere('"stripeSessionId" = :sid', { sid: sessionId })
       .andWhere('"balancePaidAt" IS NULL')
       .execute();
@@ -6965,6 +6975,15 @@ export class FormsService {
         locked.stripeSessionId !== row.stripeSessionId ||
         !!locked.cashSwitchClaimId;
       if (!balanceAskable(locked) || changed) {
+        throw this.resumeRefused(submissionId, locked.paymentStatus, PAYMENT_IN_PROGRESS);
+      }
+      // A refund of one of the answer's payments is pending: it settles the balance request first and
+      // then frees the seat, so a request issued now would be paid onto an answer holding nothing. The
+      // refund's claim locked this row before writing its pending row (`RefundsService.claim`).
+      if (await this.pendingRefundOf(submissionId, manager)) {
+        this.logger.log(
+          `[Forms] payBalance ${submissionId} refused: a refund of one of its payments is pending`
+        );
         throw this.resumeRefused(submissionId, locked.paymentStatus, PAYMENT_IN_PROGRESS);
       }
       if (
@@ -7270,8 +7289,13 @@ export class FormsService {
             // said here, at ERROR, for the refund it is owed.
             this.logger.error(
               `[Forms] markPaid on submission ${submissionId}: the BALANCE request ${sessionId} was PAID but the answer is ` +
-                `${submission.paymentStatus} - the money is on no purchase record, a refund of ${balanceOf(submission)} cents is owed`
+                `${submission.paymentStatus} - recorded as a payment on the answer so it can be refunded, ${balanceOf(submission)} cents are owed back`
             );
+            // Recorded as the balance it is (`balancePaidAt`, then the replay's `fulfilPayment` writes its
+            // purchase record): the association refunds it from the purchases list, and the row leaves the
+            // reconciliation scan. The status stays `refunded`: the seat was freed and is not given back.
+            await manager.update(Submission, submissionId, { balancePaidAt: () => 'now()' });
+            submission.balancePaidAt = new Date();
           }
           return { submission, status: submission.paymentStatus, replay: true };
         }
