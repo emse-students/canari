@@ -14,6 +14,11 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import * as jwt from 'jsonwebtoken';
+import { createPublicKey, generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { verifyAccessJwt } from './access-token-keys';
+import { signSocketTicket } from './socket-ticket';
 import { AuthController } from './auth.controller';
 import { isAccessTokenType } from './access-token-type';
 import { SOCKET_TICKET_TTL_SECONDS } from './socket-ticket';
@@ -142,5 +147,46 @@ describe('POST /auth/socket-ticket', () => {
     });
     expect(logged.some((l) => l.includes('dev-9'))).toBe(true);
     expect(logged.filter((l) => l.includes(ticket))).toEqual([]);
+  });
+});
+
+describe('the ES256 ticket contract (libs/contracts/socket-ticket-es256.json)', () => {
+  const vector = JSON.parse(
+    readFileSync(join(__dirname, '../../../../libs/contracts/socket-ticket-es256.json'), 'utf8')
+  );
+
+  it('verifies under its public key with exactly the claims signSocketTicket writes', () => {
+    const publicKey = createPublicKey({
+      key: Buffer.from(vector.publicKeySpkiDerBase64, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    const claims = verifyAccessJwt<Record<string, unknown>>(
+      { publicKey, privateKey: null, legacy: null },
+      vector.ticket,
+      vector.expiresAt - 10
+    );
+    expect(claims).toMatchObject({
+      sub: vector.subject,
+      type: 'ws_ticket',
+      jti: vector.jti,
+      dev: vector.deviceId,
+      sock: 'ws',
+    });
+
+    // The shape the signer writes today: same claim names as the contract, or the gateway breaks.
+    const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const fresh = jwt.decode(
+      signSocketTicket(
+        { publicKey: pair.publicKey, privateKey: pair.privateKey, legacy: null },
+        'unused',
+        'u',
+        'd',
+        0
+      )
+    ) as Record<string, unknown>;
+    expect(Object.keys(fresh).sort()).toEqual(
+      Object.keys(jwt.decode(vector.ticket) as object).sort()
+    );
   });
 });

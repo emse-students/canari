@@ -10,7 +10,8 @@
 //! SINGLE USE COMES FROM DURABLE STATE, NOT FROM A CLOCK: redeeming writes the `jti` into Redis with
 //! `SET NX` and a second redemption finds it there. The expiry is only a CEILING on how long a minted
 //! ticket may wait unused; a clock that is wrong makes a ticket live longer or die earlier, never
-//! reusable, because the ledger entry outlives the ticket by more than the verifier's leeway.
+//! reusable, because the ledger entry (180 s) outlives the ticket's whole 30 s life with a wide margin
+//! and the expiry is checked strictly (no leeway) here.
 
 use crate::access_token::{AccessKeys, TokenRejection};
 use serde::Deserialize;
@@ -19,8 +20,9 @@ use serde::Deserialize;
 pub const TICKET_KIND: &str = "ws_ticket";
 /// The audience of a ticket for `/api/ws`.
 pub const AUDIENCE_WS: &str = "ws";
-/// Seconds a redeemed `jti` stays in the ledger: past the ticket's life plus the 60 s leeway of
-/// [`AccessKeys::decode_signed`], so a replay is refused for as long as the signature still verifies.
+/// Seconds a redeemed `jti` stays in the ledger. The expiry is checked strictly in [`redeem`] (the
+/// verifier's 60 s leeway does not apply to a ticket), so the entry only has to outlive the ticket's
+/// own 30 s life: 180 s is that with a wide margin for clock skew between the minter and this process.
 const LEDGER_TTL_SECS: u64 = 180;
 
 /// What a ticket says.
@@ -97,7 +99,8 @@ pub async fn redeem(
     now: u64,
     ledger: &impl TicketLedger,
 ) -> Result<String, TicketRefusal> {
-    tracing::debug!("[ws-ticket] redeem for device {device_id}");
+    // `{:?}` escapes a newline or a control character the client put in `?device_id=`.
+    tracing::debug!("[ws-ticket] redeem for device {device_id:?}");
     let claims = match keys.decode_signed::<TicketClaims>(ticket, now, |c| c.exp) {
         Ok(c) => c,
         Err(TokenRejection::Invalid(e)) => {
@@ -139,6 +142,87 @@ pub async fn redeem(
             tracing::error!("[ws-ticket] ledger unreachable, upgrade refused (fails closed): {e}");
             Err(TicketRefusal::LedgerDown)
         }
+    }
+}
+
+/// How the socket presented itself, for the count that decides when the query path may be refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CredentialKind {
+    Ticket,
+    QueryToken,
+    Cookie,
+}
+
+impl CredentialKind {
+    /// The label of the counter key.
+    pub fn label(self) -> &'static str {
+        match self {
+            CredentialKind::Ticket => "ticket",
+            CredentialKind::QueryToken => "query_token",
+            CredentialKind::Cookie => "cookie",
+        }
+    }
+}
+
+/// The credential an upgrade is decided on. A ticket is read FIRST and ALONE: a ticket that is
+/// present and bad is a 401, never a reason to try the token beside it (a fall-through would make the
+/// ticket a second door and hide a broken mint).
+#[derive(Debug, PartialEq, Eq)]
+pub enum SocketCredential {
+    Ticket(String),
+    Token(String, CredentialKind),
+}
+
+/// Chooses the credential of an upgrade: `ticket` wins, then the cookie, then the query token.
+pub fn choose_credential(
+    ticket: Option<&str>,
+    cookie: Option<String>,
+    query_token: Option<&str>,
+) -> Option<SocketCredential> {
+    if let Some(t) = ticket {
+        return Some(SocketCredential::Ticket(t.to_string()));
+    }
+    if let Some(c) = cookie {
+        return Some(SocketCredential::Token(c, CredentialKind::Cookie));
+    }
+    query_token.map(|t| SocketCredential::Token(t.to_string(), CredentialKind::QueryToken))
+}
+
+/// Seconds a day's counter is kept: 40 days, long enough to read a month and the week around it.
+const COUNTER_TTL_SECS: u64 = 40 * 24 * 3600;
+
+/// The counter key of `kind` on the UTC day of `now`.
+pub fn counter_key(kind: CredentialKind, now: u64) -> String {
+    let day = chrono::DateTime::from_timestamp(now as i64, 0)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("canari:ws-credential:{}:{day}", kind.label())
+}
+
+/// Counts one upgrade by credential kind, best effort: a failure logs and never blocks the socket.
+/// The count is anonymous (no account, no device) and is what the dated query-token refusal reads
+/// ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
+pub async fn count_credential(client: &redis::Client, kind: CredentialKind, now: u64) {
+    let key = counter_key(kind, now);
+    let mut con = match client.get_multiplexed_async_connection().await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("[ws-ticket] credential count lost, no Redis connection: {e}");
+            return;
+        }
+    };
+    let counted: Result<(), redis::RedisError> = redis::pipe()
+        .cmd("INCR")
+        .arg(&key)
+        .ignore()
+        .cmd("EXPIRE")
+        .arg(&key)
+        .arg(COUNTER_TTL_SECS)
+        .ignore()
+        .query_async(&mut con)
+        .await;
+    if let Err(e) = counted {
+        tracing::warn!("[ws-ticket] credential count lost: {e}");
     }
 }
 
@@ -277,6 +361,81 @@ mod tests {
     async fn garbage_is_invalid() {
         let r = redeem("not.a.jwt", &keys(), "dev-a", NOW, &MemLedger::default()).await;
         assert!(matches!(r, Err(TicketRefusal::Invalid)));
+    }
+
+    #[test]
+    fn a_ticket_wins_alone_and_never_falls_through_to_the_token_beside_it() {
+        let chosen = choose_credential(Some("bad"), Some("cookie".into()), Some("query"));
+        assert_eq!(chosen, Some(SocketCredential::Ticket("bad".into())));
+        let chosen = choose_credential(Some("bad"), None, Some("valid-access-token"));
+        assert_eq!(chosen, Some(SocketCredential::Ticket("bad".into())));
+    }
+
+    #[test]
+    fn without_a_ticket_the_cookie_wins_over_the_query_token() {
+        assert_eq!(
+            choose_credential(None, Some("c".into()), Some("q")),
+            Some(SocketCredential::Token("c".into(), CredentialKind::Cookie))
+        );
+        assert_eq!(
+            choose_credential(None, None, Some("q")),
+            Some(SocketCredential::Token(
+                "q".into(),
+                CredentialKind::QueryToken
+            ))
+        );
+        assert_eq!(choose_credential(None, None, None), None);
+    }
+
+    #[test]
+    fn the_counter_key_names_the_kind_and_the_utc_day() {
+        // 2026-12-26T23:59:59Z and the next second.
+        assert_eq!(
+            counter_key(CredentialKind::Ticket, 1_798_329_599),
+            "canari:ws-credential:ticket:2026-12-26"
+        );
+        assert_eq!(
+            counter_key(CredentialKind::QueryToken, 1_798_329_600),
+            "canari:ws-credential:query_token:2026-12-27"
+        );
+        assert_eq!(
+            counter_key(CredentialKind::Cookie, 1_798_329_600),
+            "canari:ws-credential:cookie:2026-12-27"
+        );
+    }
+
+    /// The wire contract with core-service: a ticket signed by a real ES256 key, as
+    /// `signSocketTicket` signs it (`libs/contracts/socket-ticket-es256.json`).
+    #[tokio::test]
+    async fn an_es256_ticket_of_the_contract_redeems_once() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../libs/contracts/socket-ticket-es256.json"
+        );
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let keys = AccessKeys::parse(
+            Some(v["publicKeySpkiDerBase64"].as_str().unwrap()),
+            SECRET,
+            None,
+            false,
+            NOW,
+        )
+        .unwrap();
+        let token = v["ticket"].as_str().unwrap();
+        let device = v["deviceId"].as_str().unwrap();
+        let ledger = MemLedger::default();
+
+        let sub = redeem(token, &keys, device, NOW, &ledger).await.unwrap();
+        assert_eq!(sub, v["subject"].as_str().unwrap());
+        assert!(matches!(
+            redeem(token, &keys, device, NOW, &ledger).await,
+            Err(TicketRefusal::Replayed)
+        ));
+        assert!(matches!(
+            redeem(token, &keys, "another-device", NOW, &MemLedger::default()).await,
+            Err(TicketRefusal::WrongDevice)
+        ));
     }
 
     /// Every log statement of the ticket's path (this module and the handler that calls it) names

@@ -1667,10 +1667,12 @@ export class AuthController {
 
   /**
    * Mints the single-use ticket a native socket sends INSTEAD of the access token in its URL
-   * (`socket-ticket.ts`, docs/wiki/services/socket-ticket.md): bound to the caller, to the `deviceId`
-   * the socket will name and to `/api/ws`, valid {@link SOCKET_TICKET_TTL_SECONDS} seconds, redeemed
-   * once by the chat gateway. A LIVE session only (`requireAccessToken`, which also refuses a
-   * suspended account). The ticket is a secret: it is returned, never logged.
+   * (`socket-ticket.ts`, docs/wiki/services/socket-ticket.md): bound to the caller's account and to
+   * `/api/ws`, valid {@link SOCKET_TICKET_TTL_SECONDS} seconds, redeemed once by the chat gateway.
+   * The device it carries is the one the CALLER names (any well-formed id): it keeps a ticket from
+   * being used by accident on another socket, it is NOT a proof of which device asked. A LIVE session
+   * only (`requireAccessToken`, which also refuses a suspended account). The ticket is a secret: it
+   * is returned, never logged.
    */
   @Post('socket-ticket')
   @HttpCode(200)

@@ -10,7 +10,12 @@ The ticket replaces it: a credential that opens ONE upgrade and nothing else.
 1. **Mint**: `POST /api/auth/socket-ticket` with `{ deviceId }`, authenticated like every session route
    (`requireAccessToken`: a live session, a suspended account refused). Answers `{ ticket, expiresIn }`,
    `expiresIn` = 30 s. Throttled per account. `deviceId` must be what the gateway accepts (`[A-Za-z0-9_-]`,
-   1 to 256), or 400.
+   1 to 256), or 400. **What the device binding is, exactly:** the mint accepts ANY well-formed `deviceId` the
+   caller names and does not check it against the session's device. The binding therefore only stops a ticket
+   being used by ACCIDENT on another socket (another tab, another device); it is not proof of which device
+   asked, and a caller holding a live access token could mint a ticket for any id. That is not a loss: the
+   same caller can already open a socket under any id with the token itself. The account is the token's, never
+   the body's.
 2. **The ticket** is a JWT of the SAME issuer key as an access token (`signAccessJwt`: the ES256 rollout is
    untouched), claims `sub`, `type: "ws_ticket"`, `jti`, `dev` (the device), `sock: "ws"`, `exp` = 30 s.
    `type` is not `access`, so `isAccessTokenType` (an allowlist, read by core-service, media-service,
@@ -29,19 +34,42 @@ The ticket replaces it: a credential that opens ONE upgrade and nothing else.
 ## What the expiry means
 
 **Single use comes from durable state (the Redis key), never from a clock.** The 30 s expiry is only a
-CEILING on how long an unused ticket may wait. If a clock is wrong, a ticket lives longer or dies earlier;
-it is never usable twice, because the ledger entry (180 s) outlives the ticket's life plus the verifier's
-60 s leeway. The cost of a wrong ceiling is one 401 and a new mint, never a replay.
+CEILING on how long an unused ticket may wait, checked strictly (the verifier's 60 s leeway does not apply to
+a ticket). The ledger entry lives 180 s, which only has to outlive the ticket's own 30 s with a margin for
+clock skew between the minter and the gateway. If a clock is wrong a ticket lives a little longer or dies
+earlier; it is never usable twice. The cost of a wrong ceiling is one 401 and a new mint, never a replay.
 
 ## The client (`frontend/src/lib/mls-client/socketTicket.ts`)
 
 The caller that fetches the access token (`initializeConnection`, and the reopen a device-identity
 rotation asks for) mints right after, pairs the ticket with the device it was minted for, and hands it to
 `connect`. The open sends the ticket INSTEAD of the token when it still fits the device (a rotation between
-the mint and the open drops it, with a warning). **The query token is the primary path until the version
-floor covers tickets**: a mint that fails (a status, a transport error, a body with no ticket) logs one
-WARN and the open uses `?token=` exactly as before. Never a sign-out: a mint failure is not an answer about
-the account.
+the mint and the open drops it, with a warning). **The ticket is sent whenever a mint succeeds; the query
+token only when the mint failed** (a status, a transport error, a body with no ticket: one WARN, then the open
+uses `?token=` as before; never a sign-out). There is NO retry with the token after the gateway refuses a
+ticket: a fall-through would make the ticket a second door and hide a broken mint. Two consequences, accepted:
+
+- **A skewed rollout gives a permanent 401.** A client that mints but meets a gateway that does not know
+  `?ticket=` (it would read neither `token` nor cookie and answer 401 "Missing auth token") never connects until
+  the gateway is deployed. So the gateway ships BEFORE any client that mints, and the order is a release
+  precondition, not a hope.
+- **A Redis outage gives a 503 retry loop.** The ledger cannot answer, so the upgrade is refused (fail closed)
+  and the client's ordinary reconnection backoff retries, minting a fresh ticket each time (30 per minute per
+  account at most; the mint then answers 429 and the open falls back to the token for that attempt).
+
+**The web build mints too**, although a web tab has the `canari_ws_token` cookie: the web opener also puts the
+token in the URL as the fallback for a proxy or ITP that drops the cookie, and that URL token is exactly what
+the ticket removes. The extra round trip is the price of one URL with no account credential in it.
+
+## The measured number
+
+The gateway counts every member upgrade by credential kind, anonymously: one Redis counter per kind and UTC day,
+`canari:ws-credential:<ticket|query_token|cookie>:<YYYY-MM-DD>` (INCR, kept 40 days; a failed count logs a WARN
+and never blocks the socket). The dated refusal of the query token
+([legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets))
+is decided on `query_token` falling to the number of builds below the floor, read from these keys, never inferred.
+The client logs one WARN per mint that failed, and the gateway logs a refused ticket, so each fallback leaves a
+line on both sides.
 
 ## Never logged
 

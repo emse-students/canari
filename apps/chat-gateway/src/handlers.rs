@@ -307,31 +307,41 @@ pub async fn ws_handler(
         return *refusal;
     }
 
-    // A TICKET IS READ FIRST: a client that minted one sends it INSTEAD of the access token, so the
-    // account's token is in no URL (`crate::socket_ticket`). A refused ticket is a 401 the client
-    // answers by minting a new one; an unreachable ledger is a 503.
-    if let Some(ticket) = params.ticket.as_deref() {
-        let device = params.device_id.clone().unwrap_or_default();
-        return match crate::socket_ticket::redeem(
-            ticket,
-            &state.access_keys,
-            &device,
-            crate::access_token::now_secs(),
-            &state.redis_client,
-        )
-        .await
-        {
-            Ok(sub) => member_upgrade(ws, state, headers, params, sub),
-            Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
-                (StatusCode::SERVICE_UNAVAILABLE, "Try again").into_response()
-            }
-            Err(_) => (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response(),
-        };
-    }
-
-    let Some(token) = socket_token(&headers, params.token.as_deref()) else {
-        return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
+    // THE CREDENTIAL IS CHOSEN ONCE (`choose_credential`): a ticket is read FIRST and ALONE, so a bad
+    // ticket is a 401 and never a reason to try the token beside it. A client that minted one sends it
+    // INSTEAD of the access token, so the account's token is in no URL (`crate::socket_ticket`). A
+    // refused ticket is a 401 the client answers by minting a new one; an unreachable ledger is a 503.
+    let credential = crate::socket_ticket::choose_credential(
+        params.ticket.as_deref(),
+        extract_cookie_value(&headers, "canari_ws_token"),
+        params.token.as_deref(),
+    );
+    let (token, kind) = match credential {
+        Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
+            let device = params.device_id.clone().unwrap_or_default();
+            return match crate::socket_ticket::redeem(
+                &ticket,
+                &state.access_keys,
+                &device,
+                crate::access_token::now_secs(),
+                &state.redis_client,
+            )
+            .await
+            {
+                Ok(sub) => {
+                    count_credential_of(&state, crate::socket_ticket::CredentialKind::Ticket);
+                    member_upgrade(ws, state, headers, params, sub)
+                }
+                Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "Try again").into_response()
+                }
+                Err(_) => (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response(),
+            };
+        }
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind),
+        None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
     };
+    tracing::debug!("[ws] upgrade credential: {}", kind.label());
 
     match decode_socket_claims(
         &token,
@@ -356,6 +366,16 @@ pub async fn ws_handler(
             (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
         }
     }
+}
+
+/// Counts one member upgrade by credential kind, off the upgrade's path (`socket_ticket::count_credential`):
+/// the number the dated query-token refusal is decided on.
+fn count_credential_of(state: &Arc<AppState>, kind: crate::socket_ticket::CredentialKind) {
+    let client = state.redis_client.clone();
+    tokio::spawn(async move {
+        crate::socket_ticket::count_credential(&client, kind, crate::access_token::now_secs())
+            .await;
+    });
 }
 
 /// Opens the member socket of the account `sub`, once its credential (an access token or a redeemed

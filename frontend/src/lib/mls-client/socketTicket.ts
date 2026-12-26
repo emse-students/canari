@@ -4,14 +4,18 @@ import { coreUrl } from '$lib/utils/apiUrl';
  * THE SINGLE-USE SOCKET TICKET, CLIENT SIDE (docs/wiki/services/socket-ticket.md).
  *
  * A native socket cannot send the WebView's cookie, so it used to put the account's ACCESS token in
- * its URL. This asks core-service for a ticket instead - bound to this account, this device and the
- * chat socket, valid seconds, redeemed ONCE by the gateway - so the URL carries nothing that opens
+ * its URL. This asks core-service for a ticket instead - tied to this account, the device id it names
+ * and the chat socket, valid seconds, redeemed ONCE by the gateway - so the URL carries nothing that opens
  * anything else if it is read from a log or a proxy.
  *
- * THE QUERY TOKEN IS STILL THE PRIMARY PATH UNTIL THE VERSION FLOOR COVERS TICKETS
- * (docs/wiki/legacy-compatibility.md): a mint that fails is NOT a fallback to nothing, it returns
- * `undefined` and the caller opens with the token as before, after one WARN line saying why. A
- * ticket is a secret: it is never logged.
+ * THE TICKET IS SENT WHENEVER A MINT SUCCEEDS, AND THE QUERY TOKEN ONLY WHEN IT DID NOT. There is no
+ * retry with the token after the gateway answers a ticket 401 or 503: that fail-closed behaviour is
+ * deliberate (a fall-through would make the ticket a second door and hide a broken mint), and its two
+ * consequences are written in docs/wiki/services/socket-ticket.md. A mint that FAILS (a status, a
+ * transport failure, a body with no ticket) returns `undefined` after one WARN and the caller opens
+ * with the token as before; the gateway counts upgrades by credential kind, which is the number the
+ * dated refusal of the query token waits on (docs/wiki/legacy-compatibility.md). A ticket is a secret:
+ * it is never logged.
  */
 
 /** The longest a mint may hold a socket open back. A transport ceiling, never a proof of anything. */
