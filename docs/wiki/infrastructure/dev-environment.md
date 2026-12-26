@@ -203,7 +203,7 @@ production has that refusal retired only by a row recording the rehearsal.
 | | State | Why |
 |---|---|---|
 | Stripe | no credentials, identifiers stripped | dev will not reach Stripe |
-| Lydia | the HOMOLOGATION pair, pasted on Admin > Plateforme (it lives in the database, no `DEV_` secret since 2026-12-25); `LYDIA_ENV=homologation` is a literal in `docker-compose.dev.yml` and the manifest's `LYDIA_ENV` row is `skip` in dev; the seed carries no Lydia identifier | Lydia's sandbox moves no money. An empty vault is one boot ERROR and payments off |
+| Lydia | the HOMOLOGATION pair, pasted on Admin > Plateforme (in the database since 2026-12-25); `LYDIA_ENV=homologation` is a literal in `docker-compose.dev.yml` and the manifest's `LYDIA_ENV` row is `skip` in dev; the seed carries no Lydia identifier | Lydia's sandbox moves no money. An empty vault is one boot ERROR and payments off |
 | Push notifications | WIRED and sending: `DEV_FIREBASE_SERVICE_ACCOUNT_JSON`, `DEV_APNS_VOIP_KEY_ID` / `_KEY_P8` / `_TEAM_ID`; log `[PUSH_SEND] ... FCM sent batch pushed=1` | a reading needing a push to a killed phone runs on dev |
 | Mobile builds | a pre-release feeds the Play internal track and TestFlight, and those builds point at dev | such a build REPLACES the production app on a device (one package id) |
 | A `dev` branch | none | one branch; a `X.Y.Z-alpha.N` pre-release deploys this estate |
