@@ -88,6 +88,12 @@ if [ "$monthly" = "0 " ]; then pass "--keep-monthly defaults to 0"; else
   fail "--keep-monthly is [$monthly], the default must be 0 (docs/wiki/decisions/2026-12-09/media-backups-keep-about-two-months.md)"
 fi
 
+echo "the retention groups by host and tags: a change of backed-up paths never strands old snapshots"
+group_by="$(awk 'prev == "--group-by" { print } { prev = $0 }' "$TMP/docker.log" | sort -u | tr '\n' ' ')"
+if [ "$group_by" = "host,tags " ]; then pass "restic forget runs with --group-by host,tags"; else
+  fail "restic forget is grouped by [$group_by], it must be host,tags (the default host,paths strands the snapshots of an older path set)"
+fi
+
 echo "no backup script names the live segments volume (its README says why it is not backed up)"
 if grep -rln --exclude='*.md' 'live_segments' "$SRC" >/dev/null 2>&1; then
   fail "a backup script names live_segments: $(grep -rln --exclude='*.md' 'live_segments' "$SRC" | tr '\n' ' ')"

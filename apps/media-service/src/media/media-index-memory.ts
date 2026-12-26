@@ -11,6 +11,7 @@
 import {
   MediaIndex,
   FRESH_START_DIGEST,
+  judgeFreshMark,
   judgeImportMark,
   type IndexState,
   type IndexBackend,
@@ -54,6 +55,21 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     for (const row of this.entries.values()) max = Math.max(max, row.seq);
     for (const row of this.erased.values()) max = Math.max(max, row.seq);
     return max;
+  }
+
+  async markFresh(
+    bucketObjects: number,
+    acknowledged: number | null
+  ): Promise<'already' | 'marked'> {
+    const verdict = judgeFreshMark({
+      markPresent: this.marks.import !== null,
+      maxSeq: this.maxSeq(),
+      bucketObjects,
+      acknowledged,
+    });
+    if (verdict === 'already') return 'already';
+    this.marks.import = { seq: 0, digest: FRESH_START_DIGEST };
+    return 'marked';
   }
 
   async boot(freshStart: boolean): Promise<IndexState<E>> {

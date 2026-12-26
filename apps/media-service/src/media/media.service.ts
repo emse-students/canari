@@ -1698,7 +1698,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // but the metadata write was real, and nothing would ever have undone it.
     //
     // Its premise was "metadata lost after a container restart". That is no longer true and has not
-    // been since `media_meta` became a named volume, mounted in all three estates. So this is the
+    // been since the index moved to Postgres (2026-12-05). So this is the
     // fallback rule exactly: reaching it means the primary path failed, and the fix belongs THERE -
     // in whatever lost the index - not in a branch that guesses `image/webp` and publishes on trust.
     // An asset that has genuinely lost its metadata now 404s, visibly, instead of taking every
@@ -1706,7 +1706,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     if (!entry) {
       this.logger.warn(
         `media ${mediaId}: asked for as a public asset with NO metadata entry - refusing. ` +
-          `If a real logo is missing, the metadata index is what broke; the volume is media_meta.`
+          `If a real logo is missing, the metadata index is what broke: the rows are in Postgres (media_index_entries), see docs/wiki/services/media-state-postgres.md.`
       );
     }
 

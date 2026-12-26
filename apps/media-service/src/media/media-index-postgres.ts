@@ -29,6 +29,7 @@ import * as path from 'path';
 import { Client, Pool, type ClientConfig, type PoolClient, type PoolConfig } from 'pg';
 import {
   FRESH_START_DIGEST,
+  judgeFreshMark,
   judgeImportMark,
   type IndexState,
   type IndexBackend,
@@ -436,6 +437,30 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
        ) AS seq`
     );
     return seqOf(rows[0].seq);
+  }
+
+  async markFresh(
+    bucketObjects: number,
+    acknowledged: number | null
+  ): Promise<'already' | 'marked'> {
+    return this.inLock(async (client) => {
+      const { rows } = await client.query<{ name: string }>(
+        "SELECT name FROM media_index_marks WHERE name = 'import'"
+      );
+      const maxSeq = await this.maxSeq(client);
+      const verdict = judgeFreshMark({
+        markPresent: rows.length > 0,
+        maxSeq,
+        bucketObjects,
+        acknowledged,
+      });
+      if (verdict === 'already') return 'already';
+      await client.query(
+        "INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', 0, $1) ON CONFLICT (name) DO NOTHING",
+        [FRESH_START_DIGEST]
+      );
+      return 'marked';
+    });
   }
 
   async boot(freshStart: boolean): Promise<IndexState<E>> {

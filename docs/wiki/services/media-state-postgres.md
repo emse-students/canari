@@ -109,10 +109,15 @@ share state, so the service is recreated in place once; every later release over
 import code, the `media_meta` mounts, the `snapshot` mark read and the volume archive in the backup scripts were deleted
 (the `snapshot` row stays in the table, unread). **The gate that replaces it:** `judgeImportMark` (shared by both stores)
 makes the boot REFUSE to start, with `ImportMarkMissingError` naming the fix, when `media_index_marks` has no `import` row:
-this build would otherwise serve an index that never received the legacy file. The only way past it is a fresh start, allowed
+this build would otherwise serve an index that never received the legacy file. A BRAND-NEW estate (no legacy file ever) uses the operator's one-shot `bun dist/cli/mark-fresh-index.js`
+(`cli/mark-fresh-index.ts`, `judgeFreshMark`, step in [MIGRATION](../../../infrastructure/MIGRATION.md#5-first-deployment)): it refuses unless the index tables are
+empty and the media bucket is empty (or the operator passes `--acknowledge-bucket-objects=N`, the count it prints), so an
+empty index beside a populated bucket is never accepted silently. No sweep DELETES an object the index does not name:
+the orphan reconciler re-registers it as ownerless, unclassified and private (`orphan-reclaim.ts`), but until then it
+answers 404. The local stack and the CI boot have a second way: a fresh start is also allowed
 when the database is EMPTY (no row at all) and `TYPEORM_SYNCHRONIZE=1` (the local stack and the CI boot, never an estate, refused
 next to `NODE_ENV=production`): the boot then writes the mark with the digest `fresh-start`, so the next boot is judged like an
-estate boot. A missing mark over rows is refused even with the flag. The fix on an estate is to run the previous release once
+estate boot. A missing mark over rows is refused even with the flag; a local database from before this change refuses too, and the fix is to wipe the local database volume. The fix on an estate is to run the previous release once
 (it imports and writes the mark) or to restore a database that carries the mark. An older backup archive that still holds
 `media_meta.tar.gz` is tolerated: `restore.sh` and `restore-test.sh` ignore the member and say so in one log line
 ([backup](../infrastructure/backup.md)).

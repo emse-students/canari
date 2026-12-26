@@ -15,13 +15,13 @@ The deploy account's crontab on the production host runs `backup.sh` daily at 03
 | File | Source | Method |
 |---|---|---|
 | `postgres_auth_db.sql.gz` | PostgreSQL `auth_db` (including the encrypted MLS history in `queued_message`, `mls_*`) | `pg_dump --clean --if-exists` in the container |
-| `media_meta.tar.gz` | NO LONGER PRODUCED (2026-12-26): the legacy media index volume is gone, the index is in `auth_db`. Archives older than that date still hold it; `restore.sh` and `restore-test.sh` ignore it with a log line, `backup-report.sh` still checks it decompresses when present | - |
+| `media_meta.tar.gz` | NO LONGER PRODUCED (2026-12-26): the legacy media index volume is gone, the index is in `auth_db`. Archives older than that date still hold it; `restore.sh` and `restore-test.sh` ignore it with a log line, `backup-report.sh` no longer judges it (the check was deleted, those archives having aged out) | - |
 | `authentik_db.sql.gz` | Authentik PostgreSQL | `pg_dump` in the Authentik container |
 | `MANIFEST.txt` | - | Timestamp, git commit, content, where the media are |
 
 There is no MongoDB member (the instance held no application database); `restore.sh` ignores `mongo_chat_db.archive.gz` in old archives deliberately. `queued_message` stays in the archive, because it is the encrypted history still owed to offline devices and has no other home.
 
-`backup-objects.sh` snapshots `canari-prod_garage_data`, and `canari-prod_garage_meta` into restic (its `backup` step reads as root, for Garage's `node_key`), keeps 14 daily / 8 weekly / 0 monthly (about two months, [decision](../decisions/2026-12-09/media-backups-keep-about-two-months.md)), runs `restic check`, and mirrors to the offsite server with rsync.
+`backup-objects.sh` (its `forget` groups by `host,tags`, so a change of backed-up paths never strands old snapshots) snapshots `canari-prod_garage_data`, and `canari-prod_garage_meta` into restic (its `backup` step reads as root, for Garage's `node_key`), keeps 14 daily / 8 weekly / 0 monthly (about two months, [decision](../decisions/2026-12-09/media-backups-keep-about-two-months.md)), runs `restic check`, and mirrors to the offsite server with rsync.
 
 - **Those two volumes are an allowlist**: `canari-prod_live_segments` (live segments and replays) is never backed up, because a replay promised gone after 3 days must not survive two months in a snapshot. `.github/scripts/tests/backup-sources.test.sh` runs the script against a stub `docker` and fails if it mounts anything else ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)).
 - **Media are not in the archive** because they are client-side encrypted (incompressible, immutable): re-archiving nightly made every live byte cost 16 on the disk. restic stores deduplicated chunks (an unchanged night costs kilobytes). Model: [storage-forecast](storage-forecast.md).

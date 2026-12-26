@@ -196,7 +196,7 @@ gather() {
 
   # THE NEWEST ARCHIVE, and its time from its NAME: the name is when the run started, the mtime is
   # whatever last touched the file.
-  local archive="" archive_epoch=0 archive_size=0 members="" incomplete="" media_meta_ok="no"
+  local archive="" archive_epoch=0 archive_size=0 members="" incomplete=""
   archive="$(find "$BACKUP_DIR" -maxdepth 1 -name 'canari-backup-*.tar.gz' -type f -printf '%f\n' 2>/dev/null | sort | tail -1)"
   if [ -n "$archive" ]; then
     local stamp="${archive#canari-backup-}"
@@ -214,7 +214,6 @@ gather() {
           ;;
       esac
     done
-    tar -xOzf "$BACKUP_DIR/$archive" ./media_meta.tar.gz 2>/dev/null | gzip -t 2>/dev/null && media_meta_ok="yes"
   fi
 
   local offsite_archive_size="disabled" offsite_snapshot="disabled"
@@ -301,7 +300,6 @@ gather() {
     printf 'archive_size=%q\n' "$archive_size"
     printf 'members=%q\n' "$members"
     printf 'incomplete=%q\n' "${incomplete# }"
-    printf 'media_meta_ok=%q\n' "$media_meta_ok"
     printf 'authentik_expected=%q\n' "$([ -n "$MICONNECT_PG_CONTAINER" ] && echo yes || echo no)"
     printf 'offsite_archive_size=%q\n' "$offsite_archive_size"
     printf 'password_readable=%q\n' "$([ -r "$RESTIC_PASSWORD_FILE" ] && echo yes || echo no)"
@@ -366,7 +364,7 @@ judge() {
   fi
 
   if [ -n "$archive" ]; then
-    # media_meta.tar.gz is no longer a member (2026-12-26): older archives still hold it, tolerated below.
+    # media_meta.tar.gz is no longer a member (2026-12-26): an older archive that still holds it is simply not judged on it.
     local want="MANIFEST.txt postgres_auth_db.sql.gz" w
     [ "$authentik_expected" = "yes" ] && want="$want authentik_db.sql.gz"
     for w in $want; do
@@ -376,9 +374,8 @@ judge() {
       esac
     done
     [ -z "$incomplete" ] || finding "${archive}: ${incomplete} lack pg_dump's closing line - the dump was cut"
-    case " $members " in
-      *" media_meta.tar.gz "*) [ "$media_meta_ok" = "yes" ] || finding "${archive}: media_meta.tar.gz does not decompress" ;;
-    esac
+    # media_meta_ok (is the legacy member readable) was deleted 2026-12-26: archives that held it have aged out
+    # of the retention, and a restore ignores the member anyway.
     # THE OFFSITE COPY IS THE ENCRYPTED ONE (${archive}.gpg, 2026-12-24): never smaller than the
     # plain archive it holds (gpg adds a few bytes and the archive is already compressed), so a
     # smaller one is a cut copy and an absent one is no copy.

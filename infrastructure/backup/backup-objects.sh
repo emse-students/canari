@@ -116,8 +116,14 @@ docker run --rm --user 0:0 \
 
 # ── 3. Retention + prune ──────────────────────────────────────────────────────
 log "Applying retention (${KEEP_DAILY}d / ${KEEP_WEEKLY}w / ${KEEP_MONTHLY}m)…"
+# GROUPED BY HOST AND TAGS, NOT BY PATHS (2026-12-26): restic groups by host,paths by default, so when
+# the set of backed-up paths changed (media_meta left it) the snapshots of the OLD path set formed a
+# group nothing ever forgot again, and every Garage object of that night stayed in the repository and
+# its offsite mirror - past the retention decision and the erasure promise. A later change of paths
+# must age out the same way.
 restic forget \
   --tag objects \
+  --group-by host,tags \
   --keep-daily "$KEEP_DAILY" \
   --keep-weekly "$KEEP_WEEKLY" \
   --keep-monthly "$KEEP_MONTHLY" \

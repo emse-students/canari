@@ -495,6 +495,23 @@ the first bootstrap of a production box wants a stable one. The run will:
    written BY HAND (see [authentik/](authentik/));
 4. apply SQL migrations (see below) and verify service health.
 
+   **A BRAND-NEW estate owes one explicit step here (2026-12-26).** media-service refuses to boot on a
+   database with no `import` mark in `media_index_marks` (the legacy JSON import is gone, and
+   `TYPEORM_SYNCHRONIZE` is banned on estates), so the first deploy of an estate that never had the
+   legacy file stops at media-service's health check, by design. Once the migrations are applied, run ONCE:
+
+   ```sh
+   docker compose -f infrastructure/docker-compose.prod.yml run --rm --no-deps media-service \
+     bun dist/cli/mark-fresh-index.js
+   ```
+
+   It prints the number of objects in the media bucket and writes the mark only if the index tables are
+   empty AND the bucket is empty; a non-empty bucket needs `--acknowledge-bucket-objects=N` (the printed
+   count) because an empty index would name none of those objects (they would be unreachable, then
+   re-registered as ownerless by the orphan reconciler, never deleted). Rows without a mark are always
+   refused (a lost import: restore a database that carries it). Idempotent, every decision logged
+   (`[INDEX] mark-fresh-index`). Then rerun the deploy (`gh run rerun`, no new tag).
+
 ### SQL migrations
 
 Production runs TypeORM with `synchronize: false`, so **an entity change without a matching SQL file

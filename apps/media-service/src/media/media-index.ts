@@ -189,7 +189,7 @@ export interface IndexState<E> {
 export class ImportMarkMissingError extends Error {
   constructor(maxSeq: number) {
     super(
-      `[INDEX] the media index has no \`import\` mark (rows up to seq ${maxSeq}) - this build no longer reads the legacy media_metadata.json, so booting would serve an index that never received it. Refusing to start. FIX: run the previous release once (it imports the file and writes the mark), or restore a database that carries the mark; on a NEW estate or a local stack start with TYPEORM_SYNCHRONIZE=1 on an empty database`
+      `[INDEX] the media index has no \`import\` mark (rows up to seq ${maxSeq}) - this build no longer reads the legacy media_metadata.json, so booting would serve an index that never received it. Refusing to start. FIX, one of: (a) an estate that predates the move: run the previous release once (it imports the file and writes the mark) or restore a database that carries the mark; (b) a BRAND-NEW estate with an empty index and an empty media bucket: run once, in the media-service container, \`bun dist/cli/mark-fresh-index.js\` (it refuses unless the index tables and the bucket are empty, or you pass --acknowledge-bucket-objects=N naming the bucket count it prints); (c) a local stack: wipe the local database volume (TYPEORM_SYNCHRONIZE=1 then starts fresh on an empty one)`
     );
     this.name = 'ImportMarkMissingError';
   }
@@ -238,6 +238,11 @@ export interface IndexBackend<E> {
    * `freshStart` allowing it on an empty database only, where it writes the mark), then reads everything.
    */
   boot(freshStart: boolean): Promise<IndexState<E>>;
+  /**
+   * The operator's one-shot ({@link judgeFreshMark}): under the index lock, writes the `import` mark
+   * (digest {@link FRESH_START_DIGEST}) when it may be, else throws {@link FreshMarkRefusedError}.
+   */
+  markFresh(bucketObjects: number, acknowledged: number | null): Promise<'already' | 'marked'>;
   /**
    * Under the index lock: deletes the REMOVAL rows (NULL value) last written more than
    * `olderThanMs` ago, never the row holding the highest seq (the next seq is computed from it), and
@@ -812,4 +817,40 @@ function liveOf<V>(rows: Array<IndexRow<V>>): Record<string, V> {
   const out = Object.create(null) as Record<string, V>;
   for (const [key, value] of rows) if (value !== null) out[key] = value;
   return out;
+}
+
+/** Thrown by {@link judgeFreshMark} when the operator's one-shot may not write the `import` mark. */
+export class FreshMarkRefusedError extends Error {
+  constructor(reason: string) {
+    super(`[INDEX] mark-fresh-index REFUSED: ${reason}`);
+    this.name = 'FreshMarkRefusedError';
+  }
+}
+
+/**
+ * THE ONE JUDGEMENT of the operator's `mark-fresh-index` one-shot, shared by both stores. An empty
+ * index beside a populated media bucket is a catalogue that names none of its objects: it must never
+ * be accepted silently. So the mark is written only when
+ *  - it is not already there (then: `already`, nothing written),
+ *  - the index tables hold NO row (`maxSeq` 0): rows without a mark mean a lost import, not a new estate,
+ *  - and the bucket holds no object, or the operator named the exact count they saw (`acknowledged`).
+ */
+export function judgeFreshMark(facts: {
+  markPresent: boolean;
+  maxSeq: number;
+  bucketObjects: number;
+  acknowledged: number | null;
+}): 'already' | 'mark' {
+  if (facts.markPresent) return 'already';
+  if (facts.maxSeq > 0) {
+    throw new FreshMarkRefusedError(
+      `the index tables hold rows (up to seq ${facts.maxSeq}) but no import mark: a lost import, not a new estate - restore a database that carries the mark`
+    );
+  }
+  if (facts.bucketObjects > 0 && facts.acknowledged !== facts.bucketObjects) {
+    throw new FreshMarkRefusedError(
+      `the media bucket holds ${facts.bucketObjects} object(s) that the empty index would not name (they would be unreachable, then reclaimed as ownerless). Re-run with --acknowledge-bucket-objects=${facts.bucketObjects} only if that is expected`
+    );
+  }
+  return 'mark';
 }

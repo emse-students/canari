@@ -29,6 +29,7 @@ import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
 import {
   FRESH_START_DIGEST,
+  FreshMarkRefusedError,
   ImportMarkMissingError,
   LivenessLostError,
   MediaIndex,
@@ -375,6 +376,22 @@ maybe('the media index on PostgreSQL', () => {
     // A mark lost over ROWS is never repaired by the flag.
     await admin.query(`DELETE FROM ${schema}.media_index_marks WHERE name = 'import'`);
     await expect(replica(true)).rejects.toThrow(ImportMarkMissingError);
+  });
+
+  it('the operator one-shot marks a new estate only over an empty index and an empty (or acknowledged) bucket', async () => {
+    await truncate();
+    const store = backend();
+    await expect(store.markFresh(3, null)).rejects.toThrow(FreshMarkRefusedError);
+    await expect(store.markFresh(0, null)).resolves.toBe('marked');
+    await expect(store.markFresh(5, null)).resolves.toBe('already');
+    expect(Object.keys((await replica(false)).committedCopy().items)).toEqual([]);
+    // Rows without the mark are a lost import: refused, bucket count or not.
+    const one = await replica(false);
+    await one.section(() => {
+      one.items[A] = { ownerId: 'alice' };
+    });
+    await admin.query(`DELETE FROM ${schema}.media_index_marks WHERE name = 'import'`);
+    await expect(store.markFresh(0, 0)).rejects.toThrow(/lost import/);
   });
 
   it('reaps removal rows past the horizon, never the one holding the highest seq', async () => {
