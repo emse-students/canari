@@ -1940,3 +1940,13 @@ here is a clock.
 
 The limit stays the one of [the suspension section](#a-request-the-suspension-cut-is-not-a-server-failure):
 the first request that starts on screen after the return and fails keeps its verdict.
+
+## 14. A read stuck on a dead pooled connection is re-sent on proof (2026-12-26)
+
+Read on a phone (1.12.3): after a background pause the WebView reused pooled sockets the OS had killed. Two GETs got no response for the full 20 s `read` deadline while other requests answered; the retry after the deadline answered at once. The server had answered one and never received the other.
+
+**Mechanism** (`utils/stuckReadResend.ts`, wired in `trackedFetchCore.ts`): every request is numbered as it leaves and reports its response head to a per-page ledger. A GET/HEAD still headless when a request SENT AFTER it, to the same origin, gets its head is proven stuck on its own connection (the link and server deliver). It is aborted with a typed `StuckReadResentError` and sent again once, with a full deadline, logged at warn. A read younger than 2 s is never judged (floor, not the proof). POST/PUT/DELETE are never re-sent (the first attempt may have reached the server); a GET is idempotent so a re-send cannot double-apply. A lone slow read has no later answer to be compared with, so it keeps its 20 s. The connectivity store sees one tracked request; its deadline classification ("answers arrived meanwhile") is unchanged.
+
+**Reusing pooled sockets from before the pause**: not avoidable from JavaScript. `fetch` has no option to drop idle sockets, and neither Android's WebView nor WKWebView exposes the socket pool to the page; no fallback path was invented. The proof above is the detection.
+
+**Reading owed**: Mi 9T, background the app 30 s, foreground, read the log for `stuck on a dead connection, re-sending once` and no 20 s `had no response`.

@@ -37,6 +37,7 @@ import { speaksJsonOnly } from '$lib/utils/jsonRoutes';
 import { loggedRequestPath } from '$lib/utils/requestPath';
 import { raiseIfSuspended } from '$lib/utils/suspensionRefusal';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
+import { StuckReadResentError, headLedger, originOf, type HeadLedger } from './stuckReadResend';
 import {
   bodyByteLength,
   classOfMethod,
@@ -108,9 +109,75 @@ async function trackedFetchWith(
     init.method ?? 'GET',
     url,
     bytes,
-    () => fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs),
+    () => fetchResendingStuckRead(fetchImpl, url, init, requestClass, deadlineMs),
     opts.readsSuspension === true
   );
+}
+
+/**
+ * {@link fetchUnderDeadline} plus the proof-based re-send of a stuck idempotent read
+ * (`stuckReadResend.ts`). Every request numbers itself and reports its head to the ledger (the
+ * evidence); only GET/HEAD reads under a deadline can be condemned by it, once.
+ */
+export async function fetchResendingStuckRead(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  requestClass: RequestClass,
+  deadlineMs: number,
+  ledger: HeadLedger = headLedger
+): Promise<Response> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const origin = originOf(url);
+  const seq = ledger.begin();
+  const resendable =
+    (method === 'GET' || method === 'HEAD') && requestClass === 'read' && deadlineMs > 0;
+  const noteHead = (res: Response): Response => {
+    ledger.headArrived(origin, seq);
+    return res;
+  };
+  if (!resendable) {
+    return noteHead(await fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs));
+  }
+
+  const caller = init.signal;
+  const first = new AbortController();
+  const onCallerAbort = (): void => first.abort(caller?.reason);
+  if (caller) {
+    if (caller.aborted) first.abort(caller.reason);
+    else caller.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const startedAt = Date.now();
+  let condemned = false;
+  const unwatch = ledger.watch(origin, seq, () => {
+    condemned = true;
+    const path = loggedRequestPath(url);
+    const waited = Date.now() - startedAt;
+    console.warn(
+      `[REQUEST] ${method} ${path} has no response after ${waited} ms while a later request to the same origin answered - stuck on a dead connection, re-sending once`
+    );
+    first.abort(new StuckReadResentError(method, path, waited));
+  });
+  try {
+    const res = await fetchUnderDeadline(
+      fetchImpl,
+      url,
+      { ...init, signal: first.signal },
+      requestClass,
+      deadlineMs
+    );
+    // The caller's abort listener STAYS on success: the body guard still listens to `first.signal`,
+    // so an abort after the head must keep reaching it (it is `once`, and inert once settled).
+    return noteHead(res);
+  } catch (e) {
+    caller?.removeEventListener('abort', onCallerAbort);
+    if (!condemned || caller?.aborted) throw e;
+    // The second attempt is the ordinary one: full deadline, never condemned again.
+    console.debug(`[REQUEST] ${method} ${loggedRequestPath(url)} re-sent`);
+    return noteHead(await fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs));
+  } finally {
+    unwatch();
+  }
 }
 
 /**
