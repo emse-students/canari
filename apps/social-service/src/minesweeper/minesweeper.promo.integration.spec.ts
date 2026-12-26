@@ -89,6 +89,7 @@ maybe('minesweeper per-promo ranking against PostgreSQL', () => {
     await q(migration('217_minesweeper_achievements.sql'));
     await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
     await q(migration('231_minesweeper_flags_placed.sql'));
+    await q(migration('254_minesweeper_loss_summaries.sql'));
     // A removed score, a ban and its lift journal themselves (migration 195).
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {
