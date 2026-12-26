@@ -297,10 +297,14 @@ export const DECLARED_GROUPS = [
     files: ['apps/core-service/src/users/user-id.ts', 'apps/media-service/src/media/user-id.ts'],
   },
   {
-    what: 'the body-field decorators that bound a JSON body for the WAF leaf guard (`BoundedArray`, `NestedIfObject`, `OnlyKeys`, `NoStrayKeys`)',
+    what: 'the body-field decorators that bound a JSON body for the WAF leaf guard (`BoundedArray`, `BoundedString`, `NestedEach`, `NestedIfObject`, `OnlyKeys`, `NoStrayKeys`, `StrictBody`)',
     compare: 'exact',
-    why: 'social-service and core-service are two NestJS packages with no shared library, like `drain-on-sigterm.ts`; each declares its request bodies with them (docs/wiki/infrastructure/request-body-ceiling.md). `request-body-leaves-copies.test.mjs` pins the same bytes.',
-    files: ['apps/social-service/src/common/loose-body.ts', 'apps/core-service/src/common/loose-body.ts'],
+    why: 'social-service, core-service and chat-delivery-service are two NestJS packages with no shared library, like `drain-on-sigterm.ts`; each declares its request bodies with them (docs/wiki/infrastructure/request-body-ceiling.md). `request-body-leaves-copies.test.mjs` pins the same bytes.',
+    files: [
+      'apps/social-service/src/common/loose-body.ts',
+      'apps/core-service/src/common/loose-body.ts',
+      'apps/chat-delivery-service/src/common/loose-body.ts',
+    ],
   },
   {
     what: 'the counter that says a recurring log line once, then at each power of ten (`RepeatCounter`)',

@@ -469,6 +469,8 @@ export const ACCOUNT_KEY = {
    * ranked game can start offline - its id and seed, no secret (the seed is the client's to see).
    */
   minesweeperSpareChallenge: (userId: string) => `canari_minesweeper_spare_challenge:v1:${userId}`,
+  /** `minesweeper/inProgress.ts`: the game being played (board, timed moves, challenge), so a crash does not lose it. */
+  minesweeperInProgress: (userId: string) => `canari_minesweeper_in_progress:v1:${userId}`,
 } as const;
 
 /** The Tauri store (`@tauri-apps/plugin-store`) that mirrors {@link ACCOUNT_KEY}`.lastActive`. */
@@ -569,6 +571,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailPreviewLines(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
+    ACCOUNT_KEY.minesweeperInProgress(userId),
   ];
 }
 

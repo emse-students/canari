@@ -3,7 +3,9 @@ import { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { refusalBody } from '../common/refusal-body';
 import { partnerOrganiserOnlyRefusal, type EventWriteSide } from '../associations/event-write-side';
+import type { SeriesException } from '../associations/calendar-recurrence';
 import { PARTICIPATION_ERROR_CODES as CODES, type ParticipationMode } from './event-participation';
+import { changedSessionKeys, isSeries, liveSessionsOf, type SeriesRow } from './event-sessions';
 
 const logger = new Logger('ParticipationSettings');
 
@@ -83,13 +85,98 @@ export async function applyParticipationUpdate(
  * A MOVED EVENT RE-PLANS ITS REMINDERS: the start changed, so each person's delay runs again from
  * now - the claim is cleared and `reminderSetAt` is now, exactly as a booking's edit does (Q-R6: a new
  * start already inside a delay gets none). Only the single-event key '': a session of a series is
- * re-planned by its own move (the series wiring).
+ * re-planned by its own move ({@link rearmMovedSessions}).
  */
 export async function rearmReminders(manager: EntityManager, eventId: string): Promise<void> {
   const rows: unknown[] = await manager.query(
-    `UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
-      WHERE "eventId" = $1 AND "occurrenceKey" = '' AND "reminderMinutes" IS NOT NULL RETURNING id`,
+    `WITH rearmed AS (
+       UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
+        WHERE "eventId" = $1 AND "occurrenceKey" = '' AND "reminderMinutes" IS NOT NULL RETURNING id
+     ) SELECT id FROM rearmed`,
     [eventId]
   );
   logger.log(`event ${eventId.slice(0, 8)} moved: ${rows.length} reminder(s) re-planned`);
+}
+
+/**
+ * A MOVED SESSION RE-PLANS ITS OWN REMINDERS, AND NO OTHER SESSION'S (owner, 2026-12-24: only the
+ * session that moved). Called inside the event's lock transaction by every write that can change what
+ * the agenda shows of a session (a move applied or undone, the BDE's verdict, the series' validation),
+ * with the exceptions as they were and as they now are. The sessions are compared on the PUBLIC
+ * reading, so a FIRST move waiting for the BDE re-plans nothing yet, and a validated one re-plans exactly
+ * its sessions. A NEW pending move on a session whose earlier move was validated replaces that row, so
+ * the agenda goes back to the original time: the session is re-planned at once (at the original time),
+ * and again when the BDE answers. Returns the re-planned keys.
+ */
+export async function rearmMovedSessions(
+  manager: EntityManager,
+  row: SeriesRow & { id: string },
+  before: readonly SeriesException[],
+  after: readonly SeriesException[]
+): Promise<string[]> {
+  const keys = changedSessionKeys(row, before, after);
+  logger.debug(`event ${row.id.slice(0, 8)}: ${keys.length} session(s) shown differently`);
+  if (keys.length === 0) return keys;
+  const rows: unknown[] = await manager.query(
+    `WITH rearmed AS (
+       UPDATE event_participants SET "reminderSentAt" = NULL, "reminderSetAt" = now()
+        WHERE "eventId" = $1 AND "occurrenceKey" = ANY($2::text[]) AND "reminderMinutes" IS NOT NULL RETURNING id
+     ) SELECT id FROM rearmed`,
+    [row.id, keys]
+  );
+  logger.log(
+    `event ${row.id.slice(0, 8)}: ${keys.length} session(s) moved, ${rows.length} reminder(s) re-planned`
+  );
+  return keys;
+}
+
+/**
+ * WHAT A NEW RULE OR FIRST SESSION DOES TO THE REGISTRATIONS (the key of a session is its ORIGINAL instant,
+ * so changing either re-keys every session). Called in the event's lock transaction after the row's new
+ * values are known; `wasSeries` says whether the event was a series BEFORE the edit.
+ *
+ * - A single event that BECOMES a series in "simple" mode: its single-event rows (key '') name no session
+ *   and would count against the limit forever, so they are deleted (WARN, with the count). The reminder
+ *   claim also excludes a series' '' rows, so none can fire meanwhile.
+ * - A series whose sessions changed: registrations keyed by a session that no longer exists stay as
+ *   inert rows (nothing reminds them, no live count includes them); their number is logged at WARN so a
+ *   loss is never silent. Returns what was done, for the test.
+ */
+export async function settleRegistrationsAfterRuleChange(
+  manager: EntityManager,
+  row: SeriesRow & { id: string; participationMode: ParticipationMode },
+  wasSeries: boolean
+): Promise<{ deleted: number; orphaned: number }> {
+  const nowSeries = isSeries(row);
+  logger.debug(`event ${row.id.slice(0, 8)}: rule changed, series ${wasSeries} -> ${nowSeries}`);
+  let deleted = 0;
+  let orphaned = 0;
+  if (!wasSeries && nowSeries && row.participationMode === 'simple') {
+    const gone: unknown[] = await manager.query(
+      `WITH gone AS (DELETE FROM event_participants WHERE "eventId" = $1 AND "occurrenceKey" = '' RETURNING id)
+       SELECT id FROM gone`,
+      [row.id]
+    );
+    deleted = gone.length;
+    if (deleted > 0) {
+      logger.warn(
+        `event ${row.id.slice(0, 8)} became a series: ${deleted} single-event registration(s) deleted`
+      );
+    }
+  }
+  if (wasSeries) {
+    const live = nowSeries ? liveSessionsOf(row, []).map((s) => s.key) : [];
+    const [r]: Array<{ n: number }> = await manager.query(
+      `SELECT count(*)::int AS n FROM event_participants
+        WHERE "eventId" = $1 AND "occurrenceKey" <> '' AND NOT ("occurrenceKey" = ANY($2::text[]))`,
+      [row.id, live]
+    );
+    orphaned = r.n;
+    if (orphaned > 0) {
+      logger.warn(
+        `event ${row.id.slice(0, 8)}: the rule or first session changed, ${orphaned} registration(s) now name no session`
+      );
+    }
+  }
+  return { deleted, orphaned };
 }

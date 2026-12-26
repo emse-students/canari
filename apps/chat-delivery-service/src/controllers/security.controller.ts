@@ -16,6 +16,12 @@ import {
   Headers,
   Logger,
 } from '@nestjs/common';
+import {
+  ChangePinBodyDto,
+  CheckPinVerifierBodyDto,
+  FenceResetAttemptBodyDto,
+  ResetPinBodyDto,
+} from './security-bodies.dto';
 import type { Response as ExpressResponse } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
@@ -225,14 +231,7 @@ export class SecurityController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-check')
   async checkPinVerifier(
-    @Body()
-    body: {
-      userId: string;
-      verifier: string;
-      deviceId?: string;
-      salt?: string;
-      intent?: 'create' | 'unlock';
-    },
+    @Body() body: CheckPinVerifierBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ) {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
@@ -477,7 +476,7 @@ export class SecurityController {
   @UseGuards(HeaderAuthGuard)
   @Post('mls/security/pin-change')
   async changePin(
-    @Body() body: { userId: string; oldVerifier: string; newVerifier: string },
+    @Body() body: ChangePinBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ ok: boolean }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
@@ -572,7 +571,7 @@ export class SecurityController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset')
   async resetPin(
-    @Body() body: { userId: string; attempt?: string; deviceId?: string },
+    @Body() body: ResetPinBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ ok: boolean; devicesPurged: number; outcome: PinResetOutcome }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');
@@ -819,7 +818,7 @@ export class SecurityController {
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Post('mls/security/pin-reset-fence')
   async fenceResetAttempt(
-    @Body() body: { userId: string; attempt: string },
+    @Body() body: FenceResetAttemptBodyDto,
     @Headers('x-user-id') headerUserId?: string
   ): Promise<{ state: 'applied' | 'fenced' }> {
     const safeUserId = sanitizeQueryValue(body.userId, 'userId');

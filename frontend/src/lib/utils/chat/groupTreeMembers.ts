@@ -17,6 +17,7 @@
  */
 
 import { SvelteMap } from 'svelte/reactivity';
+import { bumpTreeGeneration } from './treeGeneration';
 import { Log } from '$lib/utils/Log';
 import {
   composeUnnamedGroupLabel,
@@ -142,6 +143,9 @@ export function ensureGroupTreeMembers(groupId: string): void {
  * the first time one is drawn, {@link ensureGroupTreeMembers} reads it.
  */
 export function noteGroupTreeChanged(groupId: string, why: string): void {
+  // The tree-change generation moves FIRST, for every group (a label read or not): what memoises a
+  // read of this tree (`reconfirmDirectRowFromTree`) is keyed to it.
+  bumpTreeGeneration(groupId);
   if (!latestRead.has(groupId)) return;
   void refreshGroupTreeMembers(groupId, why);
 }

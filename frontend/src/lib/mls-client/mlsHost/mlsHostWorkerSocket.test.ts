@@ -12,6 +12,7 @@ import {
   fakeLockManager,
   settle,
 } from '../tabLeaderDocuments.test-helper';
+import { treeGenerationOf } from '$lib/utils/chat/treeGeneration';
 import { MlsHostConnection } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
 import { createWorkerServiceEnvironment } from './workerServiceEnvironment';
@@ -886,5 +887,15 @@ describe('the service environment effects reach every attached tab over the port
     for (let i = 0; i < 3; i++) await settle();
     expect(heard).toEqual([{ kind: 'group-tree-changed', groupId: 'g', why: 'w' }]);
     expect(logs.some((l) => l.includes('ERROR an effect listener threw'))).toBe(true);
+  });
+
+  it("a worker's group-tree-changed moves the tab's tree generation, with no listener registered (round 6)", async () => {
+    const { core } = await boot({ destroy: () => undefined });
+    const before = treeGenerationOf('g-worker-tree');
+    actAs(WORKER, () =>
+      core.broadcastEffect({ kind: 'group-tree-changed', groupId: 'g-worker-tree', why: 'w' })
+    );
+    for (let i = 0; i < 3; i++) await settle();
+    expect(treeGenerationOf('g-worker-tree')).toBe(before + 1);
   });
 });

@@ -1,7 +1,10 @@
 package fr.emse.canari
 
 import fr.emse.canari.mail.mailBridgeOrigins
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -31,6 +34,15 @@ import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewRenderProcess
 import androidx.webkit.WebViewRenderProcessClient
 import com.google.firebase.messaging.FirebaseMessaging
+import fr.emse.canari.bridge.BRIDGE_PORT
+import fr.emse.canari.bridge.PageBridgeCall
+import fr.emse.canari.bridge.PageBridgeMessage
+import fr.emse.canari.bridge.answerScript
+import fr.emse.canari.bridge.matchesSignature
+import fr.emse.canari.bridge.pageBridgeMessageAccepted
+import fr.emse.canari.bridge.pageBridgeScript
+import fr.emse.canari.bridge.parsePageBridgeMessage
+import fr.emse.canari.bridge.ringerModeScript
 import fr.emse.canari.push.HeldFrames
 import fr.emse.canari.deeplink.LaunchUrlClaim
 import fr.emse.canari.camera.CameraKeyAction
@@ -427,25 +439,19 @@ class MainActivity : TauriActivity() {
         liveWebView = webView
         pageWebView = webView
         pushForeground(isInForeground)
-        webView.addJavascriptInterface(ThemeBridge(), "canariTheme")
         webView.addJavascriptInterface(ImeBridge(), "canariIme")
         webView.addJavascriptInterface(DeepLinkBridge(), "canariDeepLink")
-        webView.addJavascriptInterface(GestureBridge(), "canariGestures")
-        webView.addJavascriptInterface(BackBridge(), "canariBack")
-        webView.addJavascriptInterface(AudioBridge(), "canariAudio")
         webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
         webView.addJavascriptInterface(ProcessExitBridge(), "canariProcessExit")
-        webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
         webView.addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
-        // The ongoing-call service (WP-C-BG-A) is declared in the main manifest since the calls flip;
-        // the page reads an absent `canariCall` as a build that lost the declaration.
+        // The six chrome-and-call bridges: ONE web message listener from the app's own origin only
+        // (the page API is unchanged, `assets/canari-bridges.js`). `canariCall` is exposed only when the
+        // page reads its absence as a build that lost the declaration.
         CallBridge.attach(webView)
-        if (CallBridge.serviceDeclared(this)) {
-            webView.addJavascriptInterface(CallBridge.JsInterface(applicationContext), "canariCall")
-            Log.d("MainActivity", "canariCall bridge registered (the call service is in this build)")
-        }
+        val callBridge = if (CallBridge.serviceDeclared(this)) CallBridge.JsInterface(applicationContext) else null
+        registerPageBridges(webView, callBridge)
         // The new-mail watch (lot 4): the service that keeps its connection off screen, and the
         // native builder of its notifications.
         MailWatchBridge.attach(webView)
@@ -454,6 +460,205 @@ class MainActivity : TauriActivity() {
         MailWatchBridge.register(webView, applicationContext, mailBridgeOrigins(BuildConfig.DEBUG, BuildConfig.MAIL_DEV_HOST))
         webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyEdgeExclusions() }
         holdDrawAcrossTurns(webView)
+    }
+
+    /** The origins the page bridges obey: the app's own (and the dev server in a debug build). */
+    private val pageBridgeOrigins: Set<String> by lazy {
+        mailBridgeOrigins(BuildConfig.DEBUG, BuildConfig.MAIL_DEV_HOST)
+    }
+
+    /** The `canariCall` target, or null in a build whose manifest lost the call service. */
+    private var pageCallBridge: CallBridge.JsInterface? = null
+
+    /** Tells the page when the ringer mode changes, for `canariAudio.ringerMode()`; unregistered in onDestroy. */
+    private var ringerReceiver: BroadcastReceiver? = null
+
+    /**
+     * THE SIX CHROME-AND-CALL BRIDGES ARE ONE WEB MESSAGE LISTENER, NOT SIX JAVASCRIPT INTERFACES
+     * (backlog "the Android JavaScript bridges answer any frame the WebView loads"): Android delivers
+     * a message only from the app's own origin ([pageBridgeOrigins]), [onPageBridgeMessage] drops any
+     * not from the top frame, and the shim `assets/canari-bridges.js` is injected at document start
+     * for that origin only, so a frame of another origin has neither the objects nor the port. A
+     * WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` gets NO bridge, and says so at
+     * error level: there is no fallback to `addJavascriptInterface`, which would reopen the hole.
+     */
+    private fun registerPageBridges(webView: WebView, callBridge: CallBridge.JsInterface?) {
+        val listener = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        Log.i("MainActivity", "page bridges: web message listener=$listener, document start script=$documentStart, call service=${callBridge != null}") // log-safe: three booleans
+        if (!listener || !documentStart) {
+            Log.e("MainActivity", "page bridges: this WebView lacks a feature they need (listener=$listener, documentStart=$documentStart) - canariTheme, canariGestures, canariBack, canariAudio, canariOrientation and canariCall are NOT registered") // log-safe: two booleans
+            return
+        }
+        val source = try {
+            assets.open("canari-bridges.js").bufferedReader().use { it.readText() }
+        } catch (e: java.io.IOException) {
+            Log.e("MainActivity", "page bridges: the shim asset could not be read, no bridge is registered: ${e.javaClass.simpleName}") // log-safe: class name only
+            return
+        }
+        pageCallBridge = callBridge
+        val origins = pageBridgeOrigins
+        // The listener first: the port object exists in the document before the shim looks for it.
+        WebViewCompat.addWebMessageListener(webView, BRIDGE_PORT, origins) { _, message, origin, isMainFrame, _ ->
+            val data = try { message.data } catch (e: IllegalStateException) { null }
+            onPageBridgeMessage(data, origin.toString(), isMainFrame)
+        }
+        val names = mutableListOf("canariTheme", "canariGestures", "canariBack", "canariAudio", "canariOrientation")
+        if (callBridge != null) names += "canariCall"
+        WebViewCompat.addDocumentStartJavaScript(webView, pageBridgeScript(source, names), origins)
+        registerRingerWatch()
+        Log.d("MainActivity", "page bridges registered for ${origins.size} origin rule(s), ${names.size} bridge(s)") // log-safe: two counters
+    }
+
+    /** One message from the page port (UI thread). Every refusal is logged; nothing is thrown at the page. */
+    private fun onPageBridgeMessage(data: String?, origin: String, isMainFrame: Boolean) {
+        if (!pageBridgeMessageAccepted(isMainFrame, origin, pageBridgeOrigins)) {
+            Log.e("MainActivity", "page bridge message refused: not from the app's top frame (mainFrame=$isMainFrame)") // log-safe: a boolean
+            return
+        }
+        when (val parsed = parsePageBridgeMessage(data)) {
+            is PageBridgeMessage.Refused -> Log.e("MainActivity", "page bridge message refused: ${parsed.why}") // log-safe: a fixed reason naming no input
+            is PageBridgeMessage.Call -> {
+                val call = parsed.call
+                if (!call.matchesSignature() || !dispatchPageBridgeCall(call)) {
+                    Log.e("MainActivity", "page bridge call refused: unknown or malformed ${call.bridge}.${call.method}") // log-safe: names the page's own bridge and method
+                }
+            }
+        }
+    }
+
+    /** Runs one call on its bridge; false when the method is unknown or an argument is not the expected type. */
+    private fun dispatchPageBridgeCall(c: PageBridgeCall): Boolean {
+        when (c.bridge) {
+            "canariTheme" -> {
+                val theme = ThemeBridge()
+                when (c.method) {
+                    "set" -> theme.set(c.str(0) ?: return false)
+                    "setStatusBarHidden" -> theme.setStatusBarHidden(c.bool(0) ?: return false)
+                    "setGround" -> theme.setGround(c.str(0) ?: return false)
+                    else -> return false
+                }
+            }
+            "canariGestures" -> {
+                val gestures = GestureBridge()
+                when (c.method) {
+                    "setRightBand" -> gestures.setRightBand(c.int(0) ?: return false, c.int(1) ?: return false)
+                    "clearRightBand" -> gestures.clearRightBand()
+                    "setLeftBand" -> gestures.setLeftBand(c.int(0) ?: return false, c.int(1) ?: return false)
+                    "clearLeftBand" -> gestures.clearLeftBand()
+                    else -> return false
+                }
+            }
+            "canariBack" -> when (c.method) {
+                "setOverlayDepth" -> BackBridge().setOverlayDepth(c.int(0) ?: return false)
+                else -> return false
+            }
+            "canariOrientation" -> when (c.method) {
+                "set" -> OrientationBridge().set(c.str(0) ?: return false)
+                else -> return false
+            }
+            "canariAudio" -> when (c.method) {
+                // The page's first message: it learns the ringer mode now, before any tone asks.
+                "hello" -> pushRingerMode()
+                "pullMediaVolume" -> deviceVolumeWatch.tell()
+                else -> return false
+            }
+            "canariCall" -> {
+                val call = pageCallBridge ?: return false
+                when (c.method) {
+                    "start" -> call.start(c.str(0) ?: return false)
+                    "update" -> call.update(c.str(0) ?: return false)
+                    "stop" -> call.stop(c.str(0) ?: return false, c.str(1) ?: return false)
+                    "askFocus" -> call.askFocus(c.str(0) ?: return false, c.str(1) ?: return false)
+                    "ringStart" -> call.ringStart(c.str(0) ?: return false)
+                    "ringStop" -> call.ringStop(c.str(0) ?: return false, c.str(1) ?: return false)
+                    "dndRegrantAnswered" -> call.dndRegrantAnswered(c.str(0) ?: return false)
+                    "openCallChannelSettings" -> call.openCallChannelSettings()
+                    "pageLoaded" -> call.pageLoaded()
+                    "isDndRegrantOwed" -> answerDndRegrantOwed(call, c.id ?: return false)
+                    else -> return false
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** Runs the one page-bridge call that reads the system off the UI thread (see [answerDndRegrantOwed]). */
+    private val bridgeIo: java.util.concurrent.ExecutorService by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    /**
+     * `canariCall.isDndRegrantOwed`: a SharedPreferences first load and a notification-channel binder call
+     * ([CanariApplication.isDndRegrantOwed]), so NOT on the UI thread the listener runs on. The answer
+     * goes back to the page from the UI thread. A read that throws is logged at error level and answered
+     * `false` (nothing is asked; the next launch asks again), so the page's Promise never hangs.
+     */
+    private fun answerDndRegrantOwed(call: CallBridge.JsInterface, id: Int) {
+        Log.d("MainActivity", "canariCall.isDndRegrantOwed: reading off the UI thread")
+        bridgeIo.execute {
+            val owed = try {
+                call.isDndRegrantOwed()
+            } catch (e: Exception) {
+                Log.e("MainActivity", "canariCall.isDndRegrantOwed: the read failed, answered false: ${e.javaClass.simpleName}") // log-safe: class name only
+                false
+            }
+            runOnUiThread { runOnPage(answerScript(id, owed)) }
+        }
+    }
+
+    /** Evaluates [script] in the live page (UI thread); a page that cannot be told is logged. */
+    private fun runOnPage(script: String) {
+        val webView = liveWebView
+        if (webView == null) {
+            Log.w("MainActivity", "runOnPage: no page is attached, nothing sent")
+            return
+        }
+        try {
+            webView.evaluateJavascript(script, null)
+        } catch (e: Exception) {
+            Log.w("MainActivity", "runOnPage: not delivered: ${e.javaClass.simpleName}") // log-safe: class name only
+        }
+    }
+
+    /**
+     * Hands the page the phone's ringer mode, which `canariAudio.ringerMode()` returns (the page reads it
+     * before each of its own tones, `androidRinger.ts`: the WebView plays them on the MEDIA stream, which
+     * ignores the ringer). Sent at the page's `hello` and at every change, so it is never stale. A read that
+     * fails answers -1 (`RINGER_MODE_UNREADABLE` on the page: the tone plays, said once) and is logged here.
+     */
+    private fun pushRingerMode() {
+        val mode = try {
+            (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode
+        } catch (e: Exception) {
+            Log.e("MainActivity", "canariAudio: reading the ringer mode failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
+            -1
+        }
+        if (liveWebView == null) {
+            // A tone asked on a page that was never told waits for this push (`androidRinger.ts`), so a
+            // push with no page to receive it is the one case where that wait can never end.
+            Log.e("MainActivity", "canariAudio: the ringer mode could not be told, no page is attached")
+            return
+        }
+        runOnPage(ringerModeScript(mode))
+    }
+
+    /** Pushes the ringer mode at every change, for the WebView's life (unregistered in [onDestroy]). */
+    private fun registerRingerWatch() {
+        if (ringerReceiver != null) return
+        val registered = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) = pushRingerMode()
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(registered, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION), Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(registered, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
+            }
+            ringerReceiver = registered
+        } catch (e: Exception) {
+            Log.e("MainActivity", "ringer watch not registered, the page keeps the mode it was told at load: ${e.javaClass.simpleName}") // log-safe: class name only
+        }
     }
 
     /** The draw hold across a turn ([TurnFrameGate]); UI thread only. */
@@ -633,7 +838,6 @@ class MainActivity : TauriActivity() {
      */
     private inner class BackBridge {
         /** The page's count of overlays a Back can close, pushed whenever it changes. */
-        @JavascriptInterface
         fun setOverlayDepth(depth: Int) {
             overlayDepth.set(depth.coerceAtLeast(0))
         }
@@ -671,7 +875,6 @@ class MainActivity : TauriActivity() {
      * Design: docs/wiki/frontend/screen-orientation.md.
      */
     private inner class OrientationBridge {
-        @JavascriptInterface
         fun set(mode: String) {
             val parsed = OrientationMode.parse(mode)
             if (parsed == null) {
@@ -820,33 +1023,6 @@ class MainActivity : TauriActivity() {
     }
 
     /**
-     * `window.canariAudio`: the phone's ringer mode, read by the page before each of its own tones
-     * (`frontend/src/lib/mobile/androidRinger.ts`). The WebView plays those tones on the MEDIA stream,
-     * which ignores the ringer, so the page asks: silent and vibrate silence them, as
-     * [fr.emse.canari.call.IncomingRing.plan] silences the in-app ring. Read at each tone, never
-     * cached - the user flips the ringer at any moment. A read that fails answers -1
-     * (`RINGER_MODE_UNREADABLE` on the page, which plays the tone and says it once) and is logged
-     * here with its cause.
-     */
-    private inner class AudioBridge {
-        /**
-         * The media volume as a fraction in [0, 1], or -1 when it cannot be read: what the page PULLS
-         * when it attaches its device-volume bridge (`deviceVolumeBridge.ts`), so a cold start or a
-         * reload never waits for a key press.
-         */
-        @JavascriptInterface
-        fun mediaVolume(): Double = DeviceVolumeWatch.read(this@MainActivity) ?: -1.0
-
-        @JavascriptInterface
-        fun ringerMode(): Int = try {
-            (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode
-        } catch (e: Exception) {
-            Log.e("MainActivity", "canariAudio: reading the ringer mode failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
-            -1
-        }
-    }
-
-    /**
      * `window.canariDeviceLock`: whether the phone is UNLOCKED and this activity RESUMED right now -
      * the fact the call-only unlock needs before it opens a session over a ringing call (owner
      * decision of 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`).
@@ -949,7 +1125,6 @@ class MainActivity : TauriActivity() {
      * message handler, on every apply (start, preference change, live OS change).
      */
     private inner class ThemeBridge {
-        @JavascriptInterface
         fun set(theme: String) {
             val light = theme == "light"
             runOnUiThread {
@@ -964,7 +1139,6 @@ class MainActivity : TauriActivity() {
          * THE STATUS BAR, HIDDEN OR SHOWN (2026-12-14): the CanaReels viewer draws edge to edge when
          * the phone is turned. A swipe from the top edge shows the bar again, transiently.
          */
-        @JavascriptInterface
         fun setStatusBarHidden(hidden: Boolean) {
             runOnUiThread {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -994,7 +1168,6 @@ class MainActivity : TauriActivity() {
          * padded, so no band opens under the page; the ground is kept for whatever strip the page
          * itself leaves transparent.
          */
-        @JavascriptInterface
         fun setGround(color: String) {
             val parsed = if (GROUND_COLOUR.matches(color.trim())) Color.parseColor(color.trim()) else null
             if (parsed == null) {
@@ -1028,16 +1201,12 @@ class MainActivity : TauriActivity() {
      * Called from a JavaScript thread.
      */
     private inner class GestureBridge {
-        @JavascriptInterface
         fun setRightBand(topPx: Int, bottomPx: Int) = setBand(Edge.RIGHT, Pair(topPx, bottomPx))
 
-        @JavascriptInterface
         fun clearRightBand() = setBand(Edge.RIGHT, null)
 
-        @JavascriptInterface
         fun setLeftBand(topPx: Int, bottomPx: Int) = setBand(Edge.LEFT, Pair(topPx, bottomPx))
 
-        @JavascriptInterface
         fun clearLeftBand() = setBand(Edge.LEFT, null)
 
         private fun setBand(edge: Edge, span: Pair<Int, Int>?) {
@@ -1387,6 +1556,15 @@ class MainActivity : TauriActivity() {
     override fun onDestroy() {
         super.onDestroy()
         SaveDocumentBridge.unregister(this)
+        bridgeIo.shutdown()
+        ringerReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (e: Exception) {
+                Log.w("MainActivity", "onDestroy: the ringer watch was already gone: ${e.javaClass.simpleName}") // log-safe: class name only
+            }
+            ringerReceiver = null
+        }
         if (CallRingPlayer.screenHold === ringScreenHold) CallRingPlayer.screenHold = null
         val webView = liveWebView ?: run {
             Log.d("MainActivity", "onDestroy: no WebView was ever created, nothing to destroy")

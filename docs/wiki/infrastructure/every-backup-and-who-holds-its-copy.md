@@ -8,7 +8,7 @@ Machines are named generically on purpose: the repository is public, and the rea
 
 | Data set | Source machine | Copy location | Schedule | Retention | What reports a failure |
 | --- | --- | --- | --- | --- | --- |
-| Canari database archive (`backup.sh`) | production host | local disk (plain), then the NAS (encrypted with a public key, private key held off-host) | nightly | 7 days local, 14 days offsite | the daily report (`backup-report.sh`) |
+| Canari database archive (`backup.sh`) | production host | local disk (plain), then the NAS (encrypted with a public key, private key held off-host) | nightly | 7 days local, 14 days offsite | the daily report (`backup-report.sh`), which also reads the nightly restore test's verdict ([backup](backup.md#the-nightly-restore-test-2026-12-25)) |
 | Canari media (restic, Garage blobs) | production host | local restic repository, then a mirror on the NAS | nightly | 14d/8w/0m | the daily report |
 | Le Cercle archive | production host | local disk, then the NAS | nightly | its own wiki | the daily report |
 | Sky | production host | the NAS | nightly | its own wiki | nothing yet (below) |

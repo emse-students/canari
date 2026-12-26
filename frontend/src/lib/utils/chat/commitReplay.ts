@@ -117,6 +117,9 @@ export async function attemptCommitReplay(
   // epoch 1 -> 1, `healed=true`, and the frame ACKed off the server.
   // THE ONE PLACE COMMITS ARE APPLIED OUTSIDE THE FRAME QUEUE: what waits on a commit applied (a
   // lost invitation whose tree could not be confirmed) hears it from here too.
+  // The same call tells the page the TREE moved (what memoises a read of it, `reconfirmDirectRowFromTree`,
+  // is keyed to it): the service reaches the page through its environment, so this module stays free of
+  // every page store and the worker bundle keeps its single allowed page module (gate 7).
   if (applied > 0) mlsService.notifyCommitsApplied(groupId);
   const reachedTarget = mlsService.getEpoch(groupId) >= target;
   const healed = reachedTarget && (applied > 0 || startEpoch < target);

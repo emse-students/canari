@@ -15,9 +15,13 @@ import {
   RINGER_MODE_NORMAL,
   RINGER_MODE_SILENT,
   RINGER_MODE_UNREADABLE,
+  RINGER_EVENT,
+  RINGER_MODE_UNTOLD,
   RINGER_MODE_VIBRATE,
   resetAndroidRingerForTest,
   ringerSilencesAppTones,
+  ringerTonePending,
+  whenRingerTold,
 } from './androidRinger';
 
 function bridge(mode: () => number) {
@@ -65,7 +69,31 @@ it('a mode the native side could not read plays the tone, said once at error lev
   expect(error).toHaveBeenCalledTimes(1);
 });
 
-it('reads the mode at every tone, never a cached value', () => {
+it('a mode the shell has not pushed yet is PENDING, never an error, and the wait ends at the push', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let mode = RINGER_MODE_UNTOLD;
+  bridge(() => mode);
+  expect(ringerTonePending()).toBe(true);
+  const ran = vi.fn();
+  whenRingerTold(ran);
+  expect(ran).not.toHaveBeenCalled();
+  mode = RINGER_MODE_SILENT;
+  window.dispatchEvent(new Event(RINGER_EVENT));
+  window.dispatchEvent(new Event(RINGER_EVENT));
+  expect(ran).toHaveBeenCalledTimes(1);
+  expect(ringerTonePending()).toBe(false);
+  expect(ringerSilencesAppTones()).toBe(true);
+  expect(error).not.toHaveBeenCalled();
+});
+
+it('nothing is pending off Android or with no bridge (the absence is accused elsewhere)', () => {
+  expect(ringerTonePending()).toBe(false);
+  platform.android = false;
+  bridge(() => RINGER_MODE_UNTOLD);
+  expect(ringerTonePending()).toBe(false);
+});
+
+it('asks the bridge at every tone (the bridge holds the pushed value; this side caches nothing)', () => {
   let mode = RINGER_MODE_NORMAL;
   const read = bridge(() => mode);
   expect(ringerSilencesAppTones()).toBe(false);

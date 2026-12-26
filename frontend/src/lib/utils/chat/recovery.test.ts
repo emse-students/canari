@@ -77,6 +77,7 @@ function makeMls(overrides: Record<string, unknown> = {}) {
     // this group becomes routable at that instant.
     notifyConversationAvailable: vi.fn(),
     getLocalGroups: vi.fn().mockReturnValue([]),
+    getEpoch: vi.fn().mockReturnValue(0),
     sendWelcomeRequest: vi.fn().mockResolvedValue(null),
     sendBaseRefreshRequest: vi.fn().mockResolvedValue({ noPeerOnline: false }),
     sendHistoryRequest: vi.fn().mockResolvedValue({ noPeerOnline: false }),
@@ -600,6 +601,42 @@ describe('requestReAdd', () => {
 
       expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', { asAFurtherDevice: 'ask' });
       expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the direct-row invariant right after the join (review of #5363)', () => {
+    async function joinNamedForAlice(tree: string[]) {
+      let held = false;
+      const deps = makeDeps();
+      deps.mlsService.getLocalGroups = vi.fn(() => (held ? ['g1'] : []));
+      deps.mlsService.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      deps.mlsService.getGroupMeta = vi.fn().mockResolvedValue({
+        groupId: 'g1',
+        isGroup: false,
+        name: 'user-a::alice',
+        deletedAt: null,
+      });
+      deps.mlsService.getDeviceMemberships = vi
+        .fn()
+        .mockResolvedValue([membership('g1', 'active')]);
+      deps.mlsService.externalJoin = vi.fn(async () => {
+        held = true;
+        return { joined: true };
+      });
+      await requestReAdd('g1', deps);
+      return deps.conversations.get('g1');
+    }
+
+    it('a row drawn from the name BEFORE the join is re-typed once the group is held on a foreign tree', async () => {
+      const row = await joinNamedForAlice(['user-a', 'mallory', 'eve']);
+      expect(row?.conversationType).toBe('group');
+      expect(row?.directPeerId).toBeUndefined();
+    });
+
+    it('a real 1:1 stays a DM after the join', async () => {
+      const row = await joinNamedForAlice(['user-a', 'alice']);
+      expect(row?.conversationType).toBe('direct');
+      expect(row?.directPeerId).toBe('alice');
     });
   });
 

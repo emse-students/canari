@@ -90,6 +90,10 @@ export const FORM_REFUSALS = {
     400,
     'A public form must accept several answers: a guest cannot be recognised a second time.',
   ],
+  FORM_REVIEW_INVALID: [
+    400,
+    'A review is a known status and/or a note of bounded length; neither was given or one is invalid.',
+  ],
   FORM_SUMMARY_IDS_INVALID: [400, 'ids must be 1 to ... comma-separated form ids'],
   FORM_COTISATION_GRANT_FORBIDDEN: [
     403,
@@ -100,6 +104,14 @@ export const FORM_REFUSALS = {
   FORM_GUEST_RECEIPT_NOT_FOUND: [404, 'Receipt not found'],
   FORM_NOT_FOUND: [404, 'Form not found'],
   FORM_SUBMISSION_NOT_FOUND: [404, 'Submission not found'],
+  FORM_REVIEW_ROW_CHANGED: [
+    409,
+    'This answer changed while the review was being saved (deleted or erased): reload the list.',
+  ],
+  FORM_REVIEW_ANONYMOUS: [
+    409,
+    'An anonymous form has no person to review: its answers cannot carry a status or a note.',
+  ],
   FILE_DELETED: [410, 'This file was deleted.'],
   FILE_RETENTION_DELETED: [410, 'This file was deleted after its retention period.'],
   FILE_TOO_LARGE: [413, 'A file answer is at most ... bytes.'],

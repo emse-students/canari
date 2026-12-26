@@ -26,11 +26,11 @@ export class BioErasureController {
     @Param('id') targetId: string,
     @Headers('x-user-id') actorId: string,
     @Headers('x-global-admin') globalAdmin: string | undefined,
-    @Body(eraseBioPipe) dto: unknown
+    @Body(eraseBioPipe) dto: EraseBioDto
   ): Promise<void> {
-    // `eraseBioPipe` returns an EraseBioDto; the parameter is `unknown` so the global whitelist pipe
-    // skips it (see the pipe) and cannot strip a `bio` before the route refuses it.
-    const { reason, reasonShown } = dto as EraseBioDto;
+    // `EraseBioDto` refuses a stray key itself (typed `BIO_ERASURE_TAKES_NO_TEXT`), under the global
+    // whitelist pipe as under `eraseBioPipe`.
+    const { reason, reasonShown } = dto;
     await this.erasures.erase({
       actorId,
       isGlobalAdmin: globalAdmin === 'true',

@@ -160,3 +160,25 @@ export function restoreAudioTimestamp(steps: AudioHoleStep[], timestamp: number)
   }
   return timestamp + offset;
 }
+
+/**
+ * The one line that says a holed track's restore WORKED on this engine, with what the pre-pass cost:
+ * the decoder's chunk count equals the packet count (the premise of the restore, which was only ever
+ * observed on a desktop) and the milliseconds the extra decode took. At `info` so the in-app log of
+ * a phone carries it; the failure branches already say themselves at `warn` and `error`.
+ *
+ * @param map     The `map` outcome of {@link audioHoleMap}.
+ * @param packets How many packets the track holds.
+ * @param elapsedMs The wall time of the decode pre-pass.
+ */
+export function describeHolesRestored(
+  map: Extract<AudioHoleMap, { kind: 'map' }>,
+  packets: number,
+  elapsedMs: number
+): string {
+  return (
+    `[video-prep] audio holes restored: ${map.holes} step(s), ${Math.round(map.holeSeconds * 1000)} ms,` +
+    ` ${map.overlaps} overlap(s), chunks matched packets one for one (${packets} packet(s) in the track),` +
+    ` pre-pass decode ${Math.round(elapsedMs)} ms`
+  );
+}

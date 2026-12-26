@@ -49,6 +49,10 @@ const MANAGER_FIELDS = [
   // waited became a registration - what the manager's list draws the line and its promotions from.
   'waitlistOrder',
   'promotedAt',
+  // The manager's own review (migration 252, `answer-review.ts`): about a person, so only here.
+  'reviewStatus',
+  'reviewNote',
+  'reviewedAt',
 ] as const;
 
 export type SubmitterSubmissionView = Pick<Submission, (typeof SUBMITTER_FIELDS)[number]>;

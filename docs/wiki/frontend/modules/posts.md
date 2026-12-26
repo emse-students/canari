@@ -825,6 +825,27 @@ queue would then have to share. The honest extension is the other way: widen the
 resumable path (RC-5, today a reel's) to photos and videos, inside the outbox. That is a backlog
 entry of its own.
 
+### A post edit and a post delete are owed writes (1.12.6)
+
+Both ride the durable owed-writes base (`utils/chat/owedWrites.ts`), the path the reactions, votes and
+comment writes already take: `posts/postChangeWritesOwed.ts` (charter 2: what the member typed is never lost).
+
+- **Delete** (`post-delete`, target the post id): the tap is confirmed (`postDeletion.ts`), then owed and
+  attempted at once. With no network it is kept; the card goes off the list at once (and again after a
+  kill: `PostCard` takes a card off whose delete is owed) and the delete is sent at the reconnect. A post
+  already gone answers 404, a SETTLED delete, so a replay lands once. Taking a delete forgets what was owed for
+  the post (an edit, a reaction, a vote). A server refusal (403) is told by the handler and the post stays.
+- **Edit** (`post-edit`, latest wins per post): only an edit that adds NO new file is owed; a file is a blob and
+  rides the publish queue. The whole edit travels with `base` (what it started from): the server answers
+  `POST_EDIT_STALE` (409) for a post that changed meanwhile, so an offline edit never overwrites a newer one.
+  A live form that is refused stays open on the text with the server's reason; a refusal at a replay is a toast
+  carrying the typed text. While owed, the card shows the new text and media over the served copy
+  (`applyOwedEditToPost`) and, offline, says the edit is kept. The answer reaches every card on the post bus
+  (`postEdit.ts`), as a queued edit's does.
+
+Same pattern for the profile bio (`profile/profileBioWritesOwed.ts`; `updateMyProfile` now throws a typed
+`ApiRefusalError`, so a 400 is a verdict and a 503 is not).
+
 ## The header's Publish and search are commands, stripped BEFORE they act (2026-10-28)
 
 The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish). The feed strips the parameter with a `goto(..., { replace: true })`, so no

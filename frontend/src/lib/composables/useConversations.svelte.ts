@@ -118,6 +118,7 @@ import { hideUnopenable } from '$lib/utils/chat/noHolder.svelte';
 import { captureGroupReadyAnnouncer } from '$lib/utils/chat/groupReadyAnnouncer';
 import {
   findConversationKeyByGroupId,
+  deriveConversationIdentity,
   findSelfConversation,
   loadExistingConversations,
   purgeConversation,
@@ -202,7 +203,7 @@ import {
   type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
-import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import { HOLDING_UNKNOWN, mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
 import type { FcmCacheInjection } from '$lib/utils/chat/fcmCache';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
@@ -2060,6 +2061,8 @@ export function useConversations() {
   async function drawPushedMessages(
     input: {
       userId: string;
+      /** The store a stored row of the target is read from (reading storage is not trusting the push). */
+      storage?: IStorage;
       isSessionUp: () => boolean;
       owner?: number;
       isCurrent?: () => boolean;
@@ -2093,11 +2096,48 @@ export function useConversations() {
     const mine = taken.messages.filter((msg) => msg.conversationId === targetId);
     if (mine.length === 0) return;
     const hadRow = conversations.has(targetId);
+    // THE STORED ROW SPEAKS FIRST: with one, the row is drawn as it is stored (its type and name), not
+    // from the push's flag; with none, no MLS service is asked before the session, so a direct
+    // placeholder is drawn NEUTRAL until the tree decides.
+    let placeholders = taken.placeholders;
+    let holds = HOLDING_UNKNOWN;
+    if (!hadRow && input.storage) {
+      const stored = await input.storage.getConversation(targetId).catch((e: unknown) => {
+        input.log(
+          `[LANDING_PREVIEW] stored row of ${targetId.slice(0, 8)} unreadable: ${String(e)}`
+        );
+        return null;
+      });
+      if (stored) {
+        const identity = deriveConversationIdentity(stored.name, input.userId, targetId);
+        placeholders = new SvelteMap(taken.placeholders).set(targetId, {
+          conversationType: identity.conversationType,
+          contactName: identity.contactName,
+          ...(identity.directPeerId ? { directPeerId: identity.directPeerId } : {}),
+          name: stored.name,
+          updatedAt: stored.updatedAt,
+        });
+        holds = () => false;
+      }
+      // THE READ WAS AN AWAIT: the login may have ended (a discard already ran) or the landing been
+      // left meanwhile, and a merge now would put decrypted plaintext back with nobody to remove it.
+      if (
+        (input.isCurrent && !input.isCurrent()) ||
+        notifNav.pending !== targetId ||
+        conversations.has(targetId)
+      ) {
+        input.log(
+          `[LANDING_PREVIEW] ${targetId.slice(0, 8)} pushed message(s) not drawn: the login or the landing moved on while the stored row was read`
+        );
+        return;
+      }
+    }
     const merged = mergeFcmMessagesIntoConversations(
       mine,
       conversations as Map<string, Conversation>,
       input.userId,
-      taken.placeholders
+      placeholders,
+      holds
     );
     if (!hadRow && conversations.has(targetId) && !input.isSessionUp()) {
       landingPreviewKey = targetId;
