@@ -497,6 +497,12 @@ export interface AssociationCalendarEvent {
   participationMode?: 'none' | 'simple' | 'form';
   /** The seat limit of "simple" mode, or null. */
   participantLimit?: number | null;
+  /**
+   * Opaque digest the SERVER computes of what deleting the event would cascade to (registrations and
+   * per-session changes). An owed delete names it, and the server refuses the delete if it moved.
+   * Absent from an older server or a saved copy of one.
+   */
+  registrationMarker?: string;
   /** Poster/banner image URL (public, served via media-service). */
   imageUrl: string | null;
   /** The ACCEPTED co-organisers (D39); one asked and not yet answering is not here. */
@@ -1210,9 +1216,9 @@ export async function getEventWriteSide(
 }
 
 /**
- * What an owed (offline) event delete was confirmed on: the event as the member saw it and the instant
- * they confirmed. The server refuses it (409 `EVENT_DELETE_STALE`) when the event changed or a
- * registration or session change was created since. A direct delete sends none.
+ * What an owed (offline) event delete was confirmed on: the event as the member saw it and the
+ * registration marker the SERVER served with it (never a device time). The server refuses it (409
+ * `EVENT_DELETE_STALE`) when the event changed or the marker moved. A direct delete sends none.
  */
 export interface EventDeleteBase {
   title: string;
@@ -1220,7 +1226,7 @@ export interface EventDeleteBase {
   startsAt: string;
   endsAt?: string | null;
   kind?: string;
-  at: string;
+  marker: string;
 }
 
 export async function deleteAssociationCalendarEvent(

@@ -458,9 +458,10 @@ export class EventDeleteBaseDto {
   @IsEnum(AssociationCalendarEventKind)
   kind?: AssociationCalendarEventKind;
 
-  /** The instant the member confirmed, on their device. */
-  @IsDateString()
-  at!: string;
+  /** The registration marker the server served with the event (`registrationMarkers`); '' if none. */
+  @IsString()
+  @MaxLength(100)
+  marker!: string;
 }
 
 /** Body of an owed (offline) event delete; a direct delete sends none. */

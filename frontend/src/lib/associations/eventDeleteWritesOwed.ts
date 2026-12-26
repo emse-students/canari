@@ -6,16 +6,17 @@
  *
  * AN OWED DELETE CARRIES A BASE (charter principle 2: the essential is never lost). The server's delete
  * cascades to the registrations and per-session changes of the event, and an offline tap replays hours
- * or days later, so the delete names the event as the member saw it plus the instant they confirmed
- * (`event-delete-base.ts` in the social service). The server refuses it with a typed 409
- * `EVENT_DELETE_STALE` when the event changed or a registration or session change was created since;
+ * or days later, so the delete names the event as the member saw it plus the registration marker the
+ * SERVER served with it - never a device time (`event-delete-base.ts` in the social service). The
+ * server refuses it with a typed 409 `EVENT_DELETE_STALE` when the event changed or the marker moved;
  * that ends the entry, the agenda reloads (the event is back) and the member is told it changed
  * meanwhile and may delete it again. A direct online delete carries no base (it sees the event now).
  * The server's permission and co-organiser answers also decide at replay; any refusal is told.
  *
  * WHILE OWED the event stays in the agenda, labelled "deletion pending" ({@link markOwedEventDeletes}):
  * hiding it would leave a delete stuck on a down server invisible with no way out. Tapping delete on
- * it again re-owes it (latest wins) from a fresh base.
+ * it again retries the SAME entry (the agenda shows the label in the title, so a new base read from
+ * the screen would be wrong: the first confirmation is the truthful one).
  */
 import { deleteAssociationCalendarEvent, type EventDeleteBase } from '$lib/associations/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
@@ -27,6 +28,7 @@ import {
   isOwedEntryCurrent,
   isTerminalRefusal,
   isWriteOwed,
+  listOwedWrites,
   oweAndSend,
   type OwedWrite,
   type SetWriteResult,
@@ -91,7 +93,7 @@ export async function deliverEventDelete(entry: OwedWrite, userId: string): Prom
 
 /**
  * The admin confirmed a delete: what was owed for the event before (an edit) is forgotten, then the
- * delete is owed from a base read NOW and attempted. `sent` and `pending` both mean it is as good as gone.
+ * delete is owed on the event as the agenda showed it and attempted. `sent` and `pending` both mean it is as good as gone.
  */
 export function tapEventDelete(
   userId: string,
@@ -103,22 +105,36 @@ export function tapEventDelete(
     startsAt: string;
     endsAt?: string | null;
     kind?: string;
+    /** The marker the server served with the event; absent = the server refuses the replay. */
+    registrationMarker?: string;
   }
 ): Promise<SetWriteResult> {
   forgetOwedWrite(userId, OWED_EVENT_EDIT_KIND, event.id);
+  const target = targetOf(event.associationId, event.id);
+  const owed = listOwedWrites(userId).find(
+    (e) => e.kind === OWED_EVENT_DELETE && e.target === target
+  );
+  if (owed) {
+    console.log(`[EVENT-OWED] ${owed.key}: already owed - retried as confirmed`);
+    return oweAndSend(userId, {
+      kind: OWED_EVENT_DELETE,
+      target,
+      payload: owed.payload,
+    });
+  }
   const base: EventDeleteBase = {
     title: event.title,
     description: event.description ?? null,
     startsAt: event.startsAt,
     endsAt: event.endsAt ?? null,
     ...(event.kind ? { kind: event.kind } : {}),
-    at: new Date().toISOString(),
+    marker: event.registrationMarker ?? '',
   };
   const clientId = crypto.randomUUID();
   waiting.add(clientId);
   return oweAndSend(userId, {
     kind: OWED_EVENT_DELETE,
-    target: targetOf(event.associationId, event.id),
+    target,
     clientId,
     payload: {
       associationId: event.associationId,

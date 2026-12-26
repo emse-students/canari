@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ConflictException, Logger } from '@nestjs/common';
 import type { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
 
@@ -7,9 +8,10 @@ const logger = new Logger('EventDeleteBase');
 export const EVENT_DELETE_STALE = 'EVENT_DELETE_STALE';
 
 /**
- * What an owed (offline) delete started from: the event as the member saw it when they confirmed,
- * and `at`, the instant they confirmed (an ISO date, the CLIENT's clock: a skew only ever errs toward
- * a spurious refusal when the device is behind, and a registration within the skew when it is ahead).
+ * What an owed (offline) delete was confirmed on: the event as the member saw it, and `marker`, the
+ * {@link registrationMarkers registration marker} the SERVER served with that event. No device clock
+ * is part of it: a marker the server computes now either equals the one it served or it does not.
+ * An event read from a server that served none carries an empty marker and is refused (the safe side).
  */
 export interface EventDeleteBase {
   title: string;
@@ -17,15 +19,7 @@ export interface EventDeleteBase {
   startsAt: string;
   endsAt?: string | null;
   kind?: string;
-  at: string;
-}
-
-/** What the database holds that a delete would destroy and the member did not see. */
-export interface EventDeleteFacts {
-  /** `event_participants` rows (registrations, reminder choices) created after `base.at`. */
-  participantsSince: number;
-  /** Per-session changes (`association_calendar_event_exceptions`) created after `base.at`. */
-  exceptionsSince: number;
+  marker: string;
 }
 
 const MINUTE_MS = 60_000;
@@ -35,10 +29,44 @@ const minute = (v: Date | string | null | undefined): number | null => {
   return Number.isNaN(t) ? null : Math.floor(t / MINUTE_MS);
 };
 
-/** The instant `base.at` names, or null when it does not parse (then every row counts as newer). */
-export function baseInstant(base: EventDeleteBase): Date | null {
-  const d = new Date(base.at);
-  return Number.isNaN(d.getTime()) ? null : d;
+/** The raw query function of a repository (`Repository.query`). */
+export type RawQuery = (sql: string, params: unknown[]) => Promise<unknown[]>;
+
+/**
+ * THE REGISTRATION MARKER of each event: what its delete would cascade to (migrations 249, 250),
+ * summarised as a short hash of `<participants>.<newest>:<exceptions>.<newest>` - a count and the newest creation
+ * instant (epoch ms, as the DATABASE read it) of the event's `event_participants` rows and of its
+ * per-session changes. A registration that arrives changes the count and the newest instant, and a
+ * leave followed by a join changes the newest one, so the marker moves whatever the device clock
+ * says. Served with the event in the feeds and recomputed by the guard: one aggregate per table for
+ * a whole page of events.
+ */
+export async function registrationMarkers(
+  query: RawQuery,
+  eventIds: string[]
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (eventIds.length === 0) return out;
+  const part = (await query(
+    `SELECT "eventId" AS id, count(*)::text AS n,
+            coalesce(floor(extract(epoch FROM max("createdAt")) * 1000)::bigint::text, '0') AS newest
+       FROM event_participants WHERE "eventId" = ANY($1::uuid[]) GROUP BY "eventId"`,
+    [eventIds]
+  )) as { id: string; n: string; newest: string }[];
+  const exc = (await query(
+    `SELECT event_id AS id, count(*)::text AS n,
+            coalesce(floor(extract(epoch FROM max(created_at)) * 1000)::bigint::text, '0') AS newest
+       FROM association_calendar_event_exceptions WHERE event_id = ANY($1::uuid[]) GROUP BY event_id`,
+    [eventIds]
+  )) as { id: string; n: string; newest: string }[];
+  const p = new Map(part.map((r) => [r.id, `${r.n}.${r.newest}`]));
+  const x = new Map(exc.map((r) => [r.id, `${r.n}.${r.newest}`]));
+  // OPAQUE: the feeds are readable by anyone who sees the event, and the counts are not theirs to read.
+  for (const id of eventIds) {
+    const digest = `${p.get(id) ?? '0.0'}:${x.get(id) ?? '0.0'}`;
+    out.set(id, createHash('sha256').update(digest).digest('hex').slice(0, 16));
+  }
+  return out;
 }
 
 /**
@@ -46,10 +74,10 @@ export function baseInstant(base: EventDeleteBase): Date | null {
  * registrations and the per-session exceptions of the event (migrations 249 and 250), and an offline
  * tap can be replayed days later: a registration made, or an edit done, after the member confirmed
  * would go with it. A delete carrying a `base` is therefore refused with a typed 409 when the event
- * no longer holds the fields it was confirmed on, or when a registration or a session change was
- * created after `base.at`. No payment or ticket hangs off an event row (a form's answers live in the
- * form), so those two are everything the cascade takes. A delete with no base (a direct, online tap)
- * is unaffected. The caller reads {@link EventDeleteFacts} BEFORE any mutation.
+ * no longer holds the fields it was confirmed on, or when its {@link registrationMarkers marker} is no
+ * longer the one the server served. No payment or ticket hangs off an event row (a form's answers live
+ * in the form), so those two are everything the cascade takes. A delete with no base (a direct,
+ * online tap) is unaffected. The caller computes `currentMarker` BEFORE any mutation.
  *
  * @throws ConflictException `EVENT_DELETE_STALE`.
  */
@@ -59,7 +87,7 @@ export function assertEventDeleteBase(
     'id' | 'title' | 'description' | 'startsAt' | 'endsAt' | 'kind'
   >,
   base: EventDeleteBase | undefined,
-  facts: EventDeleteFacts
+  currentMarker: string
 ): void {
   if (!base) return;
   const stale: string[] = [];
@@ -73,8 +101,8 @@ export function assertEventDeleteBase(
   if (minute(ev.startsAt) !== minute(base.startsAt)) stale.push('startsAt');
   if (base.endsAt !== undefined && minute(ev.endsAt) !== minute(base.endsAt)) stale.push('endsAt');
   if (base.kind !== undefined && ev.kind !== base.kind) stale.push('kind');
-  if (facts.participantsSince > 0) stale.push('registrations');
-  if (facts.exceptionsSince > 0) stale.push('sessions');
+  // An empty marker (an event read from a server that served none) never equals a computed one.
+  if (base.marker !== currentMarker) stale.push('registrations-or-sessions');
   if (stale.length === 0) return;
   logger.warn(
     `[DELETE-OWED] event ${ev.id.slice(0, 8)} changed since the owed delete was confirmed (${stale.join(',')})`

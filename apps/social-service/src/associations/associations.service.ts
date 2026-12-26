@@ -342,7 +342,11 @@ import { announceOpeningToFollowers } from '../openings/opening-reminders';
 import { type PublicMember, publicMemberAvatarUrl } from '../public/public-member';
 import type { NotificationType } from '../push/notification-client-floor';
 import { associationRefusal } from '../common/association-refusal-codes';
-import { assertEventDeleteBase, baseInstant, type EventDeleteBase } from './event-delete-base';
+import {
+  assertEventDeleteBase,
+  registrationMarkers,
+  type EventDeleteBase,
+} from './event-delete-base';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
 import { refusalBody } from '../common/refusal-body';
 import {
@@ -3593,10 +3597,12 @@ export class AssociationsService {
     const rows = await qb.getMany();
     const coOwnerMap = await this.batchLoadCoOwners(rows.map((r) => r.id));
     const ownerById = await this.batchLoadEventOwners(rows.map((r) => r.associationId));
+    const markers = await this.loadRegistrationMarkers(rows.map((r) => r.id));
     const serialized = rows.map((e) => {
       const owner = ownerById.get(e.associationId);
       return {
         ...this.serializeCalendarEvent(e, coOwnerMap.get(e.id) ?? []),
+        registrationMarker: markers.get(e.id) ?? '',
         associationName: owner?.name ?? '',
         associationSlug: owner?.slug ?? '',
         associationColor: owner?.color ?? null,
@@ -4750,6 +4756,7 @@ export class AssociationsService {
     const movesByEvent = await this.loadSeriesExceptions(
       rows.filter((r: Record<string, unknown>) => r.recurrence).map((r) => r.id as string)
     );
+    const markers = await this.loadRegistrationMarkers(rows.map((r) => r.id as string));
     const serialized = rows.map((r: Record<string, unknown>) => {
       const base = this.serializeCalendarEvent({
         id: r.id as string,
@@ -4782,6 +4789,7 @@ export class AssociationsService {
       });
       return {
         ...base,
+        registrationMarker: markers.get(r.id as string) ?? '',
         associationName: this.rawQueryString(r.associationName),
         associationSlug: this.rawQueryString(r.associationSlug),
         associationColor: (r.associationColor as string | null) ?? null,
@@ -5091,6 +5099,7 @@ export class AssociationsService {
       rows.map((r: Record<string, unknown>) => r.id as string)
     );
 
+    const markers = await this.loadRegistrationMarkers(rows.map((r) => r.id as string));
     const serialized = rows.map((r: Record<string, unknown>) => {
       const base = this.serializeCalendarEvent(
         {
@@ -5127,6 +5136,7 @@ export class AssociationsService {
       );
       return {
         ...base,
+        registrationMarker: markers.get(r.id as string) ?? '',
         associationName: this.rawQueryString(r.associationName),
         associationSlug: this.rawQueryString(r.associationSlug),
         associationColor: (r.associationColor as string | null) ?? null,
@@ -6539,8 +6549,7 @@ ${rejectionReason}`
       if (!ev) throw new NotFoundException(eventNotFoundBody());
       const targetAssocId = ev.associationId;
       const title = ev.title;
-      await this.assertOwedDeleteStillTrue(ev, callerOpts?.base);
-      await this.calendarRepo.delete({ id: eventId });
+      await this.deleteEventRow(ev, callerOpts?.base);
       await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Told whatever the status READ above: the row was read unlocked, so a demotion committed
       // since would make "it was not pending" a guess - and a deletion is rare.
@@ -6566,8 +6575,7 @@ ${rejectionReason}`
         );
         throw partnerOrganiserOnlyRefusal('delete');
       }
-      await this.assertOwedDeleteStillTrue(ev, callerOpts?.base);
-      await this.calendarRepo.delete({ id: eventId });
+      await this.deleteEventRow(ev, callerOpts?.base);
       await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Whatever the status read above, as for a cross-association deletion.
       void this.tellAdminQueues({ queue: 'agenda', associationId: ev.associationId });
@@ -6579,29 +6587,33 @@ ${rejectionReason}`
   }
 
   /**
-   * The guard of an owed delete (`event-delete-base.ts`): reads what the cascade would take that
-   * was created after the member confirmed, then refuses a stale base. No base, no read.
+   * The registration marker of each event (`registrationMarkers`), served with the event in the
+   * feeds so an offline delete can name the state it was confirmed on without any device clock.
    */
-  private async assertOwedDeleteStillTrue(
+  private loadRegistrationMarkers(eventIds: string[]): Promise<Map<string, string>> {
+    return registrationMarkers((sql, params) => this.calendarRepo.query(sql, params), eventIds);
+  }
+
+  /**
+   * Deletes the event row. A delete naming a `base` (an owed one, replayed later) runs in ONE
+   * transaction that first takes the event's row lock - the lock every registration insert takes
+   * (migration 250) - then computes the registration marker and refuses a stale base
+   * (`event-delete-base.ts`), so no registration can slip in between the check and the cascade.
+   */
+  private async deleteEventRow(
     ev: AssociationCalendarEvent,
     base: EventDeleteBase | undefined
   ): Promise<void> {
-    if (!base) return;
+    if (!base) {
+      await this.calendarRepo.delete({ id: ev.id });
+      return;
+    }
     this.logger.debug(`[DELETE-OWED] guarding the delete of ${sanitizeLog(ev.id.slice(0, 8))}`);
-    const at = baseInstant(base);
-    // A date that does not parse names no moment: every row counts as newer, the safe side.
-    const since = at ?? new Date(0);
-    const [p] = (await this.calendarRepo.query(
-      `SELECT count(*)::int AS n FROM event_participants WHERE "eventId" = $1 AND "createdAt" > $2`,
-      [ev.id, since]
-    )) as { n: number }[];
-    const [x] = (await this.calendarRepo.query(
-      `SELECT count(*)::int AS n FROM association_calendar_event_exceptions WHERE event_id = $1 AND created_at > $2`,
-      [ev.id, since]
-    )) as { n: number }[];
-    assertEventDeleteBase(ev, base, {
-      participantsSince: p?.n ?? 0,
-      exceptionsSince: x?.n ?? 0,
+    await this.calendarRepo.manager.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM association_calendar_events WHERE id = $1 FOR UPDATE`, [ev.id]);
+      const markers = await registrationMarkers((sql, params) => tx.query(sql, params), [ev.id]);
+      assertEventDeleteBase(ev, base, markers.get(ev.id) ?? '');
+      await tx.delete(AssociationCalendarEvent, { id: ev.id });
     });
   }
 

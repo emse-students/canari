@@ -219,6 +219,7 @@ describe('reading a neutral event', () => {
     const calendarRepo = {
       createQueryBuilder: jest.fn(() => qb),
       manager: { query: jest.fn(async () => []) },
+      query: jest.fn(async () => []), // the registration markers served with each event
     };
     return construct({ assoRepo, memberRepo, calendarRepo });
   }

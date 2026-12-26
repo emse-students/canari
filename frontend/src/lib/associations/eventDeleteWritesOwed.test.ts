@@ -120,13 +120,32 @@ describe('an event delete tapped with no network', () => {
 
   it('a REPLAY sends the base (the event as seen and when confirmed), the live tap none', async () => {
     h.deleteEvent.mockImplementationOnce(unreachable);
-    await tapEventDelete(ME, { ...ev, description: 'd', kind: 'event' });
+    await tapEventDelete(ME, {
+      ...ev,
+      description: 'd',
+      kind: 'event',
+      registrationMarker: 'abc123',
+    });
     expect(h.deleteEvent.mock.calls[0][2]).toBeUndefined();
     h.deleteEvent.mockResolvedValue({ ok: true });
     await flushOwedWrites(ME, 'reconnect');
     const base = h.deleteEvent.mock.calls[1][2];
     expect(base).toMatchObject({ title: 'Soiree', description: 'd', startsAt: ev.startsAt });
-    expect(Number.isNaN(Date.parse(base.at))).toBe(false);
+    // The marker is the one the SERVER served; no device time is part of the base.
+    expect(base.marker).toBe('abc123');
+    expect(Object.keys(base)).not.toContain('at');
+  });
+
+  it('a second tap on an event already owed retries the first confirmation, not the labelled title', async () => {
+    h.deleteEvent.mockImplementation(unreachable);
+    await tapEventDelete(ME, { ...ev, registrationMarker: 'm1' });
+    const labelled = markOwedEventDeletes([{ ...ev, registrationMarker: 'm2' }])[0];
+    expect(labelled.title).not.toBe('Soiree');
+    await tapEventDelete(ME, labelled);
+    await flushOwedWrites(ME, 'reconnect');
+    const base = h.deleteEvent.mock.calls.at(-1)![2];
+    expect(base).toMatchObject({ title: 'Soiree', marker: 'm1' });
+    expect(listOwedWrites(ME)).toHaveLength(1);
   });
 
   it('a stale refusal (typed 409) is told as "changed meanwhile", drops the entry and reloads the agenda', async () => {
