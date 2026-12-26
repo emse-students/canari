@@ -13,8 +13,7 @@ label ([homonyms](../association-homonyms.md)) and association creation requests
 ([requests](../association-creation-requests.md)). The campus and formation settings are in flight in #5330 (WP-D1b).
 **Left, decided, each owner's-yes or held-migration work:** the community journal below; of the reform
 ([reform](../spaces-and-audiences-reform.md)) WP-E (events per
-slice, held migration) and WP-R5's `openedAt` drop. Two points of the community journal are open, in
-[open-questions](../open-questions.md#the-community-journal-places-and-readers-open-2026-12-25).
+slice, held migration) and WP-R5's `openedAt` drop. The community journal is decided down to its readers and retention ([decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)): migration 251, held, buildable as written there.
 
 ### CanaReels sent to community salons (RC-8): the salon send path and the salon rows of "Envoyer à..."
 
@@ -49,7 +48,7 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
-**Decided by the owner, 2026-12-06** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
+**Decided by the owner, 2026-12-06; readers (current moderators only) and retention (90 days) 2026-12-25, [decision](../decisions/2026-12-25/community-moderation-journal-readers-and-retention.md)** ([open-questions](../open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)): yes, a journal per community that its co-moderators read (decision 13 of [moderation-authority](../moderation-authority.md#the-journal-and-the-notice)).
 
 Build: a community's nickname clears and message removals are journaled, for the community's own moderators to read, which needs a place kind the journal does not have (a community) and a fourth peer set (its moderators). Sits beside [the peers' journal](../moderation-and-blocking.md#the-moderation-journal-decision-13). A migration, so held for the owner's approval line unless the lead's delegation covers it.
 

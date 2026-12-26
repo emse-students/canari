@@ -36,6 +36,7 @@ import {
   readerSpaces,
   type SpacePair,
 } from './reader-spaces';
+import { associationVisibleTo } from './viewer-visibility';
 import { FollowRequestsService } from '../follows/follow-requests.service';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -687,6 +688,17 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
     expect(await seen('staffGa')).toEqual([]);
     expect(await seen('alumniSe')).toEqual([]);
     expect(await seen('icmSe')).toEqual(['Inst', 'Plain']);
+    // The WRITE paths the door opens ask this same predicate for ONE row by its id:
+    // PartnershipsService.claimCard and BookingsService's space gate (assertSpaceVisible) both call
+    // associationVisibleTo, so staff of the reached campus may claim and book, other staff may not.
+    const manager = {
+      query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+    };
+    expect(await associationVisibleTo(manager, INST, 'staff')).toBe(true);
+    expect(await associationVisibleTo(manager, INST, 'staffGa')).toBe(false);
+    expect(await associationVisibleTo(manager, INST, 'alumniSe')).toBe(false);
+    // The door never opens an ordinary association with the same rules to staff.
+    expect(await associationVisibleTo(manager, ORDINARY, 'staff')).toBe(false);
     // The door shrinks with the rules: narrow the institution to Gardanne and the campus is gone.
     await client.query(
       `UPDATE association_audiences SET campus = 'gardanne' WHERE "associationId" = $1`,

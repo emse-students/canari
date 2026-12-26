@@ -188,6 +188,12 @@ its own audience rules reach.
   and `liveVisibleToViewerSql`: the directory, the shop, the partnerships, the association booking spaces, the
   bell-row gates and the institution's lives. `associationVisibleToUserSql` without it (who is notified, who is
   suggested an association) is untouched, so the door lists and sells, it never pushes.
+- **The write paths it opens**: `PartnershipsService.claimCard` and the bookings space gate (`book`,
+  `assertSpaceVisible`) both ask `associationVisibleTo`, so staff of a reached campus may claim a card and
+  book on the institution, staff of another campus may not (an integration case pins both). A space's own
+  audience condition and a card's `membersOnly` still apply after it.
+- **The `booking_open` bell-row gate** (`bell-row-gates.ts`) now passes for such staff, but it only filters rows
+  already addressed to followers, so it opens nothing new: no notification is created for them.
 - **Legacy no-reach posts and events** still open nothing through the per-item door (their readers are what they
   were); only the association-level surfaces widened.
 - **Proof**: `reader-spaces.spec.ts` (the door is on the viewer predicates and on no other; removing the disjunct
