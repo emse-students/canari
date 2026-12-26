@@ -3076,10 +3076,65 @@ describe('requestReAdd - a self group ("Mes notes") the server labels for this a
       lifecycle: 'pending',
     });
     // Asked as a new person too: a tree with no leaf of this account is never joined by its own commit.
-    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
+    // And only on a tree that is this account's alone: the label decides nothing.
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', {
+      ...GROUP_DOOR,
+      onlyThisUser: 'ask',
+    });
     expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledWith('g1', {
       selfJoinIfNobody: true,
     });
+  });
+
+  it('a label on a tree holding a leaf of someone else is not joined: the row becomes a group and is not asked again', async () => {
+    // The server relabelled a FOREIGN group "Mes notes": the join reads the GroupInfo tree and
+    // refuses (`not_own_tree`) before building anything. Nobody is asked, and a second pass does not
+    // even fetch the group again on the label.
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'not_own_tree' });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.conversations.get('g1')).toMatchObject({
+      conversationType: 'group',
+      lifecycle: 'pending',
+    });
+    expect(deps.saveConversation).toHaveBeenCalledWith('g1');
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledTimes(1);
+  });
+
+  it('the D1 self-join reads the same refusal: nothing joined, row re-typed', async () => {
+    const deps = selfDeps(vi.fn().mockResolvedValue([{ userId: 'user-a' }]));
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValueOnce({ joined: false, reason: 'further_device' })
+      .mockResolvedValueOnce({ joined: false, reason: 'not_own_tree' });
+    deps.mlsService.sendWelcomeRequest = vi
+      .fn()
+      .mockResolvedValue({ status: 'stored', selfJoin: true });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.externalJoin).toHaveBeenNthCalledWith(2, 'g1', {
+      welcomeOwed: 'ask',
+      asANewPerson: 'ask',
+      onlyThisUser: 'ask',
+    });
+    expect(deps.conversations.get('g1')).toMatchObject({ conversationType: 'group' });
+  });
+
+  it('an ordinary group join never asks for the own-tree check', async () => {
+    const deps = makeDeps();
+    deps.mlsService.externalJoin = vi
+      .fn()
+      .mockResolvedValue({ joined: false, reason: 'further_device' });
+    await requestReAdd('g1', deps);
+    expect(deps.mlsService.externalJoin).toHaveBeenCalledWith('g1', GROUP_DOOR);
   });
 
   it('a label on a tree holding no leaf of this account builds no commit of its own', async () => {

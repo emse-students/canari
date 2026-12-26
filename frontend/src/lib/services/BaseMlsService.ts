@@ -276,7 +276,7 @@ import {
   stagePendingHistoryMarks,
 } from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
-import { deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { deviceIdOfLeaf, treeIsOnlyUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import {
   KEPT_FRAME_FAILURES_ACCUSED,
   UnhandleableFrameError,
@@ -8005,6 +8005,9 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract joinByExternalCommit(
     groupInfoBytes: Uint8Array
   ): Promise<{ groupId: string; commit: Uint8Array }>;
+  /** Every leaf identity (`userId:deviceId`) of the tree a served GroupInfo carries, in leaf order,
+   *  read before any commit is built. An unreadable credential is the empty string (names nobody). */
+  protected abstract externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]>;
   /** What an external commit on this GroupInfo would bring in, read off its tree: this device's
    *  own leaf, a FURTHER DEVICE OF A MEMBER, or a user holding no leaf ({@link ExternalJoinStanding}). */
   protected abstract externalJoinStandingIn(
@@ -11039,7 +11042,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async externalJoin(
     groupId: string,
-    opts: { asAFurtherDevice?: 'ask'; asANewPerson?: 'ask'; welcomeOwed?: 'ask' } = {}
+    opts: {
+      asAFurtherDevice?: 'ask';
+      asANewPerson?: 'ask';
+      welcomeOwed?: 'ask';
+      onlyThisUser?: 'ask';
+    } = {}
   ): Promise<ExternalJoinOutcome> {
     // AN EXTERNAL JOIN IS A COMMIT, so a follower tab refuses it as {@link runCommitTransaction}
     // does: the tree it would join into is a copy no disk and no other tab will follow.
@@ -11158,6 +11166,28 @@ export abstract class BaseMlsService implements IMlsService {
         // caller knows the conversation's kind, so only it asks: a 1:1's own peer IS the
         // conversation, and its entry stays legitimate.
         let enteringWithNoLeaf = false;
+        // "MES NOTES" IS JOINED ONLY ON THE TREE OF THE GROUPINFO IT WOULD BE BUILT ON, never on the
+        // server's label (`onlyThisUser: 'ask'`, the caller's word for a group labelled self): a tree
+        // with a leaf that is not this account's is refused BEFORE anything is built, whatever door
+        // the rest of this block would have chosen. The same bytes the commit consumes, so the
+        // check cannot be answered differently from the join.
+        if (opts.onlyThisUser === 'ask') {
+          let leaves: string[];
+          try {
+            leaves = await this.externalJoinTreeIdentitiesIn(fromBase64(gi.groupInfo));
+          } catch (e) {
+            console.warn(
+              `[MLS] externalJoin ${short}... the served tree could not be read to confirm the account's own group: ${String(e).slice(0, 120)}`
+            );
+            return { joined: false, reason: 'build_failed' };
+          }
+          if (!treeIsOnlyUser(leaves, this.userId)) {
+            console.warn(
+              `[MLS] externalJoin ${short}... labelled as the account's own group but its served tree holds ${leaves.length} leaf(s) that are not all this account's - not joined`
+            );
+            return { joined: false, reason: 'not_own_tree' };
+          }
+        }
         if (
           opts.asAFurtherDevice === 'ask' ||
           opts.asANewPerson === 'ask' ||

@@ -62,6 +62,7 @@ export const NATIVE_MLS_COMMANDS = {
   exporter_ratchet_tree: 'read',
   exporter_group_info: 'read',
   mls_external_join_standing: 'read',
+  mls_external_join_tree_identities: 'read',
   exporter_secret: 'read',
   exporter_secret_at_epoch: 'read',
   groupe_actif: 'read',

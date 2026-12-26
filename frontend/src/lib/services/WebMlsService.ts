@@ -1702,6 +1702,14 @@ export class WebMlsService extends BaseMlsService {
     return this.client.export_group_info(groupId) as Uint8Array;
   }
 
+  /** WASM client wrapper - `external_join_tree_identities`. */
+  protected async externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]> {
+    return Array.from(
+      this.client.external_join_tree_identities(groupInfoBytes) as ArrayLike<string>,
+      String
+    );
+  }
+
   /** WASM client wrapper - `external_join_standing`. */
   protected async externalJoinStandingIn(
     groupInfoBytes: Uint8Array

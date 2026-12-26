@@ -90,6 +90,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     forgetGroup: vi.fn(),
     // The door read off the served tree; asked only by a join passing `asAFurtherDevice: 'ask'`.
     externalJoinStandingIn: vi.fn().mockResolvedValue('own-leaf'),
+    // The leaves read off the served tree; asked only by a join passing `onlyThisUser: 'ask'`.
+    externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1']),
     ...keyPackageWaitFields(),
     ...overrides,
   };
@@ -604,6 +606,99 @@ describe('BaseMlsService.externalJoin', () => {
     expect(ctx.externalJoinStandingIn).toHaveBeenCalledWith(new Uint8Array([0]));
     expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
     expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+  });
+
+  // "MES NOTES" IS JOINED ON THE TREE, NEVER ON THE SERVER'S LABEL (`onlyThisUser: 'ask'`).
+  describe('a group the server labelled as the account own (onlyThisUser)', () => {
+    const selfOpts = { asAFurtherDevice: 'ask' as const, onlyThisUser: 'ask' as const };
+    const joinSelf = (ctx: unknown, groupId: string): Promise<ExternalJoinOutcome> =>
+      (
+        BaseMlsService.prototype.externalJoin as unknown as (
+          g: string,
+          o: typeof selfOpts
+        ) => Promise<ExternalJoinOutcome>
+      ).call(ctx, groupId, selfOpts);
+    const BASE = { groupInfo: 'AA==', baseEpoch: 5, activeEpoch: 5 };
+
+    it('is not joined when its served tree holds a leaf of someone else, and nothing is built', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const ctx = makeCtx({
+        externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1', 'other:dev-9']),
+      });
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+
+      expect(await joinSelf(ctx, 'g')).toEqual({ joined: false, reason: 'not_own_tree' });
+      expect(ctx.externalJoinTreeIdentitiesIn).toHaveBeenCalledWith(new Uint8Array([0]));
+      expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+      expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('is refused before the door is read: a foreign tree is never a "further device" either', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const ctx = makeCtx({
+        externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1', 'other:dev-9']),
+        externalJoinStandingIn: vi.fn().mockResolvedValue('further-device'),
+      });
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+
+      expect(await joinSelf(ctx, 'g')).toEqual({ joined: false, reason: 'not_own_tree' });
+      expect(ctx.externalJoinStandingIn).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('reads again on a retry, against the fresh GroupInfo', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const externalJoinTreeIdentitiesIn = vi
+        .fn()
+        .mockResolvedValueOnce(['u:dev-1'])
+        .mockResolvedValueOnce(['u:dev-1', 'other:dev-9']);
+      const ctx = makeCtx({ externalJoinTreeIdentitiesIn });
+      ctx.delivery.fetchGroupInfo
+        .mockResolvedValueOnce(BASE)
+        .mockResolvedValueOnce({ groupInfo: 'AQ==', baseEpoch: 6, activeEpoch: 6 });
+      ctx.delivery.submitCommit.mockResolvedValueOnce({
+        accepted: false,
+        reason: 'epoch_mismatch',
+        currentEpoch: 6,
+      });
+
+      expect(await joinSelf(ctx, 'g')).toEqual({ joined: false, reason: 'not_own_tree' });
+      expect(externalJoinTreeIdentitiesIn).toHaveBeenNthCalledWith(2, new Uint8Array([1]));
+      vi.restoreAllMocks();
+    });
+
+    it('is joined when every leaf is this account', async () => {
+      const ctx = makeCtx({
+        externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1', 'u:dev-2']),
+      });
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+      ctx.delivery.submitCommit.mockResolvedValue({ accepted: true, newEpoch: 6 });
+
+      expect(await joinSelf(ctx, 'g')).toEqual({ joined: true });
+      expect(ctx.joinByExternalCommit).toHaveBeenCalledTimes(1);
+    });
+
+    it('builds nothing when the tree cannot be read', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const ctx = makeCtx({
+        externalJoinTreeIdentitiesIn: vi.fn().mockRejectedValue(new Error('no tree')),
+      });
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+
+      expect(await joinSelf(ctx, 'g')).toEqual({ joined: false, reason: 'build_failed' });
+      expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('is not read for a join that did not ask (an ordinary conversation)', async () => {
+      const ctx = makeCtx();
+      ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+      ctx.delivery.submitCommit.mockResolvedValue({ accepted: true, newEpoch: 6 });
+
+      await joinAsking(ctx, 'g');
+      expect(ctx.externalJoinTreeIdentitiesIn).not.toHaveBeenCalled();
+    });
   });
 
   it('decides the door again on a retry, against the fresh GroupInfo', async () => {
