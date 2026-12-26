@@ -5,7 +5,7 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
  * (owner decision of 2026-12-05: a call answered on the native ring may connect before the app's
  * lock only once the PHONE is unlocked - "téléphone déverrouillé").
  *
- * - Android: `window.canariDeviceLock.unlockedAndActive()` (`MainActivity.DeviceLockBridge`):
+ * - Android: `window.canariDeviceLock.unlockedAndActive()` (`MainActivity.answerDeviceLock`, a Promise over the message port):
  *   `KeyguardManager.isDeviceLocked` is false and the activity is resumed.
  * - iOS: the `canariDeviceLock` reply handler (`canari_ios.mm`): `applicationState == Active` and
  *   `isProtectedDataAvailable`. A PushKit launch in the background, or a CallKit answer still on the

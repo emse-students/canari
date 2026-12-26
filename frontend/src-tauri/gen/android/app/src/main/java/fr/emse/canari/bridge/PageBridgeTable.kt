@@ -60,7 +60,8 @@ val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf(
 fun PageBridgeCall.matchesSignature(): Boolean {
     val types = PAGE_BRIDGE_METHODS[bridge]?.get(method) ?: return false
     if (args.length() != types.size) return false
-    if ((id != null) != ((bridge to method) in PAGE_BRIDGE_ASKS)) return false
+    val isAsk = (bridge to method) in PAGE_BRIDGE_ASKS
+    if ((id != null) != isAsk || (nonce != null) != isAsk) return false
     return types.withIndex().all { (i, t) ->
         when (t) {
             ArgType.STRING -> str(i) != null

@@ -56,6 +56,9 @@ function canariBridgesInstall(win, names) {
   if (win.top !== undefined && win.top !== win) return;
   var portSaid = false;
   var nextId = 1;
+  // Drawn once per DOCUMENT: ids restart at 1 in a reloaded page, so an answer addressed to the previous
+  // document must not settle this one's request. Sent with every ask, echoed by the shell.
+  var nonce = Math.floor(Math.random() * 2147483646) + 1;
   var pending = {};
 
   function port() {
@@ -74,7 +77,10 @@ function canariBridgesInstall(win, names) {
     var p = port();
     if (!p) return false;
     var message = { b: bridge, m: method, a: args };
-    if (id !== undefined) message.i = id;
+    if (id !== undefined) {
+      message.i = id;
+      message.n = nonce;
+    }
     try {
       p.postMessage(JSON.stringify(message));
       return true;
@@ -84,7 +90,11 @@ function canariBridgesInstall(win, names) {
     }
   }
 
-  win.__canariBridgeAnswer = function (id, value) {
+  win.__canariBridgeAnswer = function (id, answerNonce, value) {
+    if (answerNonce !== nonce) {
+      console.warn('[BRIDGE] an answer for another document was ignored');
+      return;
+    }
     var resolve = pending[id];
     if (!resolve) {
       console.warn('[BRIDGE] an answer arrived for no pending request ' + id);
