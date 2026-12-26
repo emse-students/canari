@@ -41,7 +41,6 @@ import {
   type PinProgressCallback,
 } from '$lib/utils/chat/pinChange';
 import { endIntoKeyRecovery, joinDeviceKeyLock } from '$lib/db/deviceKeyGate';
-import type { EarlyVault } from './unlockFacts';
 import { deriveDeviceKeyB64, isValidDeviceKeyB64 } from '$lib/crypto/deviceKey';
 import {
   HardwareKeyUnavailableError,
@@ -3730,8 +3729,7 @@ export async function verifyPinForHeldLockImpl(
 export async function nativeStorageLoginImpl(
   ctx: SessionContext,
   cb: ChatSessionCallbacks,
-  biometricConfigured?: boolean,
-  earlyVault?: Promise<EarlyVault>
+  biometricConfigured?: boolean
 ): Promise<boolean> {
   if (!isTauriRuntime()) return false;
 
@@ -3761,12 +3759,7 @@ export async function nativeStorageLoginImpl(
     const userId = ctx.getUserId();
     // Before the vault is read, for the reason `loginImpl` gives.
     joinDeviceKeyLock(userId);
-    // THE COLD START READ THE VAULT BESIDE ITS GATES (`unlockFacts.ts`): take that read when it was
-    // made, ask the vault now only when it was not (a read that says "not read" is the biometric
-    // answer, which cannot reach here with a configured flag false).
-    const early = earlyVault ? await earlyVault : null;
-    if (early?.read) appendLog('[PIN] Vault slot read ahead of the gates - using it');
-    const vaulted = early?.read ? early.value : await loadDeviceKey(userId);
+    const vaulted = await loadDeviceKey(userId);
     if (!vaulted) return await stayingSignedInWithoutVault(ctx, cb, userId);
     // Builds before the derivation existed stored the raw PIN under this key. Such a value can
     // never decrypt anything, so refuse the auto-login and let the PIN modal re-derive a real
