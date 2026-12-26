@@ -19,7 +19,6 @@
     listMyAssociations,
     listAssociationLinkCandidates,
     createAssociationCalendarEvent,
-    updateAssociationCalendarEvent,
     deleteAssociationCalendarEvent,
     hasPermissionFlag,
     findBdeAssociationWithFlag,
@@ -32,6 +31,8 @@
     listEventCoOrganisers,
     getEventWriteSide,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     isGlobalAdmin,
     isAssociationSuperAdmin,
@@ -756,10 +757,12 @@
     const target = values.targetAssociationId;
     if (editingEventId) {
       // The event keeps its owner, so the URL :id is the owning association.
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         target,
         editingEventId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        values.title
       );
     } else {
       // Proposer (a platform admin once seated): posts directly on the target association. BDE validator: posts through

@@ -17,6 +17,8 @@
     type AssociationCalendarFeedEvent,
     type AssociationLinkCandidates,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     buildIcsCalendar,
     downloadTextFile,
@@ -304,10 +306,12 @@
    */
   async function submitEvent(values: EventFormValues) {
     if (editingId) {
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         associationId,
         editingId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        values.title
       );
     } else {
       await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));

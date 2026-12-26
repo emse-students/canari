@@ -10000,5 +10000,7 @@
   "admin_assoc_requests_cancel": "Cancel",
   "notif_association_request_pending_text": "asks to create:",
   "notif_association_request_accepted_text": "Your creation request was accepted:",
-  "notif_association_request_refused_text": "Your creation request was refused:"
+  "notif_association_request_refused_text": "Your creation request was refused:",
+  "event_edit_owed": "Edit kept: it will be sent when the network is back.",
+  "event_edit_not_applied": "Your edit of the event \"{title}\" could not be applied."
 }

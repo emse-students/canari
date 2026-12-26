@@ -4,18 +4,18 @@ target: 1.12.6
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - an event create or edit and an association create or edit offline are told and kept as text only; the avatar upload is not queued (2026-11-30)
+### P2 - an event create and an association create or edit offline are told and kept as text only; the avatar upload is not queued (2026-11-30)
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 28, 36, 40). The post edit,
-the post delete and the bio edit are queued since 1.12.6 ([posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126), the bio in [offline](../offline.md)).
-What is left: the typed fields of the association create and edit forms are kept on the device
-(`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses save.
-
-**What a fix has to say**: an event create can carry a client id and a delete is idempotent, with the
-server's permission and co-organiser checks answering at replay (needs a server client-id column, so
-not code-only); an association create or edit needs the server's permission and uniqueness answers, so
-it keeps the draft and says "needs a connection". An avatar upload is a file and rides the resumable
-blob store.
+the post delete, the bio edit and the EVENT EDIT are queued since 1.12.6 (`associations/eventEditWritesOwed.ts`,
+kind `event-edit`, latest wins per event, the server's permission, co-organiser and reach checks answer
+at replay, a 404 is settled, a refusal is handed to the open form or told in a toast with the title; the
+post and bio in [posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126)
+and [offline](../offline.md)). What is left: an event CREATE (needs a client-id column on the server to be
+idempotent, so not code-only: a held migration), and the typed fields of the association create and edit
+forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses
+save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
+connection"). An avatar upload is a file and rides the resumable blob store.
 
 ### P3 - A leave made while the link is down loses its `memberLeft` notice for good (RM-8, 2026-10-25)
 
@@ -55,3 +55,5 @@ is still true on `main` ((b) and (d) shipped in 1.12.6, WP-HOLD-NOTHING in #2027
 Reading owed (prose, on the first alpha holding it): on the Mi 9T in airplane mode, (1) follow an association and kill the app, (2) open the bell and read its rows, (3) switch two notification categories off in the settings; reconnect each time and see the server hold the follow, the read rows (badge gone on the web too) and the latest set of categories, with "Tes choix seront enregistrés dès que la connexion revient" shown while owed.
 
 Reading owed (prose, on the first alpha holding the post and bio writes): on the Mi 9T in airplane mode, edit a post's text, delete another post, edit the bio, kill the app, reconnect, and see the server hold each (the deleted card gone, the edit shown, the bio saved).
+
+Reading owed (prose, on the first alpha holding the event edit): on the Mi 9T in airplane mode, edit the title of an event of an association agenda, save ("Modification conservee" shown), kill the app, reconnect, and see the server hold the new title; then do it as a member who lost the right meanwhile and see the toast naming the event.
