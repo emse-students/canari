@@ -71,3 +71,26 @@ export function assertEventEditBase(
     message: 'This event changed since you wrote this edit',
   });
 }
+
+/**
+ * AN OWED DATE NEVER MEETS A SERIES IT WAS NOT WRITTEN FOR. An event single when the form opened may
+ * have become a series before the replay; a PATCH with a date and no `recurrence` on a stored series
+ * touches the text only (`seriesDatesLocked`) and would answer 200 with the date dropped. An owed edit
+ * (it carries a `base`) in that case is the same typed 409 as any other changed state.
+ *
+ * @throws ConflictException `EVENT_EDIT_STALE` for an owed date sent to a stored series without its rule.
+ */
+export function assertOwedDateNotOnSeries(
+  ev: Pick<AssociationCalendarEvent, 'id'>,
+  isSeries: boolean,
+  dto: { base?: unknown; startsAt?: string; endsAt?: string; recurrence?: unknown }
+): void {
+  if (!dto.base || !isSeries || dto.recurrence !== undefined) return;
+  if (dto.startsAt === undefined && dto.endsAt === undefined) return;
+  logger.warn(`[EDIT-OWED] event ${ev.id.slice(0, 8)} became a series since the owed date edit`);
+  throw new ConflictException({
+    statusCode: 409,
+    code: EVENT_EDIT_STALE,
+    message: 'This event became a recurring series since you wrote this edit',
+  });
+}

@@ -124,4 +124,55 @@ describe('updateCalendarEvent - an owed edit written from a stale base', () => {
     });
     expect(saved[0]?.title).toBe('Soiree');
   });
+
+  it('is a 409 when the event became a series and a date is sent without its rule', async () => {
+    const { service, saved } = makeService({
+      recurrence: { intervalWeeks: 1, weekdays: [2], until: '2027-06-01' },
+    });
+    const err = await service
+      .updateCalendarEvent(
+        'asso-1',
+        'ev-1',
+        {
+          startsAt: '2026-10-07T18:00:00.000Z',
+          base: { startsAt: '2026-10-06T18:00:00.000Z' },
+        } as never,
+        { callerUserId: 'admin-1' }
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect((err as ConflictException).getResponse()).toMatchObject({ code: EVENT_EDIT_STALE });
+    expect(saved).toEqual([]);
+  });
+
+  it('still applies a text-only owed edit on a series', async () => {
+    const { service, saved } = makeService({
+      recurrence: { intervalWeeks: 1, weekdays: [2], until: '2027-06-01' },
+    });
+    await service.updateCalendarEvent(
+      'asso-1',
+      'ev-1',
+      { title: 'Soiree', base: { title: 'Gala' } } as never,
+      { callerUserId: 'admin-1' }
+    );
+    expect(saved[0]?.title).toBe('Soiree');
+  });
+
+  it('checks the base BEFORE the kind and before any date demotion', async () => {
+    const { service, saved } = makeService({});
+    const err = await service
+      .updateCalendarEvent(
+        'asso-1',
+        'ev-1',
+        {
+          kind: 'break',
+          startsAt: '2026-10-02T18:00:00.000Z',
+          base: { title: 'Not the title' },
+        } as never,
+        { callerUserId: 'admin-1', isGlobalAdmin: false }
+      )
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(saved).toEqual([]);
+  });
 });
