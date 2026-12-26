@@ -1367,8 +1367,6 @@ export class MessagingService {
     @InjectRepository(Group) private groupRepo: Repository<Group>,
     @InjectRepository(KeyPackage)
     private keyPackageRepo: Repository<KeyPackage>,
-    @InjectRepository(OneTimeKeyPackage)
-    private oneTimeKeyPackageRepo: Repository<OneTimeKeyPackage>,
     @InjectRepository(DeviceGroupMembership)
     private deviceGroupRepo: Repository<DeviceGroupMembership>,
     @InjectRepository(PushToken)

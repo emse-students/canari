@@ -351,3 +351,9 @@ The grid's four answers are in 4.1. The eight further questions, answered the sa
 
 **Release (owner, 2026-11-06): forms are the ABSOLUTE PRIORITY, and everything above ships in
 `1.6.6`, not `1.6.7`.**
+
+### Decided by the owner, 2026-12-25 (section 5 gaps)
+
+G-SEATS YES, G-DATEPRICE YES, G-PROMO NO (closed), G-DEPOSIT YES (a deposit, then the balance before a date; seat held
+from the deposit; no automatic cancellation): [decisions](decisions/2026-12-25/forms-seats-earlybird-instalments.md),
+design in [forms seats, early-bird and instalments](frontend/modules/forms-seats-earlybird-instalments.md).

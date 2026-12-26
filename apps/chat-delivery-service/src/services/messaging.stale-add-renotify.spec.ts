@@ -29,6 +29,7 @@ import { RENOTIFY_MAX_DEVICES } from '../utils/stale-add-renotify';
  */
 describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
   let service: MessagingService;
+  let queuedEpochs: jest.SpyInstance;
   let wake: jest.SpyInstance;
   const groupId = '00000000-0000-4000-8000-00000000c0a5';
   const refuser = { userId: 'uStale', deviceId: 'dStale' };
@@ -138,7 +139,7 @@ describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
     jest.spyOn(logger, 'warn').mockImplementation(() => {});
     jest.spyOn(logger, 'debug').mockImplementation(() => {});
     // No candidate has anything queued unless a test says so (the queue read is a query builder).
-    jest
+    queuedEpochs = jest
       .spyOn(service, 'queuedFrameEpochsOf')
       .mockResolvedValue({ count: 0, epochs: [], unreadable: 0 });
     // The provider accepts one push per woken device.
@@ -309,11 +310,10 @@ describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
   });
 
   it('skips a candidate whose own Add would strand its queue (the gate refuses it since #5267)', async () => {
-    const strand = (service.queuedFrameEpochsOf as jest.Mock).mockImplementation(
-      async (_g: string, u: string) =>
-        u === 'uCurrent'
-          ? { count: 1, epochs: [10], unreadable: 0 }
-          : { count: 0, epochs: [], unreadable: 0 }
+    const strand = queuedEpochs.mockImplementation(async (_g: string, u: string) =>
+      u === 'uCurrent'
+        ? { count: 1, epochs: [10], unreadable: 0 }
+        : { count: 0, epochs: [], unreadable: 0 }
     );
 
     const res = await run(12);
@@ -324,7 +324,7 @@ describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
   });
 
   it('reads candidate queues quietly and names how many were unreadable in the summary', async () => {
-    const queued = service.queuedFrameEpochsOf as jest.Mock;
+    const queued = queuedEpochs;
     queued.mockImplementation(async (_g: string, u: string) =>
       u === 'uCurrent'
         ? { count: 200, epochs: [], unreadable: 200 }

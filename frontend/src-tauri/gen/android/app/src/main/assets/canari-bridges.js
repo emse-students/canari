@@ -1,5 +1,5 @@
 /*
- * THE PAGE SIDE OF THE SIX ANDROID BRIDGES (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * THE PAGE SIDE OF THE ANDROID BRIDGES (the six, then canariIme, canariPrivacyScreen, canariCamera and canariDeviceLock) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * `MainActivity` injects this file at document start for the app's own origin ONLY
  * (`WebViewCompat.addDocumentStartJavaScript` with the same origin rules as the listener), then
@@ -14,7 +14,7 @@
  *   RINGER_UNTOLD (-2): an app tone asked then WAITS for the `canari:ringer` event that follows each push.
  * - `canariAudio.pullMediaVolume()` asks the shell to dispatch the `canari-device-volume` event
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
- * - `canariCall.isDndRegrantOwed()` returns a Promise<boolean>, answered by the shell through
+ * - `canariCall.isDndRegrantOwed()` and `canariDeviceLock.unlockedAndActive()` return a Promise<boolean>, answered by the shell through
  *   `window.__canariBridgeAnswer(id, value)`.
  *
  * A missing port is a defect, said once at error level, and the call is dropped: there is no
@@ -28,6 +28,10 @@ var CANARI_BRIDGE_SPEC = {
   canariBack: { fire: ['setOverlayDepth'] },
   canariAudio: { fire: ['pullMediaVolume'] },
   canariOrientation: { fire: ['set'] },
+  canariIme: { fire: ['pageReady'] },
+  canariPrivacyScreen: { fire: ['set'] },
+  canariCamera: { fire: ['set'] },
+  canariDeviceLock: { ask: ['unlockedAndActive'] },
   canariCall: {
     fire: [
       'start',
@@ -52,6 +56,9 @@ function canariBridgesInstall(win, names) {
   if (win.top !== undefined && win.top !== win) return;
   var portSaid = false;
   var nextId = 1;
+  // Drawn once per DOCUMENT: ids restart at 1 in a reloaded page, so an answer addressed to the previous
+  // document must not settle this one's request. Sent with every ask, echoed by the shell.
+  var nonce = Math.floor(Math.random() * 2147483646) + 1;
   var pending = {};
 
   function port() {
@@ -70,7 +77,10 @@ function canariBridgesInstall(win, names) {
     var p = port();
     if (!p) return false;
     var message = { b: bridge, m: method, a: args };
-    if (id !== undefined) message.i = id;
+    if (id !== undefined) {
+      message.i = id;
+      message.n = nonce;
+    }
     try {
       p.postMessage(JSON.stringify(message));
       return true;
@@ -80,7 +90,11 @@ function canariBridgesInstall(win, names) {
     }
   }
 
-  win.__canariBridgeAnswer = function (id, value) {
+  win.__canariBridgeAnswer = function (id, answerNonce, value) {
+    if (answerNonce !== nonce) {
+      console.warn('[BRIDGE] an answer for another document was ignored');
+      return;
+    }
     var resolve = pending[id];
     if (!resolve) {
       console.warn('[BRIDGE] an answer arrived for no pending request ' + id);

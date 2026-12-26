@@ -5543,6 +5543,49 @@ static BOOL CanariIsReactionData(NSDictionary *_Nullable data) {
          [(NSString *)data[@"reaction"] isEqualToString:@"true"];
 }
 
+/**
+ * The community and salon names this phone holds for the salon `channelId` (`channel_names.json` in
+ * the app's data directory, sealed, restated by the WebView; Rust's `channel_names_answer`), or NO
+ * when it holds none. Called only for a push that carries no names (sealed community state, E2c), so
+ * a miss is a defect upstream and is said at WARN with the fixed Rust token. `workspace` is empty
+ * for a community with no usable name (the title is then `#<salon>`). Twins: the extension's
+ * `heldChannelNames`, Android's `CanariFirebaseMessagingService.heldChannelNames`.
+ */
+static BOOL CanariHeldChannelNames(NSString *channelId, NSString **workspace, NSString **channel) {
+  CanariPushContext *ctx = CanariLoadPushContext();
+  NSString *dir = CanariTauriDataDir();
+  if (ctx == nil || dir == nil) {
+    NSLog(@"[CanariPush] [CHANNEL_NAMES] channel=%@ WARN no push context or data directory - the push named nothing",
+          channelId);
+    return NO;
+  }
+  char *raw = canari_native_channel_names(dir.UTF8String, ctx.userId.UTF8String,
+                                          channelId.UTF8String,
+                                          CanariRetrieveNativeCacheKey().UTF8String);
+  if (raw == NULL) {
+    NSLog(@"[CanariPush] [CHANNEL_NAMES] channel=%@ ERROR the names call returned nothing", channelId);
+    return NO;
+  }
+  NSString *json = [NSString stringWithUTF8String:raw];
+  canari_free_string(raw);
+  NSData *jsonData = [json dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = jsonData == nil ? nil : [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+  NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+  id held = answer[@"channel"];
+  if ([answer[@"title"] isKindOfClass:[NSString class]] && [held isKindOfClass:[NSString class]] &&
+      [(NSString *)held length] > 0) {
+    id community = answer[@"workspace"];
+    *workspace = [community isKindOfClass:[NSString class]] ? community : @"";
+    *channel = held;
+    NSLog(@"[CanariPush] [CHANNEL_NAMES] channel=%@ named by the names the device holds", channelId);
+    return YES;
+  }
+  NSString *reason = [answer[@"reason"] isKindOfClass:[NSString class]] ? answer[@"reason"] : @"";
+  NSLog(@"[CanariPush] [CHANNEL_NAMES] channel=%@ WARN the push named nothing and no name is held (%@)",
+        channelId, reason); // log-safe: reason is a fixed Rust token saying why the device copy is absent, never a name
+  return NO;
+}
+
 // Decrypts a community-channel push sealed under a Graine session (AES-256-GCM, not MLS) and shows
 // a notification. The seed is read from graine_seeds.json and the message key derived from it in
 // Rust; the inline ciphertext is decrypted natively so the plaintext never transits FCM. Falls back
@@ -5553,14 +5596,24 @@ static void CanariHandleChannelMessage(NSDictionary *data) {
       [data[@"channelId"] isKindOfClass:[NSString class]] ? data[@"channelId"] : @"";
   // The default when the server could not name the salon is a WORD, so it comes from the table like
   // every other sentence here. Android twin: R.string.notif_channel_unnamed.
-  NSString *channelName = ([data[@"channelName"] isKindOfClass:[NSString class]] &&
-                           [(NSString *)data[@"channelName"] length] > 0)
-                              ? data[@"channelName"]
-                              : CanariLocalized(@"notif.channel.unnamed");
-  NSString *workspaceName = ([data[@"workspaceName"] isKindOfClass:[NSString class]] &&
-                             [(NSString *)data[@"workspaceName"] length] > 0)
-                                ? data[@"workspaceName"]
-                                : @"";
+  NSString *payloadChannel = ([data[@"channelName"] isKindOfClass:[NSString class]] &&
+                              [(NSString *)data[@"channelName"] length] > 0)
+                                 ? data[@"channelName"]
+                                 : nil;
+  NSString *payloadWorkspace = ([data[@"workspaceName"] isKindOfClass:[NSString class]] &&
+                                [(NSString *)data[@"workspaceName"] length] > 0)
+                                   ? data[@"workspaceName"]
+                                   : nil;
+  // THE NAMES COME FROM THE PAYLOAD WHEN IT CARRIES THEM (a server that still composes), and ONLY
+  // WHEN IT CARRIES NONE from this phone's own sealed copy (sealed community state, E2c). Android
+  // twin: `postChannelNotification`.
+  NSString *heldWorkspace = nil;
+  NSString *heldChannel = nil;
+  if (payloadChannel == nil && payloadWorkspace == nil && channelId.length > 0) {
+    CanariHeldChannelNames(channelId, &heldWorkspace, &heldChannel);
+  }
+  NSString *channelName = payloadChannel ?: heldChannel ?: CanariLocalized(@"notif.channel.unnamed");
+  NSString *workspaceName = payloadWorkspace ?: heldWorkspace ?: @"";
   NSString *sessionId =
       [data[@"senderSessionId"] isKindOfClass:[NSString class]] ? data[@"senderSessionId"] : @"";
   // An index of 0 is the first message of every session, so "absent" is carried by the STRING

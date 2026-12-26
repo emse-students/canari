@@ -92,10 +92,27 @@ class PageBridgeTest {
     }
 
     @Test
+    fun aMessageForTheFourLaterBridgesFromAnotherOriginIsRefused() {
+        for (bridge in listOf("canariIme", "canariPrivacyScreen", "canariCamera", "canariDeviceLock")) {
+            assertTrue(bridge in PAGE_BRIDGE_METHODS)
+            assertFalse(bridge, pageBridgeMessageAccepted(true, "https://example.org", release))
+            assertFalse(bridge, pageBridgeMessageAccepted(false, "http://tauri.localhost", release))
+        }
+    }
+
+    @Test
+    fun anAskNeedsAnIdAndADocumentNonceAndAFireCarriesNeither() {
+        fun call(json: String) = (parsePageBridgeMessage(json) as PageBridgeMessage.Call).call
+        assertTrue(call("""{"b":"canariDeviceLock","m":"unlockedAndActive","a":[],"i":4,"n":99}""").matchesSignature())
+        assertFalse(call("""{"b":"canariDeviceLock","m":"unlockedAndActive","a":[],"i":4}""").matchesSignature())
+        assertFalse(call("""{"b":"canariPrivacyScreen","m":"set","a":[true],"n":99}""").matchesSignature())
+    }
+
+    @Test
     fun theScriptsTheShellRunsInThePageCarryNumbersAndBooleansOnly() {
         assertEquals("window.__canariRinger=2;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(2))
         assertEquals("window.__canariRinger=-1;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(-1))
-        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(3,true);", answerScript(3, true))
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(3,77,true);", answerScript(3, 77, true))
     }
 
     // ---- the shared contract: libs/contracts/android-page-bridges.json ----
@@ -123,7 +140,7 @@ class PageBridgeTest {
     }
 
     private fun message(bridge: String, method: String, args: List<String>, ask: Boolean) =
-        """{"b":"$bridge","m":"$method","a":[${args.joinToString(",")}]${if (ask) ""","i":5""" else ""}}"""
+        """{"b":"$bridge","m":"$method","a":[${args.joinToString(",")}]${if (ask) ""","i":5,"n":9""" else ""}}"""
 
     private fun call(text: String) = (parsePageBridgeMessage(text) as PageBridgeMessage.Call).call
 

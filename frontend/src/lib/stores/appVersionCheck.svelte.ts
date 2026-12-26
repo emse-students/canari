@@ -1,4 +1,4 @@
-import { guardedStorage } from '$lib/utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
@@ -289,11 +289,13 @@ function adoptLiveCallAnswerUnlockMode(mode: CallAnswerUnlockMode): void {
  * heard one, or the storage is unreadable). Read with no network, by the call-answer unlock only.
  */
 export function callAnswerUnlockHint(): CallAnswerUnlockMode {
-  try {
-    return localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off';
-  } catch {
-    return 'off';
-  }
+  return guardedStorageRead<CallAnswerUnlockMode>(
+    'VERSION',
+    'reading the call-answer hint',
+    'taken as off',
+    () => (localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off'),
+    'off'
+  );
 }
 
 /**

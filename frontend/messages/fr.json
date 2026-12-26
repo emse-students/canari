@@ -5996,6 +5996,30 @@
   "form_view_already_answered_title": "Tu as déjà répondu",
   "form_view_already_answered_anonymous_note": "Ce formulaire est anonyme : Canari ne garde aucun lien entre ton compte et ta réponse, et ne peut donc pas te la remontrer.",
   "form_responses_edited_at": "modifiée le {date}",
+  "form_seats_label": "Nombre de places",
+  "form_seats_hint": "Tu es la première place : indique le nom de chacun de tes invités.",
+  "form_seats_guest_label": "Invité {n}",
+  "form_seats_guest_placeholder": "Prénom et nom",
+  "form_seats_more": "Une place de plus",
+  "form_seats_less": "Une place de moins",
+  "form_seats_names_missing": "Indique le nom de chaque invité.",
+  "form_early_bird_note": "Tarif réduit de {percent} % jusqu'au {date}",
+  "form_seats_max_label": "Places par réponse",
+  "form_seats_max_hint": "Une réponse peut prendre plusieurs places, chaque invité est nommé et compte dans la capacité. 1 = une place.",
+  "form_early_bird_percent_label": "Réduction early-bird (%)",
+  "form_early_bird_ends_label": "Fin du tarif réduit",
+  "form_early_bird_hint": "Jugé à l'envoi de la réponse, sur l'horloge du serveur ; un paiement tardif garde le prix réduit.",
+  "form_answer_party_seats": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} place",
+        "countPlural=other": "{count} places"
+      }
+    }
+  ],
+  "form_answer_party_guests": "Invités : {names}",
   "form_review_title": "Suivi",
   "form_review_status_label": "Statut du suivi",
   "form_review_status_none": "Pas encore traitée",

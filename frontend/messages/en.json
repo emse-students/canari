@@ -6005,6 +6005,30 @@
   "form_view_already_answered_title": "You have already answered",
   "form_view_already_answered_anonymous_note": "This form is anonymous: Canari keeps no link between your account and your answer, so it cannot show it back to you.",
   "form_responses_edited_at": "changed on {date}",
+  "form_seats_label": "Number of seats",
+  "form_seats_hint": "You are the first seat: give the name of each of your guests.",
+  "form_seats_guest_label": "Guest {n}",
+  "form_seats_guest_placeholder": "First and last name",
+  "form_seats_more": "One more seat",
+  "form_seats_less": "One seat less",
+  "form_seats_names_missing": "Give the name of each guest.",
+  "form_early_bird_note": "{percent}% off until {date}",
+  "form_seats_max_label": "Seats per answer",
+  "form_seats_max_hint": "One answer may take several seats; each guest is named and counts in the capacity. 1 = one seat.",
+  "form_early_bird_percent_label": "Early-bird discount (%)",
+  "form_early_bird_ends_label": "End of the reduced price",
+  "form_early_bird_hint": "Judged when the answer is sent, on the server clock; a late payment keeps the reduced price.",
+  "form_answer_party_seats": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} seat",
+        "countPlural=other": "{count} seats"
+      }
+    }
+  ],
+  "form_answer_party_guests": "Guests: {names}",
   "form_review_title": "Follow-up",
   "form_review_status_label": "Review status",
   "form_review_status_none": "Not reviewed yet",
