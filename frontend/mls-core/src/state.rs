@@ -1508,7 +1508,7 @@ impl MlsManager {
         let lists = crate::conversation_kind::capabilities_list_kind(
             key_package.leaf_node().capabilities(),
         );
-        log::debug!("key_package_lists_conversation_kind: {lists}"); // log-safe: a boolean
+        log::debug!("key_package_lists_conversation_kind: {lists}"); // log-safe: a boolean verdict
         Ok(lists)
     }
 
