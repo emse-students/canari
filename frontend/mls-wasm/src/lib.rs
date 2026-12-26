@@ -537,6 +537,17 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Whether a public key package lists the conversation-kind type (false = pre-phase-1).
+    #[wasm_bindgen]
+    pub fn key_package_lists_conversation_kind(
+        &self,
+        key_package_bytes: Vec<u8>,
+    ) -> Result<bool, JsValue> {
+        self.manager
+            .key_package_lists_conversation_kind(&key_package_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// Drops the private bundles for key packages the SERVER reported deleting.
     ///
     /// The caller passes exactly what the purge returned and never a set it worked out itself -

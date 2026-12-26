@@ -1494,6 +1494,24 @@ impl MlsManager {
         Ok(bundle.is_some())
     }
 
+    /// Whether a PUBLIC key package lists the conversation-kind type in its leaf capabilities.
+    ///
+    /// Decided from the package's own bytes (never a clock or a flag), so the one-time pool remint
+    /// can tell a pre-phase-1 package the SERVER still holds from a current one. It reads no
+    /// private state and changes nothing.
+    pub fn key_package_lists_conversation_kind(&self, kp_bytes: &[u8]) -> Result<bool, MlsError> {
+        let kp_in = KeyPackageIn::tls_deserialize(&mut &kp_bytes[..])
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage deserialize error: {:?}", e)))?;
+        let key_package = kp_in
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(|e| MlsError::OpenMls(format!("KeyPackage validate error: {:?}", e)))?;
+        let lists = crate::conversation_kind::capabilities_list_kind(
+            key_package.leaf_node().capabilities(),
+        );
+        log::debug!("key_package_lists_conversation_kind: {lists}"); // log-safe: a boolean
+        Ok(lists)
+    }
+
     /// Forgets the private bundles for key packages the SERVER HAS CONFIRMED IT DELETED.
     ///
     /// ## Why this is the one signal that is safe, when "absent from the server" is not

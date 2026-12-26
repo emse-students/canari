@@ -42,6 +42,8 @@ function makeCtx(
       },
       keyPackageHasPrivate: vi.fn(async (k: Uint8Array) => hasPrivate(k)),
       publishedThisSession,
+      // The remint has its own spec (BaseMlsService.legacyPoolRemint.test.ts).
+      remintLegacyOneTimePool: vi.fn().mockResolvedValue(undefined),
     },
     pruneOwnPrekeys,
   };

@@ -45,6 +45,7 @@ export const NATIVE_MLS_COMMANDS = {
   recenser_key_packages: 'read',
   last_resort_tenu: 'read',
   key_package_a_clef_privee: 'read',
+  key_package_annonce_le_type_de_conversation: 'read',
   mls_state_absent: 'read',
   mls_state_owner: 'read',
   verifier_key_package: 'read',

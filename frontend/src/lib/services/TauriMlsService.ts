@@ -1881,6 +1881,13 @@ export class TauriMlsService extends BaseMlsService {
     });
   }
 
+  /** Tauri-native `invoke` wrapper - whether a public KeyPackage lists the conversation-kind type. */
+  protected async keyPackageListsConversationKind(keyPackageBytes: Uint8Array): Promise<boolean> {
+    return this.native<boolean>('key_package_annonce_le_type_de_conversation', {
+      keyPackageBytes: Array.from(keyPackageBytes),
+    });
+  }
+
   /**
    * Tauri-native `invoke` wrapper - drops the private bundles the server reported purging.
    *
