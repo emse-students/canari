@@ -494,8 +494,15 @@ impl MlsManager {
                     .map(|r| format!("{} {}x{}B", r.label, r.entries, r.bytes))
                     .collect::<Vec<_>>()
                     .join(", ");
+                // THE PILE'S SIZE IS ALWAYS PRINTED, not only when it is among the three heaviest:
+                // a bounded pile and an unbounded one read the same on a line that omits it (a Mi 9T
+                // 2026-12-26 showed no KeyPackage row at all, which proves "under 187 KB" and no more).
+                let key_packages = self
+                    .key_package_count()
+                    .map_or_else(|e| format!("unavailable ({e})"), |n| n.to_string());
                 format!(
-                    "{total}B total; {head}; {}, {} legacy bare leaves; app ledgers {}",
+                    "{total}B total; {head}; {} key packages; {}, {} legacy bare leaves; app ledgers {}",
+                    key_packages,
                     self.device_trust.pin_summary(),
                     self.legacy_bare_leaves(),
                     self.app_ledgers_weight()

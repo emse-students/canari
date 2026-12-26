@@ -216,3 +216,13 @@ fn the_summary_answers_about_the_instant_it_was_given() {
          say so; got: {horizon}"
     );
 }
+
+/// The load-time composition line names the pile even when the pile is not among its three heaviest
+/// parts, so a bounded pile is readable as a number rather than inferred from an omission.
+#[test]
+fn the_composition_line_always_states_the_key_package_count() {
+    let m = MlsManager::load_or_create("census-line", "dev1", None).expect("device");
+    m.generate_key_packages(7).expect("a pool of 7");
+    let line = m.state_composition_summary();
+    assert!(line.contains("7 key packages"), "line was: {line}");
+}

@@ -1043,3 +1043,33 @@ frame tells this device (`device_revoked` goes to the deleted device alone). Tes
 `BaseMlsService.joinAfterRegistration.test.ts` (a second join after the refusal mints nothing; a
 successful round lifts it).
 
+
+## A CONSUMED BUNDLE REACHES THE SAVED STATE, AND THE PILE IS NOW A NUMBER (2026-12-26)
+
+**The deletion rule, as an allowlist.** A private bundle may be deleted only when the device itself
+holds the proof it can never serve again, and today exactly three proofs exist: (1) its KeyPackage
+was consumed by a Welcome this device processed (openmls deletes a one-time bundle in
+`build_from_welcome`, last-resort bundles are kept by construction), (2) the server's own
+`DELETE ... RETURNING` named it, (3) its pool's publication request was never made. Expiry
+(`not_after`, 84 days) is the bound for everything else. "The server no longer lists it" stays
+refuted (above): a server confirmation can only ever REMOVE a deletion from this list, never add one.
+
+**The gap found in (1).** openmls consumes the bundle inside the staging, BEFORE `process_welcome`'s
+guards, and a staging refused afterwards (`GroupAlreadyExists`, a parallel Welcome for a group the
+device holds) returned without invalidating the snapshot cache: `save_state` returned the cached
+CBOR still holding the consumed bundle, so the deletion reached `mls.bin` only when some unrelated
+mutation happened to rebuild it, and a reload before that resurrected a dead bundle. Idempotence is
+the durable state itself: the snapshot is marked dirty on every staging outcome, a pure
+over-invalidation. Test `consumed_bundle_is_persisted.rs` (fails without the `mark_state_dirty`).
+
+**Not built, on purpose.** An "expired AND the server no longer serves it" delete adds nothing: the
+load-time prune already takes an expired bundle on `not_after` alone, and a Welcome built on an expired
+package is refused at the joiner. The pile of unclaimed, handed-out bundles has no proof before the
+expiry (above, 2026-12-20).
+
+**The reading.** The load composition line now always carries `N key packages` (it printed only the
+three heaviest parts, so a bounded pile and an unbounded one read alike). Mi 9T `1.12.3`, 2026-12-26,
+before this build: the line listed `MessageSecrets`, `Tree` and `ResumptionPsk` (187 351 B) as the
+three heaviest of a 9 827 797 B state, so the pile weighs under 187 KB, under about 79 bundles at
+2 364 B, against the 467 (1.1 MB) of the owner's web log on `1.8.3`. The exact count is owed to the
+first alpha carrying the line.
