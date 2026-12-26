@@ -1177,6 +1177,17 @@ pub(crate) fn wipe_group_names(group: &std::path::Path) -> Result<(), String> {
         &mut removed,
         &mut failures,
     );
+    // The salon names copy (sealed community state, E2c) and its scratch file, read by the extension.
+    remove_entry(
+        &group.join(crate::commands::channel_names::CHANNEL_NAMES_FILE),
+        &mut removed,
+        &mut failures,
+    );
+    remove_entry(
+        &group.join(crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE),
+        &mut removed,
+        &mut failures,
+    );
     // The record of the posts this device displayed (a campus trend for one shows nothing).
     remove_entry(
         &group.join(crate::commands::seen_posts::SEEN_POSTS_FILE),
@@ -2377,7 +2388,23 @@ mod tests {
             b"leftover",
         )
         .unwrap();
+        std::fs::write(
+            group.join(crate::commands::channel_names::CHANNEL_NAMES_FILE),
+            br#"{"userId":"someone","salons":""}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            group.join(crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE),
+            b"leftover",
+        )
+        .unwrap();
         wipe_group_names(&group).unwrap();
+        assert!(!group
+            .join(crate::commands::channel_names::CHANNEL_NAMES_FILE)
+            .exists());
+        assert!(!group
+            .join(crate::commands::channel_names::CHANNEL_NAMES_TMP_FILE)
+            .exists());
         assert!(!group
             .join(crate::commands::group_names::GROUP_NAMES_TMP_FILE)
             .exists());

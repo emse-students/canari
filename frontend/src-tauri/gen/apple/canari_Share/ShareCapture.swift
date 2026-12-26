@@ -68,6 +68,7 @@ final class ShareCapture {
         ("display_names", .mirror, .kept),
         ("conversation_nicknames", .mirror, .kept),
         ("group_names", .mirror, .kept),
+        ("channel_names", .mirror, .kept),
         ("seen_posts", .mirror, .kept),
         ("share_epoch", .mirror, .kept),
         ("app_in_foreground", .mirror, .kept),
