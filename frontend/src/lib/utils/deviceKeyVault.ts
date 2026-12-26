@@ -25,6 +25,7 @@
  * keystore and call clearDeviceKeyAndWrapKey() after successful biometric enrolment.
  */
 
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { isHardwareHeldDeviceKey } from '$lib/crypto/hardwareHeldKey';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
@@ -354,11 +355,9 @@ export async function setDeviceKeyPersistence(
     return;
   }
   clearDeviceKeyAndWrapKey();
-  try {
-    localStorage.setItem(PERSIST_FLAG_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // Ignore quota / private-mode errors - falls back to the session default.
-  }
+  guardedStorage('deviceKeyVault', 'saving the persist flag', 'the session default applies', () =>
+    localStorage.setItem(PERSIST_FLAG_KEY, enabled ? 'true' : 'false')
+  );
   if (current) await saveDeviceKey(current.userId, current.deviceKeyB64);
 }
 

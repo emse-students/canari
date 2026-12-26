@@ -2,6 +2,7 @@
  * Biometric functions extracted from useChatSession:
  * isBiometricPromptDismissed, dismissBiometricPromptImpl, enrollBiometricImpl.
  */
+import { Log } from '$lib/utils/Log';
 import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { BiometricService } from '$lib/services/biometric';
@@ -39,8 +40,12 @@ export async function isBiometricPromptDismissed(): Promise<boolean> {
         localStorage.setItem(BIOMETRIC_DISMISSED_KEY, 'true');
         return true;
       }
-    } catch {
-      /* native flag unavailable - treat as not dismissed */
+    } catch (error) {
+      Log.d(
+        'sessionBiometrics',
+        'native dismissed flag unavailable - treated as not dismissed',
+        error
+      );
     }
   }
   return false;

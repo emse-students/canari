@@ -101,7 +101,7 @@ export class PushToken {
    *
    * Written on EVERY `POST /mls/push/register`, 0 unless the body says otherwise. The ONE reader of
    * the capability: an MLS frame is sent as a wake at `>= 1`, a `sendPushToUser` push at `>= 2`,
-   * both only while `platform_config.push_mode = 'wake'`. The legacy boolean column `wakeCapable` (migration 045) is no longer
+   * (no estate switch since 2026-12-24). The legacy boolean column `wakeCapable` (migration 045) is no longer
    * mapped nor written (WP-W3c step 2); its held drop migration follows.
    */
   @Column({ type: 'integer', default: 0 })

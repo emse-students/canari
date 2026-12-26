@@ -41,7 +41,7 @@ export const JOURNAL_PAGE = 200;
  * post to the reader's feed and lists: since 2026-12-23 (owner, one rule for everyone) the post's
  * link opens it to every signed-in account with every right, so the switch "voit les commentaires"
  * that withheld a grant reader's comments is retired and its table is no longer read or written
- * (the drop is held, `backlog.d/read-grant-readers-drop.md`). Decisions and
+ * (the drop is held, migration 253). Decisions and
  * proof: docs/wiki/audiences-and-read-grants.md, "Nominative read grants".
  *
  * This service only WRITES and LISTS. What a grant lets a reader see is one SQL predicate,

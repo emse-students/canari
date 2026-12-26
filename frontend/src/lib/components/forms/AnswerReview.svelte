@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Select from '$lib/components/ui/Select.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -25,7 +26,9 @@
 
   let { formId, submissionId, status, note, onSaved }: Props = $props();
 
-  let draft = $state(note ?? '');
+  // An editable copy seeded ONCE from the stored note: the table keys this component by submission, and a
+  // later `note` prop (the saved value echoed back) must never overwrite what the manager is typing.
+  let draft = $state(untrack(() => note ?? ''));
   let saving = $state(false);
 
   async function save(patch: { status?: ReviewStatus | null; note?: string | null }) {

@@ -529,7 +529,7 @@ export function buildApnsRequest(
 export type WakeKey = { queuedMessageId: string } | { envelopeId: string };
 
 /**
- * The data map of a CONTENT-FREE WAKE-UP push (`platform_config.push_mode = 'wake'`, owner
+ * The data map of a CONTENT-FREE WAKE-UP push (the normal push since 2026-12-24, owner
  * 2026-11-02; docs/wiki/protocols/content-free-push.md).
  *
  * Everything the full push would have said - for an MLS frame the conversation, the sender, both

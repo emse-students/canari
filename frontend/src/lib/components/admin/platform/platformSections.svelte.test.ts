@@ -45,7 +45,6 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   paymentProvider,
   callsMode: 'audio',
   livesMode: 'off',
-  pushMode: 'full',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
   mailMode: 'off',
@@ -177,12 +176,11 @@ describe('platform sections - what a save sends', () => {
     expect(notice.props!.revision).toBeGreaterThan(afterLoad);
   });
 
-  it('the push switch is sent alone', async () => {
+  it('offers no notification-detail switch: every push is a wake', async () => {
     route();
     await render(DataSection);
-    await pick('push-mode', m.admin_platform_push_mode_wake());
-    await submit();
-    expect(patchBodies()).toEqual([{ pushMode: 'wake' }]);
+    expect(document.querySelector('#push-mode')).toBeNull();
+    expect(document.body.textContent).not.toContain('Google');
   });
 
   it('opening lives is sent alone and needs no question', async () => {
@@ -314,7 +312,7 @@ describe('platform sections - what a save sends', () => {
   it('a field another admin moved is not sent back by an untouched form', async () => {
     route();
     await render(DataSection);
-    route({ ...config(), pushMode: 'wake' });
+    route({ ...config(), mediaMaxMb: 250 });
     await loadPlatformConfig();
     await settle();
     await type('#media-max-mb', '300');

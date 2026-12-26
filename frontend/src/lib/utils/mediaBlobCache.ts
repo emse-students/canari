@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { reportMediaHead } from './mediaHeadLog';
 import type { MediaRef } from '$lib/media';
 import { decryptMediaBuffer } from '$lib/mediaCrypto';
@@ -348,8 +349,12 @@ async function fetchCiphertext(
           return buf;
         }
       }
-    } catch {
-      // Cache API unavailable or read failed - fall through to network.
+    } catch (error) {
+      Log.d(
+        'mediaBlobCache',
+        'cache read unavailable or failed - falling through to the network',
+        error
+      );
     }
   }
 
@@ -374,8 +379,8 @@ async function fetchCiphertext(
           })
         )
       );
-    } catch {
-      // Best-effort cache write.
+    } catch (error) {
+      Log.w('mediaBlobCache', 'cache write failed - the next view downloads again', error);
     }
   }
 
