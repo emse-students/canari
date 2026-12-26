@@ -34,11 +34,13 @@ export type RawQuery = (sql: string, params: unknown[]) => Promise<unknown[]>;
 
 /**
  * THE REGISTRATION MARKER of each event: what its delete would cascade to (migrations 249, 250),
- * summarised as a short hash of `<participants>.<newest>:<exceptions>.<newest>` - a count and the newest creation
- * instant (epoch ms, as the DATABASE read it) of the event's `event_participants` rows and of its
- * per-session changes. A registration that arrives changes the count and the newest instant, and a
- * leave followed by a join changes the newest one, so the marker moves whatever the device clock
- * says. Served with the event in the feeds and recomputed by the guard: one aggregate per table for
+ * summarised as a short hash of two parts. The registrations (`event_participants`, insert and delete
+ * only) are a count and the newest creation instant (epoch ms, as the DATABASE read it): a registration
+ * that arrives changes both, a leave followed by a join the newest one. The per-session changes
+ * (`association_calendar_event_exceptions`) are a CONTENT hash of every row, because they are also
+ * UPDATED in place (an upsert on the same session, a BDE validating or rejecting a move) with the count
+ * and the creation instant unchanged, and the table has no update clock. The marker thus moves
+ * whatever the device clock says. Served with the event in the feeds and recomputed by the guard: one aggregate per table for
  * a whole page of events.
  */
 export async function registrationMarkers(
@@ -55,8 +57,8 @@ export async function registrationMarkers(
   )) as { id: string; n: string; newest: string }[];
   const exc = (await query(
     `SELECT event_id AS id, count(*)::text AS n,
-            coalesce(floor(extract(epoch FROM max(created_at)) * 1000)::bigint::text, '0') AS newest
-       FROM association_calendar_event_exceptions WHERE event_id = ANY($1::uuid[]) GROUP BY event_id`,
+            md5(string_agg(x::text, '|' ORDER BY x.id)) AS newest
+       FROM association_calendar_event_exceptions x WHERE event_id = ANY($1::uuid[]) GROUP BY event_id`,
     [eventIds]
   )) as { id: string; n: string; newest: string }[];
   const p = new Map(part.map((r) => [r.id, `${r.n}.${r.newest}`]));

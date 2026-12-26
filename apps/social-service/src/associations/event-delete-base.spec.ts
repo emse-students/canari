@@ -85,3 +85,44 @@ describe('registrationMarkers', () => {
     expect(m.get('e2')).not.toBe(m.get('e1'));
   });
 });
+
+describe('registrationMarkers: an exception edited in place', () => {
+  it('moves when an exception row changes while its count stays the same', async () => {
+    const q = (digest: string) =>
+      jest.fn(async (sql: string) =>
+        sql.includes('event_participants')
+          ? [{ id: 'e1', n: '2', newest: '1000' }]
+          : [{ id: 'e1', n: '1', newest: digest }]
+      );
+    const a = (await registrationMarkers(q('hash-of-rows-v1'), ['e1'])).get('e1');
+    const b = (await registrationMarkers(q('hash-of-rows-v2'), ['e1'])).get('e1');
+    expect(a).not.toBe(b);
+  });
+
+  it('asks the database for a CONTENT hash of the exception rows, not a creation clock', async () => {
+    const seen: string[] = [];
+    await registrationMarkers(
+      async (sql) => {
+        seen.push(sql);
+        return [];
+      },
+      ['e1']
+    );
+    const exceptionSql = seen.find((s) => s.includes('association_calendar_event_exceptions'))!;
+    expect(exceptionSql).toContain('md5(string_agg(x::text');
+    expect(exceptionSql).not.toContain('created_at');
+  });
+});
+
+describe('DeleteAssociationCalendarEventDto', () => {
+  it('accepts a base with no marker (it defaults to "" and gets the typed 409, not a 400)', async () => {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { DeleteAssociationCalendarEventDto } = await import('./dto/association.dto');
+    const dto = plainToInstance(DeleteAssociationCalendarEventDto, {
+      base: { title: 'Soiree', startsAt: '2026-12-30T19:00:00.000Z' },
+    });
+    expect(await validate(dto)).toEqual([]);
+    expect(dto.base?.marker).toBe('');
+  });
+});

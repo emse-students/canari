@@ -459,9 +459,10 @@ export class EventDeleteBaseDto {
   kind?: AssociationCalendarEventKind;
 
   /** The registration marker the server served with the event (`registrationMarkers`); '' if none. */
+  @IsOptional()
   @IsString()
   @MaxLength(100)
-  marker!: string;
+  marker: string = '';
 }
 
 /** Body of an owed (offline) event delete; a direct delete sends none. */
