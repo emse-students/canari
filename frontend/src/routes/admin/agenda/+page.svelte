@@ -3,6 +3,9 @@
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { markOwedEventDeletes, tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
   import { onMount } from 'svelte';
   import {
@@ -10,7 +13,6 @@
     validateAssociationCalendarEvent,
     rejectAssociationCalendarEvent,
     decideCalendarOccurrenceMove,
-    deleteAssociationCalendarEvent,
     associationLogoSrc,
     type AssociationCalendarFeedEvent,
     type PendingCalendarEvent,
@@ -71,7 +73,7 @@
         void goto(resolve('/dashboard'), { replace: true });
         return;
       }
-      events = res.events;
+      events = markOwedEventDeletes(res.events);
       // Listed, so no longer news: the navigation bar's dot goes out (owner, 2026-12-01).
       void markQueueSeen(
         'agenda',
@@ -177,7 +179,15 @@
       return;
     actingId = ev.id;
     try {
-      await deleteAssociationCalendarEvent(ev.associationId, ev.id);
+      const userId = currentUserId();
+      if (!userId) {
+        Log.w('admin.agenda.remove', 'no signed-in account');
+        error = m.common_generic_error_label();
+        return;
+      }
+      const result = await tapEventDelete(userId, ev);
+      Log.d('admin.agenda.remove', `delete of ${ev.id.slice(0, 8)}: ${result}`);
+      if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
       await load();
     } catch (e) {
       Log.d('admin.agenda.remove failed', e);

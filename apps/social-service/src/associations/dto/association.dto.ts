@@ -435,6 +435,42 @@ export class CreateAssociationCalendarEventDto {
   participantLimit?: number;
 }
 
+/** What an owed event delete was confirmed on (`assertEventDeleteBase`). */
+export class EventDeleteBaseDto {
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(4000)
+  description?: string | null;
+
+  @IsDateString()
+  startsAt!: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString()
+  endsAt?: string | null;
+
+  @IsOptional()
+  @IsEnum(AssociationCalendarEventKind)
+  kind?: AssociationCalendarEventKind;
+
+  /** The instant the member confirmed, on their device. */
+  @IsDateString()
+  at!: string;
+}
+
+/** Body of an owed (offline) event delete; a direct delete sends none. */
+export class DeleteAssociationCalendarEventDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EventDeleteBaseDto)
+  base?: EventDeleteBaseDto;
+}
+
 export class UpdateAssociationCalendarEventDto {
   @IsString()
   @IsOptional()

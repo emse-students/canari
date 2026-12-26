@@ -571,7 +571,8 @@
     const result = await tapEventDelete(userId, target);
     console.log(`[CALENDAR] delete of event ${id.slice(0, 8)}: ${result}`);
     if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
-    await agenda.reload();
+    // A refused delete reloads the agenda by itself (the handler tells it, and told the member).
+    if (result !== 'dropped') await agenda.reload();
   }
 
   // ── Event deposit (global admins + BDE validators) ────────────────────────

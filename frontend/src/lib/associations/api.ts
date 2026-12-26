@@ -1209,13 +1209,34 @@ export async function getEventWriteSide(
   );
 }
 
+/**
+ * What an owed (offline) event delete was confirmed on: the event as the member saw it and the instant
+ * they confirmed. The server refuses it (409 `EVENT_DELETE_STALE`) when the event changed or a
+ * registration or session change was created since. A direct delete sends none.
+ */
+export interface EventDeleteBase {
+  title: string;
+  description?: string | null;
+  startsAt: string;
+  endsAt?: string | null;
+  kind?: string;
+  at: string;
+}
+
 export async function deleteAssociationCalendarEvent(
   associationId: string,
-  eventId: string
+  eventId: string,
+  base?: EventDeleteBase
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/api/associations/${encodeURIComponent(associationId)}/events/${encodeURIComponent(eventId)}`,
-    { method: 'DELETE' }
+    base
+      ? {
+          method: 'DELETE',
+          body: JSON.stringify({ base }),
+          headers: { 'Content-Type': 'application/json' },
+        }
+      : { method: 'DELETE' }
   );
 }
 

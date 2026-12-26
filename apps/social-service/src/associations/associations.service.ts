@@ -342,6 +342,7 @@ import { announceOpeningToFollowers } from '../openings/opening-reminders';
 import { type PublicMember, publicMemberAvatarUrl } from '../public/public-member';
 import type { NotificationType } from '../push/notification-client-floor';
 import { associationRefusal } from '../common/association-refusal-codes';
+import { assertEventDeleteBase, baseInstant, type EventDeleteBase } from './event-delete-base';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
 import { refusalBody } from '../common/refusal-body';
 import {
@@ -6522,7 +6523,13 @@ ${rejectionReason}`
   async deleteCalendarEvent(
     associationId: string,
     eventId: string,
-    callerOpts?: { isGlobalAdmin?: boolean; isBde?: boolean; callerUserId?: string }
+    callerOpts?: {
+      isGlobalAdmin?: boolean;
+      isBde?: boolean;
+      callerUserId?: string;
+      /** An owed (offline) delete names what it was confirmed on; a newer state wins, before any mutation. */
+      base?: EventDeleteBase;
+    }
   ) {
     const canCrossAsso = callerOpts?.isGlobalAdmin || callerOpts?.isBde;
     await this.findById(associationId);
@@ -6532,6 +6539,7 @@ ${rejectionReason}`
       if (!ev) throw new NotFoundException(eventNotFoundBody());
       const targetAssocId = ev.associationId;
       const title = ev.title;
+      await this.assertOwedDeleteStillTrue(ev, callerOpts?.base);
       await this.calendarRepo.delete({ id: eventId });
       await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Told whatever the status READ above: the row was read unlocked, so a demotion committed
@@ -6558,6 +6566,7 @@ ${rejectionReason}`
         );
         throw partnerOrganiserOnlyRefusal('delete');
       }
+      await this.assertOwedDeleteStillTrue(ev, callerOpts?.base);
       await this.calendarRepo.delete({ id: eventId });
       await this.releaseMedia(ev.imageMediaId, 'an event was deleted');
       // Whatever the status read above, as for a cross-association deletion.
@@ -6567,6 +6576,33 @@ ${rejectionReason}`
       );
     }
     return { ok: true };
+  }
+
+  /**
+   * The guard of an owed delete (`event-delete-base.ts`): reads what the cascade would take that
+   * was created after the member confirmed, then refuses a stale base. No base, no read.
+   */
+  private async assertOwedDeleteStillTrue(
+    ev: AssociationCalendarEvent,
+    base: EventDeleteBase | undefined
+  ): Promise<void> {
+    if (!base) return;
+    this.logger.debug(`[DELETE-OWED] guarding the delete of ${sanitizeLog(ev.id.slice(0, 8))}`);
+    const at = baseInstant(base);
+    // A date that does not parse names no moment: every row counts as newer, the safe side.
+    const since = at ?? new Date(0);
+    const [p] = (await this.calendarRepo.query(
+      `SELECT count(*)::int AS n FROM event_participants WHERE "eventId" = $1 AND "createdAt" > $2`,
+      [ev.id, since]
+    )) as { n: number }[];
+    const [x] = (await this.calendarRepo.query(
+      `SELECT count(*)::int AS n FROM association_calendar_event_exceptions WHERE event_id = $1 AND created_at > $2`,
+      [ev.id, since]
+    )) as { n: number }[];
+    assertEventDeleteBase(ev, base, {
+      participantsSince: p?.n ?? 0,
+      exceptionsSince: x?.n ?? 0,
+    });
   }
 
   // ── Document vault ────────────────────────────────────────────────────────

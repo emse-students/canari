@@ -30,23 +30,31 @@ import { TransportFailureError } from '$lib/utils/transportFailure';
 import {
   flushOwedWrites,
   listOwedWrites,
+  oweWrite,
   resetOwedWritesForTest,
 } from '$lib/utils/chat/owedWrites';
 import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
 import { m } from '$lib/paraglide/messages';
 import {
+  EVENT_DELETE_STALE,
   isEventDeleteOwed,
+  markOwedEventDeletes,
+  onEventDeleteRefused,
   tapEventDelete,
-  withoutOwedEventDeletes,
 } from './eventDeleteWritesOwed';
 import { isRoleHistoryDeleteOwed, tapRoleHistoryDelete } from '$lib/profile/roleHistoryDeleteOwed';
 
 const ME = 'Member-1';
-const ev = { associationId: 'a1', id: 'e1', title: 'Soiree' };
+const ev = {
+  associationId: 'a1',
+  id: 'e1',
+  title: 'Soiree',
+  startsAt: '2026-12-30T19:00:00.000Z',
+};
 const unreachable = () =>
   Promise.reject(new TransportFailureError(new TypeError('Failed to fetch')));
-const refusal = (status: number) =>
-  Promise.reject(new ApiRefusalError(status, null, `refused ${status}`));
+const refusal = (status: number, code: string | null = null) =>
+  Promise.reject(new ApiRefusalError(status, code, `refused ${status}`));
 
 beforeEach(() => {
   localStorage.clear();
@@ -68,7 +76,8 @@ describe('an event delete tapped with no network', () => {
   it('goes at once online', async () => {
     h.deleteEvent.mockResolvedValue({ ok: true });
     expect(await tapEventDelete(ME, ev)).toBe('sent');
-    expect(h.deleteEvent).toHaveBeenCalledWith('a1', 'e1');
+    // The live tap sees the event now: no base, as a direct delete.
+    expect(h.deleteEvent).toHaveBeenCalledWith('a1', 'e1', undefined);
     expect(listOwedWrites(ME)).toEqual([]);
   });
 
@@ -76,7 +85,11 @@ describe('an event delete tapped with no network', () => {
     h.deleteEvent.mockImplementationOnce(unreachable);
     expect(await tapEventDelete(ME, ev)).toBe('pending');
     expect(isEventDeleteOwed(ME, 'a1', 'e1')).toBe(true);
-    expect(withoutOwedEventDeletes([ev, { ...ev, id: 'e2' }]).map((e) => e.id)).toEqual(['e2']);
+    // Not hidden (a delete stuck on a down server must stay visible): labelled pending.
+    expect(markOwedEventDeletes([ev, { ...ev, id: 'e2' }]).map((e) => e.title)).toEqual([
+      m.asso_calendar_delete_pending_title({ title: 'Soiree' }),
+      'Soiree',
+    ]);
 
     resetOwedWritesForTest(); // the kill: the ledger stays on the device
     registerOwedWriteHandlers();
@@ -85,7 +98,7 @@ describe('an event delete tapped with no network', () => {
     await flushOwedWrites(ME, 'session start');
     expect(h.deleteEvent).toHaveBeenCalledTimes(1);
     expect(isEventDeleteOwed(ME, 'a1', 'e1')).toBe(false);
-    expect(withoutOwedEventDeletes([ev])).toHaveLength(1);
+    expect(markOwedEventDeletes([ev])[0].title).toBe('Soiree');
   });
 
   it('is settled when the event is already gone (404)', async () => {
@@ -102,7 +115,44 @@ describe('an event delete tapped with no network', () => {
       m.asso_calendar_delete_not_applied({ title: 'Soiree' }),
       'error'
     );
-    expect(withoutOwedEventDeletes([ev])).toHaveLength(1);
+    expect(markOwedEventDeletes([ev])[0].title).toBe('Soiree');
+  });
+
+  it('a REPLAY sends the base (the event as seen and when confirmed), the live tap none', async () => {
+    h.deleteEvent.mockImplementationOnce(unreachable);
+    await tapEventDelete(ME, { ...ev, description: 'd', kind: 'event' });
+    expect(h.deleteEvent.mock.calls[0][2]).toBeUndefined();
+    h.deleteEvent.mockResolvedValue({ ok: true });
+    await flushOwedWrites(ME, 'reconnect');
+    const base = h.deleteEvent.mock.calls[1][2];
+    expect(base).toMatchObject({ title: 'Soiree', description: 'd', startsAt: ev.startsAt });
+    expect(Number.isNaN(Date.parse(base.at))).toBe(false);
+  });
+
+  it('a stale refusal (typed 409) is told as "changed meanwhile", drops the entry and reloads the agenda', async () => {
+    const reloaded = vi.fn();
+    const off = onEventDeleteRefused(reloaded);
+    h.deleteEvent.mockImplementationOnce(() => refusal(409, EVENT_DELETE_STALE));
+    expect(await tapEventDelete(ME, ev)).toBe('dropped');
+    off();
+    expect(h.showToast).toHaveBeenCalledWith(
+      m.asso_calendar_delete_stale({ title: 'Soiree' }),
+      'error'
+    );
+    expect(reloaded).toHaveBeenCalledTimes(1);
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('forgets an edit owed for the same event: an edit-then-delete sends only the delete', async () => {
+    oweWrite(ME, { kind: 'event-edit', target: 'e1', payload: { eventId: 'e1' } });
+    oweWrite(ME, { kind: 'event-edit', target: 'e2', payload: { eventId: 'e2' } });
+    h.deleteEvent.mockImplementationOnce(unreachable);
+    await tapEventDelete(ME, ev);
+    expect(
+      listOwedWrites(ME)
+        .map((e) => `${e.kind}:${e.target}`)
+        .sort()
+    ).toEqual(['event-delete:a1:e1', 'event-edit:e2']);
   });
 
   it('stays owed on a 503: a down server is not a verdict', async () => {
