@@ -75,7 +75,7 @@ function spySql(
 
 maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
   const schema = `vss_life_it_${Math.random().toString(36).slice(2, 10)}`;
-  const savedSecret = process.env.JWT_SECRET;
+  const savedSecret = process.env.VSS_WORK_SECRET;
   let admin: Client;
   let db: DataSource;
   let vss: VssService;
@@ -109,7 +109,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
       .length > 0;
 
   beforeAll(async () => {
-    process.env.JWT_SECRET = 'a-test-secret';
+    process.env.VSS_WORK_SECRET = 'a-test-secret';
     admin = new Client({ connectionString: URL });
     await admin.connect();
     await admin.query(`CREATE SCHEMA ${schema}`);
@@ -137,8 +137,8 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
   });
 
   afterAll(async () => {
-    if (savedSecret === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = savedSecret;
+    if (savedSecret === undefined) delete process.env.VSS_WORK_SECRET;
+    else process.env.VSS_WORK_SECRET = savedSecret;
     await db?.destroy();
     await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin?.end();

@@ -29,7 +29,7 @@ import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import { MediaIndex } from './media-index';
 
 // The record is keyed by an HMAC under this secret (erased-owners.ts).
-process.env.JWT_SECRET ??= 'test-erasure-key';
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 
 type Entry = {
   ownerId?: string;
@@ -504,13 +504,13 @@ describe('at boot, every erasure holds again', () => {
 });
 
 describe('the boot', () => {
-  it('refuses to start without JWT_SECRET, before any connection: every ledger row is keyed with it', async () => {
-    const previous = process.env.JWT_SECRET;
-    delete process.env.JWT_SECRET;
+  it('refuses to start without MEDIA_ERASED_OWNER_SECRET, before any connection: every ledger row is keyed with it', async () => {
+    const previous = process.env.MEDIA_ERASED_OWNER_SECRET;
+    delete process.env.MEDIA_ERASED_OWNER_SECRET;
     try {
-      await expect(bootMediaIndex()).rejects.toThrow('JWT_SECRET is unset');
+      await expect(bootMediaIndex()).rejects.toThrow('MEDIA_ERASED_OWNER_SECRET is unset');
     } finally {
-      process.env.JWT_SECRET = previous;
+      process.env.MEDIA_ERASED_OWNER_SECRET = previous;
     }
   });
 });

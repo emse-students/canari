@@ -17,7 +17,7 @@ import { memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
-process.env.JWT_SECRET ??= 'test-erasure-key';
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 
 const UUID_REEL_OLD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const UUID_REEL_NEW = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

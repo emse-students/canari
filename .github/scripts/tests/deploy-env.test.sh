@@ -52,6 +52,10 @@ dev_env() {
     DEV_JWT_SECRET=devjwt \
     DEV_ACCESS_TOKEN_PUBLIC_KEY=devpub \
     DEV_ACCESS_TOKEN_SIGNING_KEY=devsign \
+    DEV_CANAQUIZ_GUEST_TOKEN_SECRET=dev-canaquiz_guest_token_secret \
+    DEV_MEDIA_ERASED_OWNER_SECRET=dev-media_erased_owner_secret \
+    DEV_USAGE_KEY_SECRET=dev-usage_key_secret \
+    DEV_VSS_WORK_SECRET=dev-vss_work_secret \
     DEV_AUTHENTIK_URL=https://auth.dev \
     DEV_AUTHENTIK_CLIENT_ID=devcid \
     DEV_AUTHENTIK_CLIENT_SECRET=devcsec \
@@ -79,6 +83,10 @@ prod_env() {
     JWT_SECRET=prodjwt \
     ACCESS_TOKEN_PUBLIC_KEY=prodpub \
     ACCESS_TOKEN_SIGNING_KEY=prodsign \
+    CANAQUIZ_GUEST_TOKEN_SECRET=prod-canaquiz_guest_token_secret \
+    MEDIA_ERASED_OWNER_SECRET=prod-media_erased_owner_secret \
+    USAGE_KEY_SECRET=prod-usage_key_secret \
+    VSS_WORK_SECRET=prod-vss_work_secret \
     AUTHENTIK_URL=https://auth.prod \
     AUTHENTIK_CLIENT_ID=prodcid \
     AUTHENTIK_CLIENT_SECRET=prodcsec \

@@ -125,10 +125,35 @@ so nobody is signed out.
 - The specs of these services sign HS256, so their jest setup (`jest-access-token.cjs`, `jest.temp-cwd.cjs`) and the
   call-service test binary hold the window open with `ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=1`; the specs of the keys use their own environment.
 
+## The derived keys have their own secrets (2026-12-26)
+
+Four keys were HKDF- or HMAC-derived from `JWT_SECRET`. Each now has a secret of its own, one name per key
+(never one shared by two purposes), so `JWT_SECRET` signs refresh tokens in core-service and nothing else (and, until
+the window closes, verifies HS256 access tokens):
+
+| Key | Secret | Held by | What a rotation costs (so it is rotated only on purpose) |
+| --- | --- | --- | --- |
+| CanaQuiz guest token | `CANAQUIZ_GUEST_TOKEN_SECRET` | social-service (mints), chat-gateway (verifies) | every guest pass ends; a guest rejoins with the game code |
+| Usage dashboard element key | `USAGE_KEY_SECRET` | chat-gateway | a person is counted twice in the day, week, month and hour that span it ([usage-dashboard](usage-dashboard.md)) |
+| Erased-owner record | `MEDIA_ERASED_OWNER_SECRET` | media-service | records written before are unreadable: an erasure of the last 24 h stops refusing a token it still could (a record is kept 24 h, so the gap closes by itself) |
+| VSS work challenge MAC | `VSS_WORK_SECRET` | social-service | a challenge minted before (valid one hour) fails; the visitor asks for a new one |
+
+**Continuity decision (reversible, taken 2026-12-26).** The first value of each secret is a NEW random value, not
+the old derived key re-exported: nothing is carried over, and the costs above are paid once, at the deploy that
+introduces it. The alternative (the lead computes today's derived key from `JWT_SECRET` and stores it) was refused:
+it would put a key that a `JWT_SECRET` holder can compute into the very secret meant to cut that dependence.
+Deploy these at a month boundary when possible (the usage double count is permanent once folded).
+
+**There is no fallback to `JWT_SECRET`.** A service with its secret unset refuses to start (media-service in
+`bootMediaIndex`, social-service in `main.ts` through `assertOwnSecretsConfigured`, chat-gateway in `DerivedSecrets::from_env`), each
+naming the variable; the specs assert that `JWT_SECRET` alone does not stand in. Both compose files and the manifest
+mark all four `required`: a deploy without them fails before any container is touched. social-service no longer
+receives `JWT_SECRET` at all. media-service and chat-gateway still read it, for the HS256 window only
+(`access-keys.ts`, `access_token.rs`), and call-service for the same.
+
 ## What is left
 
-`JWT_SECRET` is still held by core-service (refresh tokens), media-service (the erased-owner key), chat-gateway (the
-guest-token and usage keys), social-service (the guest-token mint and the VSS work MAC) and, until the window closes,
-call-service. Giving each derived key its own secret is
-[the remaining entry](backlog.d/hardening-asymmetric-access-token-signing.md): rotating those keys is not free (a
-rotated erased-owner key forgets the record, a rotated usage key restarts the census), so it is its own slice.
+Remove the HS256 window from every verifier from 2027-01-07, once it has been closed on production for a week
+([legacy-compatibility](legacy-compatibility.md#access-tokens-signed-hs256-2026-12-24-window-closed-by-the-lead-code-removed-from-2027-01-07)):
+that deletes the last read of `JWT_SECRET` in media-service, chat-gateway and call-service, and the line in their
+compose entries. [The remaining entry](backlog.d/hardening-asymmetric-access-token-signing.md).

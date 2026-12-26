@@ -97,7 +97,8 @@ because the account is already being destroyed. Both are declared before the cat
 
 | Variable | Meaning |
 | --- | --- |
-| `JWT_SECRET` (required) | the erased-owner and ledger keys derive from it, and it verifies legacy HS256 tokens inside the window; unset refuses the boot |
+| `MEDIA_ERASED_OWNER_SECRET` (required) | the erased-owner and ledger keys derive from it (its own secret, never `JWT_SECRET`); unset refuses the boot |
+| `JWT_SECRET` | verifies legacy HS256 tokens inside the window only |
 | `ACCESS_TOKEN_PUBLIC_KEY` | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the boot is refused |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | `open`, or unix seconds until which an HS256 access token is still verified |
 | `INTERNAL_SECRET` | the `internal/*` secret |

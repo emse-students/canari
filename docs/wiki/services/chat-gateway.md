@@ -51,7 +51,7 @@ forward the WebView's cookies) in `socket_token`. A missing or invalid token is 
 - an ACCESS token (ES256 under core-service's public key, or HS256 with `JWT_SECRET` only inside the rolling window, [access tokens](../access-token-keys.md); `type` claim absent or `access`): the member socket.
   A refresh token is refused with a WARN naming its kind.
 - a CanaQuiz guest game token (`type: quiz_guest`, subject `qg:<playerId>`, signed with a key
-  derived from `JWT_SECRET`): a receive-only socket with no presence, census, usage or MLS dispatch,
+  derived from `CANAQUIZ_GUEST_TOKEN_SECRET`): a receive-only socket with no presence, census, usage or MLS dispatch,
   frames of at most 1024 bytes, and only heartbeat traffic tolerated from the client.
 
 The query also carries `device_id` (else a UUID; only `[A-Za-z0-9_-]`, at most 256 characters),
@@ -192,7 +192,9 @@ answers 200 either way: the proof is the absent header, never a status).
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `JWT_SECRET` | yes | the root of the derived keys (CanaQuiz guest token, usage dashboard) and of the legacy HS256 window; the gateway stops without it |
+| `JWT_SECRET` | only while the HS256 window is open | verifies legacy HS256 access tokens inside the window; nothing is derived from it any more |
+| `CANAQUIZ_GUEST_TOKEN_SECRET` | yes | root of the CanaQuiz guest-token key (the same value as social-service, which mints it); the gateway stops without it |
+| `USAGE_KEY_SECRET` | yes | root of the usage dashboard's HMAC key; the gateway stops without it |
 | `ACCESS_TOKEN_PUBLIC_KEY` | yes once the window is closed | core-service's ES256 public key (SPKI DER, base64); with no key and no open window the gateway stops ([access tokens](../access-token-keys.md)) |
 | `ACCESS_TOKEN_LEGACY_HS256_UNTIL` | no | `open`, or unix seconds until which an HS256 access token is still verified |
 | `REDIS_URL` | no, `redis://127.0.0.1/` | Redis connection |

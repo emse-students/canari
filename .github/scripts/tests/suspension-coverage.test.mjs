@@ -74,10 +74,8 @@ const TOKEN_READERS = [
   { file: 'apps/chat-gateway/src/main.rs', door: 'loads the secret into the state the socket handlers read' },
   { file: 'apps/chat-gateway/src/usage.rs', door: 'derives the usage dashboard key from the secret; reads no token' },
   { file: 'apps/media-service/src/media/access-keys.ts', door: 'loads the keys the Bearer of `/api/media` is verified with (media.controller.ts through access-token.ts), an `auth_request` location: verify has refused a suspended account before the request reaches it' },
-  { file: 'apps/media-service/src/media/media.service.ts', door: 'asserts the secret is set; reads no token' },
-  { file: 'apps/media-service/src/media/erased-owners.ts', door: 'keys the erased-owner record from the secret; reads no token' },
+  { file: 'apps/media-service/src/media/erased-owners.ts', door: 'keys the erased-owner record from its own secret; JWT_SECRET is named in a comment only; reads no token' },
   { file: 'apps/social-service/src/canaquiz/canaquiz-guest-token.ts', door: 'a CanaQuiz GUEST token (no account) signed under its own derived key' },
-  { file: 'apps/social-service/src/canaquiz/canaquiz-guest.controller.ts', door: 'the CanaQuiz guest routes: a guest is no account' },
   { file: 'apps/social-service/src/vss/vss-work.ts', door: 'derives a work key from the secret for a public dossier; reads no account token' },
 ];
 

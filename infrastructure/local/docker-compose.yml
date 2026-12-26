@@ -90,6 +90,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:-local-dev-canaquiz-guest-token-secret}
+      USAGE_KEY_SECRET: ${USAGE_KEY_SECRET:-local-dev-usage-key-secret}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
@@ -354,6 +357,8 @@ services:
       # which this service accepts on no other ground (cors-origins.ts).
       ALLOW_ORIGIN: *local-origins
       JWT_SECRET: ${JWT_SECRET}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      MEDIA_ERASED_OWNER_SECRET: ${MEDIA_ERASED_OWNER_SECRET:-local-dev-media-erased-owner-secret}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER: "1"
@@ -566,7 +571,9 @@ services:
       ALLOW_ORIGIN: *local-origins
       USER_SERVICE_URL: http://core-service:3012
       PAYMENT_SERVICE_URL: http://core-service:3012
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:-local-dev-canaquiz-guest-token-secret}
+      VSS_WORK_SECRET: ${VSS_WORK_SECRET:-local-dev-vss-work-secret}
       MEDIA_SERVICE_URL: http://media-service:3011
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. ON here, as render-env.sh renders it on both estates; lives_mode is the runtime switch.
