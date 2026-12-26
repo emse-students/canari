@@ -696,7 +696,7 @@ describe('BaseMlsService.externalJoin', () => {
       const ctx = makeCtx({
         externalJoinTreeIdentitiesIn: vi.fn().mockResolvedValue(['u:dev-1', 'other:dev-9']),
       });
-      ctx.externalJoin = (g: string, o: typeof selfOpts) =>
+      (ctx as Record<string, unknown>).externalJoin = (g: string, o: typeof selfOpts) =>
         (
           BaseMlsService.prototype.externalJoin as unknown as (
             g: string,
