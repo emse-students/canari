@@ -487,7 +487,7 @@ hours with `PUT resources/:id/availability`, so the creation body flattens to at
 wizard of every build before the first stable carrying this change; it sent the hours inside the creation, packed.
 **Removal condition:** `minClientVersion` passes that stable; then delete `LegacyCreateAvailabilityDto`, the
 `availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
-`CreateSpaceDto` also lost `items` (never sent by a creation), so the whitelist drops them in silence.
+`CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
 
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 

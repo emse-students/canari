@@ -159,7 +159,9 @@ export function listManagedSpaces(associationId: string | null): Promise<Managed
 }
 
 /** What a creation carries besides its name and owner: any setting, and a poster already uploaded. */
-export type CreateSpaceFields = Partial<Omit<SpaceSettings, 'name'>> & { poster?: SpacePoster };
+export type CreateSpaceFields = Partial<Omit<SpaceSettings, 'name' | 'items'>> & {
+  poster?: SpacePoster;
+};
 
 /**
  * A new space with its ONE default column (D44), named after it, in ONE write; the column's first
