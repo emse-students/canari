@@ -268,16 +268,28 @@ impl MlsManager {
         // refuses the Welcome sent to repair it - the two paths out of a missing group, closed by
         // one member who stopped running. Fixing only the path whose failure was observed would
         // have left the other to be found the same way, by reading somebody's console.
-        let mut join_builder =
-            StagedWelcome::build_from_welcome(&self.provider, &group_config, welcome.clone())
-                .map_err(|e| {
-                    MlsError::OpenMls(format!(
-                        "Join error (welcome): {:?} [n_secrets={}]",
-                        e,
-                        welcome.secrets().len()
-                    ))
-                })?
-                .skip_lifetime_validation();
+        let built =
+            StagedWelcome::build_from_welcome(&self.provider, &group_config, welcome.clone());
+        // openmls (0.9.2, `new_from_welcome` -> `keys_for_welcome`) deletes the one-time private
+        // bundle the Welcome was addressed to INSIDE `build_from_welcome`, before the checks that can
+        // still refuse it (HPKE decrypt, PSKs, GroupInfo decrypt, capabilities, ciphersuite). A
+        // consumed KeyPackage never serves again, so the snapshot cache must hear of the deletion
+        // whatever the outcome, or `save_state` returns a snapshot still holding the dead bundle and
+        // a reload resurrects it for 84 days. Over-invalidating only costs a rebuild.
+        log::debug!(
+            "process_welcome: build_from_welcome answered ({}); the snapshot is marked stale (a bundle may have been consumed)",
+            if built.is_ok() { "ok" } else { "refused" }
+        );
+        self.mark_state_dirty();
+        let mut join_builder = built
+            .map_err(|e| {
+                MlsError::OpenMls(format!(
+                    "Join error (welcome): {:?} [n_secrets={}]",
+                    e,
+                    welcome.secrets().len()
+                ))
+            })?
+            .skip_lifetime_validation();
         if let Some(rt) = ratchet_tree {
             join_builder = join_builder.with_ratchet_tree(rt);
         }
