@@ -40,6 +40,9 @@ const BY_CODE: Record<string, () => string> = {
   CALENDAR_NEUTRAL_NO_PARTNERS: m.calendar_error_neutral_no_partners,
   CALENDAR_NEUTRAL_NO_FORM: m.calendar_error_neutral_no_form,
   CALENDAR_NEUTRAL_LINKED_POST: m.calendar_error_neutral_linked_post,
+  // An owed (offline) edit meeting a newer state, or an event that is gone.
+  EVENT_EDIT_STALE: m.calendar_error_event_edit_stale,
+  EVENT_NOT_FOUND: m.calendar_error_event_gone,
   // A recurring event (owner, 2026-12-24): the server's typed refusals of a rule.
   RECURRENCE_UNTIL_REQUIRED: m.calendar_recurrence_error_until_required,
   RECURRENCE_UNTIL_INVALID: m.calendar_recurrence_error_until_invalid,

@@ -587,7 +587,18 @@ export interface CreateAssociationCalendarEventPayload {
   participantLimit?: number | null;
 }
 
+/** What an owed event edit started from (the server's `EVENT_EDIT_STALE` guard): the changed fields only. */
+export interface EventEditBase {
+  title?: string;
+  description?: string | null;
+  startsAt?: string;
+  endsAt?: string | null;
+  kind?: AssociationCalendarEventKind;
+}
+
 export interface UpdateAssociationCalendarEventPayload {
+  /** Set by an edit kept offline: an event no longer holding these values refuses it (409). */
+  base?: EventEditBase;
   title?: string;
   description?: string;
   startsAt?: string;

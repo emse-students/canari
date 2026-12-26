@@ -343,6 +343,7 @@ import { type PublicMember, publicMemberAvatarUrl } from '../public/public-membe
 import type { NotificationType } from '../push/notification-client-floor';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
+import { assertEventEditBase } from './event-edit-base';
 import { refusalBody } from '../common/refusal-body';
 import {
   DEFAULT_PARTICIPATION_MODE,
@@ -6034,6 +6035,9 @@ ${rejectionReason}`
       repo
     );
     if (!ev) throw new NotFoundException(eventNotFoundBody());
+
+    // An owed (offline) edit names what it started from: a newer state wins, before any mutation.
+    assertEventEditBase(ev, dto.base);
 
     // Before any mutation: a refusal must leave the entity as it was found.
     if (dto.kind !== undefined) assertMayDecideKind(dto.kind, ev.kind, canCrossAsso);

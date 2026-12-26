@@ -8,8 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 28, 36, 40). The post edit,
 the post delete, the bio edit and the EVENT EDIT are queued since 1.12.6 (`associations/eventEditWritesOwed.ts`,
-kind `event-edit`, latest wins per event, the server's permission, co-organiser and reach checks answer
-at replay, a 404 is settled, a refusal is handed to the open form or told in a toast with the title; the
+kind `event-edit`, latest wins per event, only a change of plain values (title, description, dates, kind) is owed, as the changed fields alone plus their previous values as `base`; the server refuses an event no longer holding them with a 409 `EVENT_EDIT_STALE`, and its permission and reach checks answer at replay; every refusal, a 404 included, is handed to the open form or told in a toast with the title; a change of co-organisers, recurrence, registration, reach or form link is sent directly and told when offline; the
 post and bio in [posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126)
 and [offline](../offline.md)). What is left: an event CREATE (needs a client-id column on the server to be
 idempotent, so not code-only: a held migration), and the typed fields of the association create and edit

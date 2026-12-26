@@ -10002,5 +10002,9 @@
   "notif_association_request_accepted_text": "Your creation request was accepted:",
   "notif_association_request_refused_text": "Your creation request was refused:",
   "event_edit_owed": "Edit kept: it will be sent when the network is back.",
-  "event_edit_not_applied": "Your edit of the event \"{title}\" could not be applied."
+  "event_edit_not_applied": "Your edit of the event \"{title}\" could not be applied.",
+  "event_edit_stale": "Your edit of the event \"{title}\" was not applied: the event changed meanwhile.",
+  "event_edit_gone": "Your edit of the event \"{title}\" was not applied: the event no longer exists.",
+  "calendar_error_event_edit_stale": "This event changed since you opened it. Close this form and open the event again.",
+  "calendar_error_event_gone": "This event no longer exists."
 }

@@ -28,13 +28,14 @@ import {
   resetOwedWritesForTest,
 } from '$lib/utils/chat/owedWrites';
 import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
-import { saveEventEdit, tapEventEdit } from './eventEditWritesOwed';
+import { m } from '$lib/paraglide/messages';
+import { planEventEdit, saveEventEdit, tapEventEdit } from './eventEditWritesOwed';
 
 const ME = 'Member-1';
 const unreachable = () =>
   Promise.reject(new TransportFailureError(new TypeError('Failed to fetch')));
-const refusal = (status: number) =>
-  Promise.reject(new ApiRefusalError(status, null, `refused ${status}`));
+const refusal = (status: number, code: string | null = null) =>
+  Promise.reject(new ApiRefusalError(status, code, `refused ${status}`));
 
 beforeEach(() => {
   localStorage.clear();
@@ -106,31 +107,120 @@ describe('a refusal', () => {
     expect(listOwedWrites(ME)).toHaveLength(1);
   });
 
-  it('settles quietly on a 404: the event is gone', async () => {
+  it('is told, never settled silently, when the event is gone (replay)', async () => {
     h.update.mockImplementation(unreachable);
-    await tapEventEdit(ME, 'a1', 'e1', { title: 'x' }, 'x');
-    h.update.mockReset().mockImplementation(() => refusal(404));
+    await tapEventEdit(ME, 'a1', 'e1', { title: 'Soiree' }, 'Soiree');
+    h.update.mockReset().mockImplementation(() => refusal(404, 'EVENT_NOT_FOUND'));
     await flushOwedWrites(ME, 'reconnect');
     expect(listOwedWrites(ME)).toEqual([]);
-    expect(h.showToast).not.toHaveBeenCalled();
+    expect(h.showToast).toHaveBeenCalledTimes(1);
+    expect(h.showToast.mock.calls[0]?.[0]).toBe(m.event_edit_gone({ title: 'Soiree' }));
+  });
+
+  it('is told too on a 404 for a wrong association (no EVENT_NOT_FOUND code)', async () => {
+    h.update.mockImplementation(unreachable);
+    await tapEventEdit(ME, 'wrong', 'e1', { title: 'Soiree' }, 'Soiree');
+    h.update.mockReset().mockImplementation(() => refusal(404, 'ASSOCIATION_NOT_FOUND'));
+    await flushOwedWrites(ME, 'reconnect');
+    expect(h.showToast.mock.calls[0]?.[0]).toBe(m.event_edit_not_applied({ title: 'Soiree' }));
+  });
+
+  it('hands a live 404 back to the form instead of closing it as saved', async () => {
+    h.update.mockImplementation(() => refusal(404, 'EVENT_NOT_FOUND'));
+    const tap = await tapEventEdit(ME, 'a1', 'e1', { title: 'x' }, 'x');
+    expect(tap.result).toBe('dropped');
+    expect((tap.refusal as ApiRefusalError).code).toBe('EVENT_NOT_FOUND');
+  });
+
+  it('tells "changed meanwhile" on a replayed 409 EVENT_EDIT_STALE and keeps nothing owed', async () => {
+    h.update.mockImplementation(unreachable);
+    await tapEventEdit(ME, 'a1', 'e1', { title: 'Soiree' }, 'Soiree');
+    h.update.mockReset().mockImplementation(() => refusal(409, 'EVENT_EDIT_STALE'));
+    await flushOwedWrites(ME, 'reconnect');
+    expect(listOwedWrites(ME)).toEqual([]);
+    expect(h.showToast.mock.calls[0]?.[0]).toBe(m.event_edit_stale({ title: 'Soiree' }));
+  });
+});
+
+describe('planEventEdit', () => {
+  const original = {
+    title: 'Soiree',
+    description: undefined,
+    startsAt: '2026-12-30T19:00:00.000Z',
+    endsAt: undefined,
+    kind: 'event' as const,
+    coOwnerIds: ['x'],
+    recurrence: null,
+  };
+
+  it('owes ONLY the changed fields, with the value each had as its base', () => {
+    const plan = planEventEdit({ ...original, title: 'Soiree 2' }, original);
+    expect(plan).toEqual({
+      kind: 'owed',
+      update: { title: 'Soiree 2', base: { title: 'Soiree' } },
+    });
+  });
+
+  it('owes a date move with its previous date as base, nothing else', () => {
+    const plan = planEventEdit({ ...original, startsAt: '2027-01-02T19:00:00.000Z' }, original);
+    expect(plan).toEqual({
+      kind: 'owed',
+      update: { startsAt: '2027-01-02T19:00:00.000Z', base: { startsAt: original.startsAt } },
+    });
+  });
+
+  it('treats an empty description and a missing one as the same', () => {
+    expect(planEventEdit({ ...original, description: '' }, original)).toEqual({ kind: 'none' });
+  });
+
+  it('never owes an edit that changes a co-organiser or a recurrence (a withdrawal is not undone)', () => {
+    expect(planEventEdit({ ...original, coOwnerIds: [] }, original)).toEqual({ kind: 'direct' });
+    expect(
+      planEventEdit({ ...original, title: 'y', recurrence: { freq: 'weekly' } as never }, original)
+    ).toEqual({ kind: 'direct' });
+  });
+
+  it('sends nothing owed for the co-organisers when only the title changed', () => {
+    const plan = planEventEdit({ ...original, title: 'z' }, original);
+    expect(plan.kind === 'owed' && 'coOwnerIds' in plan.update).toBe(false);
   });
 });
 
 describe('saveEventEdit', () => {
+  const orig = { title: 'x', coOwnerIds: [] as string[] };
+
   it('says "kept" when owed and throws the refusal when dropped', async () => {
     h.update.mockImplementation(unreachable);
-    await saveEventEdit(ME, 'a1', 'e1', { title: 'x' }, 'x');
+    await saveEventEdit(ME, 'a1', 'e1', { ...orig, title: 'y' }, orig, 'y');
     expect(h.showToast).toHaveBeenCalledTimes(1);
     h.update.mockReset().mockImplementation(() => refusal(403));
-    await expect(saveEventEdit(ME, 'a1', 'e2', { title: 'y' }, 'y')).rejects.toBeInstanceOf(
-      ApiRefusalError
-    );
+    await expect(
+      saveEventEdit(ME, 'a1', 'e2', { ...orig, title: 'z' }, orig, 'z')
+    ).rejects.toBeInstanceOf(ApiRefusalError);
+  });
+
+  it('sends only the changed fields plus the base, never the form', async () => {
+    h.update.mockResolvedValue({});
+    await saveEventEdit(ME, 'a1', 'e1', { ...orig, title: 'y' }, orig, 'y');
+    expect(h.update).toHaveBeenCalledWith('a1', 'e1', { title: 'y', base: { title: 'x' } });
+  });
+
+  it('sends a non-owable change directly, whole, and surfaces the failure', async () => {
+    h.update.mockImplementation(unreachable);
+    await expect(
+      saveEventEdit(ME, 'a1', 'e1', { ...orig, coOwnerIds: ['n'] }, orig, 'x')
+    ).rejects.toBeInstanceOf(TransportFailureError);
+    expect(listOwedWrites(ME)).toEqual([]);
+  });
+
+  it('sends nothing when nothing changed', async () => {
+    await saveEventEdit(ME, 'a1', 'e1', { ...orig }, orig, 'x');
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it('goes straight to the server with no account', async () => {
     h.update.mockResolvedValue({});
-    await saveEventEdit(null, 'a1', 'e1', { title: 'x' }, 'x');
-    expect(h.update).toHaveBeenCalledWith('a1', 'e1', { title: 'x' });
-    expect(listOwedWrites(ME)).toEqual([]);
+    await saveEventEdit(null, 'a1', 'e1', { ...orig, title: 'y' }, orig, 'y');
+    expect(h.update).toHaveBeenCalledWith('a1', 'e1', { ...orig, title: 'y' });
   });
 });
