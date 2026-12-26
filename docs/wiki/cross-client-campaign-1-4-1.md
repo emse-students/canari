@@ -435,19 +435,11 @@ without members and would fail the same way (not run here).
 
 ### HEAL-REVOKE-5 (2026-12-23): FAIL, and the failure is not only the instrument's
 
-`bun archive/healrevoke.mjs --row 5`, run 3 of 3 (the first two died on the same `createGroup` call, now given the
-bystanders). The wipe, the revocation and the world change were read right (`wipe.storesSurvived: false`, the
-left-behind store empty, `equalityGap: []`: the returned device and the fresh reference device end with the same
-groups and both saw the message sent while away). Two assertions are unmet: `theVictimHeldTheWorldFirst` and
-`bothSettled`: the seed, the returned device and the reference never reported settled in 600 s although 47/48
-groups were `ready` and `syncing: 0`. What kept them from settling is the reading's subject: the fresh devices keep
-reconciling. In the row's log, 238 lines `[HISTORY_RECONCILE] ... still holds frames it cannot read while ... answers
-nothing - electing somebody else`, 69 `holds nothing X lacks while this device holds frames it cannot read`, across 28
-distinct groups, and no line `predate this device's entitlement` (the excusal of the entitlement floor). The device
-is new, so those frames are not its own: the floor (a frame inside the device's own withheld windows is no loss, no
-reconciliation) is not holding on dev for a fresh device after a revocation wipe. The frame kind of each
-reconciliation is not in the row's trail (the console is not kept), so which unreadable kind raises it is the first
-thing to read; the entry was deleted when the row passed, 2026-12-26 (below).
+`bun archive/healrevoke.mjs --row 5`, 2026-12-23: the wipe, the revocation and the world change were read right
+(`equalityGap: []`), but `theVictimHeldTheWorldFirst` and `bothSettled` stayed unmet (600 s, 47/48 groups `ready`):
+238 `[HISTORY_RECONCILE] ... still holds frames it cannot read` lines over 28 groups and no `predate this device's
+entitlement` excusal. A fresh device was served frames sealed before ITS admission, which no window covers; fixed
+by the device floor (#5252, [protocol](protocols/history-reconciliation.md#the-device-floor---a-frame-sealed-before-this-devices-admission-is-never-served-2026-12-24)).
 
 Re-run 2026-12-24 on `dev.90caf2c` (1.12.3-alpha.3), twice: still FAIL (`bothSettled`, `theVictimHeldTheWorldFirst`), but the reconcile lines are gone (0 `cannot read`, 0 `electing somebody else`) and the stall now has a name: every new device lacks a tile for the account's own self group (`a95daab1`, "Mes notes"), whose join is deferred `peer-unresolved` while its row waits for a Welcome. The row keeps both consoles and names the missing id; the entry carries the mechanism.
 
