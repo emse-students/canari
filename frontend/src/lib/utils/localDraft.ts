@@ -1,3 +1,4 @@
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { getSavedUserId } from '$lib/stores/user';
 import { Log } from '$lib/utils/Log';
@@ -75,11 +76,12 @@ export function loadLocalDraft<T>(
     return parsed;
   } catch (e) {
     Log.w('LOCAL-DRAFT', `the stored ${kind} draft is unreadable - dropped`, e);
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      /* the storage is refusing everything: nothing more to do */
-    }
+    guardedStorage(
+      'LOCAL-DRAFT',
+      'dropping the unreadable draft',
+      'it is read and dropped again next time',
+      () => localStorage.removeItem(key)
+    );
     return null;
   }
 }

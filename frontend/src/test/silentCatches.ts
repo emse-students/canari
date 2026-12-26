@@ -118,3 +118,39 @@ function countInSvelte(text: string): number {
 export function countSilentCatches(text: string, fileName = 'file.ts'): number {
   return fileName.endsWith('.svelte') ? countInSvelte(text) : countInTypeScript(text, fileName);
 }
+
+/** The `try { } catch { }` shape: a handler whose block holds no statement (a comment is not one). */
+export function countEmptyCatchBlocks(text: string, fileName = 'file.ts'): number {
+  if (fileName.endsWith('.svelte')) {
+    const root = parseSvelte(text, { modern: true }) as unknown as Node;
+    let n = 0;
+    const seen = new Set<object>();
+    const visit = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || seen.has(value)) return;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item);
+        return;
+      }
+      const node = value as Node;
+      if (node.type === 'CatchClause' && ((node.body as Node).body as unknown[]).length === 0) n++;
+      for (const key of Object.keys(node)) visit(node[key]);
+    };
+    visit(root);
+    return n;
+  }
+  const source = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS
+  );
+  let n = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCatchClause(node) && node.block.statements.length === 0) n++;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return n;
+}

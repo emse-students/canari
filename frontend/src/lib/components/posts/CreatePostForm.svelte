@@ -580,8 +580,12 @@
       sessionStorage.removeItem(POST_NEW_FORM_ID_KEY);
       try {
         availableForms = publishedForms(await getForms());
-      } catch {
-        /* keep previous list */
+      } catch (error) {
+        Log.w(
+          'CreatePostForm',
+          'the form list was not refreshed - the previous list is kept',
+          error
+        );
       }
       includeForm = true;
       selectedFormId = newFormId;

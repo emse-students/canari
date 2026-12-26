@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
 import { tauriGraineSignatureEngine } from '$lib/mls-client/tauriGraineSignatureEngine';
 import { tauriHistorySealEngine } from '$lib/mls-client/tauriHistorySealEngine';
@@ -924,8 +925,8 @@ export class TauriMlsService extends BaseMlsService {
         'load_push_context'
       );
       if (ctx?.deviceId && ctx.userId === userId) return ctx.deviceId;
-    } catch {
-      /* desktop / file absent */
+    } catch (error) {
+      Log.d('TauriMls', 'no native push context - desktop or file absent', error);
     }
     return null;
   }

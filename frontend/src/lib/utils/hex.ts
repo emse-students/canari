@@ -1,3 +1,4 @@
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { swallowed } from '$lib/utils/swallowed';
 import { invoke } from '@tauri-apps/api/core';
 import { MlsResetUnsettledError, mlsStateLoadErrorOf } from '$lib/mls-client/mlsStateLoadError';
@@ -918,11 +919,12 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
  */
 export async function removeMlsState(userId: string): Promise<void> {
   // Remove legacy localStorage entry always
-  try {
-    localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
-  } catch {
-    /* ignore */
-  }
+  guardedStorage(
+    'hex',
+    'removing the legacy MLS autosave',
+    'a stale copy stays on this device',
+    () => localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId))
+  );
 
   if (isTauriRuntime()) {
     // THE COMMIT OF A STAGED PIN RESET, AND ONLY OF THIS ACCOUNT'S STATE (rounds 5 and 6 of the review
