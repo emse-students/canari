@@ -1060,19 +1060,12 @@ refuse the Welcome (HPKE decrypt, PSKs, GroupInfo decrypt, capabilities, ciphers
 `process_welcome`'s guards or the later `GroupAlreadyExists` (a parallel Welcome for a group the
 device holds). Each such refusal returned without invalidating the snapshot cache: `save_state` returned the cached
 CBOR still holding the consumed bundle, so the deletion reached `mls.bin` only when some unrelated
-mutation happened to rebuild it, and a reload before that resurrected a dead bundle. Idempotence is
-the durable state itself: the snapshot is marked dirty on every `build_from_welcome` outcome, a pure
+mutation happened to rebuild it, and a reload before that resurrected a dead bundle.
+The snapshot is now marked dirty on every `build_from_welcome` outcome, a pure
 over-invalidation. Tests `consumed_bundle_is_persisted.rs` (a corrupted GroupInfo and a parallel
 Welcome; both fail without the `mark_state_dirty`).
 
-**Not built, on purpose.** An "expired AND the server no longer serves it" delete adds nothing: the
-load-time prune already takes an expired bundle on `not_after` alone, and a Welcome built on an expired
-package is refused at the joiner. The pile of unclaimed, handed-out bundles has no proof before the
-expiry (above, 2026-12-20).
-
-**The reading.** The load composition line now always carries `N key packages` (it printed only the
-three heaviest parts, so a bounded pile and an unbounded one read alike). Mi 9T `1.12.3`, 2026-12-26,
-before this build: the line listed `MessageSecrets`, `Tree` and `ResumptionPsk` (187 351 B) as the
-three heaviest of a 9 827 797 B state, so the pile weighs under 187 KB, under about 79 bundles at
-2 364 B, against the 467 (1.1 MB) of the owner's web log on `1.8.3`. The exact count is owed to the
-first alpha carrying the line.
+**The reading.** The load composition line now always carries `N key packages`. Mi 9T `1.12.3`,
+2026-12-26, before this build: the three heaviest parts (`MessageSecrets`, `Tree`, `ResumptionPsk`)
+were 187 351 B of a 9 827 797 B state, so the pile weighs under 187 KB, under about 79 bundles at
+2 364 B. The exact count is owed to the first alpha carrying the line.
