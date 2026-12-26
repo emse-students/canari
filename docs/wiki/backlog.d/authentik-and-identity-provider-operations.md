@@ -33,10 +33,13 @@ its own project name and domain and runs **PostgreSQL 16 on the volume `database
 `database_18`. The daily `drift` job reports it as one dated `KNOWN` warning
 (`infrastructure/deploy/image-drift-known.txt`, until 2026-12-31) and goes red after that date.
 
-**Done when** the test stack is on 18 (the 2026-10-31 procedure,
-[authentik](../infrastructure/authentik.md#database-and-backup)), the domain and project name are
-parameters of ONE compose file, and the release copies that file, refusing a named volume that does not exist
-yet (a new volume is a data migration, never a deploy). Then the `.env` line and its interpolation can go.
+**Built (2026-12-25):** the compose file takes the project name (`MICONNECT_PROJECT`) and the public domain
+(`AUTHENTIK_URL_DOMAIN`) as parameters whose defaults are production's values, pinned by
+`authentik-compose-params.test.sh` (volume names do not move). **Left:** the test stack on 18 (the 2026-10-31
+procedure, [authentik](../infrastructure/authentik.md#database-and-backup)); the release copying that file and
+refusing a named volume that does not exist yet (a new volume is a data migration, never a deploy), an
+owner-held change to `deploy-stack.sh`; then the `.env` line and its interpolation can go; and moving the
+`2026-12-31` dates of `image-drift-known.txt` WITH a reason if the stacks are not done by then.
 Mechanism: [authentik](../infrastructure/authentik-release-deploy.md).
 
 ### P3 - The dev and test MiConnect stacks run the in-app-browser gate

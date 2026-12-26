@@ -340,6 +340,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/packed-body-copies.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
+	@bash .github/scripts/tests/authentik-compose-params.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
 	@bun .github/scripts/tests/social-service-tz.test.mjs
 	@bun .github/scripts/tests/image-prod-deps.test.mjs

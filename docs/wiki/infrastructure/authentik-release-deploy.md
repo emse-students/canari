@@ -2,7 +2,7 @@
 
 Purpose: how the authentik image of the MiConnect stacks is upgraded by the release, checked every
 morning, and rolled back. It is not the configuration (that is
-[blueprints](authentik-blueprints.md)) and not the compose file, which is still deployed by hand.
+[blueprints](authentik-blueprints.md)) and not the compose file, which is still deployed by hand (it takes `MICONNECT_PROJECT` and `AUTHENTIK_URL_DOMAIN` as defaulted parameters, so one file can serve both stacks; `authentik-compose-params.test.sh`).
 
 ## Where it lives
 
