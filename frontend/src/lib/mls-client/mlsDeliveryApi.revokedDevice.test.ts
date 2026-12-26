@@ -5,8 +5,8 @@ import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.te
 
 /**
  * A BANNED DEVICE ID IS TYPED BY WHO BANNED IT, AT THE THROW. Only an explicit `reason: 'retired'`
- * licenses a re-enrolment under a fresh id; an owner's revocation - and a refusal that does not say
- * who, from a server older than the reason - is `DeviceRevokedByOwnerError`, which the key-package
+ * licenses a re-enrolment under a fresh id; an owner's revocation - and a refusal that carries no
+ * `retired` reason - is `DeviceRevokedByOwnerError`, which the key-package
  * round answers with a wipe and never a rotation.
  */
 const json = (status: number, body: unknown) =>
@@ -52,7 +52,6 @@ describe('a device-creating call refused for a banned id', () => {
       api(json(403, { code: 'DEVICE_REVOKED_BY_OWNER', reason: 'owner' })).client
     );
     expect(failure).toBeInstanceOf(DeviceRevokedByOwnerError);
-    expect((failure as DeviceRevokedByOwnerError).reasonStated).toBe(true);
   });
 
   it.each([
@@ -70,14 +69,14 @@ describe('a device-creating call refused for a banned id', () => {
   );
 
   it.each([
-    ['no reason (a server older than it)', { code: 'DEVICE_REVOKED' }],
+    ['no reason', { code: 'DEVICE_REVOKED' }],
     ['a reason this client does not know', { code: 'DEVICE_REVOKED', reason: 'stolen' }],
   ])('fails SAFE on %s: read as the owner, said at error', async (_label, body) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const failure = await register(api(json(403, body)).client);
     expect(failure).toBeInstanceOf(DeviceRevokedByOwnerError);
-    expect((failure as DeviceRevokedByOwnerError).reasonStated).toBe(false);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('WITHOUT saying who revoked it'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("without reason 'retired'"));
+    expect(error).toHaveBeenCalledWith(expect.not.stringContaining('older'));
     error.mockRestore();
   });
 

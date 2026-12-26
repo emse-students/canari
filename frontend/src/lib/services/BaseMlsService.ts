@@ -5810,7 +5810,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private reportRevokedByOwner(e: DeviceRevokedByOwnerError): void {
     console.error(
-      `[MLS] device ${sanitizeForLog(e.deviceId)} was REVOKED BY ITS OWNER (${e.reasonStated ? 'stated by the server' : 'cause not stated - read as the owner'}) - NOT re-enrolling; ${this.deviceRevokedCallback ? 'handing it to the revocation handler (sign out and wipe)' : 'no revocation handler is wired yet, so the login revocation gate is what wipes it'}`
+      `[MLS] device ${sanitizeForLog(e.deviceId)} was REVOKED BY ITS OWNER - NOT re-enrolling; ${this.deviceRevokedCallback ? 'handing it to the revocation handler (sign out and wipe)' : 'no revocation handler is wired yet, so the login revocation gate is what wipes it'}`
     );
     this.deviceRevokedCallback?.();
   }

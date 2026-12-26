@@ -80,37 +80,31 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
    * from this refusal. It goes to the revocation handler (confirm with the server, then sign out and
    * wipe) and the round fails - no id is minted, nothing moves, nothing is deleted.
    */
-  it.each([
-    ['stated by the server', true],
-    ['not stated - an older server, read as the owner', false],
-  ])(
-    'an owner revocation (%s) never rotates, and hands the device to the wipe',
-    async (_l, stated) => {
-      const impl = vi.fn().mockRejectedValue(new DeviceRevokedByOwnerError('d-revoked', stated));
-      const onRevoked = vi.fn();
-      const ctx = makeCtx({
-        generateKeyPackageImpl: impl,
-        rotateDeviceIdentity: vi.fn(),
-        deviceRevokedCallback: onRevoked,
-        reportRevokedByOwner: BaseMlsService.prototype['reportRevokedByOwner'],
-      });
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('an owner revocation never rotates, and hands the device to the wipe', async () => {
+    const impl = vi.fn().mockRejectedValue(new DeviceRevokedByOwnerError('d-revoked'));
+    const onRevoked = vi.fn();
+    const ctx = makeCtx({
+      generateKeyPackageImpl: impl,
+      rotateDeviceIdentity: vi.fn(),
+      deviceRevokedCallback: onRevoked,
+      reportRevokedByOwner: BaseMlsService.prototype['reportRevokedByOwner'],
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-      await expect(generateKeyPackage(ctx)).rejects.toBeInstanceOf(DeviceRevokedByOwnerError);
+    await expect(generateKeyPackage(ctx)).rejects.toBeInstanceOf(DeviceRevokedByOwnerError);
 
-      expect(ctx.rotateDeviceIdentity).not.toHaveBeenCalled();
-      expect(onRevoked).toHaveBeenCalledTimes(1);
-      expect(ctx.deviceId).toBe('d-revoked');
-      expect(localStorage.getItem('mls_device_id_u')).toBeNull();
-      expect(ctx.deleteDevice).not.toHaveBeenCalled();
-      expect(impl).toHaveBeenCalledTimes(1);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('REVOKED BY ITS OWNER'));
-      error.mockRestore();
-    }
-  );
+    expect(ctx.rotateDeviceIdentity).not.toHaveBeenCalled();
+    expect(onRevoked).toHaveBeenCalledTimes(1);
+    expect(ctx.deviceId).toBe('d-revoked');
+    expect(localStorage.getItem('mls_device_id_u')).toBeNull();
+    expect(ctx.deleteDevice).not.toHaveBeenCalled();
+    expect(impl).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('REVOKED BY ITS OWNER'));
+    error.mockRestore();
+  });
 
   it('an owner revocation with no handler wired yet still never rotates, and says who wipes', async () => {
-    const impl = vi.fn().mockRejectedValue(new DeviceRevokedByOwnerError('d-revoked', true));
+    const impl = vi.fn().mockRejectedValue(new DeviceRevokedByOwnerError('d-revoked'));
     const ctx = makeCtx({
       generateKeyPackageImpl: impl,
       rotateDeviceIdentity: vi.fn(),

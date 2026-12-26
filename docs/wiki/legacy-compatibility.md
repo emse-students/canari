@@ -38,7 +38,7 @@ reads `1.12.0` (both do).
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
 | A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
 | The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` was REMOVED 2026-12-23 (no client of the floor calls it). A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
-| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the live half of the four dated shims 2026-12-24, their replays on 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); the `DEVICE_REVOKED` wording waits for 2026-12-31 |
+| The keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT** here; the keyset form went 2026-12-21 and the live half of the four dated shims 2026-12-24, their replays on 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); the `DEVICE_REVOKED` accusing wording went 2026-12-31 ([entry](#2026-12-31---the-accusing-wording-of-a-device_revoked-refusal-with-no-reason-removed)) |
 
 ### The live replays field of `/api/version`, published as a constant (2026-12-24)
 
@@ -1005,30 +1005,12 @@ before the stores take the client.
 dropped link), which the client must handle anyway; this entry exists so a `[KEY_GROUP_VERSIONS] warn`
 line on a 404 reads as an estate behind its client, never as a defect of the route.
 
-### Revisit 2026-12-31 - a `DEVICE_REVOKED` refusal that does not say who revoked the device
+### 2026-12-31 - the accusing wording of a `DEVICE_REVOKED` refusal with no reason, REMOVED
 
-**Site:** `classifyRevokedDeviceRefusal` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`.
-**What it humours:** a delivery service older than migration 040, whose `DEVICE_REVOKED` carries no
-`reason`. It cannot tell an id its own install retired from a device its owner revoked, so a client
-reads it as the owner's - a sign-out and a wipe, said at `error` - and only `reason: 'retired'`
-licenses a re-enrolment. That reading is the safe one and stays; what goes is only the ACCUSATION
-wording about an older server, once no server without the reason can answer.
-**The other direction needs nothing:** a client older than `DEVICE_REVOKED_BY_OWNER` reads it as an
-unknown 403 and does not re-enrol (the code is new precisely so it cannot), and still re-enrols on
-`DEVICE_REVOKED`, which a current server sends only for a retired id. A `revoked_device` row written
-before the column holds NULL and is read as the owner's for good - data at rest, not a shim, so it
-has no date.
-**The window this opens, and it is a real one:** the stores can ship this client BEFORE production
-runs migration 040. In that window an install whose own rotation retired its id gets a reasonless
-`DEVICE_REVOKED` and is signed out and wiped instead of taking a fresh id - the fail-safe direction,
-paid by the few installs that rotate in it. The same client's `?reason=retired` is ignored by such a
-server, which records a plain ban (read as the owner's once 040 lands - see below).
-**Old clients record retirements as owner bans, for good:** a client older than `?reason=retired`
-deletes its abandoned id without a reason, which a current server records as the owner's. The id is
-abandoned, so nothing re-enrols it; the cost is only that the delete also ends the sessions bound to
-that id (never the caller's own, which is the one the install is using). Permanent data at rest, no
-date.
-**Condition:** every estate serves migration 040 (one deploy of each). The date is when to check.
+**Site:** `classifyRevokedDeviceRefusal` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`, `DeviceRevokedByOwnerError`, `BaseMlsService.reportRevokedByOwner`.
+**What went:** the `reasonStated` flag and the two lines that blamed "a server older than the reason". Migration 040 has served production since 2026-10-27 (read 2026-12-24), so no server answers without it; the refusal logs once, neutrally ("without reason 'retired'"), and the owner's-revocation line no longer says whether the cause was stated.
+**What stays, with no date:** the SAFE reading. A `DEVICE_REVOKED` whose `reason` is not `retired` (absent, or one this client does not know) is read as the owner's revocation: no re-enrolment, a sign-out and a wipe, said at `error`. It is a rule of the contract now, not a shim; `mlsDeliveryApi.revokedDevice.test.ts` pins it.
+**The other direction needs nothing:** a client older than `DEVICE_REVOKED_BY_OWNER` reads it as an unknown 403 and does not re-enrol, and still re-enrols on `DEVICE_REVOKED`, which a current server sends only for a retired id. A `revoked_device` row written before the column holds NULL and is read as the owner's for good, and a client older than `?reason=retired` records its retirements as owner bans: data at rest, never a shim, no date.
 
 ### A tolerated breakage: a client older than `1.5.0` retiring its abandoned id (2026-11-17)
 
