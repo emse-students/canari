@@ -2168,8 +2168,8 @@ stores serve it; then delete the route and its method, with its specs, and this 
 ### 2026-12-25 - `push.mode` in `GET /api/version`, constant `wake`
 
 **Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
-**Target:** 1.12.4 (WP-W7, [entry](backlog.d/push-payloads-w7-retire-the-full-path.md)) for the frontend change that renders a fixed wake sentence.
-**Removal condition:** minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
+**Built (2026-12-26):** the privacy page renders a fixed wake sentence and no longer reads `push.mode` ([content-free-push section 14](protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)); it ships in `1.12.4`.
+**Removal condition:** minClientVersion at or above `1.12.4`; then delete the field and its test.
 
 ### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
 

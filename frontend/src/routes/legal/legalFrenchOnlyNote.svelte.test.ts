@@ -13,7 +13,6 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   refreshAppVersionCheck: () => new Promise(() => {}),
-  serverPushMode: () => 'full',
   serverRetention: () => null,
 }));
 
