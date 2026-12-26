@@ -78,10 +78,19 @@ function createFromMigrations(table: string): string | null {
     const sql = readFileSync(join(dir, file), 'utf8');
     const m = new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`).exec(sql);
     if (m && ddl === null) ddl = m[0];
-    if (new RegExp(`^DROP TABLE IF EXISTS ${table};`, 'm').test(sql)) ddl = null;
+    // A retired table the erasure still guards with `ifTable` keeps its last DDL: an older image
+    // runs the erasure against a database that still holds it, so the fixture must too.
+    if (new RegExp(`^DROP TABLE IF EXISTS ${table};`, 'm').test(sql) && !RETIRED_GUARDED.has(table))
+      ddl = null;
   }
   return ddl;
 }
+
+/**
+ * Tables a migration drops but `account-erasure.ts` still names behind an `ifTable` guard, kept until
+ * the guard goes (backlog `read-grant-readers-erasure-guards-removal`, which deletes this entry too).
+ */
+const RETIRED_GUARDED = new Set(['read_grant_readers']);
 
 /** The `ADD COLUMN IF NOT EXISTS "<column>" <type>` clause a migration adds `column` with. */
 function addColumnFromMigrations(table: string, column: string): string | null {
