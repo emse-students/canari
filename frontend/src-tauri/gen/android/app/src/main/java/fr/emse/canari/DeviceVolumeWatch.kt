@@ -12,7 +12,7 @@ import fr.emse.canari.volume.DeviceVolume
 /**
  * TELLS THE PAGE THE PHONE'S MEDIA VOLUME (owner, 2026-11-09): a WebView cannot read it, and the
  * video speaker shows a struck glyph at volume 0 (`videoSound.effectiveMuted`). THE PAGE PULLS the
- * current value when it attaches (`canariAudio.mediaVolume()`, [read]), so the order of the shell
+ * current value when it attaches (`canariAudio.pullMediaVolume()` answers with [tell], and [read] is the one reader), so the order of the shell
  * and the page never matters; this watch only PUSHES CHANGES, between `onResume` and `onPause`, from
  * the system's volume-changed broadcast, and re-tells once at each resume for a change made while away.
  */
@@ -61,7 +61,7 @@ class DeviceVolumeWatch(private val context: Context, private val webView: () ->
         }
     }
 
-    private fun tell() {
+    fun tell() {
         val view = webView()
         if (view == null) {
             Log.d(TAG, "tell: no page is attached, nothing sent")

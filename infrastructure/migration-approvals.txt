@@ -152,8 +152,14 @@ apps/social-service/src/migrations/213_drop_submissions_email.sql c4181eef69c85a
 # pre-release, with its backup, before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/235_calendar_month_projects_drop_spaceid.sql c489d72eda0fcbc9751458cc48553d3fc34e8e9eed7f084be40477b04dbb4a2e
 
-# 251: drops read_grant_readers (the retired per-reader comments switch, migration 132), unread by every image that may
+# 244: drops queued_message.content, unmapped since v1.12.3-alpha.6 and unread by every image that may serve
+# (rollback floor v1.12.3, dev v1.12.3-alpha.6). Approved by the lead under the 2026-11-03 delegation, after an
+# adversarial Opus review, 2026-12-25. It runs on dev through the next pre-release, with its backup, before any
+# stable ships it. Any edit holds it again.
+apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql 8b38b0870afefd201fc10c4b2c57b6937a189549e58180d8cb9cda358fbc397a
+
+# 253: drops read_grant_readers (the retired per-reader comments switch, migration 132), unread by every image that may
 # serve since the erasure guard of v1.12.3-alpha.4 (rollback floor v1.12.3, dev v1.12.3-alpha.4). Approved by the lead
 # under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-25. It runs on dev through the next
 # pre-release, with its backup, before any stable ships it. Any edit holds it again.
-apps/social-service/src/migrations/251_read_grant_readers_drop.sql da9a2b0920d0af0436c8a60deedd3ba9c0763b16b60ef6f0398772de30d4d7cc
+apps/social-service/src/migrations/253_read_grant_readers_drop.sql da9a2b0920d0af0436c8a60deedd3ba9c0763b16b60ef6f0398772de30d4d7cc

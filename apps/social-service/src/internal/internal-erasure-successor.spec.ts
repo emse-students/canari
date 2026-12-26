@@ -1,7 +1,11 @@
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { InternalController } from './internal.controller';
-import { MOVE_OWED_CERCLE_DELIVERIES_SQL, erasureSuccessor } from './account-erasure';
+import {
+  MOVE_OWED_CERCLE_DELIVERIES_SQL,
+  erasureSuccessor,
+  unknownErasureParams,
+} from './account-erasure';
 import type { Post as PostEntity } from '../posts/entities/post.entity';
 import type { ChannelService } from '../channels/channel.service';
 
@@ -54,6 +58,24 @@ describe('InternalController.deleteUserData - the successor of an erased duplica
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(removeAccountFromWorkspaces).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('a malformed successor'));
+  });
+
+  it('400: an unknown parameter is refused before anything is erased, at warning', async () => {
+    await expect(
+      controller.deleteUserData('dup', 'shared-secret', 'target', {
+        successor: 'target',
+        mode: 'x',
+      })
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(removeAccountFromWorkspaces).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown parameter(s) mode'));
+  });
+
+  it('knows exactly the successor parameter', () => {
+    expect(unknownErasureParams({ successor: 'a' })).toEqual([]);
+    expect(unknownErasureParams({})).toEqual([]);
+    expect(unknownErasureParams(undefined)).toEqual([]);
+    expect(unknownErasureParams({ successor: 'a', dryRun: '1' })).toEqual(['dryRun']);
   });
 
   /** A controller whose erasure runs to its end over fakes: every read empty, every write 0 rows. */

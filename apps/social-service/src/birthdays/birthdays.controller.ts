@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, Param, Put, UseGuards } from '@nestjs/common';
+import { BirthdayBodyDto } from './birthday-body.dto';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import {
   BirthdaysService,
@@ -35,7 +36,10 @@ export class BirthdaysController {
    * Answers the state it leaves. Idempotent.
    */
   @Put('me/birthday')
-  set(@Headers('x-user-id') userId: string, @Body() body: unknown): Promise<OwnBirthdayState> {
+  set(
+    @Headers('x-user-id') userId: string,
+    @Body() body: BirthdayBodyDto
+  ): Promise<OwnBirthdayState> {
     return this.birthdays.setMine(userId, body);
   }
 

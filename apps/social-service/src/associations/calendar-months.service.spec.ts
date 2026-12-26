@@ -311,6 +311,7 @@ describe('CalendarMonthsService', () => {
       const { svc, associations } = service(db);
       await svc.spaceEvents([SPACE], { from: 'a', to: 'b' });
       expect(associations.listAggregatedCalendarFeed).toHaveBeenCalledWith('a', 'b', undefined, {
+        occurrences: 'next',
         selection: { campus: SPACE.campus, formation: SPACE.formation },
         spaceReader: true,
       });
@@ -337,6 +338,34 @@ describe('CalendarMonthsService', () => {
         id: string;
       }>;
       expect(events.map((e) => e.id)).toEqual(['e2', 'e1', 'both']);
+    });
+
+    it('draws EVERY session of a series (an editor that opted in), each counted once per id and key', async () => {
+      const { db } = fakeDb({});
+      const { svc, associations } = service(db);
+      const session = (occurrenceKey: string, startsAt: string) => ({
+        id: 'series',
+        occurrenceKey,
+        startsAt,
+      });
+      associations.listAggregatedCalendarFeed.mockResolvedValue([
+        session('t1', '2026-12-07T17:00:00.000Z'),
+        session('t2', '2026-12-14T17:00:00.000Z'),
+      ]);
+      const events = (await svc.spaceEvents(
+        [SPACE, OTHER],
+        { from: 'a', to: 'b' },
+        'expand'
+      )) as unknown as Array<{
+        occurrenceKey: string;
+      }>;
+      expect(events.map((e) => e.occurrenceKey)).toEqual(['t1', 't2']);
+      expect(associations.listAggregatedCalendarFeed).toHaveBeenCalledWith(
+        'a',
+        'b',
+        undefined,
+        expect.objectContaining({ occurrences: 'expand' })
+      );
     });
   });
 

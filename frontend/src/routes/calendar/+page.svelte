@@ -172,6 +172,7 @@
         campus: campus || undefined,
         formation: formation || undefined,
         includePending: true,
+        occurrences: true,
       });
     },
   });
@@ -479,6 +480,12 @@
   function closeDetail() {
     agenda.detailModalOpen = false;
     agenda.detailEvent = null;
+  }
+
+  /** A session of a series was changed from its detail: the open detail is stale, so it closes and the month reloads. */
+  async function handleOccurrenceChanged() {
+    closeDetail();
+    await agenda.reload();
   }
 
   function goToday() {
@@ -1112,6 +1119,7 @@
                 onBack={closeDetail}
                 onEdit={handleDetailEdit}
                 onDelete={handleDetailDelete}
+                onOccurrenceChanged={handleOccurrenceChanged}
               />
             {:else}
               <h2 class="text-text-main mb-3 px-1 text-lg font-bold">
@@ -1147,6 +1155,7 @@
           onBack={closeDetail}
           onEdit={handleDetailEdit}
           onDelete={handleDetailDelete}
+          onOccurrenceChanged={handleOccurrenceChanged}
         />
       {:else}
         <AgendaUpcoming
@@ -1168,6 +1177,7 @@
       onClose={closeDetail}
       onEdit={handleDetailEdit}
       onDelete={handleDetailDelete}
+      onOccurrenceChanged={handleOccurrenceChanged}
     />
 
     <FloatingSurface

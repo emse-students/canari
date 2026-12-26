@@ -12,6 +12,11 @@
    * object with the same content, and tracking the object released, blanked and re-requested the
    * card (the same defect as `MessageBubble`'s download effect). A video or a failure leaves the
    * card plain: the viewer is where the files are read.
+   *
+   * A VIDEO is never downloaded for a back card (owner report, 2026-12-25: an empty outline behind
+   * the fan): it paints the sender's ThumbHash (`media.placeholder`, decoded by the same helper the
+   * front frame uses) with the video glyph. A ref without one (an old message) stays plain and says
+   * so once.
    */
   import { onDestroy, untrack } from 'svelte';
   import { MediaService, type MediaRef } from '$lib/media';
@@ -23,6 +28,8 @@
     type MediaFailureCause,
   } from '$lib/utils/mediaErrors';
   import { Log } from '$lib/utils/Log';
+  import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
+  import { Video as VideoIcon } from '@lucide/svelte';
 
   interface Props {
     media: MediaRef;
@@ -54,6 +61,10 @@
 
   const mediaId = $derived(media.mediaId || null);
   const isImage = $derived(media.type === 'image');
+  /** A video's stand-in: the sender-made ThumbHash, decoded once per ref (null without one). */
+  const videoPlaceholder = $derived(
+    media.type === 'video' ? placeholderDataUrl(media.placeholder) : null
+  );
 
   // A card that was never going to draw says so once, at debug (a swallowed branch still logs).
   $effect(() => {
@@ -62,9 +73,18 @@
     if (!mediaId) {
       cardState = 'not-drawable';
       Log.d('MESSAGE', 'fan card: no media id yet, left plain');
+    } else if (videoPlaceholder) {
+      // Painted by the ThumbHash alone: nothing to download, nothing to report as unpainted.
+      cardState = 'loaded';
+      painted = true;
+      Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: video, drawn from its placeholder`);
     } else if (!isImage) {
       cardState = 'not-drawable';
-      Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: not an image, left plain`);
+      if (media.type === 'video') {
+        Log.i('MESSAGE', `fan card ${mediaId.slice(0, 8)}: video with no placeholder, left plain`);
+      } else {
+        Log.d('MESSAGE', `fan card ${mediaId.slice(0, 8)}: not an image, left plain`);
+      }
     }
   });
 
@@ -144,4 +164,14 @@
     onerror={onPaintFailed}
     class="absolute inset-0 h-full w-full object-cover object-center"
   />
+{/if}
+{#if videoPlaceholder}
+  <div
+    data-media-stack-video-placeholder
+    aria-hidden="true"
+    class="absolute inset-0 flex items-center justify-center text-white/80"
+    style="background: center / cover no-repeat url('{videoPlaceholder}')"
+  >
+    <VideoIcon size={28} />
+  </div>
 {/if}

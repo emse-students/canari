@@ -1,4 +1,7 @@
 import { buildIcsDocument, type IcsEvent } from './ics';
+import { readStoredRule, type RecurrenceRule } from './calendar-recurrence';
+import type { SeriesChange } from './calendar-series-read';
+import { PARIS_VTIMEZONE, seriesVeventLines } from './calendar-series-ics';
 import { isNeutralEvent, NEUTRAL_EVENT_LABEL } from './event-presentation';
 
 /** One aggregated agenda row as the feed query returns it. */
@@ -14,6 +17,10 @@ export type AggregatedCalendarIcsRow = {
   coOwners?: Array<{ name: string }>;
   /** `neutral` names "Campus" and links the agenda, never the owner (`event-presentation.ts`). */
   presentation?: string;
+  /** The series rule when this row is a series served `raw` (`calendar-series-read.ts`). */
+  recurrence?: RecurrenceRule | null;
+  /** What the association changed in the series: the EXDATE and RECURRENCE-ID of the export. */
+  seriesChanges?: SeriesChange[];
 };
 
 /**
@@ -41,22 +48,57 @@ export function buildAggregatedCalendarIcs(
   opts: { frontendBaseUrl: string }
 ): string {
   const base = opts.frontendBaseUrl.replace(/\/+$/, '');
-  const events: IcsEvent[] = rows.map((r) => {
-    // A neutral row reaches here already masked (no owner fields); it is named by its label and
-    // points at the agenda, never at an association page.
-    const neutral = isNeutralEvent(r);
-    return {
+  // A neutral row reaches here already masked (no owner fields); it is named by its label and
+  // points at the agenda, never at an association page.
+  const suffixOf = (r: AggregatedCalendarIcsRow) =>
+    isNeutralEvent(r)
+      ? NEUTRAL_EVENT_LABEL
+      : organisersSummary(
+          [r.associationName, ...(r.coOwners ?? []).map((co) => co.name)].filter(
+            (n) => n.trim() !== ''
+          )
+        );
+  const urlOf = (r: AggregatedCalendarIcsRow) =>
+    isNeutralEvent(r)
+      ? `${base}/calendar`
+      : `${base}/associations/${encodeURIComponent(r.associationSlug)}`;
+
+  const series: string[][] = [];
+  const events: IcsEvent[] = [];
+  const now = new Date();
+  for (const r of rows) {
+    const rule = readStoredRule(r.recurrence);
+    if (rule) {
+      series.push(
+        seriesVeventLines(
+          {
+            id: r.id,
+            title: r.title,
+            suffix: suffixOf(r),
+            description: r.description,
+            url: urlOf(r),
+            startsAt: r.startsAt,
+            endsAt: r.endsAt,
+            recurrence: rule,
+            seriesChanges: r.seriesChanges ?? [],
+          },
+          now
+        )
+      );
+      continue;
+    }
+    events.push({
       uid: r.id,
-      summary: neutral
-        ? `${r.title} - ${NEUTRAL_EVENT_LABEL}`
-        : `${r.title} - ${organisersSummary([r.associationName, ...(r.coOwners ?? []).map((co) => co.name)].filter((n) => n.trim() !== ''))}`,
+      summary: `${r.title} - ${suffixOf(r)}`,
       startsAt: r.startsAt,
       endsAt: r.endsAt,
       description: r.description,
-      url: neutral
-        ? `${base}/calendar`
-        : `${base}/associations/${encodeURIComponent(r.associationSlug)}`,
-    };
-  });
-  return buildIcsDocument(events);
+      url: urlOf(r),
+    });
+  }
+  const body = buildIcsDocument(events);
+  if (series.length === 0) return body;
+  // The series are spliced in before the closing line, with the zone they are written in.
+  const end = 'END:VCALENDAR';
+  return `${body.slice(0, body.lastIndexOf(end))}${[...PARIS_VTIMEZONE, ...series.flat()].join('\r\n')}\r\n${end}`;
 }

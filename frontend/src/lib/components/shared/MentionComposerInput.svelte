@@ -593,7 +593,7 @@
 
   {#if !editorHasContent && placeholder}
     <div
-      class="mention-composer-placeholder text-text-muted/60 pointer-events-none absolute inset-0 block truncate select-none {editorClass}"
+      class="mention-composer-placeholder text-text-placeholder pointer-events-none absolute inset-0 block truncate select-none {editorClass}"
       aria-hidden="true"
     >
       {placeholder}

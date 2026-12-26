@@ -637,6 +637,10 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     await client.query(
       `ALTER TABLE association_calendar_events ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'pending'`
     );
+    // The series the queue also counts (moved sessions waiting): migration 249, whose table takes its
+    // uuid default from `uuid-ossp`, as production's `synchronize` prerequisites install it.
+    await client.query(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`);
+    await client.query(migration('249_calendar_event_recurrence.sql'));
     await client.query(
       `INSERT INTO association_calendar_events ("associationId", status) VALUES
          ($1, 'pending'), ($1, 'validated'), ($2, 'pending'), ($3, 'pending')`,
@@ -648,6 +652,17 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     );
     await client.query(
       `INSERT INTO profile_correction_requests ("userId", status) VALUES ('a', 'pending'), ('b', 'refused')`
+    );
+    // The creation requests (migration 246), reduced to the columns the queue's count reads (`status`,
+    // `bdeId`): one PENDING request addressed to clubNone, which has no MANAGE_ASSO holder, so only the
+    // platform admin may decide it; a refused one that must not count.
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS association_creation_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+         "bdeId" uuid NOT NULL, status varchar(16) NOT NULL DEFAULT 'pending')`
+    );
+    await client.query(
+      `INSERT INTO association_creation_requests ("bdeId", status) VALUES ($1, 'pending'), ($1, 'refused')`,
+      [A.clubNone]
     );
     // core-service's Alumni duplicates (migrations 028, 029, 031): one waiting, one marked for a
     // merge, one whose mark was cancelled (waits again), one resolved; then an open merge of an
@@ -701,6 +716,9 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         {
           isContentModerator: async (u: string) => tiers[u]?.moderates ?? false,
           isUserBdeAdmin: async (u: string) => tiers[u]?.validates ?? false,
+          // The requests door (MANAGE_ASSO in some BDE) is not a tier of this scenario: nobody decides
+          // association requests here, so no caller gets that queue and the counts below stay exact.
+          isAssociationSuperAdmin: async () => false,
         } as never,
         {} as never,
         { changedFor: async () => undefined } as never
@@ -721,6 +739,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         // clubSe's event has a manager (seVal): not the admin's work (owner, 2026-12-16).
         agenda: 2,
         'alumni-duplicates': 5,
+        // The one pending request of a BDE nobody manages; the refused one is history.
+        'association-requests': 1,
       });
 
       // WHAT THE NAVIGATION BAR'S DOT COUNTS (owner, 2026-12-01, migration 192): the pending items the

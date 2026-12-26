@@ -20,6 +20,7 @@ import {
   type AddLockAcquisition,
 } from '../utils/add-lock';
 import { MessagingService } from '../services/messaging.service';
+import { AcquireAddLockBodyDto, ReleaseAddLockBodyDto } from './locks-bodies.dto';
 
 /**
  * The body of `PATCH /mls/add-lock`: three short strings (the global `ValidationPipe` refuses
@@ -70,8 +71,7 @@ export class LocksController {
    * how long the holder's lock has left.
    */
   async acquireAddLock(
-    @Body()
-    body: { groupId: string; deviceId: string },
+    @Body() body: AcquireAddLockBodyDto,
     @Headers('x-user-id') userIdRaw?: string
   ): Promise<AddLockAcquisition> {
     const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');
@@ -112,7 +112,7 @@ export class LocksController {
    * `owed: true` marks a release the client owed from an earlier acquisition (logged only).
    */
   async releaseAddLock(
-    @Body() body: { groupId: string; deviceId: string; token?: string; owed?: unknown },
+    @Body() body: ReleaseAddLockBodyDto,
     @Headers('x-user-id') userIdRaw?: string
   ) {
     const userId = sanitizeQueryValue(userIdRaw ?? '', 'x-user-id');

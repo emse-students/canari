@@ -83,6 +83,7 @@ import {
   SavedStateOfAnotherAccountError,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
+  isKeystoreReadFailed,
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,
   type IMlsService,
@@ -251,10 +252,11 @@ import {
 import { startPushService } from '$lib/services/PushNotificationService';
 import { sessionPushAuth } from '$lib/services/sessionPushAuth';
 import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
+import { registerPlaintextGuard } from './plaintextPermission';
 import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
 import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
 import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
-import { mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
+import { holdsOrUnknown, mergeFcmMessagesIntoConversations } from '$lib/utils/chat/fcmMemoryMerge';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/openExternal';
@@ -1703,6 +1705,8 @@ export async function loginImpl(
   });
   const mayWritePlaintext = (): boolean =>
     deviceConfirmed && !previewWithdrawn && !signedOutSinceStart() && !loginAbort.signal.aborted;
+  // ONE guard for every taker of the push cache (`plaintextPermission.ts`).
+  registerPlaintextGuard(mayWritePlaintext);
   const emptyTake = (): Awaited<ReturnType<typeof consumeFcmCache>> => ({
     messages: [],
     placeholders: new Map<string, PushPlaceholder>(),
@@ -1712,7 +1716,8 @@ export async function loginImpl(
       deviceKey,
       storage,
       ctx.getUserId(),
-      mayWritePlaintext
+      mayWritePlaintext,
+      (groupId) => holdsOrUnknown(ctx.ensureMls(), groupId)
     ).catch((e: unknown) => {
       // The push cache is best effort, but a failed take is the whole reason the tapped message is
       // not on screen: said, not swallowed.
@@ -2359,7 +2364,16 @@ export async function loginImpl(
       if (isBiometric && isKeystorePromptDismissed(reason)) {
         throw new LoginFailure('biometric_dismissed', m.auth_keystore_empty_enter_pin());
       }
+      // A LOCKOUT, A HARDWARE OR A DECRYPT FAILURE is not an empty keystore either: the key may be
+      // there. Its own code, the same keypad, and the log says which (never `keystore_empty`).
+      if (isBiometric && isKeystoreReadFailed(reason)) {
+        cb.log(
+          '[BIOMETRIC] the keystore read failed (lockout, hardware or decrypt) - PIN keypad, not an empty keystore'
+        );
+        throw new LoginFailure('keystore_read_failed', m.auth_keystore_empty_enter_pin());
+      }
       if (isBiometric && isKeystoreKeyUnavailable(reason)) {
+        cb.log('[BIOMETRIC] the keystore holds no key under the alias - keystore_empty');
         throw new LoginFailure('keystore_empty', m.auth_keystore_empty_enter_pin());
       }
       throw mlsInitSettled.reason;
@@ -3033,7 +3047,8 @@ export async function loginImpl(
           fcmInjected.messages,
           cb.conversations,
           ctx.getUserId(),
-          fcmInjected.placeholders
+          fcmInjected.placeholders,
+          (groupId) => holdsOrUnknown(mlsService, groupId)
         );
         cb.log(`[FCM_CACHE] ${mergedCount} message(s) merged in memory at login`);
       }
@@ -3724,8 +3739,9 @@ export async function nativeStorageLoginImpl(
       appendLog('[PIN] Biometric configured - skipping native storage auto-login');
       return false;
     }
-  } catch {
+  } catch (e) {
     // Cannot determine the biometric state: fall through to the auto-login attempt.
+    swallowed('PIN', 'reading the biometric state before the native auto-login')(e);
   }
 
   // Read deviceKeyB64 from the device key vault (AES-GCM encrypted), never from

@@ -66,6 +66,14 @@ export interface ConversationMeta {
    */
   admittedAt?: number;
   /**
+   * THE DURABLE FACT "this row was created as a neutral placeholder" (the Welcome's early row, a push
+   * placeholder for a held group): written only where such a row is created, cleared the moment any
+   * group evidence lands (the Welcome resolving it, a name statement, a member notice). Promotion of a
+   * row to a DM from the server's flag is allowed ONLY for a row carrying it (`lacksEvidenceOfGroup`).
+   * A row from before the field has none, so it is never promoted - the safe direction.
+   */
+  neutralPlaceholder?: true;
+  /**
    * The server time of the MLS statement that set `name` (`Conversation.nameAt`, `groupName.ts`).
    * Persisted beside the name so both are written by one save; absent reads as "never stated".
    */

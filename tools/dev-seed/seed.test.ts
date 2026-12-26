@@ -295,7 +295,9 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   },
   CHK_platform_config_live_replays_mode: {
     sql: "live_replays_mode IN ('off', 'on')",
-    holds: oneOf('live_replays_mode', ['off', 'on']),
+    // Unmapped and no longer seeded (the column keeps its DB default `off` until its held drop,
+    // core migration 055): absent holds, a stated value must still fit.
+    holds: oneOf('live_replays_mode', ['off', 'on'], true),
   },
   CHK_platform_config_group_calls_mode: {
     sql: "group_calls_mode IN ('off', 'mesh')",
@@ -392,6 +394,11 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   association_calendar_events_neutral_no_form_check: {
     sql: `presentation <> 'neutral' OR "linkedFormId" IS NULL`,
     holds: (r) => (r.presentation ?? 'association') !== 'neutral' || !given(r.linkedFormId),
+  },
+  // A series (migration 249) carries its rule and its end date together; the seed files no series.
+  association_calendar_events_recurrence_pair_check: {
+    sql: `(recurrence IS NULL) = ("recurrenceUntil" IS NULL)`,
+    holds: (r) => given(r.recurrence) === given(r.recurrenceUntil),
   },
   // `kind` defaults to 'post'.
   posts_kind_shape: {

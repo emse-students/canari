@@ -1,0 +1,134 @@
+/*
+ * THE PAGE SIDE OF THE SIX ANDROID BRIDGES (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ *
+ * `MainActivity` injects this file at document start for the app's own origin ONLY
+ * (`WebViewCompat.addDocumentStartJavaScript` with the same origin rules as the listener), then
+ * calls `canariBridgesInstall(window, names)`. Each bridge keeps the API its callers use
+ * (`window.canariTheme.set(theme)`, ...); every method posts ONE JSON message
+ * `{b: bridge, m: method, a: [args]}` to the web message listener `window.canariBridge`, which
+ * Android delivers only from the app's own origin in the top frame.
+ *
+ * THREE THINGS ARE NOT A PLAIN CALL, because a web message is one-way:
+ * - `canariAudio.ringerMode()` returns the value the shell PUSHED (`window.__canariRinger`, set by
+ *   `MainActivity` at the page's `hello` and at every ringer change). Before the first push it is
+ *   RINGER_UNTOLD (-2): an app tone asked then WAITS for the `canari:ringer` event that follows each push.
+ * - `canariAudio.pullMediaVolume()` asks the shell to dispatch the `canari-device-volume` event
+ *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
+ * - `canariCall.isDndRegrantOwed()` returns a Promise<boolean>, answered by the shell through
+ *   `window.__canariBridgeAnswer(id, value)`.
+ *
+ * A missing port is a defect, said once at error level, and the call is dropped: there is no
+ * fallback to another transport.
+ */
+var RINGER_UNTOLD = -2;
+
+var CANARI_BRIDGE_SPEC = {
+  canariTheme: { fire: ['set', 'setStatusBarHidden', 'setGround'] },
+  canariGestures: { fire: ['setRightBand', 'clearRightBand', 'setLeftBand', 'clearLeftBand'] },
+  canariBack: { fire: ['setOverlayDepth'] },
+  canariAudio: { fire: ['pullMediaVolume'] },
+  canariOrientation: { fire: ['set'] },
+  canariCall: {
+    fire: [
+      'start',
+      'update',
+      'stop',
+      'askFocus',
+      'ringStart',
+      'ringStop',
+      'dndRegrantAnswered',
+      'openCallChannelSettings',
+      'pageLoaded',
+    ],
+    ask: ['isDndRegrantOwed'],
+  },
+};
+
+// It is called by the script `MainActivity` appends (`pageBridgeScript`), not from this file.
+// oxlint-disable-next-line no-unused-vars
+function canariBridgesInstall(win, names) {
+  // THE TOP FRAME ONLY: document-start scripts match an origin, not a frame, so a same-origin iframe
+  // also receives this file. It gets no bridge and posts nothing (the shell would drop it and log).
+  if (win.top !== undefined && win.top !== win) return;
+  var portSaid = false;
+  var nextId = 1;
+  var pending = {};
+
+  function port() {
+    var p = win.canariBridge;
+    if (p && typeof p.postMessage === 'function') return p;
+    if (!portSaid) {
+      portSaid = true;
+      console.error(
+        '[BRIDGE] window.canariBridge is absent - this WebView has no web message listener for this origin; the native bridges do nothing'
+      );
+    }
+    return null;
+  }
+
+  function send(bridge, method, args, id) {
+    var p = port();
+    if (!p) return false;
+    var message = { b: bridge, m: method, a: args };
+    if (id !== undefined) message.i = id;
+    try {
+      p.postMessage(JSON.stringify(message));
+      return true;
+    } catch (e) {
+      console.error('[BRIDGE] posting ' + bridge + '.' + method + ' failed', e);
+      return false;
+    }
+  }
+
+  win.__canariBridgeAnswer = function (id, value) {
+    var resolve = pending[id];
+    if (!resolve) {
+      console.warn('[BRIDGE] an answer arrived for no pending request ' + id);
+      return;
+    }
+    delete pending[id];
+    resolve(value);
+  };
+
+  function makeBridge(name, spec) {
+    var bridge = {};
+    (spec.fire || []).forEach(function (method) {
+      bridge[method] = function () {
+        send(name, method, Array.prototype.slice.call(arguments));
+      };
+    });
+    (spec.ask || []).forEach(function (method) {
+      bridge[method] = function () {
+        var args = Array.prototype.slice.call(arguments);
+        return new Promise(function (resolve, reject) {
+          var id = nextId++;
+          pending[id] = resolve;
+          if (!send(name, method, args, id)) {
+            delete pending[id];
+            reject(new Error('the bridge port is absent'));
+          }
+        });
+      };
+    });
+    if (name === 'canariAudio') {
+      bridge.ringerMode = function () {
+        return win.__canariRinger;
+      };
+    }
+    return bridge;
+  }
+
+  if (win.__canariRinger === undefined) win.__canariRinger = RINGER_UNTOLD;
+
+  for (var i = 0; i < names.length; i++) {
+    var spec = CANARI_BRIDGE_SPEC[names[i]];
+    if (!spec) {
+      console.error('[BRIDGE] no bridge named ' + names[i] + ' in this build of the shim');
+      continue;
+    }
+    win[names[i]] = makeBridge(names[i], spec);
+  }
+
+  // The page's `hello`: the shell answers with the ringer mode it holds (`window.__canariRinger`).
+  if (names.indexOf('canariAudio') >= 0) send('canariAudio', 'hello', []);
+}

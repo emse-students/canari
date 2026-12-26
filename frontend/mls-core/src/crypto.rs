@@ -88,6 +88,11 @@ impl MlsManager {
                 "the biometric sheet was dismissed".into(),
             ));
         }
+        if read == crate::keystore::DeviceKeyRead::ReadFailed {
+            return Err(MlsError::KeystoreReadFailed(
+                "the keystore read failed (lockout, hardware or decrypt error)".into(),
+            ));
+        }
         if let crate::keystore::DeviceKeyRead::Found(key) = read {
             // Quick validation: can the key actually decrypt the blob?
             // If not (PIN changed, blob re-encrypted with a new key), delete the

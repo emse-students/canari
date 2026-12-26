@@ -278,6 +278,33 @@ describe('apiFetch while the browser reports no network', () => {
     }
   });
 
+  it("a STALE false that outlives a server outage is ended by the app's own probe, with no online event (cold-start item d)", async () => {
+    // The spell's refresh failed while the server was down; the server is back, the browser still
+    // says "no network" and fires nothing. A refused caller asks for ONE probe: its answer is the proof.
+    const probe = vi.fn(async () => {
+      connectivity.notifyServerReachable();
+      return true;
+    });
+    connectivity.setReachabilityProbe(probe);
+    refreshStatus = 0;
+    goOffline();
+    try {
+      await apiFetch(TARGET).catch(() => {}); // the spell's own refresh: no answer
+      expect(callsTo('/api/auth/refresh')).toHaveLength(1);
+      refreshStatus = 200; // the server is back; NO online event follows
+      // Refused on the browser's word, which asks the probe; the probe's answer ends the spell.
+      await apiFetch(TARGET).catch(() => {});
+      await vi.waitFor(() => expect(probe).toHaveBeenCalled());
+      await vi.waitFor(() => expect(connectivity.browserReportsNoNetwork()).toBe(false));
+
+      await expect(apiFetch(TARGET)).resolves.toHaveProperty('status', 200);
+      expect(callsTo('/api/auth/refresh')).toHaveLength(2);
+    } finally {
+      connectivity.setReachabilityProbe(null);
+      goOnline();
+    }
+  });
+
   it('sends the Bearer token once the refresh succeeds', async () => {
     refreshStatus = 200;
 

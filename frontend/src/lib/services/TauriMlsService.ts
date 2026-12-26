@@ -34,7 +34,7 @@ import {
   type BatchDecryptRow,
 } from '$lib/mls-client/mlsBatchDecrypt';
 import { assertVerifiedSender, type EnvelopeSender } from '$lib/mls-client/verifiedSender';
-import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
+import { composedTitlesVersionForNative, type AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
 import type { ForkFinding } from '$lib/mls-client/integrityFindings';
 import type {
   DecryptedApplication,
@@ -97,7 +97,8 @@ import { beginBootSpan, endBootSpan, timeBootSpan } from '$lib/mls-client/bootBe
 import { keystoreUnlockPrompt } from './biometric';
 import { DELETE_DEVICE_KEY_COMMAND } from './keystoreCommands';
 import { onAppForegroundChange } from '$lib/utils/appForeground';
-import { conformPluginFetch } from '$lib/utils/transportFailure';
+import { conformPluginFetch, isTransportFailure } from '$lib/utils/transportFailure';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 /**
  * The tail of the ONE queue every `initialiser_mls` of this page runs on - module-level, so two
@@ -124,7 +125,11 @@ export function queueNativeInit<T>(attempt: () => Promise<T>): Promise<T> {
 }
 import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
-import { connectNativeSocket, NATIVE_CONNECT_TIMEOUT_MS } from './nativeSocketConnect';
+import {
+  connectNativeSocket,
+  NATIVE_CONNECT_TIMEOUT_MS,
+  startNativeFrames,
+} from './nativeSocketConnect';
 import { nextPageRingHolder, reportPageGatewaySocket } from './pageGatewaySocket';
 
 /** Native batch result for key package generation plus immediate `mls.bin` persistence. */
@@ -570,6 +575,38 @@ export class TauriMlsService extends BaseMlsService {
       })();
     });
 
+    // THE PLUGIN HOLDS THE SOCKET'S FRAMES UNTIL NOW: the listener above is registered, so the
+    // frames read since `connect` returned (the connect-time welcome drain) are delivered, in order.
+    // A refusal means this socket can never deliver: it is dropped and the open fails, to be
+    // retried on the reconnect ladder like any failed open.
+    try {
+      await startNativeFrames(socket);
+    } catch (e) {
+      // A PAUSE BETWEEN `addListener` AND `listening` CLOSED THIS SOCKET FIRST, and the plugin
+      // forgets a connection the page closed before it listened: the refusal is the pause's
+      // doing, not a gateway failure. The pause already released everything; the open is simply
+      // abandoned (and never reaches the accusing failure path or the suspension probe).
+      if (this.ws !== socket || !open.isCurrent()) {
+        console.log(`[WS] the native socket was released before its frames were: ${String(e)}`);
+        throw new GatewayOpenAbandonedError('paused before the native socket listened');
+      }
+      this.wsUnlisten?.();
+      this.wsUnlisten = null;
+      if (this.ws === socket) this.ws = null;
+      socket.disconnect().catch((err: unknown) => {
+        console.warn(`[WS] releasing the deaf native socket failed: ${String(err)}`);
+      });
+      throw e;
+    }
+
+    // A pause that landed while `listening` was in flight released this socket and nulled `ws`: a
+    // heartbeat started now would beat on nothing.
+    if (this.ws !== socket) {
+      console.log(
+        '[WS] the native socket was released while its frames were released - no heartbeat'
+      );
+      return;
+    }
     this.startHeartbeat();
 
     // Pending queue fetch is handled by initializeConnection() to keep
@@ -1336,6 +1373,11 @@ export class TauriMlsService extends BaseMlsService {
         // The installed manager may be AHEAD of the live one (a background engine advanced the
         // file), so the epochs are re-read with the groups - a stale-low epoch reads as "behind".
         await this.syncGroupCachesFromNative();
+        // The installed state may hold commits no page noted: each held group's memoised tree read is
+        // stale, so each is noted (the epoch key of the memo is the second witness).
+        for (const held of this.getLocalGroups()) {
+          this.environment.groupTreeChanged(held, 'a state reload on resume');
+        }
         console.log('[MLS][Tauri] mls.bin reloaded on resume (C2) - group cache refreshed.');
         // The installed state may hold a commit a background engine staged and could not settle (a
         // background Welcome whose answer it never read): settled like this session's own.
@@ -1676,10 +1718,61 @@ export class TauriMlsService extends BaseMlsService {
       // became `store_device_identity`'s own job - months of drift with nothing in any log.
       // `String(e)`: the class names the cause (`TransportFailureError` on an offline start,
       // when no token exists), and the stack of a known throw is a dozen lines that say nothing.
-      // NOT re-attempted at the reconnect - an open item, see offline-and-weak-network section 15.
-      .catch((e) =>
-        console.warn(`[MLS][Tauri] push_context write after ${site} failed: ${String(e)}`)
+      // A failure with no ANSWER (an offline start: no token can be minted) is kept for the reconnect;
+      // any other failure is a defect and is not retried, it accuses here.
+      .catch((e) => {
+        console.warn(`[MLS][Tauri] push_context write after ${site} failed: ${String(e)}`);
+        if (isTransportFailure(e)) {
+          this.retryPushContextAtReconnect(deviceKeyB64, userId, site, generation);
+        }
+      });
+  }
+
+  /** The reconnect listener of a push context owed after an offline start, if one is armed. */
+  private stopPushContextRetry: (() => void) | null = null;
+
+  /**
+   * Owes the push context to the next reconnect, ONCE per armed listener (a second failure while one
+   * waits arms nothing). The retry writes only if nothing changed since the failed write: the same
+   * account, the same sign-out generation and the SAME device key - a key rotated meanwhile has
+   * its own write (`device key change`), and replaying the older key would put a stale entry in the
+   * keystore. Any of the three differing drops the retry with a line.
+   */
+  private retryPushContextAtReconnect(
+    deviceKeyB64: string,
+    userId: string,
+    site: string,
+    generation: number
+  ): void {
+    if (this.stopPushContextRetry) {
+      console.debug(`[MLS][Tauri] push_context retry after ${site}: one is already armed`);
+      return;
+    }
+    console.log(`[MLS][Tauri] push_context after ${site} owed to the next reconnect`);
+    const stop = connectivity.onReconnect(() => {
+      stop();
+      this.stopPushContextRetry = null;
+      if (
+        signOutGeneration() !== generation ||
+        this.userId !== userId ||
+        // An empty key is a biometric session (the native side keeps its entry): nothing to compare.
+        (deviceKeyB64.length > 0 && this._deviceKeyB64 !== deviceKeyB64)
+      ) {
+        console.log(
+          `[MLS][Tauri] push_context retry after ${site} dropped - the session or its device key changed`
+        );
+        return;
+      }
+      console.log(`[MLS][Tauri] push_context retry after ${site}: the link is back`);
+      this.storeSessionPushContext(
+        Promise.resolve(),
+        deviceKeyB64,
+        userId,
+        `${site} (reconnect)`,
+        generation
       );
+    });
+    this.stopPushContextRetry = stop;
   }
 
   /** Tauri-native `invoke` wrapper - calls `generer_key_packages_et_persister`, replenishes the OTKP pool to 50, saves state, then publishes to the delivery service. */
@@ -2256,6 +2349,7 @@ export class TauriMlsService extends BaseMlsService {
       deviceName: storedName,
       deviceOs,
       deviceAppVersion,
+      composedTitlesVersion: composedTitlesVersionForNative(deviceOs),
       ...(pushes ? { pushOutcome: pushOutcomeForReport() } : {}),
       ...(notificationState ? { notificationState } : {}),
     });

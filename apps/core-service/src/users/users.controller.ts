@@ -18,6 +18,12 @@ import {
   HttpException,
   Logger,
 } from '@nestjs/common';
+import {
+  MailSendersBodyDto,
+  MergeAlumniDuplicateBodyDto,
+  ProfileCorrectionRefuseBodyDto,
+  ProfileCorrectionRequestBodyDto,
+} from './users-bodies.dto';
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
@@ -52,6 +58,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountErasureService } from '../account-erasure/account-erasure.service';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import { SetProfileBodyDto } from './profile-edit-body.dto';
 import { isInReviewCohort } from '../review-cohort';
 import {
   avatarAccessOf,
@@ -244,7 +251,7 @@ export class UsersController {
   @Post('me/profile-correction')
   async requestProfileCorrection(
     @Headers('x-user-id') userId: string,
-    @Body() body: { message?: unknown }
+    @Body() body: ProfileCorrectionRequestBodyDto
   ) {
     return { request: await this.corrections.create(userId, body?.message) };
   }
@@ -373,7 +380,7 @@ export class UsersController {
   @Post('mail-senders')
   @HttpCode(200)
   async mailSenders(
-    @Body() body: { addresses?: unknown },
+    @Body() body: MailSendersBodyDto,
     @Headers('x-user-id') requesterId: string
   ): Promise<{ senders: Record<string, string>; unknown?: true }> {
     const addresses = body?.addresses;
@@ -843,7 +850,7 @@ export class UsersController {
   async setProfile(
     @Param('id') targetId: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: unknown
+    @Body() body: SetProfileBodyDto
   ) {
     // `requestId` names the correction request this edit answers (WP4b): it then closes the request
     // and tells the person. The rest of the body is the profile, as validated by the edit service.
@@ -876,7 +883,7 @@ export class UsersController {
   async refuseProfileCorrection(
     @Param('requestId') requestId: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: { note?: unknown }
+    @Body() body: ProfileCorrectionRefuseBodyDto
   ) {
     return this.corrections.refuse(requestId, actorId, body?.note);
   }
@@ -991,7 +998,7 @@ export class UsersController {
   mergeAlumniDuplicate(
     @Param('duplicateUuid') duplicateUuid: string,
     @Headers('x-user-id') actorId: string,
-    @Body() body: { targetUuid?: unknown; reason?: unknown }
+    @Body() body: MergeAlumniDuplicateBodyDto
   ) {
     const targetUuid = body?.targetUuid;
     if (typeof targetUuid !== 'string' || !UUID_RE.test(targetUuid)) {

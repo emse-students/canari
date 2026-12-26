@@ -18,9 +18,12 @@ export function parseDeviceVolume(detail: unknown): number | null {
   return volume;
 }
 
-/** `window.canariAudio.mediaVolume()`, registered by `MainActivity` (a fraction, or -1 unreadable). */
+/**
+ * `window.canariAudio.pullMediaVolume()`, defined by the shim `MainActivity` injects: a one-way web
+ * message, answered by the same `canari-device-volume` event the shell pushes on a change.
+ */
 interface MediaVolumeBridge {
-  mediaVolume?(): number;
+  pullMediaVolume?(): void;
 }
 
 /** The iOS shell's `WKScriptMessageHandler` name; posting to it makes the shell push one event. */
@@ -63,32 +66,25 @@ function requestIosDeviceVolume(): boolean {
 /**
  * THE PULL: asks the shell for the current volume. Order never matters - a page that attaches after
  * the shell's first push (a cold start, a reload) still learns the value, and the shell's events
- * only carry changes. On Android the answer is synchronous; on iOS it is posted and comes back as an
- * event. Elsewhere there is nothing to ask. Returns whether a value was taken (Android) or the
- * request was posted (iOS).
+ * only carry changes. On both platforms the request is posted and the answer comes back as an event
+ * (Android: `canariAudio.pullMediaVolume`, a web message, since 2026-12-25; iOS: the message handler).
+ * Elsewhere there is nothing to ask. Returns whether the request was posted.
  */
 export function pullDeviceVolume(): boolean {
   if (isIosTauriRuntime()) return requestIosDeviceVolume();
   if (!isAndroidTauriRuntime()) return false;
   const bridge = (window as Window & { canariAudio?: MediaVolumeBridge }).canariAudio;
-  if (typeof bridge?.mediaVolume !== 'function') {
+  if (typeof bridge?.pullMediaVolume !== 'function') {
     console.warn(
-      '[VIDEO] window.canariAudio.mediaVolume is absent - the device volume is not read'
+      '[VIDEO] window.canariAudio.pullMediaVolume is absent - the device volume is not read'
     );
     return false;
   }
   try {
-    const volume = bridge.mediaVolume();
-    if (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0 || volume > 1) {
-      console.warn(
-        `[VIDEO] the shell could not read the media volume (answered ${String(volume)})`
-      );
-      return false;
-    }
-    videoSound.setDeviceVolume(volume);
+    bridge.pullMediaVolume();
     return true;
   } catch (err) {
-    console.warn('[VIDEO] reading the media volume failed', err);
+    console.warn('[VIDEO] asking the shell for the media volume failed', err);
     return false;
   }
 }

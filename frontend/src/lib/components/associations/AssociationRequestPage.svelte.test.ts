@@ -15,6 +15,17 @@ const api = vi.hoisted(() => ({
   withdrawAssociationRequest: vi.fn(),
 }));
 
+const logo = vi.hoisted(() => ({
+  uploadRequestLogo: vi.fn(),
+  /** The props the page gave the cropper: the stub below hands them to the test. */
+  cropper: { onExport: null as null | ((blob: Blob) => void) },
+}));
+vi.mock('$lib/associations/requestLogo', () => ({ uploadRequestLogo: logo.uploadRequestLogo }));
+vi.mock('$lib/components/associations/SquareImageCropper.svelte', () => ({
+  default: (_anchor: unknown, props: { onExport: (blob: Blob) => void }) => {
+    logo.cropper.onExport = props.onExport;
+  },
+}));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 vi.mock('$lib/associations/api', async (original) => ({
@@ -45,6 +56,8 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ bdes: [BDE], pending: 0, limit: 3 });
   api.listMyAssociationRequests.mockReset().mockResolvedValue([]);
+  logo.uploadRequestLogo.mockReset().mockResolvedValue('/api/media/public/logo-1');
+  logo.cropper.onExport = null;
   api.fileAssociationRequest.mockReset().mockResolvedValue({ id: 'r1' });
   api.withdrawAssociationRequest.mockReset().mockResolvedValue({ id: 'r1' });
 });
@@ -73,6 +86,57 @@ describe('AssociationRequestPage', () => {
         bdeId: 'bde-1',
       })
     );
+  });
+
+  const buttonLabelled = (label: string) =>
+    [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes(label));
+
+  it('uploads the cropped logo BEFORE the request exists and files its own-media address with it', async () => {
+    render();
+    await vi.waitFor(() => expect(submitButton()).not.toBeNull());
+    await typeName('Club Robots');
+    buttonLabelled(m.asso_edit_logo_change())!.click();
+    await vi.waitFor(() => expect(logo.cropper.onExport).not.toBeNull());
+    const blob = new Blob(['x'], { type: 'image/jpeg' });
+    logo.cropper.onExport!(blob);
+    await vi.waitFor(() => expect(logo.uploadRequestLogo).toHaveBeenCalledWith(blob));
+    await vi.waitFor(() => expect(buttonLabelled(m.asso_edit_logo_remove())).toBeDefined());
+    await vi.waitFor(() => expect(submitButton().disabled).toBe(false));
+    submitButton().click();
+    await vi.waitFor(() =>
+      expect(api.fileAssociationRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Club Robots', logoUrl: '/api/media/public/logo-1' })
+      )
+    );
+  });
+
+  it('files no logoUrl key at all when none was chosen, or when the chosen one was removed', async () => {
+    render();
+    await vi.waitFor(() => expect(submitButton()).not.toBeNull());
+    await typeName('Club');
+    buttonLabelled(m.asso_edit_logo_change())!.click();
+    await vi.waitFor(() => expect(logo.cropper.onExport).not.toBeNull());
+    logo.cropper.onExport!(new Blob(['x']));
+    await vi.waitFor(() => expect(buttonLabelled(m.asso_edit_logo_remove())).toBeDefined());
+    buttonLabelled(m.asso_edit_logo_remove())!.click();
+    await vi.waitFor(() => expect(buttonLabelled(m.asso_edit_logo_remove())).toBeUndefined());
+    submitButton().click();
+    await vi.waitFor(() => expect(api.fileAssociationRequest).toHaveBeenCalled());
+    expect(api.fileAssociationRequest.mock.calls[0][0]).not.toHaveProperty('logoUrl');
+  });
+
+  it('says a failed logo upload in the form and keeps the request fileable without it', async () => {
+    logo.uploadRequestLogo.mockRejectedValue(new Error('network'));
+    render();
+    await vi.waitFor(() => expect(submitButton()).not.toBeNull());
+    await typeName('Club');
+    buttonLabelled(m.asso_edit_logo_change())!.click();
+    await vi.waitFor(() => expect(logo.cropper.onExport).not.toBeNull());
+    logo.cropper.onExport!(new Blob(['x']));
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[data-testid="assoc-request-logo-error"]')).not.toBeNull()
+    );
+    await vi.waitFor(() => expect(submitButton().disabled).toBe(false));
   });
 
   it('cannot be submitted without a name', async () => {

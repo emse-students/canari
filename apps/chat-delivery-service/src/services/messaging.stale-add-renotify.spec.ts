@@ -352,4 +352,52 @@ describe('MessagingService - renotifyCurrentMembersOfStaleAdd', () => {
     expect(res.reason).toBe('no-epoch');
     expect(redis.eval).not.toHaveBeenCalled();
   });
+
+  describe('renotifyAfterPhoneRefusal (a refusal only the phone saw)', () => {
+    const groupRepo = () => (service as unknown as { groupRepo: { findOne: jest.Mock } }).groupRepo;
+
+    it('wakes the current devices at the epoch READ from the group row, once', async () => {
+      groupRepo().findOne.mockResolvedValue({ id: groupId, activeEpoch: 12 });
+
+      const first = await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't');
+      const again = await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't');
+
+      expect(first).toEqual({ woken: 2, reason: 'woken' });
+      expect(again.reason).toBe('already-claimed');
+      expect(claims.get(claimKey)).toBe(12);
+      expect(wake).toHaveBeenCalledTimes(1);
+    });
+
+    it('wakes again once the group has moved on', async () => {
+      groupRepo().findOne.mockResolvedValue({ id: groupId, activeEpoch: 12 });
+      await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't');
+      groupRepo().findOne.mockResolvedValue({ id: groupId, activeEpoch: 13 });
+
+      const moved = await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't');
+
+      expect(moved.woken).toBe(2);
+    });
+
+    it('wakes nobody for an ask that is no longer pending', async () => {
+      groupRepo().findOne.mockResolvedValue({ id: groupId, activeEpoch: 12 });
+      pending.clear();
+
+      const res = await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't');
+
+      expect(res).toEqual({ woken: 0, reason: 'ask-not-pending' });
+      expect(wake).not.toHaveBeenCalled();
+    });
+
+    it('says an unknown group and a failed read, waking nobody', async () => {
+      groupRepo().findOne.mockResolvedValue(null);
+      expect(
+        (await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't')).reason
+      ).toBe('no-group');
+      groupRepo().findOne.mockRejectedValue(new Error('db down'));
+      expect(
+        (await service.renotifyAfterPhoneRefusal(groupId, refuser, requester, 't')).reason
+      ).toBe('failed');
+      expect(wake).not.toHaveBeenCalled();
+    });
+  });
 });

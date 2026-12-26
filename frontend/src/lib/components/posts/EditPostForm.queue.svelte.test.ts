@@ -83,6 +83,10 @@ vi.mock('$lib/associations/api', async (orig) => ({
   listLinkableValidatedCalendarEvents: () => Promise.resolve([]),
 }));
 
+vi.mock('$lib/utils/chat/channelCrypto', () => ({}));
+vi.mock('$lib/utils/chat/messaging', () => ({ liveSalonSendIds: () => new Set() }));
+import { signInForOwedWrites, signOutOfOwedWrites } from '../../../test/owedWritesSignIn';
+
 afterAll(adoptTransitionAnimations());
 
 const mounted: Record<string, unknown>[] = [];
@@ -96,7 +100,7 @@ const KEPT = {
 };
 
 beforeEach(() => {
-  localStorage.clear();
+  signInForOwedWrites('user-a');
   localStorage.setItem('canari_saved_user', 'user-a');
   URL.createObjectURL = vi.fn(() => 'blob:preview');
   URL.revokeObjectURL = vi.fn();
@@ -105,6 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  signOutOfOwedWrites();
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   env.updatePost.mockReset();
@@ -193,7 +198,7 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
     expect(target.textContent).toContain(m.publish_queue_enqueue_error());
   });
 
-  it('an edit with nothing to upload is one request, sent and answered here', async () => {
+  it('an edit with nothing to upload is one request, owed to the ledger and sent at once', async () => {
     env.updatePost.mockResolvedValue({ id: 'p1' });
     const { target, onSaved, onQueued } = await open();
     await save(target);
@@ -205,8 +210,9 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
       markdown: 'saved text',
       mediaIds: ['kept-1'],
     });
-    expect(onSaved).toHaveBeenCalledOnce();
-    expect(onQueued).not.toHaveBeenCalled();
+    // Sent through the owed-writes base: the card hears the answer on the post bus, the editor closes.
+    expect(onQueued).toHaveBeenCalledOnce();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it('S2: while the estate does not serve queuedWrites, new media upload from the editor and ONE PATCH carries them', async () => {

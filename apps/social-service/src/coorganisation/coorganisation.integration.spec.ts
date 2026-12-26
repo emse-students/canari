@@ -28,6 +28,7 @@ import {
   AssociationPermissionFlag,
 } from '../associations/entities/association-member.entity';
 import { AssociationCalendarEvent } from '../associations/entities/association-calendar-event.entity';
+import { AssociationCalendarEventException } from '../associations/entities/association-calendar-event-exception.entity';
 import { AssociationCalendarEventCoOwner } from '../associations/entities/association-calendar-event-co-owner.entity';
 import { AssociationDocument } from '../associations/entities/association-document.entity';
 import { Form } from '../forms/entities/form.entity';
@@ -152,6 +153,8 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         Association,
         AssociationMember,
         AssociationCalendarEvent,
+        // A validation rewrites the series' exceptions (migration 249).
+        AssociationCalendarEventException,
         AssociationCalendarEventCoOwner,
         Proposal,
         // What an association delete retires with it (`retireForms`).

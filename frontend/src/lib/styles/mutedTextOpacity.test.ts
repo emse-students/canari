@@ -30,10 +30,6 @@ function fadedOnHtmlTags(text: string): number {
 }
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
-  'lib/components/shared/MentionComposerInput.svelte': {
-    count: 1,
-    why: 'the composer placeholder span, held at 60% like the textarea one in app.css',
-  },
   'lib/components/bookings/booker/SpaceBanner.svelte': {
     count: 1,
     why: 'the placeholder tile of a space with no picture: a decorative icon, aria-hidden',

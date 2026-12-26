@@ -24,7 +24,8 @@ import { markGroupNotReady, clearGroupNotReady, readNotReadySince } from './notR
 import { reconcileGroup } from './historyReconcile';
 import { pendingGroupExitIds } from './pendingGroupExits';
 import { ensureConversationForServerGroup } from './serverGroupConversation';
-import { retireConversation } from './conversations';
+import { retireConversation, findConversationKeyByGroupId } from './conversations';
+import { reconfirmDirectRowFromTree } from './directTree';
 import { dropGroupState } from './dropGroupState';
 import { holdsGroupState } from './groupUsability';
 import { wasJoinedInBackground } from './backgroundJoins';
@@ -971,6 +972,23 @@ export async function requestReAdd(
   deps.log(
     `[READD] ${groupId.slice(0, 8)}... externalJoin -> ${outcome.joined ? 'joined' : outcome.reason}`
   );
+  // THE GROUP IS HELD NOW, AND ITS ROW WAS DRAWN BEFORE IT WAS: `ensureConversationForServerGroup`
+  // above could only read the server's name, and for an `isGroup: false` group no Welcome follows to
+  // correct it. The one direct-row invariant (`reconfirmDirectRowFromTree`) is applied the moment the
+  // group becomes held, whether the first join or the D1 self-join built it, or found it held.
+  if (outcome.joined) {
+    const rowKey = findConversationKeyByGroupId(deps.conversations, groupId);
+    if (rowKey) {
+      await reconfirmDirectRowFromTree(
+        deps.mlsService,
+        deps.conversations,
+        rowKey,
+        deps.userId,
+        deps.log,
+        deps.saveConversation
+      );
+    }
+  }
   // NO LEAF OF THIS ACCOUNT IN A GROUP CONVERSATION'S TREE: a member's Add is the only door, so a
   // member is asked - and NOTHING ELSE, whoever answers: a user with no leaf has nothing in the tree
   // to vouch for it, so there is no self-join when nobody is online (mls-availability-no-holder.md,

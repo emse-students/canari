@@ -247,6 +247,13 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
+  // answered, so it goes with their account, answer by answer; the manager who wrote it is
+  // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
+  'submissions.reviewStatus': { action: 'delete', via: 'userId' },
+  'submissions.reviewNote': { action: 'delete', via: 'userId' },
+  'submissions.reviewedAt': { action: 'delete', via: 'userId' },
+  'submissions.reviewedBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -389,6 +396,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'association_calendar_events.reachSpaces': NO_ACCOUNT(
     "the formation x campus pairs an institution's calendar event targets (migration 165)"
+  ),
+  'association_calendar_events.recurrence': NO_ACCOUNT(
+    'the series rule of an event: weekdays, a week interval and an end date (migration 249)'
   ),
   'channel_messages.attachments': NO_ACCOUNT('encrypted attachment references of a salon message'),
   'channel_members.readMarks': NO_ACCOUNT('channel id -> read time of one member'),
@@ -1061,7 +1071,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL,
+           "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
+           WHERE "userId" = $1`,
+  },
+  {
+    label: 'submissions_reviewed_by',
+    sql: `UPDATE submissions SET "reviewedBy" = $2 WHERE "reviewedBy" = $1`,
   },
   {
     label: 'submissions_settled_by',
@@ -1867,6 +1883,23 @@ export function jsonStringLikePattern(userId: string): string {
  * `ERASURE_SUCCESSOR_PARAM`): the account an Alumni duplicate was merged into (D52).
  */
 export const ERASURE_SUCCESSOR_PARAM = 'successor';
+
+/**
+ * Every query parameter the erasure call understands. A name outside this list is REFUSED
+ * ({@link unknownErasureParams}): during a deploy where core-service is ahead of this service, a
+ * parameter that carries a promise (like the successor, which moves money) would otherwise be
+ * ignored by a 200 that anonymised what it was meant to move. Add a name here in the same change
+ * that makes the route act on it.
+ */
+export const ERASURE_KNOWN_PARAMS: readonly string[] = [ERASURE_SUCCESSOR_PARAM];
+
+/** The names in an erasure call's query that {@link ERASURE_KNOWN_PARAMS} does not list. */
+export function unknownErasureParams(query: unknown): string[] {
+  if (query === null || typeof query !== 'object') return [];
+  return Object.keys(query as Record<string, unknown>).filter(
+    (k) => !ERASURE_KNOWN_PARAMS.includes(k)
+  );
+}
 
 /**
  * The successor an erasure call names: null when it names none, the id when it names another live

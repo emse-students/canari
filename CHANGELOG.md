@@ -353,7 +353,7 @@ The commit gate reads the committer's own undelivered frames of ONE group; it no
 
 ### Changed - the retired `queued_message.content` column is unmapped, and a drop of a still-mapped column now fails a test
 
-The two fallback reads and the entity field are gone (production holds no row in it); the column drop is its own later release ([backlog](docs/wiki/backlog.d/drop-queued-message-content-column.md)), and `migration-drop-column.test.mjs` enforces the unmap-then-drop rule ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
+The two fallback reads and the entity field are gone (production holds no row in it); the column drop is its own later release ([legacy-compatibility](docs/wiki/legacy-compatibility.md)), and `migration-drop-column.test.mjs` enforces the unmap-then-drop rule ([durable-rules](docs/wiki/durable-rules-release-deploy.md)).
 
 The baseline equivalence check now knows a retired column (`RETIRED_COLUMNS`), so an unmapping without its held drop is no longer reported as a schema difference ([migration-baseline](docs/wiki/infrastructure/migration-baseline.md)).
 
@@ -2689,7 +2689,7 @@ The notice `lydia_refund_issued` is switched on: its floor (`1.5.3`) is below `m
 
 ### Fixed - the media cache obeys the limit the member chose, and Settings shows used / limit
 
-Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-client-download.md). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/backlog.d/media-retention-reclaim-and-legacy.md#p2---a-media-reopened-after-its-retention-expiry-is-re-uploaded-from-the-device)).
+Every cached copy is evicted oldest-first until the cache fits, including copies the server may no longer hold, and a device already over its limit comes under it at start-up. See [media-service](docs/wiki/services/media-client-download.md). A media reopened after the server purged it will be sent back from the device in 1.10.2 ([backlog](docs/wiki/services/media-retention.md#re-upload-after-a-retention-purge)).
 
 ### Docs - the Mi 9T readings of 1.10.1 are taken
 
