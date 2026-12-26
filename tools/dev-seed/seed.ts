@@ -590,14 +590,11 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // The column is inert since 2026-12-24 (every push is a wake; no switch reads it), seeded at
         // the value a fresh estate is born with (migration 054) until a held migration drops it.
         push_mode: 'wake',
-        // Dev starts with the MLS checkpoint skip OFF like every estate (migration 020); it is moved
-        // to `on` by hand at `/admin/platform` for the readings of WP-CHECKPOINT-SKIP, and a reset
-        // puts it back.
-        checkpoint_skip_mode: 'off',
-        // Dev starts with the call answered under the app lock OFF like every estate (core migration
-        // 041); it is moved to `on` by hand at `/admin/platform` for its readings on both phones, and
-        // a reset puts it back.
-        call_answer_unlock_mode: 'off',
+        // The two columns are inert since 2026-12-26 (the checkpoint-skip and call-answer switches
+        // were removed, both behaviours are always on), seeded at the value production holds so an
+        // image older than the removal behaves as today, until a held migration drops them.
+        checkpoint_skip_mode: 'on',
+        call_answer_unlock_mode: 'on',
         // Dev starts with the Mail tab hidden like every estate (core migration 033); it is moved to
         // `on` by hand at `/admin/platform` for the mail readings, and a reset puts it back.
         mail_mode: 'off',

@@ -13,17 +13,13 @@ import { FLOOR_VERSION_PATTERN } from '../semver';
 import { RETENTION_SETTINGS, type RetentionKey } from '../retention';
 import {
   CALLS_MODES,
-  CALL_ANSWER_UNLOCK_MODES,
   CALL_RELAYS,
-  CHECKPOINT_SKIP_MODES,
   GROUP_CALLS_MODES,
   MEDIA_MAX_MB,
   LIVES_MODES,
   MAIL_MODES,
-  type CallAnswerUnlockMode,
   type CallRelay,
   type CallsMode,
-  type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
   type MailMode,
@@ -67,16 +63,6 @@ export class UpdatePlatformConfigDto {
   @IsOptional()
   @IsIn(LIVES_MODES)
   livesMode?: LivesMode;
-
-  /** The checkpoint-skip switch: `off` checkpoints every drain, `on` lets a receive-only drain defer it. */
-  @IsOptional()
-  @IsIn(CHECKPOINT_SKIP_MODES)
-  checkpointSkipMode?: CheckpointSkipMode;
-
-  /** The call-answer switch: `off` waits for the app lock, `on` joins a native answer under the keypad. */
-  @IsOptional()
-  @IsIn(CALL_ANSWER_UNLOCK_MODES)
-  callAnswerUnlockMode?: CallAnswerUnlockMode;
 
   /** The mail switch: `off` hides the Mail tab, `on` shows it to eligible accounts (the web relay has its own switch). */
   @IsOptional()

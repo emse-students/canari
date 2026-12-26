@@ -1,22 +1,17 @@
 // @vitest-environment happy-dom
 /**
- * THE SERVER'S CHECKPOINT-SKIP MODE REALLY REACHES THE PERSISTER `setupMessageHandler` BUILDS.
+ * THE PLATFORM'S CHECKPOINT-SKIP BUDGET REALLY REACHES THE PERSISTER `setupMessageHandler` BUILDS.
  *
  * The persister's own tests inject a budget; this one drives the persister the pipeline actually
- * wires, with only the server's mode and the platform faked, so it fails if the wiring is hard-coded
- * to either answer: mode `off` checkpoints every drain, mode `on` on a phone defers, and mode `on`
- * off native mobile still checkpoints.
+ * wires, with only the platform faked, so it fails if the wiring is hard-coded to either answer: a
+ * phone defers a receive-only drain's checkpoint (no server switch since 2026-12-26), anything else
+ * still checkpoints.
  */
 import type { MlsStatePersister } from '../mlsStatePersister';
 
 const fake = vi.hoisted(() => ({
-  mode: 'off' as 'off' | 'on',
   nativeMobile: true,
   persisters: [] as MlsStatePersister[],
-}));
-
-vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
-  serverCheckpointSkipMode: () => fake.mode,
 }));
 
 vi.mock('$lib/utils/appVersion', async (importOriginal) => ({
@@ -89,9 +84,8 @@ async function receiveOnlyDrain(persister: MlsStatePersister) {
   await flushMacrotask();
 }
 
-describe('setupMessageHandler wires the server checkpoint-skip mode into its persister', () => {
+describe('setupMessageHandler wires the checkpoint-skip budget into its persister', () => {
   beforeEach(() => {
-    fake.mode = 'off';
     fake.nativeMobile = true;
     fake.persisters.length = 0;
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -101,37 +95,17 @@ describe('setupMessageHandler wires the server checkpoint-skip mode into its per
     vi.restoreAllMocks();
   });
 
-  it('mode off: a receive-only drain checkpoints', async () => {
-    const { persister, persistCheckpoint } = wire();
-    persistCheckpoint.mockClear();
-    await receiveOnlyDrain(persister);
-    expect(persistCheckpoint).toHaveBeenCalledTimes(1);
-  });
-
-  it('mode on, on a phone: a receive-only drain defers its checkpoint', async () => {
-    fake.mode = 'on';
+  it('on a phone: a receive-only drain defers its checkpoint', async () => {
     const { persister, persistCheckpoint } = wire();
     persistCheckpoint.mockClear();
     await receiveOnlyDrain(persister);
     expect(persistCheckpoint).not.toHaveBeenCalled();
   });
 
-  it('mode on, off native mobile: still checkpoints', async () => {
-    fake.mode = 'on';
+  it('off native mobile: still checkpoints', async () => {
     fake.nativeMobile = false;
     const { persister, persistCheckpoint } = wire();
     persistCheckpoint.mockClear();
-    await receiveOnlyDrain(persister);
-    expect(persistCheckpoint).toHaveBeenCalledTimes(1);
-  });
-
-  it('the mode is read at each drain end: on, then an emergency off, checkpoints the next drain', async () => {
-    fake.mode = 'on';
-    const { persister, persistCheckpoint } = wire();
-    persistCheckpoint.mockClear();
-    await receiveOnlyDrain(persister);
-    expect(persistCheckpoint).not.toHaveBeenCalled();
-    fake.mode = 'off';
     await receiveOnlyDrain(persister);
     expect(persistCheckpoint).toHaveBeenCalledTimes(1);
   });

@@ -174,8 +174,6 @@
   import { forgetSalonReadMark } from '$lib/utils/chat/salonReadMarkQueue';
   import {
     refreshAppVersionCheck,
-    callAnswerUnlockHint,
-    confirmCallAnswerUnlockLive,
     shouldBlockSessionUnlock,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
@@ -3112,8 +3110,6 @@
       why,
       nativeAnswerHeld: hasFreshNativeCallAnswer,
       phone: isMobileTauriRuntime(),
-      modeHint: callAnswerUnlockHint,
-      confirmModeLive: confirmCallAnswerUnlockLive,
       deviceUnlockedAndActive: () => deviceUnlockedAndActive(appendLog),
       keyHardwareHeld: (u) => globalSession.atRestKeyIsHardwareHeld(u),
       sessionIdle: () =>

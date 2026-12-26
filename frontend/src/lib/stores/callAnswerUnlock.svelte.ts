@@ -27,13 +27,10 @@
  * No clock and no proof is written by the call-only unlock: the biometric window
  * (`biometricCadence.ts`) is renewed only by a PROMPTED unlock, so a call never extends it.
  */
-import type { CallAnswerUnlockMode } from '$lib/utils/appVersion';
-
 /** Why a held answer did NOT open the session without the lock - each one a fact, logged. */
 type CallAnswerUnlockRefusal =
   | 'no-native-answer'
   | 'not-a-phone'
-  | 'switch-off'
   | 'phone-locked'
   | 'key-not-hardware-held'
   | 'session-busy';
@@ -44,8 +41,6 @@ export interface CallAnswerUnlockFacts {
   nativeAnswerHeld: boolean;
   /** A phone app (Android or iOS). */
   phone: boolean;
-  /** The estate's switch, confirmed by a LIVE `/api/version` answer made for this decision. */
-  mode: CallAnswerUnlockMode;
   /**
    * The PHONE is unlocked and the app active, read natively now (`deviceUnlockedAndActive`): the
    * owner's condition, "téléphone déverrouillé". A background launch or a lock screen is not.
@@ -72,7 +67,6 @@ export type CallAnswerUnlockVerdict =
 export function decideCallAnswerUnlock(facts: CallAnswerUnlockFacts): CallAnswerUnlockVerdict {
   if (!facts.nativeAnswerHeld) return { open: false, refusal: 'no-native-answer' };
   if (!facts.phone) return { open: false, refusal: 'not-a-phone' };
-  if (facts.mode !== 'on') return { open: false, refusal: 'switch-off' };
   if (!facts.deviceUnlockedAndActive) return { open: false, refusal: 'phone-locked' };
   if (!facts.keyHardwareHeld) return { open: false, refusal: 'key-not-hardware-held' };
   if (!facts.sessionIdle) return { open: false, refusal: 'session-busy' };

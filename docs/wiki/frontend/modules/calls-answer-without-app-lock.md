@@ -28,13 +28,14 @@ something the person holding the phone may answer.
 
 ## How B is built
 
-- **The switch**: `platform_config.call_answer_unlock_mode` (`off` | `on`, `off` by default, migration
-  `041`), published by `/api/version` as `callAnswerUnlock: { mode }`, set from the admin platform page; the
-  four copies of the mode list are asserted equal (`callAnswerUnlockModesAgree.test.ts`). The device keeps
-  the last live mode as a HINT (`callAnswerUnlockHint`, local storage): `off` or none refuses at once with
-  no request; only a hint of `on` is confirmed by ONE `/api/version` request at that moment
-  (`confirmCallAnswerUnlockLive`, one rung, never the retry ladder), so an emergency `off` holds at the next
-  answer. Every refresh resets the live mode to `off` first. The lead flips it once its readings pass.
+- **No switch since 2026-12-26.** `platform_config.call_answer_unlock_mode` (migration `041`) was `on` in
+  production from 2026-12-14 and four stables later it was removed ([admin-platform-redesign](../admin-platform-redesign.md)):
+  the flow below always runs on a phone, the admin row, the Paraglide keys, the `callAnswerUnlockHint` and the
+  per-answer `/api/version` confirmation are gone, and so is `callAnswerUnlockModesAgree.test.ts`. The column is
+  a dead column until its held drop ([backlog](../../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md)).
+  `/api/version` still publishes `callAnswerUnlock: { mode: 'on' }` as a constant for the clients that read it
+  ([legacy-compatibility](../../legacy-compatibility.md#the-call-answer-and-checkpoint-skip-fields-of-apiversion-published-as-constants-2026-12-26)).
+  An old key `canari.callAnswerUnlock.hint` may linger in a device's local storage; nothing reads it.
 - **Who may open the call-only session** - `decideCallAnswerUnlock` (`stores/callAnswerUnlock.svelte.ts`),
   each refusal named in the log (`[CALL_UNLOCK]`): a FRESH answer from the native ring is held
   (`hasFreshNativeCallAnswer`: `pending_call_accept.json`, written only by the ring's private intent, never
@@ -93,5 +94,5 @@ locked iPhone opened 40 s later still joins.
 `callAnswerUnlockFlow.test.ts` (the decision matrix, every refusal holds nothing, the hold is in place during
 the login, a failed login releases it, only a passed lock releases), `callAnswerUnlock.boundary.test.ts`
 (layout gates, who may hold and release, the shell's routing, the call bar under the keypad),
-`pendingCallAccept.nativeEvent.test.ts`, `callAnswerUnlockModesAgree.test.ts`, the server's
+`pendingCallAccept.nativeEvent.test.ts`, the server's
 `calls.service.spec.ts`, `CallService.p2p.test.ts`, `incomingCallScreen.test.ts`.
