@@ -231,7 +231,7 @@ describe('apiFetch while the browser reports no network', () => {
     const routed = fetchMock.getMockImplementation();
     // Every attempt at the feed hangs until aborted; the resume window is open (back from a pause).
     fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-      if (!String(url).includes('/api/social/feed')) return Promise.resolve(new Response('{}'));
+      if (!String(url).includes('/api/social/feed')) return Promise.resolve(Response.json({}));
       return new Promise<Response>((_, reject) => {
         init?.signal?.addEventListener('abort', () =>
           reject(init.signal?.reason ?? new DOMException('x', 'AbortError'))

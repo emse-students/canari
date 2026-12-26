@@ -155,7 +155,9 @@ export async function fetchResendingStuckRead(
   const observed: typeof fetch = (u, i) =>
     fetchImpl(u, i).then((res) => {
       headSeen = true;
-      ledger.headArrived(origin, seq);
+      // The proof is the one that closes the window: an answer of OURS. A 5xx page, a 304 from a
+      // cache or a captive portal's HTML 200 proves nothing about the socket of another request.
+      if (responseOrigin(res) === 'gateway') ledger.headArrived(origin, seq);
       return res;
     });
   const watchable =

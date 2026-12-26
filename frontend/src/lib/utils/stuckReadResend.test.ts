@@ -3,12 +3,16 @@ import { fetchResendingStuckRead } from './trackedFetchCore';
 import { HeadLedger, originOf, wasResent } from './stuckReadResend';
 
 /** A fetch whose calls are scripted: `hang` never answers (until aborted), `ok` answers at once. */
-function scriptedFetch(script: Array<'hang' | 'ok'>) {
+function scriptedFetch(script: Array<'hang' | 'ok' | 'edge'>) {
   const calls: Array<{ url: string; method: string }> = [];
   const impl = ((url: string, init: RequestInit) => {
     calls.push({ url, method: init.method ?? 'GET' });
     const step = script.shift() ?? 'ok';
-    if (step === 'ok') return Promise.resolve(new Response('{}', { status: 200 }));
+    if (step === 'ok')
+      return Promise.resolve(
+        new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+      );
+    if (step === 'edge') return Promise.resolve(new Response('<html></html>', { status: 200 }));
     return new Promise<Response>((_, reject) => {
       init.signal?.addEventListener('abort', () =>
         reject(init.signal?.reason ?? new Error('abort'))
@@ -84,6 +88,18 @@ describe('a stuck idempotent read of the resume window is re-sent once a later r
     await vi.advanceTimersByTimeAsync(20_000);
     await expect(p).rejects.toMatchObject({ name: 'RequestDeadlineError' });
     expect(heavy.calls).toHaveLength(1);
+  });
+
+  it('is not condemned by a head that is not our gateway (captive portal HTML, edge page)', async () => {
+    const ledger = new HeadLedger();
+    const f = scriptedFetch(['hang']);
+    const p = read(f.impl, '/a', ledger);
+    p.catch(() => undefined);
+    await read(scriptedFetch(['edge']).impl, '/b', ledger);
+    expect(f.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(21_000);
+    await expect(p).rejects.toMatchObject({ name: 'RequestDeadlineError' });
+    expect(f.calls).toHaveLength(1);
   });
 
   it('does not watch a caller that did not opt in, nor one the store says is offline', async () => {
