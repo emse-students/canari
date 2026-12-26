@@ -544,17 +544,19 @@ describe('PlatformService', () => {
     warn.mockRestore();
   });
 
-  it('updateConfig moves the push switch, logs it at warn with the actor, and touches nothing else', async () => {
+  it('updateConfig no longer has a push switch: a stray pushMode is never written, journalled or published', async () => {
     const existing = rowWithMin('0.13.0');
     existing.livesMode = 'on';
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    existing.pushMode = 'wake';
 
-    const result = await service.updateConfig({ pushMode: 'wake' }, ADMIN);
+    const result = await service.updateConfig({ pushMode: 'full' } as never, ADMIN);
 
-    expect(result.pushMode).toBe('wake');
-    expect(result.livesMode).toBe('on');
-    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('pushMode full -> wake by=aaaaaaaa');
-    warn.mockRestore();
+    expect(result).not.toHaveProperty('pushMode');
+    expect(repo.update).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pushMode: expect.anything() })
+    );
+    expect(inserted).not.toHaveBeenCalled();
   });
 
   it('updateConfig moves the checkpoint-skip switch, logs it at warn with the actor, and touches nothing else', async () => {
@@ -565,7 +567,6 @@ describe('PlatformService', () => {
     const result = await service.updateConfig({ checkpointSkipMode: 'on' }, ADMIN);
 
     expect(result.checkpointSkipMode).toBe('on');
-    expect(result.pushMode).toBe('wake');
     expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { checkpointSkipMode: 'on' });
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
       'checkpointSkipMode off -> on by=aaaaaaaa'
@@ -581,7 +582,6 @@ describe('PlatformService', () => {
     const result = await service.updateConfig({ callAnswerUnlockMode: 'on' }, ADMIN);
 
     expect(result.callAnswerUnlockMode).toBe('on');
-    expect(result.pushMode).toBe('wake');
     expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { callAnswerUnlockMode: 'on' });
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
       'callAnswerUnlockMode off -> on by=aaaaaaaa'
@@ -801,14 +801,14 @@ describe('PlatformService', () => {
   describe('the journal of setting changes', () => {
     it('writes one row per field that changed, with the actor and both values', async () => {
       const existing = rowWithMin('0.13.0');
-      existing.pushMode = 'full';
+      existing.mailMode = 'off';
       existing.retentionReelDays = 365;
 
-      await service.updateConfig({ pushMode: 'wake', retentionReelDays: 180 }, ADMIN);
+      await service.updateConfig({ mailMode: 'on', retentionReelDays: 180 }, ADMIN);
 
       expect(inserted).toHaveBeenCalledTimes(1);
       expect(inserted).toHaveBeenCalledWith(PlatformConfigChange, [
-        { actorId: ADMIN, field: 'pushMode', oldValue: 'full', newValue: 'wake' },
+        { actorId: ADMIN, field: 'mailMode', oldValue: 'off', newValue: 'on' },
         { actorId: ADMIN, field: 'retentionReelDays', oldValue: '365', newValue: '180' },
       ]);
     });
@@ -844,9 +844,9 @@ describe('PlatformService', () => {
 
     it('a PATCH that changes nothing writes no journal row', async () => {
       const existing = rowWithMin('0.13.0');
-      existing.pushMode = 'wake';
+      existing.mailMode = 'on';
 
-      await service.updateConfig({ pushMode: 'wake', minClientVersion: '0.13.0' }, ADMIN);
+      await service.updateConfig({ mailMode: 'on', minClientVersion: '0.13.0' }, ADMIN);
 
       expect(inserted).not.toHaveBeenCalled();
     });

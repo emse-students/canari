@@ -1,6 +1,8 @@
 /**
- * What an MLS push tells Google and Apple - the estate's `platform_config.push_mode`, edited at
- * `/admin/platform` (docs/wiki/backlog.d/push-payloads-content-free-push.md).
+ * The RETIRED push switch (owner, 2026-12-24: every push is a wake, docs/wiki/protocols/content-free-push.md
+ * section 12): the estate's `platform_config.push_mode`, once edited at `/admin/platform`. Kept only
+ * so the settings journal still reads its past changes in plain words, and `GET /api/version` still
+ * publishes it, constant `wake`, as `push.mode`.
  *
  * `full` sends today's payloads; `wake` sends a device whose binary declared it understands one a
  * content-free wake-up, and the device fetches the rest. `GET /api/version` publishes it as
@@ -10,5 +12,5 @@
  */
 export type PushMode = 'full' | 'wake';
 
-/** The two values, in the order the admin picker offers them. */
+/** The two values it ever held, in the order its picker offered them. */
 export const PUSH_MODES: readonly PushMode[] = ['full', 'wake'];

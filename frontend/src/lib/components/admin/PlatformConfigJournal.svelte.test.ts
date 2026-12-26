@@ -60,7 +60,7 @@ describe('PlatformConfigJournal', () => {
     const text = target.textContent!;
     // Plain words: the setting's own label and the picker's option labels, never `pushMode`.
     expect(text).not.toContain('pushMode');
-    expect(text).toContain(m.admin_platform_push_mode_label());
+    expect(text).toContain(m.admin_platform_retired_push_mode_label());
     expect(text).toContain(m.admin_platform_push_mode_full());
     expect(text).toContain(m.admin_platform_push_mode_wake());
     // An erased actor and an empty old value never show as an id or as the word "null".

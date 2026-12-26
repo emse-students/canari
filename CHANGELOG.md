@@ -84,7 +84,7 @@ Twenty-seven backlog entries were re-read against `main`; none was found shipped
 
 ### Changed - the plan is cut to an empty backlog on 2027-01-31
 
-The plan now has five weekly stables (`1.12.3` to `1.12.7`) and every backlog entry targets the stable where its last row lands; the G6 production measure of the content-free push passed and production stays on `wake` ([roadmap](docs/wiki/roadmap.md), [conclusion](docs/wiki/protocols/content-free-push.md#g6-passed-production-stays-on-push_mode--wake-for-good-read-2026-12-24)).
+The plan now has five weekly stables (`1.12.3` to `1.12.7`) and every backlog entry targets the stable where its last row lands; the G6 production measure of the content-free push passed and production stays on `wake` ([roadmap](docs/wiki/roadmap.md), [conclusion](docs/wiki/protocols/content-free-push-2026-12.md#g6-passed-production-stays-on-push_mode--wake-for-good-read-2026-12-24)).
 
 ### Fixed - a blueprint that fails to apply now says why
 
@@ -345,7 +345,7 @@ The question the gateway sends to chat-delivery and social-service is `{ viewerI
 
 ### Changed - a new estate starts in wake mode, and the full-path retirement readings are one file
 
-Production has run `push_mode = wake` since 2026-12-14 (read 2026-12-24) and every push already goes to wake mode on a current client, so this changes only the default for a missing row and the seeds (migration 054). `tools/read-only-sql/push-wake-floor.sql` holds the three production readings that gate retiring the full path for devices below version 2, which stays until they are few ([content-free-push](docs/wiki/protocols/content-free-push.md#12-every-push-in-wake-mode-owner-2026-12-24)).
+Production has run `push_mode = wake` since 2026-12-14 (read 2026-12-24) and every push already goes to wake mode on a current client, so this changes only the default for a missing row and the seeds (migration 054). `tools/read-only-sql/push-wake-floor.sql` holds the three production readings that gate retiring the full path for devices below version 2, which stays until they are few ([content-free-push](docs/wiki/protocols/content-free-push-2026-12.md#12-every-push-in-wake-mode-owner-2026-12-24)).
 
 ### Changed - a member commit's queue check no longer walks the device's whole queue
 

@@ -494,6 +494,21 @@ describe('the legacy sentence and the Android resource say the same thing', () =
     expect(declared.filter((key) => !PAIRS.some(([k]) => k === key))).toEqual([]);
   });
 
+  /**
+   * THE ONE PUSH STILL SENT IN FULL TO A WAKE-CAPABLE DEVICE: it is untraced, so chat-delivery stores no
+   * envelope (an envelope row has a time). What leaves is therefore pinned VERBATIM here; a change of
+   * these words, or a second untraced sender, must either stay this neutral or become a wake.
+   */
+  it('pins the untraced activity push to its exact neutral words, the only full push a wake device gets', () => {
+    expect(quietActivityContent()).toEqual({
+      key: 'social_quiet_activity',
+      actorName: '',
+      arg: '',
+      legacyTitle: 'Nouvelle activité',
+      legacyBody: "Ouvre l'app pour la voir.",
+    });
+  });
+
   it('says nothing of the matter: no VSS, report or referent word in the payload (owner, 2026-12-19)', () => {
     const content = quietActivityContent();
     const payload = JSON.stringify({

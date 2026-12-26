@@ -171,7 +171,7 @@ let missingRowAccused = false;
 
 /**
  * Reads `platform_config.mail_mode` - owned by core-service (migration 033, `/admin/platform`) and read
- * here straight out of the shared database, as `push-mode.ts` reads `push_mode`. The kill switch of
+ * here straight out of the shared database, as `calls-mode.ts` reads its column. The kill switch of
  * the whole mail feature therefore reaches this push too: with the mail off, no iPhone is woken.
  *
  * A missing row reads `off` (the column's default), accused once per process; an unknown value throws
