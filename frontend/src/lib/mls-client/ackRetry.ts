@@ -1,4 +1,11 @@
 import { assertAnsweredByApi } from '$lib/utils/apiJson';
+import {
+  guardedStorage,
+  guardedStorageRead,
+  sessionStorageOrNull,
+} from '$lib/utils/browserStorage';
+import { errorName } from '$lib/utils/errorName';
+import { Log } from '$lib/utils/Log';
 
 const PENDING_ACK_STORAGE_KEY = 'canari_pending_message_acks';
 const ACK_BACKOFF_MS = [500, 2000, 5000] as const;
@@ -29,23 +36,36 @@ interface PendingAckPayload {
 
 /** Reads persisted ACK ids from sessionStorage (survives reload). */
 export function readPersistedPendingAcks(): PendingAckPayload | null {
-  if (typeof sessionStorage === 'undefined') return null;
+  const storage = sessionStorageOrNull('ackRetry');
+  if (!storage) return null;
+  const raw = guardedStorageRead(
+    'ackRetry',
+    'reading the pending acks',
+    'none are re-sent after this reload; the server re-delivers them',
+    () => storage.getItem(PENDING_ACK_STORAGE_KEY),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(PENDING_ACK_STORAGE_KEY);
-    if (!raw) return null;
     return JSON.parse(raw) as PendingAckPayload;
-  } catch {
+  } catch (e) {
+    Log.w('ackRetry', 'the persisted pending acks are not JSON - dropped', errorName(e));
     return null;
   }
 }
 
 function persistPendingAcks(payload: PendingAckPayload | null): void {
-  if (typeof sessionStorage === 'undefined') return;
-  if (!payload || payload.messageIds.length === 0) {
-    sessionStorage.removeItem(PENDING_ACK_STORAGE_KEY);
-    return;
-  }
-  sessionStorage.setItem(PENDING_ACK_STORAGE_KEY, JSON.stringify(payload));
+  const storage = sessionStorageOrNull('ackRetry');
+  if (!storage) return;
+  guardedStorage(
+    'ackRetry',
+    'persisting the pending acks',
+    'none are re-sent after a reload; the server re-delivers them',
+    () => {
+      if (!payload || payload.messageIds.length === 0) storage.removeItem(PENDING_ACK_STORAGE_KEY);
+      else storage.setItem(PENDING_ACK_STORAGE_KEY, JSON.stringify(payload));
+    }
+  );
 }
 
 /**

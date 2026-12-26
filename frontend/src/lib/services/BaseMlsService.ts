@@ -6416,8 +6416,12 @@ export abstract class BaseMlsService implements IMlsService {
           continue;
         }
         orphanIds.push(id);
-      } catch {
-        // KeyPackage not locally deserializable/validatable: don't purge it.
+      } catch (e) {
+        // KeyPackage not locally deserializable/validatable: don't purge it, and say so (a loop
+        // of these would be the seam between minting and asking, not a routine skip).
+        console.warn(
+          `[MLS] reconcile: key package ${String(id).slice(0, 8)} not checkable locally - kept: ${String(e).slice(0, 160)}`
+        );
       }
     }
 

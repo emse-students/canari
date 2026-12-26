@@ -25,7 +25,7 @@
  * keystore and call clearDeviceKeyAndWrapKey() after successful biometric enrolment.
  */
 
-import { guardedStorage } from '$lib/utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { isHardwareHeldDeviceKey } from '$lib/crypto/hardwareHeldKey';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 
@@ -88,11 +88,13 @@ export interface VaultedDeviceKey {
  * PROPOSES before that is {@link pinGateStaySignedInDefault}.
  */
 export function isDeviceKeyPersistenceEnabled(): boolean {
-  try {
-    return localStorage.getItem(PERSIST_FLAG_KEY) === 'true';
-  } catch {
-    return false;
-  }
+  return guardedStorageRead(
+    'deviceKeyVault',
+    'reading the stay-signed-in flag',
+    'taken as off; the device key stays per session',
+    () => localStorage.getItem(PERSIST_FLAG_KEY) === 'true',
+    false
+  );
 }
 
 /**

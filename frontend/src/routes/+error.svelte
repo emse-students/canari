@@ -20,6 +20,7 @@
   import { resolve } from '$app/paths';
   import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
   import { Log } from '$lib/utils/Log';
+  import { sessionStorageOrNull } from '$lib/utils/browserStorage';
   import { m } from '$lib/paraglide/messages';
   import { recoverFromChunkFailure } from '$lib/utils/chunkTransport';
 
@@ -50,13 +51,7 @@
    */
   onMount(() => {
     if (!failed) return;
-    const storage = (() => {
-      try {
-        return window.sessionStorage;
-      } catch {
-        return null;
-      }
-    })();
+    const storage = sessionStorageOrNull('error-page');
     const controller = new AbortController();
     void recoverFromChunkFailure(storage, retry, controller.signal);
     // The probe and the wait end with the page.

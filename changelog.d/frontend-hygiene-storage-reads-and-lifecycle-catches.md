@@ -1,0 +1,3 @@
+### Fixed - a refused browser storage READ and the connection lifecycle's swallowed throws now leave a line
+
+A blocked or failing `localStorage` / `sessionStorage` READ (the pending acks, the tab-leader promotion marks, the history reconcile records, the deep-link claim, the personal timetable layer, ...) answered "nothing stored" in silence; it now goes through `guardedStorageRead`, classified at the throw and logged once per cause. The app pause, the resume and the connection watchdog no longer swallow a throw from the MLS service, and a third ratchet holds every storage `try` whose handler says nothing ([backlog entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).

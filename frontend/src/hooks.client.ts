@@ -18,6 +18,7 @@ import { showConfirm } from '$lib/stores/confirm.svelte';
 import { createStaleBuildRecovery, installStaleBuildRecovery } from '$lib/utils/staleBuild';
 import { installBootBenchDevTools, markBoot } from '$lib/mls-client/bootBenchmark';
 import { prefetchMlsWasmAtBoot } from '$lib/mls-client/wasmPrefetch';
+import { sessionStorageOrNull } from '$lib/utils/browserStorage';
 import { describeDeepLink } from '$lib/utils/logSanitize';
 import { installAppLinkClickHandler, isTauriRuntime } from '$lib/utils/openExternal';
 import { installConsoleIdTruncation } from '$lib/utils/logTruncate';
@@ -108,13 +109,7 @@ if (!isTauriRuntime()) {
     // The web build is served from the origin root (`paths.relative` is off for it).
     versionUrl: '/_app/version.json',
     fetchFn: (input, init) => window.fetch(input, init),
-    storage: (() => {
-      try {
-        return window.sessionStorage;
-      } catch {
-        return null;
-      }
-    })(),
+    storage: sessionStorageOrNull('staleBuild'),
     confirmReload: () =>
       showConfirm(m.update_stale_build_prompt(), {
         confirmLabel: m.common_reload_button(),
