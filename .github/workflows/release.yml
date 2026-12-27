@@ -682,7 +682,7 @@ jobs:
   # see `server-release-deploy.sh` and docs/wiki/cicd.md ("Server-only releases"). Behind no store, so it needs only
   # the preflight; the preflight's `prod_sha` is the base the gate judged.
   serve-prod-server:
-    name: Production estate (server-only: pinned images)
+    name: "Production estate (server-only: pinned images)"
     needs: [preflight]
     if: needs.preflight.outputs.kind == 'server'
     permissions:
