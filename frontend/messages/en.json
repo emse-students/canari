@@ -5044,6 +5044,7 @@
   "asso_refund_state_in_progress": "Refund in progress",
   "asso_refund_unrecorded": "Lydia confirmed the refund, but Canari could not save it yet. Save it from the purchases list.",
   "asso_refund_in_progress": "This refund is in progress with Lydia. Its result will show in the purchases list.",
+  "asso_refund_answer_erased": "The answer to this form was erased a year after it closed: this payment can no longer be refunded from Canari.",
   "asso_refund_untraceable": "This payment was made before Canari could refund it.",
   "asso_refund_other_business": "This payment was received on a different Lydia account than the association's.",
   "asso_refund_check_button": "Check",

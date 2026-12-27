@@ -24,12 +24,29 @@ daily 04:10) touches four things and nothing else:
 | `submissions` of a form past the window | rows deleted (answers, guest identity, respondent snapshot, review note, seats, waiting-list data), in batches of 500, one transaction each |
 | `purchase_records."submissionId"` | set to NULL for the deleted answers; the record (amount, date, method, status, association) is the accounting and is KEPT |
 | `form_respondents` of the same forms | rows deleted (the "already answered" marker of an anonymous form) |
+| `form_answers_held` of the same forms | rows deleted (an anonymous form's answers waiting for their batch: answers and respondent snapshot); counted from the form's LAST close |
 | `form_files` | released by their own foreign key (`ON DELETE SET NULL`); `FormFileRetentionScheduler` then removes the blob and the row as an unsent upload within the day |
 
 Kept untouched: `forms`, `lydia_refunds`, `purchase_records` (but for the one column). The one foreign
 key onto `submissions` that exists (`form_files`, migration 085) is `SET NULL`, so nothing cascades
-into accounting rows; no migration is needed. A submission with a PENDING refund is skipped until the
-refund is settled. Consequence: a payment older than a year past its form's close can no longer be
+into accounting rows; no migration is needed. ## What is never purged while it is owed (`FORM_ANSWER_MONEY_OPEN_SQL`)
+
+An answer is skipped, however old its form, while its status is `pending`, `payment_due`,
+`pending_cash` or `paid_over_capacity`, while it is a `paid_deposit` with no `balancePaidAt` or has an
+open balance request, while a switch to cash holds it (`cashSwitchClaimId`), or while a refund of
+one of its payments is pending. Candidates are locked `FOR UPDATE SKIP LOCKED`, so a refund or a
+callback holding the row is never deleted under it. The flag that stops overlap is per process; with
+replicas two runs divide the rows through the lock.
+
+## What the purge changes elsewhere
+
+- The accounting scope survives: `purchaseIdsTakenBy` (`payment-delegation.util.ts`) also matches the
+  record's own `lydiaVendorToken` (migration 169), not only the answer's.
+- A refund of such a payment is refused with `LYDIA_REFUND_NOT_REFUNDABLE`, reason `answer-erased`
+  (the refund screen and the privacy page say so).
+- A tier tag whose `metadata.submissionId` names an erased answer reads "the form answer that
+  granted its tag was erased" in the closing check, never "another form answer".
+ Consequence: a payment older than a year past its form's close can no longer be
 refunded from the answer (the refund's own `orderRef` is snapshotted on `lydia_refunds`).
 
 Idempotent from the rows alone (a second run finds nothing). Every run logs under `[FORM_ANSWER_GC]`;

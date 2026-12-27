@@ -14,6 +14,9 @@ import { DataSource } from 'typeorm';
 import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
 import { FormRespondent } from './entities/form-respondent.entity';
+import { FormAnswerHeld } from './entities/form-answer-held.entity';
+import { ProductCheckout } from '../associations/entities/product-checkout.entity';
+import { purchaseIdsTakenBy } from '../associations/payment-delegation.util';
 import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { LydiaRefund } from '../associations/refunds/lydia-refund.entity';
 import { FormAnswerRetentionScheduler } from './form-answer-retention.scheduler';
@@ -44,7 +47,15 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [Form, Submission, FormRespondent, PurchaseRecord, LydiaRefund],
+      entities: [
+        Form,
+        Submission,
+        FormRespondent,
+        FormAnswerHeld,
+        PurchaseRecord,
+        LydiaRefund,
+        ProductCheckout,
+      ],
       synchronize: false,
       extra: { options: `-c search_path=${schema},public -c timezone=UTC` },
     });
@@ -60,7 +71,9 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
   });
 
   beforeEach(async () => {
-    await q(`TRUNCATE lydia_refunds, purchase_records, form_respondents, submissions, forms`);
+    await q(
+      `TRUNCATE lydia_refunds, purchase_records, form_respondents, form_answers_held, submissions, forms`
+    );
   });
 
   async function form(n: number, o: { closedAt?: Date | null; deletedAt?: Date | null } = {}) {
@@ -72,12 +85,13 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
   }
 
   /** An answer of form `n`, with a payment record of 1200 cents citing it. */
-  async function answered(n: number, sub: number) {
+  async function answered(n: number, sub: number, status = 'paid', extra = '') {
     await q(
       `INSERT INTO submissions (id, "formId", "userId", answers, "totalPaid", "paymentStatus")
-       VALUES ($1, $2, 'someone', '{"q":"secret"}', 1200, 'paid')`,
-      [id(sub), id(n)]
+       VALUES ($1, $2, 'someone', '{"q":"secret"}', 1200, $3)`,
+      [id(sub), id(n), status]
     );
+    if (extra) await q(`UPDATE submissions SET ${extra} WHERE id = $1`, [id(sub)]);
     await q(
       `INSERT INTO purchase_records (id, "userId", source, "formId", "submissionId", "amountCents",
                                      "paymentMethod", status, "associationId", "productName")
@@ -104,7 +118,13 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
     const report = await scheduler.purgeOnce(NOW);
 
     expect(await submissions()).toEqual([id(12)]);
-    expect(report).toEqual({ submissions: 1, recordsUnlinked: 1, respondents: 0 });
+    expect(report).toEqual({
+      submissions: 1,
+      recordsUnlinked: 1,
+      respondents: 0,
+      heldAnswers: 0,
+      byForm: { [id(1)]: 1 },
+    });
   });
 
   it('never purges an open form, nor one whose close date is still to come', async () => {
@@ -128,7 +148,9 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
 
     await scheduler.purgeOnce(NOW);
 
-    // Form 2 closed ten days ago, so it was retired after: its LEAST is the retirement, 400 days.
+    // Form 2: closed 10 days ago but retired 400 days ago (a form closed by its date is retired
+    // later, never earlier, in practice; the odd case still counts from the EARLIEST bound, so
+    // an archive never extends a form's life). Form 3: closed 500 days ago, retired 10 ago.
     expect(await submissions()).toEqual([]);
   });
 
@@ -190,6 +212,116 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
       submissions: 0,
       recordsUnlinked: 0,
       respondents: 0,
+      heldAnswers: 0,
+      byForm: {},
+    });
+  });
+
+  describe('money still owed or moving is never purged (B1)', () => {
+    const OWED: Array<[string, string, string]> = [
+      ['pending', 'pending', ''],
+      ['payment_due', 'payment_due', ''],
+      ['pending_cash', 'pending_cash', ''],
+      ['paid_over_capacity', 'paid_over_capacity', ''],
+      ['a deposit whose balance is unpaid', 'paid_deposit', ''],
+      ['an open balance request', 'paid', `"balanceRequestedAt" = NOW(), "depositPaidAt" = NOW()`],
+      ['a switch to cash in progress', 'paid', `"cashSwitchClaimId" = gen_random_uuid()`],
+    ];
+
+    it.each(OWED)('keeps %s', async (_label, status, extra) => {
+      await form(1, { closedAt: ago(400) });
+      await answered(1, 11, status, extra);
+      await answered(1, 12, 'paid');
+
+      await scheduler.purgeOnce(NOW);
+
+      expect(await submissions()).toEqual([id(11)]);
+    });
+
+    it('purges them once they settle (deposit and balance both paid, cash validated)', async () => {
+      await form(1, { closedAt: ago(400) });
+      await answered(1, 11, 'paid_deposit', `"balancePaidAt" = NOW()`);
+      await answered(1, 12, 'refunded');
+      await answered(1, 13, 'expired');
+      await answered(1, 14, 'cancelled');
+
+      await scheduler.purgeOnce(NOW);
+
+      expect(await submissions()).toEqual([]);
+    });
+
+    it('never deletes a row another transaction holds (SKIP LOCKED), and finds it next run', async () => {
+      await form(1, { closedAt: ago(400) });
+      await answered(1, 11);
+      await answered(1, 12);
+      const holder = ds.createQueryRunner();
+      await holder.connect();
+      await holder.startTransaction();
+      try {
+        await holder.query(`SELECT id FROM submissions WHERE id = $1 FOR UPDATE`, [id(11)]);
+        await scheduler.purgeOnce(NOW);
+        expect(await submissions()).toEqual([id(11)]);
+      } finally {
+        await holder.rollbackTransaction();
+        await holder.release();
+      }
+      await scheduler.purgeOnce(NOW);
+      expect(await submissions()).toEqual([]);
+    });
+  });
+
+  describe("an anonymous form's held answers (B2)", () => {
+    const held = async () =>
+      (await q(`SELECT "formId" FROM form_answers_held ORDER BY "formId"`)) as {
+        formId: string;
+      }[];
+    const hold = (n: number) =>
+      q(
+        `INSERT INTO form_answers_held (id, "formId", answers, "respondentIdentity")
+         VALUES (gen_random_uuid(), $1, '{"q":"secret"}', '{"source":"declared"}')`,
+        [id(n)]
+      );
+
+    it('purges the held answers of a form closed over a year ago, keeps the others', async () => {
+      await form(1, { closedAt: ago(400) });
+      await form(2);
+      await hold(1);
+      await hold(2);
+
+      const report = await scheduler.purgeOnce(NOW);
+
+      expect(report.heldAnswers).toBe(1);
+      expect(await held()).toEqual([{ formId: id(2) }]);
+    });
+
+    it('closed, reopened, a short tail held, closed again: counted from the LAST close', async () => {
+      // Closed 400 days ago, then reopened (closedAt cleared), a tail was held, closed 10 days ago.
+      await form(1, { closedAt: ago(10) });
+      await hold(1);
+      await scheduler.purgeOnce(NOW);
+      expect(await held()).toHaveLength(1);
+
+      // The same form, a year after its last close: purged.
+      await scheduler.purgeOnce(new Date(NOW.getTime() + 360 * DAY));
+      expect(await held()).toHaveLength(0);
+    });
+  });
+
+  describe('the accounting scope survives the purge (B3)', () => {
+    it('purchaseIdsTakenBy still finds a form payment whose answer is gone', async () => {
+      await form(1, { closedAt: ago(400) });
+      await answered(1, 11);
+      await q(`UPDATE purchase_records SET "lydiaVendorToken" = 'biz', "associationId" = $1`, [
+        id(99),
+      ]);
+      await q(`UPDATE submissions SET "lydiaVendorToken" = 'biz'`);
+      expect(await purchaseIdsTakenBy(ds.manager, id(99), 'biz')).toEqual([id(61)]);
+
+      await scheduler.purgeOnce(NOW);
+
+      expect(await submissions()).toEqual([]);
+      expect(await purchaseIdsTakenBy(ds.manager, id(99), 'biz')).toEqual([id(61)]);
+      expect(await purchaseIdsTakenBy(ds.manager, id(99), 'another')).toEqual([]);
     });
   });
 });
