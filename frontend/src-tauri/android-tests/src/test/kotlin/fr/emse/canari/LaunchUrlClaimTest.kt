@@ -23,6 +23,19 @@ class LaunchUrlClaimTest {
     }
 
     @Test
+    fun anAnswerThatNeverArrivedDoesNotCostTheLink() {
+        val claim = LaunchUrlClaim()
+        // The shell offered the link (unseen) but the answer was dropped: nothing was committed.
+        assertTrue(claim.unseen(callback))
+        assertTrue(claim.unseen(callback))
+        // The page that got the answer acknowledges: now it is a repeat for every later WebView.
+        claim.commit(callback)
+        assertFalse(claim.unseen(callback))
+        assertFalse(claim.claim(callback))
+        assertTrue(claim.unseen(chat))
+    }
+
+    @Test
     fun aDifferentLinkIsANewEvent() {
         val claim = LaunchUrlClaim()
         assertTrue(claim.claim(callback))

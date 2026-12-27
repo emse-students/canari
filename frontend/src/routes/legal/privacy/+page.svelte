@@ -1572,7 +1572,10 @@
         subsister jusqu'à 14 jours dans les sauvegardes de la base, sous la forme de sa publication
         (titre, auteur, durée, commentaires), jamais de ses images ni de son son. Les images et le
         son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
-        que pour restaurer le service.
+        que pour restaurer le service, ou chaque nuit pour vérifier automatiquement qu'elle se
+        restaure : elle est alors déchargée dans une base jetable, sans réseau, supprimée aussitôt,
+        et aucune donnée n'en sort. La copie de la base envoyée hors du serveur de production est
+        chiffrée ; celle gardée sur le serveur ne l'est pas.
       </p>
     </div>
   </section>

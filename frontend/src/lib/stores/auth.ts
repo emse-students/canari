@@ -41,6 +41,7 @@ import { endMailOnSignOut } from '$lib/mail/mailSignOut';
 import { owedMailSendCountOnDevice } from '$lib/mail/mailOutboxSlots';
 import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
+import { eraseComposerMedia } from '$lib/posts/composerMediaStore';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
@@ -2186,6 +2187,8 @@ async function clearAuthUnderway(
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // ...and the files the new-post composer copied for a kill or a reload.
+  void eraseComposerMedia(leavingUserId, 'signed out');
   // And the universal search's decrypted message index, held in memory while a search is open: the
   // next account must never search the last one's messages (`search/localIndexRegistry.ts`).
   discardLocalMessageIndex('signed out');

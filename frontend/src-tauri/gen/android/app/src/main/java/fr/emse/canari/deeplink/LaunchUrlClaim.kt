@@ -19,6 +19,16 @@ class LaunchUrlClaim {
     private val lock = Any()
     private var last: String? = null
 
+    /**
+     * True when [url] has NOT been acted on (it differs from the last committed one), WITHOUT consuming
+     * it. The page-bridge answer uses this and [commit]s only once the page has the answer, so an
+     * answer that is dropped on the way (no live WebView, a reload) never costs the link.
+     */
+    fun unseen(url: String): Boolean = synchronized(lock) { last != url }
+
+    /** Records that the page HOLDING the answer acts on [url]: from now on it is a repeat. */
+    fun commit(url: String) = synchronized(lock) { last = url }
+
     /** True the first time [url] is seen since a different one (or none), false for a repeat. */
     fun claim(url: String): Boolean = synchronized(lock) {
         if (last == url) return false
