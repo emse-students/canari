@@ -44,6 +44,7 @@ export interface LydiaAccountEvent {
 export const LYDIA_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'request-refused': '5',
   'request-blocked': '2701',
+  // 1:1: only 102 is mapped (103 was never seen on request/do), so this IS the code Lydia answered.
   'request-key-invalid': '102',
 };
 

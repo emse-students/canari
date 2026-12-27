@@ -7773,7 +7773,8 @@ ${rejectionReason}`
     if (bridge.state === 'switched') return { kind: 'now-active' };
     if (!ready) {
       if (cause !== 'request-refused') {
-        // 2701 on the enrolled Business after a switch back: recorded on it, nothing re-issued.
+        // 2701 or 102 (request-blocked, request-key-invalid) on the enrolled Business after a switch
+        // back: recorded on it, nothing re-issued.
         await manager.query(
           `UPDATE lydia_account_bridges SET "standbyReadinessCause" = $2, "standbyReadinessAt" = now()
             WHERE "associationId" = $1`,

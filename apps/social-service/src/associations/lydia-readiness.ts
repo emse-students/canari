@@ -4,7 +4,7 @@ import { ConflictException } from '@nestjs/common';
  * Why an association's `lydiaOnboardingComplete` last changed (migration 118). The two `request-*`
  * causes are Lydia's own answer to a real `request/do` (error 5, the Business is not validated;
  * error 2701, the Business is blocked), the only fact Lydia gives about a Business's state
- * (lydia-api.md); `request-key-invalid` is error 102 or 103 on a real `request/do` (the association's own
+ * (lydia-api.md); `request-key-invalid` is error 102 on a real `request/do` (the association's own
  * payment credentials refused, 2026-12-27); `webhook-validated` is the UNSIGNED `BUSINESS_VALIDATED` webhook (risk accepted by
  * the owner, 2026-10-30), `admin` the global admin's "Valider l'onboarding".
  */
@@ -15,7 +15,7 @@ export type LydiaReadinessCause =
   | 'request-blocked'
   | 'request-key-invalid';
 
-/** The causes that are Lydia's OWN refusal of a Business on a real `request/do` (error 5, 2701, 102 or 103). */
+/** The causes that are Lydia's OWN refusal of a Business on a real `request/do` (error 5, 2701 or 102). */
 export type LydiaRefusalCause = Extract<
   LydiaReadinessCause,
   'request-refused' | 'request-blocked' | 'request-key-invalid'
@@ -30,7 +30,7 @@ export const LYDIA_READINESS_CAUSES: readonly LydiaReadinessCause[] = [
   'request-key-invalid',
 ];
 
-/** Whether `cause` is Lydia's own refusal of a Business (error 5, 2701, 102 or 103 on a real request). */
+/** Whether `cause` is Lydia's own refusal of a Business (error 5, 2701 or 102 on a real request). */
 export function isLydiaRefusalCause(
   cause: LydiaReadinessCause | null | undefined
 ): cause is LydiaRefusalCause {
@@ -54,7 +54,7 @@ export const PAYMENTS_BLOCKED = 'PAYMENTS_BLOCKED';
 
 /**
  * The `code` of the same 409 when Lydia refused the association's OWN payment credentials (error 102
- * or 103 on a real `request/do`: "Token marchand invalide"). The payer is told the association's
+ * on a real `request/do`: "Token marchand invalide"). The payer is told the association's
  * payment setup has a problem and its organisers are warned, never Lydia's sentence; the answer
  * they gave is kept and resumes once the credentials are fixed. Mirrored in
  * `libs/contracts/lydia-refusal-codes.json` and the frontend's `paymentRefusal.ts`.

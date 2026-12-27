@@ -74,7 +74,7 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
 /**
- * Mirrors core-service's `LYDIA_BUSINESS_KEY_INVALID`: `request/do` answered error 102 or 103, the
+ * Mirrors core-service's `LYDIA_BUSINESS_KEY_INVALID`: `request/do` answered error 102, the
  * association's own payment credentials (its vendor token) are refused. Reverts the holder's readiness.
  */
 export const LYDIA_BUSINESS_KEY_INVALID = 'LYDIA_BUSINESS_KEY_INVALID';
@@ -98,7 +98,7 @@ export const CHECKOUT_REQUEST_INVALID = 'CHECKOUT_REQUEST_INVALID';
 const BUSINESS_REFUSAL_WORDS: Readonly<Record<LydiaRefusalCause, string>> = {
   'request-refused': 'not validated',
   'request-blocked': 'blocked',
-  'request-key-invalid': 'refused on its payment credentials (102/103)',
+  'request-key-invalid': 'refused on its payment credentials (102)',
 };
 
 /** The body `code` of a failed core call, when core answered one. */
@@ -110,7 +110,7 @@ function coreCodeOf(err: unknown): unknown {
 /**
  * The readiness cause a failed `create-checkout-session` names, classified on core's typed CODE and
  * never on Lydia's sentence: `request-refused` (error 5, not validated), `request-blocked` (error
- * 2701), `request-key-invalid` (error 102 or 103, the association's own credentials refused), or null for every other failure. A non-null answer means the holder of the vendor token
+ * 2701), `request-key-invalid` (error 102, the association's own credentials refused), or null for every other failure. A non-null answer means the holder of the vendor token
  * must stop being ready (`AssociationsService.revertLydiaReadinessAfterRefusal`).
  */
 export function lydiaReadinessRefusal(err: unknown): LydiaRefusalCause | null {
@@ -138,7 +138,7 @@ export function lydiaRefusalDetail(err: unknown): string | null {
  * - `PAYMENT_PROVIDER_REFUSED`: Lydia ANSWERED `request/do` with an error code, or with an HTTP 4xx
  *   outside core's `LYDIA_HTTP_NOT_A_REFUSAL` (`postForm`);
  * - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED` / `LYDIA_BUSINESS_KEY_INVALID`: Lydia's error
- *   5 / 2701 / 102 or 103, answered before
+ *   5 / 2701 / 102, answered before
  *   any request exists;
  * - `LYDIA_PROVIDER_UNKNOWN`: error 104, our Provider token refused, before any request exists;
  * - `AMOUNT_OUT_OF_RANGE`: core refused the amount before calling Lydia;
