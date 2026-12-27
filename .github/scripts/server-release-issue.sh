@@ -26,7 +26,7 @@ echo "server-release-issue: outcome '$OUTCOME' for '$TAG' in $REPO"
 # list <state>: issue numbers whose title starts with the prefix (or, with a tag, equals prefix+tag).
 list() {
   local state="$1" out
-  out="$("$GH" issue list --repo "$REPO" --state "$state" --limit 200 --json number,title \
+  out="$("$GH" issue list --repo "$REPO" --state "$state" --search 'in:title "Server-only release due"' --limit 100 --json number,title \
     --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\t\(.title)\"" 2>&1)" || die "could not read the $state issue list: $out"
   printf '%s\n' "$out"
 }

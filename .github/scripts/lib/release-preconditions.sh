@@ -177,8 +177,8 @@ classify_pin_only_diff() {
       local fa="${rest%% b/*}" fb="${rest##* b/}"
       for file in "$fa" "$fb"; do
         case "$file" in
-          *compose*.yml|*compose*.yaml) ;;
-          *) printf 'larger %s is not a compose file (a Dockerfile FROM rebuilds production source on a base dev never ran, and workflow pins never reach production: those are a stable)\n' "$file"; return 0 ;;
+          infrastructure/docker-compose.prod.yml) ;;
+          *) printf 'larger %s is not the production compose file (a Dockerfile base rebuilds code, another compose file has its own deploy, a workflow pin never reaches production: those are a stable)\n' "$file"; return 0 ;;
         esac
       done
       [ "$fa" = "$fb" ] || { printf 'larger %s is renamed\n' "$fa"; return 0; }
@@ -243,6 +243,38 @@ next_server_tag() {
     fi
   done
   printf 'v%s-server.%s\n' "$core" "$((best + 1))"
+}
+
+# THE FILE DEV ACTUALLY RUNS for a production compose file the auto path may touch. Only the production compose
+# file is allowed (see `classify_pin_only_diff`), and dev's is `docker-compose.dev.yml`; any other path answers
+# nothing, which refuses.
+server_dev_file_for() {
+  case "$1" in
+    infrastructure/docker-compose.prod.yml) printf 'infrastructure/docker-compose.dev.yml\n' ;;
+    *) printf 'no-dev-file-for-%s\n' "$1" ;;
+  esac
+}
+
+# DOES DEV RUN THIS PIN? stdin: added pin lines (`    image: name:tag@sha256:...`); arg 1: the dev compose file's
+# text at `dev-deployed`. Prints `served` when every line's reference is in dev's file at that exact digest,
+# else `prod-only <ref>` (dev does not run that image at all: an image like adminer, only a human may judge
+# it) or `mismatch <ref>` (dev runs the image at another digest, so dev has not served this one yet).
+server_pin_dev_verdict() {
+  local devtext="$1" line ref name
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    ref="${line#image:}"; ref="${ref#"${ref%%[![:space:]]*}"}"
+    [ -n "$ref" ] || continue
+    if grep -qE "^[[:space:]]*image:[[:space:]]*${ref//./\\.}[[:space:]]*\$" <<<"$devtext"; then continue; fi
+    name="${ref%%@sha256:*}"
+    if grep -qF -- "image: ${name}@sha256:" <<<"$devtext"; then
+      printf 'mismatch %s\n' "$ref"
+    else
+      printf 'prod-only %s\n' "$ref"
+    fi
+    return 0
+  done
+  printf 'served\n'
 }
 
 # The `<file>TAB<added line>` pairs of a unified diff (GitHub's diff media type), for the content check of a
@@ -348,29 +380,24 @@ server_release_gate() {
   esac
 
   # THE CONTENT IS CHECKED, NOT ONLY THE `-x` LINE (that line is free text: a pick can name an honest source
-  # and carry another digest). Every ADDED pin line must exist, byte for byte (so for the same image), in the
-  # compose file at `dev-deployed` (dev ran exactly these images), and main must still name that image.
+  # and carry another digest). Production's compose file is NOT the file dev runs: each added `image:` line
+  # must be, byte for byte, in the DEV compose file at `dev-deployed` (`server_dev_file_for`), which is where
+  # dev actually ran it - an image dev does not run at all (prod-only, like adminer) or runs at another digest
+  # is refused. Main must still name the image in the production file.
   case "$PIN_VERDICT" in
     'pin-only '*)
-      local pf pt fetched ref served
+      local pf pt devfile devtext mainfile dv
       while IFS=$'\t' read -r pf pt; do
         [ -n "$pf" ] || continue
-        served=1
-        for ref in "${DEV_SHA:-}" main; do
-          [ -n "$ref" ] || { served=0; break; }
-          fetched="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$pf?ref=$ref" 2>/dev/null)" || fetched=''
-          if [ "$ref" = main ]; then
-            # main may have moved on to a newer digest of the SAME image; it must still name that image.
-            grep -qF -- "${pt%%@sha256:*}@sha256:" <<<"$fetched" || { served=0; break; }
-          else
-            grep -qxF -- "$pt" <<<"$fetched" || { served=0; break; }
-          fi
-        done
-        if [ "$served" -eq 1 ]; then
-          ok "the pin '${pt:0:60}' is in $pf at dev-deployed and at main"
+        devfile="$(server_dev_file_for "$pf")"
+        devtext="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$devfile?ref=${DEV_SHA:-none}" 2>/dev/null)" || devtext=''
+        dv="$(printf '%s\n' "$pt" | server_pin_dev_verdict "$devtext")"
+        mainfile="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$pf?ref=main" 2>/dev/null)" || mainfile=''
+        if [ "$dv" = served ] && grep -qF -- "${pt%%@sha256:*}@sha256:" <<<"$mainfile"; then
+          ok "the pin '${pt:0:60}' is in $devfile at dev-deployed, and main still names the image"
         else
-          refuse "the pin '${pt:0:60}' of $pf is not in that file at dev-deployed AND main: dev never ran this image"
-          hint 'A cherry-pick line is a claim, not evidence: the digest has to be one dev actually served.'
+          refuse "the pin '${pt:0:60}' of $pf is not served by dev ($dv): dev never ran this image at this digest"
+          hint 'A cherry-pick line is a claim, not evidence: the digest has to be one dev actually ran, in the file dev runs.'
         fi
       done < <(printf '%s\n' "$PIN_DIFF" | server_added_pins)
       ;;

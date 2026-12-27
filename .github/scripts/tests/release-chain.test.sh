@@ -1066,16 +1066,17 @@ else
   fail "serve-prod no longer reads kind == 'stable' - a server-only release would wait for stores that are skipped, or a stable would skip them"
 fi
 SS_BLOCK="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if grep -qE "^    needs: \[preflight, bump, build, server-web-check\]$" <<<"$SS_BLOCK" \
+if grep -qE "^    needs: \[preflight\]$" <<<"$SS_BLOCK" \
   && grep -qE "^    if: needs\.preflight\.outputs\.kind == 'server'$" <<<"$SS_BLOCK" \
-  && grep -q 'serve-prod.yml' <<<"$SS_BLOCK" && ! grep -q 'always()' <<<"$SS_BLOCK"; then
-  pass 'serve-prod-server needs the build and the web-bundle check, for kind == server, with no always()'
+  && grep -qF 'runs-on: self-hosted' <<<"$SS_BLOCK" && grep -qF 'server-release-deploy.sh' <<<"$SS_BLOCK" \
+  && ! grep -q 'serve-prod.yml\|deploy-environment.sh\|render-env.sh\|always()' <<<"$(grep -v '^ *#' <<<"$SS_BLOCK")"; then
+  pass 'serve-prod-server is its own job: only the preflight, only pinned images (no build, no render, no deploy-environment.sh, no library call)'
 else
-  fail 'serve-prod-server is missing or no longer gated on the server-only kind'
+  fail 'serve-prod-server is missing, builds, or runs the full deploy library again'
 fi
 SD_BLOCK="$(sed -n '/^  serve-dev:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -qF "(needs.preflight.outputs.kind == 'stable' || needs.preflight.outputs.kind == 'server') && 'production' || 'dev'" "$RY"; then
-  pass 'dev serves only an alpha, and the estate reads production for a stable OR a server-only release, so a server-only release builds the PRODUCTION estate and never serves dev'
+if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -qF "estate: \${{ needs.preflight.outputs.kind == 'stable' && 'production' || 'dev' }}" "$RY"; then
+  pass 'dev serves only an alpha, and only a stable builds the production estate: a server-only release builds nothing'
 else
   fail 'the dev estate or the dev build would take a server-only release'
 fi
@@ -1099,9 +1100,8 @@ else
   fail 'the Lydia check matches a string again'
 fi
 BUMP_BLOCK="$(sed -n '/^  bump:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if [ "$(grep -cF "        if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$BUMP_BLOCK")" -eq 3 ] \
-  && grep -qF "if: \${{ needs.preflight.outputs.kind == 'server' }}" <<<"$BUMP_BLOCK"; then
-  pass 'the bump and its push are skipped for a server-only release, which builds the commit the preflight approved'
+if grep -qF "if: needs.preflight.outputs.kind != 'server'" <<<"$(sed -n '/^  bump:$/,/runs-on/p' "$RY")" && ! grep -q 'nobump' <<<"$BUMP_BLOCK"; then
+  pass 'the whole bump job is skipped for a server-only release, and every job that needs it (builds, stores, notes, landing) with it'
 else
   fail 'a server-only release would bump manifests and push a release branch'
 fi
@@ -1126,11 +1126,17 @@ if grep -qF 'DISPATCH_REF: ${{ github.ref }}' "$RY" && grep -qF "[ \"\$DISPATCH_
 else
   fail 'a server-only release could be dispatched from another ref'
 fi
-SW_BLOCK="$(sed -n '/^  server-web-check:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if grep -qF "kind == 'server'" <<<"$SW_BLOCK" && grep -qF 'web-build-hashes.txt' <<<"$SW_BLOCK" && grep -qF 'diff -u' <<<"$SW_BLOCK"; then
-  pass 'a server-only release is refused when the rebuilt web bundle differs from the stable'"'"'s published hashes'
+BUILD_NEEDS="$(sed -n '/^  build:$/,/^    permissions:/p' "$RY")"
+if grep -qF 'needs: [preflight, bump]' <<<"$BUILD_NEEDS" && ! grep -q 'server-web-check' "$RY"; then
+  pass 'the build waits for the bump, which a server-only release skips: nothing is rebuilt (so there is no web bundle to compare)'
 else
-  fail 'the web-bundle check of a server-only release is gone'
+  fail 'a server-only release would rebuild the estate'
+fi
+SHIPPED_BLOCK="$(sed -n '/^  shipped:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "kind == 'server' && github.sha" <<<"$SHIPPED_BLOCK"; then
+  pass 'the shipped check of a server-only release checks out main (github.sha), never the target'
+else
+  fail 'the shipped job would check out the server branch target'
 fi
 SI_BLOCK="$(sed -n '/^  server-issue:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
 if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write' <<<"$SI_BLOCK" && grep -qF "needs.shipped.result == 'success'" <<<"$SI_BLOCK"; then
@@ -1138,10 +1144,10 @@ if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write'
 else
   fail 'the server-only release no longer closes or reopens its issue'
 fi
-if grep -qF "if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$(sed -n '/name: Mint the identity the ruleset lets push$/,/uses:/p' "$RY")"; then
-  pass 'the bump job mints no App token for a server-only release'
+if ! grep -qE 'create-github-app-token' <<<"$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"; then
+  pass 'a server-only release mints no App token anywhere (bump, land and the builds are skipped)'
 else
-  fail 'the bump job mints an App token for a server-only release'
+  fail 'serve-prod-server mints an App token'
 fi
 
 if grep -qE '^      target:$' <<<"$(sed -n '/^  workflow_dispatch:$/,/^[a-z]/p' "$RY")" && grep -qF 'is a server-only release: it is dispatched' "$RY" && grep -qF 'needs target=<the full sha' "$RY"; then

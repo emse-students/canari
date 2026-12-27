@@ -793,7 +793,7 @@ srv 1.2.3-server.1 '' 'undecidable no tag was listed' 'an empty list is refused'
 srv 1.2.3-alpha.1 'v1.2.3-alpha.1' 'undecidable 1.2.3-alpha.1 is not a server-only version' 'an alpha is not asked this question'
 pin() { local got; got="$(printf '%b' "$1" | classify_pin_only_diff)"; if [[ "$got" == "$2"* ]]; then pass "$3"; else fail "$3 - expected '$2', got '$got'"; fi; }
 HD="diff --git a/x/Dockerfile b/x/Dockerfile\nindex 1..2 100644\n--- a/x/Dockerfile\n+++ b/x/Dockerfile\n@@ -1 +1 @@\n"
-HC="diff --git a/c/docker-compose.yml b/c/docker-compose.yml\n--- a/c/docker-compose.yml\n+++ b/c/docker-compose.yml\n@@ -3 +3 @@\n"
+HC="diff --git a/infrastructure/docker-compose.prod.yml b/infrastructure/docker-compose.prod.yml\n--- a/infrastructure/docker-compose.prod.yml\n+++ b/infrastructure/docker-compose.prod.yml\n@@ -3 +3 @@\n"
 DA="$(printf 'a%.0s' $(seq 64))"
 DB="${DA//a/b}"
 pin "${HD}-FROM i:1@sha256:$DA\n+FROM i:1@sha256:$DB\n" 'larger' 'a Dockerfile FROM digest swap is a STABLE: it rebuilds production source on a base dev never ran'
@@ -841,9 +841,14 @@ mk() { # <file> <content> <message>
   mkdir -p "$O/$(dirname "$1")"; printf '%b' "$2" >"$O/$1"; g add -A; g commit -qm "$3"
 }
 PX() { printf 'sha256:%064d' "$1"; }
-cmp() { printf 'services:\n  db:\n    image: pg:16@%s\n  cache:\n    image: redis:7@%s\n%b' "$(PX "$2")" "$(PX "$1")" "${3:-}"; }
+# production's compose file (cmp) and the DEV one (dcmp): dev does not run adminer, and its digests move by their own commits
+cmp() { printf '%b  cache:\n    image: redis:7@%s\n  db:\n    image: pg:16@%s\n  adminer:\n    image: adminer:6@%s\n' "${4:-services:\n}" "$(PX "$1")" "$(PX "$2")" "$(PX "$3")"; }
+dcmp() { printf 'services:\n  cache:\n    image: redis:7@%s\n  db:\n    image: pg:16@%s\n' "$(PX "$1")" "$(PX "$2")"; }
+PROD_FILE=infrastructure/docker-compose.prod.yml
+DEV_FILE=infrastructure/docker-compose.dev.yml
 mk infrastructure/Dockerfile.x "FROM img:1@$(PX 1)\n" built
-mk infrastructure/docker-compose.yml "$(cmp 31 11)\n" compose
+mk $PROD_FILE "$(cmp 31 11 50)\n" compose
+mk $DEV_FILE "$(dcmp 31 11)\n" 'dev compose'
 g checkout -q -b release
 mk VERSION '1.2.2\n' 'chore: bump version to 1.2.2'
 SG_PROD="$(g rev-parse HEAD)"
@@ -851,14 +856,19 @@ g tag v1.2.2 "$SG_PROD"
 g checkout -q main
 mk frontend/package.json '{"version":"1.2.3-alpha.1"}\n' 'land the alpha version'
 mk CHANGELOG.md '# changes\n' 'land the changelog'
-mk infrastructure/docker-compose.yml "$(cmp 32 11)\n" 'bump redis digest'
+mk $PROD_FILE "$(cmp 32 11 50)\n" 'bump redis digest'
 P1="$(g rev-parse HEAD)"
+mk $DEV_FILE "$(dcmp 32 11)\n" 'dev runs the new redis'
 mk src/code.ts 'export const x = 1;\n' 'a feature'
 F1="$(g rev-parse HEAD)"
 mk infrastructure/Dockerfile.x "FROM img:1@$(PX 2)\n" 'bump a Dockerfile base digest'
 D1="$(g rev-parse HEAD)"
-mk infrastructure/docker-compose.yml "$(cmp 32 12 '  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump pg digest and add a service'
+mk $PROD_FILE "$(cmp 32 12 50 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump pg digest and add a service'
 M1="$(g rev-parse HEAD)"
+mk $PROD_FILE "$(cmp 32 12 51 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump adminer, which dev does not run'
+PA="$(g rev-parse HEAD)"
+mk $PROD_FILE "$(cmp 34 12 51 'services:\n  web:\n    image: nginx@'"$(PX 21)"'\n')\n" 'bump redis again, which dev has not run'
+PM="$(g rev-parse HEAD)"
 SG_DEV="$(g rev-parse HEAD)"
 mk later.md 'later\n' 'after dev'
 pick() { # <branch> <base> <sources...>: a server branch of cherry-picks (-x)
@@ -869,9 +879,11 @@ pick() { # <branch> <base> <sources...>: a server branch of cherry-picks (-x)
 }
 pick t-pin "$SG_PROD" "$P1"; T_PIN="$SG_TIP"
 pick t-docker "$SG_PROD" "$D1"; T_DOCKER="$SG_TIP"
+pick t-adminer "$SG_PROD" "$PA"; T_ADMINER="$SG_TIP"
+pick t-mismatch "$SG_PROD" "$P1" "$PM"; T_MISMATCH="$SG_TIP"
 # A DISHONEST PICK: a valid `-x` line naming an honest source, with another digest in the content.
 g checkout -q -b t-dishonest "$SG_PROD"; g cherry-pick -x "$P1" >/dev/null 2>&1
-sed -i "s/$(PX 32)/$(PX 99)/" "$O/infrastructure/docker-compose.yml"; g commit -qa --amend --no-edit; T_DISHONEST="$(g rev-parse HEAD)"; g checkout -q main
+sed -i "s/$(PX 32)/$(PX 99)/" "$O/$PROD_FILE"; g commit -qa --amend --no-edit; T_DISHONEST="$(g rev-parse HEAD)"; g checkout -q main
 pick t-feature "$SG_PROD" "$P1" "$F1"; T_FEATURE="$SG_TIP"
 pick t-mixed "$SG_PROD" "$P1" "$M1"; T_MIXED="$SG_TIP"
 pick t-late "$SG_PROD" "$P1"; g checkout -q t-late; mk x.txt 'y' 'a plain commit'; T_PLAIN="$(g rev-parse HEAD)"; g checkout -q main
@@ -936,6 +948,10 @@ sgate 1.2.2-server.1 "$T_DOCKER"
 if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a Dockerfile base-digest pick is refused: it is a stable'; else fail "dockerfile pick passed: $SG_OUT"; fi
 sgate 1.2.2-server.1 "$T_DISHONEST"
 if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'dev never ran this image' <<<"$SG_OUT"; then pass 'a DISHONEST pick (a valid -x line, another digest) is refused by the content check'; else fail "dishonest pick passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_ADMINER"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'prod-only' <<<"$SG_OUT"; then pass 'a pin on an image dev does not run (adminer, prod-only) is refused: the trigger sends it to the stable issue'; else fail "prod-only pin passed: $SG_OUT"; fi
+sgate 1.2.2-server.1 "$T_MISMATCH"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'mismatch' <<<"$SG_OUT"; then pass 'a pin whose digest differs from the one dev runs is refused (prod/dev mismatch)'; else fail "mismatch pin passed: $SG_OUT"; fi
 sgate 1.2.2-server.1 "$T_PIN" "SG_TIP_OVERRIDE=$F1"
 if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'is not the tip of server/v1.2.2-server.1' <<<"$SG_OUT"; then pass 'a target that is not the tip of the server branch is refused'; else fail "stale tip passed: $SG_OUT"; fi
 g tag v9.9.9 "$T_ORPHAN"

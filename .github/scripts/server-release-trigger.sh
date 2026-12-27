@@ -49,8 +49,10 @@ FINDINGS="${IMAGE_SCAN_FINDINGS_FILE:-}"
 AUTO="${SERVER_RELEASE_AUTO:-false}"
 DRY="${SERVER_RELEASE_DRY_RUN:-0}"
 readonly PREFIX='Server-only release due: '
-# Where an image pin lives, for a Docker build or a compose file. A workflow pin never reaches production.
-PINS=('*Dockerfile*' '*compose*.yml' '*compose*.yaml')
+# Where an image pin lives for the auto path: production's compose file ONLY (a Dockerfile base, another compose file or a workflow pin is a stable).
+PINS=('infrastructure/docker-compose.prod.yml')
+# Where a digest may be pinned at all (a finding on one of these is DUE once main dropped it); only PINS above is picked.
+SCOPE=('*Dockerfile*' '*compose*.yml' '*compose*.yaml')  # the DEV compose file is excluded where it is read: it is not what production pins
 G=(git -C "$REPO_DIR" -c diff.noprefix=false -c diff.mnemonicPrefix=false)
 
 die() {
@@ -63,7 +65,7 @@ echo "server-release-trigger: findings $FINDINGS, main $MAIN_REF, production $PR
 "${G[@]}" rev-parse -q --verify "$MAIN_REF^{commit}" >/dev/null || die "$MAIN_REF is not a commit of $REPO_DIR."
 "${G[@]}" rev-parse -q --verify "$PROD_REF^{commit}" >/dev/null || die "the $PROD_REF tag is not in $REPO_DIR (fetch tags): nothing says what production serves."
 
-pinned_at() { "${G[@]}" grep -qF -- "$2" "$1" -- "${PINS[@]}"; }
+pinned_at() { "${G[@]}" grep -qF -- "$2" "$1" -- "${SCOPE[@]}" ':(exclude)infrastructure/docker-compose.dev.yml'; }
 
 digests="$(cut -f1 "$FINDINGS" | grep -oE 'sha256:[0-9a-f]{64}' | sort -u)"
 if [ -z "$digests" ]; then
@@ -113,7 +115,7 @@ picks=()
 bundled=()
 while IFS= read -r c; do
   [ -n "$c" ] || continue
-  if [ -z "$("${G[@]}" diff --name-only "$c^" "$c" -- "${PINS[@]}")" ]; then continue; fi
+  if [ -z "$("${G[@]}" diff --name-only "$c^" "$c" -- "${SCOPE[@]}" ':(exclude)infrastructure/docker-compose.dev.yml')" ]; then continue; fi
   verdict="$("${G[@]}" diff -U0 --no-color "$c^" "$c" | classify_pin_only_diff)"
   case "$verdict" in
     pin-only*) picks+=("$c") ;;
@@ -131,13 +133,28 @@ if ! "${G[@]}" rev-parse -q --verify "$DEV_REF^{commit}" >/dev/null; then
 fi
 served=()
 unserved_list=()
+# What dev RUNS is its own compose file, not production's: a pin is served when dev's file names that image at
+# that exact digest (`server_pin_dev_verdict`). An image dev does not run (prod-only) is a human's.
+devtext="$("${G[@]}" show "$DEV_REF:$(server_dev_file_for "${PINS[0]}")" 2>/dev/null)" || devtext=''
 for c in "${picks[@]}"; do
-  if "${G[@]}" merge-base --is-ancestor "$c" "$DEV_REF"; then
-    served+=("$c")
-  else
+  if ! "${G[@]}" merge-base --is-ancestor "$c" "$DEV_REF"; then
     unserved_list+=("$c")
     echo "unserved: ${c:0:8} is a pin bump dev has not served yet - skipped, picked once an alpha carries it"
+    continue
   fi
+  added="$("${G[@]}" diff -U0 --no-color "$c^" "$c" -- "${PINS[@]}" | grep '^+[^+]' | sed 's/^+//')"
+  dv="$(printf '%s\n' "$added" | server_pin_dev_verdict "$devtext")"
+  case "$dv" in
+    served) served+=("$c") ;;
+    mismatch*)
+      unserved_list+=("$c")
+      echo "unserved: ${c:0:8} dev runs this image at another digest (${dv#mismatch }) - skipped until dev runs this one"
+      ;;
+    *)
+      bundled+=("$c")
+      echo "bundled: ${c:0:8} pins an image dev does not run (${dv#prod-only }): only a human judges it, so it is a stable"
+      ;;
+  esac
 done
 picks=("${served[@]}")
 echo "pin commits dev has served: ${#picks[@]}"
@@ -164,7 +181,7 @@ tip="$("${W[@]}" rev-parse HEAD)"
 # What is left: a digest still in the branch means the pin commits do not fix it.
 unfixed=''
 for d in $due; do
-  if "${G[@]}" grep -qF -- "$d" "$tip" -- "${PINS[@]}"; then unfixed="$unfixed $d"; fi
+  if "${G[@]}" grep -qF -- "$d" "$tip" -- "${SCOPE[@]}" ':(exclude)infrastructure/docker-compose.dev.yml'; then unfixed="$unfixed $d"; fi
 done
 
 act() {
@@ -179,7 +196,7 @@ act() {
 
 issue() { # <title> <body>
   local title="$1" body="$2" open n
-  if ! open="$("$GH" issue list --repo "$REPO" --state open --limit 200 --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\"" 2>&1)"; then
+  if ! open="$("$GH" issue list --repo "$REPO" --state open --search 'in:title "Server-only release due"' --limit 100 --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\"" 2>&1)"; then
     die "could not read the issue list: $open"
   fi
   n="$(head -1 <<<"$open")"
