@@ -1134,6 +1134,8 @@ Chromium only (no Long Tasks API in WebKit).
 
 **Built 2026-12-27: the stall names its script.** A second observer on `long-animation-frame` (Chromium 123+) adds `[LONGTASK] slow frame N ms, from T ms: <function> in <file> N ms; ...` (the three longest scripts of the frame), or "no script attributed (layout, paint or style work)". The next large-account web log therefore says WHICH of the candidates ran, not only how long.
 
+**Built 2026-12-27: the frame is split by phase.** When the entry carries `renderStart` and `styleAndLayoutStart` the line ends with `[scripts S ms, render R ms, style and layout L ms]`, so a frame with "no script attributed" says whether render or layout held the page (the 207 tile mounts would show as style and layout); a script in a minified chunk also carries its `sourceCharPosition` (`fn in file:pos`). Nothing is stated that the browser did not give (`describeFramePhases`).
+
 ## Repeated boot reads that stay as they are (decided 2026-12-24, moved from the backlog)
 
 - **The three `users/:id/groups` reads of one boot are not merged.** The catch-up classification, the connection sweep and group discovery run one after another, never at once, so `joinInFlight` cannot merge them, and sharing one answer would hand a snapshot older than the pass to the sweeps whose branches purge on absence ("no answer may be served stale"). The `no-cache` revalidation makes the repeats a 304 each (read on dev `1.12.3-alpha.3`: 3 of 3), while every sweep still reads a current list.

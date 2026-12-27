@@ -316,6 +316,18 @@ meets, reset at sign-out), so reopening a page or re-reading it after the drain 
 silent, while an id set never said is said and a REFUSED class (an error) is never latched. A live frame is one row and still says so itself. **Do not add a placeholder to one of the two systems
 without adding it to both**, and that is a product decision, not a protocol one.
 
+**OURSELVES ARE ELECTED ONLY THROUGH AN ONLINE DEVICE (2026-12-27).** A seed minted by our own other
+device used to elect us whenever that device sat on the group (the server's delivery rows say it JOINED,
+never that it is awake), so with it closed the phone sent a request nobody received and never asked the
+members who hold the same seed. `ownDeviceReachable` (`repair.ts`) now requires the roster's per-device
+presence to show a device of ours other than this one - presence alone, never our local tree, because a
+sibling that just joined is not yet a leaf of our copy and must not read as offline. Otherwise the
+election goes to the lowest online member; with nobody online the session waits, and in a solo-user
+community the session ends `exhausted` FOR THAT DECODE: the next decode of the row (or the next start)
+elects again. Both lines (the key group's "none is online" and a session's "no reachable holder") are said
+once per session, not per flush. Still owed: a waiter that wakes when OUR OTHER device comes back
+(presence is per user, and our user is always online through this device).
+
 A request names WHO must answer, so that N members do not all answer at once and no election is
 needed: **the session's own sender always holds its seed**, so the request is addressed to them. If
 they have left the community or have no device online, it is addressed to the ONLINE member with the
