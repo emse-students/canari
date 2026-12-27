@@ -178,21 +178,18 @@ answer, the waiting list's own pre-check) calls `optionsOverbookedByRow`, which 
 - **Waiting list.** A waiting answer counts its list as places (promised a seat), and `planPromotion` asks the door
   with the stored list before converting, so a promotion cannot overbook a menu either. A party whose guests do not
   all fit stays waiting (the form's own head-blocks-the-line rule is unchanged).
-- **A full option refuses, it never queues** (G-QUOTA): the page greys an option with no place left, but a party
-  of three with two places left sees it open and the server answers `OPTION_FULL` naming the question.
+- **A full option refuses, it never queues** (G-QUOTA): a party needing more places than are left gets `OPTION_FULL` naming the question.
 
 **Judgement calls, reversible.** (1) NEVER PRICED in v1: a marked question refuses an option supplement, an "Autre" (its
 text is one per answer) and a role in the price grid, at save, `400 FORM_GUEST_MENU_CONFIG` (`assertGuestMenuConfig`); the
 editor shuts the switch while either exists and sends the mark only where it holds (`guestMenuPayload`). A price per guest would
 break `unit price x seats`. (2) A MULTIPLE-choice question cannot carry it (a set per guest has no shape in the list): the save
-drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them, and does not change any count (above). (4) An
-anonymous form has one seat, so the mark is a list of one.
+drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them, and does not change any count (above). 
 
-**The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question
-(`ChoiceNotesEditor`). The fill page (member and public) draws, for a marked question, one drop-down per seat labelled
-"Choice for You / <guest name>" (`FormQuestion` `seatLabels`, `guestMenu.ts`); the list follows the seats stepper, and a
-half-filled menu is no answer (it blocks a required question and is never sent). An answer being changed draws the seats and
-names it was sent with.
+**The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question. The fill page
+(member and public) draws one drop-down per seat, labelled with the guest's name (`FormQuestion` `seatLabels`,
+`guestMenu.ts`), following the seats stepper; a half-filled menu is no answer (blocks a required question, never sent).
+An answer being changed draws the seats and names it was sent with.
 
 **Tests.** `guest-menu.spec.ts`, `option-quota.spec.ts` (the place arithmetic, the SQL's rule, legacy strings, the mark flip,
 `freesAPlace`; mutation-checked), `guestMenu.test.ts`, and `option-quota.integration.spec.ts` "a menu per guest"
