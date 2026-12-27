@@ -676,76 +676,26 @@ jobs:
     secrets: inherit
 
   # A SERVER-ONLY RELEASE'S PRODUCTION ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
-  # No build, no environment render, no tree reset, none of production's `deploy-environment.sh`: a branch whose
-  # tree is production's old one cannot run main's deploy library (production's env manifest would ask for secrets
-  # main no longer passes, and the tree would move while the containers did not). `server-release-deploy.sh`
-  # reads the target's compose file from git, derives the services whose pin changed (an allowlist), refuses a
-  # service built from source, pulls and recreates only those, and verifies each container runs the expected
-  # digest. The rendered `.env`, the application images and every other service stay as they are. Then, and only
-  # then, `prod-released` moves to the target (coherence: the target descends from it, so the next stable and the
-  # next server release both still ask their gates against a commit that is ahead of the old marker).
-  # THERE IS NO RELEASE-LEVEL ROLLBACK: a failed server release is answered by a corrected one.
+  # It runs on the deploy host, and only `serve-prod.yml` (the estate library) may name that runner (no-self-hosted-ci),
+  # so it is the SAME library called with `server_only: true`: its `deploy-server-pins` job runs, the stable's
+  # `deploy-to-server` is skipped. No build, no environment render, no tree reset, none of `deploy-environment.sh`:
+  # see `server-release-deploy.sh` and docs/wiki/cicd.md ("Server-only releases"). Behind no store, so it needs only
+  # the preflight; the preflight's `prod_sha` is the base the gate judged.
   serve-prod-server:
     name: Production estate (server-only: pinned images)
     needs: [preflight]
     if: needs.preflight.outputs.kind == 'server'
-    runs-on: self-hosted
-    environment:
-      name: production
-      url: https://canari.emse.fr
     permissions:
       contents: write
-    # The same group as the stable's deploy: one writer on the host at a time, never cancelled.
-    concurrency:
-      group: cd-deploy
-      cancel-in-progress: false
-    env:
-      DEPLOY_PATH: /srv/canari
-      REGISTRY: ghcr.io
-      IMAGE_PREFIX: ${{ github.repository }}
-    steps:
-      # MAIN'S SCRIPTS, never the target's: the checkout is the dispatch ref, sparse (only `.github/scripts`), and
-      # it keeps no credential in the repository's config.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-
-      - name: Recreate the services whose pin changed
-        env:
-          TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
-          PROD_SHA: ${{ needs.preflight.outputs.prod_sha }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          set -euo pipefail
-          # The base is the one the GATE judged (GitHub's prod-released); the script refuses a host tag that differs.
-          bash .github/scripts/server-release-deploy.sh \
-            --path "$DEPLOY_PATH" \
-            --base "$PROD_SHA" \
-            --target "$TARGET_SHA" \
-            --tag "v${VERSION%%-*}" \
-            --registry "$REGISTRY" \
-            --image-prefix "$IMAGE_PREFIX"
-
-      # NO TOKEN IN THE URL OR IN ARGV: the credential travels in the environment of the one push
-      # (`GIT_CONFIG_*` = a one-shot `http.extraheader`), masked in the log. It is not in the process list or the
-      # remote config; it is still readable from this step's environment by the same account, which is the runner's.
-      - name: Record the released commit
-        env:
-          TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
-          VERSION: ${{ needs.preflight.outputs.version }}
-          REPO_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$B64"
-          git -C "$DEPLOY_PATH" tag -f prod-released "$TARGET_SHA"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
-            git -C "$DEPLOY_PATH" push -f \
-            "https://github.com/${REPO}.git" refs/tags/prod-released
-          echo "prod-released -> ${TARGET_SHA} (v${VERSION})"
+      packages: read
+    uses: ./.github/workflows/serve-prod.yml
+    with:
+      sha: ${{ needs.preflight.outputs.target_sha }}
+      version: ${{ needs.preflight.outputs.version }}
+      services_args: ''
+      server_only: true
+      base_sha: ${{ needs.preflight.outputs.prod_sha }}
+    secrets: inherit
 
   # =================================================================================================
   # THE WEB CLIENT'S BUILD HASHES, ATTACHED TO THE RELEASE (owner, 2026-12-24, decision (c))

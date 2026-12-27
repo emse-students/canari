@@ -47,6 +47,17 @@ on:
           actually built. Handed down rather than re-derived.'
         required: true
         type: string
+      server_only:
+        description: 'A SERVER-ONLY release (vX.Y.Z-server.N): run `deploy-server-pins` (the pinned third-party
+          images, nothing else) INSTEAD of the stable''s `deploy-to-server`. `sha` is then the target tip.'
+        required: false
+        default: false
+        type: boolean
+      base_sha:
+        description: 'The `prod-released` the gate judged (server-only releases): the deploy refuses any other base'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: cd-deploy
@@ -78,8 +89,71 @@ jobs:
   # next session does not "restore" it by accident.
   # -----------------------------------------------------------------------------------------------
 
+  # A SERVER-ONLY RELEASE'S ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
+  # No build, no environment render, no tree reset, none of `deploy-environment.sh`: a branch whose tree is
+  # production's old one cannot run main's deploy library (the old env manifest would ask for secrets main no longer
+  # passes, and the tree would move while the containers did not). `server-release-deploy.sh` re-proves the base and
+  # the pin-only diff, compares the resolved compose configs, dumps postgres, pulls and recreates only the services
+  # whose pin changed, verifies each, runs the stable's post-checks and rolls back on any failure. Only then does
+  # `prod-released` move to the target. It lives HERE because only the estate workflows may name the deploy runner
+  # (no-self-hosted-ci.test.mjs), and in the same `cd-deploy` group as the stable's deploy: one writer on the host.
+  deploy-server-pins:
+    name: Production estate (server-only: pinned images)
+    if: inputs.server_only
+    runs-on: self-hosted
+    permissions:
+      contents: write
+      packages: read
+    environment:
+      name: production
+      url: https://canari.emse.fr
+    steps:
+      # MAIN'S SCRIPTS, never the target's: the checkout is the dispatch ref, sparse (only `.github/scripts`), and it
+      # keeps no credential in the repository's config.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Recreate the services whose pin changed
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          PROD_SHA: ${{ inputs.base_sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # The base is the one the GATE judged (GitHub's prod-released); the script refuses a host tag that differs.
+          bash .github/scripts/server-release-deploy.sh \
+            --path "$DEPLOY_PATH" \
+            --base "$PROD_SHA" \
+            --target "$TARGET_SHA" \
+            --tag "v${VERSION%%-*}" \
+            --registry "$REGISTRY" \
+            --image-prefix "$IMAGE_PREFIX"
+
+      # NO TOKEN IN THE URL OR IN ARGV: the credential travels in the environment of the one push
+      # (`GIT_CONFIG_*` = a one-shot `http.extraheader`), masked in the log. It is not in the process list or the
+      # remote config; it is still readable from this step's environment by the same account, which is the runner's.
+      - name: Record the released commit
+        env:
+          TARGET_SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          REPO_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$B64"
+          git -C "$DEPLOY_PATH" tag -f prod-released "$TARGET_SHA"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
+            git -C "$DEPLOY_PATH" push -f \
+            "https://github.com/${REPO}.git" refs/tags/prod-released
+          echo "prod-released -> ${TARGET_SHA} (v${VERSION})"
+
   deploy-to-server:
     name: Deploy to Production Server
+    if: ${{ !inputs.server_only }}
     runs-on: self-hosted
     permissions:
       # `write` only for the `prod-released` tag the last step moves - the deploy itself reads.

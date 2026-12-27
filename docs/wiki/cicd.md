@@ -3945,7 +3945,10 @@ placeholder. A tag change, a digest in a comment, or another image name is "larg
 
 **What runs.** The `bump` job is skipped for this kind, and with it every job that needs it (builds, stores,
 notes, web hashes, landing, dev): no App token is minted anywhere. `serve-prod-server` needs the preflight only
-and runs on the production runner in the stable's `cd-deploy` group. **Its checkout is sparse (`.github/scripts`
+and is a CALL of the estate library `serve-prod.yml` with `server_only: true` and the gate's `base_sha`: **only the
+estate workflows may name the deploy runner** (`no-self-hosted-ci.test.mjs`, #5339), so `release.yml` stays on
+hosted runners and the library's `deploy-server-pins` job runs (the stable's `deploy-to-server` is skipped by the
+same switch), in the library's own `cd-deploy` group. **Its checkout is sparse (`.github/scripts`
 only) with `persist-credentials: false`**: the job needs main's scripts and nothing else, and leaves no token in
 the clone.
 

@@ -1068,12 +1068,25 @@ fi
 SS_BLOCK="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
 if grep -qE "^    needs: \[preflight\]$" <<<"$SS_BLOCK" \
   && grep -qE "^    if: needs\.preflight\.outputs\.kind == 'server'$" <<<"$SS_BLOCK" \
-  && grep -qF 'runs-on: self-hosted' <<<"$SS_BLOCK" && grep -qF 'server-release-deploy.sh' <<<"$SS_BLOCK" \
-  && ! grep -q 'serve-prod.yml\|deploy-environment.sh\|render-env.sh\|always()' <<<"$(grep -v '^ *#' <<<"$SS_BLOCK")"; then
-  pass 'serve-prod-server is its own job: only the preflight, only pinned images (no build, no render, no deploy-environment.sh, no library call)'
+  && grep -qF 'uses: ./.github/workflows/serve-prod.yml' <<<"$SS_BLOCK" && grep -qF 'server_only: true' <<<"$SS_BLOCK" \
+  && ! grep -qE 'runs-on:|deploy-environment.sh|render-env.sh|always\(\)|needs\.(bump|build|android|ios)' <<<"$(grep -v '^ *#' <<<"$SS_BLOCK")"; then
+  pass 'serve-prod-server calls the estate library with server_only: it needs only the preflight, names no runner, waits for no build or store'
 else
-  fail 'serve-prod-server is missing, builds, or runs the full deploy library again'
+  fail 'serve-prod-server is missing, names a runner (only the estate workflows may), or waits for a build or a store'
 fi
+# The job that RUNS on the deploy host lives in the estate library, behind its own switch, beside the stable's.
+SP_LIB="$WF/serve-prod.yml"
+DS_BLOCK="$(sed -n '/^  deploy-server-pins:$/,/^  [a-z][a-z-]*:$/p' "$SP_LIB")"
+DT_BLOCK="$(sed -n '/^  deploy-to-server:$/,/^  [a-z][a-z-]*:$/p' "$SP_LIB")"
+# shellcheck disable=SC2016  # workflow text matched literally
+if grep -qF 'if: inputs.server_only' <<<"$DS_BLOCK" && grep -qF 'runs-on: self-hosted' <<<"$DS_BLOCK" && grep -qF 'server-release-deploy.sh' <<<"$DS_BLOCK" \
+  && grep -qF 'if: ${{ !inputs.server_only }}' <<<"$DT_BLOCK" \
+  && ! grep -q 'deploy-environment.sh\|render-env.sh\|always()' <<<"$(grep -v '^ *#' <<<"$DS_BLOCK")"; then
+  pass 'serve-prod.yml runs deploy-server-pins for a server-only release and skips the stable deploy (no render, no deploy-environment.sh); the concurrency group cd-deploy is the library'"'"'s'
+else
+  fail 'serve-prod.yml no longer separates the server-only deploy from the stable deploy'
+fi
+if grep -qE '^  group: cd-deploy$' "$SP_LIB"; then pass 'the server-only deploy shares the cd-deploy group: one writer on the host'; else fail 'serve-prod.yml lost its cd-deploy concurrency group'; fi
 SD_BLOCK="$(sed -n '/^  serve-dev:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
 if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -qF "estate: \${{ needs.preflight.outputs.kind == 'stable' && 'production' || 'dev' }}" "$RY"; then
   pass 'dev serves only an alpha, and only a stable builds the production estate: a server-only release builds nothing'
@@ -1144,7 +1157,7 @@ if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write'
 else
   fail 'the server-only release no longer closes or reopens its issue'
 fi
-SSB="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+SSB="$(sed -n '/^  deploy-server-pins:$/,/^  [a-z][a-z-]*:$/p' "$WF/serve-prod.yml")"
 # shellcheck disable=SC2016
 if grep -qF 'sparse-checkout: .github/scripts' <<<"$SSB" && grep -qF 'persist-credentials: false' <<<"$SSB"; then
   pass 'serve-prod-server checks out only .github/scripts and keeps no credential'
@@ -1158,7 +1171,7 @@ else
   fail 'a token is back in a push URL'
 fi
 # shellcheck disable=SC2016  # workflow text matched literally
-if grep -qF 'prod_sha: ${{ steps.gates.outputs.prod_sha }}' "$RY" && grep -qF -- '--base "$PROD_SHA"' <<<"$SSB" && grep -qF 'PROD_SHA: ${{ needs.preflight.outputs.prod_sha }}' <<<"$SSB"; then
+if grep -qF 'prod_sha: ${{ steps.gates.outputs.prod_sha }}' "$RY" && grep -qF -- '--base "$PROD_SHA"' <<<"$SSB" && grep -qF 'PROD_SHA: ${{ inputs.base_sha }}' <<<"$SSB" && grep -qF 'base_sha: ${{ needs.preflight.outputs.prod_sha }}' "$RY"; then
   pass 'the deploy gets the base the GATE judged (prod_sha), never one read from the host'
 else
   fail 'the server deploy no longer receives the gate base'
