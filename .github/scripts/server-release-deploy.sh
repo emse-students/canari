@@ -4,22 +4,40 @@
 #
 # It does NOT build, does NOT render the environment, does NOT reset the deployment tree and does NOT run
 # production's `deploy-environment.sh`: the rendered `infrastructure/.env`, the application images (production's
-# own `vX.Y.Z` tags) and every service whose pin did not change stay exactly as they are. It pulls and recreates
-# the services whose `image:` line differs between what production serves (`--base`, the `prod-released` commit)
-# and the target, using the TARGET's compose file read from git (`compose -f -`), never written to the tree.
+# own `vX.Y.Z` tags) and every service whose pin did not change stay as they are. It pulls and recreates the
+# services whose `image:` differs between what production serves (`--base`, the commit the GATE judged) and the
+# target, using each side's compose file read from git (`compose -f -`), never written to the tree.
 #
-# THE ALLOWLIST IS DERIVED FROM THE PIN DIFF: the services whose image changed, nothing else. It refuses, BEFORE
-# touching docker, a service built from source (`build:`), a service added or removed, an image without a
-# digest, and an empty diff. Each service is logged, and after `up` the container must really run the expected
-# reference and image id (`docker inspect`): anything else fails loudly, naming the service.
+# WHAT IT PROVES BEFORE TOUCHING DOCKER (every refusal changes nothing):
+#   - the host's own `prod-released` tag IS the base the gate judged (the local tag is written before it is pushed,
+#     so the two can diverge);
+#   - the base is an ancestor of the target and the diff base..target is image pins alone (`classify_pin_only_diff`,
+#     the gate's own classifier): this script never trusts that a gate ran;
+#   - compose's resolved configuration (`config --format json`, same project, directory and env file) of the old and
+#     new files is IDENTICAL once every `image` is deleted: so nothing but the pins moves, whatever an anchor or an
+#     interpolation did. The services and their images are read from that JSON, not from the YAML text; a changed
+#     service built from source, or an image without a digest, is refused.
+# WHAT IT DOES: per changed service, a dump first for postgres (the backup entry point, never modified), pull, the
+# major-version guard (PG_MAJOR, REDIS_VERSION, any `*_MAJOR` of the old and the new image must agree), recreate,
+# verify the container runs the expected reference and image id; then the dependents of a recreated datastore are
+# restarted, and the estate must pass the stable's own post-checks (critical services running, `Restarting` fatal,
+# `/api/version` 200, `pg_isready` in a bounded loop). ANY failure recreates every touched service from the base
+# text (old digests), verifies that, and exits non-zero: the caller moves no marker.
 #
 # Usage: server-release-deploy.sh --path <deploy dir> --base <sha> --target <sha> --tag <vX.Y.Z>
 #                                 [--compose infrastructure/docker-compose.prod.yml] [--registry ghcr.io]
 #                                 [--image-prefix owner/repo]
-# Env:   DOCKER_CLI (default: `docker`, else `sudo docker`), GIT (default `git`).
+# Env:   DOCKER_CLI, GIT, CURL (stubs in tests), SERVER_RELEASE_BACKUP_LIB (default: the host tree's
+#        infrastructure/backup/dump-auth-db.sh), SERVER_RELEASE_ATTEMPTS / SERVER_RELEASE_DELAY (bounded waits).
 # =================================================================================================
 # shellcheck disable=SC2015
+# shellcheck disable=SC2016  # the $-names inside the jq programs are jq variables, never shell ones
 set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/release-preconditions.sh
+source "$HERE/lib/release-preconditions.sh"
 
 DEPLOY_PATH=''
 BASE=''
@@ -29,6 +47,11 @@ COMPOSE_FILE='infrastructure/docker-compose.prod.yml'
 REGISTRY='ghcr.io'
 IMAGE_PREFIX='emse-students/canari'
 GIT="${GIT:-git}"
+CURL="${CURL:-curl}"
+ATTEMPTS="${SERVER_RELEASE_ATTEMPTS:-30}"
+DELAY="${SERVER_RELEASE_DELAY:-3}"
+DATASTORES='postgres redis garage garage-live'
+NON_CRITICAL='adminer'
 
 die() { printf '::error::server-release-deploy: %s\n' "$*" >&2; exit 1; }
 log() { printf 'server-release-deploy: %s\n' "$*"; }
@@ -47,47 +70,68 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$DEPLOY_PATH" ] && [ -n "$BASE" ] && [ -n "$TARGET" ] && [ -n "$TAG" ] || die 'usage: --path --base --target --tag are required'
 [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$TARGET" =~ ^[0-9a-f]{40}$ ]] || die 'base and target must be full commit ids'
+command -v jq >/dev/null 2>&1 || die 'jq is not on PATH: the resolved compose configuration cannot be read'
+# jq on a Windows runner ends lines with CRLF: strip it, so a name read from the JSON is the name.
+jqr() { jq -r "$@" | tr -d '\r'; }
 log "path $DEPLOY_PATH, base ${BASE:0:8}, target ${TARGET:0:8}, tag $TAG, compose $COMPOSE_FILE"
 
 G=("$GIT" -C "$DEPLOY_PATH")
 # The objects only: `fetch` never moves the checked-out tree.
 "${G[@]}" cat-file -e "$TARGET^{commit}" 2>/dev/null || "${G[@]}" fetch -q origin "$TARGET" || die "could not fetch $TARGET"
+
+# 1. THE BASE IS THE ONE THE GATE JUDGED: the host's own tag must equal it.
+LOCAL_MARKER="$("${G[@]}" rev-parse -q --verify 'refs/tags/prod-released^{commit}' 2>/dev/null)" || LOCAL_MARKER=''
+[ "$LOCAL_MARKER" = "$BASE" ] || die "the host's prod-released (${LOCAL_MARKER:0:8}) is not the base the gate judged (${BASE:0:8}): production changed, or the marker diverged from GitHub's. Nothing was changed."
+# 2. THE TARGET DESCENDS FROM IT AND THE DIFF IS IMAGE PINS ALONE, re-proved here.
+"${G[@]}" cat-file -e "$BASE^{commit}" 2>/dev/null || die "the base ${BASE:0:8} is not in the host repository"
+"${G[@]}" merge-base --is-ancestor "$BASE" "$TARGET" || die "the base ${BASE:0:8} is not an ancestor of the target ${TARGET:0:8}: this is not a forward server release. Nothing was changed."
+verdict="$("${G[@]}" -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-color "$BASE" "$TARGET" | classify_pin_only_diff)"
+case "$verdict" in
+  pin-only*) log "the diff ${BASE:0:8}..${TARGET:0:8} is image pins only (${verdict#pin-only })" ;;
+  *) die "the diff ${BASE:0:8}..${TARGET:0:8} is not image pins alone ($verdict). Nothing was changed." ;;
+esac
+
 old="$("${G[@]}" show "$BASE:$COMPOSE_FILE")" || die "cannot read $COMPOSE_FILE at the base ${BASE:0:8}"
 new="$("${G[@]}" show "$TARGET:$COMPOSE_FILE")" || die "cannot read $COMPOSE_FILE at the target ${TARGET:0:8}"
+PROJECT="$(sed -n 's/^name:[[:space:]]*//p' <<<"$new" | sed -n 1p | sed 's/[[:space:]]*$//')"
+[ -n "$PROJECT" ] || die "$COMPOSE_FILE declares no top-level name: the project would be named after a directory"
+[ "$PROJECT" = "$(sed -n 's/^name:[[:space:]]*//p' <<<"$old" | sed -n 1p | sed 's/[[:space:]]*$//')" ] || die 'the compose project name differs between the base and the target'
 
-# compose_services <text>: one `service<TAB>image<TAB>built` line per service of the top-level `services:` map.
-compose_services() {
-  awk '
-    function emit() { if (svc != "") printf "%s\t%s\t%s\n", svc, img, built }
-    /^services:/ { ins = 1; next }
-    ins && /^[^ #\t]/ { emit(); svc = ""; ins = 0 }
-    ins && /^  [A-Za-z0-9_.-]+:[ \t]*$/ { emit(); svc = $1; sub(/:$/, "", svc); img = ""; built = 0; next }
-    ins && /^    image:/ { img = $0; sub(/^    image:[ \t]*/, "", img); sub(/[ \t]*(#.*)?$/, "", img); gsub(/"/, "", img) }
-    ins && /^    build:/ { built = 1 }
-    END { emit() }
-  ' <<<"$1"
-}
-old_map="$(compose_services "$old")"
-new_map="$(compose_services "$new")"
-[ -n "$new_map" ] || die "no services found in $COMPOSE_FILE at the target"
+if [ -n "${DOCKER_CLI:-}" ]; then :
+elif docker info >/dev/null 2>&1; then DOCKER_CLI=docker
+elif sudo -n docker info >/dev/null 2>&1; then DOCKER_CLI='sudo docker'
+else die 'cannot reach the Docker daemon'
+fi
+log "docker access: $DOCKER_CLI, project $PROJECT"
 
-declare -A OLD_IMG=() NEW_IMG=() OLD_BUILT=() NEW_BUILT=()
-while IFS=$'\t' read -r s i b; do [ -n "$s" ] && { OLD_IMG[$s]="$i"; OLD_BUILT[$s]="$b"; }; done <<<"$old_map"
-while IFS=$'\t' read -r s i b; do [ -n "$s" ] && { NEW_IMG[$s]="$i"; NEW_BUILT[$s]="$b"; }; done <<<"$new_map"
+PROJECT_DIR="$DEPLOY_PATH/infrastructure"
+ENV_FILE="$PROJECT_DIR/.env"
+[ -f "$ENV_FILE" ] || die "$ENV_FILE is missing: this estate has no rendered environment, a server-only release does not render one"
+export TAG REGISTRY IMAGE_PREFIX
+# dcx <compose text> <args...>: the project, the directory and the env file are always named, never implied.
+dcx() { local text="$1"; shift; printf '%s\n' "$text" | $DOCKER_CLI compose -p "$PROJECT" -f - --project-directory "$PROJECT_DIR" --env-file "$ENV_FILE" "$@"; }
 
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+dcx "$old" config --format json >"$tmp/old.json" || die 'compose could not resolve the base configuration'
+dcx "$new" config --format json >"$tmp/new.json" || die 'compose could not resolve the target configuration'
+
+# 3. NOTHING BUT THE IMAGES DIFFERS, IN THE RESOLVED CONFIGURATION (read from compose, not from the YAML text).
+jq -S 'del(.services[].image)' "$tmp/old.json" >"$tmp/old.noimg.json" || die 'cannot read the base configuration'
+jq -S 'del(.services[].image)' "$tmp/new.json" >"$tmp/new.noimg.json" || die 'cannot read the target configuration'
+if ! cmp -s "$tmp/old.noimg.json" "$tmp/new.noimg.json"; then
+  log "REFUSED: the resolved configuration differs in more than image pins:"
+  diff "$tmp/old.noimg.json" "$tmp/new.noimg.json" | sed -n 1,20p | sed 's/^/    /'
+  die 'refused before touching docker; nothing was changed'
+fi
+mapfile -t changed < <(jqr --slurpfile o "$tmp/old.json" '. as $n | $n.services | to_entries[] | select(.value.image != $o[0].services[.key].image) | .key' "$tmp/new.json" | sort)
 fail=0
-changed=()
-for s in "${!NEW_IMG[@]}"; do
-  if [ -z "${OLD_IMG[$s]+x}" ]; then log "REFUSED: service '$s' is new in the target (a larger change)"; fail=1; continue; fi
-  if [ "${NEW_IMG[$s]}" != "${OLD_IMG[$s]}" ]; then changed+=("$s"); fi
-done
-for s in "${!OLD_IMG[@]}"; do
-  if [ -z "${NEW_IMG[$s]+x}" ]; then log "REFUSED: service '$s' is gone in the target (a larger change)"; fail=1; fi
-done
-mapfile -t changed < <(printf '%s\n' "${changed[@]}" | sort)
+declare -A OLD_IMG=() NEW_IMG=()
 for s in "${changed[@]}"; do
   [ -n "$s" ] || continue
-  if [ "${NEW_BUILT[$s]}" = 1 ] || [ "${OLD_BUILT[$s]}" = 1 ]; then
+  OLD_IMG[$s]="$(jqr --arg s "$s" '.services[$s].image' "$tmp/old.json")"
+  NEW_IMG[$s]="$(jqr --arg s "$s" '.services[$s].image' "$tmp/new.json")"
+  if [ "$(jqr --arg s "$s" '.services[$s] | has("build")' "$tmp/new.json")" = true ]; then
     log "REFUSED: service '$s' is built from source (build:), not a pulled third-party image"; fail=1
   fi
   if ! [[ "${NEW_IMG[$s]}" =~ @sha256:[0-9a-f]{64}$ ]]; then
@@ -98,32 +142,148 @@ if [ "${#changed[@]}" -eq 0 ] || [ -z "${changed[0]:-}" ]; then log 'REFUSED: no
 [ "$fail" -eq 0 ] || die 'refused before touching docker; nothing was changed'
 log "allowlist (services whose image changed): ${changed[*]}"
 
-if [ -n "${DOCKER_CLI:-}" ]; then :
-elif docker info >/dev/null 2>&1; then DOCKER_CLI=docker
-elif sudo -n docker info >/dev/null 2>&1; then DOCKER_CLI='sudo docker'
-else die 'cannot reach the Docker daemon'
-fi
-log "docker access: $DOCKER_CLI"
+POSTGRES_USER="$(grep -E '^POSTGRES_USER=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+FRONTEND_HOST_PORT="$(grep -E '^FRONTEND_HOST_PORT=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+[ -n "$FRONTEND_HOST_PORT" ] || FRONTEND_HOST_PORT=8081
 
-ENV_FILE="$DEPLOY_PATH/infrastructure/.env"
-[ -f "$ENV_FILE" ] || die "$ENV_FILE is missing: this estate has no rendered environment, a server-only release does not render one"
-export TAG REGISTRY IMAGE_PREFIX
-# The target's compose file goes through stdin: the deployment tree is never written or moved.
-dc() { printf '%s\n' "$new" | $DOCKER_CLI compose -f - --project-directory "$DEPLOY_PATH/infrastructure" --env-file "$ENV_FILE" "$@"; }
-
-for s in "${changed[@]}"; do
-  want="${NEW_IMG[$s]}"
-  log "service $s: ${OLD_IMG[$s]:0:60} -> $want"
-  dc pull "$s" || die "service $s: pull failed"
-  dc up -d --wait --no-deps "$s" || die "service $s: up failed (the previous container is the one compose kept if it could not start the new one)"
-  cid="$(dc ps -q "$s")"
-  [ -n "$cid" ] && [ "$(wc -l <<<"$cid")" -eq 1 ] || die "service $s: expected exactly one container, got '${cid:-none}'"
-  running_ref="$($DOCKER_CLI inspect -f '{{.Config.Image}}' "$cid")" || die "service $s: cannot inspect $cid"
-  running_id="$($DOCKER_CLI inspect -f '{{.Image}}' "$cid")" || die "service $s: cannot inspect $cid"
-  want_id="$($DOCKER_CLI image inspect -f '{{.Id}}' "$want")" || die "service $s: the expected image $want is not local after the pull"
+# verify <service> <expected image>: the container runs that reference AND image id. Status 0 or 1, says why.
+verify() {
+  local s="$1" want="$2" cid running_ref running_id want_id
+  cid="$(dcx "$new" ps -q "$s")"
+  if [ -z "$cid" ] || [ "$(wc -l <<<"$cid")" -ne 1 ]; then log "service $s: expected exactly one container, got '${cid:-none}'"; return 1; fi
+  running_ref="$($DOCKER_CLI inspect -f '{{.Config.Image}}' "$cid")" || { log "service $s: cannot inspect $cid"; return 1; }
+  running_id="$($DOCKER_CLI inspect -f '{{.Image}}' "$cid")" || { log "service $s: cannot inspect $cid"; return 1; }
+  want_id="$($DOCKER_CLI image inspect -f '{{.Id}}' "$want")" || { log "service $s: the expected image $want is not local"; return 1; }
   if [ "$running_ref" != "$want" ] || [ "$running_id" != "$want_id" ]; then
-    die "service $s: the container runs '$running_ref' ($running_id), expected '$want' ($want_id). The estate is NOT on the release; the services before it were already recreated: $(printf '%s ' "${changed[@]}")"
+    log "service $s: the container runs '$running_ref' ($running_id), expected '$want' ($want_id)"
+    return 1
   fi
   log "service $s: verified, the container runs $want"
+}
+
+# major_of <image> : the major-version variables of an image (PG_MAJOR, REDIS_VERSION, any *_MAJOR), as `NAME=major`.
+major_of() {
+  $DOCKER_CLI image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" |
+    sed -n -E 's/^(PG_MAJOR|REDIS_VERSION|[A-Z0-9_]*_MAJOR)=([0-9]+).*/\1=\2/p'
+}
+
+# preflight_backup <service>: a dump through the existing entry point before a datastore with data is recreated.
+BACKUP_LIB="${SERVER_RELEASE_BACKUP_LIB:-$DEPLOY_PATH/infrastructure/backup/dump-auth-db.sh}"
+take_dump() {
+  [ -f "$BACKUP_LIB" ] || { log "no backup entry point at $BACKUP_LIB"; return 1; }
+  [ -n "$POSTGRES_USER" ] || { log "POSTGRES_USER is absent from $ENV_FILE: no dump can be taken"; return 1; }
+  # shellcheck source=/dev/null
+  . "$BACKUP_LIB"
+  export POSTGRES_USER
+  dc_old_fn() { dcx "$old" "$@"; }
+  pre_migration_backup "server-release-${TARGET:0:8}" "$PROJECT" dc_old_fn
+}
+
+touched=()
+# apply_service <service>: 0 when the new image runs, 1 (with the reason logged) otherwise.
+apply_service() {
+  local s="$1" want="${NEW_IMG[$1]}" a b
+  log "service $s: ${OLD_IMG[$s]:0:60} -> $want"
+  if [ "$s" = postgres ]; then
+    take_dump || { log "service $s: the dump failed: refusing to recreate the database"; return 2; }
+  fi
+  dcx "$new" pull "$s" || { log "service $s: pull failed"; return 2; }
+  a="$(major_of "${OLD_IMG[$s]}")" || { log "service $s: cannot read the old image's major version"; return 2; }
+  b="$(major_of "$want")" || { log "service $s: cannot read the new image's major version"; return 2; }
+  if [ "$a" != "$b" ]; then
+    log "service $s: the MAJOR version differs between the old image (${a:-none}) and the new one (${b:-none}): a major upgrade is a stable's"
+    return 2
+  fi
+  [ -n "$a" ] || log "service $s: the image names no major-version variable to compare"
+  touched+=("$s")
+  dcx "$new" up -d --wait --no-deps "$s" || { log "service $s: up failed"; return 1; }
+  verify "$s" "$want" || return 1
+  if [ "$s" = postgres ]; then
+    local i ready=0
+    for i in $(seq 1 "$ATTEMPTS"); do
+      if dcx "$new" exec -T postgres pg_isready -U "$POSTGRES_USER" -d auth_db >/dev/null 2>&1; then ready=1; break; fi
+      log "postgres is not ready yet ($i/$ATTEMPTS)"
+      sleep "$DELAY"
+    done
+    [ "$ready" -eq 1 ] || { log "postgres did not accept a connection within $ATTEMPTS attempts"; return 1; }
+    log 'postgres accepts connections'
+  fi
+}
+
+# rollback: every touched service back on the base text, verified. 0 when all verified.
+rollback() {
+  local i s rc=0
+  log "ROLLING BACK ${touched[*]:-nothing}: recreating from the base text (old digests)"
+  for ((i = ${#touched[@]} - 1; i >= 0; i--)); do
+    s="${touched[$i]}"
+    if dcx "$old" up -d --wait --no-deps "$s" && verify "$s" "${OLD_IMG[$s]}"; then
+      log "service $s: rolled back to ${OLD_IMG[$s]}"
+    else
+      log "service $s: THE ROLLBACK FAILED, the container may not run ${OLD_IMG[$s]}"
+      rc=1
+    fi
+  done
+  return $rc
+}
+fail_deploy() {
+  local why="$1"
+  log "FAILED: $why"
+  if [ "${#touched[@]}" -gt 0 ]; then
+    if rollback; then
+      die "$why. Every touched service was recreated on its previous digest and verified; the estate is as it was and prod-released does not move."
+    fi
+    die "$why. THE ROLLBACK ALSO FAILED for at least one service (see above): the estate is in an unknown state, a human looks. prod-released does not move."
+  fi
+  die "$why. Nothing was recreated."
+}
+
+for s in "${changed[@]}"; do
+  apply_service "$s"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail_deploy "service $s was not deployed"
 done
-log "done: ${#changed[@]} service(s) recreated on the pinned digests, nothing else touched"
+
+# THE DEPENDENTS OF A RECREATED DATASTORE RESTART (same images), so no app service keeps a pool on the old one.
+dependents=()
+for s in "${changed[@]}"; do
+  case " $DATASTORES " in *" $s "*) ;; *) continue ;; esac
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    case " ${changed[*]} ${dependents[*]:-} " in *" $d "*) continue ;; esac
+    dependents+=("$d")
+  done < <(jqr --arg s "$s" '.services | to_entries[] | select((.value.depends_on // {}) | has($s)) | .key' "$tmp/new.json")
+done
+if [ "${#dependents[@]}" -gt 0 ]; then
+  log "restarting the dependents of the recreated datastore(s): ${dependents[*]}"
+  dcx "$new" restart "${dependents[@]}" || fail_deploy "the dependents ${dependents[*]} did not restart"
+fi
+
+# THE STABLE'S OWN POST-CHECKS: every critical service running (`Restarting` fatal), then /api/version.
+critical="$(jqr '.services | keys[]' "$tmp/new.json" | grep -vxE "$NON_CRITICAL" | tr '\n' ' ')"
+critical_pattern="$(printf '%s' "$critical" | sed 's/ *$//; s/ /|/g')"
+log "requiring running:$critical"
+ready=0
+missing=''
+for i in $(seq 1 "$ATTEMPTS"); do
+  running="$(dcx "$new" ps --status running --services || true)"
+  all="$(dcx "$new" ps --all || true)"
+  if grep -E "($critical_pattern)" <<<"$all" | grep -E 'Restarting|Exit|Dead|unhealthy' >/dev/null; then
+    printf '%s\n' "$all"
+    fail_deploy 'a required service is restarting, exited, dead or unhealthy'
+  fi
+  missing=''
+  for s in $critical; do grep -qx "$s" <<<"$running" || missing="$missing $s"; done
+  if [ -z "$missing" ]; then ready=1; break; fi
+  sleep "$DELAY"
+done
+[ "$ready" -eq 1 ] || fail_deploy "timed out waiting for:$missing"
+log 'every required service is running'
+status=000
+for i in $(seq 1 "$ATTEMPTS"); do
+  status="$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${FRONTEND_HOST_PORT}/api/version" || true)"
+  [ "$status" = 200 ] && break
+  sleep "$DELAY"
+done
+[ "$status" = 200 ] || fail_deploy "/api/version answered HTTP $status, not 200"
+log 'api/version answers 200'
+log "done: ${#changed[@]} service(s) recreated on the pinned digests (${changed[*]}), dependents restarted: ${dependents[*]:-none}"

@@ -1144,6 +1144,25 @@ if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write'
 else
   fail 'the server-only release no longer closes or reopens its issue'
 fi
+SSB="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+# shellcheck disable=SC2016
+if grep -qF 'sparse-checkout: .github/scripts' <<<"$SSB" && grep -qF 'persist-credentials: false' <<<"$SSB"; then
+  pass 'serve-prod-server checks out only .github/scripts and keeps no credential'
+else
+  fail 'serve-prod-server checks out the whole tree, or persists a credential'
+fi
+# shellcheck disable=SC2016  # workflow text matched literally
+if ! grep -q 'x-access-token:\${' <<<"$(grep -v '^ *#' <<<"$SSB")" && grep -qF 'http.extraheader' <<<"$SSB" && ! grep -q 'x-access-token:\${' "$WF/serve-prod.yml" && grep -qF 'http.extraheader' "$WF/serve-prod.yml"; then
+  pass 'no token in the push URL: the prod-released push uses a masked http.extraheader (server job and stable deploy)'
+else
+  fail 'a token is back in a push URL'
+fi
+# shellcheck disable=SC2016  # workflow text matched literally
+if grep -qF 'prod_sha: ${{ steps.gates.outputs.prod_sha }}' "$RY" && grep -qF -- '--base "$PROD_SHA"' <<<"$SSB" && grep -qF 'PROD_SHA: ${{ needs.preflight.outputs.prod_sha }}' <<<"$SSB"; then
+  pass 'the deploy gets the base the GATE judged (prod_sha), never one read from the host'
+else
+  fail 'the server deploy no longer receives the gate base'
+fi
 if ! grep -qE 'create-github-app-token' <<<"$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"; then
   pass 'a server-only release mints no App token anywhere (bump, land and the builds are skipped)'
 else

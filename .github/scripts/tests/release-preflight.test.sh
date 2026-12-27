@@ -925,6 +925,7 @@ sgate() { # <version> <target> [extra env VAR=val ...]
     ok() { printf 'OK %s\n' "$1"; }
     refuse() { FAILED=1; printf 'REFUSE %s\n' "$1"; }
     hint() { :; }
+    : >"$SG/gh-output"; export GITHUB_OUTPUT="$SG/gh-output"
     export PATH="$SG/bin:$PATH" SG_TARGET="$t" SG_O="$O" SG_TAGS="$SG/tags" SG_BRANCHES="$SG/branches" SG_PROD SG_DEV SG_CI_BAD=''
     # shellcheck disable=SC2163
     for kv in "$@"; do export "$kv"; done
@@ -936,6 +937,7 @@ printf 'v1.2.1\nv1.2.2\nv1.2.3-alpha.1\n' >"$SG/tags"
 printf 'v1.2.2-server.1\n' >"$SG/branches"
 sgate 1.2.2-server.1 "$T_PIN"
 if grep -qx 'FAILED=0' <<<"$SG_OUT" && grep -qF 'image pins only' <<<"$SG_OUT" && grep -qF 'dev serves it' <<<"$SG_OUT"; then pass 'production plus ONE picked pin commit passes on the real topology (landings between are ignored)'; else fail "pin pick refused: $SG_OUT"; fi
+if grep -qx "prod_sha=$SG_PROD" "$SG/gh-output"; then pass 'the gate hands the prod-released commit it judged to the job output (the deploy must find it as the host tag)'; else fail "no prod_sha output: $(cat "$SG/gh-output")"; fi
 sgate 1.2.2-server.1 "$T_FEATURE"
 if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a picked FEATURE commit makes the diff larger: refused'; else fail "feature pick passed: $SG_OUT"; fi
 sgate 1.2.2-server.1 "$T_MIXED"

@@ -343,6 +343,8 @@ server_release_gate() {
     refuse "could not read what production serves (prod-released: '${SRV_PROD:-nothing}')"
     return 0
   fi
+  # The base the deploy must act on: handed to the job output, so the deploy refuses a host marker that differs.
+  [ -n "${GITHUB_OUTPUT:-}" ] && printf 'prod_sha=%s\n' "$SRV_PROD" >>"$GITHUB_OUTPUT"
   ANCESTRY="$(classify_prod_ancestry "$(gh api "repos/$REPO/compare/$SRV_PROD...$TARGET_SHA" --jq '.status' 2>/dev/null)")"
   case "$ANCESTRY" in
     'forward '*) ok "${TARGET_SHA:0:8} descends from ${SRV_PROD:0:8}, the commit production serves" ;;

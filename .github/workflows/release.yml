@@ -109,6 +109,9 @@ jobs:
       # tell it from an alpha read THIS.
       kind: ${{ steps.resolve.outputs.kind }}
       target_sha: ${{ steps.resolve.outputs.target_sha }}
+      # A server-only release: the `prod-released` commit the gate JUDGED (GitHub's tag), which the deploy must find
+      # as the host's own tag before it touches anything.
+      prod_sha: ${{ steps.gates.outputs.prod_sha }}
     steps:
       # BY SHA, NOT BY THE TAG: a stable's tag is MOVED to the shipped commit by the bump, and a
       # checkout of the tag verifies it still points where the event said - so a re-run of the whole
@@ -311,6 +314,7 @@ jobs:
           echo "  ok      $AGREEMENT"
 
       - name: Run the gates
+        id: gates
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -700,26 +704,32 @@ jobs:
       REGISTRY: ghcr.io
       IMAGE_PREFIX: ${{ github.repository }}
     steps:
-      # MAIN'S SCRIPT, never the target's: the checkout is the dispatch ref.
+      # MAIN'S SCRIPTS, never the target's: the checkout is the dispatch ref, sparse (only `.github/scripts`), and
+      # it keeps no credential in the repository's config.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
 
       - name: Recreate the services whose pin changed
         env:
           TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
+          PROD_SHA: ${{ needs.preflight.outputs.prod_sha }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
-          BASE="$(git -C "$DEPLOY_PATH" rev-parse "refs/tags/prod-released^{commit}")"
+          # The base is the one the GATE judged (GitHub's prod-released); the script refuses a host tag that differs.
           bash .github/scripts/server-release-deploy.sh \
             --path "$DEPLOY_PATH" \
-            --base "$BASE" \
+            --base "$PROD_SHA" \
             --target "$TARGET_SHA" \
             --tag "v${VERSION%%-*}" \
             --registry "$REGISTRY" \
             --image-prefix "$IMAGE_PREFIX"
 
+      # NO TOKEN IN THE URL: it would sit in the process list and in the host repository's remote config. The
+      # credential travels in a one-shot `http.extraheader`, masked in the log.
       - name: Record the released commit
         env:
           TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
@@ -728,10 +738,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$B64"
           git -C "$DEPLOY_PATH" tag -f prod-released "$TARGET_SHA"
-          git -C "$DEPLOY_PATH" push -f \
-            "https://x-access-token:${REPO_TOKEN}@github.com/${REPO}.git" \
-            refs/tags/prod-released
+          git -C "$DEPLOY_PATH" -c "http.extraheader=AUTHORIZATION: basic $B64" push -f \
+            "https://github.com/${REPO}.git" refs/tags/prod-released
           echo "prod-released -> ${TARGET_SHA} (v${VERSION})"
 
   # =================================================================================================

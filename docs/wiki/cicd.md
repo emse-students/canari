@@ -3945,17 +3945,38 @@ placeholder. A tag change, a digest in a comment, or another image name is "larg
 
 **What runs.** The `bump` job is skipped for this kind, and with it every job that needs it (builds, stores,
 notes, web hashes, landing, dev): no App token is minted anywhere. `serve-prod-server` needs the preflight only
-and runs on the production runner in the stable's `cd-deploy` group. `server-release-deploy.sh` (main's copy):
-reads production's and the target's compose file from git (`prod-released` and the target; the tree is never
-reset or written), derives an ALLOWLIST of services whose image changed, refuses BEFORE touching docker a
-service built from source (`build:`), a service added or removed, an image without a digest and an empty diff,
-then for each service logs it, pulls it, recreates it with `up -d --wait --no-deps` and checks with
-`docker inspect` that the container runs the expected reference AND image id, failing loudly otherwise.
-**There is NO release-level rollback**: a failed server release is answered by a corrected one.
+and runs on the production runner in the stable's `cd-deploy` group. **Its checkout is sparse (`.github/scripts`
+only) with `persist-credentials: false`**: the job needs main's scripts and nothing else, and leaves no token in
+the clone.
 
-**The marker stays coherent.** Only after every service is verified does `serve-prod-server` move
-`prod-released` to the target (as the stable's deploy does). The target descends from the old marker, so: the
-next stable's gate 6 compares migrations from it (no migration in a pin-only diff) and its deploy resets the
+**The deploy acts on the base the gate judged, and re-proves it** (`server-release-deploy.sh`, main's copy).
+The gate writes the `prod-released` it read as the preflight output `prod_sha`; the deploy takes it as `--base`
+and refuses unless the host's own `prod-released` tag is that commit, unless the base is an ancestor of the
+target, and unless the base..target diff is still pin-only (the same classifier, run again). Compose texts are
+read from git (the host tree is never reset or written) and fed with `-f -`, always under the same project
+name, `--project-directory` and `--env-file`. **The resolved configs are compared**: `docker compose config
+--format json` of the old and new text, with every `image` deleted, must be identical; the services that
+changed and their images are read from that JSON, never from a text scan. Any other difference (a port, a
+volume, an environment key), a `build:`, an image without a digest, or an empty diff is a refusal BEFORE docker
+changes anything.
+
+**Per service**: log, pull, **major-version guard** (the old and new image's `PG_MAJOR`, `REDIS_VERSION` or
+`*_MAJOR` env must be equal, else refuse: a major bump is a migration, hence a stable), then `up -d --wait
+--no-deps` and a check with `docker inspect` that the container runs the expected reference AND image id.
+**PostgreSQL gets a dump first**, through the existing backup entry point (`pre_migration_backup`); a failed
+dump refuses the release. After a recreate, postgres must answer a bounded `pg_isready` loop (attempts, not a
+sleep). Once a datastore (postgres, redis, garage) is recreated and healthy, the services that depend on it are
+restarted so no stale connection survives.
+
+**Rollback is deterministic.** If a recreate or a check fails, every touched service is recreated from the BASE
+text (the old digests), in reverse order, and verified; the job then fails loudly, saying whether the rollback
+held, and the marker has not moved. The estate check is the stable's: every critical service running
+(`Restarting` is fatal) and `/api/version` answering 200 on the frontend port.
+
+**The marker stays coherent.** Only after every check passes does `serve-prod-server` move `prod-released` to
+the target (as the stable's deploy does), **with the token in a masked `http.extraheader`, never in the push
+URL** (`serve-prod.yml`'s stable step the same). The target descends from the old marker, so: the next
+stable's gate 6 compares migrations from it (no migration in a pin-only diff) and its deploy resets the
 host tree to the alpha as always; the next server release builds its branch at the new marker, finds the
 earlier picks "already applied" (empty) and carries only new ones; `ahead` (gate 2) holds. `shipped` checks out
 `github.sha` for this kind and reads that marker.
@@ -3974,7 +3995,7 @@ Else it reuses last week's branch (same base and tree) or takes the next number,
 `SERVER_RELEASE_AUTO_TRIGGER=true` dispatches. **The busy check sits right before the dispatch**: any queued
 or running `release.yml` run (an unreadable list counts) means no dispatch, a queued stable is never jumped,
 and the issue names the command. Tests: `server-release-trigger.test.sh`, `server-release-issue.test.sh`,
-`server-release-deploy.test.sh` (a docker stub: allowlist, refusals, digest verification),
+`server-release-deploy.test.sh` (a docker stub that asserts the project flags: allowlist, refusals, base proof, config drift, dump, major guard, rollback),
 `release-preflight.test.sh` and `release-chain.test.sh`.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
