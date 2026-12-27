@@ -84,7 +84,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
       // the promotion's option-quota check (`planPromotion`).
       `CREATE TABLE forms (id uuid PRIMARY KEY, "grantsCotisation" boolean NOT NULL DEFAULT false,
          "maxSubmissions" integer NULL, "cashPaymentExpiryDays" integer NULL,
-         "deletedAt" timestamptz NULL, "allowOnlinePayment" boolean NOT NULL DEFAULT true,
+         "deletedAt" timestamptz NULL, "closedAt" timestamptz NULL, "allowOnlinePayment" boolean NOT NULL DEFAULT true,
          "allowCashPayment" boolean NOT NULL DEFAULT false, "associationId" uuid NULL,
          items jsonb NOT NULL DEFAULT '[]')`
     );
