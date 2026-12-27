@@ -59,6 +59,13 @@ maybe('a quota per option, against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let service: FormsService;
+  const told: unknown[][] = [];
+  const notices = {
+    registerConversionFulfiller: () => undefined,
+    afterCommit: async (promoted: unknown[]) => {
+      told.push(promoted);
+    },
+  };
 
   beforeAll(async () => {
     admin = new Client({ connectionString: URL });
@@ -125,7 +132,10 @@ maybe('a quota per option, against PostgreSQL', () => {
       ds.getRepository(FormRespondent),
       {} as any,
       { enabled: () => false } as any,
-      {} as any
+      {} as any,
+      undefined,
+      // The waiting list's one notice, recorded the way production's `afterCommit` receives it.
+      notices as any
     );
     jest.spyOn(axios, 'post').mockImplementation(async () => ({
       data: {
@@ -138,6 +148,10 @@ maybe('a quota per option, against PostgreSQL', () => {
     for (const level of ['log', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
     }
+  });
+
+  beforeEach(() => {
+    told.length = 0;
   });
 
   afterAll(async () => {
@@ -624,11 +638,8 @@ maybe('a quota per option, against PostgreSQL', () => {
       // The holder moves to "Non": the place of "Oui" is free, the waiting answer is promoted.
       await service.editAnswer(formId, holder.submissionId, U(1), { 'q-bus': 'o-no' });
       expect(await statusOf(waiting)).toBe('free');
-      // This harness wires no notifier: the notice is owed, and said so.
-      takeLogged(
-        'error',
-        /^\[WAITLIST\] 1 promotion\(s\) committed with no notifier wired - their notices are owed$/
-      );
+      // The promotion is told exactly once, through the notifier the harness wires.
+      expect(told).toHaveLength(1);
     });
 
     it('a row that already holds its seat is never refused by a quota lowered afterwards', async () => {
@@ -879,6 +890,7 @@ maybe('a quota per option, against PostgreSQL', () => {
         seats: 1,
       });
       await service.editAnswer(formId, mine.submissionId, U(1), { 'q-bus': ['o-yes', 'o-no'] });
+      expect(told).toHaveLength(1);
       // o-yes keeps one pick of the party, yet one place was freed: the line moved.
       expect(await statusOf(waiting)).not.toBe('waiting');
     });
