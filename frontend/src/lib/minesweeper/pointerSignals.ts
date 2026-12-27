@@ -12,13 +12,13 @@
  */
 
 /** A segment (the moves between two presses) is read only when it travelled at least this far (px) in a straight line. */
-export const SEGMENT_MIN_CHORD_PX = 80;
+const SEGMENT_MIN_CHORD_PX = 80;
 /** ... and was sampled at least this many times: fewer points say nothing of a speed profile. */
-export const SEGMENT_MIN_POINTS = 8;
+const SEGMENT_MIN_POINTS = 8;
 /** A gap between two samples at or over this (ms) is a pause, not the mouse's rate. */
-export const PAUSE_GAP_MS = 50;
+const PAUSE_GAP_MS = 50;
 /** A press shorter than this (ms) is an instant one: a hand cannot press and release in under 5 ms. */
-export const INSTANT_HOLD_MS = 5;
+const INSTANT_HOLD_MS = 5;
 const MAX_POINTS = 600;
 const MAX_SAMPLES = 400;
 
@@ -127,7 +127,7 @@ export function median(values: readonly number[]): number {
  * Reads one finished segment: how straight it was, where its speed peaked and how much faster the peak was than the
  * average. A segment too short or too thinly sampled to mean anything is dropped.
  */
-export function readSegment(rec: PointerRecorder, pts: readonly Point[]): void {
+function readSegment(rec: PointerRecorder, pts: readonly Point[]): void {
   if (pts.length < SEGMENT_MIN_POINTS) return;
   const first = pts[0];
   const last = pts[pts.length - 1];
@@ -223,8 +223,8 @@ export function pointerSignals(rec: PointerRecorder): PointerSignals | null {
 }
 
 /** Presses (or positions) needed before an incoherent pointer springs the trap: a lone press says nothing. */
-export const INCOHERENT_MIN_PRESSES = 8;
-export const INCOHERENT_MIN_POSITIONS = 50;
+const INCOHERENT_MIN_PRESSES = 8;
+const INCOHERENT_MIN_POSITIONS = 50;
 /** The share of a game's presses (or positions) that must be impossible for a hand. */
 const INCOHERENT_SHARE = 0.9;
 
