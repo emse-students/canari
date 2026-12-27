@@ -18,7 +18,7 @@
    and asserts each is void when signed by a `web` device and leaves the chain as it was; a type 4 or
    `add-referent` or `genesis` or strong `add-device` carrying a `web` card is void. **Mutation: remove the
    rule (or add one type to an allowlist) and the test fails.** Dossier-level steps from a PC are accepted
-   (their own test). The first draft's test asserted the hazard and is gone.
+   (their own test).
 6. **The phone refuses**: a `pccard` whose platform is not `web`, a `pccard` of another account, a plain card
    in this gesture, and a `pccard` on the colleague screen.
 7. **The notice**: a type 12 admission yields "X a ajouté un ordinateur" on the referent's other devices and on
@@ -162,14 +162,14 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
   claims, the phone posts, the PC reads twice, acknowledges, finds nothing) against a real Postgres; the round trip
   between a browser and a phone needs the screens, so it is slice 4's gate.
 
-## Slice 0: lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
+## Slice 0: lifetime caps: phones and PCs count apart
 
 The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
 phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, the root
 included (a PC is only ever self-added by type 12, so an exemption would protect nothing; each one come and gone
 still costs every dossier entries). Refused with its own code, `pcs`. The Rust core enforces neither cap (room is
 server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
-of the shared vectors. Raising or dropping the PC cap is a one-line change.
+of the shared vectors.
 
 The shared vectors file also carries `const platform_web` (tying the byte across Rust, the server and the frontend), a genesis with a web card, and an `active root` line.
 
