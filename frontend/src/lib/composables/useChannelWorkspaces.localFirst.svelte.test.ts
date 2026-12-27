@@ -65,6 +65,7 @@ import {
   storeWorkspaceSnapshot,
 } from '$lib/utils/chat/workspaceSnapshot';
 import { flushMacrotask } from '../../test/flush';
+import { forgetsOwed, noteForgetOwed } from '$lib/utils/graine/forgetOwed';
 
 const ALICE = 'user-alice';
 const BOB = 'user-bob';
@@ -660,5 +661,42 @@ describe('a tap on a salon the rail names is selectable before any listing (2026
 
     expect(ctx.conversations.has('channel_c1')).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('G-E10 - owed Graine purges against a listing', () => {
+  it('a listing that names a community the account holds drops its owed purge', async () => {
+    noteForgetOwed(ALICE, 'ws1');
+    listUserWorkspaces.mockResolvedValue([ws('ws1', 'One', 'one')]);
+    listChannels.mockResolvedValue([]);
+
+    await useChannelWorkspaces().loadChannelWorkspacesFromBackend(makeContext());
+    flushSync();
+
+    expect(forgetsOwed(ALICE)).toEqual([]);
+  });
+
+  it('a listing asked BEFORE a leave cannot drop the debt the leave just wrote', async () => {
+    listUserWorkspaces.mockResolvedValue([ws('ws1', 'One', 'one')]);
+    listChannels.mockResolvedValue([]);
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    flushSync();
+
+    // The second listing is asked now and answers late, still naming ws1.
+    let answer!: (list: WorkspaceDto[]) => void;
+    listUserWorkspaces.mockReturnValueOnce(new Promise<WorkspaceDto[]>((r) => (answer = r)));
+    const loading = store.loadChannelWorkspacesFromBackend(ctx);
+    await settle();
+    // The member leaves ws1 meanwhile: no Graine runtime is wired, so the purge is owed.
+    await store.handleRemovedFromWorkspace({ workspaceId: 'ws1' }, ctx);
+    expect(forgetsOwed(ALICE)).toEqual(['ws1']);
+
+    answer([ws('ws1', 'One', 'one')]);
+    await loading;
+    flushSync();
+
+    expect(forgetsOwed(ALICE)).toEqual(['ws1']);
   });
 });

@@ -170,7 +170,6 @@ import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { canSendInGroup, holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { measureRestoreShortfall } from '$lib/utils/chat/restoreShortfall';
 import { graineRepairHoldObserver, setGraineRuntime } from '$lib/utils/graine/runtime';
-import { settleOwedCommunityForgets } from '$lib/utils/graine/forget';
 import { clearParkedAsks } from '$lib/utils/graine/parkedAsks';
 import { handleDistributionFrame } from '$lib/utils/graine/frameHandler';
 import { distributionGapListener, resetDeclinedSalons } from '$lib/utils/graine/distributionGroup';
@@ -2935,17 +2934,9 @@ export async function loginImpl(
      * sweep, reconciliation - stays where it was, below the restore, because it reasons about the
      * conversations this device holds and must not run before they are loaded.
      */
-    // THE OWED COMMUNITY PURGES RUN HERE, AWAITED, BEFORE THE GATE OPENS: a purge of a community the
-    // account holds again would erase seeds received after the rejoin, so it runs only while no
-    // inbound frame can store one, and only for communities the server does not list. It never
-    // throws (it keeps a debt it cannot settle); see `settleOwedCommunityForgets`.
-    await settleOwedCommunityForgets(async () =>
-      (await distributionChannels.listUserWorkspaces()).map((ws) => String(ws.id ?? ws._id))
-    ).catch((e: unknown) => {
-      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
-      return 0;
-    });
-    stopIfSignedOut('owed-purges');
+    // THE OWED COMMUNITY PURGES ARE NOT SETTLED HERE: they need the server's membership listing, and
+    // boot never waits on the network for a cleanup. `useChannelWorkspaces` settles them against its
+    // own authoritative listing (`settleOwedCommunityForgets`).
     await mlsService.markInboundReady();
     stopIfSignedOut('inbound-ready');
 

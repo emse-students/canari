@@ -122,6 +122,7 @@ import {
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listingLedger';
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
+import { settleOwedCommunityForgets } from '$lib/utils/graine/forget';
 import { dropForgetsOwedForHeld } from '$lib/utils/graine/forgetOwed';
 import { sealCommunityState, sealSalonState } from '$lib/utils/graine/stateGestures';
 import { rawChannelId } from '$lib/utils/graine/runtime';
@@ -474,12 +475,7 @@ export function useChannelWorkspaces() {
     const railOrderAtRequest = railOrderEpoch;
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
-    // The server lists these as HELD: a purge still owed for one of them (left, then rejoined) is
-    // wrong now, not merely late, and is dropped at its source.
-    dropForgetsOwedForHeld(
-      currentUserId() ?? '',
-      backendWorkspaces.map((workspace) => String(workspace.id ?? workspace._id))
-    );
+    settleOwedForgetsAgainst(ctx, backendWorkspaces, epochAtRequest);
     const validChannelConversationIds: string[] = [];
     const validWorkspaceSlugs = new SvelteSet<string>();
 
@@ -1311,6 +1307,33 @@ export function useChannelWorkspaces() {
    * The sidebar id a community DTO is drawn under: its slug, else one derived from its id, else
    * `null` when it carries neither (and is then drawn under a random id nothing else can name).
    */
+  /**
+   * The owed Graine purges (G-E10) against one authoritative listing, the only moment the device
+   * knows which communities the server holds. A community removed on this device AFTER the request
+   * went out is not counted as held (the answer predates the removal, so it must not drop the debt
+   * the removal just wrote); the rest are the held set. Held communities have their debt dropped,
+   * then the remaining debts are settled serially against that same answer. Never awaited by the
+   * listing: a purge checkpoints, and a failure keeps its debt and logs.
+   */
+  function settleOwedForgetsAgainst(
+    ctx: ChannelWorkspaceContext,
+    listing: WorkspaceDto[],
+    epochAtRequest: number
+  ): void {
+    const owner = currentUserId() ?? '';
+    if (!owner) return;
+    const heldIds: string[] = [];
+    for (const workspace of listing) {
+      const slug = workspaceSlugOf(workspace);
+      if (slug !== null && removedSinceRequest(ctx, 'community', slug, epochAtRequest)) continue;
+      heldIds.push(String(workspace.id ?? workspace._id));
+    }
+    dropForgetsOwedForHeld(owner, heldIds);
+    settleOwedCommunityForgets(async () => heldIds).catch((e: unknown) => {
+      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
+    });
+  }
+
   function workspaceSlugOf(workspace: WorkspaceDto): string | null {
     const workspaceId = workspace.id ?? workspace._id;
     return (

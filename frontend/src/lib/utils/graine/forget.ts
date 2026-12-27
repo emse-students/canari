@@ -5,6 +5,7 @@ import {
   knownChannelIdsOfWorkspace,
   requireGraineRuntime,
 } from './runtime';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import { forgetWorkspaceRepairState } from './repair';
 import { forgetGraineChannelMirror } from './graineMirror';
@@ -85,14 +86,15 @@ export async function forgetCommunityGraine(
 let settling: Promise<number> = Promise.resolve(0);
 
 /**
- * Runs every purge this account still owes, once the Graine wiring is installed and BEFORE the
- * inbound pipeline opens (so no seed received now can be stored and then purged by this run).
+ * Runs every purge this account still owes, against the authoritative listing the caller just
+ * received (the communities list does; boot never waits on the network for this cleanup).
  *
  * **A purge is wrong, not merely late, for a community the account holds again.** So before purging
- * anything the settle reads the authoritative membership (`listHeld`, the server's listing): a
- * community found HELD has its debt dropped (logged) and is NOT purged; when the listing cannot be
- * read nothing is purged and every debt is kept - never learn by deleting what a fact could have
- * told. A purge that runs to its end clears its debt; one that does not counts a failed retry
+ * anything the settle reads the authoritative membership (`listHeld`, the answer of the listing the
+ * caller just received): a community found HELD has its debt dropped (logged) and is NOT purged;
+ * when the listing cannot be read (a transport failure included) nothing is purged, every debt is
+ * kept and the deferral is logged ONCE at info level, uncounted - never learn by deleting what a
+ * fact could have told. A purge that runs to its end clears its debt; one that does not counts a failed retry
  * (ERROR) and keeps it. A follower tab leaves the debt to the leader. A throw of one community
  * never stops the others, and concurrent calls run one after the other.
  *
@@ -122,10 +124,12 @@ async function settleOnce(listHeld: () => Promise<readonly string[]>): Promise<n
   try {
     held = new Set(await listHeld());
   } catch (e) {
-    console.error(
-      `[GRAINE] ${owed.length} owed community purge(s) NOT run: the membership listing could not be read, so a rejoined community cannot be ruled out: ${String(e)}`
+    // NOT a failed purge: nothing ran, so nothing is counted or accused. A rejoined community cannot
+    // be ruled out without the listing, so every debt is kept for the next authoritative one.
+    const why = isTransportFailure(e) ? 'no answer (transport failure)' : String(e);
+    console.info(
+      `[GRAINE] ${owed.length} owed community purge(s) deferred to the next listing: ${why}`
     );
-    for (const workspaceId of owed) noteForgetRetryFailed(userId, workspaceId);
     return 0;
   }
   console.info(`[GRAINE] ${owed.length} owed community purge(s) - checking, then running them`);
@@ -135,6 +139,8 @@ async function settleOnce(listHeld: () => Promise<readonly string[]>): Promise<n
       settleForgetOwed(userId, workspaceId, 'held-again');
       continue;
     }
+    // A join may have dropped this debt while an earlier purge of this run was in flight.
+    if (!forgetsOwed(userId).includes(workspaceId)) continue;
     try {
       const { complete } = await purgeWithRuntime(workspaceId);
       if (complete) {

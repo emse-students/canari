@@ -7,6 +7,7 @@ import {
   forgetsOwed,
   noteForgetOwed,
 } from './forgetOwed';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   cacheGraineSession,
@@ -244,8 +245,9 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
     expect(forgetDistributionGroup).not.toHaveBeenCalledWith(workspaceScope('ws-1'));
   });
 
-  it('purges NOTHING when the membership listing cannot be read, and counts the failed retry', async () => {
+  it('a listing with no answer defers every debt: nothing purged, nothing counted, no ERROR', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     noteForgetOwed('alice', 'ws-1');
     runtimeWith({
       getGraineSessionsForWorkspace: async () => held,
@@ -257,14 +259,35 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
 
     await expect(
       settleOwedCommunityForgets(async () => {
-        throw new Error('offline');
+        throw new TransportFailureError(new TypeError('offline'));
       })
     ).resolves.toBe(0);
 
     expect(deleted).toEqual([]);
     expect(forgetsOwed('alice')).toEqual(['ws-1']);
-    expect(forgetRetriesFailed('alice', 'ws-1')).toBe(1);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('NOT run'));
+    // A purge that never ran is not a failed purge.
+    expect(forgetRetriesFailed('alice', 'ws-1')).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('deferred to the next listing'));
+  });
+
+  it('a debt dropped by a join while an earlier purge of the run is in flight is not purged', async () => {
+    noteForgetOwed('alice', 'ws-a');
+    noteForgetOwed('alice', 'ws-b');
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        // ws-b is rejoined while ws-a is being purged.
+        dropForgetsOwedForHeld('alice', ['ws-b']);
+        return 1;
+      },
+    });
+
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(1);
+
+    expect(deleted).toEqual(['ws-a']);
+    expect(forgetsOwed('alice')).toEqual([]);
   });
 
   it('a purge whose seed rows could not be read is NOT complete, yet clears the maps by community', async () => {

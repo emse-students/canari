@@ -1718,10 +1718,14 @@ at the same deploy, so no row loses data it could still have been read with.
   (`graine/forgetOwed.ts`, `ACCOUNT_KEY.graineForgetOwed`, user id case folded in the key builder,
   swept with the account). **A debt is wrong, not merely late, for a community the account holds
   again**, so it is dropped at the source whenever a listing, a join or a live event shows the
-  community held, and `settleOwedCommunityForgets` re-checks the server's listing before purging
-  anything: a held community is skipped and its debt dropped, an unreadable listing purges nothing
-  and counts a failed retry (ERROR). The settle is AWAITED in `loginImpl` after the runtime is wired
-  and before `markInboundReady` (no inbound frame can store a seed meanwhile), runs serially, and
+  community held, and `settleOwedCommunityForgets` re-checks the answer of the communities listing
+  before purging anything: a held community is skipped and its debt dropped. **Boot never waits on
+  the network for it:** the settle runs from `useChannelWorkspaces`, serially, against the listing
+  that was fetched anyway; a listing with no answer (transport failure) DEFERS every debt, logged
+  once at info and neither counted nor accused (only a real purge failure counts a retry and logs
+  ERROR). A community removed on this device after the listing was asked is not counted as held
+  (the same listing ledger as the rows), so a stale answer cannot drop a fresh debt; a debt dropped
+  by a join while a run is in flight is re-read before each purge. The settle runs serially and
   only in the leader tab. An entry is cleared only by a purge that ran to its end (rows read AND
   deleted; the maps and the mirror are cleared by community even when the rows are unreadable, but
   the debt stays), never by a clock. A purge decided for an account that is no longer the wired one

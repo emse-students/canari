@@ -148,6 +148,7 @@ vi.mock('$lib/utils/graine/distributionGroup', () => ({
 const forgetCommunityGraine = vi.fn().mockResolvedValue(0);
 vi.mock('$lib/utils/graine/forget', () => ({
   forgetCommunityGraine: (...args: unknown[]) => forgetCommunityGraine(...args),
+  settleOwedCommunityForgets: vi.fn().mockResolvedValue(0),
 }));
 
 const requestCommunityHistory = vi.fn().mockResolvedValue(undefined);
