@@ -70,6 +70,7 @@ const TOKEN_READERS = [
   { file: 'apps/call-service/src/room_end.rs', door: 'signs a room-end notice for chat-delivery; reads no account token' },
   { file: 'apps/chat-gateway/src/access_token.rs', door: 'verifies the member socket token with the issuer\'s public key (HS256 only inside the window), behind `/api/ws` and `/api/mail/relay`, `auth_request` locations whose verify reads the socket credential' },
   { file: 'apps/chat-gateway/src/handlers.rs', door: 'the member socket: upgraded through `/api/ws` and `/api/mail/relay`, `auth_request` locations whose verify reads the socket credential' },
+  { file: 'apps/chat-gateway/src/socket_ticket.rs', door: 'redeems the single-use socket ticket behind `/api/ws`, an `auth_request` location whose verify reads the `ticket` query (`socket-credential.ts`) and refuses a suspended account; the mint (`POST /api/auth/socket-ticket`) refuses one through `requireAccessToken`' },
   { file: 'apps/chat-gateway/src/models.rs', door: 'decodes the socket token behind the same two locations' },
   { file: 'apps/chat-gateway/src/main.rs', door: 'loads the secret into the state the socket handlers read' },
   { file: 'apps/chat-gateway/src/usage.rs', door: 'derives the usage dashboard key from the secret; reads no token' },

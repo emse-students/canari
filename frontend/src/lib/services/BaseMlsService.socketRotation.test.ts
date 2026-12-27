@@ -21,6 +21,12 @@ vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here, so the open
+// carries the token as it always did.
+const mintTicketFor = vi.hoisted(() => vi.fn());
+vi.mock('$lib/mls-client/socketTicket', () => ({
+  mintSocketTicketFor: (...args: unknown[]) => mintTicketFor(...args),
+}));
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getToken,
@@ -111,6 +117,7 @@ describe('the gateway socket across a device identity rotation', () => {
     localStorage.clear();
     sessionStorage.clear();
     getToken.mockReset().mockResolvedValue('fresh-token');
+    mintTicketFor.mockReset().mockResolvedValue(undefined);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -454,5 +461,65 @@ describe('the gateway socket across a device identity rotation', () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(FakeSocket.all[1].closed).toBe(false);
     expect(svc.isWsOpen()).toBe(true);
+  });
+});
+
+describe('the single-use socket ticket handed to connect', () => {
+  beforeEach(() => {
+    FakeSocket.all = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    localStorage.clear();
+    sessionStorage.clear();
+    getToken.mockReset().mockResolvedValue('fresh-token');
+    mintTicketFor.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('opens with the ticket INSTEAD of the token when it fits the device', async () => {
+    const { svc } = makeService();
+    const opened = svc.connect('access-tok', svc.socketFence(), {
+      ticket: 'tkt-1',
+      deviceId: 'web-u-old',
+    });
+    const query = new URL(FakeSocket.all[0].url).searchParams;
+    FakeSocket.all[0].open();
+    await opened;
+
+    expect(query.get('ticket')).toBe('tkt-1');
+    expect(query.get('token')).toBeNull();
+  });
+
+  it('opens with the token, and says so, when the ticket was minted for another device', async () => {
+    const { svc } = makeService();
+    const warn = vi.spyOn(console, 'warn');
+    const opened = svc.connect('access-tok', svc.socketFence(), {
+      ticket: 'tkt-1',
+      deviceId: 'web-u-other',
+    });
+    const query = new URL(FakeSocket.all[0].url).searchParams;
+    FakeSocket.all[0].open();
+    await opened;
+
+    expect(query.get('ticket')).toBeNull();
+    expect(query.get('token')).toBe('access-tok');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('another device'));
+  });
+
+  it('opens with the token when no ticket was minted', async () => {
+    const { svc } = makeService();
+    const opened = svc.connect('access-tok', svc.socketFence());
+    const query = new URL(FakeSocket.all[0].url).searchParams;
+    FakeSocket.all[0].open();
+    await opened;
+
+    expect(query.get('token')).toBe('access-tok');
+    expect(query.get('ticket')).toBeNull();
   });
 });

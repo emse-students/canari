@@ -213,6 +213,7 @@ import {
   type UnackedReason,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
 import { getToken, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
+import { mintSocketTicketFor, type SocketTicket } from '$lib/mls-client/socketTicket';
 import { productionDeliveryApi } from '$lib/mls-client/productionDeliveryApi';
 import {
   GatewayOpenAbandonedError,
@@ -1630,7 +1631,7 @@ export abstract class BaseMlsService implements IMlsService {
    * a socket. A `connect` whose fence a pause has passed - before the call or while it was queued -
    * settles as {@link GatewayOpenAbandonedError} without opening anything.
    */
-  connect(token: string, fence: number): Promise<void> {
+  connect(token: string, fence: number, ticket?: SocketTicket): Promise<void> {
     if (fence !== this.socketGeneration) {
       console.log(
         '[WS] a connect whose token was fetched across a pause is dropped - the resume opens the socket'
@@ -1651,7 +1652,7 @@ export abstract class BaseMlsService implements IMlsService {
         return Promise.reject(new GatewayOpenAbandonedError('paused before it started'));
       }
       this.socketPaused = false;
-      return this.openSocketUnderCurrentId(token, fence);
+      return this.openSocketUnderCurrentId(token, fence, ticket);
     });
   }
 
@@ -1729,8 +1730,22 @@ export abstract class BaseMlsService implements IMlsService {
    * Starts ONE platform open under the current id, fenced by `generation`, and returns it raced
    * against its abandonment - so a pause settles it at once, whatever the platform is awaiting.
    */
-  private openSocketUnderCurrentId(token: string, generation: number): Promise<void> {
+  private openSocketUnderCurrentId(
+    token: string,
+    generation: number,
+    ticket?: SocketTicket
+  ): Promise<void> {
     const deviceId = this.deviceId;
+    // A ticket is bound to the device it was minted for: one that no longer fits (a rotation landed
+    // since) is dropped and the open uses the token, said once.
+    let usableTicket: string | undefined;
+    if (ticket && ticket.deviceId === deviceId) {
+      usableTicket = ticket.ticket;
+    } else if (ticket) {
+      console.warn(
+        '[WS] socket ticket was minted for another device - opening with the query token'
+      );
+    }
     this.socketDeviceId = deviceId;
     const cleanups: Array<() => void> = [];
     let abandon!: (reason: string) => void;
@@ -1746,6 +1761,7 @@ export abstract class BaseMlsService implements IMlsService {
       open = this.openGatewaySocket({
         deviceId,
         token,
+        ticket: usableTicket,
         isCurrent: () => this.socketGeneration === generation,
         onAbandon: (cleanup) => cleanups.push(cleanup),
       });
@@ -1799,6 +1815,7 @@ export abstract class BaseMlsService implements IMlsService {
         return;
       }
       const token = await getToken();
+      const ticket = await mintSocketTicketFor(this, token);
       if (fenced()) {
         console.log(
           `[WS] identity rotated -> ${sanitizeForLog(current)}: a pause landed during the token fetch, no reopen`
@@ -1820,7 +1837,7 @@ export abstract class BaseMlsService implements IMlsService {
       // The departure signal goes first, as on a pause, so the gateway drops the old id's presence
       // now rather than when it notices the close.
       this.sendDisconnect();
-      await this.openSocketUnderCurrentId(token, generation);
+      await this.openSocketUnderCurrentId(token, generation, ticket);
     }).catch((e: unknown) => {
       if (e instanceof GatewayOpenAbandonedError) {
         console.log(`[WS] the reopen under the rotated id was abandoned (${e.reason})`);
