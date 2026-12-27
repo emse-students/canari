@@ -553,26 +553,28 @@
           Canari garde l'identifiant du responsable qui a accepté, à quel titre et la date. Un
           remboursement total retire ce que le paiement avait apporté (la cotisation, la place du
           formulaire), sauf une recharge du Cercle, dont le solde ne change pas. Aucune donnée
-          bancaire n'est reçue ni conservée par Canari. Les fichiers déposés dans un formulaire (par
-          exemple un CV) sont lisibles par l'association qui l'a créé. Une image ajoutée à une
-          question par l'auteur d'un formulaire est publique : quiconque a le lien du formulaire
-          peut la voir, sans compte. Elle est effacée quand plus aucun formulaire ne l'affiche. Les
-          modifications d'un formulaire en cours d'écriture sont enregistrées au fur et à mesure
-          comme brouillon (le contenu du formulaire, sans le nom de qui l'a écrit), vidé à la
-          publication ou à l'abandon et supprimé avec le formulaire. Quand le BDE de votre espace
-          publie la carte de la vie associative, votre nom, votre photo de profil et votre rôle dans
-          les associations qui y figurent peuvent y être affichés, visibles de tous sans compte sur
-          le portail, jusqu'à la prochaine publication ou la suppression de votre compte, qui les en
-          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve la
-          photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le PNG publiés
-          (titres et organisateurs des événements, sans nom de personne, dessinés sur cette photo)
-          jusqu'à leur retrait ou la publication suivante : la photo reste donc visible dans ces
-          fichiers tant qu'ils ne sont pas remplacés ou retirés. Quand un fichier n'est plus utilisé
-          (remplacé, retiré, ou l'espace supprimé), Canari cesse aussitôt d'en servir la clé de
-          déchiffrement, le libère dans l'heure, puis l'efface après le délai d'inactivité des
-          fichiers, compté depuis son dernier accès ; les sauvegardes suivent leur propre durée de
-          conservation. Seuls les membres connectés dont l'agenda couvre cet espace peuvent les
-          télécharger.
+          bancaire n'est reçue ni conservée par Canari. Les réponses à un formulaire sont effacées
+          un an après la fermeture du formulaire (ou son archivage) ; le montant et la date d'un
+          paiement restent dans la comptabilité de l'association, sans les réponses. Les fichiers
+          déposés dans un formulaire (par exemple un CV) sont lisibles par l'association qui l'a
+          créé. Une image ajoutée à une question par l'auteur d'un formulaire est publique :
+          quiconque a le lien du formulaire peut la voir, sans compte. Elle est effacée quand plus
+          aucun formulaire ne l'affiche. Les modifications d'un formulaire en cours d'écriture sont
+          enregistrées au fur et à mesure comme brouillon (le contenu du formulaire, sans le nom de
+          qui l'a écrit), vidé à la publication ou à l'abandon et supprimé avec le formulaire. Quand
+          le BDE de votre espace publie la carte de la vie associative, votre nom, votre photo de
+          profil et votre rôle dans les associations qui y figurent peuvent y être affichés,
+          visibles de tous sans compte sur le portail, jusqu'à la prochaine publication ou la
+          suppression de votre compte, qui les en retire. Quand le BDE de votre espace publie le
+          calendrier d'un mois, Canari conserve la photo de fond choisie tant qu'un mois enregistré
+          l'utilise, et le PDF et le PNG publiés (titres et organisateurs des événements, sans nom
+          de personne, dessinés sur cette photo) jusqu'à leur retrait ou la publication suivante :
+          la photo reste donc visible dans ces fichiers tant qu'ils ne sont pas remplacés ou
+          retirés. Quand un fichier n'est plus utilisé (remplacé, retiré, ou l'espace supprimé),
+          Canari cesse aussitôt d'en servir la clé de déchiffrement, le libère dans l'heure, puis
+          l'efface après le délai d'inactivité des fichiers, compté depuis son dernier accès ; les
+          sauvegardes suivent leur propre durée de conservation. Seuls les membres connectés dont
+          l'agenda couvre cet espace peuvent les télécharger.
         </dd>
       </div>
       <div>

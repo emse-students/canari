@@ -109,7 +109,7 @@ are on [the ecosystem sites page](register-ecosystem-sites.md); its sections kee
 4. Database backup dumps encrypted: the OFFSITE copy is (2026-12-24), the 7-day copy on the host stays plain by design (it is the fast restore); the other services' archives (Le Cercle, Sky, the NAS dumps) are not yet. (Account deletion with retries is shipped, [account-erasure](../account-erasure.md); a backup restore brings back the accounts erased since the backup, [what is not covered](../account-erasure.md#what-is-not-covered-and-why).)
 5. KLIPY through the server, with no identifier: built; open until a production trace shows no reader request to KLIPY's CDN, and for clients that have not updated.
 6. Legacy cotisations kept with no end date - the DPO's opinion.
-7. `submissions` retention rule.
+7. `submissions` retention rule: DECIDED 2026-12-27 (one year after the form closes) and built.
 8. MiGallery: the DPIA's measures ([dpia-migallery-faces](dpia-migallery-faces.md#6-open-measures)).
 9. Le Cercle: controller, privacy page, leaderboard visibility.
 10. Portail-etu: legal notice fields.
