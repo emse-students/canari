@@ -79,6 +79,14 @@ export interface ExportLabels {
   deposit?: string;
   balanceLeft?: string;
   /**
+   * The columns of a form that takes several seats per answer or sets an early bird (G-SEATS,
+   * G-DATEPRICE): seats of the party, the other guests' names, the early-bird percent applied.
+   * Optional HERE: a build older than the columns sends none and the columns are left out ([LEGACY]).
+   */
+  seats?: string;
+  seatNames?: string;
+  earlyBird?: string;
+  /**
    * The words of the respondent's identity columns (`respondent-identity.ts`, owner 2026-11-16):
    * headers, and what each status and campus reads as. Optional HERE because a store build older
    * than the account fields sends none: `exportSubmissions` then writes the columns in
@@ -249,6 +257,9 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
     'comment',
     'method',
     'reference',
+    'seats',
+    'seatNames',
+    'earlyBird',
   ] as const)
     if (labels[key] !== undefined && (typeof labels[key] !== 'string' || labels[key] === ''))
       throw new BadRequestException(

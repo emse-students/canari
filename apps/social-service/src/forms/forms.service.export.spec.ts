@@ -30,6 +30,7 @@ describe('FormsService.exportSubmissions', () => {
     submissions?: Record<string, unknown>[];
     items?: Record<string, unknown>[];
     deletedFiles?: string[];
+    form?: Record<string, unknown>;
   }) {
     const formRepo: any = {
       findOne: jest.fn(() =>
@@ -38,12 +39,14 @@ describe('FormsService.exportSubmissions', () => {
           title: 'Inscription',
           items: opts.items ?? [ASSO],
           requiresPayment: opts.requiresPayment,
+          ...opts.form,
         })
       ),
       manager: { query: jest.fn(() => Promise.resolve([])) },
     };
     const submissionRepo: any = {
       find: jest.fn(() => Promise.resolve(opts.submissions ?? [])),
+      manager: { query: jest.fn(() => Promise.resolve([{ n: '0' }])) },
     };
     return new FormsService(
       formRepo,
@@ -424,6 +427,77 @@ describe('FormsService.exportSubmissions', () => {
       expect(cells[0]).toBe(21);
       expect(cells[1] == null || cells[1] === '').toBe(true);
       expect(cells[2]).toBe('vingt');
+    });
+  });
+
+  describe('the seat and early-bird columns (G-SEATS, G-DATEPRICE)', () => {
+    const SEATS: ExportLabels = {
+      ...LABELS,
+      seats: 'Places',
+      seatNames: 'Invites',
+      earlyBird: 'Reduction',
+    };
+    const party = submission({
+      seats: 3,
+      seatNames: ['Ana', 'Bo'],
+      earlyBirdPercent: 20,
+      totalPaid: 2400,
+      paymentStatus: 'paid',
+    });
+
+    it('writes the seats, the guests and the discount on a form that takes several seats', async () => {
+      const service = makeService({
+        requiresPayment: true,
+        submissions: [party],
+        form: { maxSeatsPerAnswer: 4, earlyBirdPercent: 20 },
+      });
+      expect(await headers(service, SEATS)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Montant paye',
+        'Statut',
+        'Places',
+        'Invites',
+        'Reduction',
+        'Ton association',
+      ]);
+      const { buffer } = await service.exportSubmissions('f1', SEATS);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const row = (workbook.worksheets[0].getRow(2).values as unknown[]).slice(1);
+      expect(row.slice(5, 8)).toEqual([3, 'Ana, Bo', 20]);
+    });
+
+    it('writes none of them on a one-seat form without an early bird', async () => {
+      const service = makeService({ requiresPayment: false, submissions: [submission()] });
+      expect(await headers(service, SEATS)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Ton association',
+      ]);
+    });
+
+    it('never writes the guests of an anonymous form, and leaves every column out without the words', async () => {
+      const anonymous = makeService({
+        requiresPayment: false,
+        submissions: [party],
+        form: { anonymous: true, maxSeatsPerAnswer: 4 },
+      });
+      expect(await headers(anonymous, SEATS)).not.toContain('Invites');
+      expect(await headers(anonymous, SEATS)).toContain('Places');
+      const legacy = makeService({
+        requiresPayment: false,
+        submissions: [party],
+        form: { maxSeatsPerAnswer: 4 },
+      });
+      expect(await headers(legacy, LABELS)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Ton association',
+      ]);
     });
   });
 });
