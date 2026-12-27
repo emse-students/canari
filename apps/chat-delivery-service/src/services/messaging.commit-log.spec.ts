@@ -1920,6 +1920,27 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       expect(transaction).not.toHaveBeenCalled();
     });
 
+    it('answers a resubmission as the accepted commit even when its committer was removed after it landed', async () => {
+      tables({
+        keyPackages: [ownKey],
+        devices: [{ ...ownDevice, status: 'pending', kickedAt: new Date('2026-10-20T00:00:00Z') }],
+      });
+      fanOut();
+      jest
+        .spyOn(
+          service as unknown as { answerIfAlreadyAccepted: () => Promise<unknown> },
+          'answerIfAlreadyAccepted'
+        )
+        .mockResolvedValue({ accepted: true, newEpoch: 6, duplicate: true });
+
+      await expect(commit({}, 'user-1')).resolves.toEqual({
+        accepted: true,
+        newEpoch: 6,
+        duplicate: true,
+      });
+      expect(transaction).not.toHaveBeenCalled();
+    });
+
     it('refuses a member commit from a KICKED device - its row is pending and stamped', async () => {
       tables({
         keyPackages: [ownKey],
@@ -3393,6 +3414,47 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           duplicate: true,
         });
         expect(transaction).not.toHaveBeenCalled();
+      });
+
+      type Enrol = { enrolAdmittedPeople: (...a: unknown[]) => Promise<unknown> };
+      const enrolRefuses = () =>
+        jest.spyOn(service as unknown as Enrol, 'enrolAdmittedPeople').mockResolvedValue({
+          refused: new Set(['user-2']),
+          committerNotOnRoster: false,
+          awaitingAsk: false,
+        });
+
+      it('answers admit_refused, naming the person, when the enrolment refuses the Welcome target that is a declared admit', async () => {
+        tables({ keyPackages: [ownKey, newcomer], devices: [ownDevice], roster: [] });
+        fanOut();
+        enrolRefuses();
+
+        await expect(withWelcome()).resolves.toMatchObject({
+          accepted: false,
+          reason: 'admit_refused',
+          userIds: ['user-2'],
+        });
+        expect(txQueuedRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('keeps welcome_target_not_member for a refused Welcome target that is NOT a declared admit', async () => {
+        tables({ keyPackages: [ownKey, newcomer], devices: [ownDevice], roster: [] });
+        fanOut();
+        enrolRefuses();
+
+        // The pre-check lets this through only for a declared admit, so make it pass by the roster.
+        tables({
+          keyPackages: [ownKey, newcomer],
+          devices: [ownDevice],
+          roster: [{ groupId: 'group-1', userId: 'user-2' }],
+        });
+        await expect(
+          commit(
+            { admits: [{ userId: 'user-3', deviceId: 'phone-3' }], welcome },
+            'user-1'
+          ) as ReturnType<typeof service.validateCommit>
+        ).resolves.toMatchObject({ accepted: false, reason: 'welcome_target_not_member' });
+        expect(txQueuedRepo.save).not.toHaveBeenCalled();
       });
 
       it('refuses, before the epoch moves, a Welcome to a device registered to nobody', async () => {

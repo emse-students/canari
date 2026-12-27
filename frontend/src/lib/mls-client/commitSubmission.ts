@@ -75,8 +75,11 @@ export interface CommitSubmission {
   /**
    * The Welcome the request carries INSIDE the commit ({@link inlineWelcomeOf}): present for a
    * single-target Add or replace whose Welcome and tree fit the body, so the server stores the
-   * Welcome in the transaction that advances the epoch. Derived from the record alone, so every
-   * resubmission carries exactly the first request's bytes.
+   * Welcome in the transaction that advances the epoch. Derived from the record alone, so a
+   * resubmission carries the first request's bytes - except across a flip of
+   * {@link INLINE_WELCOME_ENABLED} (an update between two submissions), where the two requests
+   * may differ; that is harmless, the server answers the second as a duplicate of the accepted
+   * commit and the separate Welcome request still follows.
    */
   inlineWelcome?: InlineWelcome;
 }
@@ -109,7 +112,7 @@ export const INLINE_WELCOME_BODY_BUDGET = 8 * 1024 * 1024;
  * and the client starts sending it in the NEXT one (two-stable rollout, lead's decision 2026-12-27;
  * the follow-up is `docs/wiki/backlog.d/mls-inline-welcome-client-switch-on.md`). Turning this on
  * is guarded by `commitSubmission.rollout.test.ts`: it fails until the changelog of a SHIPPED
- * stable carries the server change ({@link INLINE_WELCOME_SERVER_MARKER}).
+ * stable carries the server change ({@link INLINE_WELCOME_SERVER_FRAGMENT}).
  */
 export const INLINE_WELCOME_ENABLED = false;
 
@@ -120,8 +123,11 @@ export const INLINE_WELCOME_ENABLED = false;
  */
 export const inlineWelcomeGate = { on: INLINE_WELCOME_ENABLED };
 
-/** The line of the server change's changelog entry, which the rollout test looks for once shipped. */
-export const INLINE_WELCOME_SERVER_MARKER = '#the-foreground-add-rides-the-same-door-1126';
+/**
+ * The changelog fragment of the server change that accepts `welcome`: while this file sits in
+ * `changelog.d/` no stable carries the change, and the rollout test keeps the switch off.
+ */
+export const INLINE_WELCOME_SERVER_FRAGMENT = 'mls-foreground-add-welcome-in-the-commit.md';
 
 /**
  * THE WELCOME THAT TRAVELS WITH ITS COMMIT, or `undefined` when it goes in a request of its own.

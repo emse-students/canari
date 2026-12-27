@@ -196,10 +196,10 @@ the CLIENT sends it from the next stable (`INLINE_WELCOME_ENABLED`, off):
    is read from the staged base of epoch + 1 (`groupInfoRatchetTree.ts`, pinned equal to the merged
    tree by `mls-core/tests/staged_base_carries_the_welcome_tree.rs`). Other shapes send none.
 2. **Gate**: a person this commit enrols is not on the roster yet, so the pre-check skips the roster
-   and the seat is read right after the enrolment, in the transaction. A refusal first asks whether
-   these bytes were already accepted (`duplicate`). One transaction writes the epoch, seat and row.
+   and the seat is read right after the enrolment, in the transaction. A refusal asks whether
+   the bytes were accepted (`duplicate`). One transaction writes the epoch, seat and row.
 3. **Merge**: the client compares the exported tree with the stored one (ERROR on a difference). The
-   later `sendWelcome` finds the row by payload, repairs a differing tree, and answers.
+   later `sendWelcome` finds the row, repairs a differing tree (committer only, ERROR), and answers.
 4. **Rollout, two stables**: an old server answers an untyped 400 to `welcome` and store builds reach
    users first, so the server ships first and the switch follows
    ([entry](../backlog.d/mls-inline-welcome-client-switch-on.md), pinned by a test).

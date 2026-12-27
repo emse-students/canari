@@ -1022,6 +1022,27 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
       expect(await epoch()).toBe(2);
     });
 
+    it('a person the gate may not admit (a Decline) is answered admit_refused, naming them - never welcome_target_not_member', async () => {
+      await ensureGroupMember(ds.manager, GROUP, INVITEE.userId, { awaitingAdmission: true });
+      await members().declineJoinRequest(GROUP, INVITEE.userId, INVITER.userId);
+
+      await expect(addWithWelcome(1)).resolves.toMatchObject(refusedAdmit);
+
+      expect(await epoch()).toBe(1);
+      expect(await queuedWelcomes()).toBe(0);
+      expect(await enrolment()).toEqual({ seats: 0, openIntervals: 0, devices: 0 });
+    });
+
+    it('a block between the inviter and the invitee is answered admit_refused too', async () => {
+      await q(`INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ($1, $2)`, [
+        INVITEE.userId,
+        INVITER.userId,
+      ]);
+
+      await expect(addWithWelcome(1)).resolves.toMatchObject(refusedAdmit);
+      expect(await queuedWelcomes()).toBe(0);
+    });
+
     it('a NEW commit for a target revoked before it is still refused, with nothing written', async () => {
       await q(`DELETE FROM key_package WHERE "userId" = $1 AND "deviceId" = $2`, [
         INVITEE.userId,
