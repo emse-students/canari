@@ -376,7 +376,7 @@ export class RefundsService implements OnApplicationBootstrap {
       // behind this settle (the claim locked the answer's row to order the two). A settle that cannot be
       // done (a request being issued) withdraws the claim - nothing was sent - and refuses the refund.
       try {
-        await this.settleOpenBalance(claim.row.purchaseRecordId);
+        await this.settleOpenBalance(runner.manager, claim.row.purchaseRecordId);
       } catch (err: unknown) {
         await this.withdrawUncalledClaim(runner, claim.row.id);
         throw err;
@@ -429,8 +429,9 @@ export class RefundsService implements OnApplicationBootstrap {
    * it would free the seat while the member can still pay a request nothing records. A payment that is
    * not a form answer's, or a refund of an unknown payment (the claim answers that), skips it.
    */
-  private async settleOpenBalance(purchaseRecordId: string): Promise<void> {
-    const rows = (await this.refundRepo.manager.query(
+  private async settleOpenBalance(manager: EntityManager, purchaseRecordId: string): Promise<void> {
+    // The refund's own connection: a second one asked here would wait for the pool while this holds it.
+    const rows = (await manager.query(
       `SELECT "submissionId" FROM purchase_records WHERE id = $1 AND source = 'form' AND "submissionId" IS NOT NULL`,
       [purchaseRecordId]
     )) as { submissionId: string }[];

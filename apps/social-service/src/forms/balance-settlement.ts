@@ -1,4 +1,5 @@
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { formAreaRefusal } from '../common/form-refusal-codes';
 
 /**
  * THE SEAM BETWEEN A REFUND AND THE BALANCE REQUEST OF A PAYMENT IN TWO TIMES (G-DEPOSIT).
@@ -30,7 +31,7 @@ export class FormBalanceSettlement {
       this.logger.error(
         `[LYDIA-REFUND] no balance settler registered: refusing to refund a payment of answer ${submissionId} past a possibly open balance request`
       );
-      throw new InternalServerErrorException('The refund cannot be prepared right now');
+      throw new InternalServerErrorException(formAreaRefusal('FORM_BALANCE_SETTLER_MISSING'));
     }
     await this.settler(submissionId);
   }

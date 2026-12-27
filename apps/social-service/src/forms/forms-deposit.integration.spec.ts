@@ -205,6 +205,8 @@ maybe('payment in two times, against PostgreSQL', () => {
         totalPaid: 10000,
         depositCents: 3000,
         depositPaidAt: new Date(),
+        // The deposit was recorded when it landed: only a balance recorded later is new.
+        purchaseRecordedAt: new Date(),
         lydiaVendorToken: VENDOR,
       } as Partial<Submission>)
     );

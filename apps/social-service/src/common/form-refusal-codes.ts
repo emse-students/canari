@@ -98,6 +98,7 @@ export const FORM_REFUSALS = {
   FORM_EARLY_BIRD_CONFIG: [400, 'The early-bird price of this form is not valid.'],
   FORM_DEPOSIT_CONFIG: [400, 'The deposit of this form is not valid.'],
   FORM_BALANCE_NOT_ASKABLE: [409, 'This answer has no balance to pay.'],
+  FORM_BALANCE_SETTLER_MISSING: [500, 'The refund cannot be prepared right now.'],
   FORM_BALANCE_REFUND_PENDING: [409, 'A refund of this answer is being processed.'],
   FORM_REVIEW_INVALID: [
     400,

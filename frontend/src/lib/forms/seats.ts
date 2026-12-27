@@ -112,7 +112,7 @@ export function seatsConfigPayload(
 }
 
 /** The server's provider minimum for ONE payment: a deposit under it is refused (migration 256). */
-export const DEPOSIT_MIN_CENTS = 50;
+const DEPOSIT_MIN_CENTS = 50;
 
 /**
  * The payment-in-two-times fields of a form save (G-DEPOSIT), from what the editor holds. The

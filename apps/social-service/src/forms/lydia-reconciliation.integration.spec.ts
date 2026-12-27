@@ -347,6 +347,7 @@ RESET lock_timeout;`
     expect(verifiedReads).toBe(1);
     expect(await row(ended)).toMatchObject({ paymentStatus: 'paid' });
     expect((await row(ended)).balancePaidAt).not.toBeNull();
+    takeLogged('error', /online payment recorded with NO Business/, 1);
     // A balance still inside its own hold is the payer's to finish.
     expect(await row(live)).toMatchObject({ paymentStatus: 'paid_deposit', balancePaidAt: null });
   });
