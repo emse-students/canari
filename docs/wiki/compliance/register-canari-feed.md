@@ -105,10 +105,8 @@ one gesture). Two levels:
   date). The reader also sees the association directory, shop, partnerships and booking spaces of the
   granted cell and may claim a partnership card or book, recorded as any claimant. `read_grant_journal`
   (append-only: reader, cell, `grant`/`revoke`, acting admin, date). Both readable by platform admins
-  only, never by the reader. `read_grant_readers` (migration 132) is the retired comment switch: no
-  longer read or written since 2026-12-23; the account erasure still deletes the reader's row and
-  anonymises `updated_by` while the table exists, and skips both once it is dropped
-  (existence-checked); its drop is the held migration social-service 253; its past changes remain as
+  only, never by the reader. The per-reader comment switch (table `read_grant_readers`, migration 132) was
+  retired on 2026-12-23 and its table dropped by migration social-service 253; its past changes remain as
   `cmt_show`/`cmt_hide` journal lines.
 - Suggestions (migrations 155, 159): `follow_suggestion_dismissals` (reader, kind person or
   association, target, when), `user_activity_settings` (the "share my activity" choice, only once
