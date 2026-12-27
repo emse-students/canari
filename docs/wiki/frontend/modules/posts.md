@@ -52,7 +52,9 @@ a remembered `followed`, like a `?feed=followed` link, now opens Pour toi (`pars
 11. **The order inside Pour toi**: a followed person's post placed AFTER the reader's "seen up to"
     date comes first (ranked by score among themselves), then the suggestions (by score), then
     everything else by score. A reader with no date yet keeps the 48 h lead
-    (`FOR_YOU_LEAD_HOURS`). Built 2026-12-27, see decision B below.
+    (`FOR_YOU_LEAD_HOURS`). **Band 0 is capped at the last 7 days** (`FOR_YOU_BAND_MAX_AGE_DAYS`, owner,
+    2026-12-27): after a long absence (holidays) an older unseen post is no longer first, it stays in the
+    feed and is ranked normally in the last band. Built 2026-12-27, see decision B below.
 12. **The "Comptes a suivre" carousel appears in Pour toi only**, and suggests PEOPLE only (lead's
     decision, reversible: Pour toi shows no entity's post, so an entity card there would offer what
     the tab never shows - `feedSuggestionCards` drops the entities; `me/suggestions` is unchanged).
@@ -98,7 +100,7 @@ Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams
   monotone in both terms, no constant learnt from data the estate does not have. A post an hour old
   with nobody engaged (0.19) is above a day-old one with 10 accounts (0.08), itself above a 3-day-old
   one with 20 (0.04): freshness leads, popularity reorders within a day or two.
-- **The bands** (`forYouBandSql`, decision 11): 0 - a followed post placed after the reader's seen-up-to date (no date: within 48 h of `asOf`);
+- **The bands** (`forYouBandSql`, decision 11): 0 - a followed post placed after the reader's seen-up-to date (no date: within 48 h of `asOf`), and never older than 7 days before `asOf` (`FOR_YOU_BAND_MAX_AGE_DAYS`, the one spelling, inside `forYouBandSql`);
   1 - a suggestion; 2 - every other followed post of the window. The score orders each band; the
   placement time then the id break ties, so the order is total.
 - **The window.** The followed posts placed within 14 days of `asOf` (at most 200, the most recent -

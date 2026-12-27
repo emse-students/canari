@@ -90,6 +90,14 @@ export function forYouScoreSql(engaged: string, at: string, asOf: string): strin
 export const FOR_YOU_LEAD_HOURS = 48;
 
 /**
+ * How far back the first band reaches, in days before `asOf`, WHATEVER the reader's seen-up-to date
+ * (owner, 2026-12-27). After a long absence (holidays) every post since the date is "unseen", and the
+ * band would be hundreds of old posts before the first recommended one. A post older than this stays
+ * in the feed and is ranked normally (band 2). The ONE place this limit is spelled: {@link forYouBandSql}.
+ */
+export const FOR_YOU_BAND_MAX_AGE_DAYS = 7;
+
+/**
  * THE READER'S "SEEN UP TO" DATE as a SQL scalar: the one `user_seen_up_to` row of `viewer` (a bound
  * parameter), NULL when the reader has none. The ONE read both the band below and the route
  * (`seen-up-to.controller.ts`) go through, so the screen and the ranking cannot disagree.
@@ -102,7 +110,8 @@ export function seenUpToSql(viewer: string): string {
  * POUR TOI'S BANDS, before the score (owner, 2026-11-10): 0 - a followed post placed AFTER the
  * reader's seen-up-to date (`seenUpTo`, a `timestamptz` SQL expression; with no date, a post within
  * {@link FOR_YOU_LEAD_HOURS} of `asOf`); 1 - a suggestion; 2 - every other followed post of the
- * window. The score orders each band. The product principle behind it: the reader finds what the
+ * window. Band 0 never reaches back further than {@link FOR_YOU_BAND_MAX_AGE_DAYS} days before `asOf`.
+ * The score orders each band. The product principle behind it: the reader finds what the
  * people they follow just published before anything else (docs/wiki/engagement.md, first section).
  */
 export function forYouBandSql(
@@ -112,7 +121,9 @@ export function forYouBandSql(
   seenUpTo: string
 ): string {
   return `(CASE WHEN ${suggested} THEN 1
-               WHEN ${at} > COALESCE(${seenUpTo}, ${asOf} - make_interval(hours => ${FOR_YOU_LEAD_HOURS})) THEN 0
+               WHEN ${at} > GREATEST(
+                 COALESCE(${seenUpTo}, ${asOf} - make_interval(hours => ${FOR_YOU_LEAD_HOURS})),
+                 ${asOf} - make_interval(days => ${FOR_YOU_BAND_MAX_AGE_DAYS})) THEN 0
                ELSE 2 END)`;
 }
 
