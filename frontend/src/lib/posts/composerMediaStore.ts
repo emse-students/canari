@@ -100,8 +100,11 @@ async function guardedTransaction(
   );
   try {
     tx.abort();
-  } catch {
+  } catch (e) {
     // Already finished: nothing was written by this operation, which only reads or puts after this.
+    console.debug(
+      `[COMPOSER-MEDIA] ${userId.slice(0, 8)} abort found the transaction already finished: ${String(e)}`
+    );
   }
   if (connections.get(userId) === connection) connections.delete(userId);
   await connection.close();
