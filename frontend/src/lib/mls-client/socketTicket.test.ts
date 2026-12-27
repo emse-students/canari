@@ -1,4 +1,4 @@
-import { mintSocketTicket, mintSocketTicketFor } from './socketTicket';
+import { mintMailRelayTicket, mintSocketTicket, mintSocketTicketFor } from './socketTicket';
 
 /**
  * The client half of the single-use socket ticket (docs/wiki/services/socket-ticket.md): the mint
@@ -79,5 +79,30 @@ describe('mintSocketTicket', () => {
     await expect(
       mintSocketTicketFor({ getDeviceId: () => 'dev-7' }, 'a', answering(500, {}))
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('mintMailRelayTicket', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks for the mail socket with no device and returns the ticket', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ ticket: 'tkt-mail' }), { status: 200 })
+    ) as unknown as typeof fetch;
+
+    await expect(mintMailRelayTicket('acc', fetchImpl)).resolves.toBe('tkt-mail');
+
+    const [, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(JSON.parse(init.body)).toEqual({ sock: 'mail' });
+    expect(init.headers.Authorization).toBe('Bearer acc');
+  });
+
+  it('answers undefined on a refusal, so the relay opens with the token', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const fetchImpl = vi.fn(
+      async () => new Response('{}', { status: 429 })
+    ) as unknown as typeof fetch;
+    await expect(mintMailRelayTicket('acc', fetchImpl)).resolves.toBeUndefined();
   });
 });

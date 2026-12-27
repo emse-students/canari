@@ -75,13 +75,26 @@ line on both sides.
 
 The ticket is a secret. The gateway's refusals print reasons and device ids, never the ticket or its claims
 (`no_log_line_can_carry_a_ticket` scans the source); core-service logs user and device only; the client
-masks it (`ticket=***`) and the access log already drops the whole `/api/ws` query
+masks it (`ticket=***`) and the access log drops the whole query of `/api/ws` and of `/api/mail/relay` (the relay since 2026-12-27: a refused
+upgrade is logged by nginx before the gateway ever redeems)
 ([logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location)).
+
+## The mail relay takes it too (2026-12-27)
+
+`/api/mail/relay` reads `?ticket=` FIRST and ALONE, as `/api/ws` does (`choose_credential`, the one chooser of both
+routes), and redeems it through the same `redeem` against `sock: "mail"`. That socket has no device id, so the mint is
+`POST /api/auth/socket-ticket {"sock": "mail"}` and the ticket carries NO `dev`: it is bound to the account and to the
+relay, and a mail ticket opens no chat socket (wrong audience, refused BEFORE the spend, so it is not burnt), nor a chat
+ticket the relay. No `sock` in the body means `ws`, as before; an unknown `sock` is a 400. The web client
+(`platformTransport`, `mintMailRelayTicket`) mints at every open and sends the ticket, the token only when the mint
+failed (one WARN); the native mail client talks TLS itself and opens no relay socket. The relay counts ALL its upgrades (ticket, query token, cookie) under its OWN key,
+`canari:mail-credential:<kind>:<day>`, so it never inflates the `/api/ws` adoption number below.
 
 ## What is not built yet
 
-The mail relay (`/api/mail/relay`) and the call socket (`/api/call`) still take `?token=`; the same ticket
-(with `sock: "mail"` / `"call"`) is the follow-up, [backlog](../backlog.d/auth-refresh-sign-out-and-sessions.md).
+The call socket (`/api/call`, `apps/call-service`) still takes `?token=`: it has its own copy of the access-token
+verifier and no ticket ledger, so it needs `sock: "call"` bound to the account only, a Redis `SET NX` ledger of its
+own, and the client mint in `CallService`, [backlog](../backlog.d/auth-refresh-sign-out-and-sessions.md).
 The gateway REFUSING the query path waits on `minClientVersion`:
 [legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets).
 The phone measurement (a ticket round trip on a weak link) is owed; its outcome decides nothing but whether

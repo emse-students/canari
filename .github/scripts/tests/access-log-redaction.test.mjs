@@ -165,6 +165,12 @@ if (routeMap && tokenMap && refererMap) {
       ['/api/ws', '/api/ws'],
       ['/api/ws/?userId=u1&token=eyJSECRET', '/api/ws?query-redacted'],
       ['/api/wsx?userId=keep', '/api/wsx?userId=keep'],
+      // The mail relay's single-use ticket rides its query too (a refused upgrade is logged by nginx).
+      ['/api/mail/relay?ticket=eyJSECRET&use=watch&cid=abc123', '/api/mail/relay?query-redacted'],
+      ['/api/mail/relay?token=eyJSECRET', '/api/mail/relay?query-redacted'],
+      ['/api/mail/relay/?ticket=eyJSECRET', '/api/mail/relay?query-redacted'],
+      ['/api/mail/relay', '/api/mail/relay'],
+      ['/api/mail/relayx?ticket=keep', '/api/mail/relayx?ticket=keep'],
       // A form's submit routes keep the route and lose the id (2026-11-23): an anonymous answer's
       // address no longer sits beside the form it answered. Anything else under /forms/ stays.
       ['/api/forms/9b2f-1c/submit', '/api/forms/redacted/submit'],

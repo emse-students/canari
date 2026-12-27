@@ -122,19 +122,11 @@ fn extract_cookie_value(headers: &HeaderMap, key: &str) -> Option<String> {
     None
 }
 
-/// The access token a socket upgrade presents: the `canari_ws_token` cookie (a browser), else the
-/// `?token=` query parameter (a native socket, which cannot send the WebView's cookies). The one
-/// reading of both routes that open a socket, `/api/ws` and `/api/mail/relay`.
-pub(crate) fn socket_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<String> {
-    extract_cookie_value(headers, "canari_ws_token").or_else(|| {
-        query_token.map(|t| {
-            tracing::debug!(
-                "[ws] Using ?token= fallback (Tauri mobile), prefix={}…",
-                t.chars().take(8).collect::<String>()
-            );
-            t.to_string()
-        })
-    })
+/// The `canari_ws_token` cookie a browser's socket upgrade carries, read by both routes that open a
+/// socket (`/api/ws` and `/api/mail/relay`) before they choose a credential
+/// ([`crate::socket_ticket::choose_credential`]).
+pub(crate) fn socket_cookie(headers: &HeaderMap) -> Option<String> {
+    extract_cookie_value(headers, "canari_ws_token")
 }
 
 // ── ConnectionGuard - cleanup on drop ────────────────────────────────────
@@ -313,7 +305,7 @@ pub async fn ws_handler(
     // refused ticket is a 401 the client answers by minting a new one; an unreachable ledger is a 503.
     let credential = crate::socket_ticket::choose_credential(
         params.ticket.as_deref(),
-        extract_cookie_value(&headers, "canari_ws_token"),
+        socket_cookie(&headers),
         params.token.as_deref(),
     );
     let (token, kind) = match credential {
@@ -322,14 +314,19 @@ pub async fn ws_handler(
             return match crate::socket_ticket::redeem(
                 &ticket,
                 &state.access_keys,
-                &device,
+                crate::socket_ticket::AUDIENCE_WS,
+                Some(&device),
                 crate::access_token::now_secs(),
                 &state.redis_client,
             )
             .await
             {
                 Ok(sub) => {
-                    count_credential_of(&state, crate::socket_ticket::CredentialKind::Ticket);
+                    count_credential_of(
+                        &state,
+                        crate::socket_ticket::AUDIENCE_WS,
+                        crate::socket_ticket::CredentialKind::Ticket,
+                    );
                     member_upgrade(ws, state, headers, params, sub)
                 }
                 Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
@@ -370,11 +367,20 @@ pub async fn ws_handler(
 
 /// Counts one member upgrade by credential kind, off the upgrade's path (`socket_ticket::count_credential`):
 /// the number the dated query-token refusal is decided on.
-fn count_credential_of(state: &Arc<AppState>, kind: crate::socket_ticket::CredentialKind) {
+pub(crate) fn count_credential_of(
+    state: &Arc<AppState>,
+    audience: &'static str,
+    kind: crate::socket_ticket::CredentialKind,
+) {
     let client = state.redis_client.clone();
     tokio::spawn(async move {
-        crate::socket_ticket::count_credential(&client, kind, crate::access_token::now_secs())
-            .await;
+        crate::socket_ticket::count_credential(
+            &client,
+            audience,
+            kind,
+            crate::access_token::now_secs(),
+        )
+        .await;
     });
 }
 

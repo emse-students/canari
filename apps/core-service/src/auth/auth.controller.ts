@@ -20,7 +20,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { BindDeviceBodyDto, OidcCallbackBodyDto } from './auth-bodies.dto';
+import { BindDeviceBodyDto, OidcCallbackBodyDto, SocketTicketBodyDto } from './auth-bodies.dto';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard';
@@ -81,6 +81,7 @@ import {
   SOCKET_TICKET_TTL_SECONDS,
   SOCKET_TICKET_TYPE,
   isSocketDeviceId,
+  isSocketTicketSocket,
   signSocketTicket,
 } from './socket-ticket';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
@@ -1685,9 +1686,32 @@ export class AuthController {
   @Throttle({ default: { limit: SOCKET_TICKET_LIMIT_PER_MINUTE, ttl: 60_000 } })
   async mintSocketTicket(
     @Req() req: Request,
-    @Body() body: BindDeviceBodyDto
+    @Body() body: SocketTicketBodyDto
   ): Promise<{ ticket: string; expiresIn: number }> {
     const { userId } = await this.requireAccessToken(req);
+    // No `sock` is the chat socket, as before the mail relay took tickets; an unknown one is a 400.
+    const sock = body?.sock ?? 'ws';
+    if (!isSocketTicketSocket(sock)) {
+      this.logger.warn(`[WS-TICKET] refused user=${userId}: unknown socket`);
+      throw new BadRequestException('Invalid sock');
+    }
+    if (sock === 'mail') {
+      // The relay has no device id: the ticket is bound to the account and to the relay alone.
+      this.assertCanSignAccessToken('socket ticket');
+      this.logger.debug(`[WS-TICKET] minted user=${userId} sock=mail`);
+      return {
+        ticket: signSocketTicket(
+          this.accessKeys,
+          this.jwtSecret,
+          userId,
+          undefined,
+          Math.floor(Date.now() / 1000),
+          undefined,
+          'mail'
+        ),
+        expiresIn: SOCKET_TICKET_TTL_SECONDS,
+      };
+    }
     if (!isSocketDeviceId(body?.deviceId)) {
       this.logger.warn(
         `[WS-TICKET] refused user=${userId}: the device id is not one a socket accepts`

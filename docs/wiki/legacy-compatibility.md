@@ -483,10 +483,9 @@ without the mint send the token; a build with it sends the token only when the m
 **Removal:** once `minClientVersion` is at the first release carrying the client mint (read from
 `GET /api/version` on both estates, never inferred; [the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)) AND the gateway's
 `canari:ws-credential:query_token:<day>` counters ([socket ticket](services/socket-ticket.md#the-measured-number)) have
-fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `socket_token` read the cookie only on `/api/ws` and answer a `?token=`
+fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `choose_credential` read the cookie only on `/api/ws` and answer a `?token=`
 401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
-server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the mail relay and
-call socket carry tickets too). Not built: the refusal is dated, not written.
+server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the call socket carries tickets too; the mail relay does since 2026-12-27). Not built: the refusal is dated, not written.
 
 ### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
 
