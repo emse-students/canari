@@ -4,17 +4,17 @@ target: 1.12.6
 
 Open findings about the instrument ([cross-client-harness-findings](../cross-client-harness-findings.md)); the whole test tooling is being reformed (owner, 2026-10-18, [WP-TEST-TOOLING-REFORM](../decisions/decided-by-the-user-on-2026-10-18-every-design-question-answered.md)).
 
-### P3 - ADM-11 and ADM-12 still end PASS-DIRTY on a web seat's startup lines (read 2026-12-22, `1.12.2-alpha.4`)
+### P3 - ADM-11 and ADM-12: run again to confirm the classifier now reads them PASS (built 2026-12-27)
 
-Run again against dev after the classifier change of #5185: both rows' assertions PASS (the card for the seat that is not an ask, the new device reading a message after the Accept), but the verdict is PASS-DIRTY for W6 (176 unexplained debug and log lines of a seat starting up: `[BatchGate]`, `[GROUP_LABEL] first sight`, `[STATE] reading the opened state`, `[MLS-HOST] capability=...`) and for W9's discovery lines (`[DISCOVERY] Placeholder ... created`, `[MLS] externalJoin ... not built: a new person enters a group conversation by a member's Add`). The classifier has to name these startup decisions, or the row has to read a clean window; until then the verdict is a hand read. **This is code work (the classifier), not a reading: nothing here can be closed by running the row again** (rechecked 2026-12-23).
+The web seat's startup decisions (`[BatchGate]` rounds, `[STATE] reading the opened state`, `[GROUP_LABEL] first sight`, `[MLS-HOST] capability=`) are named in `STARTUP_DECISION_NARRATION`, the new person's `externalJoin ... not built` line in the fresh-device list, and ADM-11/12's W9 window now reads that list (`classify-selftest.mjs` pins each line and its controls). Owed: one run of `bun archive/admitcard.mjs` against dev; if a line is still unexplained, name it the same way. Delete this entry when the verdict reads PASS.
 
 ### P3 - RM-5 still ends PASS-DIRTY on lines that are not its own (read 2026-12-23, `1.12.2-alpha.7`)
 
 Its assertions PASS in all three orders (`together`, `kick-first`, `between`) since the closing step counts only the devices the run loaded and one leaf per recorded seat, and the key-group `admit_refused` lines are named. The verdict is still PASS-DIRTY: the seats' own startup debug lines, and the server debug lines of whatever else runs on the shared dev in the same window (mail rounds, key-package peeks, profile batches), are read as unexplained. The classifier has to name them, or the row has to read a window narrowed to its own communities; same shape as the ADM-11 and ADM-12 entry above, and code work too. GRP-8 ended PASS-DIRTY the same way on 2026-12-23 (`[overlayStack]` debug lines on W1, startup lines on W2). **Next step for the closing check:** it compares a leaf COUNT with the server's seats; once an alpha carries `window.__canariMlsLeaves`, compare the leaf identities with those seats one by one (the group's 23 rows were 12 of the subject, 11 stale pending among them, and 11 of the other accounts).
 
-### P3 - The GRP rows still call `createGroup` with no members (found 2026-12-23)
+### P3 - The GRP rows moved onto the standing bystanders: one run to confirm (built 2026-12-27)
 
-The new-discussion panel creates a group only from two chosen people (#3793), and `groupnav.mjs` refuses a call without `members`. `archive/grp.mjs` GRP-8 and `archive/healrevoke.mjs` now pass the standing bystanders; the other callers of `createGroup` without `members` (`withGroup` of GRP-1 to GRP-7 and GRP-9, GRP-5 and GRP-10 directly, `archive/del.mjs`, `del1.mjs`, `read.mjs` READ-10, `notif17b.mjs`) will fail at their first line. Pass the bystanders (the roster counts of each check shift by two), or move each onto `mintRowGroup`.
+`archive/grp.mjs` (GRP-1 to GRP-10; every roster count reads `BYST` above its old value), `del.mjs`, `del1.mjs`, `read.mjs` READ-10 and `notif17b.mjs` now create their groups from the two standing bystanders, as GRP-8 and `healrevoke.mjs` already did. Syntax and import checks pass; no row was run. Owed: one run of `bun archive/grp.mjs`, `del1.mjs`, `read.mjs --only 10` and `notif17b.mjs` against dev; fix a count that is off by the bystanders, then delete this entry.
 
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
