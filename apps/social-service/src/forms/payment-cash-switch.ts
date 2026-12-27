@@ -103,7 +103,9 @@ export function cashSwitchRowRefusal(
 export function paidOnline(row: Pick<Submission, 'paymentStatus' | 'paymentMethod'>): boolean {
   return (
     row.paymentMethod === null &&
-    (row.paymentStatus === 'paid' || row.paymentStatus === 'paid_over_capacity')
+    (row.paymentStatus === 'paid' ||
+      row.paymentStatus === 'paid_deposit' ||
+      row.paymentStatus === 'paid_over_capacity')
   );
 }
 

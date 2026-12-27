@@ -325,6 +325,18 @@ export class CreateFormDto {
   @Max(90)
   earlyBirdPercent?: number | null;
 
+  /** The deposit PER SEAT owed at the send, in cents (at least 50); null clears the plan. Set with `balanceDueAt`. */
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(1_000_000)
+  depositCents?: number | null;
+
+  /** The date before which the balance is asked; null clears the plan. Set with `depositCents`. */
+  @IsOptional()
+  @IsDateString()
+  balanceDueAt?: string | null;
+
   @IsDateString()
   @IsOptional()
   opensAt?: string;

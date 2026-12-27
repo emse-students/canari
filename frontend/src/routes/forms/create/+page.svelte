@@ -46,7 +46,7 @@
   } from '$lib/associations/requestedAssociation';
   import FormSection from '$lib/components/forms/FormSection.svelte';
   import FormAdvancedSettings from '$lib/components/forms/FormAdvancedSettings.svelte';
-  import { seatsConfigPayload } from '$lib/forms/seats';
+  import { depositConfigPayload, seatsConfigPayload } from '$lib/forms/seats';
   import FormPaymentSection from '$lib/components/forms/FormPaymentSection.svelte';
   import FormQuestionsSection from '$lib/components/forms/FormQuestionsSection.svelte';
   import FormSaveBar from '$lib/components/forms/FormSaveBar.svelte';
@@ -132,6 +132,8 @@
   let maxSeatsPerAnswer = $state<number | undefined>(undefined);
   let earlyBirdPercent = $state<number | undefined>(undefined);
   let earlyBirdEndsAt = $state('');
+  let depositEuros = $state<number | undefined>(undefined);
+  let balanceDueAt = $state('');
   let cotisation = $state(emptyCotisationSettings());
   let priceMatrix = $state<PriceMatrix | null>(null);
   /** Formation values in use, for the formation criterion. Loaded once. */
@@ -445,6 +447,18 @@
         { maxSeatsPerAnswer, earlyBirdPercent, earlyBirdEndsAt },
         { anonymous, requiresPayment }
       ),
+      ...depositConfigPayload(
+        { depositEuros, balanceDueAt },
+        {
+          anonymous,
+          requiresPayment,
+          isPublic,
+          allowCashPayment,
+          allowOnlinePayment,
+          grantsCotisation: cotisation.grantsCotisation,
+          hasAssociation: !!associationId,
+        }
+      ),
     };
   }
 
@@ -689,6 +703,8 @@
       bind:maxSeatsPerAnswer
       bind:earlyBirdPercent
       bind:earlyBirdEndsAt
+      bind:depositEuros
+      bind:balanceDueAt
     />
   </div>
 
