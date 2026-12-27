@@ -415,7 +415,7 @@ bad=""
 while IFS=$'\t' read -r key prod dev source _note; do
   case "$prod" in required | warn | silent | skip | literal | computed) ;; *) bad="$bad $key(prod=$prod)" ;; esac
   case "$dev" in required | warn | silent | skip | literal | computed) ;; *) bad="$bad $key(dev=$dev)" ;; esac
-  case "$source" in secret:* | literal:* | host:* | computed) ;; *) bad="$bad $key(source=$source)" ;; esac
+  case "$source" in secret:* | literal:* | host:* | var:* | computed) ;; *) bad="$bad $key(source=$source)" ;; esac
 done < <(manifest_rows)
 if [ -n "$bad" ]; then
   fail "rows with an unknown disposition or source:$bad"
@@ -1092,6 +1092,63 @@ for wf in build serve-dev serve-prod; do
     fail "$wf.yml does not declare 'cancel-in-progress: false' - a cancelled deploy leaves the estate in whatever state the kill found"
   fi
 done
+
+# =============================================================================
+printf '\na feature switch set as a GitHub variable reaches the rendered file\n'
+# =============================================================================
+
+# `var:NAME` rows are read from the BARE name in both estates (the GitHub environment scopes them),
+# and each workflow must pass `vars.NAME` or the row resolves to empty and the switch is silently off.
+var_names="$(manifest_rows | awk -F'\t' '$4 ~ /^var:/ { sub(/^var:/, "", $4); print $4 }' | sort -u)"
+for wf_file in "$CD_PROD" "$CD_DEV"; do
+  [ -f "$wf_file" ] || continue
+  missing=""
+  while read -r name; do
+    [ -z "$name" ] && continue
+    grep -q "^ *${name}: \${{ vars\.${name} }}$" "$wf_file" || missing="$missing $name"
+  done <<<"$var_names"
+  if [ -n "$missing" ]; then
+    fail "$(basename "$wf_file") never passes these GitHub variables under their own name:$missing"
+  else
+    pass "$(basename "$wf_file") passes every var: row as vars.<NAME>"
+  fi
+done
+
+for env_name in prod dev; do
+  if [ "$env_name" = prod ]; then base_env="$(prod_env)"; else base_env="$(dev_env)"; fi
+  v_out="$TMP/var-$env_name.env"
+  # shellcheck disable=SC2046
+  render "$env_name" "$v_out" $base_env >"$TMP/var-$env_name-1.log"
+  if grep -q '^PUSH_DEVICE_COMPOSED_TITLES=$' "$v_out"; then
+    pass "$env_name: the composed-titles switch is off when its variable is unset"
+  else
+    fail "$env_name: the composed-titles switch is not empty with no variable"
+  fi
+  # shellcheck disable=SC2046
+  render "$env_name" "$v_out" $base_env PUSH_DEVICE_COMPOSED_TITLES=1 >"$TMP/var-$env_name-2.log"
+  if grep -q '^PUSH_DEVICE_COMPOSED_TITLES=1$' "$v_out"; then
+    pass "$env_name: PUSH_DEVICE_COMPOSED_TITLES=1 as a GitHub variable is rendered as 1"
+  else
+    fail "$env_name: the GitHub variable did not reach the rendered file"
+  fi
+  # shellcheck disable=SC2046
+  render "$env_name" "$v_out" $base_env PUSH_DEVICE_COMPOSED_TITLES=true >"$TMP/var-$env_name-3.log"
+  if grep -q '^::warning::the GitHub variable PUSH_DEVICE_COMPOSED_TITLES is "true"' "$TMP/var-$env_name-3.log"; then
+    pass "$env_name: a word other than 1 raises a warning that names the variable"
+  else
+    fail "$env_name: a switch variable set to 'true' was carried without a warning"
+  fi
+done
+
+# A value the host file holds is NOT carried for a var: row: the variable is the one source.
+sed -i 's/^PUSH_DEVICE_COMPOSED_TITLES=.*/PUSH_DEVICE_COMPOSED_TITLES=1/' "$TMP/var-prod.env"
+# shellcheck disable=SC2046
+render prod "$TMP/var-prod.env" $(prod_env) >"$TMP/var-prod-4.log"
+if grep -q '^PUSH_DEVICE_COMPOSED_TITLES=$' "$TMP/var-prod.env"; then
+  pass "a host value no longer keeps the switch on once the variable is unset"
+else
+  fail "a stale host value kept a var: switch on"
+fi
 
 printf '\na media switch set on the host survives the next render\n'
 # The template is regenerated on every deploy, so a key not written back is dropped. The four media
