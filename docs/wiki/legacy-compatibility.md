@@ -501,6 +501,17 @@ call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manife
 `ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
 `p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
 
+### The first hours inside the space creation (2026-12-26, removal at the floor carrying the two-call creation)
+
+**What:** `POST bookings/spaces` still accepts `availability` (`LegacyCreateAvailabilityDto`: at most 200 lines
+and 50 closures, written in the creation's transaction). A current client creates the space bare and sets the
+hours with `PUT resources/:id/availability`, so the creation body flattens to at most 1000 leaves
+(`request-body-leaves.spec.ts`, the `CreateSpaceDto` debt is gone from the baseline). **Who needs it:** the creation
+wizard of every build before the first stable carrying this change; it sent the hours inside the creation, packed.
+**Removal condition:** `minClientVersion` passes that stable; then delete `LegacyCreateAvailabilityDto`, the
+`availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
+`CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
+
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 
 **What:** a form may carry `section_block` and `confirmation_block` items and a short question the `date` or `time` format
