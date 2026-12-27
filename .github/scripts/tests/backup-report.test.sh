@@ -246,10 +246,10 @@ TEMPLATE="$HERE/../../../infrastructure/backup/restore-test.crontab.example"
 if [ -r "$TEMPLATE" ]; then
   RT_LINE="$(cron_of "$(cat "$TEMPLATE")" infrastructure/backup/restore-test.sh)"
   RT_HOUR="$(printf '%s' "$RT_LINE" | awk '{print $2}')"
-  if [ -n "$RT_LINE" ] && [ "$(printf '%s' "$RT_LINE" | awk '{print $3}')" = yes ] && [ "${RT_HOUR:-0}" -ge 5 ]; then
-    pass "the restore-test crontab template is a daily line after the 04:15 archive ($RT_LINE)"
+  if [ -n "$RT_LINE" ] && [ "$(printf '%s' "$RT_LINE" | awk '{print $3}')" = yes ] && [ "${RT_HOUR:-0}" -ge 5 ] && [ "${RT_HOUR:-0}" -le 6 ]; then
+    pass "the restore-test crontab template is a daily line between 05:00 and 06:59, after the 04:15 archive ($RT_LINE)"
   else
-    fail "the restore-test crontab template is not a daily line at 05:00 or later: '$RT_LINE'"
+    fail "the restore-test crontab template is not a daily line between 05:00 and 06:59: '$RT_LINE'"
   fi
 else
   fail "the restore-test crontab template is missing"

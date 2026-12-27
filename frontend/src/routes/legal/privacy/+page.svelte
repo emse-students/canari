@@ -1570,8 +1570,8 @@
         son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
         que pour restaurer le service, ou chaque nuit pour vérifier automatiquement qu'elle se
         restaure : elle est alors déchargée dans une base jetable, sans réseau, supprimée aussitôt,
-        et rien n'en sort. La copie envoyée hors du serveur de production est chiffrée ; celle
-        gardée sur le serveur ne l'est pas.
+        et aucune donnée n'en sort. La copie de la base envoyée hors du serveur de production est
+        chiffrée ; celle gardée sur le serveur ne l'est pas.
       </p>
     </div>
   </section>
