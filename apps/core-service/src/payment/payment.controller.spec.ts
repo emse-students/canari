@@ -1239,6 +1239,7 @@ describe('the Lydia codes core-service answers follow the shared contract (lot 2
     expect({
       businessNotValidated: provider.LYDIA_BUSINESS_NOT_VALIDATED,
       businessBlocked: provider.LYDIA_BUSINESS_BLOCKED,
+      businessKeyInvalid: provider.LYDIA_BUSINESS_KEY_INVALID,
       providerUnknown: provider.LYDIA_PROVIDER_UNKNOWN,
       signatureRefused: provider.LYDIA_SIGNATURE_REFUSED,
       cashierPermissionsInvalid: provider.LYDIA_CASHIER_PERMISSIONS_INVALID,

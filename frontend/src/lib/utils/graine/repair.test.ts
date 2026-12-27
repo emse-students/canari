@@ -16,6 +16,7 @@ import {
   requestCommunityHistory,
   resetGraineRepairState,
   resolveAnswerer,
+  ownDeviceReachable,
   forgetAskedSession,
   releaseRequestsHeldForKeyGroup,
 } from './repair';
@@ -224,6 +225,71 @@ describe('noteMissingSeed', () => {
     const request = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest;
     expect(request?.answererUserId).toBe('alice');
     expect(request?.sessionIds).toEqual(['sess-1']);
+  });
+
+  describe('our own other device and presence (flush level)', () => {
+    const sibling = ['device-1', 'device-2'];
+
+    it('asks a member, not ourselves, when our other device is on the group but offline', async () => {
+      // delivery rows: device-2 joined; presence: only this device is online; bob is online.
+      ownDevices = sibling;
+      treeLeaves = ['bob:web-bob', 'alice:device-1', 'alice:device-2'];
+      const members = [
+        { userId: 'bob', online: true, onlineDevices: ['web-bob'] },
+        { userId: 'alice', online: true, onlineDevices: ['device-1'] },
+      ];
+      listMembers.mockResolvedValue(members);
+      listWorkspaceMembers.mockResolvedValue(members);
+
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const request = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest;
+      expect(request?.answererUserId).toBe('bob');
+    });
+
+    it('still asks a sibling that presence shows online but our tree does not hold yet', async () => {
+      // Just joined, or its commit is not processed here: absent from the tree is NOT offline.
+      ownDevices = sibling;
+      treeLeaves = ['alice:device-1'];
+      const members = [{ userId: 'alice', online: true, onlineDevices: sibling }];
+      listMembers.mockResolvedValue(members);
+      listWorkspaceMembers.mockResolvedValue(members);
+
+      noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+      await settle();
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const request = decodeAppMessage(sendMessage.mock.calls[0][1])?.graineRequest;
+      expect(request?.answererUserId).toBe('alice');
+    });
+
+    it('says an offline sibling once per key group and once per session, never per flush or decode', async () => {
+      ownDevices = sibling;
+      const members = [{ userId: 'alice', online: true, onlineDevices: ['device-1'] }];
+      listMembers.mockResolvedValue(members);
+      listWorkspaceMembers.mockResolvedValue(members);
+      const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      for (let i = 0; i < 3; i++) {
+        noteMissingSeed('chan-1', 'sess-1', 'alice', SENT_AT);
+        await settle();
+      }
+
+      // Election ends `exhausted` for the decode, nothing is sent, and it is said once.
+      expect(sendMessage).not.toHaveBeenCalled();
+      const said = (spy: typeof info) => spy.mock.calls.map((c) => String(c[0]));
+      expect(
+        said(info).filter((m) => m.includes('but none is online (sibling-offline)'))
+      ).toHaveLength(1);
+      const holder = said(warn).filter((m) => m.includes('has no reachable holder'));
+      expect(holder).toHaveLength(1);
+      expect(holder[0]).toContain('our other device is offline');
+      info.mockRestore();
+      warn.mockRestore();
+    });
   });
 
   it('never asks for the same session twice', async () => {
@@ -1299,6 +1365,40 @@ describe('a community leaving this device and its state seed notes', () => {
     forgetWorkspaceRepairState('ws-1', []);
 
     expect([...notedStateSessionIds('alice')]).toEqual(['s-other']);
+  });
+});
+
+describe('ownDeviceReachable - a seed we minted elsewhere is asked of that device only while it is online', () => {
+  it('is false when our other device sits on the group but presence omits it, so the election asks a member', () => {
+    const presence = new Map([
+      ['bob', ['web-b1']],
+      ['alice', ['device-1']],
+    ]);
+    const verdict = ownDeviceReachable(true, presence, 'Alice', 'device-1');
+    expect(verdict).toEqual({ reachable: false, why: 'sibling-offline' });
+
+    // The session was minted by us: with the old reading we were elected and bob never was.
+    const roster = new Set(['alice', 'bob']);
+    expect(
+      resolveAnswerer('alice', roster, new Set(['bob']), 'alice', undefined, verdict.reachable)
+    ).toEqual({ kind: 'ask', answerer: 'bob' });
+  });
+
+  it('is true when presence names a device of ours besides this one, and with a server that did not say', () => {
+    expect(
+      ownDeviceReachable(true, new Map([['alice', ['device-1', 'tauri-a2']]]), 'Alice', 'device-1')
+    ).toEqual({ reachable: true, why: 'sibling-online' });
+    expect(ownDeviceReachable(true, null, 'alice', 'device-1')).toEqual({
+      reachable: true,
+      why: 'no-presence',
+    });
+  });
+
+  it('is false with no other device on the group, whatever presence says', () => {
+    expect(
+      ownDeviceReachable(false, new Map([['alice', ['tauri-a2']]]), 'alice', 'device-1').reachable
+    ).toBe(false);
+    expect(ownDeviceReachable(false, null, 'alice', 'device-1').why).toBe('not-on-group');
   });
 });
 

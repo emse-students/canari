@@ -16,6 +16,7 @@
   import {
     DEFAULT_TIME_LIMIT_SEC,
     KINDS,
+    UNSCORED_KINDS,
     MAX_ACCEPTED_ANSWERS,
     MAX_CHOICES,
     MAX_ORDER_ITEMS,
@@ -71,6 +72,8 @@
         return m.canaquiz_kind_slider();
       case 'poll':
         return m.canaquiz_kind_poll();
+      case 'word_cloud':
+        return m.canaquiz_kind_word_cloud();
       case 'slide':
         return m.canaquiz_kind_slide();
     }
@@ -376,6 +379,8 @@
               {m.canaquiz_item_add()}
             </Button>
           {/if}
+        {:else if q.kind === 'word_cloud'}
+          <p class="text-text-muted text-sm">{m.canaquiz_cloud_editor_hint()}</p>
         {:else if q.kind === 'typed_answer'}
           <p class="text-text-muted text-sm">{m.canaquiz_accepted_hint()}</p>
           {#each acceptedOf(q) as _text, j (j)}
@@ -421,7 +426,7 @@
 
         {#if q.kind !== 'slide'}
           <div class="grid grid-cols-2 gap-3">
-            {#if q.kind !== 'poll'}
+            {#if !(UNSCORED_KINDS as readonly string[]).includes(q.kind)}
               <Select
                 value={String(q.points)}
                 onValueChange={(v: string) => (q.points = Number(v))}

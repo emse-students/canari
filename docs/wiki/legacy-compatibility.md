@@ -2241,3 +2241,17 @@ SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
 
 **Removal.** Drop the `OR (user.campus = space.campus AND jsonb_path_exists(...))` branch of `isReaderSpaceSql` and the
 `: user.campus` fallback of `readerSpaces`; `reader-spaces.spec.ts` names both.
+
+## The association page in one read (2026-12-27)
+
+The reverse direction: a NEW client against an OLDER server. `getAssociationPageBySlug` calls
+`GET /api/associations/slug/:slug/page`, which an estate that predates it answers 404, the same shape as
+an unknown slug. There is no fallback to the four old reads; the client logs an accusing `[LEGACY] GET
+slug/:slug/page answered 404` line (`associations.page`) before the error surfaces as "not found", so
+a reading of that line on a given estate names the skew.
+
+**Retired when** one stable has shipped with the route and every estate serves it
+(`GET /api/associations/slug/<any slug>/page` answers 200 on production and dev).
+
+**Removal.** Delete the `catch` of `getAssociationPageBySlug` and its test `associationPage.legacy404.test.ts`.
+

@@ -70,7 +70,7 @@ import {
   seatRemovedLines,
   seatState,
 } from '../admitrows.mjs';
-import { GROUP_CREATION_NARRATION, PAGE_BOOT_NARRATION, REVOKED_SIGN_OUT_NARRATION, admissionMemberNarration, consoleLines, stripStamp } from '../watch.mjs';
+import { NEW_PERSON_NOT_BUILT, GROUP_CREATION_NARRATION, PAGE_BOOT_NARRATION, REVOKED_SIGN_OUT_NARRATION, admissionMemberNarration, consoleLines, stripStamp } from '../watch.mjs';
 import { answerAsk, awaitAsk } from './grouplink.mjs';
 import { spawnSync } from 'node:child_process';
 import { requireScript } from '../scriptpath.mjs';
@@ -348,7 +348,7 @@ try {
     memberLogs.push(...admissionMemberNarration(out.groups['ADM-12'].id, { admitted: true }));
   }
   const observers = await observersOf(seats, {
-    logs: { [MEMBER]: memberLogs, [SUBJECT]: [...REVOKED_SIGN_OUT_NARRATION, ...LEAF_REVOKED_WIPE_NARRATION] },
+    logs: { [MEMBER]: memberLogs, [SUBJECT]: [NEW_PERSON_NOT_BUILT, /^\[DISCOVERY\] Placeholder [0-9a-f]{8}… created\.$/, ...REVOKED_SIGN_OUT_NARRATION, ...LEAF_REVOKED_WIPE_NARRATION] },
     provoked: { [SUBJECT]: out.report?.records ?? [] },
     // THE REFUSALS THE ROW PROVOKES ON THE SUBJECT, and only those: the replayed commit (403); the
     // wiped page's refresh, its cookie gone with the origin (401); and the roster of the conversation

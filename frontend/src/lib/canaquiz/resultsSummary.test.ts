@@ -132,3 +132,39 @@ describe('summaryLines of a slider', () => {
     expect(lines).toContain('right 42 +-8');
   });
 });
+
+describe('summaryLines of a word cloud', () => {
+  it('lists each visible word with its count and the number hidden, never a hidden text', () => {
+    const cloud = {
+      questions: [
+        {
+          index: 0,
+          question: { kind: 'word_cloud', prompt: 'One word?', points: 0, timeLimitSec: 20 },
+          reveal: {
+            index: 0,
+            kind: 'word_cloud',
+            scored: false,
+            correct: null,
+            counts: [],
+            answered: 5,
+            correctCount: 0,
+            typed: [
+              { text: 'lundi', count: 3, correct: false },
+              { text: 'cafe', count: 1, correct: false },
+            ],
+            typedHidden: 1,
+          },
+        },
+      ],
+      ranking: [],
+      othersCount: 0,
+      hiddenPlayers: 0,
+      playerCount: 0,
+    } as unknown as GameResults;
+    const text = summaryLines(cloud, labels).map((l) => l.text);
+    expect(text).toContain('lundi (3)');
+    expect(text).toContain('cafe (1)');
+    expect(text).toContain('1 typed hidden');
+    expect(text.join('\n')).not.toContain('correct');
+  });
+});

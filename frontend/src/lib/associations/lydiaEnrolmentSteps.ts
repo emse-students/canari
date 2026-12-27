@@ -24,7 +24,10 @@ export interface LydiaEnrolmentStep {
 
 /** The pause a Lydia refusal or block put on a Business, with its date. */
 interface LydiaEnrolmentPause {
-  cause: Extract<LydiaReadinessCause, 'request-refused' | 'request-blocked'>;
+  cause: Extract<
+    LydiaReadinessCause,
+    'request-refused' | 'request-blocked' | 'request-key-invalid'
+  >;
   /** ISO instant of the readiness change. */
   at: string;
   /** Lydia's own sentence of the refusal (display only), null when none was recorded. */
@@ -77,7 +80,9 @@ export function lydiaEnrolmentView(
     linked &&
     !ready &&
     readiness &&
-    (readiness.cause === 'request-refused' || readiness.cause === 'request-blocked')
+    (readiness.cause === 'request-refused' ||
+      readiness.cause === 'request-blocked' ||
+      readiness.cause === 'request-key-invalid')
       ? { cause: readiness.cause, at: readiness.at, detail: readiness.detail ?? null }
       : null;
 

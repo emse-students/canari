@@ -18,7 +18,7 @@
    and asserts each is void when signed by a `web` device and leaves the chain as it was; a type 4 or
    `add-referent` or `genesis` or strong `add-device` carrying a `web` card is void. **Mutation: remove the
    rule (or add one type to an allowlist) and the test fails.** Dossier-level steps from a PC are accepted
-   (their own test). The first draft's test asserted the hazard and is gone.
+   (their own test).
 6. **The phone refuses**: a `pccard` whose platform is not `web`, a `pccard` of another account, a plain card
    in this gesture, and a `pccard` on the colleague screen.
 7. **The notice**: a type 12 admission yields "X a ajouté un ordinateur" on the referent's other devices and on
@@ -74,7 +74,7 @@ fails both (the ids differ). **Not yet covered**: the "type 12 bytes" clause wai
 and uses the platform byte; the vector's platform is `PLATFORM_WEB`, which slice 0 reuses, and the vector gains the type 12 entry
 in the PR that lands the second of the two slices.
 
-**Bundle**: `mls_wasm_bg.wasm` 2,895,017 (main) -> 2,883,000 bytes (-12,017), gzip 1,031,922 -> 1,029,593 (-2,329), re-measured after the review fixes (the first draft was +5,349 / +2,046; the by-value secret and the fixed platform removed code, and wasm-opt moves a few KB run to run), so the export costs nothing measurable.
+**Bundle**: the export cost nothing measurable (the wasm shrank by 12 KB after the review fixes).
 
 ## Slice 2 built (2026-12-24): the PC key store
 
@@ -162,13 +162,21 @@ Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`,
   claims, the phone posts, the PC reads twice, acknowledges, finds nothing) against a real Postgres; the round trip
   between a browser and a phone needs the screens, so it is slice 4's gate.
 
-## Slice 0: lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
+## Slice 0: lifetime caps: phones and PCs count apart
 
 The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
 phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, the root
 included (a PC is only ever self-added by type 12, so an exemption would protect nothing; each one come and gone
 still costs every dossier entries). Refused with its own code, `pcs`. The Rust core enforces neither cap (room is
 server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
-of the shared vectors. Raising or dropping the PC cap is a one-line change.
+of the shared vectors.
 
 The shared vectors file also carries `const platform_web` (tying the byte across Rust, the server and the frontend), a genesis with a web card, and an `active root` line.
+
+## Slice 4a built (2026-12-27): the pairing core
+
+`mls-core/src/vss/pairing.rs`, label `canari-vss-pair-v1`, no screen and no route calls it yet. `address(s)` and the AES-256-GCM key are the HKDF derivations of the design; `seal_anchor` / `open_anchor` carry `len(4) || head(32)` with a fresh nonce and the AAD `dispositif || PC id || lp(account)`; `accept_anchor` replays the PREFIX the head names and refuses a hash the served chain does not hold, a head beyond it, and a chain not admitting the PC. `read_pc_offer` is the phone's refusal list: not the `canari-vss-pccard` prefix, a platform that is not `web`, another account, an unserved dispositif, a card whose device did not consent. Tests: `vss::pairing_tests`, with a frozen anchor; mutations: drop the admission check, the account from the AAD, or reuse the address as the key.
+
+**Still to build, in this order**: the WASM exports and the browser client of the mailbox (claim, poll every 3 s, ack, discard `s` on the design's four signals); the Tauri command and the phone's scan and one confirmation; the PC QR screen; a browser backend of `referentSession` (the WASM does not yet mirror the Tauri commands), the largest part; the text changes; the e2e round trip. Gate: the bench PRF reading ([entry](../backlog.d/p2-pc-reading-before-opening.md)).
+
+**Notes for the next slices.** The phone posts up to four heads; the server picks the order, so the PC opens every message and takes the LONGEST one that `accept_anchor` accepts. The mailbox server PR must test claim-first: a post from an account that did not claim is 403. `accept_anchor` judges the PC at the anchored head only (a later removal is the caller's full replay).

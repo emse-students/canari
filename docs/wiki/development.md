@@ -388,7 +388,7 @@ built their tables), then `infrastructure/local/apply-local-migrations.sh`.
   into the rest of the session), a terminator of its own after each file (one without a final `;` cannot
   swallow the reset). The script refuses a `DOCKER_HOST`, a Docker context that is not local, and any
   compose project but `canari-local`. `local-migrations.test.sh` proves on a real PostgreSQL that seeded
-  rows survive a replay and that a second replay is a no-op.
+  rows survive a replay and that a second replay is a no-op. Outside CI it first runs `docker run --rm <pinned image> true` under a 30 s bound: a half-started Docker Desktop answers `docker info` yet never starts a container, which hung `make test-ci-scripts` for hours; the test now prints one `SKIP` line naming the missing prerequisite (CI never probes and never skips).
 - **What it cannot do, and what covers it.** The skipped files are the history: 071's `INSERT INTO spaces` is
   never replayed. `local-stack-up` therefore runs `make seed-local-spaces` after the replay:
   `infrastructure/local/spaces-seed-sql.mjs` prints migrations 247 (the campus and formation grid, WP-D1b)

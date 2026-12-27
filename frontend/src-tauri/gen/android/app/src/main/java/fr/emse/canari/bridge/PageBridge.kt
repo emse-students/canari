@@ -97,3 +97,11 @@ const val RINGER_EVENT = "canari:ringer"
  */
 fun answerScript(id: Int, nonce: Int, value: Boolean): String =
     "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$nonce,$value);"
+
+/**
+ * The same answer for a request whose reply is TEXT (`canariProcessExit.take`). The value is a JSON
+ * string literal ([JSONObject.quote]: quotes, backslashes and the line separators are escaped), never
+ * spliced raw, so a reply can never end the script early.
+ */
+fun answerScript(id: Int, nonce: Int, value: String): String =
+    "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$nonce,${JSONObject.quote(value)});"

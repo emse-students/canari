@@ -557,7 +557,10 @@
           Canari garde l'identifiant du responsable qui a accepté, à quel titre et la date. Un
           remboursement total retire ce que le paiement avait apporté (la cotisation, la place du
           formulaire), sauf une recharge du Cercle, dont le solde ne change pas. Aucune donnée
-          bancaire n'est reçue ni conservée par Canari. Les fichiers déposés dans un formulaire (par
+          bancaire n'est reçue ni conservée par Canari. Les réponses à un formulaire sont effacées
+          un an après la fermeture du formulaire (ou son archivage) ; le montant et la date d'un
+          paiement restent dans la comptabilité de l'association, sans les réponses ; un paiement ne
+          peut alors plus être remboursé depuis Canari. Les fichiers déposés dans un formulaire (par
           exemple un CV) sont lisibles par l'association qui l'a créé. Une image ajoutée à une
           question par l'auteur d'un formulaire est publique : quiconque a le lien du formulaire
           peut la voir, sans compte. Elle est effacée quand plus aucun formulaire ne l'affiche. Les
@@ -1572,7 +1575,10 @@
         subsister jusqu'à 14 jours dans les sauvegardes de la base, sous la forme de sa publication
         (titre, auteur, durée, commentaires), jamais de ses images ni de son son. Les images et le
         son des directs et des rediffusions ne sont jamais sauvegardés. Une sauvegarde n'est relue
-        que pour restaurer le service.
+        que pour restaurer le service, ou chaque nuit pour vérifier automatiquement qu'elle se
+        restaure : elle est alors déchargée dans une base jetable, sans réseau, supprimée aussitôt,
+        et aucune donnée n'en sort. La copie de la base envoyée hors du serveur de production est
+        chiffrée ; celle gardée sur le serveur ne l'est pas.
       </p>
     </div>
   </section>

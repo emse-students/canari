@@ -110,6 +110,7 @@ import {
   type LydiaReadinessCause,
   cleanLydiaRefusalDetail,
   isLydiaRefusalCause,
+  type LydiaRefusalCause,
 } from './lydia-readiness';
 import {
   HELD_BUSINESSES_SQL,
@@ -638,6 +639,9 @@ export const LYDIA_CASHIER_PHONE_PURPOSE = 'lydia-cashier-phone/v1';
 /** What a cashier phone must look like when stored: E.164, no French trunk `0`, as core-service validated it. */
 const E164_RE = /^\+(?!330)[1-9]\d{7,14}$/;
 
+/** The journal sentence of a readiness change that a key Lydia accepted made (display only). */
+export const LYDIA_KEY_VERIFIED_SENTENCE = 'key verified by Lydia';
+
 /** Where a readiness change came from, for its log line. */
 export interface LydiaReadinessRef {
   /** `shop`, `form`, `form-guest` (a refused request/do), `webhook` or `admin`. */
@@ -646,6 +650,12 @@ export interface LydiaReadinessRef {
   id?: string;
   /** The admin's id, for the journal of a manual validation. */
   actor?: string;
+  /**
+   * Set ONLY by a key Lydia accepted (`clearKeyRefusalAfterVerifiedKey`): the change may clear a
+   * `request-key-invalid` refusal and nothing else - checked under the holder's row lock, in the
+   * statement's own transaction - and the journal says the key was verified.
+   */
+  keyVerified?: true;
 }
 
 /** What `setLydiaReadiness` did. */
@@ -7388,6 +7398,13 @@ ${rejectionReason}`
     type Step =
       | { kind: 'none'; inFlight: boolean }
       | { kind: 'standby-refused'; associationId: string }
+      | { kind: 'key-held'; associationId: string; at: Date | string | null }
+      | {
+          kind: 'cause-moved';
+          associationId: string;
+          cause: LydiaReadinessCause | null;
+          at: Date | string | null;
+        }
       | {
           kind: 'standby-held';
           associationId: string;
@@ -7424,7 +7441,7 @@ ${rejectionReason}`
         );
       let holders = await selectHolders();
       let switched: { historicalWasReady: boolean; switchCount: number } | null = null;
-      if (holders.length === 0) {
+      if (holders.length === 0 && !ref.keyVerified) {
         // Not an ACTIVE Business: perhaps the standby of a bridge (lydia-account-bridge.ts).
         const standby = await this.standbyReadinessStep(manager, vendorToken, ready, cause, where);
         if (standby.kind === 'switched') {
@@ -7466,6 +7483,26 @@ ${rejectionReason}`
         return { kind: 'none', inFlight: n > 0 };
       }
       const [holder] = holders;
+      if (
+        ready &&
+        cause === 'webhook-validated' &&
+        !holder.ready &&
+        holder.cause === 'request-key-invalid'
+      ) {
+        // BUSINESS_VALIDATED answers "is the Business validated", never "is the stored key valid":
+        // it does not clear a key refusal (only a verified key does, `clearKeyRefusalAfterVerifiedKey`).
+        return { kind: 'key-held', associationId: holder.id, at: holder.at };
+      }
+      if (ref.keyVerified && (holder.ready || holder.cause !== 'request-key-invalid')) {
+        // The refusal this verified key was to clear is gone (another cause was written between the
+        // caller's read and this lock): a key proves a key, never anything else.
+        return {
+          kind: 'cause-moved',
+          associationId: holder.id,
+          cause: holder.cause,
+          at: holder.at,
+        };
+      }
       if (!ready && cause === 'request-refused') {
         const back = await this.switchBackOnRefusal(manager, holder, vendorToken, where);
         if (back) return { kind: 'switched-back', holder, ...back };
@@ -7508,7 +7545,7 @@ ${rejectionReason}`
                 : 'readiness-refused',
           result: cause,
           code: LYDIA_REFUSAL_CODES[cause] ?? null,
-          sentence: extra.sentence,
+          sentence: ref.keyVerified && ready ? LYDIA_KEY_VERIFIED_SENTENCE : extra.sentence,
           actor: cause === 'admin' ? (ref.actor ?? null) : null,
         });
       if (transitioned || cause === 'admin') await journal({ sentence: storedDetail });
@@ -7588,6 +7625,31 @@ ${rejectionReason}`
         kind: 'held-by-lydia',
         associationId: step.associationId,
         previousCause: step.cause,
+        previousAt: step.at ? new Date(step.at) : null,
+      };
+    }
+    if (step.kind === 'cause-moved') {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(step.associationId)}: a verified key found the ` +
+          `cause moved to ${step.cause ?? 'none'} before it could clear the key refusal - nothing written`
+      );
+      return {
+        kind: 'replay',
+        associationId: step.associationId,
+        previousCause: step.cause,
+        previousAt: step.at ? new Date(step.at) : null,
+      };
+    }
+    if (step.kind === 'key-held') {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(step.associationId)}: a BUSINESS_VALIDATED does NOT clear ` +
+          `the refusal of its payment credentials (request-key-invalid) - nothing written (${where}); ` +
+          `a key verified by Lydia clears it`
+      );
+      return {
+        kind: 'held-by-lydia',
+        associationId: step.associationId,
+        previousCause: 'request-key-invalid',
         previousAt: step.at ? new Date(step.at) : null,
       };
     }
@@ -7676,7 +7738,7 @@ ${rejectionReason}`
     } else {
       this.logger.error(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)} reverted: request/do answered ` +
-          `error ${cause === 'request-blocked' ? '2701' : '5'} (${where}); before: ${before}; ` +
+          `error ${LYDIA_REFUSAL_CODES[cause] ?? cause} (${where}); before: ${before}; ` +
           `${withheld} on-sale product(s) withheld; ${admins} global admin(s) told; ${notices}`
       );
     }
@@ -7772,7 +7834,8 @@ ${rejectionReason}`
     if (bridge.state === 'switched') return { kind: 'now-active' };
     if (!ready) {
       if (cause !== 'request-refused') {
-        // 2701 on the enrolled Business after a switch back: recorded on it, nothing re-issued.
+        // 2701 or 102 (request-blocked, request-key-invalid) on the enrolled Business after a switch
+        // back: recorded on it, nothing re-issued.
         await manager.query(
           `UPDATE lydia_account_bridges SET "standbyReadinessCause" = $2, "standbyReadinessAt" = now()
             WHERE "associationId" = $1`,
@@ -7793,9 +7856,7 @@ ${rejectionReason}`
       );
       return { kind: 'refused', associationId };
     }
-    const lydiaRefusedIt =
-      bridge.standbyReadinessCause === 'request-refused' ||
-      bridge.standbyReadinessCause === 'request-blocked';
+    const lydiaRefusedIt = isLydiaRefusalCause(bridge.standbyReadinessCause);
     if (lydiaRefusedIt && cause !== 'admin') {
       // Lydia itself answered error 5 or 2701 for this Business (a switch back, or a block recorded
       // on it since): an unsigned VALIDATED does not overrule Lydia - otherwise a stream of forged
@@ -8027,7 +8088,7 @@ ${rejectionReason}`
    */
   async revertLydiaReadinessAfterRefusal(
     vendorToken: string,
-    cause: 'request-refused' | 'request-blocked',
+    cause: LydiaRefusalCause,
     ref: LydiaReadinessRef,
     detail: string | null = null
   ): Promise<boolean> {
@@ -8038,6 +8099,52 @@ ${rejectionReason}`
       this.logger.error(
         `${LYDIA_READINESS_LOG_TAG} revert after ${cause} (${ref.path} ${sanitizeLog(ref.id ?? '')}) ` +
           `FAILED - the holder still reads ready: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Clears a refusal of an association's payment credentials once Lydia accepted a NEW key for its
+   * ACTIVE Business (an admin's replace, checked by core before it is stored): the one event that
+   * answers "is the stored key valid". Only a holder that is not ready with the cause
+   * `request-key-invalid` changes; any other state, and a pending or retired Business (whose token
+   * is not the active one), writes nothing - never a bridge switch. Marks it ready by `admin` with
+   * the acting admin, so the ordinary transition runs (products released, managers told). Never
+   * throws: the key is stored, and a failure here is an ERROR line.
+   */
+  async clearKeyRefusalAfterVerifiedKey(vendorToken: string, actor: string): Promise<boolean> {
+    this.logger.debug(
+      `${LYDIA_READINESS_LOG_TAG} verified key saved: looking for a key refusal to clear`
+    );
+    try {
+      const rows: Array<{ id: string }> = await this.assoRepo.query(
+        `SELECT id FROM associations
+          WHERE "lydiaAccountId" = $1 AND "lydiaOnboardingComplete" = false
+            AND "lydiaReadinessCause" = 'request-key-invalid'`,
+        [vendorToken]
+      );
+      if (rows.length > 1) {
+        this.logger.warn(
+          `${LYDIA_READINESS_LOG_TAG} ${rows.length} associations hold ONE vendor token and a key refusal - ` +
+            `nothing cleared (a verified key never guesses its holder)`
+        );
+      }
+      if (rows.length !== 1) return false;
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(rows[0].id)}: a key Lydia accepted clears ` +
+          `its request-key-invalid refusal`
+      );
+      const outcome = await this.setLydiaReadiness(vendorToken, true, 'admin', {
+        path: 'admin',
+        actor,
+        keyVerified: true,
+      });
+      return outcome.kind === 'transitioned';
+    } catch (err: unknown) {
+      this.logger.error(
+        `${LYDIA_READINESS_LOG_TAG} clearing a key refusal after a verified key FAILED - the holder ` +
+          `still reads not ready: ${err instanceof Error ? err.message : String(err)}`
       );
       return false;
     }

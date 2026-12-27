@@ -1315,8 +1315,8 @@ formulaire payant : retrouver qui a commandé").
 
 **Erasure and retention.** `submissions.guestEmail` is `kept` in `ACCOUNT_ERASURE_COVERAGE`: it is
 written only on rows with no account, so no account's erasure can reach it (the names are not
-account-shaped columns). They live as long as the answer - the submissions rule, which is still
-**none (OPEN)** in register row C8; a guest's own request is answered by hand, the row
+account-shaped columns). They live as long as the answer - the submissions rule: erased one year after
+the form closes ([forms-answer-retention](../../forms-answer-retention.md)); a guest's own request is answered by hand, the row
 anonymised rather than deleted ([data-subject-requests](../../compliance/data-subject-requests.md#a-guest-with-no-account-a-public-forms-answer-register-c8)).
 
 **Older clients (P3-4 of the review of #3096).** The export's word list gained `email` and `guest`

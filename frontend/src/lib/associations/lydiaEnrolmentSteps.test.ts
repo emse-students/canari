@@ -129,6 +129,22 @@ describe('lydiaEnrolmentView', () => {
     );
     expect(v.pause?.cause).toBe('request-blocked');
   });
+  it('paused after Lydia refused the payment credentials (102 / 103)', () => {
+    const v = lydiaEnrolmentView(
+      {
+        ...base,
+        lydiaAccountId: 'v',
+        responsable,
+        readiness: { cause: 'request-key-invalid', at: AT, detail: 'Token marchand invalide' },
+      },
+      false
+    );
+    expect(v.pause).toEqual({
+      cause: 'request-key-invalid',
+      at: AT,
+      detail: 'Token marchand invalide',
+    });
+  });
   it('active with a responsable: folded, no record prompt', () => {
     const v = lydiaEnrolmentView(
       { ...base, lydiaAccountId: 'v', lydiaOnboardingComplete: true, responsable },
