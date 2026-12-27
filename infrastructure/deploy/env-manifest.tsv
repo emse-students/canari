@@ -59,6 +59,8 @@
 #   host:NAME      a value the operator wrote on the host, carried over from the previous .env.
 #   var:NAME       a GitHub VARIABLE (not a secret) of the deploying environment, read under its bare
 #                  name in both estates: the lead flips a feature switch from GitHub, no host access.
+#                  For `=== '1'` switches ONLY: render-env.sh warns on any other value. Set it on the
+#                  ENVIRONMENT (`--env`), never at repository level, where it would reach both estates.
 #
 # Keep this file tab-separated. A space-separated line is a parse error, not a silent misread:
 # render-env.sh refuses a line whose column count is not 5.
