@@ -138,7 +138,7 @@ export function toRequestState(wire: unknown): RequestState {
 export const LYDIA_REQUEST_UUID_RE = /^[0-9a-f]{32}$/i;
 
 /**
- * The submissions that hold a seat on a form, as a TypeORM `where` (an OR of five rows).
+ * The submissions that hold a seat on a form, as a TypeORM `where` (an OR of six rows).
  *
  * A `pending` row holds one only while it is younger than the hold, and that is decided HERE, from
  * the row, so a count is right whether or not the expiry job has run. So does a `payment_due` row -
@@ -152,6 +152,8 @@ export function seatHoldingWhere(
 ): FindOptionsWhere<Submission>[] {
   return [
     { ...extra, formId, paymentStatus: 'paid' },
+    // The deposit of a payment in two times holds the seat, the balance unpaid (`form-instalments.ts`).
+    { ...extra, formId, paymentStatus: 'paid_deposit' },
     { ...extra, formId, paymentStatus: 'free' },
     livePendingWhere(formId, extra),
     { ...extra, formId, paymentStatus: 'pending_cash' },
@@ -187,7 +189,7 @@ export function pickShownAnswer<T extends { paymentStatus: string }>(
   newestFirst: readonly T[]
 ): T | undefined {
   const rank = (row: T) =>
-    SETTLED_PAYMENT_STATUSES.has(row.paymentStatus)
+    SETTLED_PAYMENT_STATUSES.has(row.paymentStatus) || row.paymentStatus === 'paid_deposit'
       ? 0
       : row.paymentStatus === 'pending' || row.paymentStatus === 'payment_due'
         ? 2
@@ -320,12 +322,13 @@ export async function countSeatsTaken(
   formId: string,
   exceptUserId?: string | null
 ): Promise<number> {
-  const answers = await manager.count(Submission, { where: seatHoldingWhere(formId) });
+  // The SUM of seats (migration 255, `seats-and-early-bird.ts`), never a count of rows.
+  const answers = (await manager.sum(Submission, 'seats', seatHoldingWhere(formId))) ?? 0;
   return answers + (await countLiveSeatHolds(manager, formId, exceptUserId));
 }
 
 /**
- * {@link seatHoldingWhere} as a SQL predicate over submissions aliased `alias`: the SAME five
+ * {@link seatHoldingWhere} as a SQL predicate over submissions aliased `alias`: the SAME six
  * branches and the same hold cutoff ({@link PENDING_HOLD_CUTOFF_SQL}), for the statements that
  * cannot use a TypeORM `where` (the event reminder's due scan reads the people a form registered).
  * ONE definition of "holds a seat" in two spellings; `seat-hold-sql.integration.spec.ts` runs both
@@ -333,7 +336,7 @@ export async function countSeatsTaken(
  * never user input.
  */
 export function seatHoldingSql(alias: string): string {
-  return `(${alias}."paymentStatus" IN ('paid', 'free', 'pending_cash')
+  return `(${alias}."paymentStatus" IN ('paid', 'paid_deposit', 'free', 'pending_cash')
     OR (${alias}."paymentStatus" IN ('pending', 'payment_due')
         AND ${alias}."paymentRequestedAt" > ${PENDING_HOLD_CUTOFF_SQL}))`;
 }

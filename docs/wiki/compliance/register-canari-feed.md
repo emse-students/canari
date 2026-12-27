@@ -108,7 +108,7 @@ one gesture). Two levels:
   only, never by the reader. `read_grant_readers` (migration 132) is the retired comment switch: no
   longer read or written since 2026-12-23; the account erasure still deletes the reader's row and
   anonymises `updated_by` while the table exists, and skips both once it is dropped
-  (existence-checked); its drop is a later held migration, planned apart; its past changes remain as
+  (existence-checked); its drop is the held migration social-service 253; its past changes remain as
   `cmt_show`/`cmt_hide` journal lines.
 - Suggestions (migrations 155, 159): `follow_suggestion_dismissals` (reader, kind person or
   association, target, when), `user_activity_settings` (the "share my activity" choice, only once

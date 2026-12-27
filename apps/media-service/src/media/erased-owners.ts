@@ -9,7 +9,7 @@
  * registering path reads, in the same synchronous run as the entry it would write.
  *
  * What is kept is a PSEUDONYM of the account id - an HMAC under a key derived from this service's
- * `JWT_SECRET` under its own label ({@link erasedOwnerKey}) - with the time of the latest erasure call: the record only has to answer "was this owner erased, and
+ * `MEDIA_ERASED_OWNER_SECRET` under its own label ({@link erasedOwnerKey}) - with the time of the latest erasure call: the record only has to answer "was this owner erased, and
  * when", which the keyed digest answers without the id.
  *
  * IT REFUSES ONLY WHAT DATES FROM BEFORE THAT CALL. `users.id` is the OIDC subject, and core lets
@@ -19,7 +19,7 @@
  * session's `createdAt` - so a person who came back is never refused.
  */
 import { createHmac } from 'crypto';
-import { HttpException, HttpStatus } from '@nestjs/common';
+import { HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { uploadSessionTtlMs } from './upload-session';
 
 /** The code of the refusal: a client branches on it, never on the message. */
@@ -42,29 +42,54 @@ export class OwnerErasedException extends HttpException {
   }
 }
 
-/** The label the record's key is derived under: no other use of `JWT_SECRET` computes this MAC. */
+/** The label the record's key is derived under: no other use of the secret computes this MAC. */
 export const ERASED_OWNER_KEY_LABEL = 'canari/media/erased-owner/v1';
+
+/** The environment variable holding this service's own erased-owner secret. */
+export const ERASED_OWNER_SECRET_ENV = 'MEDIA_ERASED_OWNER_SECRET';
+
+/**
+ * The boot check: refuses a service with no erased-owner secret, since every upload ledger row is
+ * keyed with it and every upload would otherwise answer 500 in its own section.
+ *
+ * @throws Error when the secret is unset or empty
+ */
+export function requireErasedOwnerSecret(env: NodeJS.ProcessEnv = process.env): void {
+  if (!env[ERASED_OWNER_SECRET_ENV]) {
+    new Logger('ErasedOwners').error(
+      `[erased-owners] ${ERASED_OWNER_SECRET_ENV} is unset: refusing to start`
+    );
+    throw new Error(
+      `${ERASED_OWNER_SECRET_ENV} is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start`
+    );
+  }
+}
 
 /** The derived key, computed once per secret value (a test may change the secret). */
 let derived: { secret: string; key: Buffer } | undefined;
 
 /**
  * The key the record is held under: HMAC-SHA256 of the account id under a key DERIVED from
- * `JWT_SECRET` under {@link ERASED_OWNER_KEY_LABEL} - a pseudonym. Never the secret itself: a key
- * signs one kind of thing only (domain separation, as core's `deriveRestoreChallengeKey`), and
- * the raw secret already signs the access tokens.
+ * `MEDIA_ERASED_OWNER_SECRET` under {@link ERASED_OWNER_KEY_LABEL} - a pseudonym. A key signs one
+ * kind of thing only (domain separation, as core's `deriveRestoreChallengeKey`). A plain digest of
+ * an id guessable from the school's directory would be an identifier.
  *
- * Why derived from THAT secret: the record exists to refuse credentials minted before an erasure,
- * and every one of them is signed with it. Rotating it voids every such credential at once, so the
- * records it makes unreadable have nothing left to refuse - the two lifetimes cannot disagree. A
- * plain digest of an id guessable from the school's directory would be an identifier.
+ * Why its OWN secret (2026-12-26, [access-token-keys](docs/wiki/access-token-keys.md)): until then the
+ * key came from the platform's `JWT_SECRET`, which a break-in at any service holding it could read.
+ * A rotation of THIS secret makes every record written before it unreadable (an erased owner's
+ * mark is forgotten), so it is rotated only on purpose, and a record is kept for 24 hours, not
+ * for ever ({@link erasedOwnerKeptMs}): the gap a rotation opens closes with the oldest record.
  *
- * @throws Error when `JWT_SECRET` is unset - this service's misconfiguration, which also refuses
- *   every user request (`MediaController.verifyToken`)
+ * @throws Error when `MEDIA_ERASED_OWNER_SECRET` is unset - this service's misconfiguration, refused
+ *   at boot ({@link requireErasedOwnerSecret})
  */
 export function erasedOwnerKey(ownerId: string): string {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error('JWT_SECRET is not configured: no erased-owner record can be keyed');
+  const secret = process.env[ERASED_OWNER_SECRET_ENV];
+  if (!secret) {
+    throw new Error(
+      `${ERASED_OWNER_SECRET_ENV} is not configured: no erased-owner record can be keyed`
+    );
+  }
   if (derived?.secret !== secret) {
     derived = {
       secret,

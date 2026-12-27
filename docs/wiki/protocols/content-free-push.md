@@ -623,26 +623,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 Android beyond FCM (UnifiedPush with a self-hosted distributor) stays out of this design: it is an
 install on the shared host, so the host owner's written agreement comes first (backlog entry).
 
-## A reaction push from a native app used to go to the app itself (fixed 2026-12-11)
 
-`notifyReaction` called `apiFetch('/api/mls/notify-reaction')` with a relative url. On the web that is same-origin and worked; on Android (`http://tauri.localhost`) and iOS (`tauri://localhost`) it resolved against the local asset server, which answers 200 (SPA fallback) in a few ms, so the client logged a success while no request reached nginx or the controller. Every reaction push in production therefore came from a web reactor. The call now uses `deliveryUrl()`, and `apiFetch` throws `RelativeApiUrlError` (and logs an error naming the url) for any url without a scheme, so the class cannot recur silently. Test: `apiFetch.test.ts` and `chat/reactionNotify.test.ts`.
+## Where the rest went
 
-## G6 passed: production stays on `push_mode = wake` for good (read 2026-12-24)
-
-The 7-day production measure of the wake (G6), counted as `woken - served - foreground` (the app in front receives the frame over its socket and fetches nothing, so it is delivered), read by the lead, read-only, on `push_delivery_daily` (`message/visible`, kinds `wake` and `wake_device`), 2026-12-17 to 12-23, the 7 clean days after the device reports existed:
-
-- **android:** woken 1054, served 1029, foreground 25; per day `woken - served - foreground` = 3, -1, 0, 0, -1, -1, 0. The total is 0; summing only the positive days gives 3 of 1054 (0.28 %), under the 1 % rule on every one of the 7 days.
-- **ios, read apart (12-21 to 12-23):** woken 510, served 499, gone 7, so 4 unfetched (0.8 %).
-
-Decision (lead, charter principle 1 first): G6 PASSES and production stays on `wake`. The two early gaps (2026-12-15 and 12-16, 2.9 % naive) were the day `1.11.1` deployed, before the device reports existed ([as measured](content-free-push-wp-w4.md)). The corrected measure stays the one to read after any change of the wake path.
-
-## 12. Every push in wake mode (owner, 2026-12-24)
-
-**Decision:** all pushes go to wake mode, salons and social (posts, comments, mentions) included, on Android and iOS, so Google and Apple see no content and the preview stays identical for the user ([decisions](../decisions/2026-12-24/hardening-decisions-of-2026-12-24.md), item f). **What the code already did, read 2026-12-24:** both locks of section 8 cover every `sendPushToUser` push (`envelopesForWake`), both clients declare version 2 (`PUSH_WAKE_DECLARED`), and the preview comes from the envelope fetch, so nothing was left to build for a current client.
-
-**What this change built:**
-
-- **A new estate is born in `wake`**: migration 054 sets the column default to `wake`, core's `DEFAULT_ROW` and the entity agree, and chat-delivery reads an absent row as `wake` (the value the row is created with, still accused once at ERROR). The existing rows are untouched: production and dev keep what the admin picker holds, and `/admin/platform` still reverts to `full` at once.
-- **The retirement readings are one file**: `tools/read-only-sql/push-wake-floor.sql` holds the section 8.1 token count, the day-by-day share of sends that still left in full (read from `push_delivery_daily`, `accepted - woken`, so it survives a deploy where the log grep did not) and the G6 query with the `foreground` term.
-
-**What stays, and why (the full path is NOT removed).** A device below version 2 is sent the full push, and that population is not few: on 2026-12-22 the production rows were android 86 at version 1 (below the `1.12.0` floor, still registering because the floor is enforced in the client only) against 77 at version 2, and ios 165 at version 0 against 65 at version 2. Removing the builders now would silence those devices, so WP-W7 waits for the two readings of section 8.1 on seven consecutive days, run with the file above. The rings stay ids-only (N2).
+The reaction-push fix, the G6 reading, section 12 (every push in wake mode) and section 13 (the switch is gone) live in [the December 2026 page](content-free-push-2026-12.md).

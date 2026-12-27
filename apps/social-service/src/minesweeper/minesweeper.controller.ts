@@ -19,6 +19,7 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
 import { DeclareAchievementDto } from './dto/declare-achievement.dto';
+import { RecordMinesweeperLossDto } from './dto/record-minesweeper-loss.dto';
 import { StartMinesweeperDto } from './dto/start-minesweeper.dto';
 import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
@@ -149,6 +150,18 @@ export class MinesweeperController {
       dto.challengeId
     );
     return { achievements: describeUnlocked(out.achievements, localeOf(acceptLanguage)) };
+  }
+
+  /**
+   * The summary of a ranked game the caller lost or left (owner, 2026-12-26): a duration, the cells opened, the mines
+   * found and the flags put - never the moves. Idempotent on the challenge id; bounded per user. It only ever adds to
+   * the caller's own totals: no rank, no score and no other member's view reads it.
+   */
+  @Post('losses')
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: DECLARE_PER_MINUTE, ttl: 60_000 } })
+  recordLoss(@Headers('x-user-id') userId: string, @Body() dto: RecordMinesweeperLossDto) {
+    return this.playerService.recordLoss(userId, dto);
   }
 
   /** The caller's earned achievements and the COUNT of locked secrets (never their names). */

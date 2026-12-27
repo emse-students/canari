@@ -145,6 +145,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
   'minesweeper_medal_prefs.userId': { action: 'delete' },
+  'minesweeper_loss_summaries.userId': { action: 'delete' },
   // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
   // An account erased in between is owed nothing: the row goes with it.
   'external_notice_outbox.userId': { action: 'delete' },
@@ -174,8 +175,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   ),
   'document_reviewer_grants.userId': { action: 'delete' },
   'read_grants.user_id': { action: 'delete' },
-  // The named reader's switch "voit les commentaires" (migration 132): theirs, gone with them.
-  'read_grant_readers.user_id': { action: 'delete' },
   // The claim already turned the legacy row into a `user_tags` row (deleted above); what is left is
   // the name it was matched on, which is the last nominative trace.
   'legacy_cotisations.claimedByUserId': { action: 'delete' },
@@ -249,6 +248,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // no account (a guest, an anonymous form) names nobody this erasure knows, and is not reached.
   'submissions.respondentIdentity': { action: 'anonymise', via: 'userId' },
   'submissions.paymentSettledBy': { action: 'anonymise' },
+  // The names of the OTHER guests a member typed for their seats (migration 255): third parties' names
+  // kept with the member's answer, so they go with the account; the seat count stays (`seats`).
+  'submissions.seatNames': { action: 'delete', via: 'userId' },
+  // A manager's review of an answer (migration 252, `answer-review.ts`) is ABOUT the person who
+  // answered, so it goes with their account, answer by answer; the manager who wrote it is
+  // anonymised when THEY are erased (`reviewedBy`), the memo staying the form's.
+  'submissions.reviewStatus': { action: 'delete', via: 'userId' },
+  'submissions.reviewNote': { action: 'delete', via: 'userId' },
+  'submissions.reviewedAt': { action: 'delete', via: 'userId' },
+  'submissions.reviewedBy': { action: 'anonymise' },
   'forms.ownerId': { action: 'anonymise' },
   // A quiz (migration 207) is kept for its association or its players' results, like a form: its
   // owner becomes `[deleted]` and the row stays.
@@ -323,7 +332,6 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'content_reports.reviewedBy': { action: 'anonymise' },
   'content_reports.reportedUserId': { action: 'anonymise' },
   'read_grants.granted_by': { action: 'anonymise' },
-  'read_grant_readers.updated_by': { action: 'anonymise' },
   // WP-PIN (migration 127): a pin is the space's promotion, not the pinner's - it stays, unsigned.
   'post_space_pins.pinned_by': { action: 'anonymise' },
   'read_grant_journal.user_id': { action: 'anonymise' },
@@ -946,6 +954,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'minesweeper_achievements',
     sql: `DELETE FROM minesweeper_achievements WHERE "userId" = $1`,
   },
+  {
+    label: 'minesweeper_loss_summaries',
+    sql: `DELETE FROM minesweeper_loss_summaries WHERE "userId" = $1`,
+  },
   { label: 'minesweeper_scores', sql: `DELETE FROM minesweeper_scores WHERE "userId" = $1` },
   {
     label: 'minesweeper_challenges',
@@ -1067,7 +1079,13 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // The answers go, the row stays: it is a seat the form counted and, when paid, a payment record.
   {
     label: 'submissions',
-    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL WHERE "userId" = $1`,
+    sql: `UPDATE submissions SET "userId" = NULL, answers = '{}'::jsonb, "respondentIdentity" = NULL, "seatNames" = NULL,
+           "reviewStatus" = NULL, "reviewNote" = NULL, "reviewedAt" = NULL, "reviewedBy" = NULL
+           WHERE "userId" = $1`,
+  },
+  {
+    label: 'submissions_reviewed_by',
+    sql: `UPDATE submissions SET "reviewedBy" = $2 WHERE "reviewedBy" = $1`,
   },
   {
     label: 'submissions_settled_by',

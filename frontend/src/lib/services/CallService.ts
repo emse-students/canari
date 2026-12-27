@@ -2901,8 +2901,12 @@ export class CallService {
       let detail = '';
       try {
         detail = (await res.text()).slice(0, 200);
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.d(
+          'CallService',
+          'ICE servers error body unreadable - the status line below carries the failure',
+          error
+        );
       }
       appendLog(`[Call] ICE servers HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
       // Typed like the other setup steps: the kill switch (`CALLS_DISABLED`) is an answer the reader

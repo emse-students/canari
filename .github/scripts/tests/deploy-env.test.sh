@@ -52,6 +52,10 @@ dev_env() {
     DEV_JWT_SECRET=devjwt \
     DEV_ACCESS_TOKEN_PUBLIC_KEY=devpub \
     DEV_ACCESS_TOKEN_SIGNING_KEY=devsign \
+    DEV_CANAQUIZ_GUEST_TOKEN_SECRET=dev-canaquiz_guest_token_secret \
+    DEV_MEDIA_ERASED_OWNER_SECRET=dev-media_erased_owner_secret \
+    DEV_USAGE_KEY_SECRET=dev-usage_key_secret \
+    DEV_VSS_WORK_SECRET=dev-vss_work_secret \
     DEV_AUTHENTIK_URL=https://auth.dev \
     DEV_AUTHENTIK_CLIENT_ID=devcid \
     DEV_AUTHENTIK_CLIENT_SECRET=devcsec \
@@ -79,6 +83,10 @@ prod_env() {
     JWT_SECRET=prodjwt \
     ACCESS_TOKEN_PUBLIC_KEY=prodpub \
     ACCESS_TOKEN_SIGNING_KEY=prodsign \
+    CANAQUIZ_GUEST_TOKEN_SECRET=prod-canaquiz_guest_token_secret \
+    MEDIA_ERASED_OWNER_SECRET=prod-media_erased_owner_secret \
+    USAGE_KEY_SECRET=prod-usage_key_secret \
+    VSS_WORK_SECRET=prod-vss_work_secret \
     AUTHENTIK_URL=https://auth.prod \
     AUTHENTIK_CLIENT_ID=prodcid \
     AUTHENTIK_CLIENT_SECRET=prodcsec \
@@ -99,8 +107,7 @@ prod_env() {
     LIVE_KEY_ENCRYPTION_SECRET=p11-0123456789abcdef0123456789abcde \
     AVATAR_TOKEN_SECRET=p12-0123456789abcdef0123456789abcde \
     SCHOOL_MAIL_DIGEST_KEY=p13-0123456789abcdef0123456789abcde \
-    LYDIA_ENV=production \
-    LYDIA_PROVIDER_PRIVATE_TOKEN=test-provider-private-token
+    LYDIA_ENV=production
 }
 
 # Run the renderer with an explicit environment built from the lines on stdin.
@@ -977,22 +984,16 @@ fi
 printf '\nthe decisions the user took are locked, not merely documented\n'
 # ═════════════════════════════════════════════════════════════════════════════
 
-# LYDIA REACHES DEV (2026-10-04), AND ONLY AS A SANDBOX: the credentials are Lydia's homologation
-# pair, rendered from the DEV_ secrets, and dev's compose PINS the homologation base URL as a literal.
+# LYDIA REACHES DEV AS A SANDBOX ONLY (2026-10-04): dev's compose PINS the homologation base URL as a
+# literal. The Provider pair is no environment variable any more (2026-12-23): it lives in the
+# database, managed on Admin > Plateforme, so no manifest row names it.
 for key in LYDIA_PROVIDER_TOKEN LYDIA_PROVIDER_PRIVATE_TOKEN; do
-  if [ "$(manifest_field "$key" 3)" = "warn" ]; then
-    pass "$key is rendered in dev"
+  if [ -z "$(manifest_field "$key" 1)" ]; then
+    pass "$key is no manifest row: the Provider pair is read from the database"
   else
-    fail "$key is not rendered in dev - a Lydia onboarding cannot be tried there"
+    fail "$key is back in the manifest - the Provider pair lives in the vault, nothing may read it from the environment"
   fi
 done
-# The Provider private token signs `business/addcashier` (enrolment lot 2, the Responsable step):
-# production without it cannot finish an enrolment, so the render refuses the deploy instead.
-if [ "$(manifest_field LYDIA_PROVIDER_PRIVATE_TOKEN 2)" = "required" ]; then
-  pass "LYDIA_PROVIDER_PRIVATE_TOKEN is required in production"
-else
-  fail "LYDIA_PROVIDER_PRIVATE_TOKEN is not required in production - a Responsable could never be added"
-fi
 if grep -qE '^      LYDIA_ENV: homologation$' infrastructure/docker-compose.dev.yml; then
   pass "dev pins LYDIA_ENV=homologation as a literal, so it can never address Lydia's production"
 else

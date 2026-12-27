@@ -66,6 +66,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: string;
     paymentMethod: string | null;
     totalPaid: number;
+    seats?: number;
     paymentRequestedAt: Date;
     createdAt: Date;
     stripeSessionId?: string | null;
@@ -92,6 +93,11 @@ describe('FormsService - the seat a pending payment holds', () => {
     cashExpiresAt?: Date | null;
     cashReminderDueAt?: Date | null;
     cashReminderNotifiedAt?: Date | null;
+    /** The deposit frozen with the answer (migration 256) and where its two payments stand. */
+    depositCents?: number | null;
+    depositPaidAt?: Date | null;
+    balanceRequestedAt?: Date | null;
+    balancePaidAt?: Date | null;
   };
   type Flag = 'cotisationGrantedAt' | 'purchaseRecordedAt' | 'organiserNotifiedAt';
   /** What a payment resume writes when it reopens a released answer (`resumePayment`). */
@@ -108,6 +114,8 @@ describe('FormsService - the seat a pending payment holds', () => {
   function makeStore(opts: {
     maxSubmissions: number | null;
     rows: Row[];
+    /** The seats one answer may take (G-SEATS); default 1. */
+    maxSeatsPerAnswer?: number;
     basePrice?: number;
     allowMultipleSubmissions?: boolean;
     /** `lydia` reaches the fake core below; `disabled` stops a paid submit after its transaction. */
@@ -133,11 +141,15 @@ describe('FormsService - the seat a pending payment holds', () => {
     allowOnlinePayment?: boolean;
     /** An anonymous form (it takes no money); default false. */
     anonymous?: boolean;
+    /** The deposit per seat of a payment in two times (G-DEPOSIT); default none. */
+    depositCents?: number | null;
   }) {
     let now = T0;
     // A seeded row naming a request was issued to the form's Business ('vendor'), as `submit` writes.
     const rows: Row[] = opts.rows.map((row) => ({
       lydiaVendorToken: row.stripeSessionId || row.paymentRequestId ? 'vendor' : null,
+      // One seat, as every answer before migration 255 (the column is never null).
+      seats: 1,
       ...row,
     }));
     let nextId = 0;
@@ -145,6 +157,8 @@ describe('FormsService - the seat a pending payment holds', () => {
       id: 'f1',
       title: 'Gala',
       maxSubmissions: opts.maxSubmissions,
+      maxSeatsPerAnswer: opts.maxSeatsPerAnswer ?? 1,
+      depositCents: opts.depositCents ?? null,
       associationId: 'asso1',
       grantsCotisation: opts.grantsCotisation ?? true,
       cotisationVariantKey: null,
@@ -295,6 +309,15 @@ describe('FormsService - the seat a pending payment holds', () => {
         async ({ where }: { where: Record<string, unknown>[] }) =>
           rows.filter((r) => matches(r, where)).length
       ),
+      // The seats counted by SUM (migration 255): a row with no `seats` is one seat.
+      sum: jest.fn(async (_column: string, where: Record<string, unknown>[]) =>
+        rows.filter((r) => matches(r, where)).reduce((n, r) => n + ((r as any).seats ?? 1), 0)
+      ),
+      // The widest party of a status (`assertCapacityHoldsWaitingParties`); null when none.
+      maximum: jest.fn(async (_column: string, where: Record<string, unknown>) => {
+        const seats = rows.filter((r) => matches(r, [where])).map((r) => (r as any).seats ?? 1);
+        return seats.length > 0 ? Math.max(...seats) : null;
+      }),
       find: jest.fn(async ({ where }: { where: Record<string, unknown>[] }) => {
         return rows
           .filter((r) => matches(r, where))
@@ -449,6 +472,12 @@ describe('FormsService - the seat a pending payment holds', () => {
               await roundTrip();
               return rows.filter((r) => matches(r, where)).length;
             },
+            sum: async (_entity: unknown, _column: string, where: Record<string, unknown>[]) => {
+              await roundTrip();
+              return rows
+                .filter((r) => matches(r, where))
+                .reduce((n, r) => n + ((r as any).seats ?? 1), 0);
+            },
             create: (_entity: unknown, values: Partial<Row>) => ({ ...values }),
             save: async (row: Row) => {
               await roundTrip();
@@ -459,6 +488,7 @@ describe('FormsService - the seat a pending payment holds', () => {
                   id: `new${++nextId}`,
                   paymentRequestedAt: now,
                   createdAt: now,
+                  seats: row.seats ?? 1,
                 };
                 rows.push(inserted);
                 return { ...inserted };
@@ -650,6 +680,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       transitions,
       claims,
       form,
+      formRepoMock: formRepo,
       advance: (ms: number) => (now = new Date(now.getTime() + ms)),
     };
   }
@@ -664,6 +695,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: 'pending',
     paymentMethod: null,
     totalPaid: 1500,
+    seats: 1,
     paymentRequestedAt: T0,
     createdAt: ago(10 * HOLD_MS),
     cotisationGrantedAt: null,
@@ -698,7 +730,76 @@ describe('FormsService - the seat a pending payment holds', () => {
     it('counts every other seat-holding state whatever its age', () => {
       const branches = seatHoldingWhere('f1').map((clause) => clause.paymentStatus);
       // `payment_due`: a waiting answer promoted on a paid form, held by the online hold (waitlist.ts).
-      expect(branches).toEqual(['paid', 'free', 'pending', 'pending_cash', 'payment_due']);
+      expect(branches).toEqual([
+        'paid',
+        'paid_deposit',
+        'free',
+        'pending',
+        'pending_cash',
+        'payment_due',
+      ]);
+    });
+  });
+
+  describe('a party judged against the form as it is under the lock', () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `Guest ${i + 1}`);
+
+    it('refuses seats the capacity no longer holds, though the form read before the transaction allowed them', async () => {
+      const { service, rows, form, formRepoMock } = makeStore({
+        maxSubmissions: 10,
+        maxSeatsPerAnswer: 10,
+        rows: [],
+      });
+      // The read made before the transaction (stale) said 10; a save lowered the capacity to 5 since.
+      const stale = { ...form };
+      formRepoMock.findOne.mockImplementation(async () => ({ ...stale }));
+      form.maxSubmissions = 5;
+      form.maxSeatsPerAnswer = 5;
+      await expect(
+        service.submit('f1', { userId: 'u1', answers: {}, seats: 8, seatNames: names(7) } as any)
+      ).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_INVALID' }),
+        })
+      );
+      expect(rows).toHaveLength(0);
+    });
+
+    it('still takes a party the form holds', async () => {
+      const { service, rows } = makeStore({ maxSubmissions: 10, maxSeatsPerAnswer: 10, rows: [] });
+      await service.submit('f1', {
+        userId: 'u1',
+        answers: {},
+        seats: 3,
+        seatNames: names(2),
+      } as any);
+      expect(rows.map((r) => r.seats)).toEqual([3]);
+    });
+  });
+
+  describe('a capacity under a waiting party', () => {
+    it('is refused (400 FORM_SEATS_CONFIG): that party could never fit and would block the line', async () => {
+      const { service } = makeStore({
+        maxSubmissions: 8,
+        rows: [row({ id: 'w', paymentStatus: 'waiting', seats: 6 } as any)],
+      });
+      const manager = {
+        maximum: (_entity: unknown, column: string, where: Record<string, unknown>) =>
+          (service as any).submissionRepo.maximum(column, where),
+      };
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 4)
+      ).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_CONFIG' }),
+        })
+      );
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 6)
+      ).resolves.toBeUndefined();
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', null)
+      ).resolves.toBeUndefined();
     });
   });
 
@@ -4838,6 +4939,82 @@ describe('FormsService - the seat a pending payment holds', () => {
       jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
       await service.submit('f1', { userId: 'u1', answers: {} } as any).catch(() => undefined);
       expect(associationsService.revertLydiaReadinessAfterRefusal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a payment in two times at the send (G-DEPOSIT, form-instalments.ts)', () => {
+    const plan = (over: Partial<Parameters<typeof makeStore>[0]> = {}) =>
+      makeStore({
+        maxSubmissions: 10,
+        basePrice: 10000,
+        depositCents: 3000,
+        grantsCotisation: false,
+        provider: 'lydia',
+        rows: [],
+        ...over,
+      });
+    const asked = (core: ReturnType<typeof makeStore>['core']) =>
+      core.calls
+        .filter((c) => c.route === 'create-checkout-session')
+        .map((c) => c.body.lineItems[0].price_data.unit_amount);
+
+    it('asks the DEPOSIT at the send and freezes it, with the whole total, on the row', async () => {
+      const { service, rows, core } = plan();
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([3000]);
+      expect(rows[0]).toMatchObject({
+        totalPaid: 10000,
+        depositCents: 3000,
+        paymentStatus: 'pending',
+      });
+    });
+
+    it('multiplies the deposit by the seats, as the total', async () => {
+      const { service, rows, core } = plan({ maxSeatsPerAnswer: 3 });
+      await service.submit('f1', {
+        userId: 'u1',
+        answers: {},
+        seats: 2,
+        seatNames: ['Guest'],
+      } as any);
+      expect(asked(core)).toEqual([6000]);
+      expect(rows[0]).toMatchObject({ totalPaid: 20000, depositCents: 6000 });
+    });
+
+    it('asks the whole total, with no deposit on the row, when the plan would leave a part under the minimum', async () => {
+      const { service, rows, core } = plan({ basePrice: 3049 });
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([3049]);
+      expect(rows[0].depositCents).toBeNull();
+    });
+
+    it('is untouched on a form with no plan', async () => {
+      const { service, rows, core } = plan({ depositCents: null });
+      await service.submit('f1', { userId: 'u1', answers: {} } as any);
+      expect(asked(core)).toEqual([10000]);
+      expect(rows[0].depositCents).toBeNull();
+    });
+
+    it('resumes with the deposit FROZEN on the answer, never the form as edited since', async () => {
+      const { service, core, form } = plan({
+        rows: [
+          row({
+            id: 'ans',
+            paymentStatus: 'expired',
+            paymentRequestedAt: ago(2 * HOLD_MS),
+            paymentRequestId: '555',
+            stripeSessionId: 'uuid-old',
+            lines: null,
+            priceLockedItemIds: [],
+            totalPaid: 10000,
+            depositCents: 3000,
+          }),
+        ],
+      });
+      core.cancelAnswer = 'cancelled';
+      form.depositCents = 9000;
+      await service.resumePayment('ans', 'u1', { payerEmail: 'payer@example.org' });
+      expect(asked(core)).toEqual([3000]);
     });
   });
 });

@@ -1001,6 +1001,36 @@ describe('LydiaPaymentProvider.addBusinessHolder - the Responsable (lot 2)', () 
     });
   });
 
+  it.each(['444', '102', '103', '3'])(
+    'the private token measure: error %s is logged as ONE line with the endpoint and the code only',
+    async (providerCode) => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'x' } });
+      await withKey()
+        .addBusinessHolder('asso-1', 'vendor-1', PHONE)
+        .catch(() => undefined);
+      const lines = log.mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.includes('[LYDIA-PRIVATE-TOKEN-CHECK]'));
+      expect(lines).toEqual([
+        `[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered ${providerCode}`,
+      ]);
+      expect(lines.join('')).not.toContain(PRIVATE);
+      expect(lines.join('')).not.toContain(PHONE);
+    }
+  );
+
+  it('the private token measure: an accepted add (error 0) is logged too', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    mockedAxios.post
+      .mockResolvedValueOnce({ data: { error: '0' } })
+      .mockResolvedValueOnce({ data: { error: '0', data: allRights } });
+    await withKey().addBusinessHolder('asso-1', 'vendor-1', PHONE);
+    expect(
+      log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('PRIVATE-TOKEN-CHECK'))
+    ).toContain('[LYDIA-PRIVATE-TOKEN-CHECK] business/addcashier answered 0');
+  });
+
   it('an HTML 500 or no answer is 503 LYDIA_UNREACHABLE (a retry is safe)', async () => {
     mockedAxios.post.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 500'), {

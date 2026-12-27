@@ -33,6 +33,7 @@
       count === 1
         ? m.canaquiz_results_typed_hidden_one()
         : m.canaquiz_results_typed_hidden({ count }),
+    sliderRight: (value, margin) => m.canaquiz_results_slider_right({ value, margin }),
     points: (points) => m.canaquiz_results_points({ points }),
     hiddenName: m.canaquiz_game_name_hidden(),
   });

@@ -47,9 +47,11 @@ Merged (#195, 2026-11-29) and deployed (v1.5.0, 2026-12-03). Owed, by the lead: 
 
 What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection)) did not do:
 
-- Hide Canari's profile-photo invite when MiGallery refuses the person. NOT closable from Canari alone: the invite's server gate (`HelpSeenService.profilePhotoPromptEligible`) reads Canari's own profile, while MiGallery's refusal is `alumniGateAdmits` over MiConnect facts Canari does not store (posts, the cotisant read, the `acces-migallery` group); a promo-only guess would hide the invite from an alumnus the gallery lets in. Needs the handoff reader's facts (`MiconnectReaderClient`) behind one cached call, then a test per rule case of `libs/contracts/alumni-access.json`.
 - The same texts in MiGallery, Sky and Le Cercle (their own repositories), and Alumnforce's SAML promo attribute.
-- A push (not only the bell row) for `alumni_merge_done`: needs its native content key on Android and iOS (a sentence in each push table, [decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)), so it ships with a pre-release read on both phones; `notification-category.ts` keeps `null` until then.
+
+### P2 - Read the `alumni_merge_done` push on the Mi 9T (the iOS reading is deferred)
+
+Built with its native keys on both platforms (compiled only by the store builds). Lead reading, on the next alpha installed on the Mi 9T, a test account that is the TARGET of a merge row closed on dev (a reversible dev write): ONE push "Comptes rattachés" (no name) rings; its tap opens `/notifications`, where the "alumni merge done" row sits; a build below `1.12.4` gets no push (the floor). **iOS**: deferred to the next alpha once the bench iPhone is back (owner's standing rule: Android suffices); the NSE and `canari_push.mm` mappings are read on a device then. Delete this entry once the Android leg is read (and open an iOS-only line if the iPhone leg is still owed).
 
 ### P3 - the Alumni e-mail in the Canari directory
 

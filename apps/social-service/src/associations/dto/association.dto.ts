@@ -435,7 +435,39 @@ export class CreateAssociationCalendarEventDto {
   participantLimit?: number;
 }
 
+/** What an owed event edit was written from (`assertEventEditBase`): only the fields it changes. */
+export class EventEditBaseDto {
+  @IsString()
+  @IsOptional()
+  @MaxLength(200)
+  title?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(4000)
+  description?: string | null;
+
+  @IsDateString()
+  @IsOptional()
+  startsAt?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateString()
+  endsAt?: string | null;
+
+  @IsOptional()
+  @IsEnum(AssociationCalendarEventKind)
+  kind?: AssociationCalendarEventKind;
+}
+
 export class UpdateAssociationCalendarEventDto {
+  /** What an owed (offline) edit started from; an event no longer that is a 409 `EVENT_EDIT_STALE`. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EventEditBaseDto)
+  base?: EventEditBaseDto;
+
   @IsString()
   @IsOptional()
   @MaxLength(200)

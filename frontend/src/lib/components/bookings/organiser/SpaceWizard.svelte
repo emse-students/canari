@@ -14,6 +14,7 @@
   import WeekPainter from './WeekPainter.svelte';
   import TemplatePicker from './TemplatePicker.svelte';
   import { createSpace } from '$lib/bookings/api';
+  import { showToast } from '$lib/stores/toast.svelte';
   import { describeBookingRefusal } from '$lib/bookings/refusals';
   import {
     lineProblem,
@@ -263,7 +264,7 @@
     creating = true;
     error = '';
     try {
-      const { id } = await createSpace(
+      const { id, hoursSaved } = await createSpace(
         payload.name,
         ownerId,
         { lines: payload.lines, exceptions: [] },
@@ -273,6 +274,7 @@
         'BOOKINGS',
         `space created by the wizard id=${id.slice(0, 8)} mode=${draft.slotMode} lines=${payload.lines.length}`
       );
+      if (!hoursSaved) showToast(m.bookings_wizard_hours_not_saved(), 'error');
       onCreated(id);
     } catch (e) {
       error = describeBookingRefusal(e, m.bookings_tab_create_button());

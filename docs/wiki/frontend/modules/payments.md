@@ -957,7 +957,7 @@ member and their phone in E.164:
    the admin's clear button is drawn whenever EITHER marker is set, linked or not.
 2. **`business/addcashier`** (`LydiaPaymentProvider.addBusinessHolder`): the 13 rights as a JSON array
    of names, `notify=yes` (Lydia sends the SMS), the signature over the URL-ENCODED values with
-   `LYDIA_PROVIDER_PRIVATE_TOKEN` (REQUIRED in production since this lot). Then the rights are READ
+   the Provider private token (read from the vault, pasted on Admin > Plateforme). Then the rights are READ
    BACK (`business/getpermission`): anything short of all 13 is `LYDIA_CASHIER_RIGHTS_INCOMPLETE`,
    never counted as confirmed. **Once the add has answered, every later failure is "added,
    unconfirmed"** (`LydiaCashierAddedUnconfirmedException`, the original status kept): Lydia holds a

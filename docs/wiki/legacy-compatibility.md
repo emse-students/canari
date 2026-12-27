@@ -47,6 +47,15 @@ but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionServ
 `1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
 **Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
 
+### The call-answer and checkpoint-skip fields of `/api/version`, published as constants (2026-12-26)
+
+The platform switches `call_answer_unlock_mode` and `checkpoint_skip_mode` are gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)),
+but `GET /api/version` still answers `callAnswerUnlock: { mode: 'on' }` and `checkpointSkip: { mode: 'on' }`
+(`VersionService`), because every build that introduced them reads an absent or unknown value as `off`: a phone would
+stop answering a call under the keypad and stop deferring its MLS checkpoint. **The last client that reads them is
+`1.12.3`** (the build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete both
+fields from `VersionService` and its test.
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor
@@ -410,6 +419,7 @@ REST: those rows need a count, then a migration.
 | Reaction push keeps wire type `social` + a generic `body` (`notify-reaction`; had no entry here) | clients knowing `reaction: 'true'` (2026-08-15) | version YES (`v0.14.0`) | none | server + Kotlin dispatch | NOT removed, same iOS-alert question as the row above |
 | Post `images` field (in and out, `posts.service.ts`; had no entry here) | clients sending `media` | not established | `posts.images` is the column itself | DTO + normaliser | NOT removed: the client switch is undated; find it before judging |
 | Pre-MLS send path + `queued_message.content` | log silence (`LEGACY_CONTENT_PATH`/`_ROW`), dated 2026-11-19 | not a version question | none | none | **Dropped by held migration chat-delivery 244 once applied**, after the unmapping (#5326, 2026-12-24) reached `prod-released` (`v1.12.3`) and dev served it; production held 0 rows with `content` set out of 75070. **Rollback floor, for good: no image older than `v1.12.3` may serve** (it names the column in every queue INSERT and SELECT). Gate: `migration-drop-column.test.mjs`. The row goes once 244 has shipped to production |
+| `read_grant_readers` table (the retired per-reader "voit les commentaires" switch, migration 132) | switch retired by the owner 2026-12-23; nothing reads or writes it since 1.12.2, the erasure guard (`ifTable`, #5274) ships in `v1.12.3` | version YES (`v1.12.3`) | the table (rows are destroyed; the journal lines `cmt_show`/`cmt_hide` stay) | none | **Dropped by held migration social-service 253 once applied.** Rollback floor, for good: no image older than `v1.12.3` (dev: `v1.12.3-alpha.4`) may serve. The row goes once 253 has run on production; the `ifTable` guards, the classification and coverage entries in `account-erasure.ts` go in a LATER pull request |
 | Graine v1 reader | 0 unsigned rows | NO | 373 rows (2026-10-14; re-read 2026-11-14: unchanged, newest 2026-10-09, 0 unsigned rows written since) | - | revisit 2027-10-13 |
 | `read_receipt` (both entries), `remove_reaction`, `pin`/`unpin` undated, no `sender_device_id` | live peers (met) AND archive retention | live YES (floor `1.12.0`); archive NO until 2027-02-14 (the trim runs per write, a quiet key lives up to 90 days past its last write) | Redis history streams | per entry | live branches REMOVED 2026-12-24, replay branches re-dated 2027-02-14 ([diary](#2026-12-24---the-live-branches-of-four-shims-removed-the-replay-branches-stand-until-2027-02-14)); `message_id` stays, premise refuted |
 | Refresh cookie on `tauri://localhost` | floor AND a desktop measurement | floor YES, measurement NO | none | - | unchanged |
@@ -456,6 +466,20 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
+
+**What:** `/api/ws` still accepts the access token in `?token=` (and the `canari_ws_token` cookie), beside the
+single-use `?ticket=` a client that has the mint sends instead ([socket ticket](services/socket-ticket.md)). Builds
+without the mint send the token; a build with it sends the token only when the mint failed.
+**Target date: 2027-02-01 (an estimate, moved by the floor, never by the calendar).**
+**Removal:** once `minClientVersion` is at the first release carrying the client mint (read from
+`GET /api/version` on both estates, never inferred; [the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)) AND the gateway's
+`canari:ws-credential:query_token:<day>` counters ([socket ticket](services/socket-ticket.md#the-measured-number)) have
+fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `socket_token` read the cookie only on `/api/ws` and answer a `?token=`
+401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
+server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the mail relay and
+call socket carry tickets too). Not built: the refusal is dated, not written.
+
 ### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
@@ -476,6 +500,17 @@ of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and 
 call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make
 `ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
 `p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
+
+### The first hours inside the space creation (2026-12-26, removal at the floor carrying the two-call creation)
+
+**What:** `POST bookings/spaces` still accepts `availability` (`LegacyCreateAvailabilityDto`: at most 200 lines
+and 50 closures, written in the creation's transaction). A current client creates the space bare and sets the
+hours with `PUT resources/:id/availability`, so the creation body flattens to at most 1000 leaves
+(`request-body-leaves.spec.ts`, the `CreateSpaceDto` debt is gone from the baseline). **Who needs it:** the creation
+wizard of every build before the first stable carrying this change; it sent the hours inside the creation, packed.
+**Removal condition:** `minClientVersion` passes that stable; then delete `LegacyCreateAvailabilityDto`, the
+`availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
+`CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
 
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 
@@ -1082,7 +1117,7 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
 
 **`event_reminder` (2026-12-24)**: the reminder before an agenda event a person took part in, bell row and push key `social_event_reminder` (category `events`), floor `1.12.4` (`EVENT_REMINDER_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-24/event-participation-and-reminders.md)).
 
-**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row from floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) and, since 2026-12-26, a push key `social_alumni_merge_done` with its own floor `1.12.4` (`ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION`: a build below it is skipped by chat-delivery, never shown an unknown key) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
 
 **`association_request_pending` and `association_request_decided` (owner, 2026-12-24)**: a student's association request told to its BDE's managers, and its answer to the requester, bell rows only (no push key), floor `1.12.4` (`ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION`) ([association-creation-requests](association-creation-requests.md#notices-bell-rows-no-push)).
 
@@ -1388,6 +1423,16 @@ made exclusive on the server - today a `pending` row withdrawn from Redis is sti
 (2) a CLIENT FLOOR - `minClientVersion` at least the first release carrying D2/D3 (`1.6.7` at the
 earliest; read it from `gh release list` and the merge commit). Then the constant flips to `true` in its own one-line pull request, and once a later floor is
 reached the constant and its two reads go.
+
+### 2026-12-26 - groups marked with the conversation kind are held back until every client advertises the capability
+
+**Site:** `frontend/mls-core/src/conversation_kind.rs` (`leaf_capabilities`, `CONVERSATION_KIND_EXTENSION_TYPE`).
+**Shim (decided by the lead, 2026-12-26):** openmls refuses a Welcome, a commit path and an Update whose leaf capabilities do
+not list a group-context extension the group carries, so a marked group cannot be joined by a client without the capability.
+Phase 1 (every new KeyPackage and external-join leaf lists the type) ships in `1.12.4`; phase 2 (creating marked groups) is NOT built.
+**The gate is a constant:** `CONVERSATION_KIND_MARKER_OPEN = false` in `frontend/mls-core/src/conversation_kind.rs`, read by `create_group` through `new_group_extensions` (a test pins that a new group carries no group-context extension while it is `false`; open without phase 2 built, it refuses). **It flips only when all three hold:** (1) the server's minimum client version is at or above the first version shipping phase 1 (read it from `gh release list`); (2) a MEASURED ZERO of key packages lacking the type, read from the `key package census` load line, whose tail now reads `N without the kind type` (`key_package_census_at`, `without_kind`), on every bench device, plus the count over the served rows, run read-only by the lead: `cd tools/key-package-kind-census && set -o pipefail; psql -q -v ON_ERROR_STOP=1 -At -F "$(printf '\t')" -f served-packages.sql | bun census.mjs` (see its README: it parses each served package's leaf capabilities, prints counts only, requires a trailer count per kind that matches what it parsed, and exits 0 only on a ZERO). A device also reminds its OWN published one-time pool once: when the server still lists a package lacking the type, `reconcilePublishedKeyPackages` purges the pool through `republishKeyMaterial` and mints a fresh one (`remintLegacyOneTimePool`), so the pool turns over on the next connection after the upgrade rather than after 84 days; (3) the server stops serving packages lacking the capability. A creation that still meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place ([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
+
+**Removal condition of the remint (2026-12-26):** delete `remintLegacyOneTimePool`, `keyPackageListsConversationKind` (mls-core, mls-wasm, the Tauri command) and the census tool once phase 2 has shipped and the census read ZERO on the served rows twice, a week apart: after that no served package can lack the type, and a package minted by an old client is filtered by the server (decision 2).
 
 ### No date yet - a bare `userId` MLS credential, written by builds before 2026-07-24
 
@@ -2138,11 +2183,17 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 **Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
 stores serve it; then delete the route and its method, with its specs, and this entry.
 
+### 2026-12-25 - `push.mode` in `GET /api/version`, constant `wake`
+
+**Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
+**Built (2026-12-26):** the privacy page renders a fixed wake sentence and no longer reads `push.mode` ([content-free-push section 14](protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)); it ships in `1.12.4`.
+**Removal condition:** `minClientVersion` at or above `1.12.4`; then delete the field and its test.
+
 ### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
 
 **What:** a series is one event row with a rule ([calendar-recurrence](frontend/modules/calendar-recurrence.md)). `GET calendar/feed` and `GET associations/:id/events` expand it into one row per session only when the request says `?occurrences=1`; without it they serve the FIRST live session of the window as an ordinary event of that id (`next` mode, `calendar-series-read.ts`). **What an old app does:** it never asks, so it sees a recurring event as a single event on its next date, with no duplicate id (a keyed list refuses duplicates) and no field it must understand; it cannot see the other sessions and has no "Repeat" block. **What it does when it edits one:** it resubmits every field it read, so its `startsAt` is the NEXT session, not the series start. A PATCH on a stored series that carries no `recurrence` therefore changes the TEXT only: its dates and the rule are left alone and logged (`applyCalendarEventUpdate`, test "an old client PATCH on a series"); a new client always sends `recurrence` on a stored series. The month sheets of an old editor and `GET calendar/events/:eventId` without `?occurrence` also serve `next`. The `.ics` export is a standard RRULE and needs nothing from the app. **Removal:** when `minClientVersion` is at or above the first stable carrying the "Repeat" block (`1.12.4`, floor rule above), `?occurrences=1` becomes the default, the `next` mode and the `seriesModeOf` opt-in are deleted from the two routes and `calendar-series-read.ts`, and the spec of that mode with them.
 
 ### 2026-12-24 - the full push path, for a device below `wakeVersion` 2 (WP-W7)
 
-**Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`), the `legacyTitle` / `legacyBody` shim and `platform_config.push_mode = 'full'` in chat-delivery; every send takes them for a token below the version its wake needs.
-**Not retired (decided 2026-12-24, the owner's every-push-in-wake decision):** the 2026-12-22 production counts were android 86 at version 1 and ios 165 at version 0, against 77 and 65 at version 2, and the floor reaches only the client. **Removal condition:** both readings of [content-free-push section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) hold, written dated below, run with `tools/read-only-sql/push-wake-floor.sql`; then WP-W7 deletes the builders, the shim and the switch.
+**Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`) and the `legacyTitle` / `legacyBody` shim in chat-delivery; every send takes them for a token below the version its wake needs (`wakeVersion` under 1 for an MLS frame, under 2 for an envelope), and for no other. **The estate switch is gone (2026-12-25):** `platform_config.push_mode` is read by nothing, `GET /api/version` publishes `push.mode` as the constant `wake` for the builds that render the privacy policy from it, and the admin picker is removed (the column drops in a held migration with this entry).
+**Not retired (decided 2026-12-24, the owner's every-push-in-wake decision):** the 2026-12-22 production counts were android 86 at version 1 and ios 165 at version 0, against 77 and 65 at version 2, and the floor reaches only the client. **Removal condition:** both readings of [content-free-push section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) hold, written dated below, run with `tools/read-only-sql/push-wake-floor.sql`; then WP-W7 deletes the builders, the shim, the `push.mode` constant and the column.

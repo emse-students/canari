@@ -159,6 +159,8 @@ if (routeMap && tokenMap && refererMap) {
       // address with an account. The bare route and a longer path stay.
       ['/api/ws?userId=u1&token=eyJSECRET.abc&deviceId=d1', '/api/ws?query-redacted'],
       ['/api/ws?token=eyJSECRET', '/api/ws?query-redacted'],
+      // A single-use ticket (docs/wiki/services/socket-ticket.md) rides the same query, so it goes with it.
+      ['/api/ws?device_id=d1&ticket=eyJSECRET', '/api/ws?query-redacted'],
       ['/api/ws?%75serId=u1', '/api/ws?query-redacted'],
       ['/api/ws', '/api/ws'],
       ['/api/ws/?userId=u1&token=eyJSECRET', '/api/ws?query-redacted'],

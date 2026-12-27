@@ -47,29 +47,14 @@ impl MlsManager {
         &self,
         group_info_bytes: &[u8],
     ) -> Result<ExternalJoinStanding, MlsError> {
-        let info = match MlsMessageIn::tls_deserialize(&mut &group_info_bytes[..]) {
-            Ok(msg_in) => match msg_in.extract() {
-                MlsMessageBodyIn::GroupInfo(gi) => gi,
-                _ => return Err(MlsError::InvalidData),
-            },
-            Err(_) => return Err(MlsError::InvalidData),
-        };
-        let Some(tree) = info.extensions().ratchet_tree() else {
-            log::warn!(
-                "[EXTERNAL_JOIN] the served GroupInfo carries no ratchet tree - nothing to read"
-            );
-            return Err(MlsError::InvalidData);
-        };
+        let leaves = served_tree_identities(group_info_bytes)?;
         let own = String::from_utf8_lossy(self.credential.identity()).to_string();
         let mut sibling = false;
-        for leaf in tree.ratchet_tree().leaves() {
-            let Ok(identity) = crate::members::credential_identity(leaf.credential()) else {
-                continue;
-            };
-            if crate::device_trust::same_identity(&identity, &own) {
+        for identity in leaves.iter().flatten() {
+            if crate::device_trust::same_identity(identity, &own) {
                 return Ok(ExternalJoinStanding::OwnLeaf);
             }
-            sibling |= crate::device_trust::same_user(&identity, &own);
+            sibling |= crate::device_trust::same_user(identity, &own);
         }
         // Said by the caller, which logs the standing with the group it is for (`externalJoin`).
         Ok(if sibling {
@@ -77,6 +62,25 @@ impl MlsManager {
         } else {
             ExternalJoinStanding::NoLeafOfUser
         })
+    }
+
+    /// Every leaf's credential identity (`userId:deviceId`) in the tree of a served GroupInfo, in leaf
+    /// order, read BEFORE anything is built: the facts "Mes notes" is decided on, so a group the
+    /// server merely LABELLED self is never joined unless every leaf is this account's. A leaf whose
+    /// credential cannot be read is reported as the empty string, which names no user and so can
+    /// never pass for this account's (`treeIsOnlyUser`, `leafIdentity.ts`).
+    ///
+    /// Read off the unverified tree, like [`Self::external_join_standing`]: this only decides whether
+    /// an honest device builds a commit at all; the commit itself is verified by OpenMLS. Changes no
+    /// state and touches no key.
+    pub fn external_join_tree_identities(
+        &self,
+        group_info_bytes: &[u8],
+    ) -> Result<Vec<String>, MlsError> {
+        Ok(served_tree_identities(group_info_bytes)?
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect())
     }
 
     /// Join a group via an external commit, using a GroupInfo served by the delivery service. Builds
@@ -137,7 +141,7 @@ impl MlsManager {
         // explicit ratchet_tree needed. The builder API replaces the deprecated
         // join_by_external_commit (OpenMLS >= 0.7.1).
         let leaf_node_parameters = LeafNodeParameters::builder()
-            .with_capabilities(Capabilities::default())
+            .with_capabilities(crate::conversation_kind::leaf_capabilities(false))
             .with_extensions(Extensions::default())
             .build();
 
@@ -268,16 +272,28 @@ impl MlsManager {
         // refuses the Welcome sent to repair it - the two paths out of a missing group, closed by
         // one member who stopped running. Fixing only the path whose failure was observed would
         // have left the other to be found the same way, by reading somebody's console.
-        let mut join_builder =
-            StagedWelcome::build_from_welcome(&self.provider, &group_config, welcome.clone())
-                .map_err(|e| {
-                    MlsError::OpenMls(format!(
-                        "Join error (welcome): {:?} [n_secrets={}]",
-                        e,
-                        welcome.secrets().len()
-                    ))
-                })?
-                .skip_lifetime_validation();
+        let built =
+            StagedWelcome::build_from_welcome(&self.provider, &group_config, welcome.clone());
+        // openmls (0.9.2, `new_from_welcome` -> `keys_for_welcome`) deletes the one-time private
+        // bundle the Welcome was addressed to INSIDE `build_from_welcome`, before the checks that can
+        // still refuse it (HPKE decrypt, PSKs, GroupInfo decrypt, capabilities, ciphersuite). A
+        // consumed KeyPackage never serves again, so the snapshot cache must hear of the deletion
+        // whatever the outcome, or `save_state` returns a snapshot still holding the dead bundle and
+        // a reload resurrects it for 84 days. Over-invalidating only costs a rebuild.
+        log::debug!(
+            "process_welcome: build_from_welcome answered ({}); the snapshot is marked stale (a bundle may have been consumed)",
+            if built.is_ok() { "ok" } else { "refused" }
+        );
+        self.mark_state_dirty();
+        let mut join_builder = built
+            .map_err(|e| {
+                MlsError::OpenMls(format!(
+                    "Join error (welcome): {:?} [n_secrets={}]",
+                    e,
+                    welcome.secrets().len()
+                ))
+            })?
+            .skip_lifetime_validation();
         if let Some(rt) = ratchet_tree {
             join_builder = join_builder.with_ratchet_tree(rt);
         }
@@ -387,6 +403,30 @@ impl MlsManager {
 
         Ok(group_id)
     }
+}
+
+/// The credential identity of every leaf of the ratchet tree a served GroupInfo carries, in leaf
+/// order (`None` for a leaf whose credential cannot be read). The one parse behind
+/// [`MlsManager::external_join_standing`] and [`MlsManager::external_join_tree_identities`].
+fn served_tree_identities(group_info_bytes: &[u8]) -> Result<Vec<Option<String>>, MlsError> {
+    let info = match MlsMessageIn::tls_deserialize(&mut &group_info_bytes[..]) {
+        Ok(msg_in) => match msg_in.extract() {
+            MlsMessageBodyIn::GroupInfo(gi) => gi,
+            _ => return Err(MlsError::InvalidData),
+        },
+        Err(_) => return Err(MlsError::InvalidData),
+    };
+    let Some(tree) = info.extensions().ratchet_tree() else {
+        log::warn!(
+            "[EXTERNAL_JOIN] the served GroupInfo carries no ratchet tree - nothing to read"
+        );
+        return Err(MlsError::InvalidData);
+    };
+    Ok(tree
+        .ratchet_tree()
+        .leaves()
+        .map(|leaf| crate::members::credential_identity(leaf.credential()).ok())
+        .collect())
 }
 
 /// What an external commit would bring into a group, read off the tree of the GroupInfo it is built

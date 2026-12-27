@@ -353,7 +353,7 @@ release. **That is what makes a rollback real**: production is deployed by `--ta
 exists for every service, so re-running an old release's `Deploy to Production Server` puts THAT
 release back. It used to deploy `latest`, and v0.16.1's rerun redeployed v0.16.4 while passing twenty
 steps (2026-09-06). `release-chain.test.sh` pins the pair; the GHCR prune keeps 30 pushes.
-A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe. **Rollback floor for chat-delivery (migration 244, `queued_message.content` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.6) still names the column in every queue INSERT and SELECT, and those fail once 244 has run.
+A rollback does not revert a migration the newer release applied: read it before rolling back across one. **Rollback floor for social-service (migration 213, `submissions.email` dropped)**: an image older than 1.10.1 still names the column and its submission inserts fail once 213 has run; the last good release, 1.10.2, is safe. **Rollback floor for chat-delivery (migration 244, `queued_message.content` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.6) still names the column in every queue INSERT and SELECT, and those fail once 244 has run. **Rollback floor for social-service (migration 253, `read_grant_readers` dropped)**: an image older than 1.12.3 (on dev, older than 1.12.3-alpha.4) still runs `DELETE FROM`/`UPDATE read_grant_readers` in the account-erasure transaction, so every erasure aborts once 253 has run; images before 1.12.2 also read it.
 **Nor does it take MiConnect back**: its step runs first and finds authentik NEWER than the old
 release's pin. Production's stable passes `--newer keep`, so it keeps it (`keep-newer`: a warning
 naming both versions, the `.env` line set to the running tag, the checks on the running version,
@@ -3862,7 +3862,7 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
 install` with recommends. One image stays root BY NAME in its allowlist, with its reason, and
 the entry fails once it gains a `USER`: the nginx frontend (port 80). media-service moved to `USER bun` on 2026-12-20:
-its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
+it mounts no volume (the read-only `media_meta` of the legacy index was removed 2026-12-26) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 

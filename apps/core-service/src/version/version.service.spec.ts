@@ -19,10 +19,10 @@ describe('VersionService', () => {
       maintenanceMessage: null,
       callsMode: 'audio',
       livesMode: 'on',
-      checkpointSkipMode: 'on',
-      callAnswerUnlockMode: 'on',
+      // The two removed switches' dead columns: nothing may read them any more.
+      checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       mailMode: 'on',
-      pushMode: 'wake',
       groupCallsMode: 'mesh',
       callRelay: 'none',
       retentionReelDays: 365,
@@ -51,13 +51,13 @@ describe('VersionService', () => {
     expect(out.lives).toEqual({ mode: 'on' });
   });
 
-  it('publishes the checkpoint-skip switch, which the client alone enforces on its own durability', async () => {
+  it('keeps publishing the removed checkpoint-skip switch as the constant on, whatever the dead column holds (legacy shim)', async () => {
     const out = await service.getVersion();
 
     expect(out.checkpointSkip).toEqual({ mode: 'on' });
   });
 
-  it('publishes the call-answer switch, which the client alone enforces on its own lock screen', async () => {
+  it('keeps publishing the removed call-answer switch as the constant on, whatever the dead column holds (legacy shim)', async () => {
     const out = await service.getVersion();
 
     expect(out.callAnswerUnlock).toEqual({ mode: 'on' });
@@ -75,7 +75,7 @@ describe('VersionService', () => {
     expect(out.mail).toEqual({ mode: 'on' });
   });
 
-  it('publishes the push switch, which the privacy policy renders (content-free push, reading 5)', async () => {
+  it('publishes push.mode as the constant wake, which the privacy policy renders (no switch since 2026-12-24)', async () => {
     const out = await service.getVersion();
 
     expect(out.push).toEqual({ mode: 'wake' });

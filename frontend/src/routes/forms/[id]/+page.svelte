@@ -25,6 +25,7 @@
     editFormAnswer,
     getMyEditableAnswers,
     resumeSubmissionPayment,
+    payBalance,
     leaveWaitlist,
     holdSeat,
     releaseSeatHold,
@@ -68,6 +69,16 @@
     optionModifierOf,
   } from '$lib/forms/fillPricing';
   import { appliedTierLabels, isProductGrid } from '$lib/forms/productGridFill';
+  import {
+    earlyBirdPercentNow,
+    partyPayload,
+    partyReady,
+    partyTotal,
+    seatsAllowed,
+    SOLO,
+    type Party,
+  } from '$lib/forms/seats';
+  import SeatsPicker from '$lib/components/forms/SeatsPicker.svelte';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { formatFormOpensAt, formOpensAtIso } from '$lib/posts/postComposerDraft';
   import {
@@ -246,7 +257,7 @@
   /** The server says the pending answer's open request can be settled by a retry (`check`). */
   let openRetryable = $state(false);
   /** Which send the payer's e-mail prompt is for: a new answer, or the resume of the released one. */
-  let payerPromptFor = $state<'submit' | 'resume'>('submit');
+  let payerPromptFor = $state<'submit' | 'resume' | 'balance'>('submit');
   /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
   let resumePromptTarget = $state<string | null>(null);
   let formFull = $state(false);
@@ -776,8 +787,15 @@
     );
   }
 
+  /** The seats this answer takes and the guests' names (G-SEATS): one seat, no guest, by default. */
+  let party = $state<Party>(SOLO);
+  /** The seats the form lets an answer take: the picker is drawn above one. */
+  const seatsMax = $derived(form ? seatsAllowed(form) : 1);
+  /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
+  const earlyBirdNow = $derived(form ? earlyBirdPercentNow(form, Date.now()) : null);
+
   function calculateTotal(): number {
-    return form ? price.total : 0;
+    return form ? partyTotal(price.total, party.seats, earlyBirdNow) : 0;
   }
 
   /** The answer as the send would carry it: what a test of the send was run on. */
@@ -1179,6 +1197,12 @@
       return;
     }
 
+    if (!partyReady(party)) {
+      Log.d('FormView', 'send held back: a guest has no name');
+      error = m.form_seats_names_missing();
+      return;
+    }
+
     // Lydia's request/do needs the payer's address and Canari stores none, so the payer types it.
     const total = calculateTotal();
     const paysOnline = total > 0 && !(form.allowCashPayment && paymentMethodChoice === 'cash');
@@ -1194,6 +1218,7 @@
       const res = await submitFormService(form.id, {
         ...(payerEmail ? { payerEmail } : {}),
         answers: visibleAnswers(visibleItems, selections),
+        ...partyPayload(party),
         ...declaredPayload(askedDeclared, declared),
         // What the notice above showed as joined to this answer: the server joins only that.
         announcedFields: joinedAccountFields(form.respondentFields),
@@ -1470,6 +1495,8 @@
 
   /** The caller's answer is a promoted one whose payment is owed: paid through the resume. */
   const paymentDue = $derived(ownStatus === PAYMENT_DUE_STATUS);
+  /** The answer paid in two times whose deposit landed: its seat is held and the balance is owed. */
+  const DEPOSIT_PAID_STATUS = 'paid_deposit';
 
   /**
    * THE CALLER LEAVES THE WAITING LIST: their waiting answer is deleted, and the page reads the
@@ -1595,6 +1622,61 @@
       } catch (err) {
         console.warn(
           `[FormView] re-reading the answer after a refused resume failed status=${refusalStatus(err) ?? 'transport'}`,
+          err
+        );
+      }
+    } finally {
+      submitting = false;
+    }
+  }
+
+  /**
+   * PAYS THE BALANCE of the caller's answer paid in two times (G-DEPOSIT): a new Lydia request for
+   * what the deposit left, handed to Lydia like a checkout. The amount is the server's, never
+   * computed here; a refusal is worded from its code and the answer is read again.
+   */
+  async function payOwnBalance(payerEmail?: string): Promise<void> {
+    const targetId = ownSubmissionId;
+    if (!form || !targetId || submitting) return;
+    Log.d('FormView', `pay the balance of ${targetId}`);
+    if (!payerEmail && activePaymentProvider.current === 'lydia') {
+      payerPromptFor = 'balance';
+      askingPayerEmail = true;
+      return;
+    }
+    error = '';
+    submitting = true;
+    const formShown = form.id;
+    try {
+      const { formCheckoutCallbacks } = await import('$lib/utils/checkoutCallbacks');
+      const res = await payBalance(targetId, {
+        ...(payerEmail ? { payerEmail } : {}),
+        ...formCheckoutCallbacks(),
+      });
+      if (res.checkoutUrl) {
+        Log.d('FormView', 'balance handed to Lydia, the answer waits for the return');
+        paymentRetry = null;
+        submitted = true;
+        paymentPending = true;
+        ownStatus = null;
+        watchCheckout(res.submissionId, res.checkoutUrl);
+        await navigateToPayerPage(res.checkoutUrl);
+      } else {
+        Log.d('FormView', `balance answered without a checkout (alreadyPaid=${!!res.alreadyPaid})`);
+        submitted = true;
+        successMessage = m.form_view_submission_already_paid();
+      }
+    } catch (e: unknown) {
+      Log.d('FormView', `balance refused status=${refusalStatus(e) ?? 'transport'}`);
+      win.adopt(e);
+      error = formSubmitRefusalMessage(e, m.form_balance_pay_failed());
+      try {
+        const check = await checkSubmission(formShown);
+        if (form?.id !== formShown) return;
+        ownStatus = check.hasSubmitted ? (check.paymentStatus ?? null) : null;
+      } catch (err) {
+        console.warn(
+          `[FormView] re-reading the answer after a refused balance failed status=${refusalStatus(err) ?? 'transport'}`,
           err
         );
       }
@@ -1913,6 +1995,7 @@
     onSubmit={(email) => {
       askingPayerEmail = false;
       if (payerPromptFor === 'resume') void resumePayment(email, resumePromptTarget ?? undefined);
+      else if (payerPromptFor === 'balance') void payOwnBalance(email);
       else void handleSubmit(email);
       payerPromptFor = 'submit';
     }}
@@ -2240,6 +2323,33 @@
       </div>
     {/if}
 
+    <!-- ── Paid in two times (G-DEPOSIT): the deposit holds the seat, the balance is asked here ── -->
+    {#if ownStatus === DEPOSIT_PAID_STATUS && ownSubmissionId}
+      <div
+        class="border-cn-border mb-4 flex flex-col gap-3 rounded-2xl border bg-(--cn-surface) px-5 py-4 sm:flex-row sm:items-center"
+        role="status"
+        data-testid="form-balance-due"
+      >
+        <div class="min-w-0 flex-1">
+          <p class="text-text-main font-semibold">{m.form_balance_due_title()}</p>
+          <p class="text-text-muted mt-0.5 text-sm">
+            {form.balanceDueAt
+              ? m.form_balance_due_note({ date: new Date(form.balanceDueAt).toLocaleString() })
+              : m.form_balance_due_note_nodate()}
+          </p>
+        </div>
+        <Button
+          variant="primary"
+          class="shrink-0"
+          disabled={submitting}
+          loading={submitting}
+          onclick={() => void payOwnBalance()}
+        >
+          <CreditCard size={16} class="mr-1.5" />{m.form_balance_pay_button()}
+        </Button>
+      </div>
+    {/if}
+
     <!-- ── A failed card payment: the SAME answer, paid again online or in person, nothing to re-fill ── -->
     {#if failedOffer}
       <div
@@ -2400,6 +2510,27 @@
         anonymous={form.anonymous ?? false}
         declared={askedDeclared}
       />
+    {/if}
+
+    <!-- ── Seats of the answer (G-SEATS) and the early-bird note (G-DATEPRICE) ── -->
+    {#if seatsMax > 1 && !readOnly && !editing}
+      <SeatsPicker max={seatsMax} bind:party disabled={submitting || preview} />
+    {/if}
+    {#if form.depositCents != null && form.balanceDueAt && !readOnly && !editing}
+      <p class="text-text-muted text-xs" data-testid="deposit-note">
+        {m.form_deposit_note({
+          amount: formatCurrency(form.depositCents, form.currency),
+          date: new Date(form.balanceDueAt).toLocaleString(),
+        })}
+      </p>
+    {/if}
+    {#if earlyBirdNow != null && form.earlyBirdEndsAt && !readOnly && !editing}
+      <p class="text-text-muted text-xs" data-testid="early-bird-note">
+        {m.form_early_bird_note({
+          percent: earlyBirdNow,
+          date: new Date(form.earlyBirdEndsAt).toLocaleString(),
+        })}
+      </p>
     {/if}
 
     <!-- ── Payment method (cash vs online) ── -->

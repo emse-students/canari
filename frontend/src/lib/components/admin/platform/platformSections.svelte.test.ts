@@ -45,9 +45,6 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   paymentProvider,
   callsMode: 'audio',
   livesMode: 'off',
-  pushMode: 'full',
-  checkpointSkipMode: 'off',
-  callAnswerUnlockMode: 'off',
   mailMode: 'off',
   groupCallsMode: 'off',
   callRelay: 'none',
@@ -177,12 +174,11 @@ describe('platform sections - what a save sends', () => {
     expect(notice.props!.revision).toBeGreaterThan(afterLoad);
   });
 
-  it('the push switch is sent alone', async () => {
+  it('offers no notification-detail switch: every push is a wake', async () => {
     route();
     await render(DataSection);
-    await pick('push-mode', m.admin_platform_push_mode_wake());
-    await submit();
-    expect(patchBodies()).toEqual([{ pushMode: 'wake' }]);
+    expect(document.querySelector('#push-mode')).toBeNull();
+    expect(document.body.textContent).not.toContain('Google');
   });
 
   it('opening lives is sent alone and needs no question', async () => {
@@ -194,14 +190,11 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ livesMode: 'on' }]);
   });
 
-  it('the checkpoint-skip and call-answer switches are each sent alone', async () => {
+  it('the retired checkpoint-skip and call-answer switches have no picker any more', async () => {
     route();
     await render(FeaturesSection);
-    await pick('checkpoint-skip-mode', m.admin_platform_checkpoint_skip_mode_on());
-    await submit();
-    await pick('call-answer-unlock-mode', m.admin_platform_call_answer_unlock_mode_on());
-    await submit();
-    expect(patchBodies()).toEqual([{ checkpointSkipMode: 'on' }, { callAnswerUnlockMode: 'on' }]);
+    expect(document.querySelector('#checkpoint-skip-mode')).toBeNull();
+    expect(document.querySelector('#call-answer-unlock-mode')).toBeNull();
   });
 
   it('saving with nothing changed sends nothing', async () => {
@@ -314,7 +307,7 @@ describe('platform sections - what a save sends', () => {
   it('a field another admin moved is not sent back by an untouched form', async () => {
     route();
     await render(DataSection);
-    route({ ...config(), pushMode: 'wake' });
+    route({ ...config(), mediaMaxMb: 250 });
     await loadPlatformConfig();
     await settle();
     await type('#media-max-mb', '300');

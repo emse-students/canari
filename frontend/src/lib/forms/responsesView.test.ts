@@ -4,6 +4,7 @@ import {
   filterCounts,
   filterOf,
   isAbandoned,
+  receivedCents,
   responsesSummary,
   seatsTaken,
   visibleResponses,
@@ -62,6 +63,18 @@ describe('what "Toutes" counts', () => {
     expect(counts.abandoned).toBe(1);
   });
 
+  it('counts a deposit-only answer as paid for the deposit alone, never its whole total', () => {
+    const depositOnly = {
+      ...sub('d1', 'paid_deposit'),
+      totalPaid: 10000,
+      depositCents: 3000,
+    } as Submission;
+    expect(filterOf(depositOnly)).toBe('paid');
+    expect(receivedCents(depositOnly)).toBe(3000);
+    expect(receivedCents({ ...depositOnly, paymentStatus: 'paid' })).toBe(10000);
+    expect(responsesSummary([depositOnly], false).collectedCents).toBe(3000);
+  });
+
   it('keeps a pending answer counted when an older server sent no verdict', () => {
     expect(isAbandoned(sub('old', 'pending'))).toBe(false);
     expect(filterCounts([sub('old', 'pending')]).all).toBe(1);
@@ -88,6 +101,12 @@ describe('seatsTaken', () => {
     expect(seatsTaken(gala)).toBe(47);
     expect(seatsTaken(gala, 2)).toBe(49);
     expect(seatsTaken([])).toBe(0);
+  });
+
+  it('counts every seat of a party, and none of an answer holding no seat', () => {
+    const party = { ...sub('a', 'paid', true), seats: 3 };
+    const waiting = { ...sub('b', 'paid', false), seats: 2 };
+    expect(seatsTaken([party, waiting, sub('c', 'paid', true)])).toBe(4);
   });
 
   it('is null, never 0, when the server sent no verdict (an older server)', () => {

@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import type { MlsPageWorkers } from '$lib/mls-client/mlsInlineWorkers';
 import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
@@ -391,8 +392,8 @@ export class WebMlsService extends BaseMlsService {
     } catch {
       try {
         ws.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.d('WebMls', 'closing the socket failed twice - it is already closing', error);
       }
     }
   }
@@ -446,7 +447,7 @@ export class WebMlsService extends BaseMlsService {
    * `open.onAbandon`, so a pause settles this open at once instead of leaving it to the deadline.
    */
   protected override async openGatewaySocket(open: GatewaySocketOpen): Promise<void> {
-    const { deviceId, token } = open;
+    const { deviceId, token, ticket } = open;
     this.clearHeartbeat();
     // Close existing socket before creating a new one
     if (this.ws) {
@@ -455,8 +456,8 @@ export class WebMlsService extends BaseMlsService {
         this.ws.onerror = null;
         this.ws.onmessage = null;
         this.ws.close();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        Log.d('WebMls', 'closing the previous socket failed - it is replaced anyway', error);
       }
       this.ws = null;
     }
@@ -511,7 +512,7 @@ export class WebMlsService extends BaseMlsService {
     const wsUrl = this.baseUrl.replace(/^https?:/, (match) =>
       match === 'https:' ? 'wss:' : 'ws:'
     );
-    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token);
+    const { url: fullWsUrl, redacted: logUrl } = gatewaySocketUrl(wsUrl, deviceId, token, ticket);
 
     return new Promise((resolve, reject) => {
       console.log(`[WS] Opening connection → ${logUrl}`);
@@ -820,8 +821,8 @@ export class WebMlsService extends BaseMlsService {
         // Recorded only once the browser took the frame: `send` is synchronous here, so a send that
         // threw leaves the socket free for the next sender to try.
         this.noteDepartureSaid(ws);
-      } catch {
-        // Best-effort - ignore if the socket is already closing
+      } catch (error) {
+        Log.d('WebMls', 'disconnect frame not sent - the socket is already closing', error);
       }
     }
   }
@@ -855,8 +856,8 @@ export class WebMlsService extends BaseMlsService {
         this.ws.send(
           JSON.stringify({ type: 'typing', groupId, state: isTyping ? 'start' : 'stop' })
         );
-      } catch {
-        // Best-effort - typing is non-critical
+      } catch (error) {
+        Log.d('WebMls', 'typing frame not sent - non-critical', error);
       }
     }
   }
@@ -1701,6 +1702,14 @@ export class WebMlsService extends BaseMlsService {
     return this.client.export_group_info(groupId) as Uint8Array;
   }
 
+  /** WASM client wrapper - `external_join_tree_identities`. */
+  protected async externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]> {
+    return Array.from(
+      this.client.external_join_tree_identities(groupInfoBytes) as ArrayLike<string>,
+      String
+    );
+  }
+
   /** WASM client wrapper - `external_join_standing`. */
   protected async externalJoinStandingIn(
     groupInfoBytes: Uint8Array
@@ -2045,6 +2054,11 @@ export class WebMlsService extends BaseMlsService {
     } catch (e) {
       console.warn('[MLS] forgetGroup error:', e);
     }
+  }
+
+  /** WASM client wrapper - whether a public KeyPackage lists the conversation-kind type. */
+  protected async keyPackageListsConversationKind(keyPackageBytes: Uint8Array): Promise<boolean> {
+    return this.client.key_package_lists_conversation_kind(keyPackageBytes) as boolean;
   }
 
   /** WASM client wrapper - checks via `this.client.key_package_has_private` that we hold the KeyPackage's private key. */

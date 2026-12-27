@@ -237,13 +237,31 @@ describe('the life cycle vectors shared with mls-core', () => {
 });
 
 describe('the proof of work of a deposit', () => {
-  const saved = process.env.JWT_SECRET;
+  const saved = process.env.VSS_WORK_SECRET;
   beforeAll(() => {
-    process.env.JWT_SECRET = 'a-test-secret';
+    process.env.VSS_WORK_SECRET = 'a-test-secret';
   });
   afterAll(() => {
-    if (saved === undefined) delete process.env.JWT_SECRET;
-    else process.env.JWT_SECRET = saved;
+    if (saved === undefined) delete process.env.VSS_WORK_SECRET;
+    else process.env.VSS_WORK_SECRET = saved;
+  });
+
+  it('is sealed under its own secret: JWT_SECRET neither stands in for it nor moves it', () => {
+    const jwt = process.env.JWT_SECRET;
+    const entry = 'a'.repeat(64);
+    const before = mintChallenge(dispositif, entry, bitsFor(0), 1_000);
+    try {
+      process.env.JWT_SECRET = 'a-rotated-platform-secret';
+      expect(mintChallenge(dispositif, entry, bitsFor(0), 1_000)).toEqual(before);
+      const own = process.env.VSS_WORK_SECRET;
+      delete process.env.VSS_WORK_SECRET;
+      process.env.JWT_SECRET = own;
+      expect(() => mintChallenge(dispositif, entry, bitsFor(0), 1_000)).toThrow('VSS_WORK_SECRET');
+      process.env.VSS_WORK_SECRET = own;
+    } finally {
+      if (jwt === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = jwt;
+    }
   });
 
   it('costs more as reports pour in, up to a bound', () => {

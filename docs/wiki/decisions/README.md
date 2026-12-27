@@ -30,5 +30,6 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 - [2026-12-15, the VSS reporting scheme hosted in Canari](2026-12-15/the-vss-reporting-scheme-framing.md).
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.
+- [2026-12-25, a community's moderation journal: current moderators read it, 90 days](2026-12-25/community-moderation-journal-readers-and-retention.md).
 - [2026-12-24, an association can file a recurring event](2026-12-24/recurring-calendar-events.md).
 - [2026-12-24, a platform admin acts inside an association only once seated](2026-12-24/a-platform-admin-acts-in-an-association-only-once-seated.md).

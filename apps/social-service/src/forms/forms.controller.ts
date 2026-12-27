@@ -53,6 +53,7 @@ import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { contentDisposition } from '../common/content-disposition';
 import { FORM_FILE_MAX_BYTES, FormFilesService, type UploadedFormFile } from './form-files.service';
 import { RouteParams } from '../common/route-params';
+import { parseReviewPatch, ReviewSubmissionDto } from './answer-review';
 
 /**
  * Manages form resources including submissions, payment status, XLSX exports, and purchase history.
@@ -676,6 +677,22 @@ export class FormsController {
   }
 
   /**
+   * PAYS THE BALANCE OF THE CALLER'S OWN ANSWER PAID IN TWO TIMES (`FormsService.payBalance`, G-DEPOSIT):
+   * a new Lydia request for what remains after the deposit. Only the submitter; another person's
+   * answer is a 404. Answers what a submit answers (`checkoutUrl`, or `alreadyPaid`).
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post('submissions/:submissionId/pay-balance')
+  @HttpCode(200)
+  payBalance(
+    @Param('submissionId') submissionId: string,
+    @Headers('x-user-id') xUserId: string,
+    @Body() dto: ResumePaymentDto
+  ) {
+    return this.service.payBalance(submissionId, xUserId, dto);
+  }
+
+  /**
    * SETTLES THE CALLER'S OWN FAILED CARD PAYMENT IN PERSON INSTEAD ("Payer en direct",
    * `FormsService.switchToCash`, owner decision of 2026-11-23): the same answer, its online request
    * settled at Lydia first, now waits for cash until the form's deadline. Only the submitter: a
@@ -729,6 +746,29 @@ export class FormsController {
     @Headers('x-global-admin') ga?: string
   ) {
     return this.service.promoteByHand(id, submissionId, callerId, ga === 'true');
+  }
+
+  /**
+   * A MANAGER REVIEWS ONE ANSWER (G-REVIEW, `answer-review.ts`): `{ status?, note? }`, a key left
+   * out is kept and `null` clears. The same reader as the answers (`assertFormAnswersReader`, run
+   * by the service), never a respondent; refused on an anonymous form.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Patch(':id/submissions/:submissionId/review')
+  reviewSubmission(
+    @Param('id') id: string,
+    @Param('submissionId') submissionId: string,
+    @Body() body: ReviewSubmissionDto,
+    @Headers('x-user-id') callerId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    return this.service.reviewSubmission(
+      id,
+      submissionId,
+      callerId,
+      ga === 'true',
+      parseReviewPatch(body)
+    );
   }
 
   /** Deletes a submission. Requires form manager access. */

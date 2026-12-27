@@ -99,8 +99,12 @@
     try {
       await deleteMyRoleHistory(entry.id);
       await props.onChanged?.();
-    } catch {
-      /* ignore */
+    } catch (error) {
+      Log.w(
+        'ProfileRoleHistory',
+        'deleting a role history entry failed - the list is unchanged',
+        error
+      );
     }
   }
 </script>

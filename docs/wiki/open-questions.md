@@ -19,6 +19,12 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
+> **2026-12-26: the switch is REMOVED** (it was `on` in production from 2026-12-14, four stables ago): K = 100 is now
+> unconditional on native mobile, `checkpointSkip.mode` is published as the constant `on` for old clients, and the
+> column is a dead column until its held drop. Native builds therefore defer from the FIRST drain (before: offline cold
+> starts and the window before the first `/api/version` answer checkpointed every drain). The text below is the measured reasoning and the protocol; where it
+> speaks of the switch or a LIVE answer, read "always on, native mobile".
+
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*
 
 **ANSWERED 2026-10-18 (user): yes, but ONLY after the Mi 9T crash measurement below.** The
@@ -662,7 +668,7 @@ calendar event with "Personnel" still reaches only the staff who already have a 
 (`eventVisibleToUserSql` unchanged), although the question below said one answer would settle both:
 whether the same door opens on events waits for the owner.
 
-**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](backlog.d/social-spaces-audience-and-communities.md#an-institution-reaches-the-staff-of-its-campuses-beyond-posts-shop-partnerships-directory-lives-owner-2026-11-19). **What it was:** The door is per ITEM: it needs a chosen
+**Decided 2026-11-19 for the institution as a whole too** (*"Oui, par campus"*, [decisions](decisions/owner-decisions-of-2026-11-19.md)): the shop, the partnerships, the directory and an institution's lives open to the staff of the campuses its rules reach - [entry](institution-reach.md#an-institution-as-a-whole-opens-to-the-staff-of-its-campuses-owner-2026-11-19-built-2026-12-25), BUILT 2026-12-25. **What it was:** The door is per ITEM: it needs a chosen
 public. The association-level readers that the audiences audit of 2026-11-14 found with the same
 dead zone for staff - the shop (`ProductsService`, `associationVisibleToViewerSql`), the partnerships
 (`PartnershipsService`, a claim answering 404), the association directory, an institution's lives,

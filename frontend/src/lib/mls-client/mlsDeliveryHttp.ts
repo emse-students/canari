@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { assertAnsweredByApi, isAwaitingAdmissionBody } from '$lib/utils/apiJson';
 import { deliveryUrl, gatewayUrl } from '$lib/utils/apiUrl';
 
@@ -34,8 +35,8 @@ export async function assertOkMlsDeliveryResponse(
   let bodyPreview = '';
   try {
     bodyPreview = (await response.text()).slice(0, 300);
-  } catch {
-    /* ignore */
+  } catch (error) {
+    Log.d('mlsDeliveryHttp', 'refusal body unreadable - the status carries the failure', error);
   }
   const details = bodyPreview ? ` - ${bodyPreview}` : '';
   throw new Error(

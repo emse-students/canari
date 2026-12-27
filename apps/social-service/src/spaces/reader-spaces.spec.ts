@@ -1,6 +1,9 @@
 import { REVIEW_COHORT_ENV } from '../review-cohort';
 import {
+  associationVisibleToUserSql,
+  associationVisibleToViewerSql,
   campusWideReaderCampus,
+  liveVisibleToViewerSql,
   isStaffProfile,
   readerSpaces,
   type SpacePair,
@@ -109,5 +112,17 @@ describe('campusWideReaderCampus', () => {
       if (saved === undefined) delete process.env[REVIEW_COHORT_ENV];
       else process.env[REVIEW_COHORT_ENV] = saved;
     }
+  });
+});
+
+describe('the institution staff-by-campus door (owner, 2026-11-19)', () => {
+  const DOOR = "isc_inst.type = 'institution'";
+
+  it('is on the viewer read paths (directory, shop, partnerships, lives) and nowhere else', () => {
+    expect(associationVisibleToViewerSql('a.id', '$1')).toContain(DOOR);
+    expect(liveVisibleToViewerSql('l', '$1')).toContain(DOOR);
+    // Who is notified and who is suggested an association must not widen.
+    expect(associationVisibleToUserSql('a.id', 'u')).not.toContain(DOOR);
+    expect(associationVisibleToUserSql('a.id', 'u', { readGrants: true })).not.toContain(DOOR);
   });
 });

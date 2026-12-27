@@ -121,7 +121,6 @@ export function internalLydiaCredentialsUrl(
     | 'business-tokens'
     | 'business-check'
     | 'webhook-event'
-    | 'provider-seed'
     | 'business-held'
     | 'daily-check-claim'
     | 'daily-check-complete'

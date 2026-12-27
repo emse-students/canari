@@ -29,7 +29,7 @@
 - **An array without `@ArrayMaxSize`, or an object with no declared shape, is unbounded, and unbounded fails** like an over-limit body. A body typed inline or as `unknown` is `untyped`: listed, not failed.
 - **A ratchet, not a wall** (`request-body-leaves.baseline.json`): debts that existed when the guard landed are recorded with their reason, a NEW one fails, and an entry no longer true fails too, so the file only shrinks. An `over` entry (`{ leaves, reason }`) records a DTO's worst case today: it may not grow, and a lower real count must be written back. `exemptProperties` names a property deliberately beyond the ceiling and why.
 - Two controls prove the walk finds bodies at all and measures a hand-built DTO, so a guard that silently measures nothing fails.
-- Remaining debts (for example `CreateSpaceDto`, up to 1930 leaves: the fix is moving the hours onto the availability `PUT`) are burned down by [waf-body-ceiling-debts](../backlog.d/server-hardening-waf-refusals-and-validators.md#p2---burn-down-the-request-bodies-the-waf-guard-records-as-debts).
+- `CreateSpaceDto` (was 1930 leaves) is within the budget: the wizard sets the hours with the availability `PUT`, and the legacy `availability` property is capped at 200 lines and 50 closures ([shim](../legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation)). Remaining debts are burned down by [waf-body-ceiling-debts](../backlog.d/server-hardening-waf-refusals-and-validators.md#p2---burn-down-the-request-bodies-the-waf-guard-records-as-debts).
 
 ## The Rust services
 

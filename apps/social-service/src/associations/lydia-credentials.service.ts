@@ -233,48 +233,6 @@ export class LydiaCredentialsService {
     );
   }
 
-  /**
-   * The one-time seed of an EMPTY vault from the env pair: the pair is stored together or not at
-   * all, and only when NO Provider row exists (so a pasted public token is never paired with the
-   * env private token of another Provider). The table is locked for the decision, so two instances
-   * booting together seed once. Returns whether the pair was written.
-   */
-  async seedProviderPair(
-    publicToken: string,
-    privateToken: string | null,
-    actor: string
-  ): Promise<boolean> {
-    this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} a Provider pair seed is attempted`);
-    const sealedPublic = this.sealProvider('provider_public', publicToken);
-    const sealedPrivate = privateToken ? this.sealProvider('provider_private', privateToken) : null;
-    return this.assoRepo.manager.transaction(async (manager) => {
-      await manager.query(`LOCK TABLE lydia_platform_credentials IN SHARE ROW EXCLUSIVE MODE`);
-      const existing: unknown[] = await manager.query(
-        `SELECT 1 FROM lydia_platform_credentials LIMIT 1`
-      );
-      if (existing.length > 0) {
-        this.logger.log(
-          `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] Provider pair seed skipped: the vault already holds one`
-        );
-        return false;
-      }
-      await manager.query(
-        `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy") VALUES ('provider_public', $1, $2)`,
-        [sealedPublic, actor]
-      );
-      if (sealedPrivate) {
-        await manager.query(
-          `INSERT INTO lydia_platform_credentials (kind, ciphertext, "changedBy") VALUES ('provider_private', $1, $2)`,
-          [sealedPrivate, actor]
-        );
-      }
-      this.logger.log(
-        `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] the Provider pair was seeded (${sanitizeLog(actor)})`
-      );
-      return true;
-    });
-  }
-
   /** Whether an association holds the Business `vendorToken`: core asks BEFORE it probes Lydia. */
   async holdsBusiness(vendorToken: string): Promise<boolean> {
     const rows: unknown[] = await this.assoRepo.query(

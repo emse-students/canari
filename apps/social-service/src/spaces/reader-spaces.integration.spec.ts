@@ -36,6 +36,7 @@ import {
   readerSpaces,
   type SpacePair,
 } from './reader-spaces';
+import { associationVisibleTo } from './viewer-visibility';
 import { FollowRequestsService } from '../follows/follow-requests.service';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -650,6 +651,63 @@ maybe('reader spaces against PostgreSQL (migration 071 included)', () => {
       // A member of A3 sees it in the directory: D37 lists what one belongs to, rules or not.
       notBackfilled: ['A3'],
     });
+  });
+
+  it('an INSTITUTION opens to the staff of a campus its rules reach, and nobody else (owner, 2026-11-19)', async () => {
+    const INST = '00000000-0000-4000-8000-0000000000f1';
+    const ORDINARY = '00000000-0000-4000-8000-0000000000f2';
+    await client.query(
+      `INSERT INTO associations (id, name, type) VALUES ($1, 'Inst', 'institution'), ($2, 'Plain', 'association')`,
+      [INST, ORDINARY]
+    );
+    await client.query(`DELETE FROM association_audiences WHERE "associationId" IN ($1, $2)`, [
+      INST,
+      ORDINARY,
+    ]);
+    // Both address the whole Saint-Etienne campus.
+    await client.query(
+      `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, NULL, 'saint-etienne'), ($2, NULL, 'saint-etienne')`,
+      [INST, ORDINARY]
+    );
+    await client.query(
+      `INSERT INTO users (id, admin, campus, cursus, posts) VALUES
+        ('staffGa', false, 'gardanne', '[]', '{EMSE}'),
+        ('alumniSe', false, 'saint-etienne', '[]', '{ALUMNI}')`
+    );
+    const seen = async (user: string) =>
+      (
+        await client.query(
+          `SELECT a.name FROM associations a
+            WHERE a.id IN ($2, $3) AND ${associationVisibleToViewerSql('a.id', '$1')} ORDER BY a.name`,
+          [user, INST, ORDINARY]
+        )
+      ).rows.map((r) => r.name as string);
+    // Staff of the reached campus: the institution, never the ordinary association.
+    expect(await seen('staff')).toEqual(['Inst']);
+    // Staff of another campus, a no-staff account of the reached campus, a student: not by this door.
+    expect(await seen('staffGa')).toEqual([]);
+    expect(await seen('alumniSe')).toEqual([]);
+    expect(await seen('icmSe')).toEqual(['Inst', 'Plain']);
+    // The WRITE paths the door opens ask this same predicate for ONE row by its id:
+    // PartnershipsService.claimCard and BookingsService's space gate (assertSpaceVisible) both call
+    // associationVisibleTo, so staff of the reached campus may claim and book, other staff may not.
+    const manager = {
+      query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+    };
+    expect(await associationVisibleTo(manager, INST, 'staff')).toBe(true);
+    expect(await associationVisibleTo(manager, INST, 'staffGa')).toBe(false);
+    expect(await associationVisibleTo(manager, INST, 'alumniSe')).toBe(false);
+    // The door never opens an ordinary association with the same rules to staff.
+    expect(await associationVisibleTo(manager, ORDINARY, 'staff')).toBe(false);
+    // The door shrinks with the rules: narrow the institution to Gardanne and the campus is gone.
+    await client.query(
+      `UPDATE association_audiences SET campus = 'gardanne' WHERE "associationId" = $1`,
+      [INST]
+    );
+    expect(await seen('staff')).toEqual([]);
+    expect(await seen('staffGa')).toEqual(['Inst']);
+    await client.query(`DELETE FROM users WHERE id IN ('staffGa', 'alumniSe')`);
+    await client.query(`DELETE FROM associations WHERE id IN ($1, $2)`, [INST, ORDINARY]);
   });
 
   it.each([

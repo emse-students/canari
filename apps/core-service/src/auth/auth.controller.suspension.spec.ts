@@ -176,6 +176,23 @@ describe('AuthController: a suspended account is refused at every door', () => {
       expect(out.status()).toBe(403);
     });
 
+    it('refuses a suspended account whose single-use ticket rides in the query', async () => {
+      const ticket = jwt.sign(
+        { sub: 'user-1', type: 'ws_ticket', jti: 'j', dev: 'd', sock: 'ws' },
+        JWT_SECRET,
+        { expiresIn: 30 }
+      );
+      const out = makeRes();
+
+      await controller.verify(
+        makeReq({ originalUri: `/api/ws?ticket=${ticket}&device_id=d` }),
+        out.res
+      );
+
+      expect(out.status()).toBe(403);
+      expect(out.body()).toEqual({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
+    });
+
     it('stays anonymous for a live account, and for a token that does not verify', async () => {
       suspensionOf.mockResolvedValue(null);
       const live = makeRes();

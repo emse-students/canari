@@ -1,4 +1,5 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
+import type { LossSummary } from './lossSummary';
 import { OWED_DECLARES_KEY } from './settings';
 
 /**
@@ -27,10 +28,27 @@ export interface OwedDeclare {
   challengeId?: string;
   /** Epoch ms the challenge stops being able to start (its `expiresAt`): past it a never-started game is settled. */
   until?: number;
+  /** The summary of a lost or left game: set only on a `loss_summary` entry, sent to its own route. */
+  loss?: LossSummary;
 }
 
-/** The most a phone remembers: a handful of loss causes of one session is all a real player can owe. */
-export const MAX_OWED_DECLARES = 8;
+/** The most a phone remembers: the loss causes and the summaries of a long offline session (a game owes up to three). */
+export const MAX_OWED_DECLARES = 24;
+
+const LOSS_KEYS = ['durationMs', 'cellsOpened', 'minesFound', 'flagsPlaced'] as const;
+
+/** A stored summary is kept only when every figure is a finite, non-negative number. */
+function readLoss(value: unknown): LossSummary | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const out: Partial<LossSummary> = {};
+  for (const key of LOSS_KEYS) {
+    const n = record[key];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return null;
+    out[key] = n;
+  }
+  return out as LossSummary;
+}
 
 const sameDeclare = (a: OwedDeclare, b: OwedDeclare) =>
   a.event === b.event && (a.challengeId ?? '') === (b.challengeId ?? '');
@@ -71,6 +89,14 @@ export function loadOwedDeclares(): OwedDeclare[] {
       challengeId: entry.challengeId as string | undefined,
     };
     if (entry.until !== undefined) owed.until = entry.until as number;
+    if (entry.loss !== undefined) {
+      const loss = readLoss(entry.loss);
+      if (loss === null) {
+        console.warn('[minesweeper] dropped an owed loss summary with unreadable figures');
+        continue;
+      }
+      owed.loss = loss;
+    }
     kept.push(owed);
   }
   return kept;

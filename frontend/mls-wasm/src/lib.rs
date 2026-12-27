@@ -537,6 +537,17 @@ impl WasmMlsClient {
             .map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// Whether a public key package lists the conversation-kind type (false = pre-phase-1).
+    #[wasm_bindgen]
+    pub fn key_package_lists_conversation_kind(
+        &self,
+        key_package_bytes: Vec<u8>,
+    ) -> Result<bool, JsValue> {
+        self.manager
+            .key_package_lists_conversation_kind(&key_package_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// Drops the private bundles for key packages the SERVER reported deleting.
     ///
     /// The caller passes exactly what the purge returned and never a set it worked out itself -
@@ -1269,6 +1280,23 @@ impl WasmMlsClient {
             .external_join_standing(&group_info_bytes)
             .map(|standing| standing.as_str().to_string())
             .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Every leaf identity (`userId:deviceId`) of the tree a served GroupInfo carries, in leaf order,
+    /// read before any commit is built (`MlsManager::external_join_tree_identities`).
+    #[wasm_bindgen]
+    pub fn external_join_tree_identities(
+        &self,
+        group_info_bytes: Vec<u8>,
+    ) -> Result<js_sys::Array, JsValue> {
+        let identities = self
+            .manager
+            .external_join_tree_identities(&group_info_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(identities
+            .into_iter()
+            .map(|id| JsValue::from_str(&id))
+            .collect())
     }
 
     /// Join a group via an external commit built from a served GroupInfo. The returned group is at

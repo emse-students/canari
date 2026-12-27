@@ -113,9 +113,9 @@ export const LIVE_ENABLED = true;
  * Which content-free wake-up push THIS build takes, per platform (the `wakeVersion` of its push
  * registration; owner, 2026-11-02; docs/wiki/backlog.d/push-payloads-content-free-push.md). Sent as
  * `wakeVersion` in every push registration (and `wake: true` beside it for a server that predates
- * versions), and the server writes `push_token.wakeVersion` from it - the second lock
- * beside the estate's `push_mode`, so a platform declared `0` keeps the full push whatever the
- * switch says. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
+ * versions), and the server writes `push_token.wakeVersion` from it - the ONLY lock since
+ * 2026-12-24 (the estate's `push_mode` switch is gone), so a platform declared `0` keeps the full
+ * push. Versions are cumulative, as the server reads them (`push-mode.ts`): `1` takes an MLS
  * frame as a wake (`queuedMessageId`), `2` also takes an envelope (`envelopeId`: the `sendPushToUser`
  * pushes and the welcome request).
  *
@@ -123,8 +123,8 @@ export const LIVE_ENABLED = true;
  *   envelope and routes its type, the welcome request included.
  * - `ios: 2` - the extension's `handleWake` takes both ids (WP-W5, 2026-12-19): it fetches the
  *   envelope, applies its `presentation` and draws the alert kinds; `canari_push.mm` takes a silent
- *   one. **NOT INERT: production's `push_mode` is already `wake` (since 2026-12-14) and the server
- *   tests no platform, so the first release carrying this value turns the DM, group and envelope
+ *   one. **NOT INERT: production has been in wake mode since 2026-12-14 (and there is no switch since
+ *   2026-12-24) and the server tests no platform, so the first release carrying this value turns the DM, group and envelope
  *   wakes on for every iPhone at its next registration, with no further switch.** The guard is
  *   gate 9: the iPhone sitting is a `Reading owed - ` entry targeting the version, and a stable
  *   is refused while it stands (`backlog-plan.test.mjs` keeps it on the earliest tier while this

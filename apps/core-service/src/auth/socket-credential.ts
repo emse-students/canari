@@ -19,7 +19,7 @@
 
 /**
  * The credential candidates of any request, in the order they are
- * tried: the `canari_ws_token` cookie, then the `token` query parameter of the ORIGINAL request URI
+ * tried: the `canari_ws_token` cookie, then the `token` and `ticket` query parameters of the ORIGINAL request URI
  * (nginx hands it on as `X-Original-URI`; the query is the substring after the first `?`, whatever
  * the path before it looks like). Empty when the request carries neither.
  */
@@ -33,8 +33,12 @@ export function socketCredentialsOf(
   if (originalUri) {
     const queryAt = originalUri.indexOf('?');
     if (queryAt !== -1) {
-      const token = new URLSearchParams(originalUri.slice(queryAt + 1)).get('token');
+      const query = new URLSearchParams(originalUri.slice(queryAt + 1));
+      const token = query.get('token');
       if (token) found.push(token);
+      // A single-use ticket (`socket-ticket.ts`) names the account too: read for the same refusal.
+      const ticket = query.get('ticket');
+      if (ticket) found.push(ticket);
     }
   }
   return found;

@@ -158,7 +158,7 @@ chat-delivery-service, Garage and Redis have health checks; the others wait on `
 |---|---|
 | `postgres_data` | PostgreSQL data directory |
 | `garage_meta`, `garage_data` | Garage metadata (LMDB) and media blobs |
-| `media_meta` | media-service metadata sidecar |
+| `media_meta` | REMOVED 2026-12-26 (legacy JSON index, long imported); the orphan volume on a host is deleted by hand, see [media-state-postgres](../services/media-state-postgres.md) |
 | `media_upload_sessions` | no longer written (sessions are Postgres rows and their parts objects, [media-service](../services/media-streaming-upload.md)); not backed up |
 | `garage_live_meta`, `garage_live_data` | the `garage-live` node (bucket `canari-live`, no published port): live segments that become a replay. **Never backed up** (owner decision D2, [live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), asserted by `backup-sources.test.sh` |
 

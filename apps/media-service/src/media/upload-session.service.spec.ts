@@ -39,7 +39,7 @@ import { UPLOAD_STAGING_PREFIX, type StoredSession } from './upload-session-stor
 process.env.MEDIA_CHAT_REEL_DAILY_BYTES = '100000';
 process.env.MEDIA_UPLOAD_SESSION_MAX_OPEN = '4';
 // The erased-owner record is keyed by an HMAC under this secret (erased-owners.ts).
-process.env.JWT_SECRET ??= 'test-erasure-key';
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 
 // Loaded AFTER the env above: the daily budget is read once, at module load.
 // eslint-disable-next-line @typescript-eslint/no-require-imports

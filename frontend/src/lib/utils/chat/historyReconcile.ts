@@ -1,4 +1,7 @@
 import { swallowed } from '$lib/utils/swallowed';
+import { Log } from '$lib/utils/Log';
+import { errorName } from '$lib/utils/errorName';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { GroupDrainAbandonedError, type IMlsService } from '$lib/mls-client/IMlsService';
 import { canonicalIdentity } from '$lib/mls-client/leafIdentity';
 import { appendLog } from '$lib/utils/sessionLog';
@@ -307,18 +310,25 @@ const lastConnectedKey = ACCOUNT_KEY.lastConnected;
 type ConnectionRecord = { at: number; store: string | null | undefined };
 
 function readLastConnected(userId: string, deviceId: string): ConnectionRecord | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the last connection',
+    'taken as not connected recently; the sweep runs',
+    () => localStorage.getItem(lastConnectedKey(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(lastConnectedKey(userId, deviceId));
-    if (!raw) return null;
     const legacy = Number(raw);
     if (Number.isFinite(legacy)) return { at: legacy, store: undefined };
     const parsed = JSON.parse(raw) as Partial<{ at: unknown; store: unknown }>;
     const at = Number(parsed?.at);
     if (!Number.isFinite(at)) return null;
     return { at, store: typeof parsed.store === 'string' ? parsed.store : null };
-  } catch {
-    // Unreadable storage is not "connected recently" - fall through to sweeping, which is the
+  } catch (e) {
+    // An unreadable record is not "connected recently" - fall through to sweeping, which is the
     // answer that cannot lose a message.
+    Log.w('historyReconcile', 'the last-connection record is malformed - ignored', errorName(e));
     return null;
   }
 }
@@ -406,13 +416,13 @@ export function noteConnection(
   /** The incarnation of the store this connection read - see {@link connectionSweepDecision}. */
   store: string | null = null
 ): void {
-  try {
-    const record: ConnectionRecord = { at: now, store };
-    localStorage.setItem(lastConnectedKey(userId, deviceId), JSON.stringify(record));
-  } catch {
-    // A device that cannot write this sweeps on every connection - the old behaviour, and the safe
-    // one. Logged by the caller, which holds the session's log.
-  }
+  const record: ConnectionRecord = { at: now, store };
+  guardedStorage(
+    'historyReconcile',
+    'recording this connection',
+    'the next connection sweeps every group - the old behaviour, the safe one',
+    () => localStorage.setItem(lastConnectedKey(userId, deviceId), JSON.stringify(record))
+  );
 }
 
 /**
@@ -450,9 +460,15 @@ function readOpenSweepRecord(
   store: string | null,
   now: number
 ): OpenSweep | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the open sweep',
+    'taken as no sweep open; the sweep starts again',
+    () => localStorage.getItem(ACCOUNT_KEY.openSweep(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(ACCOUNT_KEY.openSweep(userId, deviceId));
-    if (!raw) return null;
     const held = JSON.parse(raw) as Partial<OpenSweep>;
     // A sweep owed for another store is another sweep: nothing in it is evidence about this one.
     if (held.store !== store || !Array.isArray(held.groupIds)) return null;
@@ -468,7 +484,8 @@ function readOpenSweepRecord(
       groupIds: held.groupIds,
       attempts: held.attempts && typeof held.attempts === 'object' ? held.attempts : {},
     };
-  } catch {
+  } catch (e) {
+    Log.w('historyReconcile', 'the open-sweep record is malformed - ignored', errorName(e));
     return null;
   }
 }
@@ -517,29 +534,35 @@ export function noteOpenSweepProgress(
       groupIds: [...done],
       attempts,
     };
-    localStorage.setItem(ACCOUNT_KEY.openSweep(userId, deviceId), JSON.stringify(record));
-  } catch {
-    // Unwritable: the next sweep restarts from the head - the old behaviour, wasteful, never wrong.
+    guardedStorage(
+      'historyReconcile',
+      'saving the open sweep',
+      'the next sweep restarts from the head - wasteful, never wrong',
+      () => localStorage.setItem(ACCOUNT_KEY.openSweep(userId, deviceId), JSON.stringify(record))
+    );
+  } catch (error) {
+    // The record could not even be BUILT (a held record that no longer parses): same consequence.
+    Log.w(
+      'historyReconcile',
+      'open sweep not recorded - the next sweep restarts from the head',
+      error
+    );
   }
   return exhausted;
 }
 
 /** Closes the open sweep: a sweep that covered every group needs no memory. */
 export function closeOpenSweep(userId: string, deviceId: string): void {
-  try {
-    localStorage.removeItem(ACCOUNT_KEY.openSweep(userId, deviceId));
-  } catch {
-    /* nothing to close */
-  }
+  guardedStorage('historyReconcile', 'closing the open sweep', 'the next sweep resumes it', () =>
+    localStorage.removeItem(ACCOUNT_KEY.openSweep(userId, deviceId))
+  );
 }
 
 /** Test seam: forgets this device's connection record so a case starts from a known state. */
 export function resetConnectionRecord(userId: string, deviceId: string): void {
-  try {
-    localStorage.removeItem(lastConnectedKey(userId, deviceId));
-  } catch {
-    /* nothing to forget */
-  }
+  guardedStorage('historyReconcile', 'forgetting the connection record', 'a test keeps it', () =>
+    localStorage.removeItem(lastConnectedKey(userId, deviceId))
+  );
 }
 
 // ── The one-shot audit, for damage that predates the mechanism that would have caught it ─────────
@@ -584,9 +607,15 @@ function readAuditRecord(
   deviceId: string,
   store?: string | null
 ): AuditRecord | null {
+  const raw = guardedStorageRead<string | null>(
+    'historyReconcile',
+    'reading the audit record',
+    'taken as owed; the audit runs again',
+    () => localStorage.getItem(auditKey(userId, deviceId)),
+    null
+  );
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(auditKey(userId, deviceId));
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuditRecord>;
     // A record from an EARLIER generation is not a weaker record, it is a record of a different
     // question - discarding it is what makes a bump mean "ask everyone again".
@@ -598,9 +627,10 @@ function readAuditRecord(
       groupIds: Array.isArray(parsed.groupIds) ? parsed.groupIds : [],
       store: written,
     };
-  } catch {
-    // Unreadable or malformed storage owes the audit, for the same reason unreadable storage sweeps:
-    // it is the answer that cannot leave a conversation unrepaired.
+  } catch (e) {
+    // A malformed record owes the audit, for the same reason unreadable storage sweeps: it is the
+    // answer that cannot leave a conversation unrepaired.
+    Log.w('historyReconcile', 'the audit record is malformed - the audit is owed', errorName(e));
     return null;
   }
 }
@@ -672,20 +702,22 @@ export function noteGroupsAudited(
       groupIds: [...done],
       store: store !== undefined ? store : (held?.store ?? null),
     };
-    localStorage.setItem(auditKey(userId, deviceId), JSON.stringify(record));
-  } catch {
-    // A device that cannot write this re-audits on every connection - wasteful, never wrong, and it
-    // is the same failure mode as an unwritable connection record. Logged by the caller.
+    guardedStorage(
+      'historyReconcile',
+      'saving the audit record',
+      'every connection re-audits - wasteful, never wrong',
+      () => localStorage.setItem(auditKey(userId, deviceId), JSON.stringify(record))
+    );
+  } catch (error) {
+    Log.w('historyReconcile', 'audit record not built - every connection re-audits', error);
   }
 }
 
 /** Test seam: forgets this device's audit record so a case starts from a known state. */
 export function resetAuditRecord(userId: string, deviceId: string): void {
-  try {
-    localStorage.removeItem(auditKey(userId, deviceId));
-  } catch {
-    /* nothing to forget */
-  }
+  guardedStorage('historyReconcile', 'forgetting the audit record', 'a test keeps it', () =>
+    localStorage.removeItem(auditKey(userId, deviceId))
+  );
 }
 
 /** Whether a probe for `groupId` went out recently enough that another would be a duplicate. */

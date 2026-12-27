@@ -1,0 +1,94 @@
+// @vitest-environment happy-dom
+/**
+ * THE POLICY'S PUSH PARAGRAPH IS A FIXED WAKE SENTENCE (content-free push, section 12, WP-W7): every
+ * push is a wake since 2026-12-24, so the page no longer reads an estate switch and says the same
+ * before, after and without any `/api/version` answer. The one content push left is named: an app
+ * older than 1.12.0.
+ */
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+
+vi.mock('$app/state', () => ({
+  page: { url: new URL('https://canari.test/legal/privacy') },
+}));
+vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  refreshAppVersionCheck: () => new Promise(() => {}),
+  serverRetention: () => null,
+}));
+
+import Page from './+page.svelte';
+import { m } from '$lib/paraglide/messages';
+
+const mounted: (() => void)[] = [];
+
+function render(): HTMLElement {
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const component = mount(Page, { target });
+  flushSync();
+  mounted.push(() => {
+    unmount(component);
+    target.remove();
+  });
+  return target;
+}
+
+/** The text of the recipients section, whitespace collapsed. */
+function recipients(target: HTMLElement): string {
+  return (target.querySelector('#tiers')?.textContent ?? '').replace(/\s+/g, ' ');
+}
+
+afterEach(() => {
+  while (mounted.length) mounted.pop()!();
+});
+
+describe('the privacy policy and the wake-up push', () => {
+  it('says every push is a wake-up signal, with no estate switch to read', () => {
+    const text = recipients(render());
+    expect(text).toContain(m.legal_privacy_push_wake_google().replace(/\s+/g, ' '));
+    expect(text).toContain(m.legal_privacy_push_wake_apple().replace(/\s+/g, ' '));
+  });
+
+  it('never states the old unconditional full description', () => {
+    const text = recipients(render());
+    expect(text).not.toContain('la notification elle-même : le message chiffré, et');
+  });
+
+  it('keeps the content push said for an app older than 1.12.0', () => {
+    expect(recipients(render())).toContain('antérieure à la 1.12.0');
+  });
+
+  it('names every push that is NOT a wake for an app up to date (producers guard): rings, mail check, untraced activity, live', () => {
+    const text = recipients(render());
+    for (const word of [
+      "sonnerie d'un appel",
+      'vérification des nouveaux e-mails',
+      'mots fixes et neutres',
+      "annonce d'un direct",
+    ]) {
+      expect(text).toContain(word);
+    }
+  });
+});
+
+describe('the privacy policy and "Ce que voit le serveur"', () => {
+  it('links the plain-words page from the security section, and bears the new date', () => {
+    const target = render();
+    const link = target.querySelector<HTMLAnchorElement>(
+      '#stockage a[href="/legal/ce-que-voit-le-serveur"]'
+    );
+    expect(link).not.toBeNull();
+    expect(target.textContent).toContain('26/12/2026');
+  });
+
+  it('no longer says a post attachment is simply encrypted before sending', () => {
+    const text = (render().querySelector('#collecte')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain("ce n'est pas un chiffrement de bout en bout");
+    expect(text).not.toContain("Les fichiers joints sont chiffrés avant l'envoi");
+  });
+
+  it('says the notification of a reaction is the exception to the encrypted reactions', () => {
+    const text = (render().querySelector('#stockage')?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain("La notification d'une réaction");
+  });
+});

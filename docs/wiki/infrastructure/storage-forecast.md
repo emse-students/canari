@@ -58,7 +58,7 @@ number to re-read if the estate ever reaches that scale. Redis history streams a
 - **Media blobs are backed up by a deduplicating repository (restic), never by a nightly tar of the
   volume**, because the objects are immutable and incompressible: a tar made every byte cost 16 bytes
   of disk (live data plus 15 identical archives). `backup-objects.sh` keeps `garage_data`,
-  `garage_meta` and `media_meta` in a restic repository (14d/8w/0m, `restic check` after every run,
+  and `garage_meta` in a restic repository (14d/8w/0m, `restic check` after every run,
   rsync mirror of the repository offsite). A night costs what changed.
 - **Before deleting a container to reclaim what one member costs, enumerate the other members**: an
   archive held the database dump as well as the media, so "purge the old tars" would have destroyed the

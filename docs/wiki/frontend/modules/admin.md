@@ -284,7 +284,7 @@ and a change of who governs what (an audience edit, a permission bit granted or 
 
 **Content-free**: the push carries the key only (`social_admin_profile_correction`,
 `social_admin_report`, `social_admin_alumni_duplicate`), composed on the device from fixed sentences; the `full` mode's legacy title
-and body name nobody either, and the `wake` mode (`push_mode`) applies as to every push. No switch
+and body name nobody either, and every push is a wake since 2026-12-24 (no `push_mode` switch). No switch
 silences them (category `null`, never counted by the daily cap). Floor `1.7.1`
 (`ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION`): no older build is served or pushed either type.
 
@@ -549,7 +549,7 @@ Every change to a setting above leaves a durable row (migration 045, `platform_c
 field, old value, new value, time), one per field whose value really changed, written in the SAME
 transaction as the `platform_config` UPDATE (`PlatformService.updateConfig`); the "from" is read
 under a row lock inside it, and a PATCH that changes nothing writes nothing. The WARN lines stay, but
-they are lost at a deploy and this is not: it is how a flip such as `push_mode` `wake` -> `full` is
+they are lost at a deploy and this is not: it is how a flip such as `calls_mode` `off` -> `audio` is
 dated and attributed afterwards. `GET /api/users/admin/platform/journal` (global admin) serves it
 newest first in keyset pages on `(at, id)` (`{ rows, next }`, the cursor of the admin-flag journal),
 and `/admin/platform` lists it at the bottom ("Historique des réglages": who, field, from, to, when;

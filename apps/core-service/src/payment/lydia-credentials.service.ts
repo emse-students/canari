@@ -112,15 +112,13 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
   ) {}
 
   /**
-   * First start: an early attempt to move the env pair into the vault when it holds none (a row is
-   * never replaced; a boot that loses the deploy race to the old social-service replica ends
-   * nothing: every later read of the pair seeds, see `LydiaVault.healedProviderPair`), then starts the
-   * daily check. The env read is kept, conditional and loud, until both
-   * estates show the pair as set (see {@link seedFromEnv}).
+   * First start: says whether the vault holds the Provider public token (the platform admins' screen
+   * is the only place a pair is pasted; the environment is read by nothing), then starts the daily
+   * check.
    */
   onApplicationBootstrap(): void {
     if (process.env.JEST_WORKER_ID !== undefined) return;
-    void this.seedFromEnv();
+    void this.logVaultState();
     const first = setTimeout(() => void this.dailyCheck(), FIRST_CHECK_DELAY_MS);
     const every = setInterval(() => void this.dailyCheck(), CHECK_POLL_INTERVAL_MS);
     first.unref?.();
@@ -134,66 +132,28 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
   }
 
   /**
-   * The one-shot move of the env pair into an EMPTY vault: the pair goes in together or not at all,
-   * and never beside a row an admin already pasted (the vault decides, under a lock). Never throws.
-   *
-   * THE ENV READ IS KEPT, AND SAYS SO, until both estates show the pair as "set" on the screen: what
-   * it does is decided by a fact the server knows - whether the vault holds a Provider public token
-   * - and each case is LOGGED, never silent. Vault holds one and the env still carries one: WARN,
-   * the env is read by nothing and its lines can go. Vault empty and env carries one: ERROR, this
-   * legacy seed is the only reason payments work. Vault empty and no env: ERROR, payments are off
-   * until an admin pastes the pair on Admin > Plateforme > Paiements > Identifiants.
+   * The boot reading of the vault, never thrown: no Provider public token stored means Lydia payments
+   * are OFF until a platform admin pastes the pair (an ERROR, it is a state to act on); a vault that
+   * cannot answer is a WARN (the next read of the pair asks again).
    */
-  async seedFromEnv(): Promise<void> {
-    this.logger.log(`${TAG} seeding the vault from the environment pair if it holds none`);
-    const publicToken = process.env.LYDIA_PROVIDER_TOKEN?.trim();
-    const privateToken = process.env.LYDIA_PROVIDER_PRIVATE_TOKEN?.trim() || null;
-    let held: boolean;
+  async logVaultState(): Promise<void> {
+    this.logger.log(`${TAG} reading whether the vault holds the Provider pair`);
     try {
-      held = !!(await this.payments.vault.providerPair()).providerToken;
-    } catch (err: unknown) {
-      this.logger.warn(
-        `${TAG} the vault could not say whether it holds the Provider pair at boot (${describe(err)}) - the next read of the pair seeds it`
-      );
-      return;
-    }
-    if (held) {
-      if (publicToken || privateToken) {
-        this.logger.warn(
-          `${TAG} the vault holds the Provider pair: the LYDIA_PROVIDER_* environment values are read by nothing - remove them (docs/wiki/backlog.d/lydia-credentials-follow-up.md)`
+      const { providerToken } = await this.payments.vault.providerPair();
+      if (!providerToken) {
+        this.logger.error(
+          `${TAG} the vault holds no Provider public token - Lydia payments are OFF until an admin pastes the pair on Admin > Plateforme`
         );
       }
-      return;
-    }
-    if (!publicToken) {
-      this.logger.error(
-        `${TAG} the vault holds no Provider public token and the environment carries none - Lydia payments are OFF until an admin pastes the pair on Admin > Plateforme`
-      );
-      return;
-    }
-    try {
-      await this.payments.vault.healedProviderPair();
-    } catch (err: unknown) {
-      this.logger.error(
-        `${TAG} seeding the Provider pair failed (${describe(err)}) - the next read of the pair tries again`
-      );
-    }
-  }
-
-  /** The screen reads the vault: an env pair still waiting is seeded by that read; a failure only logs. */
-  private async healPair(): Promise<void> {
-    try {
-      await this.payments.vault.healedProviderPair();
     } catch (err: unknown) {
       this.logger.warn(
-        `${TAG} the Provider pair could not be read to heal the vault (${describe(err)})`
+        `${TAG} the vault could not say whether it holds the Provider pair at boot (${describe(err)}) - the next read of the pair asks again`
       );
     }
   }
 
   /** The screen's whole read. */
   async overview(): Promise<LydiaCredentialsOverview> {
-    await this.healPair();
     const { provider, businesses } = await this.payments.vault.overview();
     const names = await this.namesOf([
       ...provider.map((p) => p.changedBy),
@@ -332,7 +292,7 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
       else tally.skipped++;
     };
     try {
-      const { providerToken } = await this.payments.vault.healedProviderPair();
+      const { providerToken } = await this.payments.vault.providerPair();
       if (providerToken) {
         const r = await this.payments.lydia.probeProviderPublicToken(providerToken);
         count(r);

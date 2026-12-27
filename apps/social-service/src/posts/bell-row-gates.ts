@@ -238,6 +238,8 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   form_reminder: 'reader',
   // The reader's own cash answer about to expire: told to the one who answered, nobody else.
   form_cash_expiring: 'reader',
+  // The reader's own balance to pay: told to the one who answered, nobody else.
+  form_balance_due: 'reader',
   // The reader's own answer, promoted from the waiting list: told to the one who answered.
   form_waitlist_promoted: 'reader',
   form_waitlist_promoted_payment_due: 'reader',

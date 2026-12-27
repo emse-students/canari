@@ -81,6 +81,30 @@ ok(
     r.error.includes('no composer')
 );
 
+const unseenMouse = () => Promise.resolve({ modality: 'mouse', received: null });
+const unseenTouch = () => Promise.resolve({ modality: 'touch', received: null });
+
+r = await run({ clicks: [unseenMouse, landed()], openAfter: [false, true] });
+ok(
+  'a mouse click nobody observed is aimed again, and the second aim that opens passes',
+  r.ok && r.clicks === 2 && r.result.aims[0].includes('never observed')
+);
+
+r = await run({ clicks: [unseenMouse, unseenMouse], state: 'nothing', header: '' });
+ok(
+  'two unobserved mouse clicks FAIL naming both aims',
+  !r.ok && r.clicks === 2 && r.error.includes('aim 1') && r.error.includes('aim 2')
+);
+
+r = await run({ clicks: [unseenTouch, landed()], openAfter: [false, true], state: 'nothing', header: '' });
+ok(
+  'an unobserved TOUCH click is not retried (its click is synthesised later)',
+  !r.ok && r.clicks === 1
+);
+
+r = await run({ clicks: [unseenMouse], openAfter: [true] });
+ok('an unobserved mouse click that nevertheless opened it passes at once', r.ok && r.clicks === 1);
+
 r = await run({ clicks: [MISS, MISS] });
 ok(
   'two misses FAIL even when some other conversation has a composer',

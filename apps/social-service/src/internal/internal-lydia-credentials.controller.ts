@@ -40,25 +40,6 @@ export class SetProviderCredentialDto {
   check?: 'ok';
 }
 
-/** Body of the one-time seed of an empty vault from the env pair. */
-export class SeedProviderPairDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(512)
-  publicToken!: string;
-
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(512)
-  privateToken?: string;
-
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
-  actor!: string;
-}
-
 /** Body of the completion of a claimed daily check. */
 export class DailyCheckClaimDto {
   @IsUUID()
@@ -151,24 +132,6 @@ export class InternalLydiaCredentialsController {
   ): Promise<void> {
     assertInternalSecret(secret);
     await this.credentials.setProvider(body.kind, body.value, body.actor, body.check ?? null);
-  }
-
-  /** Seeds an EMPTY vault with the env pair (both or none); never replaces a row. */
-  @Post('provider-seed')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store')
-  async seedProviderPair(
-    @Headers('x-internal-secret') secret: string,
-    @Body() body: SeedProviderPairDto
-  ): Promise<{ written: boolean }> {
-    assertInternalSecret(secret);
-    return {
-      written: await this.credentials.seedProviderPair(
-        body.publicToken,
-        body.privateToken ?? null,
-        body.actor
-      ),
-    };
   }
 
   /** Whether an association holds the Business of a vendor token. */

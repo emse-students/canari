@@ -33,11 +33,27 @@ impl MlsManager {
     /// Err("GroupAlreadyExists"), so the caller learns it has a usable group rather than a
     /// failure: the one handler (`setupMessageHandler`) forgets the storage and re-joins.
     pub fn create_group(&mut self, group_id_str: String) -> Result<(), MlsError> {
+        self.create_group_gated(
+            group_id_str,
+            crate::conversation_kind::CONVERSATION_KIND_MARKER_OPEN,
+        )
+    }
+
+    /// [`Self::create_group`] with the marker gate given, so a test can open it without editing the
+    /// constant (and prove the creation really reads it).
+    pub(crate) fn create_group_gated(
+        &mut self,
+        group_id_str: String,
+        marker_gate_open: bool,
+    ) -> Result<(), MlsError> {
         let group_id = GroupId::from_slice(group_id_str.as_bytes());
 
         // Align Ciphersuite with generate_key_package
+        // The group-context extensions: none while `CONVERSATION_KIND_MARKER_OPEN` is false.
+        let extensions = crate::conversation_kind::new_group_extensions_with(marker_gate_open)?;
         let group_config = MlsGroupCreateConfig::builder()
             .ciphersuite(Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519)
+            .with_group_context_extensions(extensions)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(2)
             .sender_ratchet_configuration(sender_ratchet_config())

@@ -236,6 +236,12 @@ export interface ReadOpts {
    * ({@link SpaceFilter}). Only for a post's OWN association: a republisher reaches its own readers.
    */
   spaceFilter?: SpaceFilter;
+  /**
+   * Add the institution staff-by-campus disjunct ({@link institutionStaffCampusReachesAssociationSql}):
+   * set by the READ paths of an institution's association-level surfaces (directory, shop,
+   * partnerships, bookings, lives), never by who-is-notified or who-is-suggested callers.
+   */
+  institutionStaffCampus?: boolean;
 }
 
 /**
@@ -262,7 +268,30 @@ export function associationVisibleToUserSql(
   const grant = opts.readGrants
     ? `\n    OR ${opts.grantGuard ? `(${opts.grantGuard} AND ${grantDoor})` : grantDoor}`
     : '';
-  return `(${isMemberSql(association, user)} OR ${associationRulesReachUserSql(association, user, opts.spaceFilter)}${grant})`;
+  const staff = opts.institutionStaffCampus
+    ? `\n    OR ${institutionStaffCampusReachesAssociationSql(association, user)}`
+    : '';
+  return `(${isMemberSql(association, user)} OR ${associationRulesReachUserSql(association, user, opts.spaceFilter)}${grant}${staff})`;
+}
+
+/**
+ * THE STAFF-BY-CAMPUS DOOR OF AN INSTITUTION AS A WHOLE (owner, 2026-11-19: "Oui, par campus"):
+ * association row `association` is an INSTITUTION, user row `user` is staff of a campus
+ * ({@link isCampusStaffSql}), and one of the institution's own audience rules reaches a space on that
+ * campus. It opens the association-level surfaces (shop, partnerships, directory, lives) that the
+ * per-item door ({@link institutionReachStaffCampusDoorSql}, posts and events) does not cover. The
+ * same campus test as that door, over the rules instead of an item's ticked spaces; an ordinary
+ * association is never touched (`type = 'institution'`), and it shrinks with the institution's rules.
+ */
+export function institutionStaffCampusReachesAssociationSql(
+  association: string,
+  user: string
+): string {
+  return `(${isCampusStaffSql(user)} AND EXISTS (SELECT 1 FROM associations isc_inst
+    JOIN association_audiences isc_rule ON isc_rule."associationId" = isc_inst.id
+    JOIN spaces isc_space ON ${ruleReachesSpaceSql('isc_rule', 'isc_space')}
+    WHERE isc_inst.id = ${association} AND isc_inst.type = 'institution'
+      AND isc_space.campus = ${user}.campus))`;
 }
 
 /**
@@ -1156,7 +1185,7 @@ export function liveVisibleToUserSql(
       OR ${acceptedFollowerOfAuthorSql(`${live}."broadcasterId"`, user)}`;
   return `(${live}."broadcasterId" = ${user}.id${cohortClause}
     OR (${live}."associationId" IS NULL AND (${sharesSpaceWithAuthorSql(`${live}."broadcasterId"`, user)}${followerClause}))
-    OR (${live}."associationId" IS NOT NULL AND ${associationVisibleToUserSql(`${live}."associationId"`, user, { readGrants: opts.readGrants })}))`;
+    OR (${live}."associationId" IS NOT NULL AND ${associationVisibleToUserSql(`${live}."associationId"`, user, { readGrants: opts.readGrants, institutionStaffCampus: opts.institutionStaffCampus })}))`;
 }
 
 /**
@@ -1169,7 +1198,7 @@ export function liveVisibleToViewerSql(
   viewer: string,
   opts: { adminSeesCohort?: boolean } = {}
 ): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${liveVisibleToUserSql(live, 'vis_viewer', { readGrants: true, ...opts })})`;
+  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${liveVisibleToUserSql(live, 'vis_viewer', { readGrants: true, institutionStaffCampus: true, ...opts })})`;
 }
 
 /**
@@ -1181,7 +1210,7 @@ export function liveVisibleToViewerSql(
  * notified, who is suggested an association - asks {@link associationVisibleToUserSql}, plain.
  */
 export function associationVisibleToViewerSql(association: string, viewer: string): string {
-  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${associationVisibleToUserSql(association, 'vis_viewer', { readGrants: true })})`;
+  return `EXISTS (SELECT 1 FROM users vis_viewer WHERE vis_viewer.id = ${viewer} AND ${associationVisibleToUserSql(association, 'vis_viewer', { readGrants: true, institutionStaffCampus: true })})`;
 }
 
 /**

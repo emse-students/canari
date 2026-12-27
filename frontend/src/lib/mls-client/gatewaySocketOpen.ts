@@ -14,6 +14,11 @@ export interface GatewaySocketOpen {
   /** The access token, fetched by the caller, so a platform open has no await of its own for it. */
   token: string;
   /**
+   * A single-use socket ticket minted by the caller for this open (`socketTicket.ts`), sent in the
+   * URL INSTEAD of `token`; absent when the mint failed, and the open then uses `token` as before.
+   */
+  ticket?: string;
+  /**
    * `false` once a pause has fenced this open off. Re-checked after EVERY await of the platform
    * open, before it assigns or keeps a socket: a socket assigned after a pause outlives it.
    */

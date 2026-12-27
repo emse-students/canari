@@ -307,85 +307,51 @@ pub async fn ws_handler(
         return *refusal;
     }
 
-    let Some(token) = socket_token(&headers, params.token.as_deref()) else {
-        return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response();
+    // THE CREDENTIAL IS CHOSEN ONCE (`choose_credential`): a ticket is read FIRST and ALONE, so a bad
+    // ticket is a 401 and never a reason to try the token beside it. A client that minted one sends it
+    // INSTEAD of the access token, so the account's token is in no URL (`crate::socket_ticket`). A
+    // refused ticket is a 401 the client answers by minting a new one; an unreachable ledger is a 503.
+    let credential = crate::socket_ticket::choose_credential(
+        params.ticket.as_deref(),
+        extract_cookie_value(&headers, "canari_ws_token"),
+        params.token.as_deref(),
+    );
+    let (token, kind) = match credential {
+        Some(crate::socket_ticket::SocketCredential::Ticket(ticket)) => {
+            let device = params.device_id.clone().unwrap_or_default();
+            return match crate::socket_ticket::redeem(
+                &ticket,
+                &state.access_keys,
+                &device,
+                crate::access_token::now_secs(),
+                &state.redis_client,
+            )
+            .await
+            {
+                Ok(sub) => {
+                    count_credential_of(&state, crate::socket_ticket::CredentialKind::Ticket);
+                    member_upgrade(ws, state, headers, params, sub)
+                }
+                Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "Try again").into_response()
+                }
+                Err(_) => (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response(),
+            };
+        }
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => (token, kind),
+        None => return (StatusCode::UNAUTHORIZED, "Missing auth token").into_response(),
     };
+    tracing::debug!("[ws] upgrade credential: {}", kind.label());
 
     match decode_socket_claims(
         &token,
         &state.access_keys,
-        state.jwt_secret.as_bytes(),
+        state.guest_secret.as_bytes(),
         crate::access_token::now_secs(),
     ) {
         Ok(SocketIdentity::Guest(claims)) => guest_upgrade(ws, state, claims.sub, &params),
         Ok(SocketIdentity::Member(claims)) => {
-            let device_id = device_id_of(&params);
-
-            // What the code behind this socket declared (history-answer-addressing, rule 6).
-            let declared = crate::addressing::SessionCaps::from_query(params.caps.as_deref());
-            // What the build behind it says it is: counted, never attached to an identity
-            // (crate::census).
-            let client = crate::census::ClientKind::from_query(
-                params.platform.as_deref(),
-                params.app_version.as_deref(),
-            );
-            // Who uses Canari, by category (crate::usage): the user agent is read HERE and dropped -
-            // only the category it decides travels on with the socket.
-            let usage = std::sync::Arc::new(crate::usage::SocketUsage::new(
-                &state.usage_key,
-                &claims.sub,
-                crate::usage::category(
-                    &client.platform,
-                    headers
-                        .get(axum::http::header::USER_AGENT)
-                        .and_then(|v| v.to_str().ok()),
-                ),
-                &client.version,
-            ));
-            // THE PLACE IS TAKEN BEFORE THE UPGRADE (`AppState::admit`): counted and registered
-            // under the map lock, per account and for the process. A request past either limit is
-            // answered 503 and never upgraded, so the client's socket FAILS before it opens and
-            // its reconnection delay climbs; a socket opened and then closed would reset that
-            // delay on every attempt.
-            let conn_key = format!("{}:{}", claims.sub, device_id);
-            // A unique monotonic id, so the guard removes exactly this connection from the map.
-            let conn_id = state.next_conn_id.fetch_add(1, Ordering::Relaxed);
-            let (tx, rx) = mpsc::channel::<String>(256);
-            match state.admit(&claims.sub, &conn_key, conn_id, tx.clone(), declared) {
-                Ok(active) => tracing::info!(
-                    "Registered connection key: {} (conn_id={}, {} active)",
-                    conn_key,
-                    conn_id,
-                    active
-                ),
-                Err(refusal) => return refuse_admission(&state, &claims.sub, &refusal),
-            }
-            // AN ADMISSION IS AN EVENT: it retries a suspension catch-up whose question failed.
-            if let Some(catchup) = &state.catchup {
-                catchup.spawn_retry(state.suspendable_sockets());
-            }
-            // The guard travels INSIDE the upgrade callback: an upgrade that never completes drops
-            // the callback unrun, and the place with it.
-            let admitted = Admitted {
-                guard: ConnectionGuard {
-                    state: state.clone(),
-                    field: crate::addressing::session_field(&state.instance_id, conn_id),
-                    conn_key,
-                    conn_id,
-                    presence: true,
-                },
-                tx,
-                rx,
-            };
-            // The socket itself refuses a longer frame, before buffering it (`SocketEnd::TooLarge`).
-            let max_frame_bytes = state.frame_limits.max_frame_bytes;
-            ws.max_frame_size(max_frame_bytes)
-                .max_message_size(max_frame_bytes)
-                .on_upgrade(move |socket| {
-                    handle_socket(
-                        socket, state, claims.sub, device_id, declared, client, usage, admitted,
-                    )
-                })
+            member_upgrade(ws, state, headers, params, claims.sub)
         }
         Err(TokenRejection::NotAnAccessToken(kind)) => {
             tracing::warn!("[ws] upgrade refused: a '{}' token opens no socket", kind);
@@ -400,6 +366,94 @@ pub async fn ws_handler(
             (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response()
         }
     }
+}
+
+/// Counts one member upgrade by credential kind, off the upgrade's path (`socket_ticket::count_credential`):
+/// the number the dated query-token refusal is decided on.
+fn count_credential_of(state: &Arc<AppState>, kind: crate::socket_ticket::CredentialKind) {
+    let client = state.redis_client.clone();
+    tokio::spawn(async move {
+        crate::socket_ticket::count_credential(&client, kind, crate::access_token::now_secs())
+            .await;
+    });
+}
+
+/// Opens the member socket of the account `sub`, once its credential (an access token or a redeemed
+/// ticket) has named it. The one admission both credentials share.
+fn member_upgrade(
+    ws: WebSocketUpgrade,
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    params: AuthParams,
+    sub: String,
+) -> Response {
+    let device_id = device_id_of(&params);
+
+    // What the code behind this socket declared (history-answer-addressing, rule 6).
+    let declared = crate::addressing::SessionCaps::from_query(params.caps.as_deref());
+    // What the build behind it says it is: counted, never attached to an identity
+    // (crate::census).
+    let client = crate::census::ClientKind::from_query(
+        params.platform.as_deref(),
+        params.app_version.as_deref(),
+    );
+    // Who uses Canari, by category (crate::usage): the user agent is read HERE and dropped -
+    // only the category it decides travels on with the socket.
+    let usage = std::sync::Arc::new(crate::usage::SocketUsage::new(
+        &state.usage_key,
+        &sub,
+        crate::usage::category(
+            &client.platform,
+            headers
+                .get(axum::http::header::USER_AGENT)
+                .and_then(|v| v.to_str().ok()),
+        ),
+        &client.version,
+    ));
+    // THE PLACE IS TAKEN BEFORE THE UPGRADE (`AppState::admit`): counted and registered
+    // under the map lock, per account and for the process. A request past either limit is
+    // answered 503 and never upgraded, so the client's socket FAILS before it opens and
+    // its reconnection delay climbs; a socket opened and then closed would reset that
+    // delay on every attempt.
+    let conn_key = format!("{}:{}", sub, device_id);
+    // A unique monotonic id, so the guard removes exactly this connection from the map.
+    let conn_id = state.next_conn_id.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel::<String>(256);
+    match state.admit(&sub, &conn_key, conn_id, tx.clone(), declared) {
+        Ok(active) => tracing::info!(
+            "Registered connection key: {} (conn_id={}, {} active)",
+            conn_key,
+            conn_id,
+            active
+        ),
+        Err(refusal) => return refuse_admission(&state, &sub, &refusal),
+    }
+    // AN ADMISSION IS AN EVENT: it retries a suspension catch-up whose question failed.
+    if let Some(catchup) = &state.catchup {
+        catchup.spawn_retry(state.suspendable_sockets());
+    }
+    // The guard travels INSIDE the upgrade callback: an upgrade that never completes drops
+    // the callback unrun, and the place with it.
+    let admitted = Admitted {
+        guard: ConnectionGuard {
+            state: state.clone(),
+            field: crate::addressing::session_field(&state.instance_id, conn_id),
+            conn_key,
+            conn_id,
+            presence: true,
+        },
+        tx,
+        rx,
+    };
+    // The socket itself refuses a longer frame, before buffering it (`SocketEnd::TooLarge`).
+    let max_frame_bytes = state.frame_limits.max_frame_bytes;
+    ws.max_frame_size(max_frame_bytes)
+        .max_message_size(max_frame_bytes)
+        .on_upgrade(move |socket| {
+            handle_socket(
+                socket, state, sub, device_id, declared, client, usage, admitted,
+            )
+        })
 }
 
 /// The device id a client names, or a fresh one.
@@ -1309,7 +1363,7 @@ mod tests {
     fn state() -> AppState {
         AppState::new(
             redis::Client::open("redis://127.0.0.1:1/").unwrap(),
-            SECRET.to_string(),
+            crate::state::DerivedSecrets::for_tests(SECRET),
             crate::access_token::AccessKeys::legacy_for_tests(SECRET),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )

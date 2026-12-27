@@ -3,6 +3,8 @@
   import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import AnswerReview from './AnswerReview.svelte';
+  import { reviewStatusClass, reviewStatusLabel } from '$lib/forms/answerReview';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { reportClipped } from '$lib/actions/reportClipped';
@@ -13,6 +15,7 @@
     downloadFormAnswerFile,
     fileAnswerWords,
     type FormItem,
+    type ReviewStatus,
     type Submission,
   } from '$lib/forms/api';
   import { FILE_QUESTION_TYPE } from '$lib/forms/fileQuestion';
@@ -125,6 +128,16 @@
     );
   });
 
+  /**
+   * The reviews just saved, by submission id: what the pill and the panel read before the list is
+   * fetched again. A manager's review is drawn on every NAMED form and never on an anonymous one
+   * (the server refuses it there, `answer-review.ts`).
+   */
+  let reviews = $state<Record<string, { status: ReviewStatus | null; note: string | null }>>({});
+  const reviewable = $derived(!anonymous);
+  const reviewOf = (sub: Submission) =>
+    reviews[sub.id] ?? { status: sub.reviewStatus ?? null, note: sub.reviewNote ?? null };
+
   /** The file being downloaded, so its control can say so. */
   let downloadingFileId = $state<string | null>(null);
 
@@ -231,6 +244,44 @@
   {/if}
 {/snippet}
 
+<!-- G-SEATS: an answer that took several seats says how many and names the guests, so the
+     organiser reads the party and not only the person who answered. -->
+{#snippet seatsMark(sub: Submission)}
+  {#if (sub.seats ?? 1) > 1}
+    <span class="block font-sans" data-testid="answer-seats">
+      {m.form_answer_party_seats({ count: sub.seats ?? 1 })}
+      {#if sub.seatNames?.length}
+        <span class="block">{m.form_answer_party_guests({ names: sub.seatNames.join(', ') })}</span>
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
+<!-- G-DEPOSIT: an answer paid in two times says what it paid up front and whether the balance came. -->
+{#snippet depositMark(sub: Submission)}
+  {#if sub.depositCents != null}
+    <span class="block font-sans" data-testid="answer-deposit">
+      {sub.balancePaidAt
+        ? m.form_answer_deposit_settled({ deposit: formatAmount(sub.depositCents) })
+        : m.form_answer_deposit_owed({ deposit: formatAmount(sub.depositCents) })}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet reviewPill(sub: Submission)}
+  {@const review = reviewOf(sub)}
+  {#if review.status}
+    <span
+      class="ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap {reviewStatusClass(
+        review.status
+      )}"
+      data-testid="review-pill"
+    >
+      {reviewStatusLabel(review.status)}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet submitter(sub: Submission)}
   {#if isGuestAnswer(sub, anonymous)}
     {@const given = guestShownName(sub)}
@@ -247,6 +298,7 @@
   {:else}
     {submitterName(sub)}
   {/if}
+  {@render reviewPill(sub)}
 {/snippet}
 
 <!-- Disabled, rather than absent, when the panel holds nothing new: the control keeps its place in
@@ -257,9 +309,8 @@
     size="compact"
     icon
     onclick={() => toggle(sub.id)}
-    disabled={panelAddsNothing(answered, drawn, (itemId) =>
-      clippedCells.has(cellKey(sub.id, itemId))
-    )}
+    disabled={!reviewable &&
+      panelAddsNothing(answered, drawn, (itemId) => clippedCells.has(cellKey(sub.id, itemId)))}
     aria-expanded={expanded[sub.id] === true}
     aria-label={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
     title={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
@@ -339,6 +390,18 @@
       {/each}
     </dl>
   {/if}
+  {#if reviewable}
+    {@const review = reviewOf(sub)}
+    {#key sub.id}
+      <AnswerReview
+        {formId}
+        submissionId={sub.id}
+        status={review.status}
+        note={review.note}
+        onSaved={(saved) => (reviews = { ...reviews, [sub.id]: saved })}
+      />
+    {/key}
+  {/if}
 {/snippet}
 
 <!-- FROM `sm` UP: the table. -->
@@ -384,7 +447,9 @@
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
           <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(
+              sub
+            )}{@render depositMark(sub)}
           </td>
           {#if !anonymous}
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
@@ -459,7 +524,9 @@
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">
           <p class="text-text-muted text-2xs font-mono">
-            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}{@render seatsMark(
+              sub
+            )}{@render depositMark(sub)}
           </p>
           {#if !anonymous}
             <p class="text-text-main truncate font-semibold">{@render submitter(sub)}</p>

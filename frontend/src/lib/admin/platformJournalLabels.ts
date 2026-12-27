@@ -1,6 +1,6 @@
 /**
  * Plain words for the settings journal: a setting reads as the label its own picker or field wears
- * (never the field name `pushMode`), and a mode value as the option label of that picker.
+ * (never the raw field name), and a mode value as the option label of that picker.
  * A field or value this table does not know (a setting newer than this client) reads as the server
  * spelled it, and says so in the log: the journal must show a change, never hide one.
  */
@@ -28,9 +28,6 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
   paymentProvider: m.admin_platform_payment_provider_label,
   callsMode: m.admin_platform_calls_mode_label,
   livesMode: m.admin_platform_lives_mode_label,
-  pushMode: m.admin_platform_push_mode_label,
-  checkpointSkipMode: m.admin_platform_checkpoint_skip_mode_label,
-  callAnswerUnlockMode: m.admin_platform_call_answer_unlock_mode_label,
   mailMode: m.admin_platform_mail_mode_label,
   groupCallsMode: m.admin_platform_group_calls_mode_label,
   callRelay: m.admin_platform_call_relay_label,
@@ -45,9 +42,6 @@ const FIELD_LABELS: Record<PlatformFieldKey, () => string> = {
 const VALUE_OPTIONS: Partial<Record<PlatformFieldKey, () => PickerOption[]>> = {
   callsMode: callsModeOptions,
   livesMode: livesModeOptions,
-  pushMode: pushModeOptions,
-  checkpointSkipMode: checkpointSkipModeOptions,
-  callAnswerUnlockMode: callAnswerUnlockModeOptions,
   mailMode: mailModeOptions,
   groupCallsMode: groupCallsModeOptions,
   callRelay: callRelayOptions,
@@ -60,6 +54,18 @@ const VALUE_OPTIONS: Partial<Record<PlatformFieldKey, () => PickerOption[]>> = {
  */
 const RETIRED_FIELD_LABELS: Record<string, () => string> = {
   liveReplaysMode: m.admin_platform_retired_live_replays_mode_label,
+  // The notification-detail switch, retired 2026-12-24: every push is a wake.
+  pushMode: m.admin_platform_retired_push_mode_label,
+  // The two rollout switches retired 2026-12-26: a rollout switch is removed once final for a stable.
+  checkpointSkipMode: m.admin_platform_retired_checkpoint_skip_mode_label,
+  callAnswerUnlockMode: m.admin_platform_retired_call_answer_unlock_mode_label,
+};
+
+/** The value labels of a retired setting's picker, kept so its past changes read in plain words. */
+const RETIRED_VALUE_OPTIONS: Record<string, () => PickerOption[]> = {
+  pushMode: pushModeOptions,
+  checkpointSkipMode: checkpointSkipModeOptions,
+  callAnswerUnlockMode: callAnswerUnlockModeOptions,
 };
 
 function isKnownField(field: string): field is PlatformFieldKey {
@@ -76,7 +82,13 @@ export function journalFieldLabel(field: string): string {
 
 /** A journal value in plain words when its field is a mode picker; otherwise the value as stored. */
 export function journalValueLabel(field: string, value: string | null): string | null {
-  if (value === null || !isKnownField(field)) return value;
+  if (value === null) return value;
+  if (!isKnownField(field)) {
+    const retired = Object.hasOwn(RETIRED_VALUE_OPTIONS, field)
+      ? RETIRED_VALUE_OPTIONS[field]().find((o) => o.value === value)
+      : undefined;
+    return retired ? retired.label : value;
+  }
   const options = VALUE_OPTIONS[field];
   if (!options) return value;
   const found = options().find((o) => o.value === value);

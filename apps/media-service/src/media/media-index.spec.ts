@@ -9,20 +9,11 @@
  *  - a body that throws, or returns a promise, keeps nothing and commits nothing;
  *  - two replicas over one store see each other's writes AND removals at their next section;
  *  - the sections of one replica run one at a time, in call order;
- *  - the legacy JSON file is only READ: a Postgres build writes no file and no temp file beside it
- *    (slice 5: two replicas run at once, on a read-only volume);
- *  - at boot, a JSON index written by a build without Postgres is imported as the truth ONCE (the
- *    `import` mark, so a crash before the next snapshot, or a second replica, never re-imports it),
- *    when Postgres holds nothing after the last snapshot (an import counting as one); over rows it
- *    never saw it is MERGED against the base beside it, and refused at ERROR only with no base. One
- *    written by a Postgres build is not, one AHEAD of Postgres (a restore) is logged at ERROR and
- *    left where it is, and an unreadable one refuses the boot;
+ *  - the boot refuses a database with no `import` mark (the legacy JSON index is no longer read), and
+ *    starts fresh only on an EMPTY one when asked (the local stack and the CI boot);
  *  - removal rows are reaped past the horizon, never the one holding the highest seq, and a replica
  *    behind the reap reloads whole.
  */
-import * as fs from 'fs-extra';
-import * as os from 'os';
-import * as path from 'path';
 import { Logger } from '@nestjs/common';
 import {
   IndexKeyError,
@@ -30,8 +21,9 @@ import {
   LedgerNotLoadedError,
   LivenessLostError,
   MediaIndex,
-  baseFileOf,
-  importVerdict,
+  FRESH_START_DIGEST,
+  ImportMarkMissingError,
+  judgeImportMark,
 } from './media-index';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
@@ -40,19 +32,7 @@ type Entry = { ownerId?: string; lastAccessAt?: number; purgedAt?: number };
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
-const D = '44444444-4444-4444-8444-444444444444';
-const E = '55555555-5555-4555-8555-555555555555';
 const DIGEST = 'a'.repeat(64);
-
-const dirs: string[] = [];
-function tmpFile(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-index-'));
-  dirs.push(dir);
-  return path.join(dir, 'media_metadata.json');
-}
-afterAll(() => {
-  for (const dir of dirs) fs.removeSync(dir);
-});
 
 /** What the index logged, by level: captured, never printed, and an ERROR fails the case. */
 let logged: Record<'log' | 'warn' | 'error' | 'debug', string[]>;
@@ -70,28 +50,13 @@ afterEach(() => {
     throw new Error(`the index logged an ERROR: ${logged.error.join(' | ')}`);
 });
 
-/**
- * What a Postgres build of slices 1 to 4 left on the volume: the file stamped with the watermark and
- * the base beside it (the same bytes). Nothing writes them any more; a spec plants them to stand for a
- * rollback that read them.
- */
-async function plantSnapshotPair(file: string, index: MediaIndex<Entry>): Promise<void> {
-  const state = { ...index.committedCopy(), postgresSeq: index.watermark };
-  await fs.writeJson(file, state);
-  await fs.writeJson(baseFileOf(file), state);
-}
-
-/** Every file in the directory of `file`: what a boot or a commit left beside it. */
-const filesBeside = (file: string): string[] => fs.readdirSync(path.dirname(file)).sort();
-
-/** A booted replica over `backend`, with an optional snapshot file. */
+/** A booted replica over `backend`; `freshStart` is the local stack's flag. */
 async function replica(
   backend: MemoryIndexBackend<Entry>,
-  file: string | null = null
+  freshStart = false
 ): Promise<MediaIndex<Entry>> {
-  // A tombstone is a removal in all but name, as the service says (media.service.ts).
-  const index = new MediaIndex<Entry>(backend, file, undefined, (e) => Boolean(e.purgedAt));
-  await index.boot();
+  const index = new MediaIndex<Entry>(backend);
+  await index.boot(freshStart);
   return index;
 }
 
@@ -253,239 +218,61 @@ describe('the sections of one replica', () => {
   });
 });
 
-describe('the legacy JSON file', () => {
-  it('is never written, nor a temp file or a base beside it, by a boot or a commit', async () => {
-    const file = tmpFile();
-    const stamped = { items: { [A]: { ownerId: 'alice' } }, erasedOwners: {}, postgresSeq: 0 };
-    await fs.writeJson(file, stamped);
-    const index = await replica(new MemoryIndexBackend<Entry>(), file);
-    for (const n of [1, 2, 3]) {
-      await index.section(() => {
-        index.items[B] = { lastAccessAt: n };
-      });
-    }
-    await index.close();
-    expect(await fs.readJson(file)).toEqual(stamped);
-    expect(filesBeside(file)).toEqual([path.basename(file)]);
-  });
-
-  it('is not even created when there is none', async () => {
-    const file = tmpFile();
-    const index = await replica(new MemoryIndexBackend<Entry>(), file);
-    await index.section(() => {
-      index.items[A] = {};
-    });
-    await index.close();
-    expect(filesBeside(file)).toEqual([]);
-  });
-});
-
-describe('the boot', () => {
-  it('imports a JSON index written by a build without Postgres as the truth, removals included', async () => {
+describe('the boot gate on the import mark', () => {
+  it('refuses at the boot a database that has the rows but no import mark, naming the fix', async () => {
     const backend = new MemoryIndexBackend<Entry>();
-    const before = await replica(backend);
-    await before.section(() => {
-      before.items[A] = { ownerId: 'stale' };
-      before.items[C] = { ownerId: 'gone-since' };
-    });
-    // A rollback: the build without Postgres started from the last snapshot, which held every row.
-    backend.marks.snapshot = before.watermark;
-    const file = tmpFile();
-    await fs.writeJson(file, {
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' }, 'not-a-uuid': {} },
-      erasedOwners: { [DIGEST]: 7, short: 1 },
-    });
-
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy()).toEqual({
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
-      erasedOwners: { [DIGEST]: 7 },
-    });
-    // The replica that was already running learns of the import, the removal of C included.
-    expect(await before.section(() => ({ ...before.items }))).toEqual({
-      [A]: { ownerId: 'alice' },
-      [B]: { ownerId: 'bob' },
-    });
-    // The import and what it could not read are both said.
-    expect(
-      logged.warn.some((w) => w.includes('imported as the truth: 3 row(s) written, 1 removed'))
-    ).toBe(true);
-    expect(logged.warn.some((w) => w.includes('2 unreadable row(s), not imported'))).toBe(true);
-    // The file is left as it was: it is judged by its digest, never rewritten.
-    expect((await fs.readJson(file)).postgresSeq).toBeUndefined();
+    await replica(backend);
+    backend.marks.import = null;
+    await expect(replica(backend)).rejects.toThrow(ImportMarkMissingError);
+    await expect(replica(backend)).rejects.toThrow(/no .import. mark/);
   });
 
-  it('imports a file once: a restart that finds it again reverts nothing', async () => {
+  it('refuses an EMPTY database with no mark when fresh start was not asked (an estate)', async () => {
     const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    const unstamped = { items: { [A]: { ownerId: 'alice' } }, erasedOwners: {} };
-    await fs.writeJson(file, unstamped);
-    const first = await replica(backend, file);
-    await first.section(() => {
-      first.items[B] = { ownerId: 'bob' };
-      delete first.items[A];
-    });
-    await first.settle();
-    // The file is never rewritten, so a restart finds the same bytes again.
-
-    const second = await replica(backend, file);
-    expect(second.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
-    expect(backend.marks.import?.seq).toBe(1);
-    expect(logged.log.some((l) => l.includes('the one already imported (same digest)'))).toBe(true);
-    // A second replica booting on the same pre-Postgres file at once imports nothing either.
-    await fs.writeJson(file, unstamped);
-    const third = await replica(backend, file);
-    expect(third.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
-  });
-
-  it('refuses at ERROR, with NO base, a file that would revert rows committed after the last snapshot', async () => {
-    const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    // A replica with no snapshot file: its rows were never covered by a snapshot (seq 0), as when
-    // every snapshot write failed. No asynchronous snapshot write can move the mark under the test.
-    const running = await replica(backend);
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice' };
-    });
-    await running.section(() => {
-      running.items[B] = { ownerId: 'bob' };
-    });
-    // A rollback started from an older file and wrote its own, unstamped.
-    await fs.writeJson(file, { items: { [C]: { ownerId: 'carol' } }, erasedOwners: {} });
-
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({
-      [A]: { ownerId: 'alice' },
-      [B]: { ownerId: 'bob' },
-    });
-    const refusal = logged.error.find((e) => e.includes('NOT imported, Postgres stays the index'));
-    expect(refusal).toContain('2 row(s) committed after the last snapshot written (seq 0');
-    // The volume is read-only: the refused file stays where it is, nothing is set aside.
-    expect(await fs.readJson(file)).toEqual({
-      items: { [C]: { ownerId: 'carol' } },
-      erasedOwners: {},
-    });
-    expect(filesBeside(file)).toEqual([path.basename(file)]);
+    backend.marks.import = null;
+    await expect(replica(backend)).rejects.toThrow(ImportMarkMissingError);
     expect(backend.marks.import).toBeNull();
-    logged.error = [];
   });
 
-  it('logs at ERROR a stamped file AHEAD of Postgres (a restore paired an older database), and leaves it', async () => {
+  it('starts fresh on an EMPTY database when asked (the local stack and the CI boot), writing the mark', async () => {
     const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    await fs.writeJson(file, { items: { [A]: {} }, erasedOwners: {}, postgresSeq: 9 });
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({});
-    expect(
-      logged.error.some((e) => e.includes('a restore paired a database older than the file'))
-    ).toBe(true);
-    expect((await fs.readJson(file)).postgresSeq).toBe(9);
-    expect(filesBeside(file)).toEqual([path.basename(file)]);
-    logged.error = [];
+    backend.marks.import = null;
+    const index = await replica(backend, true);
+    expect(index.watermark).toBe(0);
+    expect(backend.marks.import?.digest).toBe(FRESH_START_DIGEST);
+    // The mark is durable: the next boot, flag off, is judged like an estate's and passes.
+    await replica(backend);
   });
 
-  it('MERGES a rollback over rows it never saw: its own changes applied, the others kept', async () => {
+  it('never starts fresh over rows: a missing mark with rows is refused even when fresh start is asked', async () => {
     const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    const running = await replica(backend, file);
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice' };
-      running.items[B] = { ownerId: 'bob' };
-    });
-    await plantSnapshotPair(file, running);
-    // Rows the snapshot never held: a replica commits E after it.
-    const other = await replica(backend);
-    await other.section(() => {
-      other.items[E] = { ownerId: 'erin' };
-    });
-    // The rollback started from the snapshot, removed A, added D, and wrote its own file.
-    await fs.writeJson(file, {
-      items: { [B]: { ownerId: 'bob' }, [D]: { ownerId: 'dan' } },
-      erasedOwners: {},
-    });
-
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({
-      [B]: { ownerId: 'bob' },
-      [D]: { ownerId: 'dan' },
-      [E]: { ownerId: 'erin' },
-    });
-    expect(
-      logged.warn.some((w) =>
-        w.includes('merged: what it changed from its base, 1 row(s) written, 1 removed')
-      )
-    ).toBe(true);
-    expect(backend.marks.import?.digest).toBeDefined();
-  });
-
-  it('imports, not refuses, after an import whose boot snapshot never landed and a rollback', async () => {
-    const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    // The first import, then a crash before the boot's snapshot: no base, the file still unstamped.
-    await backend.boot({
-      items: { [A]: { ownerId: 'alice' } },
-      erasedOwners: {},
-      digest: 'first',
-      readBase: () => null,
-      isGone: () => false,
-    });
-    // The rollback read that file and wrote G.
-    await fs.writeJson(file, {
-      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
-      erasedOwners: {},
-    });
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({
-      [A]: { ownerId: 'alice' },
-      [B]: { ownerId: 'bob' },
-    });
-    expect(logged.warn.some((w) => w.includes('imported as the truth'))).toBe(true);
-  });
-
-  it('does not import a JSON index this build wrote (it carries postgresSeq)', async () => {
-    const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
     const first = await replica(backend);
     await first.section(() => {
       first.items[A] = { ownerId: 'alice' };
     });
-    // A file a Postgres build wrote at seq 1, and the row it names removed since: the file is older
-    // than the rows, and not the truth.
-    await plantSnapshotPair(file, first);
-    await first.section(() => {
-      delete first.items[A];
+    backend.marks.import = null;
+    await expect(replica(backend, true)).rejects.toThrow(ImportMarkMissingError);
+  });
+
+  it('judges by the one shared gate', () => {
+    expect(judgeImportMark({ markPresent: true, maxSeq: 9 }, false)).toBe('present');
+    expect(judgeImportMark({ markPresent: false, maxSeq: 0 }, true)).toBe('fresh-start');
+    expect(() => judgeImportMark({ markPresent: false, maxSeq: 0 }, false)).toThrow(
+      ImportMarkMissingError
+    );
+    expect(() => judgeImportMark({ markPresent: false, maxSeq: 3 }, true)).toThrow(
+      ImportMarkMissingError
+    );
+  });
+
+  it('boots with a mark, loading the rows another replica committed', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    await one.section(() => {
+      one.items[A] = { ownerId: 'alice' };
     });
-
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({});
-    expect(logged.log.some((l) => l.includes('written by a Postgres build, not imported'))).toBe(
-      true
-    );
-  });
-
-  it('refuses to boot over an unreadable JSON index rather than import it as empty', async () => {
-    const file = tmpFile();
-    await fs.writeFile(file, '{ "items": ');
-    const index = new MediaIndex<Entry>(new MemoryIndexBackend<Entry>(), file);
-    await expect(index.boot()).rejects.toThrow('unreadable - refusing to boot');
-  });
-
-  it('judges an unstamped file by the marks, one rule for both stores', () => {
-    const fresh = { maxSeq: 0, importedDigest: null, snapshotSeq: 0 };
-    expect(importVerdict('d1', fresh, false)).toBe('import');
-    expect(importVerdict('d1', { ...fresh, maxSeq: 5, importedDigest: 'd1' }, true)).toBe(
-      'already-imported'
-    );
-    const ahead = { maxSeq: 6, importedDigest: 'd1', snapshotSeq: 5 };
-    expect(importVerdict('d2', { ...ahead, maxSeq: 5 }, true)).toBe('import');
-    expect(importVerdict('d2', ahead, true)).toBe('merge');
-    expect(importVerdict('d2', ahead, false)).toBe('refused');
-  });
-
-  it('boots empty with no file', async () => {
-    const index = await replica(new MemoryIndexBackend<Entry>(), tmpFile());
-    expect(index.committedCopy()).toEqual({ items: {}, erasedOwners: {} });
-    expect(index.watermark).toBe(0);
+    const two = await replica(backend);
+    expect(two.committedCopy().items).toEqual({ [A]: { ownerId: 'alice' } });
   });
 });
 
@@ -567,102 +354,6 @@ describe('a replica behind the reap', () => {
     logged.warn = [];
     await two.section(() => Object.keys(two.items));
     expect(logged.warn).toEqual([]);
-  });
-});
-
-describe('a roll-forward merge never undoes a removal Postgres committed after the base', () => {
-  /** A replica whose state is planted as the snapshot pair, a second committing after it (what a rollback never sees). */
-  async function staged() {
-    const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    const running = await replica(backend);
-    await running.section(() => {
-      running.items[A] = { ownerId: 'alice', lastAccessAt: 1 };
-      running.items[B] = { ownerId: 'bob', lastAccessAt: 1 };
-      running.erasedOwners[DIGEST] = 100;
-    });
-    await plantSnapshotPair(file, running);
-    const base = await fs.readJson(baseFileOf(file));
-    const other = await replica(backend);
-    return { backend, file, base, other };
-  }
-
-  it('an erasure (a tombstone, a raised record) wins over the rollback touching the entry', async () => {
-    const { backend, file, base, other } = await staged();
-    // Committed after the base, then an unclean stop: no snapshot names it.
-    await other.section(() => {
-      other.items[A] = { lastAccessAt: 1, purgedAt: 5 };
-      other.erasedOwners[DIGEST] = 200;
-    });
-    // The rollback touched A's clock (bringing alice back) and dropped the record.
-    await fs.writeJson(file, {
-      items: { ...base.items, [A]: { ownerId: 'alice', lastAccessAt: 9 } },
-      erasedOwners: {},
-    });
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items[A]).toEqual({ lastAccessAt: 1, purgedAt: 5 });
-    expect(booted.committedCopy().erasedOwners).toEqual({ [DIGEST]: 200 });
-  });
-
-  it('a record raised by the rollback is raised; never lowered', async () => {
-    const { backend, file, base, other } = await staged();
-    await other.section(() => {
-      other.erasedOwners[DIGEST] = 200;
-    });
-    await fs.writeJson(file, { items: base.items, erasedOwners: { [DIGEST]: 150 } });
-    expect((await replica(backend, file)).committedCopy().erasedOwners).toEqual({ [DIGEST]: 200 });
-    // The same file again is already imported; a rollback that RAISED it wins.
-    await fs.writeJson(file, { items: base.items, erasedOwners: { [DIGEST]: 300 } });
-    expect((await replica(backend, file)).committedCopy().erasedOwners).toEqual({ [DIGEST]: 300 });
-  });
-
-  it('a plain delete wins over the rollback touching the entry', async () => {
-    const { backend, file, base, other } = await staged();
-    await other.section(() => {
-      delete other.items[B];
-    });
-    await fs.writeJson(file, {
-      items: { ...base.items, [B]: { ownerId: 'bob', lastAccessAt: 9 } },
-      erasedOwners: base.erasedOwners,
-    });
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items[B]).toBeUndefined();
-    expect(booted.committedCopy().items[A]).toEqual({ ownerId: 'alice', lastAccessAt: 1 });
-  });
-
-  it('a crash between the two renames (base older than the file read) merges what the rollback did', async () => {
-    const backend = new MemoryIndexBackend<Entry>();
-    const file = tmpFile();
-    const running = await replica(backend);
-    await running.section(() => {
-      running.items[A] = { lastAccessAt: 1 };
-    });
-    await plantSnapshotPair(file, running);
-    const olderBase = await fs.readJson(baseFileOf(file));
-    await running.section(() => {
-      running.items[A] = { lastAccessAt: 2 };
-    });
-    // The main file landed at the newer seq, the base did not: it is the older one.
-    await plantSnapshotPair(file, running);
-    await fs.writeJson(baseFileOf(file), olderBase);
-    const read = await fs.readJson(file);
-    // The rollback read the newer main file and added C.
-    await fs.writeJson(file, {
-      items: { ...read.items, [C]: { lastAccessAt: 3 } },
-      erasedOwners: {},
-    });
-    // A commit the snapshots never held (the merge's other side).
-    const other = await replica(backend);
-    await other.section(() => {
-      other.items[B] = { lastAccessAt: 4 };
-    });
-    // Nothing was committed to A after the newer capture: its extra difference is a no-op.
-    const booted = await replica(backend, file);
-    expect(booted.committedCopy().items).toEqual({
-      [A]: { lastAccessAt: 2 },
-      [B]: { lastAccessAt: 4 },
-      [C]: { lastAccessAt: 3 },
-    });
   });
 });
 

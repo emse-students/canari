@@ -114,10 +114,12 @@
   import { springTrap } from '$lib/minesweeper/trap';
   import {
     declareMinesweeperAchievement,
+    reportMinesweeperLoss,
     resendOwedDeclares,
     type AchievementEvent,
   } from '$lib/minesweeper/api';
   import { lossEvents, noteCellClick, safeCellsLeft } from '$lib/minesweeper/achievementEvents';
+  import { flagsPutBy, lossSummaryOf } from '$lib/minesweeper/lossSummary';
   import {
     createInputWitness,
     INPUT_EVENTS,
@@ -269,6 +271,8 @@
    * back. Plain, not reactive: the template never reads it.
    */
   let moves: TimedMove[] = [];
+  /** Flags put on the board in this game (a flag on a hidden cell, the mines a chord flagged; lifts not subtracted): the loss summary's count. */
+  let flagsPut = 0;
   /**
    * What a RANKED game has shown of a cheat (`cheat.ts`): its pace, and the reveals the numbers could not have
    * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
@@ -432,6 +436,7 @@
     vp.stopGlide();
     clearLongPressTimer();
     moves = [];
+    flagsPut = 0;
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
     pointerTally = createPointerTally();
@@ -464,7 +469,24 @@
     vp.centerView();
   }
 
+  /**
+   * A ranked game LEFT before its end (a new game asked while this one runs) is an abandon: its summary is sent like a
+   * loss's, so the player's own totals count it (owner, 2026-12-26). A game with no dig, or one the anti-cheat trapped,
+   * sends nothing.
+   */
+  function reportAbandon() {
+    if (!rankedMode || !challengeId || board.status !== 'playing' || !board.minesPlaced) return;
+    if (!moves.some((mv) => mv.type === 'reveal')) return;
+    console.debug('[minesweeper] ranked game abandoned, summary owed');
+    void reportMinesweeperLoss(
+      challengeId,
+      lossSummaryOf(board, flagsPut, moves[moves.length - 1]?.t ?? elapsedMs),
+      challengeUntil
+    );
+  }
+
   function newGame() {
+    reportAbandon();
     const userId = currentUserId();
     if (userId) clearInProgress(userId);
     startGame();
@@ -676,6 +698,13 @@
       const reveals = moves.filter((mv) => mv.type === 'reveal').length;
       for (const event of lossEvents({ trapped: trapSprung, reveals, safeLeftBeforeDig }))
         void declareEvent(event, challengeId);
+      // A game the trap lost was not played by hand: it sends no summary, like it earns no loss medal.
+      if (!trapSprung)
+        void reportMinesweeperLoss(
+          challengeId,
+          lossSummaryOf(board, flagsPut, elapsedMs),
+          challengeUntil
+        );
     }
   }
 
@@ -930,7 +959,9 @@
     safeLeftBeforeDig = safeCellsLeft(board);
     if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
     moves.push({ type: 'reveal', x, y, t });
+    const flagsBefore = board.flagCount;
     revealCell(board, x, y);
+    flagsPut += flagsPutBy(flagsBefore, board.flagCount);
     commit();
     handlePostMove();
   }
@@ -953,7 +984,9 @@
     const t = moveTime();
     if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
     moves.push({ type: 'flag', x, y, t });
+    const flagsBefore = board.flagCount;
     toggleFlag(board, x, y);
+    flagsPut += flagsPutBy(flagsBefore, board.flagCount);
     commit();
     handlePostMove();
   }

@@ -4,10 +4,8 @@
   import { m } from '$lib/paraglide/messages';
   import { PLATFORM_OWNED_FIELDS, setDraftValue } from '$lib/admin/platformConfig';
   import {
-    callAnswerUnlockModeOptions,
     callRelayOptions,
     callsModeOptions,
-    checkpointSkipModeOptions,
     groupCallsModeOptions,
     livesModeOptions,
     mailModeOptions,
@@ -58,22 +56,6 @@
       value={d.mailMode}
       options={mailModeOptions()}
       onchange={(v) => setDraftValue(d, 'mailMode', v)}
-    />
-    <PlatformSwitch
-      id="checkpoint-skip-mode"
-      label={m.admin_platform_checkpoint_skip_mode_label()}
-      hint={m.admin_platform_checkpoint_skip_mode_hint()}
-      value={d.checkpointSkipMode}
-      options={checkpointSkipModeOptions()}
-      onchange={(v) => setDraftValue(d, 'checkpointSkipMode', v)}
-    />
-    <PlatformSwitch
-      id="call-answer-unlock-mode"
-      label={m.admin_platform_call_answer_unlock_mode_label()}
-      hint={m.admin_platform_call_answer_unlock_mode_hint()}
-      value={d.callAnswerUnlockMode}
-      options={callAnswerUnlockModeOptions()}
-      onchange={(v) => setDraftValue(d, 'callAnswerUnlockMode', v)}
     />
   {/snippet}
 </PlatformSection>

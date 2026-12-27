@@ -67,6 +67,8 @@
         return m.canaquiz_kind_typed_answer();
       case 'ordering':
         return m.canaquiz_kind_ordering();
+      case 'slider':
+        return m.canaquiz_kind_slider();
       case 'poll':
         return m.canaquiz_kind_poll();
       case 'slide':
@@ -124,6 +126,15 @@
         correct: k === j ? on : multi ? a.correct : false,
       }))
     );
+  }
+
+  /** A slider bound from its text field: a blank or non-numeric entry stays NaN so the validator names it. */
+  function setSliderField(
+    q: QuestionDraft,
+    key: 'min' | 'max' | 'correct' | 'margin',
+    raw: string
+  ) {
+    q.config = { ...q.config, [key]: raw.trim() === '' ? Number.NaN : Number(raw) };
   }
 
   function itemsOf(q: QuestionDraft): string[] {
@@ -315,6 +326,19 @@
               { value: 'false', label: m.canaquiz_tf_false() },
             ]}
           />
+        {:else if q.kind === 'slider'}
+          <p class="text-text-muted text-sm">{m.canaquiz_slider_hint()}</p>
+          <div class="grid grid-cols-2 gap-2">
+            {#each [['min', m.canaquiz_slider_min()], ['max', m.canaquiz_slider_max()], ['correct', m.canaquiz_slider_correct()], ['margin', m.canaquiz_slider_margin()]] as const as [key, label] (key)}
+              <Input
+                type="number"
+                {label}
+                value={String(q.config[key] ?? '')}
+                oninput={(e: Event) =>
+                  setSliderField(q, key, (e.currentTarget as HTMLInputElement).value)}
+              />
+            {/each}
+          </div>
         {:else if q.kind === 'ordering'}
           <p class="text-text-muted text-sm">{m.canaquiz_items_hint()}</p>
           {#each itemsOf(q) as _text, j (j)}

@@ -103,6 +103,13 @@ export class PurchaseRecord {
   @Column({ type: 'varchar', length: 256, nullable: true, select: false })
   lydiaVendorToken: string | null;
 
+  /**
+   * The order_ref this payment was made under, written for a part of a payment in two times (migration
+   * 256) so a refund of that part goes through ITS request; null = the answer's own order_ref.
+   */
+  @Column({ type: 'varchar', length: 64, nullable: true, select: false })
+  lydiaOrderRef: string | null;
+
   /** Snapshot of the product or form title at time of purchase. */
   @Column({ length: 200 })
   productName: string;
