@@ -128,9 +128,15 @@ export function readTriage(lines) {
 export function readDeferred(lines) {
   const ok = [];
   const bad = [];
-  for (const l of lines.filter((x) => x.startsWith('deferred:'))) {
+  // Only the header block counts: the lines glued to `target:` with no blank line between them. A
+  // `deferred:` quoted in prose, a procedure or a fenced block is text, not a deferral.
+  const at = lines.findIndex((x) => x.startsWith('target: '));
+  const header = [];
+  for (let i = at < 0 ? lines.length : at + 1; i < lines.length && lines[i].trim() !== ''; i++) header.push(lines[i]);
+  for (const l of header.filter((x) => x.startsWith('deferred:'))) {
     const m = DEFERRED.exec(l.trim());
-    if (m) ok.push({ date: m[1], kind: m[3] ? 'waits-on-entry' : m[2], waitsOn: m[3] ?? null, text: m[4] });
+    if (m && m[1] > new Date().toISOString().slice(0, 10)) bad.push(`${l.trim()} (dated in the future)`);
+    else if (m) ok.push({ date: m[1], kind: m[3] ? 'waits-on-entry' : m[2], waitsOn: m[3] ?? null, text: m[4] });
     else bad.push(l.trim());
   }
   return { ok, bad };
@@ -184,7 +190,7 @@ export function collect(root = ROOT) {
       target = null;
     }
     const reading = READING_TITLE.test(title);
-    const deferred = reading ? readDeferred(lines) : { ok: [], bad: [] };
+    const deferred = readDeferred(lines);
     for (const b of deferred.bad) {
       problems.push(`${file}: unreadable '${b.slice(0, 60)}': write 'deferred: YYYY-MM-DD <${DEFER_KINDS.join('|')}|waits-on-entry:<file>.md>: <why, at least 15 characters>'`);
     }
@@ -203,6 +209,9 @@ export function collect(root = ROOT) {
     for (const d of e.deferred.filter((x) => x.waitsOn)) {
       const w = entries.find((x) => x.file === d.waitsOn);
       if (!w) problems.push(`${e.file}: waits-on-entry:${d.waitsOn}, which does not exist (it shipped or was deleted: take the reading)`);
+      else if (w.file === e.file) problems.push(`${e.file}: waits-on-entry names itself`);
+      else if (w.reading) problems.push(`${e.file}: waits-on-entry:${d.waitsOn} is itself a reading, not a blocker`);
+      else if (w.deferred.length) problems.push(`${e.file}: waits-on-entry:${d.waitsOn} is itself deferred, a chain with no real blocker`);
       else if (!w.target || !e.target || TIERS.indexOf(w.target) > TIERS.indexOf(e.target)) {
         problems.push(`${e.file}: waits-on-entry:${d.waitsOn} targets ${w.target}, later than the reading's ${e.target}`);
       }
@@ -266,7 +275,7 @@ export function render(entries, stamp = '') {
       out.push('### Readings deferred to this version', '');
     }
     for (const e of readings) {
-      const why = e.deferred.map((d) => `${d.kind === 'waits-on-entry' ? `waits on ${d.waitsOn}` : d.kind}: ${d.text}`).join('; ');
+      const why = e.deferred.map((d) => `${d.date} ${d.kind === 'waits-on-entry' ? `waits on ${d.waitsOn}` : d.kind}: ${d.text}`).join('; ');
       out.push(`- [ ] ${why ? `_deferred, ${label(why)}_ ` : ''}[${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
     }
     if (readings.length || tier === TIERS[0]) out.push('');

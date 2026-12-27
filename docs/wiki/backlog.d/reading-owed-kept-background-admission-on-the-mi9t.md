@@ -1,6 +1,7 @@
 ## P2 - Reading owed - Android: the kept admission ends admitted, and a clean 3-push herd
 
 target: 1.12.6
+deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.
 
 _2026-12-27: moved to `1.12.6` by the lead: the admission end of the reading waits on the stale-base slice, which targets 1.12.6 (mls-background-admission-of-a-stranded-new-device.md). Not a regression._
 
@@ -14,7 +15,6 @@ _2026-12-25: moved to `1.12.4`, the earliest tier, by the review of #5366: this 
 
 _2026-12-27: the three verdicts are judged from a saved logcat by `tools/cross-client-harness/keptadmission.mjs` (`cold`, `warm`, `herd --held N`; the admission itself comes from the server's rows, `--admitted yes|no`). The lead's run is `devfault.mjs on --on-log`, the mint, `devfault.mjs off`, `adb logcat -d -v threadtime`, then the verdict command._
 
-deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.
 reading-bucket: D
 reading-when: next-alpha
 reading-procedure: On the Mi 9T (dev, `push_mode = wake`), sign a NEW device of the account in on the web while the Mi's app sits in the background with 5 or more groups waiting. (1) COLD process (force-stop the app first), API blocked (airplane mode with FCM kept up, or a blocked host): each `welcome_request_pending` wake logs `add-lock not acquired ... Unreachable -> kept for a replay by the next event` and `kept for a replay`, never `left to the foreground` for it. Restore the network: `[PUSH_WAKE] replay pass source=network` then `replay HANDLED` per kept request, and the device is admitted in those groups from the background. (2) WARM process (open the app, send it to the background, repeat the mint): the lines read `WARM_PROCESS ... kept`, the app's own open admits the device, and a later push shows `replay COLD_ONLY` at DEBUG with NO envelope fetch per held copy. (3) THE HERD CHECK, with 5 or more copies held and 3 pushes sent in a row: ONE `processWelcomeRequestBackground: run start group=` line per held copy (printed after the claim, so a skipped copy prints none; the `welcome_request_pending -> groupId=` line is printed BEFORE the claim and is not what to count), the others log `already on the lane in this process -> not queued again` or `replay IN_FLIGHT`; no `excessive cpu` kill. PASS is all three; a request lost (no kept line and no admission) or two runs of one copy during a burst fails it and is a P2 of its own.
