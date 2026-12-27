@@ -54,18 +54,17 @@ function describeFrameScripts(scripts: FrameScript[] | undefined): string {
 export function describeFramePhases(e: LongTaskEntry): string {
   const scriptMs = (e.scripts ?? []).reduce((sum, s) => sum + s.duration, 0);
   const end = e.startTime + e.duration;
-  const hasMarks =
-    typeof e.renderStart === 'number' &&
-    typeof e.styleAndLayoutStart === 'number' &&
-    e.renderStart > 0 &&
-    e.styleAndLayoutStart >= e.renderStart;
-  if (!hasMarks) return '';
+  const render = e.renderStart;
+  const layout = e.styleAndLayoutStart;
+  if (typeof render !== 'number' || typeof layout !== 'number' || render <= 0 || layout < render) {
+    return '';
+  }
   const parts = [
     `scripts ${Math.round(scriptMs)} ms`,
-    `render ${Math.round(e.styleAndLayoutStart! - e.renderStart!)} ms`,
-    `style and layout ${Math.round(Math.max(0, end - e.styleAndLayoutStart!))} ms`,
+    `render ${Math.round(layout - render)} ms`,
+    `style and layout ${Math.round(Math.max(0, end - layout))} ms`,
   ];
-  return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
+  return ` [${parts.join(', ')}]`;
 }
 
 /**
