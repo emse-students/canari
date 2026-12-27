@@ -9,6 +9,10 @@ export interface LongTaskEntry {
   duration: number;
   /** Present on `long-animation-frame` entries only: the scripts that ran in the frame. */
   scripts?: FrameScript[];
+  /** `long-animation-frame` only: when the render step began (ms since the page began). */
+  renderStart?: number;
+  /** `long-animation-frame` only: when style and layout began (ms since the page began). */
+  styleAndLayoutStart?: number;
 }
 
 /** One script of a long animation frame (the fields the Chromium entry carries, all optional). */
@@ -17,6 +21,8 @@ interface FrameScript {
   sourceURL?: string;
   sourceFunctionName?: string;
   invoker?: string;
+  /** Character offset in the source: names the function in a minified chunk that has no name. */
+  sourceCharPosition?: number;
 }
 
 /** How many of a slow frame's scripts are named, longest first. */
@@ -31,9 +37,35 @@ function describeFrameScripts(scripts: FrameScript[] | undefined): string {
     .map((s) => {
       const file = (s.sourceURL ?? '').split('/').pop()?.split('?')[0] || 'inline';
       const fn = s.sourceFunctionName || s.invoker || 'anonymous';
-      return `${fn} in ${file} ${Math.round(s.duration)} ms`;
+      const at =
+        typeof s.sourceCharPosition === 'number' && s.sourceCharPosition >= 0
+          ? `:${s.sourceCharPosition}`
+          : '';
+      return `${fn} in ${file}${at} ${Math.round(s.duration)} ms`;
     })
     .join('; ');
+}
+
+/**
+ * Splits a slow frame into script, render and style-and-layout time, so the log says WHICH phase held
+ * the page and a frame with no script attributed is no longer a dead end. Empty when the browser gave
+ * no phase marks (the split is only ever stated, never guessed).
+ */
+export function describeFramePhases(e: LongTaskEntry): string {
+  const scriptMs = (e.scripts ?? []).reduce((sum, s) => sum + s.duration, 0);
+  const end = e.startTime + e.duration;
+  const hasMarks =
+    typeof e.renderStart === 'number' &&
+    typeof e.styleAndLayoutStart === 'number' &&
+    e.renderStart > 0 &&
+    e.styleAndLayoutStart >= e.renderStart;
+  if (!hasMarks) return '';
+  const parts = [
+    `scripts ${Math.round(scriptMs)} ms`,
+    `render ${Math.round(e.styleAndLayoutStart! - e.renderStart!)} ms`,
+    `style and layout ${Math.round(Math.max(0, end - e.styleAndLayoutStart!))} ms`,
+  ];
+  return parts.length > 0 ? ` [${parts.join(', ')}]` : '';
 }
 
 /**
@@ -64,7 +96,7 @@ export function watchLongTasks(
       if (e.duration < LONG_TASK_REPORT_MS) continue;
       Log.i(
         'LONGTASK',
-        `slow frame ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms: ${describeFrameScripts(e.scripts)}`
+        `slow frame ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms: ${describeFrameScripts(e.scripts)}${describeFramePhases(e)}`
       );
     }
   });
