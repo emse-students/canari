@@ -53,6 +53,7 @@ import {
 } from '../chat.mjs';
 import { addMember, openGroupSettings } from './addmember.mjs';
 import { closeOverlays, createGroup, deleteGroup, dismissLocally, openGroup } from '../groupnav.mjs';
+import { bystanderNames } from '../mlsrow.mjs';
 import { armCut, cut, cutHard, throttleUpload } from './net.mjs';
 import { errorDetail, mark, record, recordObserved } from '../results.mjs';
 import {
@@ -295,7 +296,7 @@ async function rowOf(cx, name) {
 async function withSharedGroup(n, w1, w2, fn) {
   const name = mark(`DEL${n}`);
   await closeOverlays(w1);
-  await createGroup(w1, name, { label: `del${n}` });
+  await createGroup(w1, name, { label: `del${n}`, members: bystanderNames() });
   await openGroup(w1, name, { navigate: false, label: `del${n}` });
   await addPeer(w1);
   await closeOverlays(w1);

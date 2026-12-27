@@ -18,7 +18,7 @@ make a gesture as unfindable as leaving it out entirely.
 
 One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a fact rather than a clock, reads before it acts so a second call is a read, and addresses the product structurally rather than by pixel or wording. See [`atoms.mjs`](atoms.mjs) for the contract and the grouped inventory.
 
-120 scripts.
+121 scripts.
 
 | script | what it is |
 |---|---|
@@ -79,6 +79,7 @@ One GESTURE each, or the vocabulary a gesture is built from. An atom ends on a f
 | `inventory.mjs` | THE INDEX OF EVERY SCRIPT IN THIS RIG, GENERATED FROM THE SCRIPTS THEMSELVES. |
 | `invite.mjs` | Invites a user into the open group conversation - i.e. produces an MLS Add commit. |
 | `iosbench.mjs` | Asks a BENCH iPhone build about its own native stores - the `bench_native_store` command, invoked in |
+| `keptadmission.mjs` | THE KEPT-ADMISSION READING, JUDGED FROM A LOGCAT CAPTURE - three verdicts, no human reading the lines. |
 | `killrows.mjs` | THE KILL ROWS OF THE 1.4.1 CAMPAIGN - KILL-1..5 and RM-3 - their table and their judges. |
 | `launch.mjs` | Launching and killing the test browsers - W1/W2 (owner/peer), the W3 scratch device, and W4/W5 |
 | `leafrows.mjs` | THE LEAF-REFRESH ROWS - LEAF-REFRESH-1, -2 and -4 - their table and their judges, pure. |
@@ -264,7 +265,7 @@ One QUESTION each, composed of gestures, ending in a verdict in `results.ndjson`
 
 These test the HARNESS, not the product, and record nothing: they are the gated suite `make test-harness` runs. A failure here means an instrument is lying, which is worse than a failing row.
 
-76 scripts.
+77 scripts.
 
 | script | what it is |
 |---|---|
@@ -307,6 +308,7 @@ These test the HARNESS, not the product, and record nothing: they are the gated 
 | `archive/invariant-selftest.mjs` | THE FIVE INVARIANTS EVERY MLS ROW ASSERTS, PINNED (R8, `invariantverdict.mjs`). |
 | `archive/ios-device-selftest.mjs` | `tools/ios-device/ios.mjs`'s decisions, pinned with no phone: what `type` sends and compares, what |
 | `archive/ios-observables-selftest.mjs` | THE iPHONE'S WDA-ONLY OBSERVABLES (O3, O6-O11 of docs/wiki/cross-client-ios.md) - every decision |
+| `archive/keptadmission-selftest.mjs` | THE KEPT-ADMISSION VERDICTS TURN ON THE LINES THE READING NAMES - pure half, no phone. |
 | `archive/kill-selftest.mjs` | THE KILL ROWS' OWN JUDGEMENTS, PINNED (`killrows.mjs`). |
 | `archive/leaf-selftest.mjs` | THE LEAF-REFRESH ROWS' OWN JUDGEMENTS, PINNED (`leafrows.mjs`). |
 | `archive/listrace-selftest.mjs` | LIST-RACE-1'S TABLE AND JUDGE, PINNED (`listracerows.mjs`). |
@@ -402,4 +404,4 @@ They live under `archive/` but they are NOT questions - they take no verdict. Ru
 
 ---
 
-341 scripts in total.
+343 scripts in total.

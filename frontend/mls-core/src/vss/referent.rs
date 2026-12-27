@@ -115,7 +115,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Reads a hex id.
 pub fn unhex<const N: usize>(text: &str) -> Result<[u8; N], VssError> {
-    if text.len() != 2 * N || !text.is_ascii() {
+    if text.len() != 2 * N || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(VssError::Malformed);
     }
     let mut out = [0; N];

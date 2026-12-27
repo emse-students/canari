@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { newPollOption } from './pollDraft';
 import {
   composerAllowsReel,
   clearPostComposerDraft,
+  forgetPostComposerMedia,
+  heldPostComposerMedia,
+  holdPostComposerMedia,
+  restorePostComposerMedia,
+  type ComposerMediaRestoreBlock,
   postComposerDraftKey,
   emptyPostComposerDraft,
   isPostComposerDraftWorthKeeping,
@@ -154,5 +160,75 @@ describe('composerAllowsReel (review of #2124: what a reel cannot carry keeps th
     ['a linked event', { linkedCalendarEventId: 'ev-1' }],
   ])('%s keeps the video attached to the post', (_, set) => {
     expect(composerAllowsReel({ ...none, ...set })).toBe(false);
+  });
+});
+
+describe('the composer media device copy', () => {
+  const pick = (name: string) => new File(['b'], name, { type: 'image/jpeg' });
+  const open = () => null;
+
+  /** Restores through the helper the way the composer does; the applied names, or null. */
+  async function restore(blocked: () => ComposerMediaRestoreBlock | null = open) {
+    let applied: string[] | null = null;
+    await restorePostComposerMedia(blocked, (files) => (applied = files.map((f) => f.name)));
+    return applied as string[] | null;
+  }
+
+  it('holds a pick durably, and a cold start restores it from the copy', async () => {
+    signIn('media-cold');
+    await restore();
+    holdPostComposerMedia([pick('a.jpg')]);
+    await restore(); // reads behind the queued write
+    forgetPostComposerMedia(); // the process died: memory is gone, the device copy is not
+    expect(heldPostComposerMedia()).toEqual([]);
+    expect(await restore()).toEqual(['a.jpg']);
+  });
+
+  it('an empty list before the copy was read does not delete it (a composer not yet restored)', async () => {
+    signIn('media-early');
+    await restore();
+    holdPostComposerMedia([pick('keep.jpg')]);
+    await restore();
+    forgetPostComposerMedia();
+    holdPostComposerMedia([]); // the mounting composer's first effect, before its restore
+    expect(await restore()).toEqual(['keep.jpg']);
+  });
+
+  it('an empty list after the copy was read deletes it (published, or the draft cleared)', async () => {
+    signIn('media-clear');
+    await restore();
+    holdPostComposerMedia([pick('gone.jpg')]);
+    holdPostComposerMedia([]);
+    expect(await restore()).toBeNull();
+  });
+
+  it('a restore refused for a publish in progress keeps the copy through the publish`s empty hold', async () => {
+    signIn('media-publishing');
+    await restore();
+    holdPostComposerMedia([pick('never-published.jpg')]);
+    await restore();
+    forgetPostComposerMedia();
+    expect(await restore(() => 'publishing')).toBeNull();
+    holdPostComposerMedia([]); // the publish clears its own list
+    expect(await restore()).toEqual(['never-published.jpg']);
+  });
+
+  it('a restore landing after the composer was destroyed applies nothing', async () => {
+    signIn('media-destroyed');
+    await restore();
+    holdPostComposerMedia([pick('late.jpg')]);
+    await restore();
+    forgetPostComposerMedia();
+    expect(await restore(() => 'destroyed')).toBeNull();
+    expect(await restore()).toEqual(['late.jpg']);
+  });
+
+  it('media picked meanwhile are never overwritten by the older copy', async () => {
+    signIn('media-picked');
+    await restore();
+    holdPostComposerMedia([pick('old.jpg')]);
+    await restore();
+    forgetPostComposerMedia();
+    expect(await restore(() => 'picked')).toBeNull();
   });
 });
