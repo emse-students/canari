@@ -3,9 +3,9 @@
 ## Purpose
 
 How a killed Android phone answers a `welcome_request_pending` push by adding a newcomer without the
-app open, what the server answers it, and how a Welcome reaches the newcomer. It is not the
-foreground add (see [mls-protocol](../protocols/mls-protocol.md)) and not the push transport
-([chat-delivery](chat-delivery.md)).
+app open, what the server answers it, and how a Welcome reaches the newcomer. The foreground add
+is [mls-protocol](../protocols/mls-protocol.md) (its Welcome rides the commit, below); the push
+transport is [chat-delivery](chat-delivery.md).
 
 ## Where it lives
 
@@ -30,7 +30,8 @@ foreground add (see [mls-protocol](../protocols/mls-protocol.md)) and not the pu
 device, on the roster or entitled by social-service) before the epoch moves, writes the Welcome row in
 the advance's own transaction and delivers from that row. A failed realtime delivery costs nothing:
 the row is the delivery and the device takes it on its next pull. `POST mls/commit` passes its body
-through the allowlist `foregroundCommitBody`, so a foreground body carrying a `welcome` stores nothing.
+through the allowlist `foregroundCommitBody`, which lets a `welcome` through only for the ONE device the
+commit's `admits` names (see the foreground section below).
 The new epoch's base (`groupInfo`) travels with the commit and is published in the same transaction.
 `validateCommit` fans an accepted commit out itself; the route does not broadcast it again.
 
@@ -186,12 +187,28 @@ rebuild, Remove through with an unackable frame, the real ack chain behind an in
 retry, second refusal typed, failed drain, no drain for other refusals), `BackgroundWelcomeAnswerTest.kt`.
 The read is served by `IDX_queued_message_queue_epoch` on `(recipientId, deviceId, groupId, createdAt)` (migration `242`, built `CONCURRENTLY`, additive, idempotent): one group's frames of one device are an index range scan already in order, whatever the length of the rest of the device's queue (before it the read walked the device's rows of every group through the `(recipientId, deviceId)` index). Proven by `messaging.queue-epoch-index.integration.spec.ts`, which EXPLAINs the read on a 25000-row queue and fails without the index. Kept on a measurement of production (read-only, 2026-12-24): `queued_message` holds 68,493 rows (1.4 GB) across 563 devices, the longest queue is 8,691 rows for one device and p99 is about 1,100, so the read really does walk thousands of other-group rows on a long queue, in every commit's transaction.
 
+## The foreground Add rides the same door (1.12.6)
+
+A foreground Add of ONE device used to send its Welcome in a second request, leaving the admitted
+`pending` seat with none queued meanwhile (it read as lost: `admit_redundant`). Now:
+
+1. **Compose** (`composeSubmission`, from the stage's record, so a resubmission is the same bytes): one
+   admitted device and a Welcome give `welcome = { userId, deviceId, payload, ratchetTree }`. The tree
+   is read from the staged base (`groupInfoRatchetTree.ts`; pinned equal to the merged tree by
+   `mls-core/tests/staged_base_carries_the_welcome_tree.rs`). A bulk Add, an unreadable base or a body
+   over `INLINE_WELCOME_BODY_BUDGET` sends none: its Welcome keeps its own request (logged).
+2. **Gate**: as above; one transaction advances the epoch, writes the
+   seat `pending` and the Welcome row, or none of them (the client clears its stage).
+3. **Merge**: the client compares the exported tree with the stored one (ERROR on a difference). The
+   later `sendWelcome` finds the row by payload (`findQueuedWelcome`) and clears the owed obligation.
+4. An old server answers 400 to `welcome`: a build deploys with its estate.
+
 ## Rules in force
 
 - A Welcome is stored in the transaction that advances the epoch, because a commit without its Welcome
   leaves the newcomer in the tree unreachable and every holder answers `already-member`.
-- Only the background route may carry a `welcome` with a commit, because `foregroundCommitBody` is an
-  allowlist and an undeclared door would store Welcomes unchecked.
+- A `welcome` rides a commit only for the one device that commit admits, because the allowlist
+  `foregroundCommitBody` refuses (typed 400 `welcome_not_admitted`) any other target before the gate.
 - The phone merges a staged Add only on `accepted`, because guessing either way forks its state from
   the group.
 - Only 400 and 413 clear a stage among untyped statuses, because they refuse the bytes and so every

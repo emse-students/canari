@@ -34,6 +34,7 @@
  * anything.
  */
 import { commitAdmits } from './commitAdmits';
+import { ratchetTreeBase64OfGroupInfo } from './groupInfoRatchetTree';
 import type { CommitRemoval } from './mlsDeliveryApi';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { SessionExpiredError } from '$lib/stores/auth';
@@ -71,6 +72,66 @@ export interface CommitSubmission {
    * accept: a commit accepted only through a later resubmission has nobody left to send it.
    */
   welcome?: string;
+  /**
+   * The Welcome the request carries INSIDE the commit ({@link inlineWelcomeOf}): present for a
+   * single-target Add or replace whose Welcome and tree fit the body, so the server stores the
+   * Welcome in the transaction that advances the epoch. Derived from the record alone, so every
+   * resubmission carries exactly the first request's bytes.
+   */
+  inlineWelcome?: InlineWelcome;
+}
+
+/** The Welcome a commit request carries, as `POST /api/mls/commit` names it (`welcome`). */
+export interface InlineWelcome {
+  userId: string;
+  deviceId: string;
+  /** The Welcome, base64 - the bytes `sendWelcome` would send as `welcomePayload`. */
+  payload: string;
+  /** The tree of the epoch the commit creates, base64 - what `sendWelcome` sends as its tree. */
+  ratchetTree: string;
+}
+
+/**
+ * The most base64 characters a commit request may hold once the Welcome and its tree ride in it:
+ * the commit, its base (which holds the tree already), the Welcome and the tree again. The server
+ * parses a 10 MiB JSON body and each opaque field is bounded by that; this stays clear of it, so a
+ * group so large that the doubled tree would not fit keeps the Welcome in its own request after the
+ * accept - decided from the sizes in hand, never learned from a refusal.
+ */
+export const INLINE_WELCOME_BODY_BUDGET = 8 * 1024 * 1024;
+
+/**
+ * THE WELCOME THAT TRAVELS WITH ITS COMMIT, or `undefined` when it goes in a request of its own.
+ *
+ * Inline only for ONE admitted device with a Welcome: the server's gate takes one Welcome with a
+ * commit (the background re-add's shape), and a bulk Add's single Welcome for several devices stays
+ * a separate request. The tree is read out of the staged base (`groupInfoRatchetTree.ts`) because
+ * the merge that makes it exportable only follows the accept.
+ *
+ * Why it matters: with the Welcome stored by a second request, the admitted seat reads `pending`
+ * with no Welcome queued between the accept and that request - the shape of a genuinely lost
+ * Welcome, which a stale ask is answered against (`admit_redundant`).
+ */
+export function inlineWelcomeOf(
+  admits: ReadonlyArray<{ userId: string; deviceId: string }>,
+  record: Pick<StagedRecord, 'commit' | 'groupInfo' | 'welcome'>
+): InlineWelcome | undefined {
+  if (admits.length !== 1 || !record.welcome) return undefined;
+  const ratchetTree = ratchetTreeBase64OfGroupInfo(record.groupInfo);
+  if (!ratchetTree) return undefined;
+  const payload = toBase64(record.welcome);
+  const size =
+    payload.length +
+    ratchetTree.length +
+    (record.commit.length + record.groupInfo.length) * (4 / 3);
+  if (size > INLINE_WELCOME_BODY_BUDGET) {
+    console.warn(
+      `[COMMIT] the Welcome and tree of ${admits[0].deviceId} would make a ${Math.round(size)}-byte ` +
+        'request - sent in a request of its own after the accept'
+    );
+    return undefined;
+  }
+  return { userId: admits[0].userId, deviceId: admits[0].deviceId, payload, ratchetTree };
 }
 
 /**
@@ -212,6 +273,7 @@ export function composeSubmission(record: StagedRecord): CommitSubmission | null
   // When the member decided, for the gate's Decline and removal order - only an invitation's Add.
   const invitationSeatGeneration =
     admits.length > 0 ? seatGenerationOf(intent.invitation?.seatGeneration) : undefined;
+  const inline = inlineWelcomeOf(admits, record);
   return {
     groupId: intent.groupId,
     baseEpoch: record.baseEpoch,
@@ -222,6 +284,7 @@ export function composeSubmission(record: StagedRecord): CommitSubmission | null
     ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
     ...(intent.removes ? { removes: intent.removes } : {}),
     ...(record.welcome ? { welcome: toBase64(record.welcome) } : {}),
+    ...(inline ? { inlineWelcome: inline } : {}),
   };
 }
 
