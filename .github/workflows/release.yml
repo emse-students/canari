@@ -190,6 +190,7 @@ jobs:
           EVENT_ACTION: ${{ github.event.action }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_TARGET: ${{ inputs.target }}
+          DISPATCH_REF: ${{ github.ref }}
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
@@ -288,6 +289,10 @@ jobs:
               echo "::error::$VERSION is a server-only release: it is dispatched (gh workflow run release.yml -f version=$VERSION -f target=<sha on server/v$VERSION>), never published as a release, because a release runs the workflow files of the tagged commit, which is production's, not main's."
               exit 1
             fi
+            if [ "$DISPATCH_REF" != 'refs/heads/main' ]; then
+              echo "::error::a server-only release runs from main's workflow and scripts (dispatch with --ref main); this run is on $DISPATCH_REF."
+              exit 1
+            fi
             if ! [[ "$INPUT_TARGET" =~ ^[0-9a-f]{40}$ ]]; then
               echo "::error::a server-only release needs target=<the full sha on server/v$VERSION>."
               exit 1
@@ -315,8 +320,21 @@ jobs:
           # The commit the release's tag named AT PUBLICATION - the one GitHub took this run's
           # workflow files from. Gate 4 refuses a stable where it is not the latest alpha's commit.
           PUBLISHED_SHA: ${{ github.sha }}
+          KIND: ${{ steps.resolve.outputs.kind }}
         run: |
           set -euo pipefail
+
+          # A SERVER-ONLY RELEASE NEVER RUNS THE TARGET'S SCRIPTS. Its target is a branch commit whose
+          # `.github/scripts` are production's old ones, so the checkout stays on main (the dispatch ref), the
+          # gates are main's, and the target's tree is checked out BESIDE it (TREE_DIR) for the gates that read
+          # a tree (6, 7, 8) by an explicit path and ref.
+          if [ "$KIND" = 'server' ]; then
+            git fetch --depth 1 origin "$TARGET_SHA"
+            git worktree add --detach "$RUNNER_TEMP/release-tree" FETCH_HEAD
+            export TREE_DIR="$RUNNER_TEMP/release-tree"
+            bash .github/scripts/release-preflight.sh
+            exit 0
+          fi
 
           # THE GATES READ THE RELEASED TREE, and this is what makes that literally true rather
           # than true by coincidence. The checkout above lands on the event's SHA, which for a
@@ -376,6 +394,8 @@ jobs:
       # two names for one.
       - name: Mint the identity the ruleset lets push
         id: app-token
+        # A server-only release pushes nothing (no bump, no branch, no tag): no App identity is minted.
+        if: ${{ needs.preflight.outputs.kind != 'server' }}
         uses: actions/create-github-app-token@v3
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
@@ -390,7 +410,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.target_sha }}
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       # A SERVER-ONLY RELEASE BUMPS NOTHING (2026-12-26): no manifest, no store build number, no
       # changelog, no release branch. Production keeps reporting the stable's own version: the server
@@ -479,6 +499,8 @@ jobs:
   land:
     name: Land the release on main
     needs: [preflight, bump]
+    # A server-only release lands nothing (no version, no changelog), so it asks for no App identity either.
+    if: needs.preflight.outputs.kind != 'server'
     runs-on: ubuntu-24.04
     # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
@@ -663,9 +685,52 @@ jobs:
       services_args: ${{ needs.build.outputs.services_args }}
     secrets: inherit
 
+  # A SERVER-ONLY RELEASE MUST NOT CHANGE WHAT THE BROWSER IS HANDED (owner, 2026-12-24: the web bundle's hashes
+  # are published per release). `build.yml` rebuilds every image on every run, so the frontend is rebuilt from
+  # the server branch; the bundle it produces must equal the one the stable published, file for file. If it does
+  # not (a base-image change leaking into the bundle, a non-reproducible build), nothing is deployed and the
+  # change is a stable. The comparison is the stable's own `web-build-hashes.txt` release asset against the
+  # manifest this build computed.
+  server-web-check:
+    name: The web bundle is unchanged
+    needs: [preflight, build]
+    if: needs.preflight.outputs.kind == 'server'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download the manifest this build computed
+        uses: actions/download-artifact@v8
+        with:
+          name: web-build-hashes
+          path: server-hashes
+
+      - name: Compare with the stable's published manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STABLE_TAG: v${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          # `v1.2.3-server.1` compares with `v1.2.3`.
+          STABLE_TAG="${STABLE_TAG%%-*}"
+          echo "server-web-check: comparing the web bundle with the one $STABLE_TAG published"
+          mkdir -p stable-hashes
+          if ! gh release download "$STABLE_TAG" --repo "$REPO" -p web-build-hashes.txt -D stable-hashes; then
+            echo "::error::$STABLE_TAG has no web-build-hashes.txt: nothing says what the browser is handed today, so this is a stable."
+            exit 1
+          fi
+          test -s server-hashes/web-build-hashes.txt
+          if ! diff -u stable-hashes/web-build-hashes.txt server-hashes/web-build-hashes.txt; then
+            echo "::error::the web bundle differs from $STABLE_TAG's: a server-only release never changes it. Nothing is deployed; ship it as a stable."
+            exit 1
+          fi
+          echo "server-web-check: identical to $STABLE_TAG's ($(wc -l < server-hashes/web-build-hashes.txt) files)"
+
   # A SERVER-ONLY RELEASE'S PRODUCTION ESTATE (2026-12-26). Same library as `serve-prod`, called for the
   # one kind that waits for no store: there is none. The stable's arm keeps its success dependency on
-  # both stores, and this one exists so that dependency never has to be waived with a status function.
+  # both stores, and this one exists so that dependency never has to be waived with a status function. It
+  # waits for the web-bundle check, which refuses when the rebuilt bundle is not the stable's.
   # Exactly one of the two runs; the other is one skipped row. What protects production is the preflight
   # (CI green on the commit, dev has served it, no held migration, no advisory, a diff of image pins and
   # nothing else) and the deploy itself: `deploy-environment.sh` replaces one service at a time and puts the
@@ -674,7 +739,7 @@ jobs:
   # rerun of the previous stable would re-run the store arms, which refuse a lower build number.
   serve-prod-server:
     name: Production estate (server-only)
-    needs: [preflight, bump, build]
+    needs: [preflight, bump, build, server-web-check]
     if: needs.preflight.outputs.kind == 'server'
     permissions:
       contents: write
@@ -861,3 +926,27 @@ jobs:
           # what is read, and it must have reached the released commit.
           ESTATE_RESULT: ${{ needs.preflight.outputs.kind == 'server' && needs.serve-prod-server.result || needs.serve-prod.result }}
         run: bash .github/scripts/release-shipped.sh
+
+  # THE ISSUE FOLLOWS THE RELEASE (durable state, not a queue nobody drains): closed when a server-only release
+  # reaches production, reopened (or opened) when one fails. `server-release-issue.sh` carries it.
+  server-issue:
+    name: Server-only release issue
+    needs: [preflight, shipped]
+    if: always() && needs.preflight.outputs.kind == 'server'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Close or reopen the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ needs.shipped.result == 'success' && 'success' || 'failure' }}
+          RELEASE_TAG: v${{ needs.preflight.outputs.version }}
+        run: bash .github/scripts/server-release-issue.sh "$OUTCOME" "$RELEASE_TAG"

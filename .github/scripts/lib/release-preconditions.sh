@@ -139,9 +139,10 @@ classify_prod_ancestry() {
 # IS THE DIFF NOTHING BUT IMAGE PINS? (owner, 2026-11-19, decision 16: the scan releases a DIGEST BUMP by
 # itself and "anything larger opens an issue"; a larger change is a stable.) An ALLOWLIST, read per file and
 # per hunk:
-#   - every file is a Dockerfile or a compose file - a WORKFLOW pin never reaches production, so it is not
-#     one - and none is added, deleted, renamed or mode-changed;
-#   - every changed line is a pin SHAPE: `FROM ...`, `COPY --from=...` (Dockerfile) or `image: ...` (compose),
+#   - every file is a COMPOSE file (the images production pulls as-is, byte-identical to what dev ran): a
+#     Dockerfile FROM rebuilds production's old source on a base dev never ran, so it is a stable; a workflow
+#     pin never reaches production; none is added, deleted, renamed or mode-changed;
+#   - every changed line is a pin SHAPE, `image: ...`,
 #     naming `@sha256:<64 hex>`: a digest in a comment or a RUN line is larger;
 #   - within a hunk the removed lines equal the added lines ONCE each digest is replaced by a placeholder: a
 #     changed tag (postgres:16 to postgres:17), a changed destination or an extra option is larger.
@@ -176,8 +177,8 @@ classify_pin_only_diff() {
       local fa="${rest%% b/*}" fb="${rest##* b/}"
       for file in "$fa" "$fb"; do
         case "$file" in
-          *Dockerfile*|*compose*.yml|*compose*.yaml) ;;
-          *) printf 'larger %s is not an image pin file (workflow pins never reach production)\n' "$file"; return 0 ;;
+          *compose*.yml|*compose*.yaml) ;;
+          *) printf 'larger %s is not a compose file (a Dockerfile FROM rebuilds production source on a base dev never ran, and workflow pins never reach production: those are a stable)\n' "$file"; return 0 ;;
         esac
       done
       [ "$fa" = "$fb" ] || { printf 'larger %s is renamed\n' "$fa"; return 0; }
@@ -201,7 +202,7 @@ classify_pin_only_diff() {
         changed=$((changed + 1))
         local body="${line:1}" trimmed
         trimmed="${body#"${body%%[![:space:]]*}"}"
-        if ! [[ "$trimmed" =~ ^(FROM[[:space:]]|COPY[[:space:]]+--from=|image:[[:space:]]) ]] || ! [[ "$trimmed" =~ @sha256:[0-9a-f]{64} ]]; then
+        if ! [[ "$trimmed" =~ ^image:[[:space:]] ]] || ! [[ "$trimmed" =~ @sha256:[0-9a-f]{64} ]]; then
           printf 'larger %s: not a pin line: %s\n' "$file" "${line:0:70}"
           return 0
         fi
@@ -244,6 +245,29 @@ next_server_tag() {
   printf 'v%s-server.%s\n' "$core" "$((best + 1))"
 }
 
+# The `<file>TAB<added line>` pairs of a unified diff (GitHub's diff media type), for the content check of a
+# server-only release. Headers come from `diff --git a/X b/Y`, a line is read only inside a hunk.
+server_added_pins() {
+  local line file='' rest in_hunk=0
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if [[ "$line" == 'diff --git '* ]]; then
+      rest="${line#diff --git a/}"
+      file="${rest%% b/*}"
+      in_hunk=0
+      continue
+    fi
+    if [ "$in_hunk" -eq 0 ]; then
+      [[ "$line" == '@@'* ]] && in_hunk=1
+      continue
+    fi
+    case "$line" in
+      '@@'*) ;;
+      '+'*) printf '%s\t%s\n' "$file" "${line:1}" ;;
+    esac
+  done
+}
+
 # THE SERVER-ONLY RELEASE'S OWN QUESTIONS (gate 2's second half, and what replaces gates 3 and 4 for it).
 # Reads VERSION, TARGET_SHA, REPO and the `ok`/`refuse`/`hint`/`step` of the caller; asks the API through `gh`.
 #   - the number: X.Y.Z is the latest stable, no higher number (`classify_server_release`);
@@ -251,7 +275,7 @@ next_server_tag() {
 #   - every commit on the way is a cherry-pick whose SOURCE reached `main`, passed `CI passed` there, and was
 #     served by dev (the `dev-deployed` commit contains it) - the per-source form of gates 2, 3 and 4.
 server_release_gate() {
-  local TAGS BRANCHES SERVER_STATE SRV_PROD ANCESTRY PIN_VERDICT MSGS SRC conclusion REQUIRED DEV_SHA st n=0
+  local TAGS BRANCHES SERVER_STATE SRV_PROD ANCESTRY PIN_VERDICT PIN_DIFF TIP MSGS SRC conclusion REQUIRED DEV_SHA st n=0
   REQUIRED="${REQUIRED_CHECK:-CI passed}"
   if TAGS="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)" &&
     BRANCHES="$(gh api --paginate "repos/$REPO/git/matching-refs/heads/server/" --jq '.[].ref | sub("^refs/heads/server/"; "")' 2>&1)"; then
@@ -297,7 +321,23 @@ server_release_gate() {
       ;;
     *) refuse "could not compare with what production serves - ${ANCESTRY#undecidable }"; return 0 ;;
   esac
-  PIN_VERDICT="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$REPO/compare/$SRV_PROD...$TARGET_SHA" 2>/dev/null | classify_pin_only_diff)"
+  # The target is the TIP of `server/v<version>` (a commit nobody pushed later cannot ride a stale dispatch),
+  # and production's commit descends from the stable's own tag (production IS that stable, or a server release of it).
+  TIP="$(gh api "repos/$REPO/git/ref/heads/server/v$VERSION" --jq '.object.sha' 2>/dev/null)" || TIP=""
+  if [ "$TIP" = "$TARGET_SHA" ]; then
+    ok "${TARGET_SHA:0:8} is the tip of server/v$VERSION"
+  else
+    refuse "${TARGET_SHA:0:8} is not the tip of server/v$VERSION (the branch is at '${TIP:0:8}')"
+    hint 'Dispatch the release with the branch tip as target; a commit that is not the tip was not built by the scan.'
+  fi
+  st="$(gh api "repos/$REPO/compare/v${VERSION%%-*}...$SRV_PROD" --jq '.status' 2>/dev/null)" || st=""
+  case "$st" in
+    identical|ahead) ok "prod-released ${SRV_PROD:0:8} descends from v${VERSION%%-*}" ;;
+    *) refuse "prod-released ${SRV_PROD:0:8} does not descend from v${VERSION%%-*} (compare says '${st:-nothing}'): production is not on the stable this release patches" ;;
+  esac
+  PIN_DIFF="$(gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$REPO/compare/$SRV_PROD...$TARGET_SHA" 2>/dev/null)" || PIN_DIFF=""
+  DEV_SHA="$(gh api "repos/$REPO/git/ref/tags/dev-deployed" --jq '.object.sha' 2>/dev/null)" || DEV_SHA=""
+  PIN_VERDICT="$(printf '%s\n' "$PIN_DIFF" | classify_pin_only_diff)"
   case "$PIN_VERDICT" in
     'pin-only '*) ok "the diff since production is image pins only (${PIN_VERDICT#pin-only })" ;;
     *)
@@ -307,9 +347,37 @@ server_release_gate() {
       ;;
   esac
 
+  # THE CONTENT IS CHECKED, NOT ONLY THE `-x` LINE (that line is free text: a pick can name an honest source
+  # and carry another digest). Every ADDED pin line must exist, byte for byte (so for the same image), in the
+  # compose file at `dev-deployed` (dev ran exactly these images), and main must still name that image.
+  case "$PIN_VERDICT" in
+    'pin-only '*)
+      local pf pt fetched ref served
+      while IFS=$'\t' read -r pf pt; do
+        [ -n "$pf" ] || continue
+        served=1
+        for ref in "${DEV_SHA:-}" main; do
+          [ -n "$ref" ] || { served=0; break; }
+          fetched="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$pf?ref=$ref" 2>/dev/null)" || fetched=''
+          if [ "$ref" = main ]; then
+            # main may have moved on to a newer digest of the SAME image; it must still name that image.
+            grep -qF -- "${pt%%@sha256:*}@sha256:" <<<"$fetched" || { served=0; break; }
+          else
+            grep -qxF -- "$pt" <<<"$fetched" || { served=0; break; }
+          fi
+        done
+        if [ "$served" -eq 1 ]; then
+          ok "the pin '${pt:0:60}' is in $pf at dev-deployed and at main"
+        else
+          refuse "the pin '${pt:0:60}' of $pf is not in that file at dev-deployed AND main: dev never ran this image"
+          hint 'A cherry-pick line is a claim, not evidence: the digest has to be one dev actually served.'
+        fi
+      done < <(printf '%s\n' "$PIN_DIFF" | server_added_pins)
+      ;;
+  esac
+
   # Per commit: a cherry-pick whose source is on main, green there, and served by dev.
   MSGS="$(gh api --paginate "repos/$REPO/compare/$SRV_PROD...$TARGET_SHA" --jq '.commits[].commit.message | gsub("\n"; " ")' 2>/dev/null)" || MSGS=""
-  DEV_SHA="$(gh api "repos/$REPO/git/ref/tags/dev-deployed" --jq '.object.sha' 2>/dev/null)" || DEV_SHA=""
   if [ -z "$MSGS" ]; then
     refuse "could not read the commits between production and ${TARGET_SHA:0:8}"
     return 0

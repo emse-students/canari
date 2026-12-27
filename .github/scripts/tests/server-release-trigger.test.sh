@@ -56,9 +56,12 @@ for kv in user.email=t@example.invalid user.name=t tag.forceAnnotate=false tag.g
 done
 g() { git -C "$R" "$@"; }
 mk() { mkdir -p "$R/$(dirname "$1")"; printf '%b' "$2" >"$R/$1"; g add -A; g commit -qm "$3"; }
+compose() { # <redis digest n> <garage digest n> <pg digest n> [extra service]
+  printf 'services:\n  db:\n    image: pg:16@%s\n  cache:\n    image: redis:7@%s\n  store:\n    image: garage:2@%s\n%b' "$(px "$3")" "$(px "$1")" "$(px "$2")" "${4:-}"
+}
 g checkout -q -b main 2>/dev/null
 mk infrastructure/Dockerfile.x "FROM img:1@$(px 1)\n" built
-mk infrastructure/docker-compose.yml "services:\n  db:\n    image: pg:16@$(px 11)\n" compose
+mk infrastructure/docker-compose.yml "$(compose 31 41 11)\n" compose
 g checkout -q -b release/v1.2.2
 mk VERSION '1.2.2\n' 'chore: bump version to 1.2.2'
 g tag v1.2.2
@@ -67,10 +70,14 @@ PROD="$(g rev-parse HEAD)"
 g checkout -q main
 mk frontend/package.json '{"version":"1.2.3-alpha.1"}\n' 'land the alpha version'
 mk CHANGELOG.md '# changes\n' 'land the changelog'
-mk infrastructure/Dockerfile.x "FROM img:1@$(px 2)\n" 'bump img digest'
+mk infrastructure/docker-compose.yml "$(compose 32 41 11)\n" 'bump redis digest'
 P1="$(g rev-parse HEAD)"
 mk src/code.ts 'export const x = 1;\n' 'a feature'
-mk infrastructure/docker-compose.yml "services:\n  db:\n    image: pg:16@$(px 12)\n  web:\n    image: nginx@$(px 21)\n" 'bump pg digest and add a service'
+mk infrastructure/Dockerfile.x "FROM img:1@$(px 2)\n" 'bump a Dockerfile base digest'
+mk infrastructure/docker-compose.yml "$(compose 32 41 12 '  web:\n    image: nginx@'"$(px 21)"'\n')\n" 'bump pg digest and add a service'
+mk infrastructure/docker-compose.yml "$(compose 32 41 13 '  web:\n    image: nginx@'"$(px 21)"'\n')\n" 'bump pg digest again'
+g tag dev-deployed
+mk infrastructure/docker-compose.yml "$(compose 33 42 13 '  web:\n    image: nginx@'"$(px 21)"'\n')\n" 'bump redis and garage after dev'
 g push -q origin main release/v1.2.2 --tags 2>/dev/null
 g fetch -q origin
 
@@ -82,75 +89,86 @@ run() { # <digest of the finding> [extra env as VAR=val ...]
 }
 reset() { rm -rf "$DB" "$CALLS"; mkdir -p "$DB"; : >"$CALLS"; }
 remote_branches() { git -C "$REMOTE" for-each-ref --format='%(refname:short)' refs/heads/server/ | wc -l | tr -d ' '; }
-
+# Everything runs with the finding on the REDIS digest 31 unless said otherwise: P1 bumps it, dev served P1.
 reset
-run "$(px 2)"
+run "$(px 33)"
 [ "$RC" = 0 ] && grep -q 'pending' <<<"$OUT" && [ "$(remote_branches)" = 0 ] && ok 'a digest still pinned on main releases nothing' || fail "pending: rc $RC $OUT"
 
-run "$(px 1)"
+run "$(px 31)"
 TIP="$(git -C "$REMOTE" rev-parse refs/heads/server/v1.2.2-server.1 2>/dev/null)"
 [ "$RC" = 0 ] && [ -n "$TIP" ] && ok 'gone from main: the branch server/v1.2.2-server.1 is pushed' || fail "due: rc $RC $OUT"
 [ "$(git -C "$REMOTE" rev-parse "$TIP^")" = "$PROD" ] && ok 'it starts at prod-released (the commit production serves)' || fail 'the branch does not start at prod-released'
 n="$(git -C "$REMOTE" rev-list --count "$PROD..$TIP")"
 PICKLOG="$(git -C "$REMOTE" log --format=%B "$PROD..$TIP")"
-grep -q "cherry picked from commit $P1" <<<"$PICKLOG" && [ "$n" = 1 ] && ok 'it carries ONE commit, the pin, picked with -x: landings and the feature are not' || fail "picks: $n"
-grep -q 'bundled:' <<<"$OUT" && ok 'the commit that bundles a pin with a new service is reported, never picked' || fail "no bundled report: $OUT"
+grep -q "cherry picked from commit $P1" <<<"$PICKLOG" && [ "$n" = 1 ] && ok 'it carries ONE commit, the pin, picked with -x: landings, the feature and the unserved pin are not' || fail "picks: $n"
+grep -q "not a compose file" <<<"$OUT" && grep -q "not a pin line" <<<"$OUT" && ok "a Dockerfile base bump and a pin bundled with a new service are reported, never picked" || fail "no bundled report: $(grep bundled: <<<"$OUT")"
+grep -q 'unserved:' <<<"$OUT" && ok 'a pin bump dev has not served is skipped and reported' || fail "no unserved report: $OUT"
+grep -q 'conflict:' <<<"$OUT" && ok 'a pin that does not apply on production is aborted and counted, the rest goes on' || fail "no conflict report: $OUT"
 grep -q 'issue create' "$CALLS" && grep -q "target=$TIP" "$DB/1/args" && grep -q 'workflow run release.yml' "$DB/1/args" && ok 'automatic off: ONE issue naming the dispatch command with the tip' || fail "issue: $(cat "$CALLS")"
 ! grep -q '^workflow run' "$CALLS" && ok 'and nothing was dispatched' || fail 'dispatched with the switch off'
 
 reset
-run "$(px 1)"
+run "$(px 31)"
 [ "$(remote_branches)" = 1 ] && grep -q 'reuse:' <<<"$OUT" && ok 'a second week reuses the same branch: same tree on the same base' || fail "no reuse: $OUT $(remote_branches)"
 
 reset
-run "$(px 1)" SERVER_RELEASE_AUTO=true
+run "$(px 31)" SERVER_RELEASE_AUTO=true
 grep -q "workflow run release.yml --repo x/y --ref main -f version=1.2.2-server.1 -f target=$TIP" "$CALLS" && ! grep -q '^issue' "$CALLS" && ok 'automatic: DISPATCHES release.yml with the version and the tip, no issue' || fail "auto: $(cat "$CALLS")"
+LAST_RUNLIST="$(grep -n '^run list' "$CALLS" | tail -n 1 | cut -d: -f1)"
+DISPATCH_LINE="$(grep -n '^workflow run' "$CALLS" | sed -n 1p | cut -d: -f1)"
+[ -n "$LAST_RUNLIST" ] && [ "$LAST_RUNLIST" -lt "$DISPATCH_LINE" ] && ok 'the busy check is asked right before the dispatch' || fail 'the busy check is not just before the dispatch'
 
 reset
-run "$(px 1)" SERVER_RELEASE_AUTO=true STUB_BUSY=1
-grep -q 'busy:' <<<"$OUT" && ! grep -qE '^(workflow run|issue create)' "$CALLS" && ok 'a queued or running release run: nothing is published, the stable is never disturbed' || fail "busy: $OUT $(cat "$CALLS")"
+run "$(px 31)" SERVER_RELEASE_AUTO=true STUB_BUSY=1
+grep -q 'busy:' <<<"$OUT" && ! grep -q '^workflow run' "$CALLS" && grep -q '^issue create' "$CALLS" && ok 'a queued or running release run: nothing is dispatched (a queued stable is never jumped), the issue names the command' || fail "busy: $OUT $(cat "$CALLS")"
 
 reset
-run "$(px 1)" SERVER_RELEASE_AUTO=true REFUSE=1
+run "$(px 31)" SERVER_RELEASE_AUTO=true REFUSE=1
 grep -q 'issue create' "$CALLS" && ok 'a refused dispatch falls back to the issue naming the command' || fail "refused: $(cat "$CALLS")"
 
-# a pin on a line the pin commit conflicts with: the compose pin (11) is bumped by a commit that does not apply
+reset
+run "$(px 1)"
+if grep -q 'issue create' "$CALLS" && grep -q 'a stable' "$DB/1/args" && ! grep -q '^workflow run' "$CALLS"; then ok 'a Dockerfile base digest is a stable: the "a stable" issue, nothing pushed or dispatched'; else fail "dockerfile: $OUT $(cat "$CALLS")"; fi
+
 reset
 run "$(px 11)"
-if grep -q 'issue create' "$CALLS" && grep -q 'a stable' "$DB/1/args" && ! grep -q '^workflow run' "$CALLS"; then ok 'a pin the picks cannot remove (conflict or bundled) opens the "a stable" issue and dispatches nothing'; else fail "unfixable: $OUT $(cat "$CALLS")"; fi
+if grep -q 'issue create' "$CALLS" && grep -q 'a stable' "$DB/1/args" && ! grep -q '^workflow run' "$CALLS"; then ok 'a pin whose commit conflicts on production is a stable too: the "a stable" issue'; else fail "unfixable: $OUT $(cat "$CALLS")"; fi
+
+reset
+run "$(px 41)" SERVER_RELEASE_AUTO=true
+grep -q 'waiting:' <<<"$OUT" && ! grep -qE '^(workflow run|issue create)' "$CALLS" && ok 'a pin only an unserved bump fixes waits for the next alpha: no issue, no dispatch' || fail "waiting: $OUT"
 
 # a dry run on a fresh number writes nothing
-g checkout -q main
 git -C "$REMOTE" branch -D server/v1.2.2-server.1 >/dev/null 2>&1
 g fetch -q --prune origin
 reset
-run "$(px 1)" SERVER_RELEASE_DRY_RUN=1 SERVER_RELEASE_AUTO=true
+run "$(px 31)" SERVER_RELEASE_DRY_RUN=1 SERVER_RELEASE_AUTO=true
 [ "$RC" = 0 ] && [ "$(remote_branches)" = 0 ] && ! grep -qE '^(issue (create|edit)|workflow run)' "$CALLS" && ok 'a dry run pushes, dispatches and opens nothing' || fail "dry: $OUT $(cat "$CALLS")"
 
-# done: production serves the branch (prod-released moved to its tip): nothing is due, the finding is gone
+# done: production serves the branch (prod-released moved to its tip): nothing is due
 reset
-run "$(px 1)"
+run "$(px 31)"
 TIP="$(git -C "$REMOTE" rev-parse refs/heads/server/v1.2.2-server.1)"
-git -C "$REMOTE" update-ref refs/tags/prod-released "$TIP" >/dev/null
+git -C "$REMOTE" update-ref refs/tags/prod-released "$TIP"
 g fetch -q -f --tags origin
 reset
-run "$(px 1)"
+run "$(px 31)"
 grep -q 'not pinned by prod-released' <<<"$OUT" && ! grep -q '^workflow run' "$CALLS" && ok 'production serving the branch leaves nothing due' || fail "done: $OUT"
-git -C "$REMOTE" update-ref refs/tags/prod-released "$PROD" >/dev/null
+git -C "$REMOTE" update-ref refs/tags/prod-released "$PROD"
 g fetch -q -f --tags origin
 
 # production not on the latest stable: a human looks
-git -C "$REMOTE" update-ref refs/tags/v1.2.3 "$P1" >/dev/null
+git -C "$REMOTE" update-ref refs/tags/v1.2.3 "$P1"
 g fetch -q --tags origin
 reset
-run "$(px 1)"
+run "$(px 31)"
 grep -q 'does not descend from v1.2.3' <<<"$OUT" && ! grep -q '^workflow run' "$CALLS" && ok 'production not on the latest stable: nothing is built' || fail "not latest: $OUT"
-git -C "$REMOTE" update-ref -d refs/tags/v1.2.3 >/dev/null
+git -C "$REMOTE" update-ref -d refs/tags/v1.2.3
 g tag -d v1.2.3 >/dev/null
 
 g tag -d prod-released >/dev/null
 reset
-run "$(px 1)"
+run "$(px 31)"
 [ "$RC" = 1 ] && ok 'no prod-released tag is exit 1: nothing says what production serves' || fail "no marker: rc $RC"
 
 OUT="$(GH="$TMP/gh" REPO=x/y REPO_DIR="$R" MAIN_REF=origin/main IMAGE_SCAN_FINDINGS_FILE="$TMP/none" bash "$SCRIPT" 2>&1)"

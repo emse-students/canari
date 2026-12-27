@@ -105,6 +105,28 @@ case "$KIND" in
     ;;
 esac
 
+# THE TREE THE LATER GATES READ (6, 7, 8). A stable or a pre-release checks the released commit out, so the
+# working tree IS the release. A SERVER-ONLY release must not: the target is a branch commit whose scripts are
+# production's old ones, so the workflow runs THIS script and its library from main (the dispatch ref) and hands
+# the target's tree in as TREE_DIR (a separate checkout); the gates read it by an explicit path and ref, never
+# by `.`. Anything else would run target-tree code and make every fix to the gates lag one stable.
+TREE_DIR="${TREE_DIR:-.}"
+TREE_REF='HEAD'
+if [ "$KIND" = 'server' ]; then
+  TREE_REF="$TARGET_SHA"
+  if [ "$TREE_DIR" = '.' ]; then
+    refuse 'a server-only release needs TREE_DIR, the target tree checked out beside main (the gates must not read main as the release)'
+    printf '\npreflight REFUSED\n'
+    exit 1
+  fi
+fi
+# in_tree <gate function...>: run a gate with the working directory on the released tree.
+in_tree() {
+  pushd "$TREE_DIR" >/dev/null || { refuse "cannot read the released tree at $TREE_DIR"; return 0; }
+  "$@"
+  popd >/dev/null || true
+}
+
 # -- 2 -------------------------------------------------------------------------------------------
 step 'the released commit is on main'
 # NO RELEASE PUSHES TO `main` ANY MORE (2026-10-30): every bump goes to `release/vX.Y.Z`, so `main`
@@ -347,7 +369,7 @@ if ! [[ "$PROD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
 elif ! git fetch -q --depth 1 origin "$PROD_SHA" && ! git rev-parse -q --verify "$PROD_SHA^{commit}" >/dev/null; then
   refuse "could not fetch ${PROD_SHA:0:8} (prod-released) to compare its migrations with this release's"
 else
-  HELD_OUT="$(held_migrations_since "$PROD_SHA" HEAD)"
+  HELD_OUT="$(held_migrations_since "$PROD_SHA" "$TREE_REF")"
   HELD_RC=$?
   case "$HELD_RC" in
     0)
@@ -377,7 +399,7 @@ else
   # what that run could not see, and it is exactly what production would receive. Same table
   # (`lib/audit-trees.sh`, `production`), same script, so the merge and the release cannot disagree
   # on what counts; the ignores' premises were asserted by that same `CI passed` on this commit.
-  shipped_closure_gate
+  in_tree shipped_closure_gate
 fi
 
 # -- 8 -------------------------------------------------------------------------------------------
@@ -388,7 +410,7 @@ else
   # THE MORNING'S VERDICT, CARRIED TO WHERE THE DECISION IS MADE: `serve-prod` puts MiConnect on the
   # pin only after both stores took the version, so a refusal there ships half a stable.
   # `miconnect_preflight_gate` carries how the run is found and why a pin, not a date, decides.
-  miconnect_preflight_gate
+  in_tree miconnect_preflight_gate
 fi
 
 # -- 9 -------------------------------------------------------------------------------------------

@@ -17,6 +17,10 @@
 #   gone from `main` but the pin commits cannot remove it (a conflict, or a pin bundled with other code)
 #                                    -> an issue saying so; a bundled change is a stable
 #
+# ONLY COMPOSE IMAGE PINS (the images production pulls as-is, byte-identical to what dev ran) and only commits
+# `dev-deployed` already contains are picked: a Dockerfile FROM bump rebuilds production's old source on a base
+# dev never ran, so it is a stable (an issue), and an unserved pin waits for the alpha that carries it.
+#
 # WHAT DUE DOES. It pushes the branch (so the command works) and, with SERVER_RELEASE_AUTO=true,
 # DISPATCHES `release.yml` (version + target): a dispatch runs main's workflow files, which a release event
 # on a production-based commit would not, and needs only the workflow token. It never publishes while any
@@ -81,14 +85,19 @@ done
 [ -n "$due" ] || { echo 'server-release-trigger: nothing is due this week.'; exit 0; }
 
 # A QUEUED OR RUNNING RELEASE IS NEVER JUMPED OR DISTURBED (the release group serialises, it must not be fed).
-for status in queued in_progress waiting requested pending; do
-  busy="$("$GH" run list --repo "$REPO" --workflow release.yml --status "$status" --json databaseId --jq length 2>&1)" || die "could not read the release runs ($status): $busy"
-  if [ "${busy:-0}" -gt 0 ]; then
-    echo "busy: $busy release run(s) $status - nothing is published now, the next weekly run looks again."
-    exit 0
-  fi
-done
-
+# Asked as late as possible - just before the dispatch - because a stable can be queued while this script
+# builds the branch. Prints the busy status, or nothing; an unreadable list counts as busy (never dispatch blind).
+release_busy() {
+  local status busy
+  for status in queued in_progress waiting requested pending; do
+    busy="$("$GH" run list --repo "$REPO" --workflow release.yml --status "$status" --json databaseId --jq length 2>&1)" || { printf "the release runs could not be read (%s): %s" "$status" "$busy"; return 0; }
+    if [ "${busy:-0}" -gt 0 ]; then
+      printf '%s release run(s) %s' "$busy" "$status"
+      return 0
+    fi
+  done
+  return 0
+}
 # The version production reports is the latest stable; production must be on it.
 taglist="$("${G[@]}" tag --list 'v[0-9]*')"
 latest_stable="$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$taglist" | sort -V | tail -1)"
@@ -112,6 +121,26 @@ while IFS= read -r c; do
   esac
 done < <("${G[@]}" rev-list --reverse --no-merges "$PROD_REF..$MAIN_REF")
 echo "pin commits since production: ${#picks[@]} (and ${#bundled[@]} bundled with other changes)"
+
+# ONLY WHAT DEV HAS SERVED IS PICKED: a pin commit not yet contained in `dev-deployed` has never run on dev, and
+# the preflight would refuse it. It is skipped and reported, and waits for the next alpha that carries it.
+DEV_REF="${DEV_REF:-dev-deployed}"
+if ! "${G[@]}" rev-parse -q --verify "$DEV_REF^{commit}" >/dev/null; then
+  echo "skip: no $DEV_REF marker in $REPO_DIR (fetch tags): nothing says dev served any pin."
+  exit 0
+fi
+served=()
+unserved_list=()
+for c in "${picks[@]}"; do
+  if "${G[@]}" merge-base --is-ancestor "$c" "$DEV_REF"; then
+    served+=("$c")
+  else
+    unserved_list+=("$c")
+    echo "unserved: ${c:0:8} is a pin bump dev has not served yet - skipped, picked once an alpha carries it"
+  fi
+done
+picks=("${served[@]}")
+echo "pin commits dev has served: ${#picks[@]}"
 
 work="$(mktemp -d)"
 trap '"${G[@]}" worktree remove --force "$work" >/dev/null 2>&1; rm -rf "$work"' EXIT
@@ -163,6 +192,23 @@ issue() { # <title> <body>
   fi
 }
 
+# A digest an UNSERVED pin bump would remove waits for the next alpha that carries it (no issue: nothing is
+# wrong); one that nothing picked or waiting can remove is a stable.
+if [ -n "$unfixed" ] && [ "${#unserved_list[@]}" -gt 0 ]; then
+  waiting=''
+  stable_unfixed=''
+  for d in $unfixed; do
+    hit=''
+    for c in "${unserved_list[@]}"; do
+      shown="$("${G[@]}" show -U0 --no-color "$c")"
+      if grep -qF -- "$d" <<<"$shown"; then hit=1; break; fi
+    done
+    if [ -n "$hit" ]; then waiting="$waiting $d"; else stable_unfixed="$stable_unfixed $d"; fi
+  done
+  if [ -n "$waiting" ]; then echo "waiting:$waiting is removed by a pin bump dev has not served yet - picked once an alpha carries it."; fi
+  unfixed="$stable_unfixed"
+  if [ -z "$unfixed" ]; then echo 'server-release-trigger: nothing is built this week.'; exit 0; fi
+fi
 if [ -n "$unfixed" ]; then
   issue "${PREFIX}a stable (the fix is not a pin bump alone)" "A digest bump merged on \`main\` fixes an image production still runs (\`${unfixed# }\`), but it cannot be shipped as a server-only release: ${#bundled[@]} commit(s) bundle the pin with other changes, ${#conflicts[@]} pin commit(s) do not apply on production, ${#picks[@]} pin commit(s) were picked and the digest remains. Owner decision 16 (2026-11-19): the scan releases a digest bump by itself and \"anything larger\" is a human's. A larger change ships as a STABLE: nothing is published from here.
 
@@ -198,11 +244,15 @@ fi
 
 cmd="gh workflow run release.yml --ref main -f version=$version -f target=$tip"
 if [ "$AUTO" = 'true' ]; then
-  echo "dispatching $version on ${tip:0:8}"
-  if act "dispatch $version" "$GH" workflow run release.yml --repo "$REPO" --ref main -f "version=$version" -f "target=$tip"; then
-    exit 0
+  if busy="$(release_busy)" && [ -n "$busy" ]; then
+    echo "busy: $busy - not dispatching now (a queued stable is never jumped); the issue names the command."
+  else
+    echo "dispatching $version on ${tip:0:8}"
+    if act "dispatch $version" "$GH" workflow run release.yml --repo "$REPO" --ref main -f "version=$version" -f "target=$tip"; then
+      exit 0
+    fi
+    echo "::warning::server-release-trigger: the dispatch of $version was refused; leaving the issue that names the command."
   fi
-  echo "::warning::server-release-trigger: the dispatch of $version was refused; leaving the issue that names the command."
 fi
 
 issue "${PREFIX}$new_tag" "A digest bump merged on \`main\` fixes an image production still runs. \`server/$new_tag\` is production's commit plus ${#picks[@]} pin commit(s) cherry-picked from \`main\` (each one image pins alone, checked), so what differs from production is image pins and nothing else. Dispatch the server-only release, which deploys production's servers with no store build and no version bump:

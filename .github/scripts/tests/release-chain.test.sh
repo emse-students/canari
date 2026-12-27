@@ -981,10 +981,11 @@ else
   pass 'no release step pushes HEAD:main'
 fi
 LAND_JOB="$(sed -n '/^  land:/,/^  [a-z][a-z-]*:$/p' "$WF/release.yml")"
-if grep -qE '^    if:' <<<"$LAND_JOB"; then
+LAND_IFS="$(grep -E '^    if:' <<<"$LAND_JOB")"
+if grep -qv "needs.preflight.outputs.kind != 'server'" <<<"$LAND_IFS"; then
   fail 'the land job is conditional - a pre-release version would never reach main'
 else
-  pass 'the land job runs for every release, pre-releases included'
+  pass 'the land job runs for every release but a server-only one (which lands nothing), pre-releases included'
 fi
 for f in serve-dev.yml serve-prod.yml; do
   if grep -q 'git fetch origin main' "$WF/$f"; then
@@ -1065,10 +1066,10 @@ else
   fail "serve-prod no longer reads kind == 'stable' - a server-only release would wait for stores that are skipped, or a stable would skip them"
 fi
 SS_BLOCK="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if grep -qE "^    needs: \[preflight, bump, build\]$" <<<"$SS_BLOCK" \
+if grep -qE "^    needs: \[preflight, bump, build, server-web-check\]$" <<<"$SS_BLOCK" \
   && grep -qE "^    if: needs\.preflight\.outputs\.kind == 'server'$" <<<"$SS_BLOCK" \
   && grep -q 'serve-prod.yml' <<<"$SS_BLOCK" && ! grep -q 'always()' <<<"$SS_BLOCK"; then
-  pass 'serve-prod-server needs the build only, for kind == server, with no always()'
+  pass 'serve-prod-server needs the build and the web-bundle check, for kind == server, with no always()'
 else
   fail 'serve-prod-server is missing or no longer gated on the server-only kind'
 fi
@@ -1098,11 +1099,49 @@ else
   fail 'the Lydia check matches a string again'
 fi
 BUMP_BLOCK="$(sed -n '/^  bump:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if [ "$(grep -cF "        if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$BUMP_BLOCK")" -eq 2 ] \
+if [ "$(grep -cF "        if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$BUMP_BLOCK")" -eq 3 ] \
   && grep -qF "if: \${{ needs.preflight.outputs.kind == 'server' }}" <<<"$BUMP_BLOCK"; then
   pass 'the bump and its push are skipped for a server-only release, which builds the commit the preflight approved'
 else
   fail 'a server-only release would bump manifests and push a release branch'
+fi
+
+printf '\na server-only release never runs the target tree'"'"'s scripts, and each review fix of 2026-12-27 stays wired\n'
+# shellcheck disable=SC2016  # the strings searched for are workflow text, never expanded here
+GATE_STEP="$(sed -n '/^      - name: Run the gates$/,/^      # THE NEWS BEFORE THE VERSION MOVES/p' "$RY")"
+SRV_LINE="$(grep -nF "if [ \"\$KIND\" = 'server' ]; then" <<<"$GATE_STEP" | sed -n 1p | cut -d: -f1)"
+CHK_LINE="$(grep -nF 'git checkout --detach FETCH_HEAD' <<<"$GATE_STEP" | sed -n 1p | cut -d: -f1)"
+# shellcheck disable=SC2016
+if [ -n "$SRV_LINE" ] && [ -n "$CHK_LINE" ] && [ "$SRV_LINE" -lt "$CHK_LINE" ] \
+  && grep -qF 'git worktree add --detach "$RUNNER_TEMP/release-tree" FETCH_HEAD' <<<"$GATE_STEP" \
+  && grep -qF 'export TREE_DIR="$RUNNER_TEMP/release-tree"' <<<"$GATE_STEP" \
+  && [ "$(sed -n "${SRV_LINE},${CHK_LINE}p" <<<"$GATE_STEP" | grep -c 'exit 0')" -ge 1 ]; then
+  pass 'the server path runs main'"'"'s preflight and puts the target tree BESIDE it (TREE_DIR); it exits before the checkout of the target'
+else
+  fail 'the server path may execute target-tree scripts (the gates must come from main, the dispatch ref)'
+fi
+# shellcheck disable=SC2016
+if grep -qF 'DISPATCH_REF: ${{ github.ref }}' "$RY" && grep -qF "[ \"\$DISPATCH_REF\" != 'refs/heads/main' ]" "$RY"; then
+  pass 'a server-only release is refused unless it is dispatched on refs/heads/main'
+else
+  fail 'a server-only release could be dispatched from another ref'
+fi
+SW_BLOCK="$(sed -n '/^  server-web-check:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "kind == 'server'" <<<"$SW_BLOCK" && grep -qF 'web-build-hashes.txt' <<<"$SW_BLOCK" && grep -qF 'diff -u' <<<"$SW_BLOCK"; then
+  pass 'a server-only release is refused when the rebuilt web bundle differs from the stable'"'"'s published hashes'
+else
+  fail 'the web-bundle check of a server-only release is gone'
+fi
+SI_BLOCK="$(sed -n '/^  server-issue:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write' <<<"$SI_BLOCK" && grep -qF "needs.shipped.result == 'success'" <<<"$SI_BLOCK"; then
+  pass 'the server-only issue is closed on success and reopened on failure, by the release itself'
+else
+  fail 'the server-only release no longer closes or reopens its issue'
+fi
+if grep -qF "if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$(sed -n '/name: Mint the identity the ruleset lets push$/,/uses:/p' "$RY")"; then
+  pass 'the bump job mints no App token for a server-only release'
+else
+  fail 'the bump job mints an App token for a server-only release'
 fi
 
 if grep -qE '^      target:$' <<<"$(sed -n '/^  workflow_dispatch:$/,/^[a-z]/p' "$RY")" && grep -qF 'is a server-only release: it is dispatched' "$RY" && grep -qF 'needs target=<the full sha' "$RY"; then

@@ -411,6 +411,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/release-preflight.test.sh
 	@bash .github/scripts/tests/land-release.test.sh
 	@bash .github/scripts/tests/server-release-trigger.test.sh
+	@bash .github/scripts/tests/server-release-issue.test.sh
 	@bash .github/scripts/tests/backend-url.test.sh
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh
