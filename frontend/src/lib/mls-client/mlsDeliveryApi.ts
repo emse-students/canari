@@ -1,4 +1,5 @@
 import type { SkippedDevice } from './skippedKeyPackage';
+import type { InlineWelcome } from './commitSubmission';
 import {
   assertOkMlsDeliveryResponse,
   deliveryKeepalivePost,
@@ -2413,6 +2414,11 @@ export class MlsDeliveryApi {
    * baseline ({@link getGroupRosterAtGeneration}): the gate orders every Decline and removal of the
    * people this Add admits against it, so one made after the member decided holds and one made
    * before does not. Only the Add of a member's invitation has one.
+   *
+   * `welcome` is the Welcome of the ONE device the commit adds, with the tree of the epoch the commit
+   * creates ({@link InlineWelcome}): the server holds its target to the Welcome's bar before the
+   * epoch moves and stores it in the transaction that advances it, so an accepted Add always has its
+   * Welcome queued. The Welcome's own request after the accept then finds that row and answers the same.
    */
   async submitCommit(
     groupId: string,
@@ -2423,7 +2429,8 @@ export class MlsDeliveryApi {
     admits?: Array<{ userId: string; deviceId: string }>,
     removes?: CommitRemoval[],
     invitationSeatGeneration?: number,
-    afterDrain?: boolean
+    afterDrain?: boolean,
+    welcome?: InlineWelcome
   ): Promise<{
     accepted: boolean;
     reason?: string;
@@ -2472,6 +2479,7 @@ export class MlsDeliveryApi {
               ...(removes?.length ? { removes } : {}),
               ...(invitationSeatGeneration !== undefined ? { invitationSeatGeneration } : {}),
               ...(afterDrain ? { afterDrain: true } : {}),
+              ...(welcome ? { welcome } : {}),
             },
             'submitCommit'
           )

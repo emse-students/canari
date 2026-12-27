@@ -57,7 +57,7 @@ describe('messaging request bodies', () => {
     );
   });
 
-  it('POST mls/commit: accepts submitCommit, refuses welcome and any stray key', async () => {
+  it('POST mls/commit: accepts submitCommit with its Welcome, refuses any stray key', async () => {
     const body = {
       groupId: 'g1',
       deviceId: 'd1',
@@ -72,7 +72,17 @@ describe('messaging request bodies', () => {
       afterDrain: true,
     };
     await expect(parseBody(ForegroundCommitBodyDto, body)).resolves.toMatchObject(body);
-    await refused(parseBody(ForegroundCommitBodyDto, { ...body, welcome: { payload: 'x' } }));
+    const welcome = { userId: 'u2', deviceId: 'd2', payload: 'AAAA', ratchetTree: 'BBBB' };
+    await expect(parseBody(ForegroundCommitBodyDto, { ...body, welcome })).resolves.toMatchObject({
+      welcome,
+    });
+    await refused(parseBody(ForegroundCommitBodyDto, { ...body, welcome: { ...welcome, x: 1 } }));
+    await refused(
+      parseBody(ForegroundCommitBodyDto, {
+        ...body,
+        welcome: { ...welcome, payload: 'x'.repeat(OPAQUE_BODY_MAX + 1) },
+      })
+    );
     await refused(parseBody(ForegroundCommitBodyDto, { ...body, admits: [{ userId: 'u', x: 1 }] }));
     await refused(
       parseBody(ForegroundCommitBodyDto, { ...body, groupInfo: 'x'.repeat(OPAQUE_BODY_MAX + 1) })

@@ -176,12 +176,11 @@ never a candidate.
   commit per member that drains it (and the requester's KeyPackage it claimed) - no epoch, no
   Welcome, no replaced leaf.
 
-  **One window is open, for a foreground Add**: its Welcome is stored by a second call after the
-  commit (`sendWelcome`), so for one round trip the admitted seat has no Welcome queued and reads as a
-  lost Welcome - a stale ask drained in that round trip passes the gate. The background Add has no
-  such window (its Welcome is written in the advance's transaction). Closing it needs the Welcome
-  inline with the foreground commit, and that commit's ratchet tree is exported only after the merge
-  (`exportTree`); it is planned in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-foreground-add-stores-its-welcome-in-the-same-transaction-as-its-commit). **A client older than
+  **The foreground Add's window closes for one device once the client sends it (server 1.12.6, client the
+  next stable)**: its Welcome and the tree travel inside the commit and are stored in the advance's
+  transaction, as the background Add's are ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).
+  A bulk Add of several devices still sends its one Welcome in a second call, so for that shape a stale
+  ask drained in that round trip still passes the gate ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-foreground-add-stores-its-welcome-in-the-same-transaction-as-its-commit-what-is-left)). **A client older than
   this change** keeps what the gate cannot give it: its join is reported after the ACK (a re-Add in
   that window replaces a leaf, as before); its failed-Welcome ask names nothing (the gate may refuse
   the re-Add once, until the drain's ACK lands; the cadence asks again); and its ask, relayed to a

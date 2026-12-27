@@ -8641,6 +8641,20 @@ export abstract class BaseMlsService implements IMlsService {
       throw new AcceptedCommitNotMergedError(groupId, baseEpoch, mergeError);
     }
     const ratchetTree = opts.exportTree ? await this.exportRatchetTree(groupId) : undefined;
+    // THE WITNESS OF THE INLINE WELCOME: the tree it was stored with came from the staged base, and
+    // the merge has now produced the real one. They are the same bytes by construction (pinned in
+    // Rust); a difference is a defect said at ERROR, because the stored row would hand the joiner a
+    // tree its Welcome refuses, and the Welcome's own later request finds that row by its payload.
+    if (
+      ratchetTree &&
+      submission.inlineWelcome &&
+      toBase64(ratchetTree) !== submission.inlineWelcome.ratchetTree
+    ) {
+      console.error(
+        `[COMMIT] ${groupId.slice(0, 8)}... the tree stored with the inline Welcome of ` +
+          `${submission.inlineWelcome.deviceId} is NOT the tree the merge exported - a defect`
+      );
+    }
     // ONE LINE PER ACCEPTED COMMIT, and it is the line that says where its time went: a
     // restore's Adds are paced by these holds (`commitHoldTiming.ts`).
     console.log(
@@ -8905,7 +8919,7 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** The request itself, with no loan: {@link submitRecorded}, or a batch's loan around many. */
   private requestRecorded(submission: CommitSubmission): Promise<CommitAnswer> {
-    return this.delivery.submitCommit(
+    const request = [
       submission.groupId,
       submission.baseEpoch,
       submission.commit,
@@ -8914,7 +8928,18 @@ export abstract class BaseMlsService implements IMlsService {
       submission.admits,
       submission.removes,
       submission.invitationSeatGeneration,
-      // Only the rebuild after a drain says so: every other request keeps its eight arguments.
+    ] as const;
+    // Only an Add of one device carries its Welcome, and only the rebuild after a drain says so:
+    // every other request keeps its eight arguments.
+    if (submission.inlineWelcome) {
+      return this.delivery.submitCommit(
+        ...request,
+        submission.afterDrain === true,
+        submission.inlineWelcome
+      );
+    }
+    return this.delivery.submitCommit(
+      ...request,
       ...(submission.afterDrain ? ([true] as const) : [])
     );
   }

@@ -2247,6 +2247,10 @@ SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
 **Removal.** Drop the `OR (user.campus = space.campus AND jsonb_path_exists(...))` branch of `isReaderSpaceSql` and the
 `: user.campus` fallback of `readerSpaces`; `reader-spaces.spec.ts` names both.
 
+## The separate Welcome request of a foreground Add (removal condition)
+
+**Site:** `POST mls/welcome` (`sendWelcome`, `BaseMlsService.sendWelcomeConsuming`) after an accepted foreground Add. **Why kept:** a build before the one that sends `welcome` inside `POST mls/commit` ([the foreground Add](services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)) still stores its Welcome only that way, and the server that accepts the inline field shipped one stable BEFORE the client that sends it (an old server answers an untyped 400 to the field). A bulk Add of several devices shares one Welcome and keeps the request too. **What it does for an inline Welcome:** finds the stored row by its payload, repairs a differing tree, answers the delivery state. **Removal condition:** `minClientVersion` at or above the first stable that sends the inline Welcome (`INLINE_WELCOME_ENABLED`, [switch-on entry](backlog.d/mls-inline-welcome-client-switch-on.md)), and no earlier than 2027-02-01; the request then stays only for the bulk shape.
+
 ## The association page in one read (2026-12-27)
 
 The reverse direction: a NEW client against an OLDER server. `getAssociationPageBySlug` calls

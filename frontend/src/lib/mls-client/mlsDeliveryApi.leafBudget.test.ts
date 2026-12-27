@@ -61,3 +61,55 @@ describe('submitCommit against the leaf budget', () => {
     expect(inner).toMatchObject({ groupId: 'g-1', baseEpoch: 1, proto: 'AQ==', groupInfo: 'Ag==' });
   });
 });
+
+describe('submitCommit with the Welcome of the one device it adds', () => {
+  const welcome = {
+    userId: 'u0',
+    deviceId: 'd0',
+    payload: 'V0VMQ09NRQ==',
+    ratchetTree: 'VFJFRQ==',
+  };
+
+  async function submit(withWelcome: boolean) {
+    const f = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response(JSON.stringify({ accepted: true, newEpoch: 2 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    );
+    const a = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
+      historyUrl: 'https://delivery.test',
+      getToken: async () => 't',
+      refreshToken: (async () => 't') as () => Promise<string>,
+      fetchImpl: f as unknown as typeof fetch,
+    });
+    a.userId = 'user-a';
+    a.deviceId = 'web-a';
+    await a.submitCommit(
+      'g-1',
+      1,
+      'AQ==',
+      ['user-a:web-a', 'u0:d0'],
+      'Ag==',
+      [{ userId: 'u0', deviceId: 'd0' }],
+      undefined,
+      undefined,
+      undefined,
+      withWelcome ? welcome : undefined
+    );
+    return JSON.parse(String(f.mock.calls[0][1].body));
+  }
+
+  it('carries it as `welcome` in the one request', async () => {
+    const body = await submit(true);
+    expect(body.welcome).toEqual(welcome);
+    expect(body.admits).toEqual([{ userId: 'u0', deviceId: 'd0' }]);
+  });
+
+  it('sends no `welcome` key when there is none: the body an Add without one always was', async () => {
+    const body = await submit(false);
+    expect('welcome' in body).toBe(false);
+  });
+});

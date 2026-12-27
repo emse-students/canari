@@ -15,6 +15,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   Inject,
+  HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -649,6 +650,12 @@ interface WelcomeSeat {
   deviceId: string;
   keyGroup: boolean;
   claim: SeatClaim | null;
+  /**
+   * True when THIS commit enrols the target's person itself (its single admit, in a conversation):
+   * the roster row does not exist until {@link MessagingService.enrolAdmittedPeople} writes it in
+   * the advance's transaction, so the seat is read after that write and never before it.
+   */
+  enrolledByCommit?: boolean;
 }
 
 const COMMIT_LOG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -3185,11 +3192,6 @@ export class MessagingService {
     // skipped the WAF's leaf wall, so this ceiling (and the packed-route caps derived from it) is
     // the only bound on `admits`, `removes` and `excludeDeviceIds`. Refused before any read.
     assertCommitListCeiling(body as unknown as Record<string, unknown>, this.logger, traceId);
-    const invitationSeatGeneration = await this.readInvitationSeatGeneration(
-      body.invitationSeatGeneration,
-      groupId,
-      traceId
-    );
 
     // A COMMIT THAT CANNOT BE REPLAYED MAY NOT ADVANCE THE EPOCH.
     //
@@ -3247,16 +3249,36 @@ export class MessagingService {
         message: 'this commit is not accepted',
       });
     }
-    if (frame.external && frame.removedLeaves.length > 0) {
-      await this.assertExternalRemoveIsOwnPriorLeaf(groupId, frame, traceId);
-    }
-    const committerClaim = await this.assertCommitterMayCommit(
+    // EVERY REFUSAL OF THE COMMIT'S OWN PREMISES FIRST ASKS WHETHER THESE BYTES ALREADY LANDED
+    // ({@link refusalOrDuplicate}): the committer removed, or a generation read, after the accept
+    // must not turn a resubmission of an accepted commit into a refusal on which the client clears.
+    const premises = await this.refusalOrDuplicate(
+      async () => {
+        const seatGeneration = await this.readInvitationSeatGeneration(
+          body.invitationSeatGeneration,
+          groupId,
+          traceId
+        );
+        if (frame.external && frame.removedLeaves.length > 0) {
+          await this.assertExternalRemoveIsOwnPriorLeaf(groupId, frame, traceId);
+        }
+        const claim = await this.assertCommitterMayCommit(
+          groupId,
+          committer,
+          deviceId,
+          frame.external,
+          traceId
+        );
+        return { seatGeneration, claim };
+      },
       groupId,
-      committer,
+      baseEpoch,
+      commitProto,
       deviceId,
-      frame.external,
       traceId
     );
+    if ('duplicate' in premises) return premises.duplicate;
+    const { seatGeneration: invitationSeatGeneration, claim: committerClaim } = premises.value;
     const admitAnswer = await this.claimKeyGroupAdmits(groupId, body.admits, baseEpoch, traceId);
     if (admitAnswer && !(admitAnswer instanceof Map)) {
       return (
@@ -3292,14 +3314,26 @@ export class MessagingService {
         targetUserId,
         targetDeviceId,
         traceId,
-        'COMMIT'
+        'COMMIT',
+        body.admits
       );
       if ('refused' in target) {
-        return {
-          accepted: false,
-          currentEpoch: targetGroup?.activeEpoch ?? 0,
-          reason: target.refused,
-        };
+        // THESE BYTES MAY HAVE LANDED ALREADY: a resubmission of an accepted commit whose target was
+        // revoked or removed since is the accepted commit again, never a refusal on which the client
+        // would clear a stage the group holds (as the admit pre-check above).
+        return (
+          (await this.answerIfAlreadyAccepted(
+            groupId,
+            baseEpoch,
+            commitProto,
+            deviceId,
+            traceId
+          )) ?? {
+            accepted: false,
+            currentEpoch: targetGroup?.activeEpoch ?? 0,
+            reason: target.refused,
+          }
+        );
       }
       welcome = {
         userId: target.userId,
@@ -3309,6 +3343,7 @@ export class MessagingService {
           typeof body.welcome.ratchetTree === 'string' ? body.welcome.ratchetTree : undefined,
         keyGroup: distributionScopeOf(targetGroup) !== null,
         claim: target.claim,
+        enrolledByCommit: target.enrolledByCommit,
       };
     }
 
@@ -3354,7 +3389,9 @@ export class MessagingService {
       // let an inconsistent device fast-forward the counter (e.g. baseEpoch=5 -> activeEpoch=6)
       // and desynchronize everyone (H4).
       // A RESUBMISSION OF A COMMIT THIS GATE ALREADY ACCEPTED IS ANSWERED AS ACCEPTED
-      // (`answerIfAlreadyAccepted`) - here, and at every other place that refuses on the epoch.
+      // (`answerIfAlreadyAccepted`) - here, at every other place that refuses on the epoch, and at the
+      // premises the committer must still meet (`refusalOrDuplicate`: seat generation, external remove,
+      // committer may commit) and the admit and Welcome-target pre-checks below.
       if (baseEpoch < group.activeEpoch) {
         const duplicate = await this.answerIfAlreadyAccepted(
           groupId,
@@ -3659,7 +3696,12 @@ export class MessagingService {
             // ...AND THE TARGET STILL HOLDS ITS SEAT, re-read under the locks this transaction holds
             // before anything is written, so a removal or an eviction racing this commit serialises
             // with it ({@link lockWelcomeSeat}).
-            if (!(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))) {
+            // A PERSON THIS COMMIT ENROLS has no roster row yet: its seat is read below, right
+            // after the enrolment writes it, under the same locks and for the same bar.
+            if (
+              welcome.enrolledByCommit !== true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
               throw new WelcomeSeatGone();
             }
           }
@@ -3809,7 +3851,15 @@ export class MessagingService {
             if (awaitingAsk) throw new AskNotAnswerable();
             // A Welcome stored with this advance would hand a refused person the epoch's secrets:
             // refused as for a Welcome whose seat went, the answer that commit's sender reads.
-            if (welcome && refused.has(welcome.userId)) {
+            // A TARGET THAT IS ONE OF THE DECLARED ADMITS is refused as every admit is
+            // (`admit_refused` below, naming the person: the client's Decline and block paths act on
+            // it); only a Welcome for a person the commit does NOT declare is `welcome_target_not_member`.
+            const targetDeclared = (body.admits ?? []).some(
+              (a) =>
+                a.deviceId === welcome?.deviceId &&
+                canonicalUserId(a.userId) === canonicalUserId(welcome.userId)
+            );
+            if (welcome && refused.has(welcome.userId) && !targetDeclared) {
               this.logger.warn(
                 `[COMMIT][${traceId}] REJECT welcome_target_not_admitted group=${groupId} ` +
                   `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} - ` +
@@ -3824,6 +3874,14 @@ export class MessagingService {
                   `the commit would give them a leaf no seat holds; nothing advanced`
               );
               throw new AdmitRefused([...refused], committerNotOnRoster);
+            }
+            // ...AND THE TARGET'S SEAT, for a person this commit just enrolled: the roster row exists
+            // now, and the seat is held to the same bar as a target already on the roster.
+            if (
+              welcome?.enrolledByCommit === true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
+              throw new WelcomeSeatGone();
             }
           }
           // THE ADMISSION A LINK'S SEAT WAITED FOR (`GroupMember.awaitingAdmission`): this commit
@@ -5516,6 +5574,39 @@ export class MessagingService {
   }
 
   /**
+   * Runs `read` (a gate's refusal-throwing premises); a refusal it throws is first asked of the commit
+   * log, and bytes this device already had accepted at this base are answered as that acceptance
+   * ({@link answerIfAlreadyAccepted}). Only an `HttpException` is a refusal; anything else is a fault
+   * and propagates. A refusal with no accepted copy is rethrown unchanged.
+   */
+  private async refusalOrDuplicate<T>(
+    read: () => Promise<T>,
+    groupId: string,
+    baseEpoch: number,
+    commitProto: string,
+    deviceId: string,
+    traceId: string
+  ): Promise<{ value: T } | { duplicate: ValidateCommitResult }> {
+    try {
+      return { value: await read() };
+    } catch (e) {
+      if (!(e instanceof HttpException)) throw e;
+      const duplicate = await this.answerIfAlreadyAccepted(
+        groupId,
+        baseEpoch,
+        commitProto,
+        deviceId,
+        traceId
+      );
+      if (!duplicate) throw e;
+      this.logger.log(
+        `[COMMIT][${traceId}] a premise refusal (${e.getStatus()}) of bytes already accepted at base ${baseEpoch} - answered as accepted`
+      );
+      return { duplicate };
+    }
+  }
+
+  /**
    * The answer to a commit this gate ALREADY ACCEPTED from this device at `baseEpoch` - accepted,
    * `duplicate` - or `null` when it did not.
    *
@@ -6474,6 +6565,35 @@ export class MessagingService {
     });
   }
 
+  /**
+   * Whether `authUserId` is the person whose device committed the epoch that admitted `target`: the
+   * seat's `admittedAtEpoch` names the commit (`mls_commit_log` at `admittedAtEpoch - 1`), whose
+   * `senderDeviceId` must be a device of `authUserId`. False - said by the caller - when any link is
+   * missing: no authenticated sender, no admission epoch, no log row, or a device of someone else.
+   */
+  private async isCommitterOfAdmission(
+    m: EntityManager,
+    groupId: string,
+    target: WelcomeSeat,
+    authUserId: string | undefined
+  ): Promise<boolean> {
+    if (!authUserId) return false;
+    const seat = await m.getRepository(DeviceGroupMembership).findOne({
+      where: { userId: target.userId, deviceId: target.deviceId, groupId },
+      select: { admittedAtEpoch: true },
+    });
+    if (seat?.admittedAtEpoch === null || seat?.admittedAtEpoch === undefined) return false;
+    const logged = await m.getRepository(MlsCommitLog).findOne({
+      where: { groupId, baseEpoch: seat.admittedAtEpoch - 1 },
+      select: { senderDeviceId: true },
+    });
+    if (!logged) return false;
+    const device = await m.getRepository(KeyPackage).findOne({
+      where: { userId: authUserId, deviceId: logged.senderDeviceId },
+    });
+    return device !== null;
+  }
+
   /** {@link lockWelcomeSeat}'s first half: whether the target still holds its seat, logged when not. */
   private async seatStandsFor(
     m: EntityManager,
@@ -6543,8 +6663,12 @@ export class MessagingService {
     targetUserId: string | undefined,
     targetDeviceId: string,
     traceId: string,
-    tag: string
-  ): Promise<{ userId: string; claim: SeatClaim | null } | { refused: WelcomeTargetRefusal }> {
+    tag: string,
+    enrolledBy?: ReadonlyArray<{ userId: string; deviceId: string }>
+  ): Promise<
+    | { userId: string; claim: SeatClaim | null; enrolledByCommit: boolean }
+    | { refused: WelcomeTargetRefusal }
+  > {
     const query: Record<string, string> = { deviceId: targetDeviceId };
     if (targetUserId) {
       query.userId = targetUserId;
@@ -6565,9 +6689,30 @@ export class MessagingService {
     const claim = scope
       ? await claimSeat(this.groupRepo.manager, groupId, deviceInfo.userId)
       : null;
-    const admissible = scope
-      ? await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId)
-      : await this.isOnRoster(groupId, deviceInfo.userId);
+    // A PERSON THE COMMIT ITSELF ENROLS IS NOT ON THE ROSTER YET, and must not be refused for it: a
+    // new member's Add (or a DM's first Add) writes the roster row in its own transaction, which
+    // decides the person under the same bar as every `admits` (`enrolAdmittedPeople`). Only a
+    // conversation has such a roster; a key group asks social-service above.
+    let enrolledByCommit = false;
+    let admissible: boolean;
+    if (scope) {
+      admissible = await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId);
+    } else {
+      admissible = await this.isOnRoster(groupId, deviceInfo.userId);
+      // A person already on the roster is checked as ever; only one the commit is about to enrol
+      // waits for that enrolment.
+      if (
+        !admissible &&
+        (enrolledBy ?? []).some(
+          (a) =>
+            a.deviceId === targetDeviceId &&
+            canonicalUserId(a.userId) === canonicalUserId(deviceInfo.userId)
+        )
+      ) {
+        enrolledByCommit = true;
+        admissible = true;
+      }
+    }
     if (!admissible) {
       this.logger.warn(
         `[${tag}][${traceId}] REJECT welcome_target_not_member group=${groupId} ` +
@@ -6575,7 +6720,7 @@ export class MessagingService {
       );
       return { refused: 'welcome_target_not_member' };
     }
-    return { userId: deviceInfo.userId, claim };
+    return { userId: deviceInfo.userId, claim, enrolledByCommit };
   }
 
   /** The queued row of a Welcome, as both doors that store one write it. */
@@ -6889,6 +7034,7 @@ export class MessagingService {
           keyGroup: distributionScopeOf(group) !== null,
           claim: deviceInfo.claim,
         },
+        treeRepairBy: authUserId,
       }
     );
     if (stored && stored !== queuedWelcome) {
@@ -8621,9 +8767,11 @@ export class MessagingService {
       seats?: { exempt: ReadonlySet<string> };
       welcome?: WelcomeSeat;
       receipt?: SentFrameKey;
+      /** The authenticated sender of a Welcome: the only one whose copy may repair a stored tree. */
+      treeRepairBy?: string;
     } = {}
   ): Promise<QueuedMessage[]> {
-    const { seats, welcome, receipt } = opts;
+    const { seats, welcome, receipt, treeRepairBy } = opts;
     if (!groupId) return this.queuedMessageRepo.save(rows);
     const stored = await this.queuedMessageRepo.manager.transaction(async (manager) => {
       // THE SEAT LOCK, SHARED, BEFORE THE GROUP ROW - the order every seat writer takes them in. The
@@ -8691,7 +8839,40 @@ export class MessagingService {
       // an owed Welcome whose first answer it never read, and the copy already queued is the answer.
       if (welcome && rows.length === 1) {
         const queued = await this.findQueuedWelcome(manager, groupId, welcome, rows[0].proto);
-        if (queued) return [queued];
+        if (queued) {
+          // THE COMMITTER'S LATER COPY REPAIRS THE TREE: it is the one exported after the merge,
+          // where an inline Welcome's was read from the staged base. Only the committer of the epoch
+          // that admitted the target may - any other member's Welcome bytes are not evidence about
+          // the tree the committer built. A row that lacks it, or holds another, is replaced and
+          // said at ERROR (it means the staged-base read and the merge disagreed).
+          const carried = rows[0].ratchetTree;
+          if (carried && carried !== queued.ratchetTree) {
+            const byCommitter = await this.isCommitterOfAdmission(
+              manager,
+              groupId,
+              welcome,
+              treeRepairBy
+            );
+            if (byCommitter) {
+              this.logger.error(
+                `[${tag}][${traceId}] WELCOME_TREE_REPAIRED group=${groupId} ` +
+                  `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} ` +
+                  `stored=${queued.ratchetTree ? 'another tree' : 'no tree'} - replaced by the committer's copy`
+              );
+              await manager
+                .getRepository(QueuedMessage)
+                .update({ id: queued.id }, { ratchetTree: carried });
+              queued.ratchetTree = carried;
+            } else {
+              this.logger.warn(
+                `[${tag}][${traceId}] WELCOME_TREE_NOT_REPAIRED group=${groupId} ` +
+                  `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} - ` +
+                  `the copy's sender is not the committer of the epoch that admitted it`
+              );
+            }
+          }
+          return [queued];
+        }
       }
       // ONE ID IS ONE MESSAGE, whatever its sender retries: recorded before any row, under the group
       // lock that also orders it against a delete. Asked on an empty batch too - an emptied roster
