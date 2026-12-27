@@ -51,7 +51,6 @@ no new-mail notification for a reaction (page and Android native watch, [decisio
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
    wording (which the banner rule also reads), and the raw-message send keeps `From`, files a Sent copy and keeps the
    RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
-2. A reaction still counts in the folder's unread badge (the server's) and in a conversation's message count.
 
 Delete this section when the reads above are done.
 

@@ -48,3 +48,5 @@ Two readers of the retired `push_mode` are gone (WP-W7, first half):
 - **`push.mode` stays published as the constant `wake`**: a build before this change still reads it. It goes when `minClientVersion` is at or above `1.12.4`.
 
 **What still gates the full path** (the builders cannot simply be deleted: `buildPushDataFields` and the APNs builder are also what a wake FETCH answers with): the two section 8.1 readings on production, run with `tools/read-only-sql/push-wake-floor.sql` and written dated in the legacy row. The earliest complete week ends 2026-12-28. Until then a token below its wake version still gets the full push.
+
+**Envelope reading, 2026-12-27** (lead, read-only, `push_delivery_daily` code `envelope`, 12-23 to 12-26): android woken 258, fetched 254 (1.6 %, an upper bound); ios woken 176, fetched 164, the 12 unfetched mostly iPhones with notifications off (8 of 182 internal wakes), about 4 unexplained (about 2 %). The path holds.
