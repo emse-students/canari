@@ -194,16 +194,14 @@ else
   comme terminee. Voir docs/wiki/infrastructure/storage-forecast.md."
 fi
 
-# ── Metadonnees media-service ─────────────────────────────────────────────────
+# ── Metadonnees media-service (ancien volume media_meta) ─────────────────────
+# Les archives d avant le 2026-12-26 portent media_meta.tar.gz : l ancien index JSON, deja importe dans
+# auth_db et plus lu par media-service. Il est IGNORE (jamais restaure : il n y a plus de volume), et
+# dit. Une archive plus recente n a pas ce membre, ce qui est normal.
 if [ -f "$STAGE/media_meta.tar.gz" ]; then
-  log "Restauration du volume media_meta…"
-  "${DC[@]}" stop media-service
-  docker run --rm \
-    -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data \
-    -v "$STAGE":/in:ro \
-    alpine:latest \
-    sh -c 'rm -rf /data/* /data/..?* /data/.[!.]* 2>/dev/null; tar xzf /in/media_meta.tar.gz -C /data'
-  "${DC[@]}" start media-service
+  log "media_meta.tar.gz present dans cette archive : IGNORE (l index des medias est dans auth_db, le volume media_meta n existe plus)"
+else
+  log "pas de media_meta.tar.gz dans cette archive : normal (l index des medias est dans auth_db)"
 fi
 
 # ── Authentik ─────────────────────────────────────────────────────────────────
