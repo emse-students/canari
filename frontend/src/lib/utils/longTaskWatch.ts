@@ -12,7 +12,7 @@ export interface LongTaskEntry {
 }
 
 /** One script of a long animation frame (the fields the Chromium entry carries, all optional). */
-export interface FrameScript {
+interface FrameScript {
   duration: number;
   sourceURL?: string;
   sourceFunctionName?: string;
@@ -20,10 +20,10 @@ export interface FrameScript {
 }
 
 /** How many of a slow frame's scripts are named, longest first. */
-export const FRAME_CULPRITS_SHOWN = 3;
+const FRAME_CULPRITS_SHOWN = 3;
 
 /** Names the longest scripts of a slow frame, so the log says WHAT ran and not only how long. */
-export function describeFrameScripts(scripts: FrameScript[] | undefined): string {
+function describeFrameScripts(scripts: FrameScript[] | undefined): string {
   if (!scripts || scripts.length === 0) return 'no script attributed (layout, paint or style work)';
   return [...scripts]
     .sort((a, b) => b.duration - a.duration)

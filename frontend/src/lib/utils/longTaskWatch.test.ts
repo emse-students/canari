@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 const { info } = vi.hoisted(() => ({ info: vi.fn() }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: info, w: () => {} } }));
 
-import {
-  describeFrameScripts,
-  LONG_TASK_REPORT_MS,
-  watchLongTasks,
-  type LongTaskEntry,
-} from './longTaskWatch';
+import { LONG_TASK_REPORT_MS, watchLongTasks, type LongTaskEntry } from './longTaskWatch';
 
 describe('watchLongTasks', () => {
   it('says a stall at or over the threshold with its start, and stays quiet under it', () => {
@@ -40,21 +35,36 @@ describe('watchLongTasks', () => {
   });
 });
 
+/** Feeds one frame entry through the watcher and returns the line it logged. */
+function frameLine(scripts: NonNullable<LongTaskEntry['scripts']>): string {
+  let feed: (e: LongTaskEntry[]) => void = () => {};
+  watchLongTasks(
+    () => null,
+    (cb) => {
+      feed = cb;
+      return () => {};
+    }
+  );
+  info.mockClear();
+  feed([{ startTime: 1, duration: 900, scripts }]);
+  return info.mock.calls[0][1] as string;
+}
+
 describe('slow frames name their scripts', () => {
   it('lists the longest scripts first, capped, with file and function', () => {
-    const text = describeFrameScripts([
+    const text = frameLine([
       { duration: 10, sourceURL: 'https://x.test/a/app.js?v=1', sourceFunctionName: 'small' },
       { duration: 900, sourceURL: 'https://x.test/a/boot.js', sourceFunctionName: 'seedRows' },
       { duration: 400, invoker: 'IMG.onload' },
       { duration: 50, sourceFunctionName: 'fourth' },
     ]);
     expect(text).toBe(
-      'seedRows in boot.js 900 ms; IMG.onload in inline 400 ms; fourth in inline 50 ms'
+      'slow frame 900 ms, from 1 ms: seedRows in boot.js 900 ms; IMG.onload in inline 400 ms; fourth in inline 50 ms'
     );
   });
 
   it('says when no script is attributed, and logs a frame over the threshold with its culprit', () => {
-    expect(describeFrameScripts([])).toContain('no script attributed');
+    expect(frameLine([])).toContain('no script attributed');
     let feed: (e: LongTaskEntry[]) => void = () => {};
     watchLongTasks(
       () => null,
