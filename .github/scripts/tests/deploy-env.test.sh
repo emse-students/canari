@@ -1115,24 +1115,21 @@ for wf_file in "$CD_PROD" "$CD_DEV"; do
 done
 
 for env_name in prod dev; do
-  if [ "$env_name" = prod ]; then base_env="$(prod_env)"; else base_env="$(dev_env)"; fi
+  if [ "$env_name" = prod ]; then mapfile -t base_env < <(prod_env); else mapfile -t base_env < <(dev_env); fi
   v_out="$TMP/var-$env_name.env"
-  # shellcheck disable=SC2046
-  render "$env_name" "$v_out" $base_env >"$TMP/var-$env_name-1.log"
+  render "$env_name" "$v_out" "${base_env[@]}" >"$TMP/var-$env_name-1.log"
   if grep -q '^PUSH_DEVICE_COMPOSED_TITLES=$' "$v_out"; then
     pass "$env_name: the composed-titles switch is off when its variable is unset"
   else
     fail "$env_name: the composed-titles switch is not empty with no variable"
   fi
-  # shellcheck disable=SC2046
-  render "$env_name" "$v_out" $base_env PUSH_DEVICE_COMPOSED_TITLES=1 >"$TMP/var-$env_name-2.log"
+  render "$env_name" "$v_out" "${base_env[@]}" PUSH_DEVICE_COMPOSED_TITLES=1 >"$TMP/var-$env_name-2.log"
   if grep -q '^PUSH_DEVICE_COMPOSED_TITLES=1$' "$v_out"; then
     pass "$env_name: PUSH_DEVICE_COMPOSED_TITLES=1 as a GitHub variable is rendered as 1"
   else
     fail "$env_name: the GitHub variable did not reach the rendered file"
   fi
-  # shellcheck disable=SC2046
-  render "$env_name" "$v_out" $base_env PUSH_DEVICE_COMPOSED_TITLES=true >"$TMP/var-$env_name-3.log"
+  render "$env_name" "$v_out" "${base_env[@]}" PUSH_DEVICE_COMPOSED_TITLES=true >"$TMP/var-$env_name-3.log"
   if grep -q '^::warning::the GitHub variable PUSH_DEVICE_COMPOSED_TITLES is "true"' "$TMP/var-$env_name-3.log"; then
     pass "$env_name: a word other than 1 raises a warning that names the variable"
   else
