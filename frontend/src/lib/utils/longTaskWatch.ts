@@ -57,17 +57,8 @@ export function watchLongTasks(
   ) => (() => void) | null = observeBrowserLongFrames
 ): () => void {
   Log.d('LONGTASK', 'watching main-thread stalls');
-  const stop = observe((entries) => {
-    for (const e of entries) {
-      if (e.duration < LONG_TASK_REPORT_MS) continue;
-      Log.i(
-        'LONGTASK',
-        `main thread busy ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms after the page began`
-      );
-    }
-  });
-  // WHY a second observer: a long task says HOW LONG, a long animation frame (Chromium 123+) says
-  // WHICH script ran, which is what the 1.12.0 stall still lacks.
+  // WHY frames first: a long animation frame (Chromium 123+) contains every long task and also names
+  // WHICH script ran, so where it exists it is the ONLY reporter (one line per stall, never two).
   const stopFrames = observeFrames((entries) => {
     for (const e of entries) {
       if (e.duration < LONG_TASK_REPORT_MS) continue;
@@ -77,6 +68,18 @@ export function watchLongTasks(
       );
     }
   });
+  // Where frames are unsupported (WebKit, Firefox) the long-task observer reports instead.
+  const stop = stopFrames
+    ? null
+    : observe((entries) => {
+        for (const e of entries) {
+          if (e.duration < LONG_TASK_REPORT_MS) continue;
+          Log.i(
+            'LONGTASK',
+            `main thread busy ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms after the page began`
+          );
+        }
+      });
   if (!stop && !stopFrames) {
     Log.d('LONGTASK', 'the Long Tasks API is not available here - no stall is reported');
     return () => {};

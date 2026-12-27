@@ -78,3 +78,34 @@ describe('slow frames name their scripts', () => {
     expect(info.mock.calls[0][1]).toBe('slow frame 2600 ms, from 5000 ms: seed in boot.js 2500 ms');
   });
 });
+
+describe('one line per stall', () => {
+  it('with both observers available only the slow-frame line is logged and the task observer never starts', () => {
+    const observeTasks = vi.fn(() => () => {});
+    let feedFrames: (e: LongTaskEntry[]) => void = () => {};
+    watchLongTasks(observeTasks, (cb) => {
+      feedFrames = cb;
+      return () => {};
+    });
+    info.mockClear();
+    feedFrames([{ startTime: 1, duration: 900, scripts: [] }]);
+    expect(observeTasks).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls[0][1]).toContain('slow frame 900 ms');
+  });
+
+  it('without frames the long-task line is still logged', () => {
+    let feed: (e: LongTaskEntry[]) => void = () => {};
+    watchLongTasks(
+      (cb) => {
+        feed = cb;
+        return () => {};
+      },
+      () => null
+    );
+    info.mockClear();
+    feed([{ startTime: 1, duration: 900 }]);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls[0][1]).toContain('main thread busy 900 ms');
+  });
+});
