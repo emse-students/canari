@@ -29,9 +29,11 @@ UPDATE users u SET cursus = (
              ORDER BY t.i)
       FROM jsonb_array_elements(u.cursus) WITH ORDINALITY AS t(e, i))
   WHERE u.campus IS NOT NULL
-    AND jsonb_typeof(u.cursus) = 'array'
-    AND jsonb_array_length(u.cursus) > 0
-    AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) AS x(e)
-                 WHERE jsonb_typeof(x.e) = 'object' AND NOT (x.e ? 'campus'));
+    -- One CASE, not `AND`s: PostgreSQL does not promise the order of ANDed predicates, and
+    -- jsonb_array_elements raises on a cursus that is not a list (an object, a scalar).
+    AND CASE WHEN jsonb_typeof(u.cursus) = 'array'
+             THEN EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) AS x(e)
+                           WHERE jsonb_typeof(x.e) = 'object' AND NOT (x.e ? 'campus'))
+             ELSE false END;
 
 COMMIT;

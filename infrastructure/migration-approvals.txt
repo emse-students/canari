@@ -163,3 +163,12 @@ apps/chat-delivery-service/src/migrations/244_drop_queued_message_content.sql 8b
 # under the 2026-11-03 delegation, after an adversarial Opus review, 2026-12-25. It runs on dev through the next
 # pre-release, with its backup, before any stable ships it. Any edit holds it again.
 apps/social-service/src/migrations/253_read_grant_readers_drop.sql da9a2b0920d0af0436c8a60deedd3ba9c0763b16b60ef6f0398772de30d4d7cc
+
+# 053 (core-service) and 248 (social-service): every cursus entry carries its own campus, then the four
+# couples that do not exist are removed (#5330). 053 is the per-entry campus fill (and no longer fails on
+# a cursus that is not a list); 248 gates all four couples before any write and raises on content or
+# accounts it would orphan. Approved by the lead under the 2026-11-03 delegation, after the adversarial
+# deep review of 2026-12-27. Neither was applied on any estate before this file's final SQL; both run on
+# dev through the next pre-release, with their backup, before any stable ships them. Any edit holds them again.
+apps/core-service/src/migrations/053_cursus_entry_campus.sql 8cf7b8ea48a850918bd804757b7c9a70fe022012a01d8fd14ce4e4f6f8a9848e
+apps/social-service/src/migrations/248_remove_nonexistent_couples.sql 28eb0a54a438853173e1569f4e5293c769ce6378129b78dd5491cca7dccd5e01

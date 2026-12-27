@@ -7,21 +7,31 @@
 -- LEGACY rule: users.campus = 'gardanne' with a cursus entry ICM and no campus of its own - an earlier
 -- count looked for the per-entry campus, which only exists after core-053, and read 0); 3 audience rules name
 -- ISMIN at saint-etienne, 1 names ICM and 1 FISA at gardanne. The owner switches that one account to ICM at
--- saint-etienne by hand (the admin profile edit, journaled) BEFORE approving this file: nothing here edits a user.
+-- saint-etienne by hand (the admin profile edit, journaled) before the stable ships this file: nothing here edits
+-- a user. The order does not matter for safety, because of the gate below: run too early it RAISEs and writes
+-- nothing, and it is simply applied by the next deploy once the account is switched.
 --
 -- IT REFUSES TO RUN WHILE ANY ACCOUNT STILL HOLDS A COUPLE IT REMOVES. "Holds" is the reader spaces' own
 -- reading (`holdsCoupleSql`, reader-spaces.ts): a cursus entry naming the formation whose own `campus` is the
 -- campus, or - for a legacy entry with NO `campus` key - the account's `users.campus`. RAISE EXCEPTION, nothing
 -- written (a gate on knowing the state, not on a count taken last week). It also refuses while content would lose
 -- its LAST space: a poster map, a month project (the hourly reconcile deletes one left with no space, its
--- published month and media included), a post pin, an institution event or post whose reach is only that space.
+-- published month and media included), a post pin, an institution event or post whose reach is only removed
+-- spaces (the SET of the four counts, so content spread over two removed couples is refused too).
+-- ALL FOUR couples are gated in a FIRST loop, before ANY write; a second loop does the writes. So a refusal on
+-- the fourth couple names it truthfully and no earlier couple was touched, even inside the transaction.
 --
 -- It does what `GridService.detach` does ("Autoriser et nettoyer", `grid/grid-cleanup.ts`), per couple, in
 -- one transaction: delete the audience rules and the read grants that name EXACTLY the couple (a rule with
 -- a NULL formation or campus is kept: it still reaches other couples), delete the agenda subscriptions that
 -- name exactly the couple, drop the couple from the reach of an institution event or post that has another
 -- space, unlink the month projects and pins another space keeps, clear the space's governor, delete the
--- space, then the couple. Every deletion is a `grid_journal` line (source `migration-248`) and a NOTICE.
+-- space, then the couple. What the SQL journals (`grid_journal`, source `migration-248`): one line PER ROW for
+-- the rules (`rule_deleted`, associationId) and the grants (`grant_revoked`, plus `read_grant_journal`, user_id);
+-- ONE SUMMARY line with a count for the subscriptions, the reach cleanups and the month links and pins; a
+-- `governor_cleared` line; a `couple_detached` line carrying the counts; and one NOTICE per couple. A
+-- subscription, a post or event reach, a link or a pin is NOT journaled row by row: anything that cannot be
+-- rebuilt from the journals comes from the pre-migration dump the deploy takes right before applying this file.
 --
 -- WHY HELD: it deletes stored rows (rules, grants, subscriptions, spaces). Read-only counts before it runs:
 --   SELECT count(*) FROM association_audiences WHERE formation = 'ISMIN' AND campus = 'saint-etienne';
@@ -51,7 +61,11 @@ DECLARE
   n_reach integer;
   n_links integer;
   n_pins integer;
+  -- The four couples as one set: content is "lost" only when NO space outside this set keeps it.
+  removed constant jsonb := '[{"formation":"ISMIN","campus":"saint-etienne"},{"formation":"ICM","campus":"gardanne"},{"formation":"FISA","campus":"gardanne"},{"formation":"PDIS","campus":"gardanne"}]';
 BEGIN
+  RAISE NOTICE 'migration 248: gating the four couples before any write';
+  -- LOOP 1: every gate, no write. A couple already gone is skipped (idempotent).
   FOR c IN SELECT * FROM (VALUES
       ('ISMIN', 'saint-etienne'), ('ICM', 'gardanne'), ('FISA', 'gardanne'), ('PDIS', 'gardanne')
     ) AS t (formation, campus)
@@ -79,22 +93,45 @@ BEGIN
     SELECT count(*) INTO n_poster FROM poster_projects WHERE "spaceId" = s.id;
     SELECT count(*) INTO n_month_lost FROM calendar_month_project_spaces l
       WHERE l."spaceId" = s.id AND NOT EXISTS (
-        SELECT 1 FROM calendar_month_project_spaces o
-         WHERE o."projectId" = l."projectId" AND o."spaceId" <> l."spaceId");
+        SELECT 1 FROM calendar_month_project_spaces o JOIN spaces os ON os.id = o."spaceId"
+         WHERE o."projectId" = l."projectId" AND o."spaceId" <> l."spaceId"
+           AND NOT (removed @> jsonb_build_array(
+                 jsonb_build_object('formation', os.formation, 'campus', os.campus))));
     SELECT count(*) INTO n_pins_lost FROM post_space_pins p
       WHERE p.space_id = s.id AND NOT EXISTS (
-        SELECT 1 FROM post_space_pins o WHERE o.post_id = p.post_id AND o.space_id <> p.space_id);
+        SELECT 1 FROM post_space_pins o JOIN spaces os ON os.id = o.space_id
+         WHERE o.post_id = p.post_id AND o.space_id <> p.space_id
+           AND NOT (removed @> jsonb_build_array(
+                 jsonb_build_object('formation', os.formation, 'campus', os.campus))));
     SELECT (SELECT count(*) FROM association_calendar_events
              WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-               AND jsonb_array_length("reachSpaces") = 1)
+               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
+                    WHERE NOT (removed @> jsonb_build_array(
+                      jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus')))))
          + (SELECT count(*) FROM posts
              WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-               AND jsonb_array_length("reachSpaces") = 1)
+               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
+                    WHERE NOT (removed @> jsonb_build_array(
+                      jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus')))))
       INTO n_reach_lost;
     IF n_poster + n_month_lost + n_pins_lost + n_reach_lost > 0 THEN
       RAISE EXCEPTION 'content would lose its last space on %:%: % poster map(s), % month project(s), % pin(s), % institution reach(es); move or delete it first',
         c.formation, c.campus, n_poster, n_month_lost, n_pins_lost, n_reach_lost;
     END IF;
+
+  END LOOP;
+
+  -- LOOP 2: the writes. Every gate above passed, so nothing below refuses for content or for an account.
+  FOR c IN SELECT * FROM (VALUES
+      ('ISMIN', 'saint-etienne'), ('ICM', 'gardanne'), ('FISA', 'gardanne'), ('PDIS', 'gardanne')
+    ) AS t (formation, campus)
+  LOOP
+    CONTINUE WHEN NOT EXISTS (
+      SELECT 1 FROM formation_campuses WHERE formation = c.formation AND campus = c.campus);
+    RAISE NOTICE 'migration 248: removing couple %:%', c.formation, c.campus;
+
+    SELECT id, "bdeAssociationId" AS governor INTO s
+      FROM spaces WHERE formation = c.formation AND campus = c.campus FOR UPDATE;
 
     WITH d AS (
       DELETE FROM association_audiences WHERE formation = c.formation AND campus = c.campus
