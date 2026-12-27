@@ -130,5 +130,9 @@ online-only association form.
   PostgreSQL (seats counted, concurrent parties never exceeding the capacity, the line blocked by its head, a late payment,
   the early-bird freeze). **Integration specs need `SOCIAL_IT_DATABASE_URL`: they run in CI, not on a workstation.**
 
-**Not built, and why**: the per-guest MENU at the gala (the option quota would count per guest) and the seat and early-bird
-columns of the export.
+**The export (2026-12-27)**: a form taking several seats per answer (or holding such an answer) gets a seats column and,
+unless it is anonymous (guests are third parties' personal data), a guest-names column; a form with an early bird (or an
+answer that got one) gets the percent applied. The words come from the client (`seats`, `seatNames`, `earlyBird` of
+`ExportLabels`); a build older than them gets the export without those columns, logged `[LEGACY]`.
+
+**Not built, and why**: the per-guest MENU at the gala (the option quota would count per guest).

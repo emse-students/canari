@@ -9493,6 +9493,26 @@ export class FormsService {
       headers.push({ header: planWords.deposit as string, key: 'deposit', width: 14 });
       headers.push({ header: planWords.balanceLeft as string, key: 'balanceLeft', width: 14 });
     }
+    // The seats of a party and the early-bird discount it got (G-SEATS, G-DATEPRICE; migration 255): written
+    // when the form takes more than one seat per answer or sets an early bird, or an answer holds one from
+    // when it did. The guests' names are third parties' personal data, so an anonymous form never writes them.
+    const seatColumns =
+      (form.maxSeatsPerAnswer ?? 1) > 1 || submissions.some((s) => (s.seats ?? 1) > 1);
+    const earlyBirdColumn =
+      form.earlyBirdPercent != null || submissions.some((s) => s.earlyBirdPercent != null);
+    const seatsWords = seatColumns && labels.seats ? labels.seats : null;
+    const seatNamesWords =
+      seatColumns && !form.anonymous && labels.seatNames ? labels.seatNames : null;
+    const earlyBirdWords = earlyBirdColumn && labels.earlyBird ? labels.earlyBird : null;
+    if ((seatColumns && !labels.seats) || (earlyBirdColumn && !labels.earlyBird)) {
+      this.logger.debug(
+        `[LEGACY] export of ${formId.slice(0, 8)} without the seat or early-bird words (a build older ` +
+          'than the seat columns): those columns left out'
+      );
+    }
+    if (seatsWords) headers.push({ header: seatsWords, key: 'seats', width: 10 });
+    if (seatNamesWords) headers.push({ header: seatNamesWords, key: 'seatNames', width: 30 });
+    if (earlyBirdWords) headers.push({ header: earlyBirdWords, key: 'earlyBird', width: 14 });
     // When the respondent last changed the answer (migration 166): on a form that allows it, or
     // holding an answer changed while it did. Blank on an answer never changed. No history is kept.
     const editedColumn = form.allowAnswerEdit || submissions.some((s) => s.editedAt != null);
@@ -9620,6 +9640,10 @@ export class FormsService {
             ? (sub.totalPaid - paidSoFar(sub)) / 100
             : '';
       }
+      if (seatsWords) row.seats = sub.seats ?? 1;
+      if (seatNamesWords)
+        row.seatNames = Array.isArray(sub.seatNames) ? sub.seatNames.join(', ') : '';
+      if (earlyBirdWords) row.earlyBird = sub.earlyBirdPercent ?? '';
       if (editedColumn) row.editedAt = sub.editedAt ? new Date(sub.editedAt) : null;
 
       // A priced grid reads from the row's lines - what was charged - before the grid as it is now.

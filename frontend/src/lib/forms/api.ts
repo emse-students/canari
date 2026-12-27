@@ -1132,6 +1132,10 @@ export interface ExportLabels {
   /** Headers of the deposit and balance-left columns, written on a form paid in two times (G-DEPOSIT). */
   deposit?: string;
   balanceLeft?: string;
+  /** Headers of the seats, guest-names and early-bird columns (G-SEATS, G-DATEPRICE). */
+  seats?: string;
+  seatNames?: string;
+  earlyBird?: string;
   /** What each stored payment method reads as (`online`, `cash`). */
   methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
@@ -1204,6 +1208,9 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     reference: m.form_export_col_reference(),
     deposit: m.form_deposit_column(),
     balanceLeft: m.form_balance_left_column(),
+    seats: m.form_export_col_seats(),
+    seatNames: m.form_export_col_seat_names(),
+    earlyBird: m.form_export_col_early_bird(),
     methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),
