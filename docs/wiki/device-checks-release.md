@@ -30,7 +30,7 @@ Each check lists its devices, preconditions, steps, the expected result and what
 
 1. Cold launch, own background shows `#070B12` dark / `#F9FBFF` light (`windowBackground` = `@color/app_background`), never grey; assert losslessly via the APK resource table.
 2. A notification with a face: trigger a social push from an association that has a logo and require both the face in the shade AND `decodeSampled: <W>x<H> -> inSampleSize=<n>, target=<t>` in logcat (that line separates "avatar arrived" from "fallback looked fine").
-3. The six notification channels (`canari_messages`, `canari_mentions`, `canari_calls`, `canari_social`, `canari_reactions`, `canari_forms`) are still named in French with descriptions (shrinking strips `strings.xml` entries silently).
+3. The notification channels (`canari_messages`, `canari_mentions`, `canari_calls`, `canari_social`, `canari_forms`; the reactions channel was retired 2026-12-27) are still named in French with descriptions (shrinking strips `strings.xml` entries silently).
 4. Read `env(safe-area-inset-top)` and `-bottom` over CDP, both non-zero.
 5. A file picker, a dialog AND the biometric prompt open (no `InflateException`, return to `MainActivity` without crash).
 6. `aapt2 dump` of the artifact shows `allowBackup=false` AND `dataExtractionRules` resolved (the artifact is the only witness: the shrinker renames `xml/data_extraction_rules` so `unzip | grep` finds nothing, and `dumpsys` on Android 16 does not print it). Expected: all six hold.

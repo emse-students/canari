@@ -132,7 +132,7 @@ describe('every read-elsewhere decision records its outcome, outside the lock', 
     );
     // The answer's record follows its locked section, never inside it.
     const answer = code(bodyOf(service, 'internal fun answerReplyNotification(', ') {'));
-    const lockEnd = answer.indexOf('.also { cancelReactionNotification(prefs, manager, groupId) }');
+    const lockEnd = answer.indexOf('maxLines = MAX_NOTIF_MESSAGES,');
     expect(answer.indexOf('recordShowOutcome(')).toBeGreaterThan(lockEnd);
   });
 

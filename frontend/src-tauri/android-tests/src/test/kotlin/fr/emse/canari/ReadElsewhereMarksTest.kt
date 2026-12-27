@@ -31,9 +31,9 @@ import java.util.concurrent.CountDownLatch
 class ReadElsewhereMarksTest {
 
     /** A message line as the builder stamps it: the sender's and server's instants, or none; a pending reply or not. */
-    private data class Msg(val sentAt: Long?, val serverAt: Long?, val pendingReply: Boolean = false, val replyId: String? = null, val own: Boolean = false)
+    private data class Msg(val sentAt: Long?, val serverAt: Long?, val pendingReply: Boolean = false, val replyId: String? = null, val own: Boolean = false, val reaction: Boolean = false)
 
-    private fun marks() = ReadElsewhereMarks<Msg>(warn = {}) { Line.of(it.pendingReply, it.sentAt, it.serverAt, it.replyId, it.own) }
+    private fun marks() = ReadElsewhereMarks<Msg>(warn = {}) { Line.of(it.pendingReply, it.sentAt, it.serverAt, it.replyId, it.own, it.reaction) }
 
     /** Nothing is held by the platform: every cancel goes, and nothing is re-posted to release one. */
     private val notHeld: (Int) -> Boolean = { false }
@@ -969,24 +969,34 @@ class ReadElsewhereMarksTest {
         assertEquals(listOf(r0, answer), marks.bannerOf("g1") { null }?.messages)
     }
 
-    // Round-15 review (S4): a reaction post rebuilds from the shade, which lags a `cancel` - after a
-    // withdrawal, or a sign-out, it builds on nothing until it posted on that fresh base.
+    // Owner, 2026-12-27: a reaction is a line of the conversation's banner, and a read of the
+    // conversation covers it whatever its instants (the reaction's alert goes with the conversation).
     @Test
-    fun `a reaction post after its withdrawal never rebuilds on the stale shade`() {
+    fun `a banner holding only reactions is cancelled by any read`() {
         val marks = marks()
-        val stale = Banner(2001, "reactions", listOf(Msg(sentAt = 900L, serverAt = 0L)))
-        assertEquals(stale, marks.reactionBaseOf("g1") { stale })
-        marks.reactionWithdrawn("g1")
-        assertNull(marks.reactionBaseOf("g1") { stale })
-        marks.reactionPosted("g1", 2001)
-        assertEquals(stale, marks.reactionBaseOf("g1") { stale })
-        // A sign-out clears every reaction: none is asked of the shade until it posts again.
-        marks.clear {}
-        assertNull(marks.reactionBaseOf("g1") { stale })
-        assertNull(marks.reactionBaseOf("g2") { stale })
-        marks.reactionPosted("g2", 2002)
-        assertEquals(stale, marks.reactionBaseOf("g2") { stale })
-        assertNull(marks.reactionBaseOf("g1") { stale })
+        marks.remember("g1", Banner(1001, "messages", listOf(Msg(sentAt = 9_999L, serverAt = 0L, reaction = true))))
+        val cancelled = mutableListOf<Int>()
+        assertEquals(
+            ReadOutcome.CANCELLED,
+            marks.recordThenCancel("g1", Read(1_000L, serverClock = true), shade = { null }, holds = notHeld, repost = noRepost) { cancelled += it },
+        )
+        assertEquals(listOf(1001), cancelled)
+    }
+
+    // The reaction does not keep a conversation unread, and does not hide a message that is.
+    @Test
+    fun `a reaction line never keeps a read banner up, an unread message line still does`() {
+        val marks = marks()
+        marks.remember("g1", Banner(1001, "messages", listOf(m1, Msg(sentAt = 9_999L, serverAt = 0L, reaction = true))))
+        assertEquals(
+            ReadOutcome.CANCELLED,
+            marks.recordThenCancel("g1", Read(2_000L, serverClock = true), shade = { null }, holds = notHeld, repost = noRepost) { },
+        )
+        marks.remember("g2", Banner(1002, "messages", listOf(m2, Msg(sentAt = 1L, serverAt = 0L, reaction = true))))
+        assertEquals(
+            ReadOutcome.UNREAD,
+            marks.recordThenCancel("g2", Read(1_000L, serverClock = true), shade = { null }, holds = notHeld, repost = noRepost) { fail("m2 is unread") },
+        )
     }
 
     // Round-16 review (S1): a pending reply is a send that has not gone out, not an unread message.
@@ -1034,21 +1044,6 @@ class ReadElsewhereMarksTest {
         )
         assertEquals(listOf(emptyList<Msg>()), drawn)
         assertEquals(emptyList<Msg>(), heldMarks.bannerOf("g1") { null }?.messages)
-    }
-
-    // Round-16 review: a sign-out cancels BY ID every reaction this process posted - the sweep's shade
-    // read lags a `notify`, as for the banners.
-    @Test
-    fun `clear cancels by id the reactions posted since the last sign-out`() {
-        val marks = marks()
-        marks.reactionPosted("g1", 2001)
-        marks.reactionPosted("g2", 2002)
-        val cancelled = mutableListOf<Int>()
-        marks.clear { cancelled += it }
-        assertEquals(setOf(2001, 2002), cancelled.toSet())
-        cancelled.clear()
-        marks.clear { cancelled += it }
-        assertEquals(emptyList<Int>(), cancelled)
     }
 
     // Owner, 2026-11-21: an ENDING is not a read. It withdraws the banner unconditionally and leaves
