@@ -50,6 +50,10 @@ vi.mock('$lib/moderation/api', async (orig) => ({
   createReport: (...a: unknown[]) => createReport(...(a as [])),
 }));
 
+vi.mock('$lib/components/moderation/ReportReasonDialog.svelte', async () => ({
+  default: (await import('./ReportReasonDialogStub.test-helper.svelte')).default,
+}));
+
 import NicknamesPanel from './NicknamesPanel.svelte';
 import { m } from '$lib/paraglide/messages';
 import {
@@ -212,6 +216,34 @@ describe('NicknamesPanel in a community', () => {
     expect(row('bob').querySelector('[data-nickname-reset]')).toBeNull();
     expect(row('me').querySelector('[data-nickname-report]')).not.toBeNull();
     expect(listCommunityNicknames).toHaveBeenCalledWith('w1');
+  });
+
+  it('files the report of a nickname WITH the text this device shows (the reporter word)', async () => {
+    const held = {
+      nickname: 'Chef',
+      setBy: 'ann',
+      at: 1,
+      reportSubject: '00000000-0000-0000-0000-000000000001@1',
+    };
+    applyNickname(scope, 'me', held);
+    listCommunityNicknames.mockResolvedValueOnce([{ userId: 'me', ...held }]);
+    await render({ place: { kind: 'community', workspaceId: 'w1', canModerate: false } });
+    await settle();
+    createReport.mockClear();
+    (row('me').querySelector('[data-nickname-report]') as HTMLButtonElement).click();
+    flushSync();
+    expect(document.querySelector('[data-stub-report-preview]')?.textContent).toBe('Chef');
+    (document.querySelector('[data-stub-report-submit]') as HTMLButtonElement).click();
+    flushSync();
+    await settle();
+    // MUTATION: dropping the fifth argument leaves the moderator with nothing to read at E4.
+    expect(createReport).toHaveBeenCalledWith(
+      'nickname',
+      held.reportSubject,
+      'harassment',
+      undefined,
+      'Chef'
+    );
   });
 
   it('offers a moderator a pencil on every row', async () => {

@@ -46,7 +46,7 @@ describing it as a live rival is what made it look like a design decision rather
 | `user` | the reported account's id | the account's display name |
 | `live` | a live's id | the broadcaster's display name, plus `live: { state, ..., broadcasterStanding }` - open, ended, cut or gone ([lives](services/lives-moderation.md)) |
 | `live_chat` | a live chat MESSAGE's id (with `liveId` and the plaintext `message`) | the kept line's text, plus `liveChat: { text, authorName, keptUntil, integrity, ... }` ([lives](services/lives-moderation.md#a-reported-chat-line)) |
-| `nickname` | ONE version of a community nickname, `<member row id>@<set-at ms>` | that version's text while it is still shown, null once it was changed or cleared ([chat](frontend/modules/chat-new-conversations.md)) |
+| `nickname` | ONE version of a community nickname, `<member row id>@<set-at ms>` | that version's text while it is still shown, null once it was changed or cleared ([chat](frontend/modules/chat-new-conversations.md)); `previewTextSource` says whose word it is: `server` (its own plaintext) or `reporter` (the text the reporter's device carried, NOT checked by the server), and `previewTextsDiffer` is true when several reporters of the version carried different texts |
 
 **WHO A REPORT IS ABOUT IS READ BY THE SERVER, AND HELD FOR THE MODERATORS.** `reportedUserId` is
 the account a moderator's mute acts on from the queue, so no client names it: the server reads it
@@ -79,7 +79,9 @@ auto-hidden by a count. **A strike ladder reads the cuts** (WP-L8b, 2026-10-21):
 what it covers is [the sanctions table](moderation-authority.md#sanctions)), then a withdrawal staff
 decide ([lives](services/lives-moderation.md#the-strike-ladder)).
 
-`live_chat` arrived with WP-L8b (2026-10-21): the one case where a report CARRIES content. A live
+`nickname` is the second case where a report carries content (migration 258, [sealed nicknames](protocols/sealed-nicknames.md)): `carriedText`, the text the reporter's device shows, accepted on a nickname report ONLY (a 400 `REPORT_CARRIED_TEXT_NOT_ALLOWED` on any other type, a live chat line included). **Unlike a chat line it is NOT checked by the server**, which holds no key to compare it with: it is the reporter's word, labelled as such (`textSource: 'reporter'`), served only while its version is the one shown and only once the server has no plaintext of its own to answer with, and cleared with the version or the report. The version check and the insert share one transaction with the member row locked `FOR SHARE`, so a nickname write cannot slip between them.
+
+`live_chat` arrived with WP-L8b (2026-10-21): the one case where a report CARRIES content CHECKED BY THE SERVER. A live
 chat line is sealed with the live key, which the server holds while the live runs, so unlike an MLS
 message it CAN check what the reporter hands over: the server opens the line, compares it to
 `message`, keeps the checked text signed until the report is handled (90 days at most), and never

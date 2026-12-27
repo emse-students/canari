@@ -97,6 +97,7 @@ export class ModerationController {
       details: dto.details,
       liveId: dto.liveId,
       message: dto.message,
+      carriedText: dto.carriedText,
     });
     // The global admins are told of a report no notice of its subject covers yet (never throws: logged).
     await this.adminQueues.announceReport(report);

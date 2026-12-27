@@ -69,6 +69,21 @@ path = "src/lib.rs"
 version = "3"
 features = ["apple-native"]
 
+# CANARI PATCH (desktop app): keyring 3 has NO default backend. With none named for a target it
+# builds its in-memory MOCK store, so `store_key_bytes` "succeeded" and the key was gone at the next
+# call - the macOS entry above was the only real one. Windows gets the Credential Manager, and Linux
+# gets the Secret Service over pure-Rust zbus (no libdbus to install, `async-io` so the sync
+# `Entry` API never nests a second runtime inside Tauri's tokio one) with the kernel keyring
+# (`linux-native`) as the cache, both without a system library. `crypto-rust` is the Secret Service's
+# session cipher. docs/wiki/desktop-app.md
+[target.'cfg(target_os = "windows")'.dependencies.keyring]
+version = "3"
+features = ["windows-native"]
+
+[target.'cfg(target_os = "linux")'.dependencies.keyring]
+version = "3"
+features = ["linux-native-async-persistent", "async-io", "crypto-rust"]
+
 [dependencies.serde]
 version = "1.0"
 

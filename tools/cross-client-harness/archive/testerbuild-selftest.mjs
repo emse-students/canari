@@ -89,8 +89,10 @@ ok('COUNTER: an unknown build stays refused by the bundle verdict', appBundleVer
 
 console.log('the spellings, against the workflow');
 const wf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../.github/workflows/android.yml'), 'utf8');
-ok('android.yml prints the line this reads', wf.includes('echo "Android build targets ${URL_ENVIRONMENT} (${APP_URL})"'));
-ok('... after refusing a pre-release that is not dev', wf.includes('if [ "$IS_PRERELEASE" = "true" ] && [ "$URL_ENVIRONMENT" != "dev" ]; then'));
+const nativeEnv = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../.github/scripts/native-frontend-env.sh'), 'utf8');
+ok('android.yml names its client for the shared script', /NATIVE_CLIENT: Android\n[^\n]*\n[^\n]*\n\s*run: bash \.\.\/\.github\/scripts\/native-frontend-env\.sh \.env/.test(wf));
+ok('native-frontend-env.sh prints the line this reads', nativeEnv.includes('echo "${NATIVE_CLIENT:-Native} build targets ${VERDICT} (${APP_URL})"'));
+ok('... after refusing a pre-release that is not dev', nativeEnv.includes('if [ "$KIND" = "pre-release" ] && [ "$VERDICT" != "dev" ]; then'));
 ok('the job is the one this reads', /name: Build Android APK/.test(wf));
 
 console.log(failures ? `\n${failures} FAILED` : '\nall good');

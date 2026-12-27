@@ -693,6 +693,28 @@ export function forgetGraineSeedCache(sessionIds: readonly string[]): void {
   for (const sessionId of sessionIds) seedCache.delete(sessionId);
 }
 
+/**
+ * The channels of `workspaceId` this tab knows WITHOUT reading the seed rows (the channel map is
+ * filled by listings), so a purge whose row read failed can still clear the maps and the native
+ * mirror by community. Raw uuids.
+ */
+export function knownChannelIdsOfWorkspace(workspaceId: string): string[] {
+  const ids: string[] = [];
+  for (const [channelId, scope] of scopeByChannel) {
+    if (scope.workspaceId === workspaceId) ids.push(channelId);
+  }
+  return ids;
+}
+
+/** The ids of the decrypted seeds cached for `workspaceId` - what a purge drops without the rows. */
+export function cachedSessionIdsOfWorkspace(workspaceId: string): string[] {
+  const ids: string[] = [];
+  for (const [sessionId, session] of seedCache) {
+    if (session.workspaceId === workspaceId) ids.push(sessionId);
+  }
+  return ids;
+}
+
 /** Strip the `channel_` conversation prefix: the map is keyed by the raw uuid, everywhere. */
 export function rawChannelId(channelId: string): string {
   return String(channelId).replace(/^channel_/, '');
