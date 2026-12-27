@@ -46,6 +46,9 @@ Each check lists its devices, preconditions, steps, the expected result and what
 
 ## CKS. The checkpoint-skip switch on dev
 
+> **2026-12-26: the switch is removed**; the deferral is always on native mobile, so there is no `/admin/platform` row to
+> move and no `"checkpointSkip"` answer to wait for (it is the constant `on`). Run the protocol below on any build.
+
 **Devices / needs:** Mi 9T and iPhone 12.
 
 Preconditions, each asserted:

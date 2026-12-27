@@ -15,6 +15,12 @@ vi.mock('@tauri-apps/api/core', async () => ({
 }));
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here, so the open
+// carries the token as it always did.
+const mintTicketFor = vi.hoisted(() => vi.fn());
+vi.mock('$lib/mls-client/socketTicket', () => ({
+  mintSocketTicketFor: (...args: unknown[]) => mintTicketFor(...args),
+}));
 vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getToken,
@@ -71,6 +77,7 @@ describe('TauriMlsService - the native socket across a rotation and a pause', ()
   beforeEach(() => {
     NativeWebSocket.connect.mockReset();
     getToken.mockReset().mockResolvedValue('fresh-token');
+    mintTicketFor.mockReset().mockResolvedValue(undefined);
     localStorage.clear();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});

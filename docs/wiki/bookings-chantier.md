@@ -104,10 +104,14 @@ D27 was re-confirmed by the user on 2026-10-15: the history is frozen only while
 - **`POST spaces` creates the space's ONE column** (`writeDefaultColumn` in
   `booking-spaces.service.ts`), named after the space, at position 0, in the creation's own
   transaction. It answers `{ id, resourceId }`.
-- **The first hours may come in the same call** (`CreateSpaceDto.availability`, the same nested
-  `AvailabilityDto` as `PUT resources/:id/availability`). They are parsed before the transaction (a
-  malformed line is a 400 and nothing is written) and inserted inside it, so the creation wizard
-  (D52, WP-R7) can never leave a space without its hours. Without them the column starts closed.
+- **The hours go in a second call** (2026-12-26): the creation wizard (D52, WP-R7) posts the space bare
+  and then `PUT resources/:id/availability` on the `resourceId` it got back, so the creation body stays
+  far under the edge WAF's 1000 leaves. If the PUT fails the space exists with a closed column, the
+  wizard opens it and a toast says the hours were not saved (`createSpace` answers `hoursSaved`).
+  Builds before this change still send the hours inside the creation: `CreateSpaceDto.availability`
+  stays, bounded (200 lines, 50 closures), see [the shim](legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation).
+  `CreateSpaceDto` carries no `items` (the questions go on the `PATCH`, where `SpaceFieldsDto` keeps them);
+  nothing in the app sent any on a creation.
 - **THE HIDDEN COLUMN IS ONE PREDICATE, SHARED BY BOTH SIDES** (review of #2590): exactly one
   column AND it bears the space's name - `columnsHidden(spaceName, resources)` in
   `frontend/src/lib/bookings/columns.ts`, and the server's rename rule below. A single column named

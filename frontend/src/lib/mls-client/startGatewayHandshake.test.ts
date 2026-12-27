@@ -55,6 +55,13 @@ vi.mock('$lib/stores/auth', () => ({
   SignOutInProgressError,
 }));
 
+// The ticket mint is a network call of its own (`socketTicket.test.ts`); here only what is handed to
+// `connect` matters.
+const mintTicketMock = vi.hoisted(() => vi.fn());
+vi.mock('$lib/mls-client/socketTicket', () => ({
+  mintSocketTicketFor: (...args: unknown[]) => mintTicketMock(...args),
+}));
+
 vi.mock('$lib/mls-client/tabLeader', () => ({
   getIsTabLeader: () => getIsTabLeaderMock(),
   initTabLeadershipAsync: vi.fn(),
@@ -101,6 +108,21 @@ describe('a handshake started before anything awaits it', () => {
     getTokenMock.mockClear();
     getTokenMock.mockResolvedValue('jwt-access-token');
     getIsTabLeaderMock.mockReturnValue(true);
+    mintTicketMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('hands the minted ticket to connect beside the token, and none when the mint gave none', async () => {
+    const connect = vi.fn().mockResolvedValue(undefined);
+    const { deps } = makeDeps(connect);
+    const ticket = { ticket: 't-1', deviceId: 'd1' };
+    mintTicketMock.mockResolvedValueOnce(ticket);
+
+    await startGatewayHandshake(deps);
+    expect(mintTicketMock).toHaveBeenCalledWith(deps.mlsService, 'jwt-access-token');
+    expect(connect).toHaveBeenLastCalledWith('jwt-access-token', 0, ticket);
+
+    await startGatewayHandshake(deps);
+    expect(connect).toHaveBeenLastCalledWith('jwt-access-token', 0, undefined);
   });
 
   it('opens the socket without being awaited', async () => {
@@ -110,7 +132,7 @@ describe('a handshake started before anything awaits it', () => {
     const started = startGatewayHandshake(deps);
 
     await expect(started).resolves.toBeNull();
-    expect(connect).toHaveBeenCalledWith('jwt-access-token', 0);
+    expect(connect).toHaveBeenCalledWith('jwt-access-token', 0, undefined);
   });
 
   it('settles to the error instead of rejecting, because nobody is listening yet', async () => {
@@ -135,6 +157,7 @@ describe('a handshake started before anything awaits it', () => {
 
 describe('openGatewayConnection handed a handshake already in flight', () => {
   beforeEach(() => {
+    mintTicketMock.mockReset().mockResolvedValue(undefined);
     getTokenMock.mockClear();
     getTokenMock.mockResolvedValue('jwt-access-token');
     getIsTabLeaderMock.mockReturnValue(true);
@@ -294,7 +317,7 @@ describe('openGatewayConnection handed a handshake already in flight', () => {
     releaseToken('jwt-late');
 
     await expect(opened).resolves.toBe(false);
-    expect(connect).toHaveBeenCalledWith('jwt-late', 4);
+    expect(connect).toHaveBeenCalledWith('jwt-late', 4, undefined);
     expect(deps.scheduleReconnect).not.toHaveBeenCalled();
   });
 
@@ -304,6 +327,6 @@ describe('openGatewayConnection handed a handshake already in flight', () => {
 
     await expect(openGatewayConnection(deps)).resolves.toBe(true);
 
-    expect(connect).toHaveBeenCalledWith('jwt-access-token', 0);
+    expect(connect).toHaveBeenCalledWith('jwt-access-token', 0, undefined);
   });
 });

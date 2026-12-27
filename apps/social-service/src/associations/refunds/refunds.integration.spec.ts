@@ -50,6 +50,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
   let service: RefundsService;
   let notifier: { tell: jest.Mock };
   let waitlistNotice: { afterCommit: jest.Mock };
+  let settleBefore: jest.Mock;
   let post: jest.SpyInstance;
 
   const options = (synchronize: boolean, entities: Function[]) => ({
@@ -123,6 +124,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
     );
     await ds.initialize();
     notifier = { tell: jest.fn().mockResolvedValue(undefined) };
+    settleBefore = jest.fn().mockResolvedValue(undefined);
     waitlistNotice = { afterCommit: jest.fn().mockResolvedValue(undefined) };
     service = Object.assign(Object.create(RefundsService.prototype) as object, {
       logger: new Logger('RefundsService'),
@@ -134,6 +136,8 @@ maybe('Lydia refunds against PostgreSQL', () => {
       },
       notifier,
       waitlistNotice,
+      // The open balance request of a plan is settled by FormsService (`forms-deposit.integration.spec.ts`).
+      balanceSettlement: { settleBefore },
     }) as unknown as RefundsService;
     for (const level of ['log', 'warn', 'error', 'debug'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
@@ -143,6 +147,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
   beforeEach(() => {
     post = jest.spyOn(axios, 'post').mockResolvedValue({ data: { ok: true } });
     notifier.tell.mockClear();
+    settleBefore.mockClear();
   });
   afterEach(() => post.mockRestore());
 
@@ -505,6 +510,161 @@ maybe('Lydia refunds against PostgreSQL', () => {
     expect((await refundOf(record.id))[0].sideEffect).toBe('seat-freed');
   });
 
+  it('a payment in two times: each part is refunded through ITS OWN request, and the seat is freed with the last part', async () => {
+    const { record: deposit, submission, buyer, formId } = await formPayment(false, 3000);
+    const depositRef = `form:${submission.id}:de000001`;
+    const balanceRef = `form:${submission.id}:ba000001`;
+    // The answer's own order_ref is the LAST request's (the balance's); each record names its own.
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "lydiaOrderRef" = $2,
+         "depositPaidAt" = now(), "balancePaidAt" = now() WHERE id = $1`,
+      [submission.id, balanceRef]
+    );
+    await ds.query(
+      `UPDATE purchase_records SET "lydiaOrderRef" = $2, "lydiaVendorToken" = $3 WHERE id = $1`,
+      [deposit.id, depositRef, VENDOR]
+    );
+    const balance = await ds.getRepository(PurchaseRecord).save(
+      ds.getRepository(PurchaseRecord).create({
+        userId: buyer,
+        source: 'form',
+        formId,
+        submissionId: submission.id,
+        amountCents: 7000,
+        paymentMethod: 'online',
+        status: 'paid',
+        associationId: ASSO,
+        productName: 'Trip',
+        lydiaOrderRef: balanceRef,
+        lydiaVendorToken: VENDOR,
+      })
+    );
+    const statusOfAnswer = async () =>
+      (await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [submission.id]))[0]
+        .paymentStatus;
+
+    await service.refund(ASSO, deposit.id, MANAGER, total());
+    const [, first] = post.mock.calls[0] as [string, { orderRef: string; amountCents: number }];
+    expect(first).toMatchObject({ orderRef: depositRef, amountCents: 3000 });
+    // The other part is still held: the answer keeps its seat.
+    expect(await statusOfAnswer()).toBe('paid');
+    expect((await refundOf(deposit.id))[0].sideEffect).toBe('part-refunded-seat-kept');
+
+    await service.refund(ASSO, balance.id, MANAGER, total());
+    const [, second] = post.mock.calls[1] as [string, { orderRef: string; amountCents: number }];
+    expect(second).toMatchObject({ orderRef: balanceRef, amountCents: 7000 });
+    expect(await statusOfAnswer()).toBe('refunded');
+    expect((await refundOf(balance.id))[0].sideEffect).toBe('seat-freed');
+  });
+
+  it('a balance paid but not yet recorded is a held part: refunding the deposit keeps the seat', async () => {
+    const { record: deposit, submission } = await formPayment(false, 3000);
+    // `markPaid` committed the balance, its purchase record is written just after (`fulfilPayment`).
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "depositPaidAt" = now(),
+         "balancePaidAt" = now(), "paymentStatus" = 'paid' WHERE id = $1`,
+      [submission.id]
+    );
+    await service.refund(ASSO, deposit.id, MANAGER, total());
+    const [after] = await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [
+      submission.id,
+    ]);
+    expect(after.paymentStatus).toBe('paid');
+    expect((await refundOf(deposit.id))[0].sideEffect).toBe('part-refunded-seat-kept');
+  });
+
+  it("settles the answer's open balance request BEFORE it refunds a part of it", async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    await service.refund(ASSO, record.id, MANAGER, total());
+    expect(settleBefore).toHaveBeenCalledWith(submission.id);
+    // Before the Lydia call, never after: the refund must not run past an open request.
+    expect(settleBefore.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
+  });
+
+  it('the refund is PENDING in the database from before the settle until its outcome: the mark a balance press refuses on', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    const pendingWhen: number[] = [];
+    const pendingNow = async () =>
+      (
+        await ds.query(
+          `SELECT count(*)::int AS n FROM lydia_refunds r JOIN purchase_records pr ON pr.id = r."purchaseRecordId"
+            WHERE pr."submissionId" = $1 AND r.status = 'pending'`,
+          [submission.id]
+        )
+      )[0].n as number;
+    settleBefore.mockImplementationOnce(async () => void pendingWhen.push(await pendingNow()));
+    post.mockImplementationOnce((async () => {
+      pendingWhen.push(await pendingNow());
+      return { data: { ok: true } };
+    }) as never);
+    await service.refund(ASSO, record.id, MANAGER, total());
+    // Pending when the answer's balance request is settled AND when Lydia is asked, never between gaps.
+    expect(pendingWhen).toEqual([1, 1]);
+    expect(await pendingNow()).toBe(0);
+  });
+
+  it('a settle that is refused withdraws the claim: nothing sent, no pending row left to block the answer', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    settleBefore.mockRejectedValueOnce(new Error('a balance request is being issued'));
+    await expect(service.refund(ASSO, record.id, MANAGER, total())).rejects.toThrow('being issued');
+    expect(post).not.toHaveBeenCalled();
+    const left = await ds.query(
+      `SELECT 1 FROM lydia_refunds r JOIN purchase_records pr ON pr.id = r."purchaseRecordId" WHERE pr."submissionId" = $1`,
+      [submission.id]
+    );
+    expect(left).toHaveLength(0);
+    takeLogged(
+      'warn',
+      /^\[LYDIA-REFUND\] [0-9a-f-]{36}: the open balance request could not be settled - claim withdrawn, nothing was sent$/
+    );
+  });
+
+  it('refunding a LATE balance record when the deposit was refunded already: no seat changes, nobody is promoted', async () => {
+    const { record: deposit, submission, buyer, formId } = await formPayment(false, 3000);
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "depositPaidAt" = now(),
+         "balancePaidAt" = now(), "paymentStatus" = 'refunded' WHERE id = $1`,
+      [submission.id]
+    );
+    await ds.query(`UPDATE purchase_records SET status = 'refunded' WHERE id = $1`, [deposit.id]);
+    const balance = await ds.getRepository(PurchaseRecord).save(
+      ds.getRepository(PurchaseRecord).create({
+        userId: buyer,
+        source: 'form',
+        formId,
+        submissionId: submission.id,
+        amountCents: 7000,
+        paymentMethod: 'online',
+        status: 'paid',
+        associationId: ASSO,
+        productName: 'Trip',
+        lydiaOrderRef: `form:${submission.id}:ba000002`,
+        lydiaVendorToken: VENDOR,
+      })
+    );
+    await service.refund(ASSO, balance.id, MANAGER, total());
+    expect((await refundOf(balance.id))[0].sideEffect).toBe('part-refunded');
+    const [after] = await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [
+      submission.id,
+    ]);
+    expect(after.paymentStatus).toBe('refunded');
+  });
+
+  it('a TOTAL refund of the DEPOSIT alone, the balance never paid, frees the seat of a paid_deposit answer', async () => {
+    const { record, submission } = await formPayment(false, 3000);
+    await ds.query(
+      `UPDATE submissions SET "totalPaid" = 10000, "depositCents" = 3000, "depositPaidAt" = now(),
+         "paymentStatus" = 'paid_deposit' WHERE id = $1`,
+      [submission.id]
+    );
+    await service.refund(ASSO, record.id, MANAGER, total());
+    const [after] = await ds.query(`SELECT "paymentStatus" FROM submissions WHERE id = $1`, [
+      submission.id,
+    ]);
+    expect(after.paymentStatus).toBe('refunded');
+    expect((await refundOf(record.id))[0].sideEffect).toBe('seat-freed');
+  });
+
   it('a TOTAL refund of a form answer gives the freed seat to the first in line, told after its commit', async () => {
     const { record, submission } = await formPayment(false);
     await ds.query(`UPDATE forms SET "maxSubmissions" = 1 WHERE id = $1`, [submission.formId]);
@@ -803,8 +963,8 @@ maybe('Lydia refunds against PostgreSQL', () => {
     const { record } = await boutiquePayment('other');
     const [row] = (await ds.query(
       `INSERT INTO lydia_refunds ("purchaseRecordId", "associationId", "vendorToken", "orderRef", kind,
-         "amountCents", reason, "idempotencyKey", "requestedByUserId")
-       VALUES ($1, $2, $3, 'product:x:y', 'partial', 100, 'r', $4, $5) RETURNING id`,
+         "amountCents", reason, "idempotencyKey", "requestedByUserId", "calledAt")
+       VALUES ($1, $2, $3, 'product:x:y', 'partial', 100, 'r', $4, $5, now() - interval '1 day') RETURNING id`,
       [record.id, ASSO, VENDOR, randomUUID(), MANAGER]
     )) as { id: string }[];
     const error = jest.spyOn(Logger.prototype, 'error');
@@ -830,12 +990,35 @@ maybe('Lydia refunds against PostgreSQL', () => {
     );
   });
 
+  it('a claim that NEVER reached Lydia (no call started) is swept to not-sent, refused: nothing was refunded, the payment is free again', async () => {
+    const { record } = await boutiquePayment('other');
+    await ds.query(
+      `INSERT INTO lydia_refunds ("purchaseRecordId", "associationId", "vendorToken", "orderRef", kind,
+         "amountCents", reason, "idempotencyKey", "requestedByUserId")
+       VALUES ($1, $2, $3, 'product:x:y', 'partial', 100, 'r', $4, $5)`,
+      [record.id, ASSO, VENDOR, randomUUID(), MANAGER]
+    );
+    await service.sweepAbandoned();
+    expect((await refundOf(record.id))[0]).toMatchObject({
+      status: 'refused',
+      outcome: 'not-sent',
+    });
+    // No "Lydia MAY have refunded": a new refund is simply allowed.
+    await expect(service.refund(ASSO, record.id, MANAGER, partial(100))).resolves.toMatchObject({
+      state: 'refunded',
+    });
+    takeLogged(
+      'warn',
+      /^\[LYDIA-REFUND\] [0-9a-f-]{36}: it never reached Lydia \(no call started\) - marked not-sent, nothing was refunded$/
+    );
+  });
+
   it('a row whose call lock another process holds is NOT swept: a call on another replica is in flight', async () => {
     const { record } = await boutiquePayment('other');
     const [row] = (await ds.query(
       `INSERT INTO lydia_refunds ("purchaseRecordId", "associationId", "vendorToken", "orderRef", kind,
-         "amountCents", reason, "idempotencyKey", "requestedByUserId")
-       VALUES ($1, $2, $3, 'product:x:y', 'partial', 100, 'r', $4, $5) RETURNING id`,
+         "amountCents", reason, "idempotencyKey", "requestedByUserId", "calledAt")
+       VALUES ($1, $2, $3, 'product:x:y', 'partial', 100, 'r', $4, $5, now() - interval '1 day') RETURNING id`,
       [record.id, ASSO, VENDOR, randomUUID(), MANAGER]
     )) as { id: string }[];
     await admin.query(`SELECT pg_advisory_lock(${REFUND_CALL_LOCK_KEY})`, [row.id]);

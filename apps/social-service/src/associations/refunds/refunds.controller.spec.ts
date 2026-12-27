@@ -39,7 +39,8 @@ describe("RefundsController - a delegated child's refund read", () => {
       { manager: {} } as any,
       associations as any,
       { tell: jest.fn() } as any,
-      { tell: jest.fn() } as any
+      { tell: jest.fn() } as any,
+      { settleBefore: jest.fn() } as any
     );
     const describeDelegated = jest.spyOn(service, 'describeDelegated');
     const controller = new RefundsController(service);

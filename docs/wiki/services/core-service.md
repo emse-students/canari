@@ -97,9 +97,9 @@ One row, `platform_config` (`id = 1`, defaults written on first read), read and 
 | `calls_mode` | `off`, `audio`, `audio_video` (`off`) | chat-delivery on every call request; `calls.mode` |
 | `group_calls_mode` | `off`, `mesh` (`off`) | chat-delivery at a group call's `initiate`; `calls.groupMode` |
 | `call_relay` | `none`, `call-service`, `cloudflare` (`none`) | chat-delivery at a group call's `initiate`; `calls.relay` |
-| `call_answer_unlock_mode` | `off`, `on` | `callAnswerUnlock.mode` |
+| `call_answer_unlock_mode` | `off`, `on` | **INERT since 2026-12-26** (always on): nothing reads or writes it; `callAnswerUnlock.mode` is the constant `on`; a held migration drops the column ([backlog](../backlog.d/drop-answer-unlock-checkpoint-skip-columns.md)) |
 | `lives_mode` | `off`, `on` | social-service on every live route ([lives](lives.md)); `lives.mode` |
-| `checkpoint_skip_mode` | `off`, `on` | the client's MLS state persister; `checkpointSkip.mode` |
+| `checkpoint_skip_mode` | `off`, `on` | **INERT since 2026-12-26** (always on, native mobile): nothing reads or writes it; `checkpointSkip.mode` is the constant `on`; same held drop |
 | `mail_mode` | `off`, `on` | display switch of the Mail tab; `mail.mode` (not the web relay) |
 | `push_mode` | `full`, `wake` (`wake`) | **INERT since 2026-12-25** (every push is a wake, no switch): nothing reads or writes it; `push.mode` is the constant `wake`; a held migration drops the column ([content-free-push](../protocols/content-free-push-2026-12.md#13-the-switch-is-gone-2026-12-25)) |
 | `lydia_contract_anniversary`, `lydia_contract` | date, jsonb | `LydiaContractService` only, never published |

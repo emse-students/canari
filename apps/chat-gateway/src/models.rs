@@ -308,6 +308,8 @@ mod tests {
 pub struct AuthParams {
     pub device_id: Option<String>,
     pub token: Option<String>,
+    /// A single-use socket ticket ([`crate::socket_ticket`]), sent INSTEAD of `token`.
+    pub ticket: Option<String>,
     pub caps: Option<String>,
     /// The platform the client declares (`web`, `android`, ...), for the anonymous census only.
     pub platform: Option<String>,

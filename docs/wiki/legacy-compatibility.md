@@ -47,6 +47,15 @@ but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionServ
 `1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
 **Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
 
+### The call-answer and checkpoint-skip fields of `/api/version`, published as constants (2026-12-26)
+
+The platform switches `call_answer_unlock_mode` and `checkpoint_skip_mode` are gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)),
+but `GET /api/version` still answers `callAnswerUnlock: { mode: 'on' }` and `checkpointSkip: { mode: 'on' }`
+(`VersionService`), because every build that introduced them reads an absent or unknown value as `off`: a phone would
+stop answering a call under the keypad and stop deferring its MLS checkpoint. **The last client that reads them is
+`1.12.3`** (the build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete both
+fields from `VersionService` and its test.
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor
@@ -457,6 +466,20 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The WebSocket query token (2026-12-26, refused once the floor covers tickets)
+
+**What:** `/api/ws` still accepts the access token in `?token=` (and the `canari_ws_token` cookie), beside the
+single-use `?ticket=` a client that has the mint sends instead ([socket ticket](services/socket-ticket.md)). Builds
+without the mint send the token; a build with it sends the token only when the mint failed.
+**Target date: 2027-02-01 (an estimate, moved by the floor, never by the calendar).**
+**Removal:** once `minClientVersion` is at the first release carrying the client mint (read from
+`GET /api/version` on both estates, never inferred; [the floor rule](#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)) AND the gateway's
+`canari:ws-credential:query_token:<day>` counters ([socket ticket](services/socket-ticket.md#the-measured-number)) have
+fallen, for the 7 days before, to the rate of failed mints the clients WARN about: make `socket_token` read the cookie only on `/api/ws` and answer a `?token=`
+401, drop the `token` arm of `socketCredentialsOf` for it, and return the `/api/ws` and `/api/call` error log to the
+server default ([logging](infrastructure/logging.md#the-error-log-of-a-websocket-location), only once the mail relay and
+call socket carry tickets too). Not built: the refusal is dated, not written.
+
 ### Access tokens signed HS256 (2026-12-24, window closed by the lead, code removed from 2027-01-07)
 
 **What:** until 2026-12-24 every access token was HS256 under the shared `JWT_SECRET`; it is ES256 now, signed by
@@ -477,6 +500,17 @@ of `loadAccessTokenKeys`/`verifyAccessJwt` (core-service), `access-keys.ts` and 
 call-service), the three `ACCESS_TOKEN_LEGACY_HS256_UNTIL` env lines, the manifest row and the workflow lines, and make
 `ACCESS_TOKEN_SIGNING_KEY` a `required` row. The specs that sign HS256 (`jest-access-token.cjs`, `jest.temp-cwd.cjs`,
 `p2p_signalling.rs`, `e2e/run.mjs`) then sign ES256 with a key they generate.
+
+### The first hours inside the space creation (2026-12-26, removal at the floor carrying the two-call creation)
+
+**What:** `POST bookings/spaces` still accepts `availability` (`LegacyCreateAvailabilityDto`: at most 200 lines
+and 50 closures, written in the creation's transaction). A current client creates the space bare and sets the
+hours with `PUT resources/:id/availability`, so the creation body flattens to at most 1000 leaves
+(`request-body-leaves.spec.ts`, the `CreateSpaceDto` debt is gone from the baseline). **Who needs it:** the creation
+wizard of every build before the first stable carrying this change; it sent the hours inside the creation, packed.
+**Removal condition:** `minClientVersion` passes that stable; then delete `LegacyCreateAvailabilityDto`, the
+`availability` property of `CreateSpaceDto`, the `hours` branch of `BookingSpacesService.create` and its tests.
+`CreateSpaceDto` also lost `items`, so the whitelist drops them in silence; no caller sends any: `wizardPayload` (`frontend/src/lib/bookings/wizard.ts`, called by `SpaceWizard.svelte` `create()`) builds only description, poster, slot mode, step or slot length, audience, name visibility and discoverability, and `EditBookingsTab.svelte` calls `createSpace(name, ownerId)` bare. `CreateSpaceFields` omits `items` at compile time so no future caller can.
 
 ### Form pages, the confirmation message and the date and time formats (2026-12-24, removal at floor `1.12.4`)
 
@@ -1414,7 +1448,9 @@ reached the constant and its two reads go.
 **Shim (decided by the lead, 2026-12-26):** openmls refuses a Welcome, a commit path and an Update whose leaf capabilities do
 not list a group-context extension the group carries, so a marked group cannot be joined by a client without the capability.
 Phase 1 (every new KeyPackage and external-join leaf lists the type) ships in `1.12.4`; phase 2 (creating marked groups) is NOT built.
-**The gate is a constant:** `CONVERSATION_KIND_MARKER_OPEN = false` in `frontend/mls-core/src/conversation_kind.rs`, read by `create_group` through `new_group_extensions` (a test pins that a new group carries no group-context extension while it is `false`; open without phase 2 built, it refuses). **It flips only when all three hold:** (1) the server's minimum client version is at or above the first version shipping phase 1 (read it from `gh release list`); (2) a MEASURED ZERO of key packages lacking the type, read from the `key package census` load line, whose tail now reads `N without the kind type` (`key_package_census_at`, `without_kind`), on every bench device, plus a one-off count over the served rows (each served package parsed for its leaf capabilities; no such script exists yet: owed before the flip); (3) the server stops serving packages lacking the capability. A creation that still meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place ([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
+**The gate is a constant:** `CONVERSATION_KIND_MARKER_OPEN = false` in `frontend/mls-core/src/conversation_kind.rs`, read by `create_group` through `new_group_extensions` (a test pins that a new group carries no group-context extension while it is `false`; open without phase 2 built, it refuses). **It flips only when all three hold:** (1) the server's minimum client version is at or above the first version shipping phase 1 (read it from `gh release list`); (2) a MEASURED ZERO of key packages lacking the type, read from the `key package census` load line, whose tail now reads `N without the kind type` (`key_package_census_at`, `without_kind`), on every bench device, plus the count over the served rows, run read-only by the lead: `cd tools/key-package-kind-census && set -o pipefail; psql -q -v ON_ERROR_STOP=1 -At -F "$(printf '\t')" -f served-packages.sql | bun census.mjs` (see its README: it parses each served package's leaf capabilities, prints counts only, requires a trailer count per kind that matches what it parsed, and exits 0 only on a ZERO). A device also reminds its OWN published one-time pool once: when the server still lists a package lacking the type, `reconcilePublishedKeyPackages` purges the pool through `republishKeyMaterial` and mints a fresh one (`remintLegacyOneTimePool`), so the pool turns over on the next connection after the upgrade rather than after 84 days; (3) the server stops serving packages lacking the capability. A creation that still meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place ([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
+
+**Removal condition of the remint (2026-12-26):** delete `remintLegacyOneTimePool`, `keyPackageListsConversationKind` (mls-core, mls-wasm, the Tauri command) and the census tool once phase 2 has shipped and the census read ZERO on the served rows twice, a week apart: after that no served package can lack the type, and a package minted by an old client is filtered by the server (decision 2).
 
 ### No date yet - a bare `userId` MLS credential, written by builds before 2026-07-24
 

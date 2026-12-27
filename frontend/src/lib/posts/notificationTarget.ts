@@ -112,6 +112,7 @@ export function notificationHref(
     // The member's own cash answer about to expire opens the same form page, where the answer is.
     case 'form_reminder':
     case 'form_cash_expiring':
+    case 'form_balance_due':
     // A waiting answer became a registration: the form page shows it, with its payment when due.
     case 'form_waitlist_promoted':
     case 'form_waitlist_promoted_payment_due':
@@ -292,6 +293,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'form_paid_over_capacity',
   'form_paid_over_capacity_refund',
   'form_cash_expiring',
+  'form_balance_due',
   'form_cash_pending',
   'form_stale_open',
   'form_waitlist_promoted',

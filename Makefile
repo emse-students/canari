@@ -494,6 +494,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun test tools/cas-pin-probe
 	@bun test tools/transcription-assets
 	@bun test tools/web-build-hashes
+	@bun test tools/key-package-kind-census
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at
 # all until 2026-09-07. `bun run lint` is scoped to `frontend/`; this recipe ran the self-tests and

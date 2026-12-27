@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MinesweeperAchievement } from './entities/minesweeper-achievement.entity';
 import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
+import { MinesweeperLossSummary } from './entities/minesweeper-loss-summary.entity';
 import { MinesweeperMedalPrefs } from './entities/minesweeper-medal-prefs.entity';
 import { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import { MinesweeperScore } from './entities/minesweeper-score.entity';
@@ -26,6 +27,7 @@ import { MinesweeperService } from './minesweeper.service';
       MinesweeperReplay,
       MinesweeperAchievement,
       MinesweeperMedalPrefs,
+      MinesweeperLossSummary,
     ]),
   ],
   controllers: [MinesweeperController],

@@ -4,8 +4,9 @@
  * out of range is a 400 before the service runs, never the database's CHECK.
  */
 import { plainToInstance } from 'class-transformer';
-import { validate } from 'class-validator';
-import { CreateSpaceDto } from './space.dto';
+import { getMetadataStorage, validate } from 'class-validator';
+import { CreateSpaceDto, SpaceSettingsDto } from './space.dto';
+import { GLOBAL_VALIDATION_PIPE_OPTIONS } from '../../validation-pipe-options';
 
 const errorsOf = async (body: object) =>
   (await validate(plainToInstance(CreateSpaceDto, body))).map((e) => e.property);
@@ -35,7 +36,10 @@ describe('CreateSpaceDto', () => {
       })
     ).toEqual(['availability']);
     expect(
-      await errorsOf({ name: 'x', availability: { lines: [], exceptions: [{ fromDate: 'soon' }] } })
+      await errorsOf({
+        name: 'x',
+        availability: { lines: [], exceptions: [{ fromDate: 'soon' }] },
+      })
     ).toEqual(['availability']);
     expect(await errorsOf({ name: 'x', availability: { lines: [] } })).toEqual(['availability']);
   });
@@ -49,5 +53,45 @@ describe('CreateSpaceDto', () => {
         'slotMinutes',
       ]);
     }
+  });
+
+  const hours = (n: number, closures = 0) => ({
+    lines: Array.from({ length: n }, () => ({ weekday: 1, startTime: '08:00', endTime: '09:00' })),
+    exceptions: Array.from({ length: closures }, () => ({
+      fromDate: '2026-12-24',
+      toDate: '2026-12-26',
+    })),
+  });
+
+  it('keeps the legacy hours bounded so the body fits the WAF leaf budget', async () => {
+    expect(
+      await errorsOf({
+        name: 'x',
+        availability: hours(200, 50),
+      })
+    ).toEqual([]);
+    expect(await errorsOf({ name: 'x', availability: hours(201) })).toEqual(['availability']);
+    expect(
+      await errorsOf({
+        name: 'x',
+        availability: hours(1, 51),
+      })
+    ).toEqual(['availability']);
+  });
+
+  it('carries no questions: the whitelist drops `items`, which belong to the PATCH', () => {
+    const body = { name: 'x', items: [{ id: 'q', type: 'text' }] };
+    const dto = plainToInstance(CreateSpaceDto, body);
+    // The pipe the service runs with strips a property no decorator names.
+    expect(GLOBAL_VALIDATION_PIPE_OPTIONS.whitelist).toBe(true);
+    const declared = getMetadataStorage()
+      .getTargetValidationMetadatas(CreateSpaceDto, '', false, false)
+      .map((md) => md.propertyName);
+    expect(declared).not.toContain('items');
+    const patchDeclared = getMetadataStorage()
+      .getTargetValidationMetadatas(SpaceSettingsDto, '', false, false)
+      .map((md) => md.propertyName);
+    expect(patchDeclared).toContain('items');
+    expect(dto.name).toBe('x');
   });
 });

@@ -72,6 +72,13 @@ export interface ExportLabels {
   reference?: string;
   methods?: Record<string, string>;
   /**
+   * The two columns of a form paid in two times (G-DEPOSIT): the header of the deposit the answer owes
+   * and of the balance still to pay. Optional HERE: a build older than the plan sends none, and
+   * `exportSubmissions` then leaves both columns out ([LEGACY]) rather than refuse the export.
+   */
+  deposit?: string;
+  balanceLeft?: string;
+  /**
    * The words of the respondent's identity columns (`respondent-identity.ts`, owner 2026-11-16):
    * headers, and what each status and campus reads as. Optional HERE because a store build older
    * than the account fields sends none: `exportSubmissions` then writes the columns in

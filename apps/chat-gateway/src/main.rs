@@ -9,6 +9,7 @@ mod mail_relay;
 mod models;
 mod origin;
 mod presence;
+mod socket_ticket;
 mod state;
 mod subscribers;
 mod suspended;

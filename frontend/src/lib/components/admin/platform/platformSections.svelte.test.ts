@@ -45,8 +45,6 @@ const config = (paymentProvider: Provider = 'disabled') => ({
   paymentProvider,
   callsMode: 'audio',
   livesMode: 'off',
-  checkpointSkipMode: 'off',
-  callAnswerUnlockMode: 'off',
   mailMode: 'off',
   groupCallsMode: 'off',
   callRelay: 'none',
@@ -192,14 +190,11 @@ describe('platform sections - what a save sends', () => {
     expect(patchBodies()).toEqual([{ livesMode: 'on' }]);
   });
 
-  it('the checkpoint-skip and call-answer switches are each sent alone', async () => {
+  it('the retired checkpoint-skip and call-answer switches have no picker any more', async () => {
     route();
     await render(FeaturesSection);
-    await pick('checkpoint-skip-mode', m.admin_platform_checkpoint_skip_mode_on());
-    await submit();
-    await pick('call-answer-unlock-mode', m.admin_platform_call_answer_unlock_mode_on());
-    await submit();
-    expect(patchBodies()).toEqual([{ checkpointSkipMode: 'on' }, { callAnswerUnlockMode: 'on' }]);
+    expect(document.querySelector('#checkpoint-skip-mode')).toBeNull();
+    expect(document.querySelector('#call-answer-unlock-mode')).toBeNull();
   });
 
   it('saving with nothing changed sends nothing', async () => {
