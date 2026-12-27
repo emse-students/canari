@@ -117,7 +117,11 @@ describe('HelpSeenService.profilePhotoPromptEligible', () => {
     await expect(unknown.service.profilePhotoPromptEligible('u1')).resolves.toBe(true);
     const gardanne = serviceFor(
       'ICM:saint-etienne',
-      { ...icmStEtienne, campus: 'gardanne' },
+      {
+        ...icmStEtienne,
+        campus: 'gardanne',
+        cursus: [{ formation: 'ICM', promo: 2027, campus: 'gardanne' }],
+      },
       false
     );
     await expect(gardanne.service.profilePhotoPromptEligible('u1')).resolves.toBe(false);
