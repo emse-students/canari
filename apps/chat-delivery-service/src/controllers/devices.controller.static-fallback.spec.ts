@@ -114,6 +114,44 @@ describe('DevicesController - the static KeyPackage row once the pool is empty',
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('u1/d1'));
   });
 
+  // ONE LINE PER EMPTY EPISODE (176 serves of one device in one night were 176 lines, 2026-11-06).
+  it('says an empty pool once per episode, then at each power of ten of its serves', async () => {
+    for (let i = 0; i < 12; i++) await controller.getDeviceKeyPackage('u1', 'd1');
+
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('serve #1 ');
+    expect(lines[1]).toContain('serve #10 ');
+  });
+
+  it('counts each device on its own', async () => {
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    keyPackageRepo.findOne.mockResolvedValue({
+      userId: 'u1',
+      deviceId: 'd2',
+      keyPackage: 'OTHER-STATIC',
+      createdAt: new Date(),
+    });
+    await controller.getDeviceKeyPackage('u1', 'd2');
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1][0])).toContain('u1/d2');
+  });
+
+  it('reports a NEW episode afresh once a claim found a package in between', async () => {
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    await controller.getDeviceKeyPackage('u1', 'd1');
+    emptyPool.transaction.mockImplementationOnce(async () => ({ id: 'o1', keyPackage: 'OTKP' }));
+    const refilled = await controller.getDeviceKeyPackage('u1', 'd1');
+    await controller.getDeviceKeyPackage('u1', 'd1');
+
+    expect(refilled.keyPackage).toBe('OTKP');
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('serve #1 ');
+  });
+
   // A READ IS NOT A CLAIM: production 2026-11-06, a device asking whether it was published before
   // every recovery join drained its own pool on the retry cadence.
   it('a peek answers the static row and claims nothing from the pool', async () => {

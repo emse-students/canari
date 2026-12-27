@@ -29,7 +29,7 @@ Conversations refresh their leaves and drop revoked devices ([mls-protocol](../p
 Background: [key-package-pool](../protocols/key-package-pool.md#a-read-is-not-a-claim---the-empty-pool-storm-of-2026-11-06) (#3060, the list `?peek=1`, #3799 claim-last). What is left:
 
 - **Owed: one production read of the `[KP] one-time pool EMPTY` rate a week after the stable that carries the list peek** (read-only `docker logs` of chat-delivery-service). Older clients keep claiming on roster reads until they update; a rate that stays high with the population upgraded names an adder (the line names the device).
-- **The WARN fires once per serve** (176 lines for one device in one night). Report it once per device per empty episode, plus an hourly count against the devices served; the refill on the low signal is closed (`WebMlsService.keyPackageRound.test.ts`), so the line is the only witness until then and stays as is.
+- **The WARN is said once per empty episode, then at each power of ten (built 2026-12-27)**, see [key-package-pool](../protocols/key-package-pool.md#the-empty-pool-warn-is-said-once-per-episode-2026-12-27). Left of it: the production read above, which says whether the rate fell.
 - **P3 - `awaitOwnKeyPackagePublished` peeks once per group** (about 131 requests per connection measured). Remember `published` until the next key-package round settles and peek again only then.
 
 ### P3 - A device id is held by one account, checked before the insert and not by an index (2026-10-22)

@@ -59,6 +59,7 @@ import {
 } from '../utils/revocation';
 import { banAndPurgeDevice } from '../utils/device-ban';
 import { parseSessionId } from '../utils/session-id';
+import { RepeatCounter } from '../utils/log-repeat';
 import {
   DeviceSessionsNotEndedError,
   SessionBindingUnknownError,
@@ -95,6 +96,8 @@ export type KeyPackageResolution = { keyPackage: string } | { refusal: KeyPackag
 @Controller()
 export class DevicesController {
   private readonly logger = new Logger(DevicesController.name);
+  /** Serves of each device's current empty-pool episode, see {@link getDeviceKeyPackage}'s claim. */
+  private readonly emptyPoolEpisodes = new RepeatCounter();
 
   constructor(
     @InjectRepository(KeyPackage)
@@ -299,10 +302,27 @@ export class DevicesController {
     // being added faster than it reconnects to replenish, or that its client stopped replenishing
     // at all - and the second is invisible from here in any other way. The fallback is correct
     // (it is reusable by construction), so this accuses the pool, not the join.
+    //
+    // SAID ONCE PER EMPTY EPISODE, THEN AT EACH POWER OF TEN (1, 10, 100 ...): one device was served
+    // empty 176 times in one night, one line each, and a rate is not read a line at a time. An
+    // episode ends the moment a claim finds a package again (`emptyPoolEpisodes.end`), so the next
+    // time the device runs dry it is reported afresh. No clock decides it: the count does, and the
+    // count a line carries is the serves of THIS episode, so a device that stays empty still shows.
+    const episode = `${userId}/${deviceId}`;
     if (!otkp) {
-      this.logger.warn(
-        `[KP] one-time pool EMPTY for ${userId}/${deviceId} - serving the static last-resort row`
-      );
+      const serves = this.emptyPoolEpisodes.hit(episode);
+      if (serves !== null) {
+        this.logger.warn(
+          `[KP] one-time pool EMPTY for ${episode} - serving the static last-resort row ` +
+            `(serve #${serves} of this empty episode)`
+        );
+      } else {
+        this.logger.debug(
+          `[KP] one-time pool still EMPTY for ${episode} - repeat serve not printed`
+        );
+      }
+    } else if (this.emptyPoolEpisodes.end(episode)) {
+      this.logger.log(`[KP] one-time pool of ${episode} serves again - empty episode over`);
     }
     if (otkp) return { keyPackage: otkp.keyPackage };
 
