@@ -331,7 +331,19 @@ const RUST_AUTH = [
   // under the issuer's PUBLIC key, an HS256 one only inside the rolling window, and refuse a refresh
   // token. Matched as a WHOLE identifier, so `decode_access_claims` does not credit it nor it that.
   "decode_access",
+  // call-service's `ws_handler` since the single-use socket ticket: it hands the credential it chose
+  // (ticket, cookie token or query token) to ONE helper, `authenticate_upgrade`, which redeems the
+  // ticket or verifies the token through `decode_access` and answers a refusal otherwise. The handler
+  // names the helper, not the check, so the helper's own body is asserted below to still read
+  // `decode_access` and `redeem` - a helper that stopped verifying would credit the handler by a name.
+  "authenticate_upgrade",
 ];
+
+/** For an idiom credited through a helper: what the helper's own body must still contain. */
+const HELPER_PROOF = {
+  is_global_admin: ["x-global-admin"],
+  authenticate_upgrade: ["decode_access", "redeem"],
+};
 
 /**
  * A Rust source twice over: comments blanked, and comments AND string interiors blanked.
@@ -470,7 +482,7 @@ function axumRoutes(crateDir) {
 function rustFnBody(crateDir, name) {
   for (const file of rustFiles(crateDir)) {
     const { codeOnly, skeleton } = maskRust(readFileSync(file, "utf8"));
-    const sig = new RegExp(`\\bfn\\s+${name}\\s*\\(`).exec(skeleton);
+    const sig = new RegExp(`\\bfn\\s+${name}\\s*(?:<[^(]*>)?\\s*\\(`).exec(skeleton);
     if (!sig) continue;
     const open = skeleton.indexOf("{", sig.index);
     const span = open < 0 ? null : balanced(skeleton, open, "{", "}");
@@ -492,9 +504,10 @@ function isRustAuthorized(body, helperBody) {
   return RUST_AUTH.some((idiom) => {
     if (idiom === "x-global-admin") return body.includes(idiom);
     if (!named(body, idiom)) return false;
-    if (idiom !== "is_global_admin") return true;
-    const helper = helperBody("is_global_admin");
-    return helper !== null && helper.includes("x-global-admin");
+    const proof = HELPER_PROOF[idiom];
+    if (!proof) return true;
+    const helper = helperBody(idiom);
+    return helper !== null && proof.every((needle) => helper.includes(needle));
   });
 }
 
@@ -517,6 +530,21 @@ function isRustAuthorized(body, helperBody) {
       false,
     ],
     ["a handler naming a helper that does not exist", isRustAuthorized(handler, () => null), false],
+    [
+      "a handler authenticating through a helper that verifies and redeems",
+      isRustAuthorized("{ authenticate_upgrade(c, &k, l, now).await }", () => "{ keys.decode_access(t); redeem(x) }"),
+      true,
+    ],
+    [
+      "a handler authenticating through a helper that stopped verifying",
+      isRustAuthorized("{ authenticate_upgrade(c, &k, l, now).await }", () => "{ redeem(x) }"),
+      false,
+    ],
+    [
+      "a handler naming authenticate_upgrade with no such helper",
+      isRustAuthorized("{ authenticate_upgrade(c) }", () => null),
+      false,
+    ],
     ["a near-miss identifier", isRustAuthorized("{ my_is_global_admin_x(&h) }", asks), false],
     [
       "a guarded controller declared below a DTO",
