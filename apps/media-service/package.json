@@ -14,9 +14,9 @@
     "build": "nest build"
   },
   "dependencies": {
-    "@nestjs/common": "^12.7.3",
-    "@nestjs/core": "^12.7.3",
-    "@nestjs/platform-express": "^12.7.3",
+    "@nestjs/common": "^12.7.6",
+    "@nestjs/core": "^12.7.6",
+    "@nestjs/platform-express": "^12.7.6",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "fs-extra": "^11.4.1",
@@ -28,7 +28,7 @@
     "uuid": "^14.0.3"
   },
   "devDependencies": {
-    "@nestjs/cli": "^12.0.15",
+    "@nestjs/cli": "^12.1.0",
     "@types/express": "^5.0.6",
     "@types/fs-extra": "^11.0.4",
     "@types/jest": "^30.0.0",
