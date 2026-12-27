@@ -34,14 +34,28 @@ export function stepOf(workflow, name) {
   return workflow.slice(at, next < 0 ? undefined : next);
 }
 
-const prod = read('.github/workflows/serve-prod.yml');
+/** The text of the job `name` (up to the next job at the same indentation), or null. */
+export function jobOf(workflow, name) {
+  const marker = `\n  ${name}:\n`;
+  const at = workflow.indexOf(marker);
+  if (at < 0) return null;
+  const rest = workflow.slice(at + marker.length);
+  const next = rest.search(/\n  [a-z][a-z0-9-]*:\n/);
+  return workflow.slice(at, next < 0 ? undefined : at + marker.length + next);
+}
+
+// THE ORDER IS A PROPERTY OF THE STABLE'S JOB, `deploy-to-server`, and of it alone: the file also holds
+// `deploy-server-pins` (a server-only release, which applies no blueprint and has its own "Record the released
+// commit" step), and a search over the whole file would find that step first.
+const prod = jobOf(read('.github/workflows/serve-prod.yml'), 'deploy-to-server');
+if (prod === null) fail('serve-prod.yml has no job deploy-to-server');
 const APPLY = "Apply MiConnect's blueprints";
 const PUSH = 'Push the campus grid into MiConnect and check it landed';
 const HEALTH = 'Check MiConnect after its version and its blueprints';
 const RECORD = 'Record the released commit';
 const at = (name) => prod.indexOf(`      - name: ${name}\n`);
 
-for (const name of [APPLY, PUSH, HEALTH, RECORD]) if (at(name) < 0) fail(`serve-prod.yml has no step "${name}"`);
+for (const name of [APPLY, PUSH, HEALTH, RECORD]) if (prod === null || at(name) < 0) fail(`serve-prod.yml has no step "${name}"`);
 if (failures.length === 0) {
   if (!(at(APPLY) < at(PUSH) && at(PUSH) < at(HEALTH) && at(HEALTH) < at(RECORD))) {
     fail('serve-prod.yml: the order must be blueprints, then the grid push + drift check, then the health check, then the released tag');
