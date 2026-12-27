@@ -35,7 +35,8 @@
  * yields NO routes fails by name**. A coverage map is only coverage if every entry is doing work;
  * an entry that has quietly stopped matching anything reads exactly like one that still does.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dirname, "..", "..", "..");
@@ -339,9 +340,13 @@ const RUST_AUTH = [
   "authenticate_upgrade",
 ];
 
-/** For an idiom credited through a helper: what the helper's own body must still contain. */
+/**
+ * For an idiom credited through a helper: what the helper's own body must still DO. A bare name is
+ * a CALL of that identifier (`name(` or `.name(`, on a string-blanked skeleton); `header:<h>` is a
+ * `.get("<h>")` header read, the one place a string literal is the evidence.
+ */
 const HELPER_PROOF = {
-  is_global_admin: ["x-global-admin"],
+  is_global_admin: ["header:x-global-admin"],
   authenticate_upgrade: ["decode_access", "redeem"],
 };
 
@@ -419,23 +424,6 @@ function balanced(skeleton, from, open, close) {
   return null;
 }
 
-/**
- * `[start, end)` of a crate's `#[cfg(test)]` module, or `null`.
- *
- * THE TEST MODULE IS NOT THE ROUTER. `chat-gateway/src/main.rs` builds a second, minimal router
- * inside it carrying `/api/presence` with a closure answering `"ok"` - a CORS fixture, and the only
- * `.route(` in this repository with no handler function behind it. Read as production routing it is
- * a phantom that no service serves, reported either as an unguarded route or as a handler that
- * cannot be found; both accusations are false, and a gate that cries wolf is one nobody reads.
- */
-function testModuleSpan(skeleton) {
-  const at = skeleton.indexOf("#[cfg(test)]");
-  if (at < 0) return null;
-  const open = skeleton.indexOf("{", at);
-  if (open < 0) return null;
-  return [at, (balanced(skeleton, open, "{", "}") ?? [0, skeleton.length])[1]];
-}
-
 /** Every `.rs` file in a crate. */
 function rustFiles(dir) {
   const out = [];
@@ -460,10 +448,10 @@ function rustFiles(dir) {
  */
 function axumRoutes(crateDir) {
   const { codeOnly, skeleton } = maskRust(readFileSync(join(crateDir, "main.rs"), "utf8"));
-  const tests = testModuleSpan(skeleton);
+  const tests = testSpans(skeleton);
   const out = [];
   for (const m of skeleton.matchAll(/\.route\(/g)) {
-    if (tests && m.index >= tests[0] && m.index < tests[1]) continue;
+    if (tests.some(([a, z]) => m.index >= a && m.index < z)) continue;
     const span = balanced(skeleton, m.index + ".route".length, "(", ")");
     if (!span) continue;
     const args = codeOnly.slice(span[0], span[1]);
@@ -478,36 +466,104 @@ function axumRoutes(crateDir) {
   return out;
 }
 
-/** The body of a Rust function with its comments blanked, or `null` if the crate declares none. */
-function rustFnBody(crateDir, name) {
-  for (const file of rustFiles(crateDir)) {
-    const { codeOnly, skeleton } = maskRust(readFileSync(file, "utf8"));
-    const sig = new RegExp(`\\bfn\\s+${name}\\s*(?:<[^(]*>)?\\s*\\(`).exec(skeleton);
-    if (!sig) continue;
-    const open = skeleton.indexOf("{", sig.index);
-    const span = open < 0 ? null : balanced(skeleton, open, "{", "}");
-    if (span) return codeOnly.slice(span[0], span[1]);
+/**
+ * `[start, end)` of EVERY `#[cfg(test)]` item in a skeleton: a braced module/fn, or a `;` item.
+ *
+ * THE TEST MODULE IS NOT THE ROUTER. `chat-gateway/src/main.rs` builds a second, minimal router
+ * inside it carrying `/api/presence` with a closure answering `"ok"` - a CORS fixture with no
+ * handler function behind it. Read as production routing it is a phantom reported as an unguarded
+ * route; a gate that cries wolf is one nobody reads. The same spans keep a test stub of a handler's
+ * name from being read as the handler.
+ */
+function testSpans(skeleton) {
+  const out = [];
+  for (const m of skeleton.matchAll(/#\[cfg\(test\)\]/g)) {
+    const from = m.index + m[0].length;
+    const open = skeleton.indexOf("{", from);
+    const semi = skeleton.indexOf(";", from);
+    if (semi >= 0 && (open < 0 || semi < open)) out.push([m.index, semi + 1]);
+    else if (open >= 0) out.push([m.index, (balanced(skeleton, open, "{", "}") ?? [0, skeleton.length])[1]]);
   }
-  return null;
+  return out;
+}
+
+/** Every `.rs` file of a crate that is production code: not under a `tests` dir, not `tests.rs`. */
+function rustProductionFiles(dir) {
+  return rustFiles(dir).filter((f) => !/[\\/]tests[\\/]/.test(f) && !/[\\/]tests\.rs$/.test(f));
 }
 
 /**
- * Whether a handler body names one of {@link RUST_AUTH}, matched as a WHOLE identifier (`caller_id`
- * must not be credited by `not_caller_id_at_all`). The header literal is a string, matched as text.
+ * The body of a Rust function with its comments blanked, or `null` if the crate declares none.
  *
- * A handler credited by the NAME of the global-admin helper is credited only while that helper's own
- * body still reads the header: a helper that stopped asking would otherwise keep every caller's
- * handler "authorized" by a name. `helperBody(name)` answers a function's body or `null`.
+ * Only PRODUCTION declarations count: a `#[cfg(test)]` module or a `tests` directory may declare a
+ * stub of the same name, and the first one in readdir order would otherwise be the one read. More
+ * than one production `fn <name>` is AMBIGUOUS - which one the router calls is not decidable by a
+ * regex - so it THROWS: a gate that guessed would be crediting a handler by whichever came first.
+ */
+function rustFnBody(crateDir, name) {
+  console.debug(`[auth-coverage] rustFnBody ${name}`);
+  const found = [];
+  for (const file of rustProductionFiles(crateDir)) {
+    const { codeOnly, skeleton } = maskRust(readFileSync(file, "utf8"));
+    const tests = testSpans(skeleton);
+    for (const sig of skeleton.matchAll(new RegExp(`\\bfn\\s+${name}\\s*(?:<[^(]*>)?\\s*\\(`, "g"))) {
+      if (tests.some(([a, z]) => sig.index >= a && sig.index < z)) continue;
+      const params = balanced(skeleton, sig.index + sig[0].length - 1, "(", ")");
+      if (!params) continue;
+      const open = skeleton.indexOf("{", params[1]);
+      const semi = skeleton.indexOf(";", params[1]);
+      if (open < 0 || (semi >= 0 && semi < open)) continue; // a bodyless trait declaration
+      const span = balanced(skeleton, open, "{", "}");
+      if (span) found.push({ file, body: codeOnly.slice(span[0], span[1]) });
+    }
+  }
+  if (found.length > 1) {
+    throw new Error(
+      `fn ${name} is declared ${found.length} times in non-test code of ${crateDir} (${found.map((f) => f.file).join(", ")}) - this gate cannot tell which one the router calls; rename one`,
+    );
+  }
+  return found[0]?.body ?? null;
+}
+
+/** `ident` as a CALL on a string-blanked skeleton: `ident(`, `x.ident(`, `m::ident::<T>(`. */
+const callsOf = (skeleton, id) =>
+  new RegExp(`(?<![A-Za-z0-9_])${id}\\s*(?:::\\s*<[^>]*>)?\\s*\\(`).test(skeleton);
+
+/** A header read, `.get("<name>")`, on comment-blanked code - the one idiom that is a literal. */
+const readsHeader = (code, header) =>
+  new RegExp(`\\.get\\s*\\(\\s*"${header}"\\s*\\)`).test(code);
+
+/** One proof item of {@link HELPER_PROOF} (or one idiom) against a body, on the right mask. */
+function bodyDoes(code, skeleton, item) {
+  return item.startsWith("header:")
+    ? readsHeader(code, item.slice("header:".length))
+    : callsOf(skeleton, item);
+}
+
+/**
+ * Whether a handler body CALLS one of {@link RUST_AUTH} - matched as a whole identifier in CALL form
+ * on a skeleton with comments AND string literals blanked, so `"decode_access redeem"` in a message,
+ * `unredeemed`, or a prose mention credits nothing. The one literal idiom is the header read.
+ *
+ * A handler credited by the NAME of a helper is credited only while that helper's own body still
+ * does the proof of {@link HELPER_PROOF}, by the same rule. `helperBody(name)` answers a function's
+ * body or `null`.
+ *
+ * OUT OF SCOPE, deliberately: dead code (`if false { decode_access(..) }`, an unreachable branch, a
+ * call whose result is discarded). This is a regex gate over text, not a control-flow analysis; it
+ * proves the handler NAMES the check as a call, and the crates' own tests prove that it refuses.
  */
 function isRustAuthorized(body, helperBody) {
-  const named = (text, id) => new RegExp(`(?<![A-Za-z0-9_])${id}(?![A-Za-z0-9_])`).test(text);
+  const { codeOnly: code, skeleton } = maskRust(body);
   return RUST_AUTH.some((idiom) => {
-    if (idiom === "x-global-admin") return body.includes(idiom);
-    if (!named(body, idiom)) return false;
+    if (idiom === "x-global-admin") return readsHeader(code, idiom);
+    if (!callsOf(skeleton, idiom)) return false;
     const proof = HELPER_PROOF[idiom];
     if (!proof) return true;
     const helper = helperBody(idiom);
-    return helper !== null && proof.every((needle) => helper.includes(needle));
+    if (helper === null) return false;
+    const h = maskRust(helper);
+    return proof.every((item) => bodyDoes(h.codeOnly, h.skeleton, item));
   });
 }
 
@@ -590,12 +646,90 @@ function isRustAuthorized(body, helperBody) {
       false,
     ],
     ["the header read inline", isRustAuthorized('{ h.get("x-global-admin") }', () => null), true],
+    [
+      "a helper with decode_access but no redeem",
+      isRustAuthorized("{ authenticate_upgrade(c) }", () => "{ keys.decode_access(t) }"),
+      false,
+    ],
+    [
+      "a helper naming both only in a string",
+      isRustAuthorized("{ authenticate_upgrade(c) }", () => '{ log("decode_access redeem") }'),
+      false,
+    ],
+    [
+      "a helper with `unredeemed` instead of redeem",
+      isRustAuthorized("{ authenticate_upgrade(c) }", () => "{ keys.decode_access(t); unredeemed(x) }"),
+      false,
+    ],
+    [
+      "a helper naming decode_access only in a comment",
+      isRustAuthorized("{ authenticate_upgrade(c) }", () => "{ /* decode_access( */ redeem(x) }"),
+      false,
+    ],
+    [
+      "a handler naming the idiom only in a string",
+      isRustAuthorized('{ log("authenticate_upgrade(c)"); }', () => "{ decode_access(t); redeem(x) }"),
+      false,
+    ],
+    [
+      "a handler naming decode_access only in a string",
+      isRustAuthorized('{ error!("call decode_access(token) first"); }', () => null),
+      false,
+    ],
+    [
+      "a handler mentioning is_global_admin only in a string",
+      isRustAuthorized('{ log("is_global_admin(&h)"); }', asks),
+      false,
+    ],
+    [
+      "a handler naming a helper without calling it",
+      isRustAuthorized("{ let f = decode_access; }", () => null),
+      false,
+    ],
+    [
+      "a handler calling a path-qualified helper",
+      isRustAuthorized("{ models::decode_access_claims(&t, &k, n) }", () => null),
+      true,
+    ],
+    [
+      "the header named in a string but not read",
+      isRustAuthorized('{ log("x-global-admin"); }', () => null),
+      false,
+    ],
   ];
   for (const [what, got, want] of checks) {
     if (got !== want) {
       console.error(`FAIL: this gate's own self-test - ${what}: expected ${want}, got ${got}`);
       process.exit(1);
     }
+  }
+}
+
+// The same, on a scratch crate: a test stub must not be read as the handler, and two production
+// declarations of one name must FAIL rather than be resolved by readdir order.
+{
+  const crate = mkdtempSync(join(tmpdir(), "auth-coverage-"));
+  const fail = (what) => {
+    console.error(`FAIL: this gate's own self-test - ${what}`);
+    rmSync(crate, { recursive: true, force: true });
+    process.exit(1);
+  };
+  try {
+    writeFileSync(join(crate, "a.rs"), "async fn h() { keys.decode_access(t) }\n#[cfg(test)]\nmod tests { fn h() { stub() } fn only_test() {} }\n");
+    mkdirSync(join(crate, "tests"));
+    writeFileSync(join(crate, "tests", "t.rs"), "fn h() { other() }\n");
+    if (!rustFnBody(crate, "h")?.includes("decode_access")) fail("the production fn was not the one read past test stubs");
+    if (rustFnBody(crate, "only_test") !== null) fail("a cfg(test)-only fn was read as production");
+    writeFileSync(join(crate, "b.rs"), "fn h() { second() }\n");
+    let threw = false;
+    try {
+      rustFnBody(crate, "h");
+    } catch {
+      threw = true;
+    }
+    if (!threw) fail("two production fns of one name were not refused");
+  } finally {
+    rmSync(crate, { recursive: true, force: true });
   }
 }
 
