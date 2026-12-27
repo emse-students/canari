@@ -1,12 +1,12 @@
 import { guardedStorage } from '$lib/utils/browserStorage';
 import { swallowed } from '$lib/utils/swallowed';
-import { invoke } from '@tauri-apps/api/core';
 import { MlsResetUnsettledError, mlsStateLoadErrorOf } from '$lib/mls-client/mlsStateLoadError';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { endNativeMlsSession } from '$lib/utils/nativeMlsSession';
 import { withDeviceKeyHeld } from '$lib/db/deviceKeyGate';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { IdbConnection } from '$lib/db/idbConnection';
+import { invokeNative } from '$lib/utils/tauriInvoke';
 
 /** Converts a Uint8Array to a lowercase hex string (e.g. `Uint8Array([0xde,0xad])` → `"dead"`). */
 export function toHex(buffer: Uint8Array): string {
@@ -464,7 +464,7 @@ async function writeMlsState(
   if (latch?.isEnded()) return 'ended';
   if (isTauriRuntime()) {
     try {
-      await invoke('save_mls_state', { userId, data: Array.from(bytes) });
+      await invokeNative('save_mls_state', { userId, data: Array.from(bytes) });
       return 'written';
     } catch (e) {
       console.warn('[MLS] save_mls_state failed:', e);
@@ -726,7 +726,7 @@ const stateOrAbsent = (bytes: Uint8Array | null | undefined): Uint8Array | null 
 export async function mlsStateSize(userId: string): Promise<number> {
   if (!isTauriRuntime()) return 0;
   try {
-    return await invoke<number>('mls_state_size', { userId });
+    return await invokeNative<number>('mls_state_size', { userId });
   } catch (e) {
     // TYPED at the boundary, like `initialiser_mls`'s refusals (`{ code, message }`): an unfinished
     // move of this account's own state is `MlsSlotMoveUnfinishedError`, which the gate answers. An
@@ -772,7 +772,7 @@ async function invokeResetStep<T>(command: string, args: Record<string, unknown>
   const { thisDocumentGeneration } = await import('$lib/services/pageGatewaySocket');
   const document = await thisDocumentGeneration();
   try {
-    return await invoke<T>(command, { ...args, document });
+    return await invokeNative<T>(command, { ...args, document });
   } catch (e) {
     throw resetRefusalOf(e);
   }
@@ -856,7 +856,7 @@ export async function loadMlsState(userId: string): Promise<Uint8Array | null> {
 async function readMlsState(userId: string): Promise<Uint8Array | null> {
   if (isTauriRuntime()) {
     try {
-      const res = await invoke<number[] | null>('load_mls_state', { userId });
+      const res = await invokeNative<number[] | null>('load_mls_state', { userId });
       return res && Array.isArray(res) ? stateOrAbsent(Uint8Array.from(res)) : null;
     } catch (e) {
       // NOT "no state" (round 11 of the review of #2919): a refusal the native side TYPED - an
