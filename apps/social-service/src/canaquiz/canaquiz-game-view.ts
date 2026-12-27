@@ -13,6 +13,9 @@ export interface PublicQuestion {
   choices?: string[];
   /** Ordering: the items in the SHUFFLED order they are shown in; a player answers with positions in this list. */
   items?: string[];
+  /** Slider: the bounds a player picks within (never the right value or the margin). */
+  min?: number;
+  max?: number;
   body?: string;
 }
 
@@ -27,6 +30,9 @@ export function publicQuestion(q: GameQuestion): PublicQuestion {
   if (q.kind === 'ordering') {
     const items = config.items as string[];
     return { ...base, items: shownOf(config).map((i) => items[i]) };
+  }
+  if (q.kind === 'slider') {
+    return { ...base, min: config.min as number, max: config.max as number };
   }
   if (q.kind === 'slide') return { ...base, body: String(config.body ?? '') };
   return base;
@@ -47,11 +53,11 @@ export interface RevealView {
   index: number;
   kind: string;
   scored: boolean;
-  /** ordering: the display positions in the right order; multiple_choice: the right indexes; true_false: the right value; typed_answer: the accepted texts. */
+  /** ordering: the display positions in the right order; multiple_choice: the right indexes; true_false: the right value; typed_answer: the accepted texts; slider: `[value]`. */
   correct: number[] | boolean | string[] | null;
   /**
    * Choice kinds: answers per option, in option order. True/false: `[true, false]` counts. Typed: `[]`.
-   * Ordering: per RANK, how many players put the right item there.
+   * Ordering: per RANK, how many players put the right item there. Slider: a histogram ({@link sliderCounts}).
    */
   counts: number[];
   answered: number;
@@ -63,6 +69,27 @@ export interface RevealView {
   typed?: { text: string; count: number; correct: boolean }[];
   /** Host only, present only when above 0: how many typed answers the host hid (their text is in no list). */
   typedHidden?: number;
+  /** Slider: the margin around `correct[0]` that earned points. */
+  margin?: number;
+}
+
+/** How many bars a slider's distribution has at most. */
+export const CANAQUIZ_SLIDER_BUCKETS = 10;
+
+/**
+ * A slider's answers spread over equal-width bars across `[min, max]` (one bar per value when the
+ * range is narrower than {@link CANAQUIZ_SLIDER_BUCKETS}). Values outside the range, which the judge
+ * never lets in, are ignored.
+ */
+export function sliderCounts(min: number, max: number, values: readonly number[]): number[] {
+  const span = max - min + 1;
+  const bars = Math.min(CANAQUIZ_SLIDER_BUCKETS, span);
+  const counts = Array.from({ length: bars }, () => 0);
+  for (const v of values) {
+    if (!Number.isInteger(v) || v < min || v > max) continue;
+    counts[Math.floor(((v - min) * bars) / span)] += 1;
+  }
+  return counts;
 }
 
 /** Groups typed answers by spelling (trimmed, case kept as typed), most given first, capped. */
@@ -121,6 +148,13 @@ export function buildReveal(
       });
     }
     correct = correctPositions(shown);
+  } else if (q.kind === 'slider') {
+    counts = sliderCounts(
+      q.config.min as number,
+      q.config.max as number,
+      answers.map((a) => a.answer.value as number)
+    );
+    correct = [q.config.correct as number];
   }
   return {
     index,
@@ -130,6 +164,7 @@ export function buildReveal(
     counts,
     answered: answers.length,
     correctCount: answers.filter((a) => a.correct === true).length,
+    ...(q.kind === 'slider' ? { margin: q.config.margin as number } : {}),
     ...(forHost && q.kind === 'typed_answer' ? { typed: typedSpellings(answers) } : {}),
     ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),
   };

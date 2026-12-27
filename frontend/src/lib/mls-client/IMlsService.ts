@@ -306,6 +306,12 @@ export type ExternalJoinOutcome =
    */
   | { joined: false; reason: 'no_leaf_of_user' }
   /**
+   * NOT ATTEMPTED (`onlyThisUser: 'ask'`, a group the server labelled "Mes notes"): the served tree
+   * holds a leaf that is not this account's, so it is NOT the account's own group whatever its label
+   * says. Nothing was built; the caller re-types its row as a group and never retries on the label.
+   */
+  | { joined: false; reason: 'not_own_tree' }
+  /**
    * NOT ATTEMPTED (`welcomeOwed: 'ask'`): the seat served WITH the base this attempt would build on
    * says somebody else's Welcome is this device's door - `welcome-queued` or `add-in-flight`.
    * Building on that base would write this device's leaf a second time over the Add that base
@@ -1787,6 +1793,12 @@ export interface IMlsService {
        * member's Add. Never asked in a 1:1, whose peer IS the conversation, nor for a key group.
        */
       asANewPerson?: 'ask';
+      /**
+       * `ask` for a group the server labelled "Mes notes" (`kind: 'self'`): a join whose served tree
+       * holds any leaf that is not this account's is not built ({@link ExternalJoinOutcome}
+       * `not_own_tree`) - the account's own group is decided from the tree, never from the label.
+       */
+      onlyThisUser?: 'ask';
       /**
        * `ask` for a KEY GROUP, which an admitter may Welcome this device into: each attempt reads
        * this device's seat from the SAME answer as its base ({@link DistributionSeat}), and an owed

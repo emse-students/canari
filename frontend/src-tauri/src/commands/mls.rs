@@ -1891,6 +1891,23 @@ pub(crate) async fn mls_external_join_standing(
         .map_err(|e| e.to_string())
 }
 
+/// Every leaf identity (`userId:deviceId`) of the tree a served GroupInfo carries, in leaf order,
+/// read before any commit is built (`MlsManager::external_join_tree_identities`).
+#[tauri::command]
+pub(crate) async fn mls_external_join_tree_identities(
+    group_info_bytes: Vec<u8>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let lock = state
+        .mls_manager
+        .lock()
+        .map_err(|_| "Failed to lock state")?;
+    let manager = lock.as_ref().ok_or("MLS Manager not initialized")?;
+    manager
+        .external_join_tree_identities(&group_info_bytes)
+        .map_err(|e| e.to_string())
+}
+
 /// Joins a group via an external commit built from a served GroupInfo. The returned group is at
 /// epoch N+1 with the commit *staged*: the caller submits the commit for epoch validation
 /// server-side (against the GroupInfo's base epoch), then `confirmer_commit` if accepted, or

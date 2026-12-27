@@ -6,6 +6,7 @@ import {
   CANAQUIZ_MAX_ANSWER_TEXT_LENGTH,
   CANAQUIZ_MAX_CHOICES,
   CANAQUIZ_MAX_ORDER_ITEMS,
+  CANAQUIZ_MAX_SLIDER_SPAN,
   CANAQUIZ_MAX_PROMPT_LENGTH,
   CANAQUIZ_MAX_QUESTIONS,
   CANAQUIZ_MAX_SLIDE_BODY_LENGTH,
@@ -193,6 +194,24 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
         throw questionRefusal('items_duplicate');
       }
       normalised = { items: texts };
+      break;
+    }
+    case 'slider': {
+      // Whole numbers only: a phone's thumb steps by one and a float answer is never compared.
+      const { min, max, correct, margin } = config;
+      if (![min, max, correct, margin].every((v) => Number.isInteger(v))) {
+        throw questionRefusal('config_invalid');
+      }
+      const lo = min as number;
+      const hi = max as number;
+      if (hi <= lo || hi - lo > CANAQUIZ_MAX_SLIDER_SPAN) throw questionRefusal('slider_range');
+      if ((correct as number) < lo || (correct as number) > hi) {
+        throw questionRefusal('slider_correct');
+      }
+      if ((margin as number) < 0 || (margin as number) > hi - lo) {
+        throw questionRefusal('slider_margin');
+      }
+      normalised = { min: lo, max: hi, correct, margin };
       break;
     }
     case 'slide': {

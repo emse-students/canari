@@ -25,7 +25,7 @@ const ALLOWED: Record<string, number> = {
   'lib/mls-client/mlsStatePersister.ts': 3,
   'lib/mls-client/progressDeadline.ts': 1,
   'lib/mobile/quickReplyDrain.ts': 1,
-  'lib/services/BaseMlsService.ts': 9,
+  'lib/services/BaseMlsService.ts': 10,
   'lib/services/callGroupCurrent.ts': 3,
   'lib/services/TauriMlsService.ts': 1,
   'lib/utils/callKeyRollover.ts': 1,

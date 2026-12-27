@@ -28,11 +28,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Client, Pool, type ClientConfig, type PoolClient, type PoolConfig } from 'pg';
 import {
-  changedKeys,
-  judgeFile,
-  mergeRows,
-  type BootResult,
-  type ImportFacts,
+  FRESH_START_DIGEST,
+  judgeFreshMark,
+  judgeImportMark,
+  type IndexState,
   type IndexBackend,
   type IndexChanges,
   type IndexRow,
@@ -40,8 +39,6 @@ import {
   type LedgerKind,
   type LedgerRow,
   LivenessLostError,
-  type StoredRowView,
-  type UnstampedFile,
 } from './media-index';
 import { typeormSynchronize } from '../typeorm-synchronize';
 import { PostgresUploadSessionStore } from './upload-session-store-postgres';
@@ -442,107 +439,47 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
     return seqOf(rows[0].seq);
   }
 
-  /** The marks and the highest seq: the facts {@link importVerdict} judges, under the lock. */
-  private async importFacts(client: PoolClient): Promise<ImportFacts> {
-    const { rows } = await client.query<{ name: string; seq: string; digest: string | null }>(
-      'SELECT name, seq, digest FROM media_index_marks'
-    );
-    const imported = rows.find((r) => r.name === 'import');
-    const snapshot = rows.find((r) => r.name === 'snapshot');
-    return {
-      maxSeq: await this.maxSeq(client),
-      importedDigest: imported?.digest ?? null,
-      snapshotSeq: snapshot ? seqOf(snapshot.seq) : 0,
-    };
+  async markFresh(
+    bucketObjects: number,
+    acknowledged: number | null
+  ): Promise<'already' | 'marked'> {
+    return this.inLock(async (client) => {
+      const { rows } = await client.query<{ name: string }>(
+        "SELECT name FROM media_index_marks WHERE name = 'import'"
+      );
+      const maxSeq = await this.maxSeq(client);
+      const verdict = judgeFreshMark({
+        markPresent: rows.length > 0,
+        maxSeq,
+        bucketObjects,
+        acknowledged,
+      });
+      if (verdict === 'already') return 'already';
+      await client.query(
+        "INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', 0, $1) ON CONFLICT (name) DO NOTHING",
+        [FRESH_START_DIGEST]
+      );
+      return 'marked';
+    });
   }
 
-  async boot(file: UnstampedFile<E> | null): Promise<BootResult<E>> {
+  async boot(freshStart: boolean): Promise<IndexState<E>> {
     return this.inLock(async (client) => {
-      const facts = await this.importFacts(client);
-      const judged = file ? judgeFile(file, facts) : null;
-      const verdict = judged?.verdict ?? null;
-      // Counted BEFORE any write: the rows the rollback never saw, not the merge's own.
-      let committedSinceSnapshot = 0;
-      if (verdict === 'refused' || verdict === 'merge') {
-        const { rows } = await client.query<{ n: string }>(
-          `SELECT (SELECT count(*) FROM media_index_entries WHERE seq > $1::bigint)
-                + (SELECT count(*) FROM media_erased_owners WHERE seq > $1::bigint) AS n`,
-          [facts.snapshotSeq]
+      const { rows: marks } = await client.query<{ name: string }>(
+        "SELECT name FROM media_index_marks WHERE name = 'import'"
+      );
+      const maxSeq = await this.maxSeq(client);
+      const verdict = judgeImportMark({ markPresent: marks.length > 0, maxSeq }, freshStart);
+      if (verdict === 'fresh-start') {
+        // An empty database in a local or CI stack: no file exists to lose. The mark is written so
+        // the next boot, with the flag off, is judged like an estate's.
+        this.logger.warn(
+          '[INDEX] no import mark on an EMPTY database (TYPEORM_SYNCHRONIZE=1: a local or CI stack) - marked as a fresh start'
         );
-        committedSinceSnapshot = Number(rows[0].n);
-      }
-      let imported: { written: number; removed: number } | null = null;
-      if (file && verdict === 'merge' && judged?.base) {
-        const seq = facts.maxSeq + 1;
-        const base = judged.base;
-        const keys = changedKeys(base, file);
-        const current = await this.rowsOf(client, keys.items, keys.erasedOwners);
-        const rows = mergeRows(
-          base,
-          file,
-          {
-            items: (key) => current.items.get(key),
-            erasedOwners: (key) => current.erasedOwners.get(key),
-          },
-          file.isGone
-        );
-        imported = await this.writeMerge(client, rows, seq);
         await client.query(
-          `INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', $1::bigint, $2)
-           ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
-          [seq, file.digest]
+          "INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', 0, $1) ON CONFLICT (name) DO NOTHING",
+          [FRESH_START_DIGEST]
         );
-      }
-      if (file && verdict === 'import') {
-        const seq = facts.maxSeq + 1;
-        const items = JSON.stringify(file.items);
-        const erased = JSON.stringify(file.erasedOwners);
-        // The file is the truth: every entry that differs is written, every row it does not name
-        // is removed (a NULL value, so a replica that has not looked still learns of it).
-        const wroteItems = await client.query(
-          `INSERT INTO media_index_entries (media_id, entry, seq)
-           SELECT key::uuid, value, $2::bigint FROM jsonb_each($1::jsonb)
-           ON CONFLICT (media_id) DO UPDATE
-             SET entry = EXCLUDED.entry, seq = EXCLUDED.seq, written_at = now()
-           WHERE media_index_entries.entry IS DISTINCT FROM EXCLUDED.entry`,
-          [items, seq]
-        );
-        const removedItems = await client.query(
-          `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint, written_at = now()
-           WHERE entry IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys($1::jsonb) AS k WHERE k::uuid = media_id)`,
-          [items, seq]
-        );
-        const wroteErased = await client.query(
-          `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
-           SELECT key, (value #>> '{}')::bigint, $2::bigint FROM jsonb_each($1::jsonb)
-           ON CONFLICT (owner_key) DO UPDATE
-             SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq, written_at = now()
-           WHERE media_erased_owners.erased_at IS DISTINCT FROM EXCLUDED.erased_at`,
-          [erased, seq]
-        );
-        const removedErased = await client.query(
-          `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint, written_at = now()
-           WHERE erased_at IS NOT NULL AND NOT ($1::jsonb ? owner_key)`,
-          [erased, seq]
-        );
-        // In the same transaction as the rows: the import happened once, durably, or not at all.
-        await client.query(
-          `INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', $1::bigint, $2)
-           ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
-          [seq, file.digest]
-        );
-        // The file equals the store at this seq: as good as a snapshot written there, so a crash
-        // before the boot's own snapshot still lets a rollback started from this file roll forward.
-        await client.query(
-          `INSERT INTO media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
-           ON CONFLICT (name) DO UPDATE SET seq = GREATEST(media_index_marks.seq, EXCLUDED.seq)`,
-          [seq]
-        );
-        imported = {
-          written: (wroteItems.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
-          removed: (removedItems.rowCount ?? 0) + (removedErased.rowCount ?? 0),
-        };
       }
       const items = Object.create(null) as Record<string, E>;
       const erasedOwners = Object.create(null) as Record<string, number>;
@@ -554,15 +491,7 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         'SELECT owner_key, erased_at FROM media_erased_owners WHERE erased_at IS NOT NULL'
       );
       for (const row of erasedRows.rows) erasedOwners[row.owner_key] = seqOf(row.erased_at);
-      return {
-        items,
-        erasedOwners,
-        seq: await this.maxSeq(client),
-        facts,
-        verdict,
-        imported,
-        committedSinceSnapshot,
-      };
+      return { items, erasedOwners, seq: await this.maxSeq(client) };
     });
   }
 
@@ -594,81 +523,6 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       }
       return deleted.length;
     });
-  }
-
-  /** The stored rows (value and seq) of the keys a merge touches, under the lock. */
-  private async rowsOf(
-    client: PoolClient,
-    itemKeys: string[],
-    erasedKeys: string[]
-  ): Promise<{
-    items: Map<string, StoredRowView<E>>;
-    erasedOwners: Map<string, StoredRowView<number>>;
-  }> {
-    const items = new Map<string, StoredRowView<E>>();
-    const erasedOwners = new Map<string, StoredRowView<number>>();
-    const entryRows = await client.query<{ media_id: string; entry: E | null; seq: string }>(
-      'SELECT media_id, entry, seq FROM media_index_entries WHERE media_id = ANY($1::uuid[])',
-      [itemKeys]
-    );
-    for (const r of entryRows.rows) items.set(r.media_id, { value: r.entry, seq: seqOf(r.seq) });
-    const erasedRows = await client.query<{
-      owner_key: string;
-      erased_at: string | null;
-      seq: string;
-    }>(
-      'SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE owner_key = ANY($1::text[])',
-      [erasedKeys]
-    );
-    for (const r of erasedRows.rows) {
-      erasedOwners.set(r.owner_key, {
-        value: r.erased_at === null ? null : seqOf(r.erased_at),
-        seq: seqOf(r.seq),
-      });
-    }
-    return { items, erasedOwners };
-  }
-
-  /** Writes a merge's rows (a value, or NULL for a removal) at `seq`; counts what changed. */
-  private async writeMerge(
-    client: PoolClient,
-    rows: { items: Array<IndexRow<E>>; erasedOwners: Array<IndexRow<number>> },
-    seq: number
-  ): Promise<{ written: number; removed: number }> {
-    const puts = Object.fromEntries(rows.items.filter(([, v]) => v !== null));
-    const gone = rows.items.filter(([, v]) => v === null).map(([k]) => k);
-    const erasedPuts = Object.fromEntries(rows.erasedOwners.filter(([, v]) => v !== null));
-    const erasedGone = rows.erasedOwners.filter(([, v]) => v === null).map(([k]) => k);
-    const wrote = await client.query(
-      `INSERT INTO media_index_entries (media_id, entry, seq)
-       SELECT key::uuid, value, $2::bigint FROM jsonb_each($1::jsonb)
-       ON CONFLICT (media_id) DO UPDATE
-         SET entry = EXCLUDED.entry, seq = EXCLUDED.seq, written_at = now()
-       WHERE media_index_entries.entry IS DISTINCT FROM EXCLUDED.entry`,
-      [JSON.stringify(puts), seq]
-    );
-    const removed = await client.query(
-      `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint, written_at = now()
-       WHERE entry IS NOT NULL AND media_id = ANY($1::uuid[])`,
-      [gone, seq]
-    );
-    const wroteErased = await client.query(
-      `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
-       SELECT key, (value #>> '{}')::bigint, $2::bigint FROM jsonb_each($1::jsonb)
-       ON CONFLICT (owner_key) DO UPDATE
-         SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq, written_at = now()
-       WHERE media_erased_owners.erased_at IS DISTINCT FROM EXCLUDED.erased_at`,
-      [JSON.stringify(erasedPuts), seq]
-    );
-    const removedErased = await client.query(
-      `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint, written_at = now()
-       WHERE erased_at IS NOT NULL AND owner_key = ANY($1::text[])`,
-      [erasedGone, seq]
-    );
-    return {
-      written: (wrote.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
-      removed: (removed.rowCount ?? 0) + (removedErased.rowCount ?? 0),
-    };
   }
 
   async transact(

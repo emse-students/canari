@@ -33,6 +33,7 @@ import {
   eventPendingCoorganiserContent,
   eventCoorganiserAcceptedContent,
   adminAlumniDuplicateContent,
+  alumniMergeDoneContent,
   communityNicknameReportContent,
   adminProfileCorrectionContent,
   adminReportContent,
@@ -634,6 +635,9 @@ export class PostNotificationsService {
         return adminAlumniDuplicateContent();
       case 'community_nickname_report':
         return communityNicknameReportContent();
+      // An admin's merge of the reader's old account completed (2026-12-26): a fixed sentence.
+      case 'alumni_merge_done':
+        return alumniMergeDoneContent();
       default:
         return null;
     }
