@@ -65,10 +65,30 @@ export async function mintMailRelayTicket(
  */
 export async function mintCallSocketTicket(
   accessToken: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  budgetMs?: number
 ): Promise<string | undefined> {
   console.debug('[CALL] asking a call socket ticket');
-  return await requestTicket(accessToken, { sock: 'call' }, 'CALL', fetchImpl);
+  return await requestTicket(accessToken, { sock: 'call' }, 'CALL', fetchImpl, budgetMs);
+}
+
+/**
+ * Resolves with `pending`, or `undefined` (one WARN) once `expired` settles: a mint that sits inside
+ * an attempt with its own deadline must never outlive it, whatever the transport does. With no
+ * deadline it is `pending` itself.
+ */
+export async function withinDeadline<T>(
+  pending: Promise<T>,
+  expired: Promise<void> | undefined
+): Promise<T | undefined> {
+  if (expired === undefined) return await pending;
+  return await Promise.race([
+    pending,
+    expired.then(() => {
+      console.warn('[CALL] socket ticket mint outlived its attempt deadline - using the token');
+      return undefined;
+    }),
+  ]);
 }
 
 /** The mint round trip every socket shares; `tag` only prefixes the log lines. */
@@ -76,14 +96,17 @@ async function requestTicket(
   accessToken: string,
   payload: { deviceId: string } | { sock: 'mail' | 'call' },
   tag: string,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  budgetMs?: number
 ): Promise<string | undefined> {
   try {
     const res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(SOCKET_TICKET_REQUEST_CEILING_MS),
+      signal: AbortSignal.timeout(
+        Math.max(1, Math.min(SOCKET_TICKET_REQUEST_CEILING_MS, budgetMs ?? Infinity))
+      ),
     });
     if (!res.ok) {
       console.warn(

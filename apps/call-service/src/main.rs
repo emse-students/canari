@@ -4079,6 +4079,10 @@ mod tests {
                 .unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
+        assert!(
+            ledger.counted.lock().unwrap().is_empty(),
+            "a refused ticket is not counted"
+        );
     }
 
     #[tokio::test]
@@ -4111,6 +4115,7 @@ mod tests {
             decide(credential, Some(&ledger)).await.unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
+        assert!(ledger.counted.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -4144,6 +4149,8 @@ mod tests {
             decide(None, Some(&ledger)).await.unwrap_err(),
             StatusCode::UNAUTHORIZED
         );
+        // Neither refusal above (a ticket in the token slot, no credential) was counted.
+        assert_eq!(ledger.counted.lock().unwrap().len(), 1);
     }
 
     /// An empty room, as a first SFU Join creates it.

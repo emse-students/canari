@@ -1,5 +1,6 @@
 import {
   callSocketQuery,
+  withinDeadline,
   mintCallSocketTicket,
   mintMailRelayTicket,
   mintSocketTicket,
@@ -154,5 +155,24 @@ describe('callSocketQuery', () => {
   it('sends nothing when there is neither, leaving the cookie to authenticate', () => {
     expect(callSocketQuery(undefined, undefined)).toBe('');
     expect(callSocketQuery('', '')).toBe('');
+  });
+});
+
+describe('withinDeadline', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gives up on a promise that never settles once the deadline has passed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(
+      withinDeadline(new Promise<string>(() => {}), Promise.resolve())
+    ).resolves.toBeUndefined();
+  });
+
+  it('returns the value of a promise that settles before the deadline', async () => {
+    await expect(withinDeadline(Promise.resolve('t'), new Promise(() => {}))).resolves.toBe('t');
+  });
+
+  it('is the promise itself with no deadline', async () => {
+    await expect(withinDeadline(Promise.resolve('t'), undefined)).resolves.toBe('t');
   });
 });

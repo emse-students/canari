@@ -236,3 +236,32 @@ describe('the ES256 ticket contract (libs/contracts/socket-ticket-es256.json)', 
     );
   });
 });
+
+describe('the ES256 call ticket contract (libs/contracts/call-socket-ticket-es256.json)', () => {
+  const vector = JSON.parse(
+    readFileSync(
+      join(__dirname, '../../../../libs/contracts/call-socket-ticket-es256.json'),
+      'utf8'
+    )
+  );
+
+  it('verifies under its public key with the claims a call ticket carries: sock call, no dev', () => {
+    const publicKey = createPublicKey({
+      key: Buffer.from(vector.publicKeySpkiDerBase64, 'base64'),
+      format: 'der',
+      type: 'spki',
+    });
+    const claims = verifyAccessJwt<Record<string, unknown>>(
+      { publicKey, privateKey: null, legacy: null },
+      vector.ticket,
+      vector.expiresAt - 10
+    );
+    expect(claims).toMatchObject({
+      sub: vector.subject,
+      type: 'ws_ticket',
+      jti: vector.jti,
+      sock: 'call',
+    });
+    expect(claims).not.toHaveProperty('dev');
+  });
+});

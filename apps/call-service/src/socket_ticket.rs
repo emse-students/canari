@@ -20,8 +20,9 @@ use serde::Deserialize;
 pub const TICKET_KIND: &str = "ws_ticket";
 /// The `sock` of a ticket for `/api/call`.
 pub const AUDIENCE_CALL: &str = "call";
-/// Seconds a redeemed `jti` stays in the ledger: wider than the ticket's own 30 s life, for clock skew.
-const LEDGER_TTL_SECS: u64 = 180;
+/// Seconds a redeemed `jti` stays in the ledger BEYOND the ticket's own remaining life (`exp - now` on
+/// THIS process's clock): the entry therefore outlives the ticket whatever the skew with the minter.
+const LEDGER_MARGIN_SECS: u64 = 180;
 /// Seconds a day's counter is kept: 40 days, long enough to read a month and the week around it.
 const COUNTER_TTL_SECS: u64 = 40 * 24 * 3600;
 
@@ -124,7 +125,10 @@ pub async fn redeem(
         tracing::warn!("[call-ticket] refused: no jti, single use cannot be recorded");
         return Err(TicketRefusal::Invalid);
     };
-    match ledger.first_use(jti, LEDGER_TTL_SECS).await {
+    // The entry must outlive the ticket on THIS clock: a fixed ttl would let a clock running behind
+    // the minter's by more than the margin see the key expire while the ticket still passes `exp`.
+    let ttl = (claims.exp as u64).saturating_sub(now) + LEDGER_MARGIN_SECS;
+    match ledger.first_use(jti, ttl).await {
         Ok(true) => Ok(claims.sub),
         Ok(false) => {
             tracing::warn!("[call-ticket] refused: already redeemed");
@@ -261,14 +265,16 @@ mod tests {
     #[derive(Default)]
     struct MemLedger {
         seen: Mutex<HashSet<String>>,
+        ttls: Mutex<Vec<u64>>,
         down: bool,
     }
 
     impl TicketLedger for MemLedger {
-        async fn first_use(&self, jti: &str, _ttl: u64) -> Result<bool, String> {
+        async fn first_use(&self, jti: &str, ttl: u64) -> Result<bool, String> {
             if self.down {
                 return Err("down".into());
             }
+            self.ttls.lock().unwrap().push(ttl);
             Ok(self.seen.lock().unwrap().insert(jti.to_string()))
         }
     }
@@ -285,6 +291,60 @@ mod tests {
         assert_eq!(
             redeem(&t, &keys(), NOW, &ledger).await,
             Err(TicketRefusal::Replayed)
+        );
+    }
+
+    /// The single-use guarantee: the ledger entry outlives the ticket on this process's clock, so a
+    /// clock behind the minter's (a ticket that still looks valid for longer) cannot see the key
+    /// expire before the ticket does.
+    #[tokio::test]
+    async fn the_ledger_entry_outlives_the_ticket_whatever_the_clock_skew() {
+        let ledger = MemLedger::default();
+        let on_time = ticket_for(TICKET_KIND, AUDIENCE_CALL, "t1", NOW + 30);
+        let behind = ticket_for(TICKET_KIND, AUDIENCE_CALL, "t2", NOW + 900);
+        redeem(&on_time, &keys(), NOW, &ledger).await.unwrap();
+        redeem(&behind, &keys(), NOW, &ledger).await.unwrap();
+        assert_eq!(
+            *ledger.ttls.lock().unwrap(),
+            vec![30 + LEDGER_MARGIN_SECS, 900 + LEDGER_MARGIN_SECS]
+        );
+    }
+
+    /// The production path: a ticket signed ES256 as core-service's `signSocketTicket` writes it
+    /// (`libs/contracts/call-socket-ticket-es256.json`), redeemed once and only for the call socket.
+    #[tokio::test]
+    async fn an_es256_call_ticket_of_the_contract_redeems_once() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../libs/contracts/call-socket-ticket-es256.json"
+        );
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let keys = AccessKeys::parse(
+            Some(v["publicKeySpkiDerBase64"].as_str().unwrap()),
+            SECRET,
+            None,
+            false,
+            NOW,
+        )
+        .unwrap();
+        let token = v["ticket"].as_str().unwrap();
+        let at = v["expiresAt"].as_u64().unwrap() - 10;
+        let ledger = MemLedger::default();
+        assert_eq!(
+            redeem(token, &keys, at, &ledger).await.unwrap(),
+            v["subject"].as_str().unwrap()
+        );
+        assert_eq!(
+            redeem(token, &keys, at, &ledger).await,
+            Err(TicketRefusal::Replayed)
+        );
+        // Signed under the same key, a tampered body is refused: the signature is really checked.
+        let mut parts: Vec<&str> = token.split('.').collect();
+        parts[2] = "AAAA";
+        assert_eq!(
+            redeem(&parts.join("."), &keys, at, &MemLedger::default()).await,
+            Err(TicketRefusal::Invalid)
         );
     }
 

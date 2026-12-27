@@ -71,7 +71,9 @@ vi.mock('$lib/stores/notificationPreferences.svelte', () => ({
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: async () => 'session-token' }));
 // The mint is a network call of its own: the test serves it (and the real URL decision stays real).
-const ticketMint = vi.hoisted(() => ({ answer: 'call-ticket' as string | undefined }));
+const ticketMint = vi.hoisted(() => ({
+  answer: 'call-ticket' as string | undefined | Promise<string | undefined>,
+}));
 vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/mls-client/socketTicket')>()),
   mintCallSocketTicket: vi.fn(async () => ticketMint.answer),
@@ -4029,6 +4031,36 @@ describe('a network blip does not end the call', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(get(service.callState)).toBe('incall');
     expect(FakeSocket.instances).toHaveLength(4);
+  });
+
+  it('a mint that never answers cannot outlive the resume attempt: the attempt fails at its deadline and the ladder goes on', async () => {
+    const service = new CallService(fakeMls);
+    await connectedCaller(service);
+
+    FakeSocket.instances[0].drop();
+    ticketMint.answer = new Promise(() => {});
+    try {
+      const before = FakeSocket.instances.length;
+      await vi.advanceTimersByTimeAsync(resumeDelay(1));
+      await settle();
+      // The mint is still pending: no socket yet, and the call is not over.
+      expect(FakeSocket.instances).toHaveLength(before);
+      // At the attempt's own deadline the mint is given up (token fallback) and the attempt fails.
+      await vi.advanceTimersByTimeAsync(CALL_SIGNALLING_RESUME_TIMEOUT_MS);
+      // The socket the fallback opens has no time left: its own timer fails it at once.
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+      expect(get(service.callState)).toBe('incall');
+      expect(FakeSocket.instances.slice(before).every((s) => s.readyState === 3)).toBe(true);
+    } finally {
+      ticketMint.answer = 'call-ticket';
+    }
+    // The next attempt joins with the ladder as before: the call survives.
+    const ws = await resumeAttempt(FakeSocket.instances.length > 1 ? 2 : 1);
+    ws.open();
+    ws.deliver({ type: 'Joined', room_id: 'room-1', resume_token: 'resume-3' });
+    await settle();
+    expect(get(service.callState)).toBe('incall');
   });
 
   it('a path that NEVER connected still ends the call on ICE failed - there is nothing to restore', async () => {

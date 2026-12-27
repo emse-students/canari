@@ -24,7 +24,7 @@ The ticket replaces it: a credential that opens ONE upgrade and nothing else.
    demands an expected one of every verifier.
 3. **Redeem**: `/api/ws?device_id=...&ticket=...` (no `token`). The chat gateway (`socket_ticket.rs`)
    verifies it, checks `type`, that it has not passed `exp` (NO 60 s leeway: that is an access token's),
-   `sock == "ws"` and `dev == device_id`, and only then spends it: `SET canari:ws-ticket:<jti> 1 NX EX 180`
+   `sock == "ws"` and `dev == device_id`, and only then spends it: `SET canari:ws-ticket:<jti> 1 NX EX <exp - now + 180>`
    on the gateway's Redis. `nil` means already spent, so a replay is refused; an unreachable Redis refuses
    the upgrade with a 503 (single use cannot be proven, so it fails closed). A wrong-device attempt is
    refused BEFORE the spend, so a thief cannot burn the owner's ticket.
@@ -35,9 +35,13 @@ The ticket replaces it: a credential that opens ONE upgrade and nothing else.
 
 **Single use comes from durable state (the Redis key), never from a clock.** The 30 s expiry is only a
 CEILING on how long an unused ticket may wait, checked strictly (the verifier's 60 s leeway does not apply to
-a ticket). The ledger entry lives 180 s, which only has to outlive the ticket's own 30 s with a margin for
-clock skew between the minter and the gateway. If a clock is wrong a ticket lives a little longer or dies
-earlier; it is never usable twice. The cost of a wrong ceiling is one 401 and a new mint, never a replay.
+a ticket). The ledger entry lives the ticket's remaining life ON THE REDEEMER'S CLOCK plus 180 s
+(`EX = max(exp - now, 0) + 180`), so the key outlives the ticket whatever the skew with the minter: a clock
+behind the minter's sees the ticket valid for longer and the key lives just as much longer. The guarantee,
+exactly: a ticket the redeemer still judges unexpired is never redeemed twice while Redis keeps its keys (an
+eviction or a flush of the ledger, like an outage, is outside it; the outage fails closed). A clock that
+is wrong makes a ticket live a little longer or die earlier. The cost of a wrong ceiling is one 401 and a
+new mint, never a replay. The mail relay shares the gateway's `redeem`, so it has the same rule.
 
 ## The client (`frontend/src/lib/mls-client/socketTicket.ts`)
 
@@ -97,12 +101,16 @@ failed (one WARN); the native mail client talks TLS itself and opens no relay so
 `POST /api/auth/socket-ticket {"sock": "call"}` and the ticket carries NO `dev`: a ticket that names a device, or any
 other `sock`, is refused BEFORE the spend, so a chat or mail ticket opens no call socket and is not burnt. call-service has
 its own copy of the verifier (`decode_signed`, ported from the gateway) and its own ledger, `SET canari:call-ticket:<jti> 1
-NX EX 180` on `REDIS_URL`; with no Redis a ticket is a 503 (single use cannot be proven), as a down ledger is. Upgrades are
+NX EX <exp - now + 180>` on `REDIS_URL`; with no Redis a ticket is a 503 (single use cannot be proven), as a down ledger is. **Redis is now a hard dependency of the call socket too**: an outage gives a 503 to every client that minted, as for `/api/ws`. Upgrades are
 counted under `canari:call-credential:<ticket|query_token|cookie>:<YYYY-MM-DD>` (its own family, so it never inflates
 `/api/ws`). The client (`callSocketQuery`, `mintCallSocketTicket`) mints at every open and resume of the signalling
 socket and sends the ticket, the query token only when the mint failed (one WARN). nginx drops the whole query of
-`/api/call` from the access log (`/api/calls/...`, the REST routes, keep theirs). **A skewed rollout** is the chat
-socket's: call-service and core-service ship BEFORE a client that mints, or the call socket answers 401 to a ticket.
+`/api/call` from the access log (`/api/calls/...`, the REST routes, keep theirs). **Rollout invariant:** call-service must be at
+least as new as core-service. An OLD core refuses `sock: "call"` with a 400 and the client falls back to the token;
+only a NEW core with an OLD call-service gives a 401 (it does not read `?ticket=`). A resume attempt has ONE deadline
+for the mint, the open and the join (`withinDeadline`): a mint that never answers falls back to the token at the
+attempt's own deadline and never extends it. The ES256 wire shape is pinned by
+`libs/contracts/call-socket-ticket-es256.json`, read by the core spec and the call-service test.
 
 ## What is not built yet
 

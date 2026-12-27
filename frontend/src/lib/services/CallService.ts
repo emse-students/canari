@@ -43,7 +43,11 @@ import {
   whenMlsReady,
 } from '$lib/composables/session/mlsReadiness';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
-import { callSocketQuery, mintCallSocketTicket } from '$lib/mls-client/socketTicket';
+import {
+  callSocketQuery,
+  mintCallSocketTicket,
+  withinDeadline,
+} from '$lib/mls-client/socketTicket';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import {
   CallGroupSessionEndedError,
@@ -3267,6 +3271,28 @@ export class CallService {
       m === 'https:' ? 'wss:' : 'ws:'
     );
 
+    // A resume attempt has ONE deadline for the mint, the open AND the join. Its timer starts HERE,
+    // before anything awaits, so a slow mint eats the attempt's own time and never extends it.
+    let attemptExpired = false;
+    let onAttemptExpired: (() => void) | undefined;
+    const attemptTimer =
+      attemptTimeoutMs === undefined
+        ? undefined
+        : window.setTimeout(() => {
+            attemptExpired = true;
+            onAttemptExpired?.();
+          }, attemptTimeoutMs);
+    const expired =
+      attemptTimeoutMs === undefined
+        ? undefined
+        : new Promise<void>((resolve) => {
+            const prior = onAttemptExpired;
+            onAttemptExpired = () => {
+              prior?.();
+              resolve();
+            };
+          });
+
     // A single-use ticket INSTEAD of the access token in the URL (docs/wiki/services/socket-ticket.md):
     // the mint success sends the ticket, a failed mint (one WARN from the mint) the query token as
     // before, and no token at all leaves the canari_ws_token cookie (same-origin web) to authenticate.
@@ -3274,14 +3300,22 @@ export class CallService {
     let query = '';
     try {
       const token = await getToken();
-      query = callSocketQuery(token ? await mintCallSocketTicket(token) : undefined, token);
+      const ticket = token
+        ? await withinDeadline(mintCallSocketTicket(token, fetch, attemptTimeoutMs), expired)
+        : undefined;
+      query = callSocketQuery(ticket, token);
     } catch {
       appendLog('[Call] signalling WS: no in-memory token, relying on canari_ws_token cookie');
     }
     // The call may have ended during that await (a hangup, a resume racing one, or the ended
     // summary - where the room id still matches): opening a socket now would seat a device in a
     // call that is already over.
-    this.assertSetupLive(seq, 'before the signalling socket');
+    try {
+      this.assertSetupLive(seq, 'before the signalling socket');
+    } catch (e) {
+      window.clearTimeout(attemptTimer);
+      throw e;
+    }
 
     const wsUrl = `${wsBase}/api/call${query}`;
     appendLog(
@@ -3309,7 +3343,7 @@ export class CallService {
 
       // A resume attempt has ONE deadline for open AND Joined (a socket stuck CONNECTING on a
       // black-holed network must not outlast the relay's seat grace); a first join keeps the two.
-      const connectTimeout = window.setTimeout(() => {
+      const failOnTimeout = () => {
         fail(
           new Error(
             attemptTimeoutMs === undefined
@@ -3318,7 +3352,14 @@ export class CallService {
           )
         );
         ws.close();
-      }, attemptTimeoutMs ?? 15_000);
+      };
+      // A first join keeps its own 15 s; a resume IS the attempt timer started above (already
+      // expired when the mint ate the whole budget).
+      const connectTimeout = attemptTimer ?? window.setTimeout(failOnTimeout, 15_000);
+      if (attemptTimer !== undefined) {
+        onAttemptExpired = failOnTimeout;
+        if (attemptExpired) failOnTimeout();
+      }
 
       let joinTimeout = 0;
 
