@@ -28,15 +28,15 @@ roster change and the leaver's leaf goes at their next connection (`strayLeaves.
 the owed exit carries the notice and its replay sends it before the server step, or the exit
 replay produces the notice. RM-8 names the line as expected, in that row only, until then. The
 online cousin of this is the GRP-6 entry below (a 403 race), whose fix is ordering.
-Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11.
+Re-read 2026-11-11: still real - `pendingGroupExits.ts` carries no notice. Re-read again 2026-12-11. **Not built in 1.12.6, and why:** the notice is an MLS application frame, so carrying it means encrypting it BEFORE the local state is dropped and sending that ciphertext later into an epoch the others may have left (or committing the leaver's state to keep it); that is an MLS design change for the deep review, not an offline-queue edit.
 
-### P3 - offline polish: composer images and comment media are not in a draft (2026-11-30)
+### P3 - offline polish: a GIF or an image of a comment is not in its draft (2026-11-30)
 
-**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 15, 20, 24). Small, and none
-loses what a member typed: the post composer's images before "Publier" are not in its draft (held in
-memory, `postComposerDraft.ts`), nor is a GIF or an image of a comment. A fix keeps the picked files as
-blobs on the device (the publish queue's store) and restores them with the text. (The forms builder's
-reconnect trigger is now `connectivity.onReconnect`, 1.12.6.)
+**Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 20, 24). Small, and none
+loses what a member typed: a GIF or an image of a comment is not in the comment's draft. The new-post
+composer's media ARE (1.12.6, `posts/composerMediaStore.ts`, [offline](../offline.md)); a comment's
+need the same store keyed per post. (The forms builder's reconnect trigger is now
+`connectivity.onReconnect`, 1.12.6.)
 
 ### P3 - what the offline cold start fix still leaves open (Mi 9T, `v1.2.9-alpha.1`, 2026-10-15; re-read 2026-11-11)
 
@@ -57,6 +57,6 @@ Reading owed (prose, on the first alpha holding the post and bio writes): on the
 
 Reading owed (prose, on the first alpha holding the event edit): on the Mi 9T in airplane mode, edit the title of an event of an association agenda, save ("Modification conservee" shown), kill the app, reconnect, and see the server hold the new title; then do it as a member who lost the right meanwhile and see the toast naming the event.
 
-Reading owed (prose, on the first alpha holding the event and role-history deletes): on the Mi 9T in airplane mode, delete an event in the agenda (it stays, labelled "suppression en attente") and a role-history entry on the profile, kill the app, reconnect, and see both gone on the server. Then repeat on an event that gets a registration from another account while the phone is offline: the delete must be refused with the "changed while you were offline" toast and the event must stay.
+Reading owed (prose, on the first alpha holding the composer media copy): on the Mi 9T, pick two photos in the new-post composer without publishing, kill the app, reopen the composer and see the text and both photos back ("Brouillon restauré (texte, options et médias)"); then publish and kill again and see none come back.
 
-Follow-up: `event-delete-base.ts` and `event-edit-base.ts` still each hold their own title/description/date/kind comparison (the minute helper is shared); fold the comparison into one module with the two codes kept (`EVENT_EDIT_STALE`, `EVENT_DELETE_STALE`).
+Reading owed (prose, on the first alpha holding the event and role-history deletes): on the Mi 9T in airplane mode, delete an event in the agenda (it stays, labelled "suppression en attente") and a role-history entry on the profile, kill the app, reconnect, and see both gone on the server. Then repeat on an event that gets a registration from another account while the phone is offline: the delete must be refused with the "changed while you were offline" toast and the event must stay.

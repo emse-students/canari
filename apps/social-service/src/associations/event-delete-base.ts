@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ConflictException, Logger } from '@nestjs/common';
-import { minute } from './event-edit-base';
+import { staleEventFields } from './event-base-compare';
 import type { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
 
 const logger = new Logger('EventDeleteBase');
@@ -86,17 +86,7 @@ export function assertEventDeleteBase(
   currentMarker: string
 ): void {
   if (!base) return;
-  const stale: string[] = [];
-  if ((ev.title ?? '').trim() !== base.title.trim()) stale.push('title');
-  if (
-    base.description !== undefined &&
-    (ev.description ?? '').trim() !== (base.description ?? '').trim()
-  ) {
-    stale.push('description');
-  }
-  if (minute(ev.startsAt) !== minute(base.startsAt)) stale.push('startsAt');
-  if (base.endsAt !== undefined && minute(ev.endsAt) !== minute(base.endsAt)) stale.push('endsAt');
-  if (base.kind !== undefined && ev.kind !== base.kind) stale.push('kind');
+  const stale = staleEventFields(ev, base, true);
   // An empty marker (an event read from a server that served none) never equals a computed one.
   if (base.marker !== currentMarker) stale.push('registrations-or-sessions');
   if (stale.length === 0) return;
