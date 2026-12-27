@@ -700,6 +700,15 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
       carriedText: 'Texte A',
     });
     const platformAdmin = { userId: 'platform-admin', isGlobalAdmin: true } as never;
+    // The second reporter files while the version is still shown with its plaintext: a report names a
+    // version, and a nickname report is refused once the plaintext is gone (`assertReportableNickname`).
+    const b = await moderation.createReport({
+      reporterId: BLOCKER,
+      contentType: 'nickname',
+      contentId: v.reportSubject,
+      reason: 'harassment',
+      carriedText: 'Texte B',
+    });
     // The server holds the plaintext: its word, labelled so.
     expect((await service.listReports(WS, MODB)).find((r) => r.reportId === a.id)).toMatchObject({
       nickname: 'Texte serveur',
@@ -712,13 +721,6 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     expect((await service.listReports(WS, MODB)).find((r) => r.reportId === a.id)).toMatchObject({
       nickname: 'Texte A',
       textSource: 'reporter',
-    });
-    const b = await moderation.createReport({
-      reporterId: BLOCKER,
-      contentType: 'nickname',
-      contentId: v.reportSubject,
-      reason: 'harassment',
-      carriedText: 'Texte B',
     });
     const queue = await moderation.listAllReports(platformAdmin);
     for (const id of [a.id, b.id]) {
