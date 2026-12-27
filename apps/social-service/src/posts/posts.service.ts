@@ -99,6 +99,7 @@ import {
   FOR_YOU_WINDOW_DAYS,
   FOR_YOU_WINDOW_MAX,
   forYouBandSql,
+  seenUpToSql,
   forYouInstantTextSql,
   forYouScoreSql,
   forYouSlice,
@@ -162,6 +163,8 @@ interface RankedArm {
   suggestedIds: () => Promise<string[]>;
   /** Pour toi: the bands (`forYouBandSql`) come before the score; CanaReels has none. */
   banded: boolean;
+  /** The reader, whose seen-up-to date places the first band (read in the ranking's own statement); null for none. */
+  viewerId: string | null;
 }
 import {
   postVisibilityReasonsSql,
@@ -2653,6 +2656,7 @@ export class PostsService {
                   { peopleOnly: true }
                 ),
               banded: true,
+              viewerId: viewerUserId ?? null,
             }
           : {
               // CanaReels: every reel the reader may see (the `reels` arm's set), ranked.
@@ -2662,6 +2666,7 @@ export class PostsService {
               blockedIds,
               suggestedIds: () => Promise.resolve([]),
               banded: false,
+              viewerId: viewerUserId ?? null,
             };
       return this.listRankedRows(params, arm);
     }
@@ -2996,7 +3001,7 @@ export class PostsService {
        )
        SELECT ranked.id::text AS id, ${forYouInstantTextSql('ranked.at')} AS at, ranked.suggested
          FROM ranked
-        ORDER BY ${arm.banded ? `${forYouBandSql('ranked.suggested', 'ranked.at', asOf)},` : ''}
+        ORDER BY ${arm.banded ? `${forYouBandSql('ranked.suggested', 'ranked.at', asOf, seenUpToSql(`${bind(arm.viewerId)}::varchar`))},` : ''}
                  ${forYouScoreSql('ranked.engaged', 'ranked.at', asOf)} DESC, ranked.at DESC, ranked.id DESC`,
       values
     );

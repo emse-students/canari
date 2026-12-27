@@ -35,7 +35,7 @@ import {
 } from '$lib/services/ChannelService';
 import { isGraineReady, requireGraineRuntime } from './runtime';
 import { pendingStateIntents } from './stateIntentJournal';
-import { stateChannelIdOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import {
   setStateIntentEndedListener,
   writeStateRecord,
@@ -83,7 +83,7 @@ const EMPTY_REPORT: StateHealReport = {
   stoppedBecause: null,
 };
 
-const holdsRecord = (answer: StateRecordsAnswer, scope: StateScope): boolean =>
+const holdsRecord = (answer: StateRecordsAnswer, scope: NameStateScope): boolean =>
   answer.records.some((r) =>
     scope.kind === 'salon'
       ? r.kind === 'salon' && r.channelId?.toLowerCase() === scope.channelId
@@ -94,21 +94,24 @@ const holdsRecord = (answer: StateRecordsAnswer, scope: StateScope): boolean =>
  * The scopes the list answer reports WITHOUT a current record, in a fixed order (the community, the
  * roles, then each salon by id): what the heal may seal, and nothing else. Pure.
  */
-export function missingStateScopes(workspaceId: string, answer: StateRecordsAnswer): StateScope[] {
+export function missingStateScopes(
+  workspaceId: string,
+  answer: StateRecordsAnswer
+): NameStateScope[] {
   const id = workspaceId.toLowerCase();
-  const scopes: StateScope[] = [
+  const scopes: NameStateScope[] = [
     { kind: 'community', workspaceId: id },
     { kind: 'roles', workspaceId: id },
     ...Object.keys(answer.plainRevs?.salons ?? {})
       .map((c) => c.toLowerCase())
       .sort()
-      .map((channelId): StateScope => ({ kind: 'salon', channelId })),
+      .map((channelId): NameStateScope => ({ kind: 'salon', channelId })),
   ];
   return scopes.filter((scope) => !holdsRecord(answer, scope));
 }
 
 /** The plaintext revision the answer reports for a scope, or null when it reports none. */
-function revisionOf(answer: StateRecordsAnswer, scope: StateScope): number | null {
+function revisionOf(answer: StateRecordsAnswer, scope: NameStateScope): number | null {
   const revs = answer.plainRevs;
   if (!revs) return null;
   const value =
@@ -125,7 +128,7 @@ function revisionOf(answer: StateRecordsAnswer, scope: StateScope): number | nul
 /** The content the server serves for a scope, from ONE detail read, or null when it serves none. */
 function plaintextOf(
   detail: WorkspaceDetailDto,
-  scope: StateScope
+  scope: NameStateScope
 ): StateWriteRequest['content'] | null {
   if (scope.kind === 'community') {
     const { name, slug } = detail.workspace ?? ({} as Partial<WorkspaceDetailDto['workspace']>);

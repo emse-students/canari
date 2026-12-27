@@ -1528,6 +1528,8 @@ unanswerable.
 
 #### The Linux desktop build is SUSPENDED, not lost (2026-09-03)
 
+**Superseded for 1.12.6: `desktop.yml` is back, for all three desktop platforms** (a `workflow_call` library called by the `desktop` job of `release.yml`, nothing waiting for it) - [desktop-app](desktop-app.md). The history below stays because its guards are live.
+
 `appimage-release.yml` was deleted on the owner's decision - _"il n'y a actuellement aucune
 perspective de ce cote la"_. It worked: it built and attached a `.AppImage` to every release, and it
 carried the same baked-origin assertion the store bundles do. Nothing was broken about it; there is
@@ -4167,6 +4169,8 @@ reports neither `RUSTSEC-2026-0387` nor the `rsa` Marvin advisory (`RUSTSEC-2023
 no ignore at all; call-service keeps `-0387` on its webrtc dtls edge alone.
 
 `RUSTSEC-2026-0620` (curve25519-dalek, AVX-512 backend bug, 2026-11-29) turned all four trees red. The 5.0.0 copies (jsonwebtoken, webrtc) take the lockfile bump to 5.1.0. The 4.1.3 copy (ed25519-dalek 2 / x25519-dalek 2, in call-service, mls-wasm and src-tauri) has no fix and is ignored there: in 4.0.0-4.1.3 the backend is selected only on a nightly compiler, and every build uses stable (`rust-toolchain.toml` pins it for mls-wasm and src-tauri; the call-service Docker build copies only `apps/call-service`, so it uses the image's stable compiler, `rust:slim-bookworm`). call-service reaches 4.1.3 only through x25519-dalek (dtls), the x-only path the advisory says is unaffected. Lifted by ed25519-dalek / x25519-dalek on curve25519-dalek 5.
+
+`RUSTSEC-2026-0724` (zbus 5.19.0, a D-Bus message with an unknown header field cuts the program off the bus, 2026-12-26) turned src-tauri red. No 5.x fix exists; the copy comes in through tauri-plugin-opener 2.7.3 and, via notify-rust 4.18.2, tauri-plugin-notification 2.8.0. It is ignored in `frontend/src-tauri/.cargo/audit.toml`: Linux desktop only, and the bus is the user's own session bus, so the worst case is losing notifications and "reveal in file manager" until restart. Lifted by those two plugins on zbus 6.
 
 `RUSTSEC-2026-0441` (pin-utils, an "unmaintained" status warning only, 2026-11-09) is ignored in call-service on the same webrtc 0.17 edge (webrtc-util -> nix 0.26.4 -> pin-utils): no lockfile bump drops it, the webrtc 0.21 port does; re-examine by then or 2027-01-31.
 

@@ -74,6 +74,7 @@ import {
   runErasureStatements,
 } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { applyReportCarryMigration } from '../common/testing/report-carry.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 /** The usage dashboard's daily count (`usage/usage-activity.ts`): the metrics it was told of. */
@@ -566,6 +567,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(CHAT_REPLAY);
     await q(ENDED_BY_ASSOCIATION);
     await q(ENDED_BY_ASSOCIATION);
+    await q(`CREATE TABLE IF NOT EXISTS channel_members ("nicknameSetAt" timestamptz)`);
+    await applyReportCarryMigration({ query: (sql) => q(sql) });
     process.env.LIVE_ENABLED = 'true';
     process.env[LIVE_KEY_ENCRYPTION_SECRET_ENV] = KEY_SECRET;
   });

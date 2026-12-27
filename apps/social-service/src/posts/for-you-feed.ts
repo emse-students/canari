@@ -82,21 +82,48 @@ export function forYouScoreSql(engaged: string, at: string, asOf: string): strin
 }
 
 /**
- * Pour toi's LEAD (owner, 2026-11-10): a followed person's post placed less than this many hours
- * before `asOf` always comes first. "Not yet seen" was asked too, and the estate keeps no durable,
- * cheap fact of what a reader has seen - so the age alone decides, and no clock stands in for it.
+ * Pour toi's LEAD when the reader has NO "seen up to" date yet (a new account, or one that never
+ * opened the feed since the date existed): a followed person's post placed less than this many hours
+ * before `asOf` comes first. Once the reader has a date ({@link seenUpToSql}), the date decides and
+ * this window is no longer asked (owner, 2026-11-10, decision B: "a followed post not yet seen").
  */
 export const FOR_YOU_LEAD_HOURS = 48;
 
 /**
- * POUR TOI'S BANDS, before the score (owner, 2026-11-10): 0 - a followed post placed within
- * {@link FOR_YOU_LEAD_HOURS} of `asOf`; 1 - a suggestion; 2 - every other followed post of the
- * window. The score orders each band. The product principle behind it: the reader finds what the
+ * How far back the first band reaches, in days before `asOf`, WHATEVER the reader's seen-up-to date
+ * (owner, 2026-12-27). After a long absence (holidays) every post since the date is "unseen", and the
+ * band would be hundreds of old posts before the first recommended one. A post older than this stays
+ * in the feed and is ranked normally (band 2). The ONE place this limit is spelled: {@link forYouBandSql}.
+ */
+export const FOR_YOU_BAND_MAX_AGE_DAYS = 7;
+
+/**
+ * THE READER'S "SEEN UP TO" DATE as a SQL scalar: the one `user_seen_up_to` row of `viewer` (a bound
+ * parameter), NULL when the reader has none. The ONE read both the band below and the route
+ * (`seen-up-to.controller.ts`) go through, so the screen and the ranking cannot disagree.
+ */
+export function seenUpToSql(viewer: string): string {
+  return `(SELECT "seenUpTo" FROM user_seen_up_to WHERE "userId" = ${viewer})`;
+}
+
+/**
+ * POUR TOI'S BANDS, before the score (owner, 2026-11-10): 0 - a followed post placed AFTER the
+ * reader's seen-up-to date (`seenUpTo`, a `timestamptz` SQL expression; with no date, a post within
+ * {@link FOR_YOU_LEAD_HOURS} of `asOf`); 1 - a suggestion; 2 - every other followed post of the
+ * window. Band 0 never reaches back further than {@link FOR_YOU_BAND_MAX_AGE_DAYS} days before `asOf`.
+ * The score orders each band. The product principle behind it: the reader finds what the
  * people they follow just published before anything else (docs/wiki/engagement.md, first section).
  */
-export function forYouBandSql(suggested: string, at: string, asOf: string): string {
+export function forYouBandSql(
+  suggested: string,
+  at: string,
+  asOf: string,
+  seenUpTo: string
+): string {
   return `(CASE WHEN ${suggested} THEN 1
-               WHEN ${at} >= ${asOf} - make_interval(hours => ${FOR_YOU_LEAD_HOURS}) THEN 0
+               WHEN ${at} > GREATEST(
+                 COALESCE(${seenUpTo}, ${asOf} - make_interval(hours => ${FOR_YOU_LEAD_HOURS})),
+                 ${asOf} - make_interval(days => ${FOR_YOU_BAND_MAX_AGE_DAYS})) THEN 0
                ELSE 2 END)`;
 }
 

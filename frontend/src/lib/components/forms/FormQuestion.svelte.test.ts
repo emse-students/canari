@@ -56,6 +56,22 @@ const choice = (type: string): FormItem => ({
 });
 
 describe('FormQuestion', () => {
+  // A MENU PER GUEST (`guestMenu.ts`): one pick per seat, the answer a list as long as the seats.
+  it('keeps a menu-per-guest answer as long as the seats, one pick each', () => {
+    const item = { ...choice('dropdown'), quotaPerGuest: true };
+    const three = render(item, '', { seatLabels: ['You', 'Ada', 'Bob'] });
+    expect(three.state.value).toEqual(['', '', '']);
+    expect(three.target.querySelector('[data-testid="guest-menu"]')).not.toBeNull();
+    const kept = render(item, ['a', 'b', 'a'], { seatLabels: ['You', 'Ada'] });
+    expect(kept.state.value).toEqual(['a', 'b']);
+  });
+
+  it('draws a marked question as an ordinary single choice when the page gives no seats', () => {
+    const plain = render({ ...choice('single_choice'), quotaPerGuest: true }, '');
+    expect(plain.target.querySelector('[data-testid="guest-menu"]')).toBeNull();
+    expect(plain.state.value).toBe('');
+  });
+
   it('hands a typed answer back to the page', () => {
     const { target, state } = render(
       { id: 'q', label: 'Nom', required: true, type: 'short_text' },

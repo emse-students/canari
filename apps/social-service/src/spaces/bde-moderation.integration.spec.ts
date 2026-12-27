@@ -29,6 +29,7 @@ import {
 } from '../moderation/moderation-journal';
 import { ERASURE_STATEMENTS, erasureParams } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { applyReportCarryMigration } from '../common/testing/report-carry.it-fixture';
 import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
@@ -312,6 +313,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     }
     await client.query(migration('071_spaces.sql'));
     await client.query(migration('072_drop_is_bde.sql'));
+    // The report entity names carriedText (migration 259) in every SELECT it builds.
+    await applyReportCarryMigration(client);
     await client.query(`DELETE FROM association_audiences`);
     const rules: [string, string | null, string][] = [
       [A.bdeSe, 'ICM', 'saint-etienne'],

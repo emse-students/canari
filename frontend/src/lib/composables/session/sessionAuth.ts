@@ -2934,6 +2934,9 @@ export async function loginImpl(
      * sweep, reconciliation - stays where it was, below the restore, because it reasons about the
      * conversations this device holds and must not run before they are loaded.
      */
+    // THE OWED COMMUNITY PURGES ARE NOT SETTLED HERE: they need the server's membership listing, and
+    // boot never waits on the network for a cleanup. `useChannelWorkspaces` settles them against its
+    // own authoritative listing (`settleOwedCommunityForgets`).
     await mlsService.markInboundReady();
     stopIfSignedOut('inbound-ready');
 

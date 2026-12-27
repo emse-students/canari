@@ -93,6 +93,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'engagement_push_days.userId': { action: 'delete' },
   'campus_trend_weeks.userId': { action: 'delete' },
   'user_activity_settings.userId': { action: 'delete' },
+  // The feed's "seen up to" date (migration 258): theirs alone.
+  'user_seen_up_to.userId': { action: 'delete' },
   'post_engagement_notices.recipientId': { action: 'delete' },
   // The member's birthday and visibility (migration 148), and when they last set a date.
   'profile_birthdays.userId': { action: 'delete' },
@@ -912,6 +914,8 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'user_activity_settings',
     sql: `DELETE FROM user_activity_settings WHERE "userId" = $1`,
   },
+  // The feed's "seen up to" date (migration 258): one instant, the person's own row.
+  { label: 'user_seen_up_to', sql: `DELETE FROM user_seen_up_to WHERE "userId" = $1` },
   {
     label: 'post_engagement_notices',
     sql: `DELETE FROM post_engagement_notices WHERE "recipientId" = $1`,

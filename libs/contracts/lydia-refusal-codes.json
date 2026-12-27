@@ -3,6 +3,7 @@
   "core": {
     "businessNotValidated": "LYDIA_BUSINESS_NOT_VALIDATED",
     "businessBlocked": "LYDIA_BUSINESS_BLOCKED",
+    "businessKeyInvalid": "LYDIA_BUSINESS_KEY_INVALID",
     "providerUnknown": "LYDIA_PROVIDER_UNKNOWN",
     "signatureRefused": "LYDIA_SIGNATURE_REFUSED",
     "cashierPermissionsInvalid": "LYDIA_CASHIER_PERMISSIONS_INVALID",
@@ -26,6 +27,7 @@
   "social": {
     "paymentsNotActivated": "PAYMENTS_NOT_ACTIVATED",
     "paymentsBlocked": "PAYMENTS_BLOCKED",
+    "paymentsCredentialsInvalid": "PAYMENTS_CREDENTIALS_INVALID",
     "enrolmentInFlight": "LYDIA_ENROLMENT_IN_FLIGHT",
     "enrolmentPending": "LYDIA_ENROLMENT_PENDING",
     "businessPendingValidation": "LYDIA_BUSINESS_PENDING_VALIDATION",

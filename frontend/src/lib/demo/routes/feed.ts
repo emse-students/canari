@@ -36,6 +36,12 @@ get<PostEntity[]>('/api/posts', () => DEMO_POSTS);
 get<PostNotification[]>('/api/posts/notifications', () => []);
 get<PostEntity[]>('/api/posts/scheduled-to-edit', () => []);
 get<OwnBirthdayState>('/api/posts/me/birthday', () => ({ birthday: null, changeOpensOn: null }));
+// "Seen up to": the demo account has no date yet; a write is echoed (the feed page asks at mount).
+any<{ seenUpTo: number | null }>('/api/posts/me/seen-up-to', (req) =>
+  req.method === 'PUT'
+    ? { seenUpTo: (req.body as { seenUpTo: number }).seenUpTo }
+    : { seenUpTo: null }
+);
 get<PostEntity | undefined>('/api/posts/:id', (_req, { id }) =>
   DEMO_POSTS.find((p) => p.id === id)
 );

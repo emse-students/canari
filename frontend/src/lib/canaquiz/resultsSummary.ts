@@ -45,7 +45,7 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
         .filter(Boolean)
         .join(' · '),
     });
-    if (r.kind === 'typed_answer') {
+    if (r.kind === 'typed_answer' || r.kind === 'word_cloud') {
       for (const t of r.typed ?? []) lines.push({ text: `${t.text} (${t.count})` });
       if (r.typedHidden) lines.push({ text: labels.typedHidden(r.typedHidden) });
     } else if (r.kind === 'slider') {

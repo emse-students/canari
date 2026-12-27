@@ -135,6 +135,8 @@ const RAW_TABLES = [
   'campus_trend_weeks',
   // Migration 159 (engagement WP-9): the activity setting and the told-once ledger.
   'user_activity_settings',
+  // Migration 258: the feed's "seen up to" date, erased with the account.
+  'user_seen_up_to',
   'post_engagement_notices',
   // Migration 190's month calendars (docs/wiki/frontend/modules/calendar.md): a space, a month, its
   // settings and media references (an id and its key) - no account; they go with their space.

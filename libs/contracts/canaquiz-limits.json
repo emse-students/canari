@@ -1,5 +1,5 @@
 {
-  "description": "The bounds of a CanaQuiz and of its questions, and the typed codes its authoring routes refuse with (docs/wiki/frontend/modules/canaquiz.md). social-service enforces them (apps/social-service/src/canaquiz/canaquiz.constants.ts, canaquiz-question.ts) and the editor announces them before anyone saves (frontend/src/lib/canaquiz/limits.ts, validate.ts). Each side's spec asserts its constants equal these, so the two cannot drift apart; canaquiz-question.cases.json holds the questions both validators must judge the same way. `pointsSteps` are the values a scored question is worth (0, 1,000 or 2,000, chosen by its creator); `scoredKinds` earn them and `unscoredKinds` are always worth 0. Seven kinds are built (ordering and slider since slice 4); the others of the design are added by their own migration, widening the kind CHECK.",
+  "description": "The bounds of a CanaQuiz and of its questions, and the typed codes its authoring routes refuse with (docs/wiki/frontend/modules/canaquiz.md). social-service enforces them (apps/social-service/src/canaquiz/canaquiz.constants.ts, canaquiz-question.ts) and the editor announces them before anyone saves (frontend/src/lib/canaquiz/limits.ts, validate.ts). Each side's spec asserts its constants equal these, so the two cannot drift apart; canaquiz-question.cases.json holds the questions both validators must judge the same way. `pointsSteps` are the values a scored question is worth (0, 1,000 or 2,000, chosen by its creator); `scoredKinds` earn them and `unscoredKinds` are always worth 0. Eight kinds are built (ordering, slider and word_cloud since slice 4); the others of the design are added by their own migration, widening the kind CHECK.",
   "maxQuestions": 100,
   "maxTitleLength": 120,
   "maxDescriptionLength": 500,
@@ -18,7 +18,7 @@
   "defaultTimeLimitSec": 20,
   "pointsSteps": [0, 1000, 2000],
   "scoredKinds": ["multiple_choice", "true_false", "typed_answer", "ordering", "slider"],
-  "unscoredKinds": ["poll", "slide"],
+  "unscoredKinds": ["poll", "word_cloud", "slide"],
   "codes": {
     "invalid": "CANAQUIZ_INVALID",
     "associationNotYours": "CANAQUIZ_ASSOCIATION_NOT_YOURS",

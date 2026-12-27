@@ -2,13 +2,14 @@
 
 target: 1.12.6
 
-Owner, 2026-12-16 ([decision](../decisions/2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)): nicknames are sealed too, in a second step, after the community, salon and roles names.
+Owner, 2026-12-16 ([decision](../decisions/2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)): nicknames are sealed too, in a second step, after the community, salon and roles names. Design and every decision: [sealed nicknames](../protocols/sealed-nicknames.md), [decision](../decisions/2026-12-27/sealed-nicknames-record-per-member-and-the-report-carries-the-text.md).
 
-A nickname is edited by the member it names AND by a moderator, is dated by the server for ordering,
-and a report makes a moderator read its text on the SERVER (`community-nicknames.service.ts`,
-`ReportedNickname`). So the step must: seal the nickname as a state record on the community group; make a
-REPORT CARRY the nickname concerned (the reporter's device opens it and sends the text with the report),
-so moderation keeps working with the server holding only ciphertext; keep the server's ordering on a
-clear revision column; and leave the plaintext in place until its readers moved, as the names do. It
-starts only once the names' E2 readers have shipped. Design in
-[sealed-names](../protocols/sealed-names-slice-e1-design.md).
+**Built (N1, 2026-12-27):** the device understands the record (`state1:nickname:<workspace>:<member>`, its body, `NameStateScope`), the clear revision column (`channel_members."nicknameRev"`, migration 259, served as `rev`), and a nickname REPORT carries the text its reporter's device shows (`content_reports."carriedText"`, served to a community's moderators and the platform queue only once the plaintext is gone, cleared with the report and with its version). Nothing sealed is written yet. The integration spec of the carry runs against PostgreSQL in CI only (not run on the builder's machine, whose Docker would not start).
+
+**Left, in the names' order ([the steps](../protocols/sealed-nicknames.md#the-order-of-the-steps-the-names-order-the-same-reasons)):**
+
+- **N2, the table and the writers, OFF:** `sealed_nickname_records` (own table, `memberId` cascade, `isReset` clear column, pending then confirm, counter floor, an erased minter anonymised), its switch `SEALED_NICKNAME_WRITER_ENABLED`, the device writers; on only once `minClientVersion` carries N1 (the first release holding this PR).
+- **N3, the readers move to the device** (list, the `workspace.updated` event, the moderators' comparison of a carried text with the opened record); the plaintext stays written.
+- **N4 with the names' E3 and E4:** the server stops serving the plaintext nickname, then a held migration nulls it, one stable later; counts read on dev first.
+
+**Design point for N4 (found 2026-12-27):** `ModerationService.assertReportableNickname` keeps `m.nickname IS NOT NULL` in its WHERE. Once the server holds no plaintext that test is false for every version, so EVERY nickname report would be refused with the 404 `CONTENT_NOT_FOUND`. At that step it must become a check that tells a SEALED version (plaintext gone, a sealed record or a revision above zero stands) from a CLEARED one (a member's own clear also stamps `nicknameSetAt`, so a fabricated subject naming it must stay refused). The rest of the report path is already keyed on the version, not the plaintext (`nicknameReportVersionShownSql`). The community-nicknames integration spec files its second reporter while the plaintext is still shown for exactly this reason: extend it with a report filed after the plaintext is dropped when the check changes.

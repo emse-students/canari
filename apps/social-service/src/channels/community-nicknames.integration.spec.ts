@@ -42,6 +42,11 @@ const migration = readFileSync(
   join(__dirname, '..', 'migrations', '149_community_nicknames.sql'),
   'utf8'
 );
+/** Migration 259: the nickname's clear revision and the text a nickname report carries. */
+const revisionMigration = readFileSync(
+  join(__dirname, '..', 'migrations', '259_community_nickname_revision_and_report_carry.sql'),
+  'utf8'
+);
 
 const WS = '00000000-0000-4000-8000-0000000001a1';
 const MOD_ROLE = '00000000-0000-4000-8000-0000000001b1';
@@ -52,6 +57,8 @@ const MEMBER = 'member';
 const TARGET = 'target';
 const BLOCKER = 'blocker';
 const OUTSIDER = 'outsider';
+/** A member the migration-259 tests use: an earlier test removes TARGET with its row. */
+const NAMED = 'named-member';
 
 maybe('community nicknames against PostgreSQL (migration 149)', () => {
   const schema = `nick_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -114,7 +121,7 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
        VALUES ($1, $2, 'Moderateur', 10, 'channel.moderate')`,
       [MOD_ROLE, WS]
     );
-    for (const userId of [MOD, MODB, MEMBER, TARGET, BLOCKER]) {
+    for (const userId of [MOD, MODB, MEMBER, TARGET, BLOCKER, NAMED]) {
       await members.save(
         members.create({
           workspaceId: WS,
@@ -501,5 +508,273 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     const report = await reportNickname(MOD2, version.reportSubject);
     await closeNicknameReportsOfLeaving(ds.manager, WS2);
     expect((await statusOf(report.id)).status).toBe('reviewed');
+  });
+
+  it('migration 259 adds the revision and the carried text, idempotently, and changes no row', async () => {
+    const before = await service.set(WS, MOD, MEMBER, 'Avant la migration');
+    await q(`ALTER TABLE channel_members DROP COLUMN "nicknameRev"`);
+    await q(`ALTER TABLE content_reports DROP COLUMN "carriedText"`);
+    await q(revisionMigration);
+    await q(revisionMigration);
+    const cols: { column_name: string; is_nullable: string; data_type: string }[] = await q(
+      `SELECT column_name, is_nullable, data_type FROM information_schema.columns
+        WHERE table_schema = $1 AND column_name IN ('nicknameRev', 'carriedText')
+          AND table_name IN ('channel_members', 'content_reports') ORDER BY column_name`,
+      [schema]
+    );
+    expect(cols).toEqual([
+      { column_name: 'carriedText', is_nullable: 'YES', data_type: 'character varying' },
+      { column_name: 'nicknameRev', is_nullable: 'NO', data_type: 'bigint' },
+    ]);
+    // The member row keeps its nickname and takes revision 0: no write happened.
+    const [row] = await q(
+      `SELECT nickname, "nicknameRev"::int AS rev FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2`,
+      [WS, MEMBER]
+    );
+    expect(row).toEqual({ nickname: before.nickname, rev: 0 });
+    // An older image never names the column: its own update leaves the revision alone.
+    await q(
+      `UPDATE channel_members SET nickname = 'Ancien' WHERE "workspaceId" = $1 AND "userId" = $2`,
+      [WS, MEMBER]
+    );
+    expect(
+      (
+        await q(
+          `SELECT "nicknameRev"::int AS rev FROM channel_members WHERE "workspaceId" = $1 AND "userId" = $2`,
+          [WS, MEMBER]
+        )
+      )[0].rev
+    ).toBe(0);
+  });
+
+  it('every nickname write bumps that member revision, in the same statement, and only theirs', async () => {
+    const memberRevBefore = (await service.list(WS, MOD)).find((e) => e.userId === MEMBER)?.rev;
+    const revOf = async (userId: string) =>
+      (await service.list(WS, MOD)).find((e) => e.userId === userId)?.rev;
+    const start = await revOf(NAMED);
+    const setOnce = await service.set(WS, MOD, NAMED, 'Un');
+    expect(setOnce.rev).toBe((start ?? 0) + 1);
+    const cleared = await service.set(WS, NAMED, NAMED, '');
+    expect(cleared.rev).toBe(setOnce.rev + 1);
+    // Two writes in the same millisecond still differ by revision, which is the point of the column.
+    const [a, b] = [
+      await service.set(WS, MOD, NAMED, 'Deux'),
+      await service.set(WS, MOD, NAMED, 'Trois'),
+    ];
+    expect(b.rev).toBe(a.rev + 1);
+    // A neighbour's revision did not move.
+    expect(await revOf(MEMBER)).toBe(memberRevBefore);
+    await service.set(WS, NAMED, NAMED, '');
+  });
+
+  it('a nickname report carries the reporter text, normalized, and refuses what is not a nickname text', async () => {
+    const version = await service.set(WS, MOD, NAMED, 'Texte vu');
+    const report = await moderation.createReport({
+      reporterId: MEMBER,
+      contentType: 'nickname',
+      contentId: version.reportSubject,
+      reason: 'harassment',
+      carriedText: '  Texte\u200B vu ',
+    });
+    expect(
+      (await q(`SELECT "carriedText" FROM content_reports WHERE id = $1`, [report.id]))[0]
+    ).toEqual({ carriedText: 'Texte vu' });
+
+    // Too long once normalized: a client that did not run the rule, refused and logged.
+    await expect(
+      moderation.createReport({
+        reporterId: BLOCKER,
+        contentType: 'nickname',
+        contentId: version.reportSubject,
+        reason: 'harassment',
+        carriedText: 'x'.repeat(150),
+      })
+    ).rejects.toMatchObject({ response: { code: 'nickname_too_long' } });
+    takeLogged('warn', /^\[REPORT\] REFUSED reporter=blocker: carried nickname text refused/);
+
+    // Any other type names no carried text: refused, nothing stored.
+    await expect(
+      moderation.createReport({
+        reporterId: BLOCKER,
+        contentType: 'user',
+        contentId: MEMBER,
+        reason: 'harassment',
+        carriedText: 'Texte vu',
+      })
+    ).rejects.toMatchObject({ response: { code: 'REPORT_CARRIED_TEXT_NOT_ALLOWED' } });
+    takeLogged('warn', /^\[REPORT\] REFUSED reporter=blocker: carriedText on a user report/);
+
+    // Without a text, nothing is stored.
+    const plain = await moderation.createReport({
+      reporterId: BLOCKER,
+      contentType: 'nickname',
+      contentId: version.reportSubject,
+      reason: 'harassment',
+    });
+    expect(
+      (await q(`SELECT "carriedText" FROM content_reports WHERE id = $1`, [plain.id]))[0]
+    ).toEqual({ carriedText: null });
+    await service.set(WS, NAMED, NAMED, '');
+  });
+
+  it('serves the carried text only while the reported version is the one shown, and the plaintext first', async () => {
+    const version = await service.set(WS, MOD, NAMED, 'Version signalee');
+    const report = await moderation.createReport({
+      reporterId: MEMBER,
+      contentType: 'nickname',
+      contentId: version.reportSubject,
+      reason: 'harassment',
+      carriedText: 'Texte du signaleur',
+    });
+    // The server still holds the plaintext: it answers, the carried text is not read.
+    expect(
+      (await service.listReports(WS, MODB)).find((r) => r.reportId === report.id)
+    ).toMatchObject({
+      nickname: 'Version signalee',
+    });
+    // The day the server holds none (the plaintext column emptied, the version's date kept), the
+    // carried text answers. MUTATION: reading the plaintext only returns null here.
+    await q(
+      `UPDATE channel_members SET nickname = NULL WHERE "workspaceId" = $1 AND "userId" = $2`,
+      [WS, NAMED]
+    );
+    expect(
+      (await service.listReports(WS, MODB)).find((r) => r.reportId === report.id)
+    ).toMatchObject({
+      nickname: 'Texte du signaleur',
+    });
+    // The platform queue's preview reads it the same way.
+    const queue = await moderation.listAllReports({
+      userId: 'platform-admin',
+      isGlobalAdmin: true,
+    } as never);
+    expect(queue.find((r) => r.id === report.id)?.contentPreview).toBe('Texte du signaleur');
+    // A newer version makes it a different subject: nothing of the old text is served, and the
+    // replace that reviewed the report cleared the text it carried.
+    await service.set(WS, MOD, NAMED, 'Nouvelle version');
+    expect(
+      (await q(`SELECT status, "carriedText" FROM content_reports WHERE id = $1`, [report.id]))[0]
+    ).toEqual({ status: 'reviewed', carriedText: null });
+    await service.set(WS, NAMED, NAMED, '');
+  });
+
+  it('keys the review on the VERSION, so it still works once the server holds no plaintext', async () => {
+    const dropPlaintext = (userId: string) =>
+      q(`UPDATE channel_members SET nickname = NULL WHERE "workspaceId" = $1 AND "userId" = $2`, [
+        WS,
+        userId,
+      ]);
+    const filed = async (subject: string, reporter: string, text: string) =>
+      (
+        await moderation.createReport({
+          reporterId: reporter,
+          contentType: 'nickname',
+          contentId: subject,
+          reason: 'harassment',
+          carriedText: text,
+        })
+      ).id;
+    // A moderator's rename reviews the reports of the version it replaces, plaintext or not.
+    // MUTATION: gating the replace-review on `nickname IS NOT NULL` leaves it pending.
+    const v1 = await service.set(WS, MOD, NAMED, 'Version un');
+    const r1 = await filed(v1.reportSubject, MEMBER, 'Version un');
+    await dropPlaintext(NAMED);
+    await service.set(WS, MOD, NAMED, 'Version deux');
+    expect((await statusOf(r1)).status).toBe('reviewed');
+    // The platform admin's conditional clear finds its version current, and clears it.
+    const v2 = await service.set(WS, MOD, NAMED, 'Version trois');
+    const r2 = await filed(v2.reportSubject, BLOCKER, 'Version trois');
+    await dropPlaintext(NAMED);
+    expect(await service.clearReported(r2, 'platform-admin')).toEqual({ cleared: true });
+    expect((await statusOf(r2)).status).toBe('reviewed');
+    await service.set(WS, NAMED, NAMED, '');
+  });
+
+  it('labels whose word a text is, and says when the reporters of one version disagree', async () => {
+    const v = await service.set(WS, MOD, NAMED, 'Texte serveur');
+    const a = await moderation.createReport({
+      reporterId: MEMBER,
+      contentType: 'nickname',
+      contentId: v.reportSubject,
+      reason: 'harassment',
+      carriedText: 'Texte A',
+    });
+    const platformAdmin = { userId: 'platform-admin', isGlobalAdmin: true } as never;
+    // The second reporter files while the version is still shown with its plaintext: a report names a
+    // version, and a nickname report is refused once the plaintext is gone (`assertReportableNickname`).
+    const b = await moderation.createReport({
+      reporterId: BLOCKER,
+      contentType: 'nickname',
+      contentId: v.reportSubject,
+      reason: 'harassment',
+      carriedText: 'Texte B',
+    });
+    // The server holds the plaintext: its word, labelled so.
+    expect((await service.listReports(WS, MODB)).find((r) => r.reportId === a.id)).toMatchObject({
+      nickname: 'Texte serveur',
+      textSource: 'server',
+    });
+    await q(
+      `UPDATE channel_members SET nickname = NULL WHERE "workspaceId" = $1 AND "userId" = $2`,
+      [WS, NAMED]
+    );
+    expect((await service.listReports(WS, MODB)).find((r) => r.reportId === a.id)).toMatchObject({
+      nickname: 'Texte A',
+      textSource: 'reporter',
+    });
+    const queue = await moderation.listAllReports(platformAdmin);
+    for (const id of [a.id, b.id]) {
+      expect(queue.find((r) => r.id === id)).toMatchObject({
+        previewTextSource: 'reporter',
+        previewTextsDiffer: true,
+      });
+    }
+    takeLogged('warn', /^\[REPORT\] reporters of nickname version .{8} carried 2 different texts$/);
+    await service.set(WS, NAMED, NAMED, '');
+  });
+
+  it('every closing of a nickname report clears the text it carried', async () => {
+    const carried = async (subject: string, reporter: string) =>
+      (
+        await moderation.createReport({
+          reporterId: reporter,
+          contentType: 'nickname',
+          contentId: subject,
+          reason: 'harassment',
+          carriedText: 'Texte porte',
+        })
+      ).id;
+    const textOf = async (id: string) =>
+      (await q(`SELECT "carriedText" AS t FROM content_reports WHERE id = $1`, [id]))[0].t;
+
+    // Dismissed by a community moderator.
+    const v1 = await service.set(WS, MOD, NAMED, 'Pseudo un');
+    const r1 = await carried(v1.reportSubject, MEMBER);
+    await service.dismissReport(WS, MODB, r1);
+    expect(await textOf(r1)).toBeNull();
+    // Cleared from the queue by the platform admin.
+    const v2 = await service.set(WS, MOD, NAMED, 'Pseudo deux');
+    const r2 = await carried(v2.reportSubject, BLOCKER);
+    await service.clearReported(r2, 'platform-admin');
+    expect(await textOf(r2)).toBeNull();
+    // Closed with a departing member.
+    const v3 = await service.set(WS, MOD, NAMED, 'Pseudo trois');
+    const r3 = await carried(v3.reportSubject, MEMBER);
+    await closeNicknameReportsOfLeaving(ds.manager, WS, NAMED);
+    expect(await textOf(r3)).toBeNull();
+    // A member clearing their OWN nickname leaves the report pending, but the text it carried goes
+    // with the version it described. MUTATION: dropping the carried-text statement of writeNickname
+    // leaves the reporter's copy in the row.
+    const v5 = await service.set(WS, MOD, NAMED, 'Pseudo cinq');
+    const r5 = await carried(v5.reportSubject, MEMBER);
+    await service.set(WS, NAMED, NAMED, '');
+    expect((await statusOf(r5)).status).toBe('pending');
+    expect(await textOf(r5)).toBeNull();
+    // Reviewed through the generic moderation route.
+    const v4 = await service.set(WS, MOD, NAMED, 'Pseudo quatre');
+    const r4 = await carried(v4.reportSubject, BLOCKER);
+    await moderation.reviewReport(r4, 'platform-admin', 'dismissed', true);
+    expect(await textOf(r4)).toBeNull();
+    await service.set(WS, NAMED, NAMED, '');
   });
 });

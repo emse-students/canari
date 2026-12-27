@@ -1,10 +1,24 @@
-import { ACTIVITY_TARGET, socialDeepLink } from './push-target';
+import {
+  ACTIVITY_TARGET,
+  GALLERY_TAP_LINK,
+  GALLERY_TAP_TARGET,
+  socialDeepLink,
+} from './push-target';
 
 describe('socialDeepLink - the payload contract of a tap', () => {
   it('the neutral activity target opens its own host, naming nothing of the matter', () => {
     expect(socialDeepLink({ type: 'social', target: ACTIVITY_TARGET })).toBe(
       'fr.emse.canari://activity'
     );
+  });
+
+  it('the MiGallery new-photos target opens MiGallery on its photos, a fixed link', () => {
+    expect(socialDeepLink({ type: 'social', target: GALLERY_TAP_TARGET })).toBe(GALLERY_TAP_LINK);
+    expect(GALLERY_TAP_LINK).toBe('fr.emse.canari://ecosystem/migallery?dest=%2Fmes-photos');
+    // Site and path are written server-side: a payload naming others changes nothing.
+    expect(
+      socialDeepLink({ type: 'social', target: GALLERY_TAP_TARGET, site: 'sky', dest: '/x' })
+    ).toBe(GALLERY_TAP_LINK);
   });
 
   it('a post notice opens the post', () => {

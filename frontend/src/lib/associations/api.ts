@@ -1001,6 +1001,41 @@ export async function getAssociationBySlug(slug: string): Promise<Association> {
   return request<Association>(`/api/associations/slug/${encodeURIComponent(slug)}`);
 }
 
+/** The association page in one answer (`GET associations/slug/:slug/page`). */
+export interface AssociationPage {
+  association: Association;
+  members: AssociationMember[];
+  products: AssociationProduct[];
+  partnerships: PartnershipCard[];
+  /** Whether the reader follows it; always false for a caller with no session. */
+  following: boolean;
+}
+
+/**
+ * The association page's reads in ONE request: the association by slug, its roster, its shop, its
+ * partnership cards and the reader's follow state. They used to be two serial levels, the second
+ * keyed by the id the first returned: one round trip a weak link pays in full.
+ */
+export async function getAssociationPageBySlug(slug: string): Promise<AssociationPage> {
+  try {
+    return await request<AssociationPage>(
+      `/api/associations/slug/${encodeURIComponent(slug)}/page`
+    );
+  } catch (err) {
+    // A 404 is an unknown slug OR an estate that predates this route (legacy-compatibility.md,
+    // "association page in one read"): say which suspect it is before it surfaces as "not found".
+    // There is no fallback to the four old reads - a fallback is a signal, never a path.
+    if (err instanceof ApiRefusalError && err.status === 404) {
+      Log.w(
+        'associations.page',
+        '[LEGACY] GET slug/:slug/page answered 404: an unknown slug, or an estate older than the route',
+        { slug }
+      );
+    }
+    throw err;
+  }
+}
+
 export async function listMembers(associationId: string): Promise<AssociationMember[]> {
   return request<AssociationMember[]>(
     `/api/associations/${encodeURIComponent(associationId)}/members`
@@ -1686,14 +1721,6 @@ export async function listMyFollowedAssociations(): Promise<
 > {
   return request<Pick<Association, 'id' | 'name' | 'slug' | 'logoUrl'>[]>(
     '/api/associations/me/following'
-  );
-}
-
-export async function getAssociationFollowStatus(
-  associationId: string
-): Promise<{ following: boolean }> {
-  return request<{ following: boolean }>(
-    `/api/associations/${encodeURIComponent(associationId)}/follow-status`
   );
 }
 
@@ -2765,15 +2792,6 @@ export async function listAllProducts(): Promise<AssociationProduct[]> {
   return request<AssociationProduct[]>('/api/associations/products/all');
 }
 
-/** Returns active products for a single association (public). */
-export async function listAssociationProducts(
-  associationId: string
-): Promise<AssociationProduct[]> {
-  return request<AssociationProduct[]>(
-    `/api/associations/${encodeURIComponent(associationId)}/products`
-  );
-}
-
 /** Returns all products including inactive (requires MANAGE_PRODUCTS). */
 export async function listAssociationProductsForManage(
   associationId: string
@@ -2887,7 +2905,12 @@ export type RefundWithdrawal =
   | 'unidentified';
 
 /** Why a payment cannot be refunded from Canari (`NotRefundableReason` server side). */
-export type RefundRefusalReason = 'not-online' | 'not-received' | 'untraceable' | 'other-business';
+export type RefundRefusalReason =
+  | 'not-online'
+  | 'not-received'
+  | 'untraceable'
+  | 'other-business'
+  | 'answer-erased';
 
 /**
  * Where a refund stands: `refunded`; `refused` (nothing refunded); `in-progress` (Lydia is being
@@ -3461,7 +3484,8 @@ export type LydiaReadinessCause =
   | 'webhook-validated'
   | 'admin'
   | 'request-refused'
-  | 'request-blocked';
+  | 'request-blocked'
+  | 'request-key-invalid';
 
 /** The person recorded as the Lydia cashier of an association: the last 2 phone digits only. */
 export interface LydiaResponsable {
@@ -4083,15 +4107,6 @@ export type UpdatePartnershipCardPayload = Partial<
 /** Returns active partnership cards across every association (shown on the shop page). */
 export async function listAllPartnerships(): Promise<PartnershipCard[]> {
   return request<PartnershipCard[]>('/api/associations/partnerships/all');
-}
-
-/** Returns active partnership cards for a single association (public). */
-export async function listAssociationPartnerships(
-  associationId: string
-): Promise<PartnershipCard[]> {
-  return request<PartnershipCard[]>(
-    `/api/associations/${encodeURIComponent(associationId)}/partnerships`
-  );
 }
 
 /** Returns all partnership cards including inactive ones, with claim-pool stock counts. Requires MANAGE_PARTNERSHIPS. */

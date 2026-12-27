@@ -894,6 +894,14 @@ export class ActivitySettingsDto {
   shareActivity: boolean;
 }
 
+/** "Seen up to" (decision B of 2026-11-10): the publication instant of the newest post shown, epoch ms (before year 2100). */
+export class SeenUpToDto {
+  @IsInt()
+  @Min(0)
+  @Max(4_102_444_800_000)
+  seenUpTo: number;
+}
+
 /** One post's override of that consent (WP-F6): `null` follows the account setting again. */
 export class RepostPostConsentDto {
   @ValidateIf((_o, v) => v !== null)

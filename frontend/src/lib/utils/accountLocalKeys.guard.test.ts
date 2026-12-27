@@ -114,11 +114,14 @@ describe('the per-account key list is the one list', () => {
       "the hash input of a mail notice's id (namespaced per account), never stored",
   };
 
+  /** Rule 4's template shape: a literal or CONSTANT prefix, an optional separator, then a user id. */
+  const TEMPLATE_KEY_RE =
+    '`(?:[A-Za-z][A-Za-z0-9_.:-]*[_.:-]|\\$\\{[A-Z][A-Z0-9_]{2,}\\}[_.:-]?)\\$\\{[^}]*(?:[uU]ser[A-Za-z]*|\\buid\\b|savedUser)[^}]*\\}';
+
   it('rule 4 - no key-shaped literal interpolates a user id outside the list', () => {
     // A literal prefix (`canari_x_${userId}`) OR a CONSTANT one (`${DB_PREFIX}${userId}`), the shape
     // the publish queue's database name first took and the literal pattern alone never saw.
-    const re =
-      /`(?:[A-Za-z][A-Za-z0-9_.:-]*[_.:-]|\$\{[A-Z][A-Z0-9_]{2,}\})\$\{[^}]*(?:[uU]ser[A-Za-z]*|\buid\b|savedUser)[^}]*\}/g;
+    const re = new RegExp(TEMPLATE_KEY_RE, 'g');
     const found = SOURCES.filter((s) => s.file !== LIST_FILE).flatMap((s) =>
       [...s.text.matchAll(re)]
         .map((m) => `${s.file}:${m[0]}`)
@@ -173,9 +176,11 @@ describe('the per-account key list is the one list', () => {
   });
 
   it('rule 4 catches a template literal whose prefix is a CONSTANT', () => {
-    const re =
-      /`(?:[A-Za-z][A-Za-z0-9_.:-]*[_.:-]|\$\{[A-Z][A-Z0-9_]{2,}\})\$\{[^}]*(?:[uU]ser[A-Za-z]*|\buid\b|savedUser)[^}]*\}/;
+    const re = new RegExp(TEMPLATE_KEY_RE);
     expect(re.test('`${DB_PREFIX}${this.userId}`')).toBe(true);
+    // A SEPARATOR between the two interpolations (the feed's seen-up-to key first took this shape).
+    expect(re.test('`${SEEN_KEY}:${userId}`')).toBe(true);
+    expect(re.test('`${SEEN_KEY}_${this.userId}`')).toBe(true);
     expect(re.test('`canari_x_${userId}`')).toBe(true);
     expect(re.test('`${API_BASE}${path}`')).toBe(false);
   });

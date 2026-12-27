@@ -54,6 +54,17 @@ export const ACCOUNT_KEY = {
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
+  /**
+   * `seenUpTo.ts`: the device's offline copy of the account's feed "seen up to" date (epoch ms), the
+   * server holding the truth - one instant, no post ids.
+   */
+  feedSeenUpTo: (userId: string) => `posts_last_seen_ts:${userId}`,
+  /**
+   * `minesweeper/owedDeclares.ts`: the declarations the server has not answered yet, sent again at the
+   * next natural moment - the account's own facts, never another's after a re-login. Found missing from
+   * this list by the tightened rule 4 of the guard (2026-12-27).
+   */
+  minesweeperOwedDeclares: (userId: string) => `canari.minesweeper.owed-declares.${userId}`,
   pinProven: (userId: string) => `canari_pin_proven:v1:${userId}`,
   /**
    * `pinSaltSealedUnder.ts`: the fingerprint of the account PIN salt this device's local state was
@@ -238,6 +249,13 @@ export const ACCOUNT_KEY = {
    * (`joined`) - community ids only, so a switch to `shared` re-asks their past.
    */
   historyClosedSeen: (userId: string) => `canari_graine_history_closed_seen:v1:${userId}`,
+  /**
+   * `graine/forgetOwed.ts`: the communities whose Graine purge (seeds, distribution groups) could
+   * not run to its end on this device - community ids only. Drained when the session's Graine
+   * wiring is next installed, so a purge that found no runtime is owed, never lost.
+   */
+  // Lower-cased HERE, once: a wipe of `Alice` must reach what was written for `alice`.
+  graineForgetOwed: (userId: string) => `canari_graine_forget_owed:v1:${userId.toLowerCase()}`,
   /**
    * `graine/pagedHistoryAnswer.ts`: per community, the history ask in flight and which pages of a
    * paged answer to it arrived - request ids and page numbers only, no key material.
@@ -504,6 +522,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
+    ACCOUNT_KEY.feedSeenUpTo(userId),
+    ACCOUNT_KEY.minesweeperOwedDeclares(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
@@ -536,6 +556,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
+    ACCOUNT_KEY.graineForgetOwed(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
     ACCOUNT_KEY.salonUnsentFiles(userId),

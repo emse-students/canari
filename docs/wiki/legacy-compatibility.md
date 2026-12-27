@@ -565,6 +565,11 @@ the client that carries them, at the floor raise past the release shipping the s
 **What:** social-service publishes `workspace.state.written` (ids only) when a sealed state record is confirmed, so a peer re-reads its opened names ([E2](protocols/sealed-names-slice-e2.md)). **What an old app does:** `workspace.` is routed, but a client older than the first build that handles this type ends at `channelEventHandler`'s last branch and prints `[ERROR] Unhandled channel event type` plus a `console.error` on EVERY member device at every rename, role edit and salon creation, and the unknown type stays accusing on purpose. So the publish is OFF unless `SEALED_STATE_EVENT_ENABLED=true`, which ships unset. An old app loses nothing while it is off (it re-reads at its next listing, as before).
 **Removal:** the lead sets `SEALED_STATE_EVENT_ENABLED=true` once `minClientVersion` is at or above the first build that routes the frame (the one carrying `onStateRecordWritten`, `1.12.2` if it ships there); then the switch itself is deleted (the frame becomes the design) at the next floor raise.
 
+### A sealed nickname's text is unknown to a build older than the nicknames' first step (2026-12-27)
+
+**What:** a nickname record's state text is `state1:nickname:<workspaceId>:<memberId>`, four segments ([sealed nicknames](protocols/sealed-nicknames.md)). **What an old app does:** `stateScopeOf` of a build that predates it returns null for it, so the seed falls to the ordinary path, is refused as an unknown salon, fills the 256-seed waiting list and can stall a repair (the reason slice E1a shipped before E1b). **So nothing writes one until the floor passes the first build that parses it:** the writers' step ships OFF (`SEALED_NICKNAME_WRITER_ENABLED`, unset) and the lead flips it once `minClientVersion` is at or above that build. The report's new `carriedText` field needs no shim: an older server's whitelisting `ValidationPipe` drops it, an older client sends none.
+**Removal:** the switch is deleted at the first floor raise after it is on everywhere (the record becomes the design); nothing else to delete.
+
 ### Media batch fields 19 and 20 (2026-12-09)
 
 **Site:** `MediaMsg.batch_id` and `batch_count` (`libs/proto/canari.proto`), read by `mediaBatchFromProto`.
@@ -2241,3 +2246,17 @@ SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
 
 **Removal.** Drop the `OR (user.campus = space.campus AND jsonb_path_exists(...))` branch of `isReaderSpaceSql` and the
 `: user.campus` fallback of `readerSpaces`; `reader-spaces.spec.ts` names both.
+
+## The association page in one read (2026-12-27)
+
+The reverse direction: a NEW client against an OLDER server. `getAssociationPageBySlug` calls
+`GET /api/associations/slug/:slug/page`, which an estate that predates it answers 404, the same shape as
+an unknown slug. There is no fallback to the four old reads; the client logs an accusing `[LEGACY] GET
+slug/:slug/page answered 404` line (`associations.page`) before the error surfaces as "not found", so
+a reading of that line on a given estate names the skew.
+
+**Retired when** one stable has shipped with the route and every estate serves it
+(`GET /api/associations/slug/<any slug>/page` answers 200 on production and dev).
+
+**Removal.** Delete the `catch` of `getAssociationPageBySlug` and its test `associationPage.legacy404.test.ts`.
+

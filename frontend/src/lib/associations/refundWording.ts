@@ -191,6 +191,7 @@ export function lateAnswerNotice(
  */
 export function notRefundableHint(standing: RefundStanding | undefined): string | null {
   if (standing?.reason === 'untraceable') return m.asso_refund_untraceable();
+  if (standing?.reason === 'answer-erased') return m.asso_refund_answer_erased();
   if (standing?.reason === 'other-business') return m.asso_refund_other_business();
   return null;
 }

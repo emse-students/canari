@@ -52,6 +52,32 @@ describe('ChoiceNotesEditor', () => {
     expect(toggle(target, m.form_builder_other_toggle()).checked).toBe(true);
   });
 
+  it('offers "one choice per guest" on a single choice, shut while an option is priced', () => {
+    const item = $state({
+      id: 'q',
+      type: 'single_choice',
+      options: [{ id: 'a', label: 'A', priceModifier: 0 }],
+    }) as any;
+    const target = render(item);
+    toggle(target, m.form_builder_guest_menu_toggle()).click();
+    flushSync();
+    expect(item.quotaPerGuest).toBe(true);
+    const priced = render({
+      id: 'p',
+      type: 'dropdown',
+      quotaPerGuest: true,
+      options: [{ id: 'a', label: 'A', priceModifier: 2 }],
+    });
+    const shut = toggle(priced, m.form_builder_guest_menu_toggle());
+    expect(shut.disabled).toBe(true);
+    expect(shut.checked).toBe(false);
+  });
+
+  it('does not offer it on a multiple choice', () => {
+    const target = render({ id: 'q', type: 'multiple_choice', options: [] });
+    expect(target.textContent).not.toContain(m.form_builder_guest_menu_toggle());
+  });
+
   it('switches the comment on and off', () => {
     const item = $state({ id: 'q', options: [] }) as any;
     const target = render(item);

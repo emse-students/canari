@@ -1,5 +1,8 @@
 import type { GameQuestion } from './entities/quiz-game.entity';
-import { CANAQUIZ_TYPED_SPELLINGS_SHOWN } from './canaquiz-game.constants';
+import {
+  CANAQUIZ_CLOUD_WORDS_SHOWN,
+  CANAQUIZ_TYPED_SPELLINGS_SHOWN,
+} from './canaquiz-game.constants';
 import { correctPositions, shownOf } from './canaquiz-ordering';
 import { isScoredKind } from './canaquiz-scoring';
 
@@ -63,7 +66,7 @@ export interface RevealView {
   answered: number;
   correctCount: number;
   /**
-   * Typed questions, HOST view only: each distinct typed spelling with how many typed it and whether it
+   * Typed and word-cloud questions, HOST view only: each distinct typed spelling with how many typed it and whether it
    * was accepted, the most given first. Free text is never sent to the phones.
    */
   typed?: { text: string; count: number; correct: boolean }[];
@@ -119,7 +122,8 @@ export function buildReveal(
   answers: RevealAnswer[],
   forHost = false
 ): RevealView {
-  const hiddenCount = q.kind === 'typed_answer' ? answers.filter((a) => a.textHidden).length : 0;
+  const freeText = q.kind === 'typed_answer' || q.kind === 'word_cloud';
+  const hiddenCount = freeText ? answers.filter((a) => a.textHidden).length : 0;
   let counts: number[] = [];
   let correct: RevealView['correct'] = null;
   if (q.kind === 'multiple_choice' || q.kind === 'poll') {
@@ -165,7 +169,14 @@ export function buildReveal(
     answered: answers.length,
     correctCount: answers.filter((a) => a.correct === true).length,
     ...(q.kind === 'slider' ? { margin: q.config.margin as number } : {}),
-    ...(forHost && q.kind === 'typed_answer' ? { typed: typedSpellings(answers) } : {}),
+    ...(forHost && freeText
+      ? {
+          typed: typedSpellings(
+            answers,
+            q.kind === 'word_cloud' ? CANAQUIZ_CLOUD_WORDS_SHOWN : CANAQUIZ_TYPED_SPELLINGS_SHOWN
+          ),
+        }
+      : {}),
     ...(forHost && hiddenCount > 0 ? { typedHidden: hiddenCount } : {}),
   };
 }
