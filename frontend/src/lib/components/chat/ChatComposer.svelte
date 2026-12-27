@@ -1400,7 +1400,12 @@
       {/if}
 
       <!-- One input per picker the menu can open (`pickerInputs`); `files` always. -->
-      {#each (attachSources.includes('files') ? attachSources : [...attachSources, 'files' as const]).filter((s) => !opensInAppCamera(s)) as source (source)}
+      {#each
+        (attachSources.includes('files')
+          ? attachSources
+          : [...attachSources, 'files' as const]
+        ).filter((s) => !opensInAppCamera(s)) as source (source)
+      }
         <input
           bind:this={pickerInputs[source]}
           type="file"

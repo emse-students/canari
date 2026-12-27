@@ -843,7 +843,8 @@
 )}
   <svelte:boundary
     onerror={(e) =>
-      console.error(`[POSTS] card ${post.id} failed to draw - the feed keeps the others:`, e)}
+      console.error(`[POSTS] card ${post.id} failed to draw - the feed keeps the others:`, e)
+    }
   >
     <PostCard
       {post}
@@ -1137,11 +1138,13 @@
           icon={Inbox}
           iconSize={48}
           title={m.posts_empty_title()}
-          description={activeFeed === 'associations'
-            ? m.posts_no_results_asso()
-            : activeFeed === 'foryou'
-              ? m.posts_empty_foryou()
-              : m.posts_empty_cta()}
+          description={
+            activeFeed === 'associations'
+              ? m.posts_no_results_asso()
+              : activeFeed === 'foryou'
+                ? m.posts_empty_foryou()
+                : m.posts_empty_cta()
+          }
         >
           {#if activeFeed === 'foryou'}
             <Button variant="secondary" onclick={() => navigateFeed('all')}>

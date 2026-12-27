@@ -141,7 +141,7 @@
           <div class="min-w-0 flex-1">
             <p class="text-text-main text-sm font-bold">
               {entry.roleTitle}
-              <span class="text-text-muted font-semibold"> · </span>
+              <span class="text-text-muted font-semibold">·</span>
               <a
                 href="/associations/{encodeURIComponent(entry.associationSlug)}"
                 class="text-cn-dark hover:underline"

@@ -587,11 +587,13 @@
       <Button
         variant="bare"
         onclick={onOpenSettings}
-        aria-label={isChannel
-          ? m.chat_channel_settings_label()
-          : isGroupConversation
-            ? m.chat_group_settings_label()
-            : m.chat_dm_settings_label()}
+        aria-label={
+          isChannel
+            ? m.chat_channel_settings_label()
+            : isGroupConversation
+              ? m.chat_group_settings_label()
+              : m.chat_dm_settings_label()
+        }
         class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
         title={m.chat_settings_title()}
       >

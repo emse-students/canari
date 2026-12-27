@@ -218,8 +218,10 @@
       bind:checked={allowAnswerEdit}
       disabled={answerEditBlocker != null}
       label={m.form_answer_edit_label()}
-      hint={answerEditBlocker ??
-        (optionState.takesPayment ? m.form_answer_edit_hint() : m.form_answer_edit_hint_free())}
+      hint={
+        answerEditBlocker ??
+        (optionState.takesPayment ? m.form_answer_edit_hint() : m.form_answer_edit_hint_free())
+      }
     />
 
     <!-- Anonymity is a promise about what is STORED, so it is chosen once: turning it on later would
@@ -228,9 +230,11 @@
       bind:checked={anonymous}
       disabled={anonymousFixed || anonymousBlocker != null}
       label={m.form_anonymous_label()}
-      hint={anonymousFixed
-        ? m.form_anonymous_hint_fixed()
-        : (anonymousBlocker ?? m.form_anonymous_hint())}
+      hint={
+        anonymousFixed
+          ? m.form_anonymous_hint_fixed()
+          : (anonymousBlocker ?? m.form_anonymous_hint())
+      }
     />
 
     <!-- A guest is nobody the server can recognise, grant to or match against a criterion, so the
@@ -382,9 +386,11 @@
     <Toggle
       label={m.form_audience_toggle()}
       disabled={audienceBlocker != null && submitCondition == null}
-      hint={submitCondition == null
-        ? (audienceBlocker ?? m.form_audience_toggle_hint())
-        : m.form_audience_toggle_hint()}
+      hint={
+        submitCondition == null
+          ? (audienceBlocker ?? m.form_audience_toggle_hint())
+          : m.form_audience_toggle_hint()
+      }
       bind:checked={
         () => submitCondition != null,
         (on) => {

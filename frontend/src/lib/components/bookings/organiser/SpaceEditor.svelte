@@ -679,13 +679,15 @@
 <FormSaveBar
   titleMissing={!draft.name.trim()}
   isSubmitting={saving}
-  summary={Object.keys(problems).length
-    ? m.bookings_problems_summary()
-    : dirty
-      ? hidden
-        ? m.bookings_unsaved_settings()
-        : m.bookings_tab_resources_count({ count: space.resources.length })
-      : m.bookings_saved()}
+  summary={
+    Object.keys(problems).length
+      ? m.bookings_problems_summary()
+      : dirty
+        ? hidden
+          ? m.bookings_unsaved_settings()
+          : m.bookings_tab_resources_count({ count: space.resources.length })
+        : m.bookings_saved()
+  }
   saveLabel={m.bookings_save_settings()}
   onSave={saveSettings}
 />

@@ -109,7 +109,8 @@
         <div>
           <p class="text-text-main font-semibold">{r.name}</p>
           <p class="text-text-muted text-sm">
-            {m.admin_assoc_requests_by({ name: r.requesterName })} · {m.assoc_request_for_bde({
+            {m.admin_assoc_requests_by({ name: r.requesterName })} ·
+            {m.assoc_request_for_bde({
               bde: r.bdeName,
             })}
           </p>

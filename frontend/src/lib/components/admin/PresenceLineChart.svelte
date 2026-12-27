@@ -53,9 +53,9 @@
   series={buildSeries(buckets, axis)}
   total={totalValues(buckets)}
   labelOf={axis === 'platform' ? platformLabel : versionLabel}
-  ariaLabel={axis === 'platform'
-    ? m.admin_status_chart_aria_platform()
-    : m.admin_status_chart_aria_version()}
+  ariaLabel={
+    axis === 'platform' ? m.admin_status_chart_aria_platform() : m.admin_status_chart_aria_version()
+  }
   resolution={m.admin_status_chart_resolution({ minutes: Math.round(history.intervalSecs / 60) })}
   {readingText}
   {stamp}

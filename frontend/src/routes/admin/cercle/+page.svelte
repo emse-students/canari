@@ -440,9 +440,11 @@
               type="password"
               autocomplete="off"
               bind:value={webhookSecret}
-              placeholder={product?.webhookConfigured
-                ? m.admin_cercle_webhook_edit_hint()
-                : m.admin_cercle_webhook_secret_placeholder()}
+              placeholder={
+                product?.webhookConfigured
+                  ? m.admin_cercle_webhook_edit_hint()
+                  : m.admin_cercle_webhook_secret_placeholder()
+              }
             />
             <p class="text-text-muted text-xs">
               {product?.webhookConfigured

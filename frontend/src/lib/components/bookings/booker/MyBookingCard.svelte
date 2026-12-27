@@ -113,9 +113,16 @@
     </span>
   </div>
   <BookingFaces people={bookingOthers(booking)} />
-  {#if coming && (booking.privateInfo?.spacePrivateInfo || booking.privateInfo?.resourcePrivateInfo)}
+  {#if
+    coming && (booking.privateInfo?.spacePrivateInfo || booking.privateInfo?.resourcePrivateInfo)
+  }
     <div class="bg-cn-bg space-y-1 rounded-xl p-3 text-sm">
-      {#each [booking.privateInfo?.spacePrivateInfo, booking.privateInfo?.resourcePrivateInfo] as text, i (i)}
+      {#each
+        [
+          booking.privateInfo?.spacePrivateInfo,
+          booking.privateInfo?.resourcePrivateInfo,
+        ] as text, i (i)
+      }
         {#if text}<p class="text-text-main whitespace-pre-line">{text}</p>{/if}
       {/each}
     </div>

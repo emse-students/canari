@@ -1156,19 +1156,22 @@
         bind:this={frame}
         class="absolute inset-0 touch-none {commentsCard ? 'overflow-hidden rounded-3xl' : ''}"
         style:transform-origin="50% 0"
-        style:transform={commentsCard
-          ? 'translate3d(0, calc(var(--safe-area-inset-top, 0px) + 0.75rem), 0) scale(0.34)'
-          : 'none'}
+        style:transform={
+          commentsCard
+            ? 'translate3d(0, calc(var(--safe-area-inset-top, 0px) + 0.75rem), 0) scale(0.34)'
+            : 'none'
+        }
         style:transition="transform var(--motion-slow) var(--motion-ease-out)"
         data-reel-card={commentsCard}
       >
         <div
           class="absolute inset-0"
-          style:transform="translate3d({list.offsetX}px, calc({-list.index * 100}% + {list.offsetY}px),
+          style:transform="translate3d({list.offsetX}px, calc({-list.index *
+          100}% + {list.offsetY}px),
           0)"
-          style:transition={list.settling
-            ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)`
-            : 'none'}
+          style:transition={
+            list.settling ? `transform ${GESTURE.SETTLE_MS}ms cubic-bezier(0.2, 0, 0, 1)` : 'none'
+          }
           ontransitionend={onTransitionEnd}
           ontransitioncancel={onTransitionEnd}
           data-reel-track

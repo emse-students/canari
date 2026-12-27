@@ -79,11 +79,13 @@
           bind:value
           label={m.payer_email_label()}
           required
-          error={touched && !email
-            ? guest
-              ? m.form_guest_payer_email_invalid()
-              : m.payer_email_invalid()
-            : undefined}
+          error={
+            touched && !email
+              ? guest
+                ? m.form_guest_payer_email_invalid()
+                : m.payer_email_invalid()
+              : undefined
+          }
         />
         <div class="flex justify-end gap-2">
           <Button variant="ghost" onclick={onClose}>{m.payer_email_cancel()}</Button>

@@ -1004,9 +1004,11 @@
                 <PickedMediaPreview
                   {file}
                   src={filePreviews[i]}
-                  alt={file.type.startsWith('image/')
-                    ? m.post_create_image_preview_alt()
-                    : m.post_create_media_preview_alt()}
+                  alt={
+                    file.type.startsWith('image/')
+                      ? m.post_create_image_preview_alt()
+                      : m.post_create_media_preview_alt()
+                  }
                 />
               {/if}
               {#if !publishing}
@@ -1120,22 +1122,26 @@
       onToggleForm={isAnonymousSelected ? undefined : () => (includeForm = !includeForm)}
       bind:scheduledAt
       status={draftSaved ? m.post_create_draft_saved_label() : ''}
-      onLive={livesAvailable(serverLivesMode()) &&
-      !isAnonymousSelected &&
-      (!isAssociationSelected || liveAssociation)
-        ? goLive
-        : undefined}
-      reel={reelAllowed
-        ? {
-            start: {
-              caption: markdown,
-              identity: selectedAssociationId,
-              studentsOnly,
-              reach: plainReach(reach),
-            },
-            onpublished: onReelPublished,
-          }
-        : undefined}
+      onLive={
+        livesAvailable(serverLivesMode()) &&
+        !isAnonymousSelected &&
+        (!isAssociationSelected || liveAssociation)
+          ? goLive
+          : undefined
+      }
+      reel={
+        reelAllowed
+          ? {
+              start: {
+                caption: markdown,
+                identity: selectedAssociationId,
+                studentsOnly,
+                reach: plainReach(reach),
+              },
+              onpublished: onReelPublished,
+            }
+          : undefined
+      }
     >
       {#snippet action()}
         <Button

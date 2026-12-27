@@ -1206,11 +1206,9 @@
               {cell}
               index={i}
               pending={pendingCell === i}
-              highlight={hintCells.includes(i)
-                ? hint?.kind === 'wrong-flag'
-                  ? 'wrong'
-                  : 'hint'
-                : null}
+              highlight={
+                hintCells.includes(i) ? (hint?.kind === 'wrong-flag' ? 'wrong' : 'hint') : null
+              }
             />
           {/each}
         </div>
@@ -1221,7 +1219,7 @@
         <svg
           class="ms-press-ring pointer-events-none absolute z-10"
           style="left: {pressRing.x - 22}px; top: {pressRing.y -
-            76}px; --ms-ring-ms: {settings.longPressMs}ms;"
+          76}px; --ms-ring-ms: {settings.longPressMs}ms;"
           width="44"
           height="44"
           viewBox="0 0 44 44"
@@ -1409,9 +1407,11 @@
     <!-- Always mounted, so a screen reader announces the line when it fills (a live region must exist first). -->
     <p
       role="status"
-      class={hintMessage === null
-        ? 'sr-only'
-        : `ms-chip pointer-events-none absolute inset-x-3 bottom-20 z-20 mx-auto w-fit max-w-full rounded-full px-3 py-1 text-center text-xs font-semibold shadow-sm ${hint?.kind === 'wrong-flag' ? 'text-red-err' : 'text-text-main'}`}
+      class={
+        hintMessage === null
+          ? 'sr-only'
+          : `ms-chip pointer-events-none absolute inset-x-3 bottom-20 z-20 mx-auto w-fit max-w-full rounded-full px-3 py-1 text-center text-xs font-semibold shadow-sm ${hint?.kind === 'wrong-flag' ? 'text-red-err' : 'text-text-main'}`
+      }
     >
       {hintMessage ?? ''}
     </p>
@@ -1444,9 +1444,11 @@
         onclick={() => (showModeModal = true)}
         disabled={modeLocked}
         aria-haspopup="dialog"
-        aria-label={modeLocked
-          ? m.minesweeper_mode_pill_locked({ mode: playModeLabel(mode) })
-          : m.minesweeper_mode_pill({ mode: playModeLabel(mode) })}
+        aria-label={
+          modeLocked
+            ? m.minesweeper_mode_pill_locked({ mode: playModeLabel(mode) })
+            : m.minesweeper_mode_pill({ mode: playModeLabel(mode) })
+        }
         title={m.minesweeper_modal_title()}
         class="ms-chip text-text-main pointer-events-auto flex h-12 min-w-32 items-center justify-center gap-2 rounded-full px-4 text-sm font-bold shadow-md backdrop-blur-sm transition-colors disabled:opacity-50"
       >
@@ -1562,7 +1564,8 @@
               step={LONG_PRESS_RANGE.step}
               value={settings.longPressMs}
               oninput={(e) =>
-                updateSettings({ longPressMs: clampLongPressMs(e.currentTarget.valueAsNumber) })}
+                updateSettings({ longPressMs: clampLongPressMs(e.currentTarget.valueAsNumber) })
+              }
               class="accent-accent mt-2 w-full"
             />
           </div>

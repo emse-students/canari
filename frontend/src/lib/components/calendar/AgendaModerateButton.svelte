@@ -23,9 +23,11 @@
       variant="ghost"
       icon
       href={resolve('/admin/agenda')}
-      aria-label={pendingCount > 0
-        ? m.calendar_moderate_count({ count: pendingCount })
-        : m.calendar_moderate_label()}
+      aria-label={
+        pendingCount > 0
+          ? m.calendar_moderate_count({ count: pendingCount })
+          : m.calendar_moderate_label()
+      }
       data-agenda-moderate
     >
       <ShieldAlert size={20} />

@@ -73,7 +73,11 @@
       {m.leave_iab_copy()}
     </Button>
     <p role="status" aria-live="polite" class="text-text-muted min-h-6">
-      {#if copy === 'copied'}{m.leave_iab_copied()}{:else if copy === 'failed'}{m.leave_iab_copy_failed()}{/if}
+      {#if copy === 'copied'}
+        {m.leave_iab_copied()}
+      {:else if copy === 'failed'}
+        {m.leave_iab_copy_failed()}
+      {/if}
     </p>
   </section>
 </main>

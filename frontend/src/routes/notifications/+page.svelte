@@ -191,7 +191,12 @@
   <PageHeader title={m.nav_notifications_label()}>
     <!-- The two pills, which the reference puts directly under the title. -->
     <div class="flex items-center gap-2">
-      {#each [{ key: 'all', label: m.notif_filter_all() }, { key: 'unread', label: m.notif_filter_unread() }] as tab (tab.key)}
+      {#each
+        [
+          { key: 'all', label: m.notif_filter_all() },
+          { key: 'unread', label: m.notif_filter_unread() },
+        ] as tab (tab.key)
+      }
         <Button
           variant="bare"
           onclick={() => (filter = tab.key as 'all' | 'unread')}

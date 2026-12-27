@@ -3680,14 +3680,16 @@
 <PinModal
   open={showPinModal}
   onSubmit={handlePinSubmit}
-  onClose={appLockHeldForCall()
-    ? undefined
-    : () => {
-        forgetPinSaltAhead('keypad closed', appendLog);
-        showPinModal = false;
-        _loginInProgress = false;
-        globalSession.isLoginInProgress = false;
-      }}
+  onClose={
+    appLockHeldForCall()
+      ? undefined
+      : () => {
+          forgetPinSaltAhead('keypad closed', appendLog);
+          showPinModal = false;
+          _loginInProgress = false;
+          globalSession.isLoginInProgress = false;
+        }
+  }
   onSignOut={handlePinSignOut}
   onBiometricRequest={handleBiometricFromModal}
   showBiometricButton={biometricConfigured}
@@ -3698,32 +3700,35 @@
   isLoading={pinLoading}
   loadingStep={pinStep}
   isFirstSetup={isFirstPinSetup}
-  onForgotPinReset={!appLockHeldForCall() &&
-  offersForgotPinReset({
-    otherAccountState: deviceHoldsOtherAccount,
-    keyReadRefused,
-    restartOffered,
-    resealOwedElsewhere: resealOwedInOtherTab,
-  })
-    ? handlePinReset
-    : undefined}
-  resetWithheldNotice={deviceHoldsOtherAccount
-    ? m.auth_pin_reset_blocked_other_account()
-    : keyReadRefused
-      ? m.auth_pin_reset_withheld_key_unreadable()
-      : ''}
+  onForgotPinReset={
+    !appLockHeldForCall() &&
+    offersForgotPinReset({
+      otherAccountState: deviceHoldsOtherAccount,
+      keyReadRefused,
+      restartOffered,
+      resealOwedElsewhere: resealOwedInOtherTab,
+    })
+      ? handlePinReset
+      : undefined
+  }
+  resetWithheldNotice={
+    deviceHoldsOtherAccount
+      ? m.auth_pin_reset_blocked_other_account()
+      : keyReadRefused
+        ? m.auth_pin_reset_withheld_key_unreadable()
+        : ''
+  }
   onRecoverPin={canRecoverPin && !appLockHeldForCall() ? handleOpenRecover : undefined}
-  onRestartDevice={!appLockHeldForCall() &&
-  restartOffered &&
-  !deviceHoldsOtherAccount &&
-  !keyReadRefused
-    ? () =>
-        void restartThisDevice(
-          globalSession.userId || currentUserId() || '',
-          null,
-          'asked at the gate, the saved state opens under no key'
-        )
-    : undefined}
+  onRestartDevice={
+    !appLockHeldForCall() && restartOffered && !deviceHoldsOtherAccount && !keyReadRefused
+      ? () =>
+          void restartThisDevice(
+            globalSession.userId || currentUserId() || '',
+            null,
+            'asked at the gate, the saved state opens under no key'
+          )
+      : undefined
+  }
   gateNotice={pinGateNotice}
   onGateRetry={pinGateRetry ?? undefined}
 />

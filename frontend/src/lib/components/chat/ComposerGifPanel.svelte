@@ -70,9 +70,11 @@
   <div
     class="flex flex-col {fullscreen ? 'composer-gif-fullscreen' : ''}"
     style:z-index={layer.z}
-    style={fullscreen
-      ? undefined
-      : `height: ${contentPx}px; padding-bottom: var(--safe-area-inset-bottom, 0px)`}
+    style={
+      fullscreen
+        ? undefined
+        : `height: ${contentPx}px; padding-bottom: var(--safe-area-inset-bottom, 0px)`
+    }
     aria-hidden={!active}
     inert={!active}
     use:coversScreen={fullscreen}

@@ -516,8 +516,9 @@
     event={agenda.detailEvent}
     canEdit={canRewrite}
     canDelete={canEdit}
-    showAssociation={agenda.detailEvent !== null &&
-      agenda.detailEvent.associationId !== associationId}
+    showAssociation={
+      agenda.detailEvent !== null && agenda.detailEvent.associationId !== associationId
+    }
     onClose={() => {
       agenda.detailModalOpen = false;
       agenda.detailEvent = null;

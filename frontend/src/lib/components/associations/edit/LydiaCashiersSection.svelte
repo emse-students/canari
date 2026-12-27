@@ -309,9 +309,11 @@
             </span>
           </p>
           <p class="text-text-muted text-xs">
-            {m.asso_lydia_cashier_phone_end({ phoneEnd: cashier.phoneEnd })} · {m.asso_lydia_cashier_added(
-              { date: formatDate(cashier.addedAt), name: cashier.addedByName }
-            )}
+            {m.asso_lydia_cashier_phone_end({ phoneEnd: cashier.phoneEnd })} ·
+            {m.asso_lydia_cashier_added({
+              date: formatDate(cashier.addedAt),
+              name: cashier.addedByName,
+            })}
           </p>
           {#if row.departed === 'responsable'}
             <p class="text-red-err text-xs" role="status">

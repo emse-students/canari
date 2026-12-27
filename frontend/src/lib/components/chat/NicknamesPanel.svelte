@@ -348,7 +348,8 @@
                 <div class="text-text-muted text-fade text-xs">
                   <UserName userId={row.userId} link={false} />
                   {#if row.setBy}
-                    · {m.chat_nicknames_set_by({
+                    ·
+                    {m.chat_nicknames_set_by({
                       name: setterNames.get(row.setBy) ?? row.setBy.slice(0, 8),
                     })}
                   {:else if row.setBeforeArrival}
@@ -384,14 +385,17 @@
                 <RotateCcw size={16} />
               </Button>
             {/if}
-            {#if place.kind === 'community' && row.reportSubject && row.setBy && row.setBy !== viewer}
+            {#if
+              place.kind === 'community' && row.reportSubject && row.setBy && row.setBy !== viewer
+            }
               <Button
                 variant="ghost"
                 size="compact"
                 icon
                 data-nickname-report={row.userId}
                 onclick={() =>
-                  (reporting = { subject: row.reportSubject!, text: row.nickname ?? '' })}
+                  (reporting = { subject: row.reportSubject!, text: row.nickname ?? '' })
+                }
                 aria-label={m.chat_nicknames_report_button()}
                 title={m.chat_nicknames_report_button()}
               >

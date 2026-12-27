@@ -114,9 +114,11 @@
   onValueChange={(v) => void choose(v)}
   label={m.bell_label()}
   disabled={!loaded || saving}
-  triggerClass={iconOnly
-    ? 'ui-control ui-control--icon bg-cn-surface text-text-main inline-flex min-h-11 w-11 shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10'
-    : 'ui-control bg-cn-surface text-text-main inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 py-1.5 text-base font-semibold transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10'}
+  triggerClass={
+    iconOnly
+      ? 'ui-control ui-control--icon bg-cn-surface text-text-main inline-flex min-h-11 w-11 shrink-0 cursor-pointer items-center justify-center transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10'
+      : 'ui-control bg-cn-surface text-text-main inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 py-1.5 text-base font-semibold transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10'
+  }
 >
   {#snippet trigger(selected)}
     <span class="inline-flex items-center gap-2" data-testid="account-bell" data-level={level}>

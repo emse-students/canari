@@ -600,7 +600,8 @@
                       : m.asso_boutique_product_free()}
                   {/if}
                   {#if !product.priceMatrix && product.amountCentsMember != null}
-                    · {m.asso_boutique_product_member_price_label({
+                    ·
+                    {m.asso_boutique_product_member_price_label({
                       price: formatAmount(product.amountCentsMember),
                     })}
                   {/if}
@@ -734,9 +735,9 @@
                         type="number"
                         min="0"
                         step="0.01"
-                        value={product.amountCentsMember != null
-                          ? product.amountCentsMember / 100
-                          : ''}
+                        value={
+                          product.amountCentsMember != null ? product.amountCentsMember / 100 : ''
+                        }
                         placeholder={m.asso_boutique_member_price_placeholder()}
                         class="w-full"
                       />

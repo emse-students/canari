@@ -545,12 +545,14 @@
               >
                 <MediaLoadFailure
                   cause={failure}
-                  expiredLabel={mediaRef.type === 'video'
-                    ? m.msg_video_expired_label()
-                    : m.msg_media_expired_label()}
-                  otherLabel={mediaRef.type === 'video'
-                    ? m.msg_video_load_error()
-                    : m.msg_image_load_error()}
+                  expiredLabel={
+                    mediaRef.type === 'video'
+                      ? m.msg_video_expired_label()
+                      : m.msg_media_expired_label()
+                  }
+                  otherLabel={
+                    mediaRef.type === 'video' ? m.msg_video_load_error() : m.msg_image_load_error()
+                  }
                   {onRetry}
                   tone={failureTone}
                   compact
@@ -964,7 +966,11 @@
         ? 'mt-1.5 w-[calc(17rem-1.5rem)] max-w-full'
         : 'mt-2'}"
     >
-      {#each formatInlineSegments(textSegments) as segment, index (`${segment.type}-${segment.value}-${index}`)}
+      {#each
+        formatInlineSegments(
+          textSegments
+        ) as segment, index (`${segment.type}-${segment.value}-${index}`)
+      }
         <InlineFormatSpan style={segment.style}>
           {#if segment.type === 'link'}
             <AppLink href={segment.value} />
@@ -998,7 +1004,13 @@
   />
 {/if}
 
-{#if showLightbox && blobUrl && mediaRef && (mediaRef.type === 'image' || mediaRef.type === 'video') && viewerItems.length > 0}
+{#if
+  showLightbox &&
+  blobUrl &&
+  mediaRef &&
+  (mediaRef.type === 'image' || mediaRef.type === 'video') &&
+  viewerItems.length > 0
+}
   <ConversationMediaViewer
     items={viewerItems}
     startKey={viewerStartKey}

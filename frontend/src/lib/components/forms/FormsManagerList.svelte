@@ -698,9 +698,8 @@
                         {submitterName(sub)}
                       </p>
                       <p class="text-text-muted text-xs">
-                        {formatAmount(sub.totalPaid)} · {new Date(sub.createdAt).toLocaleDateString(
-                          intlLocale()
-                        )}
+                        {formatAmount(sub.totalPaid)} ·
+                        {new Date(sub.createdAt).toLocaleDateString(intlLocale())}
                       </p>
                     </div>
                     <div class="flex shrink-0 items-center gap-2">
@@ -752,7 +751,10 @@
                 <p class="text-red-err py-2 text-center text-sm">
                   {m.form_list_responses_error()}
                 </p>
-              {:else if Array.isArray(submissionsData[form.id]) && (submissionsData[form.id] as Submission[]).length === 0}
+              {:else if
+                Array.isArray(submissionsData[form.id]) &&
+                (submissionsData[form.id] as Submission[]).length === 0
+              }
                 <EmptyState layout="inline" titleLevel="p" title={m.form_list_responses_empty()} />
               {:else if Array.isArray(submissionsData[form.id])}
                 <FormResponsesPanel
