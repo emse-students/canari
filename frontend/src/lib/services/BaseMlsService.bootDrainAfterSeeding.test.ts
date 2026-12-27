@@ -41,6 +41,8 @@ vi.mock('$lib/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/auth')>()),
   getToken: async () => 'jwt',
 }));
+// The ticket mint is a network call of its own (`socketTicket.test.ts`): none minted here.
+vi.mock('$lib/mls-client/socketTicket', () => ({ mintSocketTicketFor: async () => undefined }));
 vi.mock('$lib/mls-client/tabLeader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/mls-client/tabLeader')>()),
   getIsTabLeader: () => true,

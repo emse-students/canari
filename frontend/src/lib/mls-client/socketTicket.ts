@@ -19,7 +19,7 @@ import { coreUrl } from '$lib/utils/apiUrl';
  */
 
 /** The longest a mint may hold a socket open back. A transport ceiling, never a proof of anything. */
-export const SOCKET_TICKET_REQUEST_CEILING_MS = 8000;
+const SOCKET_TICKET_REQUEST_CEILING_MS = 8000;
 
 /** A minted ticket and the device it is bound to: the open drops it if the device changed since. */
 export interface SocketTicket {
