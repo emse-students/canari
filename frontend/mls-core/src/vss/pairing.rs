@@ -37,7 +37,7 @@ pub fn new_secret() -> Result<Zeroizing<[u8; SECRET_BYTES]>, VssError> {
     Ok(Zeroizing::new(random()?))
 }
 
-fn derive(secret: &[u8; SECRET_BYTES], info: &[u8]) -> Result<Secret32, VssError> {
+pub(super) fn derive(secret: &[u8; SECRET_BYTES], info: &[u8]) -> Result<Secret32, VssError> {
     let crypto = RustCrypto::default();
     let fail = |e| {
         log::error!("[VSS] pairing derivation failed: {e:?}");
@@ -79,17 +79,26 @@ pub struct Pairing<'a> {
     pub account: &'a str,
 }
 
-/// The phone's answer: seals the chain's head under `s`. `nonce` is drawn fresh for every DIFFERENT head
-/// (the key is fixed by `s`, so a repeated nonce on two plaintexts would break AES-GCM); a retry of the
-/// SAME head resends these very bytes.
+/// The phone's answer: seals the chain's head under `s` with a FRESH nonce on every call (the key is fixed
+/// by `s`, so a repeated nonce on two plaintexts would break AES-GCM). A retry of the SAME head is the
+/// CALLER's: it keeps the bytes this returned and resends them, it never calls this again for the same head.
 pub fn seal_anchor(
     secret: &[u8; SECRET_BYTES],
     pairing: &Pairing,
     head: &Head,
 ) -> Result<Vec<u8>, VssError> {
-    log::debug!("[VSS] pairing::seal_anchor (length {})", head.length);
+    seal_with_nonce(secret, pairing, head, random::<NONCE_BYTES>()?)
+}
+
+/// [`seal_anchor`] with the nonce given: a seam so a frozen vector can pin the wire.
+pub(super) fn seal_with_nonce(
+    secret: &[u8; SECRET_BYTES],
+    pairing: &Pairing,
+    head: &Head,
+    nonce: [u8; NONCE_BYTES],
+) -> Result<Vec<u8>, VssError> {
+    log::debug!("[VSS] pairing::seal_with_nonce (length {})", head.length);
     let key = derive(secret, b"key")?;
-    let nonce = random::<NONCE_BYTES>()?;
     let mut body = Vec::with_capacity(BODY_BYTES);
     put_u32(&mut body, head.length);
     body.extend_from_slice(&head.hash);
@@ -145,10 +154,10 @@ pub fn open_anchor(
     Ok(Head { length, hash })
 }
 
-/// Believes an anchor only when `entries` (what the server served) hold it AND the chain at that point
-/// admits `pc`. Replays the PREFIX the head names, so a later removal does not hide a bad admission, and
-/// a head the served chain does not reach (or whose hash differs) is [`VssError::Refused`]: the PC then
-/// keeps nothing (`not-anchored`).
+/// Believes an anchor only when `entries` (what the server served) hold it AND the PC was admitted AT the
+/// anchor: it replays the PREFIX the head names, so a later removal is NOT judged here (an anchor grants no
+/// keys; the caller judges the FULL served chain, which sees the removal). A head the served chain does
+/// not reach, or whose hash differs, is [`VssError::Refused`]: the PC then keeps nothing (`not-anchored`).
 pub fn accept_anchor(
     dispositif: DispositifId,
     entries: &[Vec<u8>],
@@ -215,8 +224,14 @@ pub fn read_pc_offer(
         log::warn!("[VSS] a scanned text does not carry the PC card prefix - refused");
         return Err(VssError::Malformed);
     }
+    // ONE spelling per value: lowercase hex of the exact length, nothing else.
+    if d.bytes().any(|b| b.is_ascii_uppercase()) || s.bytes().any(|b| b.is_ascii_uppercase()) {
+        log::warn!("[VSS] a PC card with an uppercase hex field - refused");
+        return Err(VssError::Malformed);
+    }
     let dispositif: DispositifId = unhex(d)?;
-    let secret: [u8; SECRET_BYTES] = unhex(s)?;
+    let mut secret = Zeroizing::new([0u8; SECRET_BYTES]);
+    unhex_into(s, &mut *secret)?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(c)
         .map_err(|_| VssError::Malformed)?;
@@ -237,6 +252,17 @@ pub fn read_pc_offer(
         dispositif,
         account,
         card,
-        secret: Zeroizing::new(secret),
+        secret,
     })
+}
+
+/// Decodes hex straight into `out` (a zeroizing buffer), so a refused card leaves no copy of `s` behind.
+fn unhex_into(text: &str, out: &mut [u8]) -> Result<(), VssError> {
+    if text.len() != 2 * out.len() || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(VssError::Malformed);
+    }
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| VssError::Malformed)?;
+    }
+    Ok(())
 }

@@ -3,10 +3,10 @@
 use super::VssError;
 use super::chain::{Chain, ChainAction, DeviceCard, Head, PLATFORM_WEB};
 use super::pairing::{
-    Pairing, SECRET_BYTES, accept_anchor, address, open_anchor, pc_qr_text, read_pc_offer,
-    seal_anchor,
+    Pairing, SECRET_BYTES, accept_anchor, address, derive, open_anchor, pc_qr_text, read_pc_offer,
+    seal_anchor, seal_with_nonce,
 };
-use super::tests::{DISPOSITIF, World, card, keys};
+use super::tests::{DISPOSITIF, World, keys};
 
 const S: [u8; SECRET_BYTES] = [5; SECRET_BYTES];
 
@@ -108,7 +108,6 @@ fn two_heads_never_share_a_nonce() {
 #[test]
 fn a_chain_that_does_not_admit_the_pc_is_not_an_anchor() {
     let (w, pc) = paired();
-    // the PC's own id is admitted: accepted, also when the served chain is longer than the anchor
     let head = w.chain.head();
     accept_anchor(DISPOSITIF, &w.entries, &head, &pc.id()).unwrap();
     // another device: refused
@@ -185,14 +184,13 @@ fn the_phone_reads_a_pc_card_of_its_own_account_and_nothing_else() {
         read_pc_offer(&text, "root", &|_| false).err(),
         Some(VssError::Refused)
     );
-    // a plain card, and a PC card with junk around it
-    let plain = {
-        let mut b = Vec::new();
-        super::codec::put_lp(&mut b, b"root");
-        b.extend_from_slice(&card("root", &keys()).to_bytes());
-        format!("canari-vss-card:{}", b.len())
-    };
-    assert!(read_pc_offer(&plain, "root", &serves_all).is_err());
+    // a real plain card text (what the cooptation screen shows) with the PC shape around it: it reaches
+    // the PREFIX check and dies there, never being read as a PC card
+    let plain = text.replacen("pccard", "card", 1);
+    assert_eq!(
+        read_pc_offer(&plain, "root", &serves_all).err(),
+        Some(VssError::Malformed)
+    );
     assert!(read_pc_offer(&format!("{text}:x"), "root", &serves_all).is_err());
     assert!(read_pc_offer(&text.replace("pccard", "card"), "root", &serves_all).is_err());
     // a card whose device did not consent to this dispositif
@@ -205,4 +203,110 @@ fn the_phone_reads_a_pc_card_of_its_own_account_and_nothing_else() {
         read_pc_offer(&wrong, "root", &serves_all).err(),
         Some(VssError::Refused)
     );
+}
+
+#[test]
+fn the_key_is_not_the_address() {
+    // The server sees the address. A key equal to it (or derivable from it) would let the server open and
+    // forge every anchor. Seal and open share `derive`, so only a frozen vector or this check catches it.
+    let a = address(&S).unwrap();
+    let key = derive(&S, b"key").unwrap();
+    assert_ne!(a, *key);
+    assert_eq!(
+        hex_of(&*key),
+        "a2d5f67d86eb5ff7dfdac0862df3b97d1835feff494031e94d17db0a7365ce02"
+    );
+}
+
+fn hex_of(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A frozen anchor: hard-coded s, account, PC id, dispositif, nonce and ciphertext that `open_anchor`
+/// must open on every build. A change of the key, the AAD or the body layout is a new label.
+#[test]
+fn a_frozen_anchor_opens() {
+    let pc = [4u8; 32];
+    let head = Head {
+        length: 3,
+        hash: [2; 32],
+    };
+    let sealed = seal_with_nonce(&S, &pairing(&pc, "root"), &head, [1; 12]).unwrap();
+    assert_eq!(
+        hex_of(&sealed),
+        "010101010101010101010101b73470441e50de2f589d0bb4a8c7e864c3b415f936a33b11d21f95f63f8afd54cb07a10b1d8d98be0bf9e7866dcc526ea43bd140"
+    );
+    let frozen = unhex_vec(
+        "010101010101010101010101b73470441e50de2f589d0bb4a8c7e864c3b415f936a33b11d21f95f63f8afd54cb07a10b1d8d98be0bf9e7866dcc526ea43bd140",
+    );
+    assert_eq!(
+        open_anchor(&S, &pairing(&pc, "root"), &frozen).unwrap(),
+        head
+    );
+}
+
+fn unhex_vec(t: &str) -> Vec<u8> {
+    (0..t.len() / 2)
+        .map(|i| u8::from_str_radix(&t[2 * i..2 * i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_removal_after_the_anchor_is_not_judged_here() {
+    // The PC is admitted, the anchor is taken at that head, and a phone removes the PC afterwards. The
+    // anchor still stands AT its head (it grants no keys; the caller's full replay sees the removal).
+    let root = keys();
+    let mut w = World::new(&root);
+    let pc = keys();
+    w.act(
+        &root,
+        ChainAction::AddOwnWebDevice {
+            device: pc_card("root", &pc),
+        },
+    );
+    let head = w.chain.head();
+    w.act(&root, ChainAction::RemoveOwnDevice { id: pc.id() });
+    assert!(!w.chain.in_post(&pc.id()));
+    accept_anchor(DISPOSITIF, &w.entries, &head, &pc.id()).unwrap();
+    // a head at the removal itself, or after: the PC is no longer admitted there
+    assert_eq!(
+        accept_anchor(DISPOSITIF, &w.entries, &w.chain.head(), &pc.id()),
+        Err(VssError::Refused)
+    );
+}
+
+#[test]
+fn a_qr_value_has_one_spelling() {
+    let text = qr("root", PLATFORM_WEB, DISPOSITIF);
+    let fields: Vec<&str> = text.split(':').collect();
+    let with = |i: usize, v: String| {
+        let mut f = fields.clone();
+        f[i] = &v;
+        f.join(":")
+    };
+    for bad_s in [
+        "05".repeat(15),
+        "05".repeat(17),
+        format!("{}zz", "05".repeat(15)),
+        format!("+f{}", "05".repeat(15)),
+        "05".repeat(16).to_uppercase().replace("05", "0A"),
+    ] {
+        assert_eq!(
+            read_pc_offer(&with(3, bad_s.clone()), "root", &serves_all).err(),
+            Some(VssError::Malformed),
+            "s {bad_s}"
+        );
+    }
+    for bad_d in [
+        "07".repeat(15),
+        format!("+7{}", "07".repeat(15)),
+        format!("zz{}", "07".repeat(15)),
+        "0A".repeat(16),
+    ] {
+        assert_eq!(
+            read_pc_offer(&with(1, bad_d.clone()), "root", &serves_all).err(),
+            Some(VssError::Malformed),
+            "dispositif {bad_d}"
+        );
+    }
 }

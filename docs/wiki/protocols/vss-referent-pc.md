@@ -52,8 +52,7 @@ carrying the PC's device card, whose platform must be `web`. Never by type 4.
 - **No new chain label** (it would fork every signed chain), **and no global floor**: the first design raised
   the login floor (`minClientVersion`), which a subverted server could stop sending, which released cores
   would not enforce for a platform byte, and which would lock out everybody for a rule of one feature.
-- **Slice 0 is type 12 plus the void rules, and it is built** (`chain.rs`, `PLATFORM_WEB = 3`, the server's copy `vss-chain.ts`, the shared vectors `vss-web-device-vectors.txt`; what was decided on the way is in the [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md#slice-0-built-2026-12-23)). Nothing creates a type-12 entry yet. The web opens only once slice 0's stable has served dev and
-  both stores. A test holds a released core's frozen vector: type 12 returns update-required.
+- **Slice 0 (type 12 and the void rules) is built**, [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md#slice-0-built-2026-12-23); the web opens once its stable has served dev and both stores.
 
 ## The flow (what the referent sees)
 
@@ -71,8 +70,9 @@ scans it. (The typed-line branch of the first draft is deleted with the rule: no
 
 - **Order**: the PC makes the passkey and wraps its secret FIRST, then draws the QR. No unfinished
   ceremony leaves an orphan device in a chain.
-- **The card has its own prefix**, `canari-vss-pccard:<dispositif hex>:<card>` plus `s` (16 random bytes made
-  by the PC, never sent to the server). The phone refuses a `pccard` whose platform is not `web`, whose
+- **The card has its own prefix**, `canari-vss-pccard`, four `:`-separated fields: the prefix, the dispositif as
+  lowercase hex, the card as padded standard base64 of `lp(account) || card`, and `s` as lowercase hex (16 random
+  bytes made by the PC, never sent to the server). One spelling per value, frozen per label (`pairing.rs` refuses any other). The phone refuses a `pccard` whose platform is not `web`, whose
   account is not its own, or whose dispositif is not one it serves; it refuses a plain `canari-vss-card`
   from this gesture, and a PC card on the colleague-cooptation screen. **The phone never shows the card's
   platform or browser text as proof**: the card is the newcomer's own word.
