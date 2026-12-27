@@ -8,9 +8,11 @@
 # 2026-09-03, when the bump's push was rejected and the whole chain quietly declined to run. This is
 # the same mechanism, used on purpose.
 #
-# A SERVER-ONLY RELEASE (`vX.Y.Z-server.N`) answers 1, 2 (its own currency question), 3, 4, 6, 7 and 8; 5 and 9 are
-# stable-only because no store and no new version is involved; a server-only release must also build on
-# production and differ from it by image pins alone (owner decision 16, 2026-11-19) (docs/wiki/cicd.md, server-only releases).
+# A SERVER-ONLY RELEASE (`vX.Y.Z-server.N`, dispatched, built on `server/vX.Y.Z-server.N`) answers 1, 6, 7 and 8
+# as a stable does. Its 2, 3 and 4 are ASKED PER CHERRY-PICKED SOURCE by `server_release_gate`: the source is on
+# main, `CI passed` is green on it, dev serves it - plus the number, the descent from `prod-released` and a
+# diff of image pins alone (owner decision 16, 2026-11-19). 5 and 9 are stable-only: no store, no new version
+# (docs/wiki/cicd.md, server-only releases).
 #
 # THE NINE QUESTIONS, in the order that makes a refusal cheapest to read:
 #
@@ -108,9 +110,16 @@ step 'the released commit is on main'
 # NO RELEASE PUSHES TO `main` ANY MORE (2026-10-30): every bump goes to `release/vX.Y.Z`, so `main`
 # moving on after the cut is the ordinary case and refuses nothing. Containment is the whole
 # question; `classify_on_main` carries why.
-ON_MAIN_STATUS="$(gh api "repos/$REPO/compare/$TARGET_SHA...main" --jq '.status' 2>/dev/null)" || ON_MAIN_STATUS=""
-ON_MAIN="$(classify_on_main "$ON_MAIN_STATUS")"
+if [ "$KIND" = 'server' ]; then
+  ON_MAIN='server-branch'
+else
+  ON_MAIN_STATUS="$(gh api "repos/$REPO/compare/$TARGET_SHA...main" --jq '.status' 2>/dev/null)" || ON_MAIN_STATUS=""
+  ON_MAIN="$(classify_on_main "$ON_MAIN_STATUS")"
+fi
 case "$ON_MAIN" in
+  'server-branch')
+    ok 'a server branch is not main: each of its commits is a cherry-pick whose SOURCE must be on main (asked below)'
+    ;;
   'on-main '*)
     ok "main contains ${TARGET_SHA:0:8} (${ON_MAIN#on-main }) - main may move on freely, the bump goes to release/v${VERSION%%-*}"
     ;;
@@ -126,8 +135,8 @@ case "$ON_MAIN" in
     ;;
 esac
 
-# Gate 2's second question, server-only releases (2026-12-26): its stable has not shipped, no higher stable
-# exists, its number rises, it builds on what production serves and its diff is image pins alone.
+# Gate 2's second question, server-only releases (2026-12-26): X.Y.Z is the latest stable, its number rises, it
+# builds on what production serves, its diff is image pins alone, and every commit is a green, dev-served pick.
 # `server_release_gate` (lib/release-preconditions.sh) carries it, so the test can run it on a `gh` stub.
 [ "$KIND" = 'server' ] && server_release_gate
 
@@ -182,7 +191,11 @@ step "the tests passed on that commit - $REQUIRED_CHECK"
 CHECK_CONCLUSION="$(gh api "repos/$REPO/commits/$TARGET_SHA/check-runs?per_page=100" \
   --jq '.check_runs[] | select(.name == $ENV.REQUIRED_CHECK) | .conclusion' 2>/dev/null | tail -1)" \
   || CHECK_CONCLUSION=""
+[ "$KIND" = 'server' ] && CHECK_CONCLUSION='per-source'
 case "$CHECK_CONCLUSION" in
+  per-source)
+    ok "asked of each cherry-picked source, not of the branch commit (a branch the CI never ran on)"
+    ;;
   success)
     ok "$REQUIRED_CHECK is green"
     ;;
@@ -202,10 +215,12 @@ case "$CHECK_CONCLUSION" in
 esac
 
 # -- 4 -------------------------------------------------------------------------------------------
-# A server-only release is asked exactly what a stable is: it builds its version's latest pre-release's
-# commit, the tag was published on that commit, and the dev estate has served it.
-step 'the stable (or server-only release) is its latest pre-release, and the dev estate has already served it'
-if ! kind_ships_production "$KIND"; then
+step 'the stable is its latest pre-release, and the dev estate has already served it'
+if [ "$KIND" = 'server' ]; then
+  # A server-only release is NOT an alpha's commit: dev serves its PINS, asked of each source above, and a
+  # deploy of the server branch to dev would move `dev-deployed` back behind the alphas.
+  ok 'asked of each cherry-picked source (dev must contain it), not of the server branch commit'
+elif ! kind_ships_production "$KIND"; then
   ok 'not asked of a pre-release - deploying dev IS what a pre-release is for'
 else
   # FIRST: the stable builds EXACTLY its latest pre-release's commit, whatever `main` holds (owner,
@@ -231,7 +246,7 @@ else
       ;;
     *)
       refuse "could not tell which commit the stable must build - ${SOURCE#undecidable }"
-      hint "A stable or server-only release ships the latest v${CORE}-alpha.N; cut one first: gh release create v${CORE}-alpha.1 --prerelease"
+      hint "A stable ships the latest v${CORE}-alpha.N; cut one first: gh release create v${CORE}-alpha.1 --prerelease"
       ;;
   esac
 

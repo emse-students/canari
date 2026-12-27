@@ -65,8 +65,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Semver without the v (0.16.0, or 0.16.0-alpha.1 for a tester build)'
+        description: 'Semver without the v (0.16.0, or 0.16.0-alpha.1 for a tester build, or 0.16.0-server.1 for a server-only release)'
         required: true
+      target:
+        description: 'A server-only release only: the commit on `server/v<version>` to ship (full sha). Ignored otherwise.'
+        required: false
 
 # TWO RELEASES MUST NOT OVERLAP. The three deploy libraries share one `cd-deploy` group, because
 # all three reach the same machine; this group serialises the whole gesture, so an alpha and a
@@ -186,6 +189,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TARGET: ${{ inputs.target }}
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
@@ -215,8 +219,8 @@ jobs:
           case "${KIND_VERDICT%% *}" in
             stable)     PRERELEASE=false ;;
             prerelease) PRERELEASE=true ;;
-            # A server-only release is published FLAGGED as a pre-release (so GitHub's "latest" stays the
-            # stable) and is not a stable: it carries the pre-release bit and its own kind.
+            # A server-only release carries the pre-release bit (it is a hyphenated, not-a-stable version, so GitHub's "latest" is untouched by it)
+            # and its own kind: it is dispatched, not published (see the target resolution below).
             server)     PRERELEASE=true ;;
             *)
               echo "::error::${KIND_VERDICT#invalid }"
@@ -266,15 +270,30 @@ jobs:
           # pre-release, so `v1.12.5-server.1` ships `v1.12.5-alpha.N`'s commit, never `main`.
           CORE="${VERSION%%-*}"
           KIND="${KIND_VERDICT%% *}"
-          if [ "$KIND" = 'stable' ] || [ "$KIND" = 'server' ]; then
+          if [ "$KIND" = 'stable' ]; then
             SOURCE_TAG="$(gh api "repos/${REPO}/git/matching-refs/tags/v${CORE}-" \
               --jq '.[].ref | sub("^refs/tags/"; "")' | latest_prerelease_tag "$CORE")"
             if [ -z "$SOURCE_TAG" ]; then
-              echo "::error::No pre-release of $CORE exists. A stable or server-only release ships the latest v${CORE}-alpha.N, so cut one first: gh release create v${CORE}-alpha.1 --prerelease"
+              echo "::error::No pre-release of $CORE exists. A stable ships the latest v${CORE}-alpha.N, so cut one first: gh release create v${CORE}-alpha.1 --prerelease"
               exit 1
             fi
             REF="$SOURCE_TAG"
-            echo "$KIND release $VERSION ships $SOURCE_TAG"
+            echo "Stable $VERSION ships $SOURCE_TAG"
+          fi
+          # A SERVER-ONLY RELEASE IS DISPATCHED, NEVER PUBLISHED (2026-12-27). GitHub runs a release event's workflow
+          # files from the commit the tag names, and a server branch starts at what production serves, whose
+          # `release.yml` does not know this kind. A dispatch runs main's files and carries the commit to ship.
+          if [ "$KIND" = 'server' ]; then
+            if [ "$EVENT_NAME" != 'workflow_dispatch' ]; then
+              echo "::error::$VERSION is a server-only release: it is dispatched (gh workflow run release.yml -f version=$VERSION -f target=<sha on server/v$VERSION>), never published as a release, because a release runs the workflow files of the tagged commit, which is production's, not main's."
+              exit 1
+            fi
+            if ! [[ "$INPUT_TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::a server-only release needs target=<the full sha on server/v$VERSION>."
+              exit 1
+            fi
+            REF="$INPUT_TARGET"
+            echo "server-only release $VERSION ships $INPUT_TARGET"
           fi
           TARGET_SHA="$(gh api "repos/${REPO}/commits/$REF" --jq '.sha')"
 
@@ -374,28 +393,18 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       # A SERVER-ONLY RELEASE BUMPS NOTHING (2026-12-26): no manifest, no store build number, no
-      # changelog, no release branch. The commit every arm builds is the one the preflight approved,
-      # which is exactly its latest pre-release's commit.
-      - name: A server-only release writes no version, and builds the commit dev served
+      # changelog, no release branch. Production keeps reporting the stable's own version: the server
+      # branch starts at the commit production serves. The commit every arm builds is the one the
+      # preflight approved, the tip of `server/vX.Y.Z-server.N`.
+      - name: A server-only release writes no version
         id: nobump
         if: ${{ needs.preflight.outputs.kind == 'server' }}
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          REPO: ${{ github.repository }}
           TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
         run: |
           set -euo pipefail
-          # THE COMMIT DEV SERVED IS THE ALPHA'S BUMP COMMIT (on release/vX.Y.Z), not the tag's commit the
-          # preflight approved: they differ by the manifests' version. Production builds what dev served,
-          # asserted rather than assumed: the marker's commit must be a child of the approved commit.
-          DEV_SHA="$(gh api "repos/$REPO/git/ref/tags/dev-deployed" --jq '.object.sha')"
-          PARENT="$(gh api "repos/$REPO/commits/$DEV_SHA" --jq '.parents[0].sha // empty')"
-          if [ "$DEV_SHA" != "$TARGET_SHA" ] && [ "$PARENT" != "$TARGET_SHA" ]; then
-            echo "::error::dev serves ${DEV_SHA:0:8}, which is neither ${TARGET_SHA:0:8} nor its bump commit: dev has not served the latest pre-release as it stands, so production is not given a tree dev did not run."
-            exit 1
-          fi
-          echo "sha=$DEV_SHA" >> "$GITHUB_OUTPUT"
-          echo "server-only release: nothing is bumped, every arm builds ${DEV_SHA:0:8}, the commit dev served"
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "server-only release: nothing is bumped, every arm builds ${TARGET_SHA:0:8}"
 
       - name: Bump every manifest, both store build numbers, and the changelog
         if: ${{ needs.preflight.outputs.kind != 'server' }}
@@ -689,6 +698,8 @@ jobs:
   web-hashes:
     name: Web build hashes
     needs: [preflight, bump, build]
+    # A server-only release is dispatched, so there is no GitHub release to attach a file to.
+    if: needs.preflight.outputs.kind != 'server'
     runs-on: ubuntu-24.04
     environment: automerge-app
     permissions:

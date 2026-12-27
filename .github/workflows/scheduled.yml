@@ -1226,14 +1226,16 @@ jobs:
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # A DIGEST BUMP ALREADY ON `main` GOES TO PRODUCTION WITHOUT THE STORES (owner, 2026-11-19)
   #
-  # `server-release-trigger.sh` reads the weekly findings and, when the vulnerable digest is gone from
-  # `main` AND from the latest pre-release (the commit a server-only release ships, which dev has
-  # served), publishes `vX.Y.Z-server.N` - or, with the switch off or the publication refused, opens ONE
-  # issue naming the exact command. THE SWITCH IS THE REPOSITORY VARIABLE `SERVER_RELEASE_AUTO_TRIGGER`
-  # (`true`; the lead's to flip, like every feature switch). The App token is minted ONLY when it is on:
-  # a release published with `GITHUB_TOKEN` raises no `release` event, so only the App's can start
-  # `release.yml`. The environment is declared at job level because the mint needs it (and the run is
-  # on `main`, which the environment allows).
+  # `server-release-trigger.sh` reads the weekly findings. When the vulnerable digest is gone from `main`
+  # it builds `server/vX.Y.Z-server.N` (production's commit plus the pin commits of `main` cherry-picked, each
+  # one image pins alone), pushes it, and - with the repository variable `SERVER_RELEASE_AUTO_TRIGGER=true`,
+  # the lead's to flip - DISPATCHES `release.yml` for it. Off, refused, or while any release run is queued or
+  # in progress: ONE issue naming the exact command (or, busy, nothing until the next week).
+  #
+  # THE WORKFLOW TOKEN IS ENOUGH, which is why there is no App token here: a workflow DISPATCH raises its run
+  # even when made with `GITHUB_TOKEN` (a published release would not), and the branch push is a plain
+  # `contents: write`. A DISPATCH runs main's workflow files, which a release event on a production-based
+  # commit could not (it would run production's `release.yml`, which does not know this kind).
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   server-release:
     name: Server-only release, when a digest bump is due
@@ -1244,13 +1246,14 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       contains(fromJSON('["all", "deployed-images", "server-release"]'), inputs.job)))
     runs-on: ubuntu-24.04
-    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
-    environment: automerge-app
     timeout-minutes: 10
     permissions:
-      contents: read
+      # The branch `server/*` is pushed with the workflow token.
+      contents: write
       # The fallback report IS an issue.
       issues: write
+      # The dispatch of `release.yml`, and the read of its queued runs.
+      actions: write
     concurrency:
       group: server-release
       cancel-in-progress: false
@@ -1258,27 +1261,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
           name: deployed-findings
           path: ${{ runner.temp }}/findings
 
-      - name: Mint the identity that may publish a release
-        id: app-token
-        if: ${{ vars.SERVER_RELEASE_AUTO_TRIGGER == 'true' && inputs.dry_run != true }}
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
-          # LEAST PRIVILEGE: publishing a release is a `contents: write` call, and nothing else.
-          permission-contents: write
-
-      - name: Decide, and publish or report
+      - name: Decide, build the branch, dispatch or report
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           REPO_DIR: ${{ github.workspace }}
           MAIN_REF: origin/main

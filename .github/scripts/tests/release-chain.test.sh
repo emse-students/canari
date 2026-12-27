@@ -1105,6 +1105,25 @@ else
   fail 'a server-only release would bump manifests and push a release branch'
 fi
 
+if grep -qE '^      target:$' <<<"$(sed -n '/^  workflow_dispatch:$/,/^[a-z]/p' "$RY")" && grep -qF 'is a server-only release: it is dispatched' "$RY" && grep -qF 'needs target=<the full sha' "$RY"; then
+  pass 'a server-only release is dispatched with a target sha, never published as a release (a release runs the tagged commit workflow files)'
+else
+  fail 'release.yml no longer demands a dispatch and a target sha for a server-only release'
+fi
+WH_BLOCK="$(sed -n '/^  web-hashes:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "if: needs.preflight.outputs.kind != 'server'" <<<"$WH_BLOCK"; then
+  pass 'web-hashes is skipped for a server-only release, which has no release object'
+else
+  fail 'web-hashes would run for a server-only release'
+fi
+SCHED="$WF/scheduled.yml"
+SR_BLOCK="$(sed -n '/^  server-release:$/,/^  [a-z][a-z-]*:$/p' "$SCHED")"
+if grep -qF 'actions: write' <<<"$SR_BLOCK" && ! grep -qiE 'create-github-app-token|environment:|APP_ID' <<<"$SR_BLOCK"; then
+  pass 'the server-release job dispatches with the workflow token: actions write, no App token and no environment'
+else
+  fail 'the server-release job mints an App token or lost actions: write'
+fi
+
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then
   printf '%s of %s assertions FAILED\n' "$FAIL" "$((PASS + FAIL))"

@@ -1,7 +1,9 @@
 name: Serve the production estate
 
-# CALLED BY `release.yml` WHEN THE RELEASE IS STABLE AND BOTH STORES TOOK THE VERSION, AND BY
-# NOTHING ELSE.
+# CALLED BY `release.yml` IN TWO PLACES, AND BY NOTHING ELSE: `serve-prod` when the release is a STABLE and
+# BOTH STORES TOOK THE VERSION, and `serve-prod-server` for a SERVER-ONLY release (`vX.Y.Z-server.N`,
+# 2026-12-27), which has no store to wait for - it is production's own commit plus image pins, dispatched
+# from main (docs/wiki/cicd.md, "Server-only releases"). Everything below is the same deploy for both.
 #
 # ONE ESTATE, ONE FILE, NO PHASE (2026-09-07). This job used to live in `deploy.yml` behind
 # `inputs.phase == 'production' && inputs.prerelease == 'false'`, in a file called twice - so on

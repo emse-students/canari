@@ -3883,62 +3883,78 @@ each transition against a `gh` stub, and the deployed mode of `image-scan.sh` ag
 The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
 evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
 entry says so. The server-only release kind and the trigger from a finding to it are built
-([next section](#server-only-releases-vxyz-servern-2026-12-26)).
+([next section](#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27)).
 
-### Server-only releases, `vX.Y.Z-server.N` (2026-12-26)
+### Server-only releases, `vX.Y.Z-server.N` (2026-12-26, redesigned 2026-12-27)
 
 **What it is.** A third release kind for ONE change: a digest bump of a server image (owner decision 16,
 [2026-11-19](decisions/owner-decisions-of-2026-11-19.md): the scan releases a digest bump by itself and
-"anything larger opens an issue"). It deploys production's servers from X.Y.Z's latest pre-release
-commit, with **no store build, no version bump, no `store/whats-new.txt`, no release branch and no
-landing on `main`**. The owner allowed the change to `release_kind()` and `release-preflight.sh` for this
-chantier (2026-12-26). **A larger change is a stable**: the preflight refuses it, the scan opens an issue.
+"anything larger opens an issue"). It deploys production's servers with **no store build, no version bump,
+no `store/whats-new.txt`, no release branch and no landing on `main`**. The owner allowed the change to
+`release_kind()` and `release-preflight.sh` for this chantier. **A larger change is a stable**: the
+preflight refuses it, the scan opens an issue.
 
-**How it fits the hyphen rule.** The hyphen still means "not a stable": no store receives it. The exact
-shape `-server.<digits>` is carved out of the generic label BEFORE the pre-release branch, so
-`-alpha.N` reads as before and `bump-app-version.sh`'s band (it parses `-alpha.N` only) never sees a
-server tag. `latest_prerelease_tag` skips server tags, otherwise one would be taken for the latest alpha.
-CLAUDE.md's definition stands: a stable is the tag with no hyphen.
+**It is NOT cut from an alpha.** The first design diffed an alpha against production and could never pass
+on real history: every alpha descends from the alpha-landing and changelog-landing commits on `main`, which
+are not pins. A server release is built on its OWN branch `server/vX.Y.Z-server.N`: it starts at
+`prod-released` (the stable's bump commit, manifests at X.Y.Z) and receives ONLY the pin commits of `main`,
+each one `git cherry-pick -x`'d. The diff `prod-released..target` is pin-only by construction, and the
+preflight re-verifies it anyway. **X.Y.Z is the LATEST STABLE**, so production keeps reporting X.Y.Z
+(`/api/version` never names an alpha). The base is `prod-released` itself, not its parent: its parent
+would put the manifests back to the previous version.
 
-**How to cut one.** `gh release create vX.Y.Z-server.N --prerelease --target <latest alpha's commit>
---generate-notes`, X.Y.Z being a version ABOVE the latest stable. It is published FLAGGED as a
-pre-release (GitHub's "latest" stays the stable; the `released` event is refused for this kind) and the
-target is the same assertion as a stable's: the workflow files run from the tag's commit.
+**How the hyphen rule holds.** The hyphen still means "not a stable": no store receives it. The exact
+shape `-server.<digits>` is carved out of the generic label BEFORE the pre-release branch, so `-alpha.N`
+reads as before and `bump-app-version.sh`'s band (it parses `-alpha.N` only) never sees a server tag.
+`latest_prerelease_tag` skips server tags. CLAUDE.md's definition stands.
 
-**The gates.** 1 version (the shape), 2 on `main` plus the server gate (`server_release_gate`):
-X.Y.Z is above the latest stable (a lower one is an ABANDONED version whose alphas were never shipped),
-its stable has not shipped, no higher `-server.M` exists; the target descends from the commit
-`prod-released` was built from (its first parent: the stable's bump commit sits on top of it), and
-**`git diff -U0` from that commit is image pins only** (`classify_pin_only_diff`: Dockerfile, compose or
-workflow files, every changed line naming an `@sha256:` digest or a pinned action). 3 `CI passed`, 4 the
-exact latest pre-release commit, the tag published on it, **dev has served it**, 6 held migrations, 7
-advisories, 8 MiConnect's pin. **5 (notes) and 9 (readings) are stable-only**: no store, no new version,
-and gate 9 stays consistent because the diff cannot carry a reading. `kind_ships_production()` states which
-kinds the production gates ask. A diff against the stable's own build commit is pin-only only while
-nothing else merged since: in practice right after a stable or a previous server release.
+**It is DISPATCHED, never published as a release.** A `release` event runs the workflow files of the tagged
+commit, which for a server branch is production's old `release.yml`, one that does not know the kind. A
+`workflow_dispatch` runs `main`'s files:
+`gh workflow run release.yml --ref main -f version=X.Y.Z-server.N -f target=<tip sha>`. `release.yml`
+refuses a server tag from a `release` event and demands a 40-hex `target`. It needs only the workflow
+token with `actions: write`: no App token, no environment.
 
-**What runs.** `release.yml` resolves the kind once (`kind` output). The bump job writes nothing and hands
-down **the commit dev served** (the `dev-deployed` marker, asserted to be the approved alpha commit or its
-bump commit), so production builds the tree dev ran; `android` and `ios` are skipped; `build` builds the
-PRODUCTION estate; `serve-prod-server` calls `serve-prod.yml` behind the build alone (the stable's
-`serve-prod` keeps its success dependency on both stores, no `always()`); `shipped` reads the
-`prod-released` marker for it too. The deploy is the stable's: rolling replacement, a service whose health
-check fails keeps the previous container in rotation, `prod-released` moves last. **There is NO
-release-level rollback**: re-running the previous stable would re-run the store arms, which refuse a lower
-build number, so a failed server release is answered by a corrected one. `/api/version` reports the
-pre-release dev served (its bumped manifests). Every service shares one image tag, so the web bundle and SSR
-are rebuilt from that same commit; with a pin-only diff since production they are production's own code.
+**The gates.** 1 version (the shape), 6 held migrations, 7 advisories, 8 MiConnect's pin, asked like a
+stable's. **2, 3 and 4 are asked per cherry-picked source**, because the branch is not on `main` and has no
+CI run: the source commit is on `main`, `CI passed` is green on it, and dev serves it (the `dev-deployed`
+marker contains it). This replaces a dev deploy of the server branch, which would move `dev-deployed`
+BEHIND the alphas dev is testing; so the `DEV_SHA == TARGET_SHA` question of the first design is moot, and
+dev-first is kept in substance (the exact commits shipped were served by dev). **5 (notes) and 9 (readings)
+are stable-only**. `server_release_gate` also checks: the number (`classify_server_release`: current,
+not behind a higher stable or an abandoned one, no stale tag), the target is `ahead` of `prod-released`
+(`identical` is a rollback, refused), every commit is a `-x` pick, and the diff is pin-only
+(`classify_pin_only_diff`, read from GitHub's diff of `prod-released...target`). `kind_ships_production()`
+states which kinds the production gates ask.
 
-**The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`) runs
-`server-release-trigger.sh` on the findings. Due when the vulnerable digest is gone from `main` AND from
-the latest pre-release (until one carries the bump it WAITS: dev must serve the commit), the version is
-above the latest stable, the commit descends from production's build, and the diff is pin-only. Then, with
-the repository variable `SERVER_RELEASE_AUTO_TRIGGER=true`, it mints the App token (a release made with
-`GITHUB_TOKEN` raises no `release` event; an empty token is a failure, never a fallback) and publishes. Off
-or refused: ONE issue "Server-only release due" with the exact command. A larger diff: one issue saying it
-is a stable, never a publication. **Done is `prod-released` containing the commit**, not a tag's existence,
-so a failed release reopens its issue. `server-release-trigger.test.sh` and the `release-preflight.test.sh`
-(classifiers and the gate end to end on a `gh` stub) and `release-chain.test.sh` cases hold it.
+**What "pin-only" means.** Only Dockerfiles and compose files (workflow files are NOT allowed: a pinned
+action is code that runs in CI, not a server image). No added, deleted, renamed or mode-changed file. Every
+changed line is a pin shape (`FROM `, `COPY --from=`, `image: `) containing `@sha256:<64 hex>`, and within
+a hunk each removed line equals its added line once the digest is replaced by a placeholder. So a tag
+change, a digest in a comment or a RUN line, a different image name or a changed `COPY --from`
+destination is "larger". Header detection ignores `diff.noprefix` and `diff.mnemonicPrefix`.
+
+**What runs.** `release.yml` resolves the kind once (`kind` output). The bump job writes nothing and
+hands down the dispatched `target`; `android`, `ios` and `web-hashes` (no release object) are skipped;
+`build` builds the PRODUCTION estate; `serve-prod-server` calls `serve-prod.yml` behind the build alone
+(the stable's `serve-prod` keeps its dependency on both stores, no `always()`); `shipped` reads the
+`prod-released` marker for it too. The deploy is the stable's: rolling replacement, a service whose
+health check fails keeps the previous container, `prod-released` moves last. **There is NO release-level
+rollback**: re-running the previous stable would re-run the store arms, which refuse a lower build
+number, so a failed server release is answered by a corrected one.
+
+**The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`, which uploads its
+findings) runs `server-release-trigger.sh`. Due when the vulnerable digest is gone from `main`. It
+refuses to publish while ANY `release.yml` run is queued or in progress (a queued stable is never
+cancelled by it, and the skip is logged). Candidates are the commits of `main` since `prod-released` that
+touch a pin file and are each pin-only; bundled ones are reported, never picked. It builds the branch in a
+temporary worktree (a conflicting pick is aborted and counted). If a due digest is still pinned in the
+result, the change is larger: ONE issue "a stable", nothing pushed. Else it reuses last week's branch
+when base and tree are the same, or takes the next number, pushes the branch, and with the repository
+variable `SERVER_RELEASE_AUTO_TRIGGER=true` dispatches; off or refused, ONE issue names the exact
+command. **Done is `prod-released` containing the tip**, so a failed release reopens its issue.
+`server-release-trigger.test.sh` (a real topology and a `gh` stub), `release-preflight.test.sh`
+(classifiers and the gate end to end) and `release-chain.test.sh` hold it.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 

@@ -1,39 +1,32 @@
 #!/usr/bin/env bash
 # =================================================================================================
-# THE WEEKLY SCAN'S FOLLOW-UP: A DIGEST BUMP ALREADY ON `main` IS PUT INTO PRODUCTION WITHOUT THE STORES
-# (owner, 2026-11-19; the release kind `vX.Y.Z-server.N`, docs/wiki/cicd.md "Server-only releases").
+# THE WEEKLY SCAN'S FOLLOW-UP: A DIGEST BUMP ALREADY ON `main` GOES TO PRODUCTION WITHOUT THE STORES
+# (owner, 2026-11-19, decision 16; design of the lead, 2026-12-27: docs/wiki/cicd.md "Server-only releases").
 #
-# Input is the finding file `image-scan.sh` wrote for the tree `prod-released` names: one TSV line per
-# finding, the first column the image reference carrying the vulnerable digest. For each digest:
+# WHY NOT AN ALPHA. Every alpha descends from the alpha-landing and changelog-landing commits on `main`,
+# so a diff against what production serves is never image pins alone. A server release is therefore BUILT
+# ON ITS OWN BRANCH `server/vX.Y.Z-server.N`: it starts at `prod-released` (the commit production serves,
+# at the latest stable X.Y.Z) and receives, by `git cherry-pick -x`, ONLY the commits of `main` since that
+# are each, on their own, an image-pin bump (`classify_pin_only_diff`). The diff production..branch is then
+# pin-only by construction, and production keeps reporting X.Y.Z.
 #
-#   still pinned on `main`            -> the bump is not merged yet (Dependabot opens it): nothing to release
-#   gone from `main`, still pinned in the latest pre-release's tree
-#                                     -> wait: a server-only release ships a PRE-RELEASE's commit (dev must
-#                                        have served it), and that pre-release predates the bump. Nothing to do
-#   gone from `main` AND from the latest pre-release of the newest version ABOVE the latest stable
-#                                     -> DUE: `vX.Y.Z-server.N`, N = the next free number
+# Input is the finding file `image-scan.sh` wrote for the tree `prod-released` names (the first TSV column
+# carries the vulnerable `@sha256:` digest). Per digest:
+#   still pinned on `main`           -> the bump is not merged (Dependabot owns it): nothing
+#   gone from `main`                 -> DUE if the pin commits alone remove it from production's tree
+#   gone from `main` but the pin commits cannot remove it (a conflict, or a pin bundled with other code)
+#                                    -> an issue saying so; a bundled change is a stable
 #
-# A VERSION BELOW THE LATEST STABLE IS ABANDONED (its alphas were never shipped) and `prod-released`'s
-# build commit must be an ancestor of the target: either failure would put OLD code on a database a newer
-# release migrated forward, so nothing is due. Version and ancestry are asked of the repository, never of
-# a tag's mere existence.
+# WHAT DUE DOES. It pushes the branch (so the command works) and, with SERVER_RELEASE_AUTO=true,
+# DISPATCHES `release.yml` (version + target): a dispatch runs main's workflow files, which a release event
+# on a production-based commit would not, and needs only the workflow token. It never publishes while any
+# release run is queued or in progress (a queued stable must not be cancelled by it: the release group
+# serialises, it does not cancel, but a server release must not jump the line either). Otherwise, or when
+# the dispatch is refused, ONE issue names the exact command. Done is `prod-released` containing the
+# picks: the next run then finds every pick already applied (empty) and has nothing to do. No clock.
 #
-# WHAT "DUE" DOES, AND ONLY FOR A DIGEST BUMP (owner, 2026-11-19, decision 16: "anything larger opens an
-# issue"). The diff from the commit production was built from to the target must be NOTHING BUT IMAGE PINS
-# (`classify_pin_only_diff`). Then, with SERVER_RELEASE_AUTO=true (and a RELEASE_TOKEN: its absence is a
-# failure, never a fallback to the token that publishes nothing), it publishes the release (pre-release
-# flag, targeted on the pre-release's commit). Otherwise - the switch off, the publication refused, or a
-# larger diff - ONE issue names what to do: the exact command for a bump, "that is a stable" for a larger
-# change, which is never published from here.
-# IDEMPOTENT FROM DURABLE STATE: it is done when `prod-released` already contains the commit (production
-# SERVES it), NOT when a tag exists, so a refused or failed release reopens its issue; an open issue of
-# the family is edited, never duplicated. No clock.
-#
-# PROD_REF (default `prod-released`) is the tag the production deploy moves last.
-# SERVER_RELEASE_DRY_RUN=1 prints every decision and writes nothing. Needs REPO_DIR (a checkout with
-# its tags and MAIN_REF fetched), REPO and GH_TOKEN (or `GH` pointing at a stub). RELEASE_TOKEN, when set, is
-# the App token that publishes: a release made with `GITHUB_TOKEN` raises no `release` event, so it would
-# publish and deploy nothing. GH_TOKEN stays the one that writes the issue.
+# SERVER_RELEASE_DRY_RUN=1 prints every decision and writes nothing. Needs REPO_DIR (a full checkout with its
+# tags, MAIN_REF and the `origin/server/*` branches fetched), REPO and GH_TOKEN (or `GH` pointing at a stub).
 # =================================================================================================
 set -uo pipefail
 
@@ -47,27 +40,26 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 REPO_DIR="${REPO_DIR:-.}"
 MAIN_REF="${MAIN_REF:-origin/main}"
 PROD_REF="${PROD_REF:-prod-released}"
+REMOTE="${REMOTE:-origin}"
 FINDINGS="${IMAGE_SCAN_FINDINGS_FILE:-}"
 AUTO="${SERVER_RELEASE_AUTO:-false}"
 DRY="${SERVER_RELEASE_DRY_RUN:-0}"
 readonly PREFIX='Server-only release due: '
-# Where an image pin lives: a Dockerfile, a compose file, a workflow. Docs quoting a digest do not count.
-# The same set `classify_pin_only_diff` allows.
-PINS=('*Dockerfile*' '*compose*.yml' '*compose*.yaml' '.github/workflows/*')
+# Where an image pin lives, for a Docker build or a compose file. A workflow pin never reaches production.
+PINS=('*Dockerfile*' '*compose*.yml' '*compose*.yaml')
+G=(git -C "$REPO_DIR" -c diff.noprefix=false -c diff.mnemonicPrefix=false)
 
 die() {
   echo "::error::server-release-trigger: $1"
   exit 1
 }
 
-echo "server-release-trigger: findings $FINDINGS, main $MAIN_REF, auto $AUTO, dry run $DRY"
+echo "server-release-trigger: findings $FINDINGS, main $MAIN_REF, production $PROD_REF, auto $AUTO, dry run $DRY"
 [ -r "$FINDINGS" ] || die "no findings file at '$FINDINGS' - the scan did not run, so nothing was judged."
-git -C "$REPO_DIR" rev-parse -q --verify "$MAIN_REF^{commit}" >/dev/null || die "$MAIN_REF is not a commit of $REPO_DIR."
+"${G[@]}" rev-parse -q --verify "$MAIN_REF^{commit}" >/dev/null || die "$MAIN_REF is not a commit of $REPO_DIR."
+"${G[@]}" rev-parse -q --verify "$PROD_REF^{commit}" >/dev/null || die "the $PROD_REF tag is not in $REPO_DIR (fetch tags): nothing says what production serves."
 
-# pinned_at <ref> <digest>: is the digest still named by a pin file of that tree?
-pinned_at() {
-  git -C "$REPO_DIR" grep -qF -- "$2" "$1" -- "${PINS[@]}"
-}
+pinned_at() { "${G[@]}" grep -qF -- "$2" "$1" -- "${PINS[@]}"; }
 
 digests="$(cut -f1 "$FINDINGS" | grep -oE 'sha256:[0-9a-f]{64}' | sort -u)"
 if [ -z "$digests" ]; then
@@ -75,59 +67,76 @@ if [ -z "$digests" ]; then
   exit 0
 fi
 
-taglist="$(git -C "$REPO_DIR" tag --list 'v[0-9]*')"
-
-# The newest version still on its way: the highest X.Y.Z with a pre-release that is ABOVE the latest stable.
-# Not merely "without a stable": a version below it was abandoned, and its alphas are old code.
-latest_stable="$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$taglist" | sort -V | tail -1)"
-core=''
-while IFS= read -r c; do
-  [ -n "$c" ] || continue
-  grep -qxF "v$c" <<<"$taglist" && continue
-  core="$c"
-done < <(grep -oE '^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$' <<<"$taglist" | sed -E 's/^v//; s/-alpha.*//' | sort -uV)
-if [ -n "$core" ] && [ -n "$latest_stable" ] && [ "$(printf 'v%s\n%s\n' "$core" "$latest_stable" | sort -V | tail -1)" = "$latest_stable" ]; then
-  echo "server-release-trigger: the newest unshipped version v$core is not above the latest stable $latest_stable - it was abandoned, nothing to ship."
-  exit 0
-fi
-[ -n "$core" ] || { echo 'server-release-trigger: no version is on its way (every pre-release has its stable) - nothing to ship.'; exit 0; }
-alpha_tag="$(latest_prerelease_tag "$core" <<<"$taglist")"
-[ -n "$alpha_tag" ] || die "v$core has pre-release tags but none could be resolved."
-alpha_sha="$(git -C "$REPO_DIR" rev-list -n1 "$alpha_tag")" || die "could not read the commit of $alpha_tag."
-
-due=0
+due=''
 for d in $digests; do
   if pinned_at "$MAIN_REF" "$d"; then
     echo "pending: $d is still pinned on main - the bump is not merged, Dependabot owns it"
-  elif pinned_at "$alpha_sha" "$d"; then
-    echo "wait: $d is gone from main but $alpha_tag still pins it - the next pre-release carries the bump"
+  elif ! pinned_at "$PROD_REF" "$d"; then
+    echo "skip: $d is not pinned by $PROD_REF itself (a finding on something else than a pin) - nothing a pin bump fixes"
   else
-    echo "due: $d is gone from main and from $alpha_tag"
-    due=1
+    echo "gone from main: $d"
+    due="$due $d"
   fi
 done
-[ "$due" = 1 ] || { echo 'server-release-trigger: nothing is due this week.'; exit 0; }
+[ -n "$due" ] || { echo 'server-release-trigger: nothing is due this week.'; exit 0; }
 
-# What production was built from: `prod-released` is the stable's bump commit (or a server release's), whose
-# first parent is the commit it built. Without it nothing says what production serves - not permission.
-git -C "$REPO_DIR" rev-parse -q --verify "$PROD_REF^{commit}" >/dev/null || die "the $PROD_REF tag is not in $REPO_DIR (fetch tags): nothing says what production serves."
-prod_parent="$(git -C "$REPO_DIR" rev-parse -q --verify "$PROD_REF^" 2>/dev/null)" || prod_parent="$(git -C "$REPO_DIR" rev-parse "$PROD_REF")"
+# A QUEUED OR RUNNING RELEASE IS NEVER JUMPED OR DISTURBED (the release group serialises, it must not be fed).
+for status in queued in_progress waiting requested pending; do
+  busy="$("$GH" run list --repo "$REPO" --workflow release.yml --status "$status" --json databaseId --jq length 2>&1)" || die "could not read the release runs ($status): $busy"
+  if [ "${busy:-0}" -gt 0 ]; then
+    echo "busy: $busy release run(s) $status - nothing is published now, the next weekly run looks again."
+    exit 0
+  fi
+done
 
-# DONE IS "PRODUCTION SERVES IT", read from the marker the deploy moves last - not "a tag exists": a
-# server release that was refused or failed leaves the tag and nothing in production.
-if git -C "$REPO_DIR" merge-base --is-ancestor "$alpha_sha" "$PROD_REF"; then
-  echo "server-release-trigger: $PROD_REF already contains $alpha_tag's commit - production serves it, nothing to do."
+# The version production reports is the latest stable; production must be on it.
+taglist="$("${G[@]}" tag --list 'v[0-9]*')"
+latest_stable="$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$taglist" | sort -V | tail -1)"
+[ -n "$latest_stable" ] || die 'no stable tag: nothing says which version production reports.'
+core="${latest_stable#v}"
+if ! "${G[@]}" merge-base --is-ancestor "$latest_stable" "$PROD_REF"; then
+  echo "skip: $PROD_REF does not descend from $latest_stable - production is not on the latest stable, a human looks."
   exit 0
 fi
-if ! git -C "$REPO_DIR" merge-base --is-ancestor "$prod_parent" "$alpha_sha"; then
-  echo "rollback: $alpha_tag's commit does not descend from ${prod_parent:0:8}, which production was built from - nothing is due, shipping it would put older code back."
-  exit 0
-fi
-pin_verdict="$(git -C "$REPO_DIR" diff -U0 "$prod_parent" "$alpha_sha" | classify_pin_only_diff)"
-echo "diff since production: $pin_verdict"
 
-new_tag="$(next_server_tag "$core" <<<"$taglist")"
-cmd="gh release create $new_tag --prerelease --target $alpha_sha --generate-notes"
+# What a server-only release may carry: the commits of main since production that are, each on its own, a pin bump.
+picks=()
+bundled=()
+while IFS= read -r c; do
+  [ -n "$c" ] || continue
+  if [ -z "$("${G[@]}" diff --name-only "$c^" "$c" -- "${PINS[@]}")" ]; then continue; fi
+  verdict="$("${G[@]}" diff -U0 --no-color "$c^" "$c" | classify_pin_only_diff)"
+  case "$verdict" in
+    pin-only*) picks+=("$c") ;;
+    *) bundled+=("$c"); echo "bundled: ${c:0:8} touches a pin file but is not a pin bump alone ($verdict)" ;;
+  esac
+done < <("${G[@]}" rev-list --reverse --no-merges "$PROD_REF..$MAIN_REF")
+echo "pin commits since production: ${#picks[@]} (and ${#bundled[@]} bundled with other changes)"
+
+work="$(mktemp -d)"
+trap '"${G[@]}" worktree remove --force "$work" >/dev/null 2>&1; rm -rf "$work"' EXIT
+"${G[@]}" worktree add -q --detach "$work" "$PROD_REF" || die "could not make a worktree at $PROD_REF."
+W=(git -C "$work" -c user.name='canari server release' -c user.email='server-release@users.noreply.github.com')
+conflicts=()
+for c in "${picks[@]}"; do
+  if "${W[@]}" cherry-pick -x "$c" >/dev/null 2>&1; then
+    echo "picked ${c:0:8}"
+  elif [ -f "$("${W[@]}" rev-parse --git-path CHERRY_PICK_HEAD)" ] && [ -z "$("${W[@]}" status --porcelain --untracked-files=no)" ]; then
+    "${W[@]}" cherry-pick --skip >/dev/null 2>&1 || "${W[@]}" cherry-pick --abort >/dev/null 2>&1
+    echo "already applied: ${c:0:8} adds nothing to production"
+  else
+    "${W[@]}" cherry-pick --abort >/dev/null 2>&1
+    conflicts+=("$c")
+    echo "conflict: ${c:0:8} does not apply on production"
+  fi
+done
+tip="$("${W[@]}" rev-parse HEAD)"
+
+# What is left: a digest still in the branch means the pin commits do not fix it.
+unfixed=''
+for d in $due; do
+  if "${G[@]}" grep -qF -- "$d" "$tip" -- "${PINS[@]}"; then unfixed="$unfixed $d"; fi
+done
 
 act() {
   local what="$1"
@@ -139,39 +148,68 @@ act() {
   "$@" >/dev/null
 }
 
-if [[ "$pin_verdict" == pin-only* ]] && [ "$AUTO" = 'true' ]; then
-  [ -n "${RELEASE_TOKEN:-}" ] || die 'automatic publication is on but RELEASE_TOKEN is empty: a release made with the workflow token raises no release event, so it would publish and deploy nothing.'
-  echo "publishing $new_tag on $alpha_tag's commit ${alpha_sha:0:8}"
-  if act "publish $new_tag" env "GH_TOKEN=$RELEASE_TOKEN" "$GH" release create "$new_tag" --repo "$REPO" --prerelease --target "$alpha_sha" --generate-notes; then
-    exit 0
+issue() { # <title> <body>
+  local title="$1" body="$2" open n
+  if ! open="$("$GH" issue list --repo "$REPO" --state open --limit 200 --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\"" 2>&1)"; then
+    die "could not read the issue list: $open"
   fi
-  echo "::warning::server-release-trigger: publishing $new_tag was refused; leaving the issue that names the command."
+  n="$(head -1 <<<"$open")"
+  if [ -n "$n" ]; then
+    echo "update: #$n refreshed ($title)"
+    act "refresh #$n" "$GH" issue edit "$n" --repo "$REPO" --title "$title" --body "$body" || die "could not refresh #$n."
+  else
+    echo "open: $title"
+    act "open '$title'" "$GH" issue create --repo "$REPO" --title "$title" --body "$body" || die "could not open the issue."
+  fi
+}
+
+if [ -n "$unfixed" ]; then
+  issue "${PREFIX}a stable (the fix is not a pin bump alone)" "A digest bump merged on \`main\` fixes an image production still runs (\`${unfixed# }\`), but it cannot be shipped as a server-only release: ${#bundled[@]} commit(s) bundle the pin with other changes, ${#conflicts[@]} pin commit(s) do not apply on production, ${#picks[@]} pin commit(s) were picked and the digest remains. Owner decision 16 (2026-11-19): the scan releases a digest bump by itself and \"anything larger\" is a human's. A larger change ships as a STABLE: nothing is published from here.
+
+This issue is edited by \`server-release-trigger.sh\` and closes by hand once production runs the fix."
+  exit 0
 fi
 
-if [[ "$pin_verdict" == pin-only* ]]; then
-  title="${PREFIX}$new_tag"
-  body="A digest bump merged on \`main\` fixes an image production still runs, and \`$alpha_tag\` (served by dev) carries it. What differs from what production was built from is image pins and nothing else (checked: \`$pin_verdict\`). Publish the server-only release, which deploys production's servers with no store build and no version bump:
+# The branch: reuse last week's when it is the same tree on the same base, else take the next number.
+known_tags="$(printf '%s\n%s\n' "$taglist" "$("${G[@]}" for-each-ref --format='%(refname:strip=4)' "refs/remotes/$REMOTE/server/")" | sed '/^$/d')"
+reuse=''
+last="$(printf '%s\n' "$known_tags" | grep -E "^v${core//./\\.}-server\\.[0-9]+$" | sort -V | tail -1)"
+if [ -n "$last" ] && "${G[@]}" rev-parse -q --verify "refs/remotes/$REMOTE/server/$last" >/dev/null; then
+  lb="refs/remotes/$REMOTE/server/$last"
+  if "${G[@]}" merge-base --is-ancestor "$PROD_REF" "$lb" &&
+    [ "$("${G[@]}" rev-parse "$lb^{tree}")" = "$("${W[@]}" rev-parse 'HEAD^{tree}')" ]; then
+    reuse="$last"
+  fi
+fi
+if [ -n "$reuse" ]; then
+  new_tag="$reuse"
+  tip="$("${G[@]}" rev-parse "refs/remotes/$REMOTE/server/$reuse")"
+  echo "reuse: server/$new_tag already holds this tree on this base"
+else
+  new_tag="$(printf '%s\n' "$known_tags" | next_server_tag "$core")"
+  [ "$(printf '%s\n%s\n' "$known_tags" "$new_tag" | classify_server_release "$new_tag")" = current ] || die "$new_tag is not a number classify_server_release accepts."
+fi
+version="${new_tag#v}"
+
+if [ -z "$reuse" ]; then
+  # The branch is pushed so the command in the issue works; the push is not a release.
+  act "push server/$new_tag at ${tip:0:8}" "${G[@]}" push "$REMOTE" "$tip:refs/heads/server/$new_tag" || die "could not push server/$new_tag."
+fi
+
+cmd="gh workflow run release.yml --ref main -f version=$version -f target=$tip"
+if [ "$AUTO" = 'true' ]; then
+  echo "dispatching $version on ${tip:0:8}"
+  if act "dispatch $version" "$GH" workflow run release.yml --repo "$REPO" --ref main -f "version=$version" -f "target=$tip"; then
+    exit 0
+  fi
+  echo "::warning::server-release-trigger: the dispatch of $version was refused; leaving the issue that names the command."
+fi
+
+issue "${PREFIX}$new_tag" "A digest bump merged on \`main\` fixes an image production still runs. \`server/$new_tag\` is production's commit plus ${#picks[@]} pin commit(s) cherry-picked from \`main\` (each one image pins alone, checked), so what differs from production is image pins and nothing else. Dispatch the server-only release, which deploys production's servers with no store build and no version bump:
 
 \`\`\`
 $cmd
 \`\`\`
 
-The target MUST be that commit: \`release.yml\` refuses any other, and its preflight asks the same pin-only question again. Automatic publication is the repository variable \`SERVER_RELEASE_AUTO_TRIGGER\` (off, or the publication was refused). This issue is edited by \`server-release-trigger.sh\` and closes by hand once production serves the commit."
-else
-  title="${PREFIX}a stable (the change is larger than a digest bump)"
-  body="A digest bump merged on \`main\` fixes an image production still runs, but \`$alpha_tag\` differs from what production was built from by MORE than image pins (\`$pin_verdict\`). Owner decision 16 (2026-11-19): the scan releases a digest bump by itself and \"anything larger\" is a human's. A larger change ships as a STABLE, with its stores and its readings: nothing is published from here.
-
-This issue is edited by \`server-release-trigger.sh\` and closes by hand once production runs the fix."
-fi
-if ! open="$("$GH" issue list --repo "$REPO" --state open --limit 200 --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\"" 2>&1)"; then
-  die "could not read the issue list: $open"
-fi
-n="$(head -1 <<<"$open")"
-if [ -n "$n" ]; then
-  echo "update: #$n already asks for a release; refreshed ($title)"
-  act "refresh #$n" "$GH" issue edit "$n" --repo "$REPO" --title "$title" --body "$body" || die "could not refresh #$n."
-else
-  echo "open: $title"
-  act "open '$title'" "$GH" issue create --repo "$REPO" --title "$title" --body "$body" || die "could not open the issue."
-fi
+The preflight asks again: the number, the descent from \`prod-released\`, the pin-only diff, and for each pick that its source is on \`main\`, \`CI passed\` there, and dev serves it. Automatic dispatch is the repository variable \`SERVER_RELEASE_AUTO_TRIGGER\` (off, or the dispatch was refused). This issue is edited by \`server-release-trigger.sh\` and closes by hand once production serves the branch."
 echo 'server-release-trigger: done'
