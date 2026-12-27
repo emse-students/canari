@@ -16,7 +16,7 @@ const CLOUD_RATIO = 0.34;
  */
 export const CLOUD_HEIGHT_BUDGET = 30;
 /** The stage's usable width in cqw, and the gaps of the flex-wrapped cloud (`.typedl.cloud`). */
-export const CLOUD_WIDTH = 91;
+const CLOUD_WIDTH = 91;
 const COL_GAP = 1.4;
 const ROW_GAP = 1;
 /** A bold glyph is about this wide, in em, and a pill adds `.8em` each side and `.3em` top and bottom. */
