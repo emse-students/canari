@@ -1,5 +1,5 @@
 {
-  "_doc": "The page-to-shell method table of the six Android bridges (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariCall). One contract, three readers: the shim assets/canari-bridges.js (androidBridgesTransport.test.ts), the Kotlin table bridge/PageBridgeTable.kt and its JVM test PageBridgeTest, and the text of MainActivity's dispatch (the same test). 'args' are the JSON argument types in order (string, int, bool); 'ask' is a request answered by the shell (carries an id); 'internal' is sent by the shim itself, never called by a page.",
+  "_doc": "The page-to-shell method table of the ten Android bridges on the message port (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariCall). One contract, three readers: the shim assets/canari-bridges.js (androidBridgesTransport.test.ts), the Kotlin table bridge/PageBridgeTable.kt and its JVM test PageBridgeTest, and the text of MainActivity's dispatch (the same test). 'args' are the JSON argument types in order (string, int, bool); 'ask' is a request answered by the shell (carries an id); 'internal' is sent by the shim itself, never called by a page.",
   "port": "canariBridge",
   "bridges": {
     "canariTheme": {
@@ -22,6 +22,18 @@
     },
     "canariOrientation": {
       "set": { "args": ["string"] }
+    },
+    "canariIme": {
+      "pageReady": { "args": [] }
+    },
+    "canariPrivacyScreen": {
+      "set": { "args": ["bool"] }
+    },
+    "canariCamera": {
+      "set": { "args": ["string"] }
+    },
+    "canariDeviceLock": {
+      "unlockedAndActive": { "args": [], "ask": true }
     },
     "canariCall": {
       "start": { "args": ["string"] },

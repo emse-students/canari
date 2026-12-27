@@ -116,6 +116,12 @@ export interface CreateFormPayload {
   currency: string;
   items: FormItem[];
   maxSubmissions?: number;
+  /** Seats one answer may take (1 or absent: one); capacity counts seats (migration 255, `seats.ts`). */
+  maxSeatsPerAnswer?: number;
+  /** The early-bird discount on the whole answer total, 1 to 90; null clears it (migration 255). */
+  earlyBirdPercent?: number | null;
+  /** ISO 8601 - the early-bird price ends at this instant; null clears it. */
+  earlyBirdEndsAt?: string | null;
   /**
    * A limited form's waiting list (migration 183, owner decision of 2026-11-23): past the capacity,
    * a member's answer waits in line and a freed place registers the first.
@@ -809,6 +815,12 @@ export interface Submission {
   deletedFileIds?: string[];
   /** The live files of this submission, by id: the name a manager's download is saved under. */
   fileNames?: Record<string, string>;
+  /** The seats this answer takes (migration 255); absent from a server that predates it. */
+  seats?: number;
+  /** The other guests' names, one per extra seat; null for one seat. */
+  seatNames?: string[] | null;
+  /** The early-bird percent this answer was charged under, frozen at its send; null if none. */
+  earlyBirdPercent?: number | null;
   /** The manager's review of this answer (migration 252): null while not reviewed. */
   reviewStatus?: ReviewStatus | null;
   /** The manager's private memo on this answer (migration 252); null if none. */
@@ -1429,6 +1441,9 @@ export async function submitForm(
      * then kept as `waiting`, nothing charged. Never sent otherwise, so a full form still refuses.
      */
     joinWaitlist?: boolean;
+    /** The seats this answer takes and the other guests' names (`partyPayload`); absent = one seat. */
+    seats?: number;
+    seatNames?: string[];
   }
 ): Promise<any> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/submit`, {
@@ -1462,6 +1477,9 @@ export type PublicForm = Pick<
   | 'currency'
   | 'allowCashPayment'
   | 'paymentsPaused'
+  | 'maxSeatsPerAnswer'
+  | 'earlyBirdPercent'
+  | 'earlyBirdEndsAt'
 > & {
   closedAt?: string | null;
   windowState?: 'open' | 'not-yet' | 'closed';
@@ -1575,6 +1593,9 @@ export async function submitPublicForm(
   payload: {
     answers: Record<string, unknown>;
     website: string;
+    /** The seats and the other guests' names (`partyPayload`); absent = one seat. */
+    seats?: number;
+    seatNames?: string[];
     payerEmail?: string;
     paymentMethod?: 'online' | 'cash';
     /** Only the fields the form asks (`guestIdentityPayload`); the server refuses any other. */

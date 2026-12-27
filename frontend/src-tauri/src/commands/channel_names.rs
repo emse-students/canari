@@ -21,8 +21,9 @@
 //! through a temporary file renamed over the old one: a reader in another process never sees half
 //! a file. The WebView is the ONLY writer (no push teaches this copy), so there is no lock.
 //!
-//! This slice writes the data directory only: the iOS App Group copy and the readers arrive with the
-//! native slices that need them. No key is handled and no MLS state touched.
+//! The data directory holds the copy the Android service and `canari_push.mm` read; on iOS the same
+//! copy is restated into the App Group the notification extension reads. No key is handled and no
+//! MLS state touched.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -314,6 +315,24 @@ pub(crate) fn channel_names_answer(
     }
 }
 
+/// The directories this account's copy lives in: the data directory, and on iOS the App Group the
+/// extension reads (as `group_names::mirror_dirs`).
+fn mirror_dirs(app: &tauri::AppHandle) -> Result<Vec<std::path::PathBuf>, String> {
+    use tauri::Manager;
+    #[allow(unused_mut)]
+    let mut dirs = vec![app.path().app_data_dir().map_err(|e| e.to_string())?];
+    #[cfg(target_os = "ios")]
+    {
+        let group = crate::app_group::app_group_dir().inspect_err(|e| {
+            log::error!(
+                "[CHANNEL_NAME_MIRROR] no App Group container - the extension keeps old names: {e}"
+            );
+        })?;
+        dirs.push(group);
+    }
+    Ok(dirs)
+}
+
 /// What [`store_channel_names`] answers - typed, so the WebView never reads a reason out of prose.
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
@@ -346,12 +365,17 @@ pub(crate) async fn store_channel_names(
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(mobile)]
         {
-            use tauri::Manager;
             let Ok(key) = crate::native_cache::app_cache_key(&app) else {
                 return Ok(ChannelNamesStored::NoKey);
             };
-            let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-            let held = replace_channel_names(&dir, &user_id, &key, &salons)?;
+            // Held across the writes into the App Group: an app suspended mid-write is killed
+            // (`0xdead10cc`, `app_group::BackgroundTime`).
+            #[cfg(target_os = "ios")]
+            let _background = crate::app_group::BackgroundTime::begin(c"canari-channel-names");
+            let mut held = 0;
+            for dir in mirror_dirs(&app)? {
+                held = replace_channel_names(&dir, &user_id, &key, &salons)?;
+            }
             Ok(ChannelNamesStored::Stored { held })
         }
         #[cfg(not(mobile))]
@@ -371,12 +395,22 @@ pub(crate) async fn store_channel_names(
 /// do. A copy of another account is left alone.
 #[tauri::command]
 pub(crate) fn forget_channel_names(app: tauri::AppHandle, user_id: String) -> Result<bool, String> {
-    use tauri::Manager;
     log::debug!("[CHANNEL_NAME_MIRROR] forget_channel_names");
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    remove_channel_names_of(&dir, &user_id).inspect_err(|e| {
-        log::error!("[CHANNEL_NAME_MIRROR] the copy was not removed at sign-out: {e}");
-    })
+    let mut removed = false;
+    let mut first_error: Option<String> = None;
+    for dir in mirror_dirs(&app)? {
+        match remove_channel_names_of(&dir, &user_id) {
+            Ok(r) => removed |= r,
+            Err(e) => {
+                log::error!("[CHANNEL_NAME_MIRROR] a copy was not removed at sign-out: {e}");
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(removed),
+    }
 }
 
 #[cfg(test)]

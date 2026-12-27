@@ -53,20 +53,40 @@ export async function confirmSelfRow(
     return false;
   }
   opts.onRefused?.('foreign');
-  const now = conversations.get(id);
-  if (now && now.conversationType === 'self') {
-    conversations.set(id, retypedAsGroup(now));
-    Log.w(
-      'SELF',
-      `${id.slice(0, 8)}... typed as the account's own conversation is now drawn as a group (${state})`
-    );
-    try {
-      await opts.persist?.(id);
-    } catch (e) {
-      Log.w('SELF', `the demoted row of ${id.slice(0, 8)}... could not be saved: ${String(e)}`);
-    }
-  }
+  await demoteSelfRow(conversations, id, state, opts.persist);
   return false;
+}
+
+/**
+ * Re-types the row `id`, if it is still typed "Mes notes", as an ordinary group, and saves it. The one
+ * demotion of this seam: {@link confirmSelfRow} reaches it from a tree read after the group is held, and
+ * the recovery join from the tree of the GroupInfo it refused to join (`not_own_tree`), so both leave
+ * the row in the same state and say so in the same words.
+ *
+ * @param why What proved the row is not the account's own (a tree state, or the refused join).
+ */
+export async function demoteSelfRow(
+  conversations: Map<string, Conversation>,
+  id: string,
+  why: string,
+  persist?: (key: string) => Promise<void>
+): Promise<boolean> {
+  const now = conversations.get(id);
+  if (!now || now.conversationType !== 'self') {
+    Log.d('SELF', `${id.slice(0, 8)}... no row typed self to demote (${why})`);
+    return false;
+  }
+  conversations.set(id, retypedAsGroup(now));
+  Log.w(
+    'SELF',
+    `${id.slice(0, 8)}... typed as the account's own conversation is now drawn as a group (${why})`
+  );
+  try {
+    await persist?.(id);
+  } catch (e) {
+    Log.w('SELF', `the demoted row of ${id.slice(0, 8)}... could not be saved: ${String(e)}`);
+  }
+  return true;
 }
 
 /** {@link confirmSelfRow} for every self row of the map (restore). */

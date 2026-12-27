@@ -40,7 +40,7 @@ const ALL = Object.keys(CANARI_BRIDGE_SPEC);
 
 /** A page window with a recording `canariBridge` port, the shim installed for [names]. */
 function page(names: string[] = ALL, withPort = true) {
-  const posted: Array<{ b: string; m: string; a: unknown[]; i?: number }> = [];
+  const posted: Array<{ b: string; m: string; a: unknown[]; i?: number; n?: number }> = [];
   const win: Record<string, unknown> = {};
   if (withPort) win.canariBridge = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
   canariBridgesInstall(win, names);
@@ -50,6 +50,46 @@ function page(names: string[] = ALL, withPort = true) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('the four bridges that joined the port keep the API their callers use', () => {
+  it('canariIme, canariPrivacyScreen and canariCamera post one message each', () => {
+    const { win, posted } = page();
+    (win.canariIme as { pageReady(): void }).pageReady();
+    (win.canariPrivacyScreen as { set(hold: boolean): void }).set(true);
+    (win.canariCamera as { set(state: string): void }).set('on');
+    expect(posted).toEqual([
+      { b: 'canariIme', m: 'pageReady', a: [] },
+      { b: 'canariPrivacyScreen', m: 'set', a: [true] },
+      { b: 'canariCamera', m: 'set', a: ['on'] },
+    ]);
+  });
+
+  it('canariDeviceLock.unlockedAndActive() is a Promise settled by the shell answer', async () => {
+    const { win, posted } = page();
+    const ask = (
+      win.canariDeviceLock as { unlockedAndActive(): Promise<boolean> }
+    ).unlockedAndActive();
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariDeviceLock', m: 'unlockedAndActive', a: [] });
+    expect(typeof asked.i).toBe('number');
+    (win.__canariBridgeAnswer as (id: number, nonce: number, v: boolean) => void)(
+      asked.i!,
+      asked.n!,
+      false
+    );
+    await expect(ask).resolves.toBe(false);
+  });
+
+  it('their Kotlin dispatch reads each argument typed and answers the keyguard off the UI thread', () => {
+    expect(mainActivity).toContain('"set" -> PrivacyScreenBridge().set(c.bool(0) ?: return false)');
+    expect(mainActivity).toContain('"set" -> CameraBridge().set(c.str(0) ?: return false)');
+    expect(mainActivity).toContain('"pageReady" -> ImeBridge().pageReady()');
+    const ask = mainActivity.slice(
+      mainActivity.indexOf('private fun answerDeviceLock(id: Int, nonce: Int) {')
+    );
+    expect(ask.slice(0, ask.indexOf('\n    }\n'))).toContain('bridgeIo.execute');
+  });
+});
 
 describe('the page API is the one the callers use', () => {
   it('canariTheme: set, setStatusBarHidden and setGround post one message each', () => {
@@ -135,7 +175,11 @@ describe('what a one-way message cannot do as a call', () => {
     const asked = posted.at(-1)!;
     expect(asked).toMatchObject({ b: 'canariCall', m: 'isDndRegrantOwed' });
     expect(typeof asked.i).toBe('number');
-    (win.__canariBridgeAnswer as (id: number, v: boolean) => void)(asked.i!, true);
+    (win.__canariBridgeAnswer as (id: number, nonce: number, v: boolean) => void)(
+      asked.i!,
+      asked.n!,
+      true
+    );
     await expect(ask).resolves.toBe(true);
   });
 
@@ -146,18 +190,50 @@ describe('what a one-way message cannot do as a call', () => {
     const second = call.isDndRegrantOwed();
     const [a, b] = posted.slice(-2);
     expect(a.i).not.toBe(b.i);
-    const answer = win.__canariBridgeAnswer as (id: number, v: boolean) => void;
-    answer(b.i!, false);
-    answer(a.i!, true);
+    const answer = win.__canariBridgeAnswer as (id: number, nonce: number, v: boolean) => void;
+    answer(b.i!, b.n!, false);
+    answer(a.i!, a.n!, true);
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(false);
   });
 
   it('an answer for no pending request is said, never thrown', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { win } = page();
-    (win.__canariBridgeAnswer as (id: number, v: boolean) => void)(99, true);
+    const { win, posted } = page();
+    void (win.canariCall as { isDndRegrantOwed(): Promise<boolean> }).isDndRegrantOwed();
+    (win.__canariBridgeAnswer as (id: number, nonce: number, v: boolean) => void)(
+      99,
+      posted.at(-1)!.n!,
+      true
+    );
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer addressed to the PREVIOUS document never settles this one (ids restart at 1)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = page();
+    void (
+      before.win.canariDeviceLock as { unlockedAndActive(): Promise<boolean> }
+    ).unlockedAndActive();
+    const oldAsk = before.posted.at(-1)!;
+    // A reloaded document: same id 1, its own nonce.
+    vi.spyOn(Math, 'random').mockReturnValue(0.123);
+    const after = page();
+    const ask = (
+      after.win.canariDeviceLock as { unlockedAndActive(): Promise<boolean> }
+    ).unlockedAndActive();
+    const newAsk = after.posted.at(-1)!;
+    expect(newAsk.i).toBe(oldAsk.i);
+    expect(newAsk.n).not.toBe(oldAsk.n);
+    const answer = after.win.__canariBridgeAnswer as (
+      id: number,
+      nonce: number,
+      v: boolean
+    ) => void;
+    answer(oldAsk.i!, oldAsk.n!, true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    answer(newAsk.i!, newAsk.n!, false);
+    await expect(ask).resolves.toBe(false);
   });
 });
 
@@ -237,7 +313,13 @@ describe('the Kotlin side agrees with the shim (read as text)', () => {
     );
     expect(body).toContain('WebViewFeature.WEB_MESSAGE_LISTENER');
     expect(body).toContain('WebViewFeature.DOCUMENT_START_SCRIPT');
-    expect(body).toMatch(/if \(!listener \|\| !documentStart\) \{\s*Log\.e\([\s\S]*?return\s*\}/);
+    // The privacy screen fails SAFE: no bridge means the page cannot ask, so the shell secures the window.
+    expect(body).toMatch(
+      /if \(!listener \|\| !documentStart\) \{\s*secureWithoutBridges\([^\n]*\)\s*Log\.e\([\s\S]*?return\s*\}/
+    );
+    expect(mainActivity).toMatch(
+      /private fun secureWithoutBridges[\s\S]*?window\.addFlags\(WindowManager\.LayoutParams\.FLAG_SECURE\)/
+    );
     expect(body).not.toContain('addJavascriptInterface(');
   });
 });

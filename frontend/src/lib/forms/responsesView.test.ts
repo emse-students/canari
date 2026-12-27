@@ -90,6 +90,12 @@ describe('seatsTaken', () => {
     expect(seatsTaken([])).toBe(0);
   });
 
+  it('counts every seat of a party, and none of an answer holding no seat', () => {
+    const party = { ...sub('a', 'paid', true), seats: 3 };
+    const waiting = { ...sub('b', 'paid', false), seats: 2 };
+    expect(seatsTaken([party, waiting, sub('c', 'paid', true)])).toBe(4);
+  });
+
   it('is null, never 0, when the server sent no verdict (an older server)', () => {
     expect(seatsTaken([sub('a', 'paid'), sub('b', 'paid')])).toBeNull();
     expect(seatsTaken([sub('a', 'paid', true), sub('b', 'paid')], 2)).toBeNull();

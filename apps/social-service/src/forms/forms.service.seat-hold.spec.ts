@@ -66,6 +66,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: string;
     paymentMethod: string | null;
     totalPaid: number;
+    seats?: number;
     paymentRequestedAt: Date;
     createdAt: Date;
     stripeSessionId?: string | null;
@@ -108,6 +109,8 @@ describe('FormsService - the seat a pending payment holds', () => {
   function makeStore(opts: {
     maxSubmissions: number | null;
     rows: Row[];
+    /** The seats one answer may take (G-SEATS); default 1. */
+    maxSeatsPerAnswer?: number;
     basePrice?: number;
     allowMultipleSubmissions?: boolean;
     /** `lydia` reaches the fake core below; `disabled` stops a paid submit after its transaction. */
@@ -138,6 +141,8 @@ describe('FormsService - the seat a pending payment holds', () => {
     // A seeded row naming a request was issued to the form's Business ('vendor'), as `submit` writes.
     const rows: Row[] = opts.rows.map((row) => ({
       lydiaVendorToken: row.stripeSessionId || row.paymentRequestId ? 'vendor' : null,
+      // One seat, as every answer before migration 255 (the column is never null).
+      seats: 1,
       ...row,
     }));
     let nextId = 0;
@@ -145,6 +150,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       id: 'f1',
       title: 'Gala',
       maxSubmissions: opts.maxSubmissions,
+      maxSeatsPerAnswer: opts.maxSeatsPerAnswer ?? 1,
       associationId: 'asso1',
       grantsCotisation: opts.grantsCotisation ?? true,
       cotisationVariantKey: null,
@@ -295,6 +301,15 @@ describe('FormsService - the seat a pending payment holds', () => {
         async ({ where }: { where: Record<string, unknown>[] }) =>
           rows.filter((r) => matches(r, where)).length
       ),
+      // The seats counted by SUM (migration 255): a row with no `seats` is one seat.
+      sum: jest.fn(async (_column: string, where: Record<string, unknown>[]) =>
+        rows.filter((r) => matches(r, where)).reduce((n, r) => n + ((r as any).seats ?? 1), 0)
+      ),
+      // The widest party of a status (`assertCapacityHoldsWaitingParties`); null when none.
+      maximum: jest.fn(async (_column: string, where: Record<string, unknown>) => {
+        const seats = rows.filter((r) => matches(r, [where])).map((r) => (r as any).seats ?? 1);
+        return seats.length > 0 ? Math.max(...seats) : null;
+      }),
       find: jest.fn(async ({ where }: { where: Record<string, unknown>[] }) => {
         return rows
           .filter((r) => matches(r, where))
@@ -449,6 +464,12 @@ describe('FormsService - the seat a pending payment holds', () => {
               await roundTrip();
               return rows.filter((r) => matches(r, where)).length;
             },
+            sum: async (_entity: unknown, _column: string, where: Record<string, unknown>[]) => {
+              await roundTrip();
+              return rows
+                .filter((r) => matches(r, where))
+                .reduce((n, r) => n + ((r as any).seats ?? 1), 0);
+            },
             create: (_entity: unknown, values: Partial<Row>) => ({ ...values }),
             save: async (row: Row) => {
               await roundTrip();
@@ -459,6 +480,7 @@ describe('FormsService - the seat a pending payment holds', () => {
                   id: `new${++nextId}`,
                   paymentRequestedAt: now,
                   createdAt: now,
+                  seats: row.seats ?? 1,
                 };
                 rows.push(inserted);
                 return { ...inserted };
@@ -650,6 +672,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       transitions,
       claims,
       form,
+      formRepoMock: formRepo,
       advance: (ms: number) => (now = new Date(now.getTime() + ms)),
     };
   }
@@ -664,6 +687,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     paymentStatus: 'pending',
     paymentMethod: null,
     totalPaid: 1500,
+    seats: 1,
     paymentRequestedAt: T0,
     createdAt: ago(10 * HOLD_MS),
     cotisationGrantedAt: null,
@@ -699,6 +723,68 @@ describe('FormsService - the seat a pending payment holds', () => {
       const branches = seatHoldingWhere('f1').map((clause) => clause.paymentStatus);
       // `payment_due`: a waiting answer promoted on a paid form, held by the online hold (waitlist.ts).
       expect(branches).toEqual(['paid', 'free', 'pending', 'pending_cash', 'payment_due']);
+    });
+  });
+
+  describe('a party judged against the form as it is under the lock', () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `Guest ${i + 1}`);
+
+    it('refuses seats the capacity no longer holds, though the form read before the transaction allowed them', async () => {
+      const { service, rows, form, formRepoMock } = makeStore({
+        maxSubmissions: 10,
+        maxSeatsPerAnswer: 10,
+        rows: [],
+      });
+      // The read made before the transaction (stale) said 10; a save lowered the capacity to 5 since.
+      const stale = { ...form };
+      formRepoMock.findOne.mockImplementation(async () => ({ ...stale }));
+      form.maxSubmissions = 5;
+      form.maxSeatsPerAnswer = 5;
+      await expect(
+        service.submit('f1', { userId: 'u1', answers: {}, seats: 8, seatNames: names(7) } as any)
+      ).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_INVALID' }),
+        })
+      );
+      expect(rows).toHaveLength(0);
+    });
+
+    it('still takes a party the form holds', async () => {
+      const { service, rows } = makeStore({ maxSubmissions: 10, maxSeatsPerAnswer: 10, rows: [] });
+      await service.submit('f1', {
+        userId: 'u1',
+        answers: {},
+        seats: 3,
+        seatNames: names(2),
+      } as any);
+      expect(rows.map((r) => r.seats)).toEqual([3]);
+    });
+  });
+
+  describe('a capacity under a waiting party', () => {
+    it('is refused (400 FORM_SEATS_CONFIG): that party could never fit and would block the line', async () => {
+      const { service } = makeStore({
+        maxSubmissions: 8,
+        rows: [row({ id: 'w', paymentStatus: 'waiting', seats: 6 } as any)],
+      });
+      const manager = {
+        maximum: (_entity: unknown, column: string, where: Record<string, unknown>) =>
+          (service as any).submissionRepo.maximum(column, where),
+      };
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 4)
+      ).rejects.toThrow(
+        expect.objectContaining({
+          response: expect.objectContaining({ code: 'FORM_SEATS_CONFIG' }),
+        })
+      );
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', 6)
+      ).resolves.toBeUndefined();
+      await expect(
+        (service as any).assertCapacityHoldsWaitingParties(manager, 'f1', null)
+      ).resolves.toBeUndefined();
     });
   });
 

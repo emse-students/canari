@@ -27,9 +27,9 @@ describe('the privacy screen', () => {
 
   it('is registered by both shells under the name the page uses', () => {
     const activity = native('android/app/src/main/java/fr/emse/canari/MainActivity.kt');
-    expect(activity).toContain(
-      'addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")'
-    );
+    // Android: one origin-checked message port (androidBridgesTransport.test.ts), not an interface.
+    expect(activity).toContain('"set" -> PrivacyScreenBridge().set(c.bool(0) ?: return false)');
+    expect(activity).not.toContain('addJavascriptInterface(PrivacyScreenBridge()');
     expect(activity).toContain('WindowManager.LayoutParams.FLAG_SECURE');
     const ios = native('apple/Sources/canari/canari_ios.mm');
     expect(ios).toContain('name:@"canariPrivacyScreen"');

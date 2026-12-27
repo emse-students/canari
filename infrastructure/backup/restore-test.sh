@@ -13,7 +13,7 @@
 #      archive itself) with the rows the restored database HOLDS: a dump cut mid-table, or a COPY
 #      that loaded fewer rows, fails here and nowhere else;
 #   3. reads the SENTINEL: the tables a restore is useless without exist, and `users` is not empty;
-#   4. checks media_meta.tar.gz decompresses and holds at least one file.
+#   4. notes a legacy media_meta.tar.gz member (older archives) and ignores it; its absence is normal.
 #
 # WHAT IT NEVER TOUCHES: the production database, its containers, its volumes. It only reads the
 # archive. `restore.sh` is the destructive one; this is its harmless twin.
@@ -221,12 +221,12 @@ main() {
 
   [ "$want_authentik" = no ] || restore_member authentik_db.sql.gz authentik
 
-  if [ -s "$WORK/media_meta.tar.gz" ]; then
-    gzip -t "$WORK/media_meta.tar.gz" 2>/dev/null || fail "media_meta.tar.gz does not decompress"
-    [ "$(tar -tzf "$WORK/media_meta.tar.gz" 2>/dev/null | grep -vc '/$')" -gt 0 ] ||
-      fail "media_meta.tar.gz holds no file"
+  # An archive from before 2026-12-26 still holds media_meta.tar.gz, the legacy media index already
+  # imported into auth_db and no longer read: ignored, said, never a failure. A newer one has no such member.
+  if [ -e "$WORK/media_meta.tar.gz" ]; then
+    log "media_meta.tar.gz is in this archive: ignored (the media index lives in auth_db)"
   else
-    fail "the archive has no media_meta.tar.gz"
+    log "no media_meta.tar.gz in this archive: expected since 2026-12-26 (the media index lives in auth_db)"
   fi
 
   write_result ok "auth_db restored (users=$users)$([ "$want_authentik" = yes ] && printf ', authentik restored')" ||

@@ -389,7 +389,7 @@ describe('baselineOwnDeviceFingerprints - the local record, taken once', () => {
     expect(pendingBaselineDevices('alice')).toEqual({});
   });
 
-  it('two baseline passes racing: the first writes, the second never re-seeds', async () => {
+  it('two baseline passes racing: exactly one writes, the other never re-seeds', async () => {
     localStorage.clear();
     const first = mlsWith({ 'laptop-9': { kind: 'keys', keys: [KEY] } });
     const second = mlsWith({ 'laptop-9': { kind: 'keys', keys: [KEY2] } });
@@ -397,10 +397,15 @@ describe('baselineOwnDeviceFingerprints - the local record, taken once', () => {
       baselineOwnDeviceFingerprints(first, 'alice', 'phone-a'),
       baselineOwnDeviceFingerprints(second, 'alice', 'phone-a'),
     ]);
-    expect(ownKeyStatus('alice', `alice:laptop-9|${FP}`)).toBe('known');
-    expect(ownKeyStatus('alice', 'alice:laptop-9|' + (await keyFingerprintOf(KEY2)))).toBe(
-      'unknown'
-    );
+    // Which pass finishes first is scheduling; the contract is that the record is written by ONE
+    // pass (a synchronous compare-and-set in recordOwnDeviceKeys) and the other never merges in.
+    const fpKey = await keyFingerprintOf(KEY);
+    const fpKey2 = await keyFingerprintOf(KEY2);
+    const statuses = [
+      ownKeyStatus('alice', `alice:laptop-9|${fpKey}`),
+      ownKeyStatus('alice', `alice:laptop-9|${fpKey2}`),
+    ].sort();
+    expect(statuses).toEqual(['known', 'unknown']);
   });
 
   it('an account switch during the retry of pending devices writes nothing', async () => {

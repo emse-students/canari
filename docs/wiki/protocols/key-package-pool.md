@@ -1044,12 +1044,28 @@ frame tells this device (`device_revoked` goes to the deleted device alone). Tes
 successful round lifts it).
 
 
-**A second purge trigger: the pre-capability pool (2026-12-26).** Besides the `NoMatchingKeyPackage`
-storm, `reconcilePublishedKeyPackages` now ends in `remintLegacyOneTimePool`: when a prekey the SERVER
-still lists lacks the conversation-kind type 0xF1CA in its leaf capabilities (read from the package's
-own bytes through `keyPackageListsConversationKind`), it runs `republishKeyMaterial` once, so the
-purge-then-forget path above retires the pool and a fresh one is minted. It is idempotent by
-construction (the server lists none afterwards) and validates a package once per session (a current
-one is cached by id). A debounced republish is logged as such and the next connection decides again.
-Why and when it goes: [the entry](../backlog.d/dm-marker-signed-in-the-group-context.md),
-[legacy-compatibility](../legacy-compatibility.md#2026-12-26---groups-marked-with-the-conversation-kind-are-held-back-until-every-client-advertises-the-capability).
+## A CONSUMED BUNDLE REACHES THE SAVED STATE, AND THE PILE IS NOW A NUMBER (2026-12-26)
+
+**The deletion rule, as an allowlist.** A private bundle may be deleted only when the device itself
+holds the proof it can never serve again, and today exactly three proofs exist: (1) its KeyPackage
+was consumed by a Welcome this device processed (openmls deletes a one-time bundle in
+`build_from_welcome`, last-resort bundles are kept by construction), (2) the server's own
+`DELETE ... RETURNING` named it, (3) its pool's publication request was never made. Expiry
+(`not_after`, 84 days) is the bound for everything else. "The server no longer lists it" stays
+refuted (above): a server confirmation can only ever REMOVE a deletion from this list, never add one.
+
+**The gap found in (1).** openmls 0.9.2 consumes the bundle inside `StagedWelcome::build_from_welcome`
+(`new_from_welcome` -> `keys_for_welcome` -> `delete_key_package`), BEFORE the checks that can still
+refuse the Welcome (HPKE decrypt, PSKs, GroupInfo decrypt, capabilities, ciphersuite) and before
+`process_welcome`'s guards or the later `GroupAlreadyExists` (a parallel Welcome for a group the
+device holds). Each such refusal returned without invalidating the snapshot cache: `save_state` returned the cached
+CBOR still holding the consumed bundle, so the deletion reached `mls.bin` only when some unrelated
+mutation happened to rebuild it, and a reload before that resurrected a dead bundle.
+The snapshot is now marked dirty on every `build_from_welcome` outcome, a pure
+over-invalidation. Tests `consumed_bundle_is_persisted.rs` (a corrupted GroupInfo and a parallel
+Welcome; both fail without the `mark_state_dirty`).
+
+**The reading.** The load composition line now always carries `N key packages`. Mi 9T `1.12.3`,
+2026-12-26, before this build: the three heaviest parts (`MessageSecrets`, `Tree`, `ResumptionPsk`)
+were 187 351 B of a 9 827 797 B state, so the pile weighs under 187 KB, under about 79 bundles at
+2 364 B. The exact count is owed to the first alpha carrying the line.
