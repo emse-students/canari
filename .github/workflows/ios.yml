@@ -434,6 +434,59 @@ jobs:
         working-directory: frontend
         env:
           AUTHENTIK_URL: ${{ secrets.AUTHENTIK_URL }}
+        run: |
+          set -euo pipefail
+          {
+            echo "VITE_FRONTEND_URL=${LOCAL_URL}"
+            echo "VITE_GATEWAY_URL=${LOCAL_URL}"
+            echo "VITE_DELIVERY_URL=${LOCAL_URL}"
+            echo "VITE_MEDIA_URL=${LOCAL_URL}"
+            echo "VITE_CALL_URL=${LOCAL_URL}"
+            echo "VITE_SOCIAL_URL=${LOCAL_URL}"
+            echo "VITE_CORE_URL=${LOCAL_URL}"
+            echo "VITE_AUTHENTIK_URL=${AUTHENTIK_URL}"
+            echo "VITE_AUTHENTIK_CLIENT_ID=${LOCAL_CLIENT_ID}"
+          } > .env
+          # ITS OWN CAPABILITY SET, and a step of its own: `tauri-build` merges TAURI_CONFIG into
+          # the config the Rust lib is compiled against, which is how `--config tauri.local.conf.json`
+          # reaches Android. This build bypasses `tauri ios build`, so nothing else would add
+          # `local-estate` and every fetch to the workstation would be refused by the plugin. It is
+          # written to GITHUB_ENV so it exists for the Rust step ONLY in this mode - an EMPTY
+          # TAURI_CONFIG would be parsed and fail every release.
+          # READ FROM tauri.local.conf.json, never retyped (2026-10-22): the file also widens the
+          # WebView's Content-Security-Policy to the workstation (http:, ws:), and a copy written
+          # here would keep the capabilities and lose the policy - every request to it refused.
+          echo "TAURI_CONFIG=$(jq -c . src-tauri/tauri.local.conf.json)" >> "$GITHUB_ENV"
+
+      # THE TWO KEYS iOS NEEDS BEFORE A WEBVIEW MAY TALK CLEARTEXT TO A MACHINE ON THE WI-FI, patched
+      # into THIS build's Info.plist and never into the committed one: a store build must keep
+      # refusing cleartext. `NSAllowsLocalNetworking` admits IP literals and `.local` names and
+      # nothing else; the usage string is what iOS 14+ shows in the local-network permission prompt,
+      # and without it the first request is refused silently.
+      - name: Allow the local network (local device)
+        if: env.LOCAL_URL != ''
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          PLIST="src-tauri/gen/apple/canari_iOS/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Canari reaches the test stack on your computer." "$PLIST"
+          echo "Info.plist now allows local networking"
+
+      # NO SECOND SET TO FALL BACK TO: the job sees the one environment it declares, so a missing
+      # name is empty and stops the build, never the other estate's value (`release.yml`'s preflight
+      # refuses a repository-level copy that could stand in for it).
+      - name: Create frontend .env
+        if: env.LOCAL_URL == ''
+        working-directory: frontend
+        env:
+          IS_PRERELEASE: ${{ steps.release_tag.outputs.prerelease }}
+          APP_URL: ${{ secrets.BASE_URL }}
+          IDP_URL: ${{ secrets.AUTHENTIK_URL }}
+          IDP_CLIENT: ${{ secrets.AUTHENTIK_CLIENT_ID }}
         # ONE implementation for every native client (android, ios, desktop): the estate assertion
         # and the variable set live in `native-frontend-env.sh`, covered by its test.
         run: bash ../.github/scripts/native-frontend-env.sh .env

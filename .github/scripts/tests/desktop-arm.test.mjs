@@ -100,6 +100,27 @@ for (const [n, b] of [['stable', stable], ['dev', dev]]) {
 const action = strip(read('.github/actions/attach-desktop/action.yml'));
 check(/gh release upload/.test(action) && /pattern: desktop-\*/.test(action), 'the action uploads the desktop artefacts', 'the attach action uploads nothing');
 
+check(
+  /kind == 'prerelease' && vars\.DEV_ENVIRONMENT_ENABLED != 'true'/.test(jobBlock(release, 'desktop-not-attached')) &&
+    /::warning::/.test(read('.github/workflows/release.yml')),
+  'an alpha with dev disabled gets a warning saying why nothing was attached',
+  'an alpha with dev disabled skips the attach silently',
+);
+
+console.log('the shared env script replaced ONLY the store step of each native workflow:');
+const ios = read('.github/workflows/ios.yml');
+const iosCode = strip(ios);
+check(/- name: Create frontend \.env \(local device\)|LOCAL_CLIENT_ID/.test(iosCode) && /VITE_AUTHENTIK_CLIENT_ID=\$\{LOCAL_CLIENT_ID\}/.test(iosCode), 'ios.yml keeps its local-device .env writer', 'ios.yml lost the local-device .env writer');
+check(/TAURI_CONFIG=\$\(jq -c \. src-tauri\/tauri\.local\.conf\.json\)" >> "\$GITHUB_ENV"/.test(iosCode), 'ios.yml keeps the TAURI_CONFIG export for the local device', 'ios.yml lost the TAURI_CONFIG export');
+check(/name: Allow the local network \(local device\)\n\s+if: env\.LOCAL_URL != ''/.test(iosCode) && /NSAllowsLocalNetworking/.test(iosCode) && /NSLocalNetworkUsageDescription/.test(iosCode), 'ios.yml keeps the local-network plist step', 'ios.yml lost the local-network plist step');
+const storeStep = (t) => (t.match(/- name: Create frontend \.env\n(?:(?!\n      - name:)[\s\S])*/g) || []).find((b) => /secrets\.BASE_URL/.test(b)) || '';
+for (const [n, t] of [['ios.yml', iosCode], ['android.yml', strip(read('.github/workflows/android.yml'))]]) {
+  const b = storeStep(t);
+  check(/IS_PRERELEASE:/.test(b) && /APP_URL: \$\{\{ secrets\.BASE_URL \}\}/.test(b) && /IDP_URL:/.test(b) && /IDP_CLIENT:/.test(b), `${n}: the store step has the four-variable env block`, `${n}: the store step lost its env block`);
+  check(/run: bash \.\.\/\.github\/scripts\/native-frontend-env\.sh \.env/.test(b), `${n}: the store step calls the shared script`, `${n}: the store step does not call the shared script`);
+}
+check(/if: env\.LOCAL_URL == ''/.test(storeStep(iosCode)), 'ios.yml: the store step runs only when LOCAL_URL is empty', 'ios.yml: the store step lost its LOCAL_URL == empty condition');
+
 if (failures > 0) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);

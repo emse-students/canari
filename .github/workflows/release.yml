@@ -730,6 +730,22 @@ jobs:
         with:
           version: ${{ needs.preflight.outputs.version }}
 
+  # AN ALPHA ON AN ESTATE WITH DEV DISABLED (`vars.DEV_ENVIRONMENT_ENABLED` is not 'true') HAS NO `serve-dev`,
+  # so `desktop-attach-dev` is skipped: the installers are built and kept as run artefacts, never attached.
+  # Said at warning level, because a skipped job reads as success and nobody would learn why the release has
+  # no desktop asset. Documented in docs/wiki/desktop-app.md.
+  desktop-not-attached:
+    name: Desktop installers built but not attached (dev disabled)
+    needs: [preflight, desktop]
+    if: needs.preflight.outputs.kind == 'prerelease' && vars.DEV_ENVIRONMENT_ENABLED != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Say why there is no desktop asset
+        run: |
+          echo "::warning::the desktop installers were built but NOT attached to this pre-release: the dev estate is disabled (DEV_ENVIRONMENT_ENABLED is not true), and an installer is attached only once the estate it points at took the version. They are in this run's artefacts."
+
   # A SERVER-ONLY RELEASE'S PRODUCTION ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
   # It runs on the deploy host, and only `serve-prod.yml` (the estate library) may name that runner (no-self-hosted-ci),
   # so it is the SAME library called with `server_only: true`: its `deploy-server-pins` job runs, the stable's

@@ -23,7 +23,8 @@ Windows origin (WebView2). Added with the 1.12.6 work:
   stores) and `desktop-attach-dev` for `serve-dev`, both through the `attach-desktop` composite action:
   a public client of version X pointing at production must never exist while production still serves
   X-1. They are plain success dependencies, no `always()`. An alpha on an estate with dev disabled
-  attaches nothing.
+  attaches nothing, and the `desktop-not-attached` job says so at warning level (the installers stay in the
+  run's artefacts).
 - **Nothing else waits for the build.** No estate job names `desktop` in its `needs`, so a red desktop
   leg never delays production or a store; "Re-run failed jobs" re-runs it alone. The one cost is the
   shared `release` concurrency group, held until the slowest leg ends. A server-only release skips it.
