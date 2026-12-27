@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { closeCachedStore, closeOpenIndexedDbStores } from '$lib/db';
 import { closeOutboxBlobStores } from '$lib/db/outboxBlob';
 import { closeMlsDb } from '$lib/utils/hex';
+import { composerMediaDbName } from '$lib/posts/composerMediaStore';
 import { publishQueueDbName } from '$lib/posts/publishQueue/publishQueueStore';
 import { forgetTabCommitAccount, tabCommitDbName } from '$lib/utils/chat/tabCommitStore';
 import { formDraftCopiesDbName } from '$lib/forms/draftCopies';
@@ -54,6 +55,8 @@ export function accountIndexedDbNames(userId: string): string[] {
     // A form's edits no save has landed yet (the editor's device copy): its content and the
     // account that typed it go together.
     formDraftCopiesDbName(userId),
+    // The new-post composer's picked media, copied for a kill or a reload: the member's files.
+    composerMediaDbName(userId),
     // A referent's PC device, wrapped under a passkey: noise without it, but it names a device of a
     // chain that the deleted account was in, so it goes with the account.
     vssPcDbName(userId),

@@ -40,6 +40,8 @@ After `[RESTORE] 207 conversation row(s) seeded` the page was busy for ~2.5 s (t
 
 **Built 2026-12-27:** the probe also emits `[LONGTASK] slow frame ...` with the longest scripts of the frame (long-animation-frame attribution, [cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)), so the culprit is named by the log itself.
 
+**Built 2026-12-27 (second half):** the slow-frame line also splits the frame into scripts, render and style-and-layout time and names a script by its char position in a minified chunk.
+
 **Next:** read `[LONGTASK]` against `[RESTORE]` on the next large-account web log (Chromium), then chunk the culprit (candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load). Also: 49 expired key packages sit in that state (MLS area).
 
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list

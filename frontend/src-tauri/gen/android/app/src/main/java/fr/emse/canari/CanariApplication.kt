@@ -188,18 +188,27 @@ class CanariApplication : Application() {
         }
     }
 
-    /** Set once the page took the previous process's verdict: a reload of the page in this live process has none to take. */
-    private val previousExitTaken = java.util.concurrent.atomic.AtomicBoolean(false)
+    /**
+     * Set once a page ACKNOWLEDGED it reported the previous process's verdict ([acknowledgePreviousProcessExit]).
+     * Until then the verdict stays readable: a page that was hidden before it could report (its ask
+     * answered into a dying document) must leave it for the next one.
+     */
+    private val previousExitAcknowledged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** The page reported the verdict: this process has none left to hand out. */
+    internal fun acknowledgePreviousProcessExit() {
+        previousExitAcknowledged.set(true)
+    }
 
     /**
      * The verdict on the death of the PREVIOUS process, for the page's boot ([ProcessExitLine.verdictJson]),
-     * or `null`: before Android 11, no record, or already taken by this process's first page. ONE-SHOT BY
-     * STATE: the newest record is the previous process's only for the process's first page; a page
+     * or `null`: before Android 11, no record, or already ACKNOWLEDGED by a page of this process (a peek: it
+     * consumes nothing, [acknowledgePreviousProcessExit] does). ONE-SHOT BY STATE: the newest record is the previous process's only for the process's first page; a page
      * reloaded in a live process would read an older death as its own.
      */
     internal fun takePreviousProcessExitVerdict(): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        if (!previousExitTaken.compareAndSet(false, true)) return null
+        if (previousExitAcknowledged.get()) return null
         return try {
             val manager = getSystemService(ActivityManager::class.java) ?: return null
             manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)

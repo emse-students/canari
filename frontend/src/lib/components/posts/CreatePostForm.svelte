@@ -59,6 +59,7 @@
     emptyPostComposerDraft,
     heldPostComposerMedia,
     holdPostComposerMedia,
+    restorePostComposerMedia,
     isPostComposerDraftWorthKeeping,
     loadPostComposerDraft,
     POST_NEW_FORM_ID_KEY,
@@ -158,6 +159,8 @@
   );
   let fileThumbIcons = $state<boolean[]>(restoredMedia.map((f) => needsThumbIcon(f)));
   let mediaCaptions = $state<string[]>(restoredMedia.map(() => ''));
+  /** Set when the composer is torn down: a restore landing later must not make object URLs for it. */
+  let destroyed = false;
   /** Closing the composer keeps its media for the next open, as the text draft keeps its text. */
   $effect(() => {
     holdPostComposerMedia(selectedFiles);
@@ -165,6 +168,7 @@
   // The FILES are held, never their previews: each open makes its own object URLs, and gives them
   // back when it closes, or every close would leak one URL per held media.
   onDestroy(() => {
+    destroyed = true;
     filePreviews.forEach((url) => url && URL.revokeObjectURL(url));
     // A video still being prepared before the queue stops with the composer that asked for it.
     if (videoPreparation.fraction !== null) videoPreparation.cancel();
@@ -562,7 +566,39 @@
       });
   });
 
+  /**
+   * A composer opened with no media in memory (a cold start, a reload) asks the device copy for them
+   * (`composerMediaStore.ts`). Started at mount, BEFORE the hold effect's first empty list could
+   * delete the copy; applied only while the member has picked nothing since, so a fresh pick is
+   * never overwritten by an older copy.
+   */
+  function restoreDeviceMedia() {
+    return restorePostComposerMedia(
+      () =>
+        destroyed
+          ? 'destroyed'
+          : publishing
+            ? 'publishing'
+            : selectedFiles.length > 0
+              ? 'picked'
+              : null,
+      (copy) => {
+        const admitted = admitAttachments(0, copy);
+        const notice = attachmentCapNotice(admitted);
+        if (notice) showToast(notice);
+        const files = admitted.accepted;
+        selectedFiles = files;
+        filePreviews = files.map((f) => (needsThumbIcon(f) ? '' : URL.createObjectURL(f)));
+        fileThumbIcons = files.map((f) => needsThumbIcon(f));
+        mediaCaptions = files.map(() => '');
+        draftRestored = true;
+        draftRestoredMedia = true;
+      }
+    );
+  }
+
   onMount(async () => {
+    void restoreDeviceMedia();
     const saved = loadPostComposerDraft();
     if (saved) {
       applyComposerDraft(saved);

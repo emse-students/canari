@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 const { info } = vi.hoisted(() => ({ info: vi.fn() }));
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: info, w: () => {} } }));
 
-import { LONG_TASK_REPORT_MS, watchLongTasks, type LongTaskEntry } from './longTaskWatch';
+import {
+  LONG_TASK_REPORT_MS,
+  describeFramePhases,
+  watchLongTasks,
+  type LongTaskEntry,
+} from './longTaskWatch';
 
 describe('watchLongTasks', () => {
   it('says a stall at or over the threshold with its start, and stays quiet under it', () => {
@@ -117,5 +122,50 @@ describe('one line per stall', () => {
     feed([{ startTime: 1, duration: 900 }]);
     expect(info).toHaveBeenCalledTimes(1);
     expect(info.mock.calls[0][1]).toContain('main thread busy 900 ms');
+  });
+});
+
+describe('a slow frame is split by phase', () => {
+  it('states scripts, render and style-and-layout time from the entry marks', () => {
+    expect(
+      describeFramePhases({
+        startTime: 1000,
+        duration: 1000,
+        renderStart: 1600,
+        styleAndLayoutStart: 1800,
+        scripts: [{ duration: 500 }, { duration: 100 }],
+      })
+    ).toBe(' [scripts 600 ms, render 200 ms, style and layout 200 ms]');
+  });
+
+  it('states nothing it was not given', () => {
+    expect(describeFramePhases({ startTime: 1, duration: 900 })).toBe('');
+    expect(
+      describeFramePhases({ startTime: 1, duration: 900, renderStart: 0, styleAndLayoutStart: 0 })
+    ).toBe('');
+  });
+
+  it('adds the phase split to the logged line and the char position of a script', () => {
+    let feed: (e: LongTaskEntry[]) => void = () => {};
+    watchLongTasks(
+      () => null,
+      (cb) => {
+        feed = cb;
+        return () => {};
+      }
+    );
+    info.mockClear();
+    feed([
+      {
+        startTime: 10,
+        duration: 400,
+        renderStart: 300,
+        styleAndLayoutStart: 350,
+        scripts: [{ duration: 280, sourceURL: 'https://x.test/app.js', sourceCharPosition: 4242 }],
+      },
+    ]);
+    expect(info.mock.calls[0][1]).toBe(
+      'slow frame 400 ms, from 10 ms: anonymous in app.js:4242 280 ms [scripts 280 ms, render 50 ms, style and layout 60 ms]'
+    );
   });
 });

@@ -176,7 +176,8 @@ if (isTauriRuntime()) {
       // processing it again published the target twice: `[hooks] Processing URL` and
       // `[notifNav] deep link received`, twice per backgrounded tap (Mi 9T, 2026-10-01).
       onOpenUrl((urls) => {
-        if (urls[0]) deepLinkClaims.claim(urls[0]);
+        // Records only: the live intent is acted on at once, so the answer is not waited for.
+        if (urls[0]) void deepLinkClaims.claim(urls[0]);
         processUrls(urls);
       });
 
@@ -206,10 +207,10 @@ if (isTauriRuntime()) {
       const checkCurrentUrl = () => {
         const n = ++attempt;
         return getCurrent()
-          .then((urls) => {
+          .then(async (urls) => {
             if (!urls) return;
             const first = Array.isArray(urls) ? urls[0] : String(urls);
-            if (!deepLinkClaims.claim(first)) {
+            if (!(await deepLinkClaims.claim(first))) {
               // NOT AN ERROR - the guard doing its job. But it is the only thing that distinguishes
               // "the app ignored my link" from "the app already acted on it", and a WebView reload
               // makes the two look the same from outside.
