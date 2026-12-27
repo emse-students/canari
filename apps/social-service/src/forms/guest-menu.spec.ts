@@ -85,7 +85,9 @@ describe('settleGuestMenus', () => {
   it('does not judge an answer an edit leaves as stored (a legacy string on a party)', () => {
     const stored = { q1: 'veg' };
     expect(settleGuestMenus([menu()], { q1: 'veg' }, visible, 3, stored)).toEqual({ q1: 'veg' });
-    expect(() => settleGuestMenus([menu()], { q1: 'meat' }, visible, 3, stored)).toThrow();
+    expect(() => settleGuestMenus([menu()], { q1: 'meat' }, visible, 3, stored)).toThrow(
+      /one option per seat/
+    );
   });
 
   it('leaves an empty answer to the required check, and a hidden or unmarked question alone', () => {

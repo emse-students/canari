@@ -194,10 +194,7 @@ anonymous form has one seat, so the mark is a list of one.
 half-filled menu is no answer (it blocks a required question and is never sent). An answer being changed draws the seats and
 names it was sent with.
 
-**Tests.** `guest-menu.spec.ts` and `option-quota.spec.ts` (pure rules and the count arithmetic, asserting the `$4`
-parameter and the SQL's per-element branch), `option-quota.integration.spec.ts` "a menu per guest" (PostgreSQL: one place
-per guest, the stored shape, the refusals, three parties racing for the last two places, the edit rules, refund and
-waiting rows), `guestMenu.test.ts` (the page). Mutation-checked on the unit specs: reading `seats` for a marked option
-(`placesTakenBy`) and summing `s.seats` in the SQL's per-guest branch each make `option-quota.spec.ts` fail.
-**The PostgreSQL spec needs `SOCIAL_IT_DATABASE_URL`: it was written beside the unit specs and runs in CI, not on the
-workstation that built this slice** - read its first CI result before trusting the concurrency claim.
+**Tests.** `guest-menu.spec.ts`, `option-quota.spec.ts` (the place arithmetic, the SQL's rule, legacy strings, the mark flip,
+`freesAPlace`; mutation-checked), `guestMenu.test.ts`, and `option-quota.integration.spec.ts` "a menu per guest"
+(PostgreSQL: races, edits, refunds, flips, the waiting party moved by a freed place). **That spec needs
+`SOCIAL_IT_DATABASE_URL`: it runs in CI, not on the workstation that built this** - read its first CI result.
