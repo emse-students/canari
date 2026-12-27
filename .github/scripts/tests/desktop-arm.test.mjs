@@ -57,7 +57,7 @@ check(/contents: read/.test(code), 'its build job is contents: read', 'its build
 check(/persist-credentials: false/.test(code), 'checkout persists no credential', 'checkout persists the token');
 check(/workflow_dispatch' && format\('\{0\}', inputs\.prerelease\) != 'true' && github\.ref != 'refs\/heads\/main'/.test(code), 'a production-estate dispatch off main is refused', 'a dispatch can read production secrets from any branch');
 check(/SHA256SUMS_/.test(code), 'it publishes SHA-256 sums with the installers', 'no checksums beside the unsigned installers');
-check(/two bundles map to/.test(code), 'a name collision fails instead of last-wins', 'two bundles may overwrite each other');
+check(/desktop-collect\.sh/.test(code) && /two bundles map to/.test(read('.github/scripts/desktop-collect.sh')), 'a name collision fails instead of last-wins (in the collect script the workflow calls)', 'two bundles may overwrite each other');
 check(!/uses: .*(upload-google-play|testflight)|altool|submit\.mjs/.test(code), 'it reaches no store', 'it reaches a store');
 check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY|TAURI_SIGNING/.test(code), 'it reads no signing secret (unsigned by decision)', 'it reads a signing secret');
 check(!/ref: main$/m.test(code), 'it never checks out main by name', 'it checks out main by name');
