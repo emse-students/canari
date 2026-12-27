@@ -44,12 +44,16 @@ describe('SeenUpToService', () => {
     expect(query).toHaveBeenCalledWith(SEEN_UP_TO_WRITE_SQL, ['u1', 1000]);
   });
 
-  it('logs an advance and a refused move back on different lines', async () => {
+  it('names each outcome on its own debug line and logs none at info (one PUT per scroll pause)', async () => {
     const log = jest.spyOn(Logger.prototype, 'log');
     const debug = jest.spyOn(Logger.prototype, 'debug');
     await service([{ seenUpTo: 1000 }]).svc.advance('u1', 1000);
-    expect(log).toHaveBeenCalledTimes(1);
     await service([{ seenUpTo: 2000 }]).svc.advance('u1', 1000);
-    expect(debug).toHaveBeenCalledTimes(1);
+    await service([{ seenUpTo: 900 }]).svc.advance('u1', 1000);
+    expect(log).not.toHaveBeenCalled();
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines[0]).toContain('advanced to 1000');
+    expect(lines[1]).toContain('kept 2000');
+    expect(lines[2]).toContain('clamped 1000 to 900');
   });
 });

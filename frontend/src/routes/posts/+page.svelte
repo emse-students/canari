@@ -795,7 +795,7 @@
 
   // The pending "seen up to" date leaves with the page: on hide and on leaving the route.
   onMount(() => {
-    const flushSeen = () => void seenPusher?.flush();
+    const flushSeen = () => void seenPusher?.flush(true);
     window.addEventListener('pagehide', flushSeen);
     return () => {
       window.removeEventListener('pagehide', flushSeen);

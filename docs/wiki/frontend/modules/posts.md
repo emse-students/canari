@@ -69,9 +69,13 @@ Two more the same day, after the review of #3299:
   (`user_seen_up_to`, `GET|PUT /api/posts/me/seen-up-to`, epoch ms) syncs the "Nouveau" badge across
   devices, and Pour toi leads with what is really unseen. The write is monotone (`GREATEST`) and
   clamped to the database clock (a wrong device clock cannot hide future posts); the client
-  (`lib/posts/seenUpTo.ts`) reads the greater of the device copy and the server date at start, batches
-  a scroll into one PUT after a 2 s quiet gap and flushes on page hide. The first start after the
-  update seeds the server from the device's legacy `posts_last_seen_ts`. The GDPR line is C5
+  (`lib/posts/seenUpTo.ts`) reads the greater of the device copy and the server date at start, debounces
+  a scroll into one PUT sent after a 2 s quiet gap (every advance restarts the wait, so the route's
+  30 writes a minute are never approached) and flushes on page hide with `keepalive`; a dropped
+  request is healed at the next start, the device copy staying ahead. The first start after the
+  update seeds the server from the unscoped legacy `posts_last_seen_ts`, which the FIRST account to
+  read it takes and removes (another account on the device never inherits it); the per-account copy
+  is `ACCOUNT_KEY.feedSeenUpTo`, swept at sign-out and erasure. The GDPR line is C5
   ([register](../../compliance/register-canari-feed.md)) and the privacy policy. Principle 1 checked:
   one instant per account, never a history, deleted with the account.
 

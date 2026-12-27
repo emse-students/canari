@@ -1362,9 +1362,14 @@ export async function getSeenUpTo(): Promise<{ seenUpTo: number | null }> {
 }
 
 /** Advances it (the server keeps the greater of the two and clamps to its clock); answers what is stored. */
-export async function advanceSeenUpTo(seenUpTo: number): Promise<{ seenUpTo: number }> {
+export async function advanceSeenUpTo(
+  seenUpTo: number,
+  opts: { leaving?: boolean } = {}
+): Promise<{ seenUpTo: number }> {
   return request('/api/posts/me/seen-up-to', {
     method: 'PUT',
     body: JSON.stringify({ seenUpTo }),
+    // The page is being hidden or left: ask the request to outlive it (the body is a few bytes).
+    ...(opts.leaving ? { keepalive: true } : {}),
   });
 }

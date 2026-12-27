@@ -53,10 +53,13 @@ export class SeenUpToService {
     ]);
     const stored = rows[0].seenUpTo;
     if (stored > seenUpTo) {
-      // Decision: the stored date was already newer (another device) or the value was clamped.
-      this.logger.debug(`[SEEN] ${userId.slice(0, 8)} kept ${stored}, asked ${seenUpTo}`);
+      // Decision: the stored date was already newer (another device) - the answer is that one.
+      this.logger.debug(`[SEEN] ${userId.slice(0, 8)} kept ${stored} over the asked ${seenUpTo}`);
+    } else if (stored < seenUpTo) {
+      // Decision: the asked date was past the database clock and was moved back to it.
+      this.logger.debug(`[SEEN] ${userId.slice(0, 8)} clamped ${seenUpTo} to ${stored}`);
     } else {
-      this.logger.log(`[SEEN] ${userId.slice(0, 8)} advanced to ${stored}`);
+      this.logger.debug(`[SEEN] ${userId.slice(0, 8)} advanced to ${stored}`);
     }
     return { seenUpTo: stored };
   }
