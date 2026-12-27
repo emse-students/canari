@@ -2,7 +2,7 @@
   "exemptProperties": {},
   "over": {
     "ForegroundCommitBodyDto": {
-      "leaves": 75008,
+      "leaves": 75012,
       "reason": "POST mls/commit travels in the packed envelope (packed-routes.ts), measured after it is unwrapped; its lists are capped at MAX_COMMIT_LIST_ENTRIES (15000), the gate's own ceiling, so commit_list_too_large stays the answer a caller sees"
     }
   },

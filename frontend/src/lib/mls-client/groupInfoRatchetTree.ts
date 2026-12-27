@@ -38,7 +38,7 @@ import { toBase64 } from '$lib/utils/hex';
  */
 
 /** The extension type of the ratchet tree (RFC 9420, section 17.3). */
-export const RATCHET_TREE_EXTENSION = 0x0002;
+const RATCHET_TREE_EXTENSION = 0x0002;
 
 const MLS_VERSION_10 = 1;
 const WIRE_FORMAT_GROUP_INFO = 4;
