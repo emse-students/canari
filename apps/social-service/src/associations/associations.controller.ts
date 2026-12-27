@@ -304,8 +304,8 @@ export class AssociationsController {
    * that serves its own route (`listMembers`, `listAssociationProducts`,
    * `listAssociationPartnerships`, `followStatus`), so the permission rules - roster permissions
    * only for MANAGE_MEMBERS, the review cohort filter, the buyer's own product view - are the same
-   * ones and cannot drift. A shop or a partnership list that fails is an empty list (as the page
-   * always treated it) and is logged; the association and the roster failing fail the read.
+   * ones and cannot drift. A shop list, a partnership list or a follow read that fails is an empty
+   * answer (as the page always treated it: `[]`, `false`) and is logged at error; the association and the roster failing fail the read.
    *
    * @param slug the association's URL slug
    * @returns the association view plus `members`, `products`, `partnerships` and `following`
@@ -320,16 +320,25 @@ export class AssociationsController {
     this.logger.debug(`pageBySlug: slug=${slug} signedIn=${Boolean(userId)}`);
     const association = await this.findBySlug(slug);
     const id = association.id;
-    const tolerated = <T>(what: string, read: Promise<T[]>): Promise<T[]> =>
+    const tolerated = <T>(what: string, read: Promise<T>, empty: T): Promise<T> =>
       read.catch((e: unknown) => {
-        this.logger.warn(`pageBySlug: ${what} of ${id} failed, answered empty: ${String(e)}`);
-        return [];
+        this.logger.error(
+          `pageBySlug: ${what} of ${id} failed, answered empty`,
+          e instanceof Error ? e.stack : String(e)
+        );
+        return empty;
       });
     const [members, products, partnerships, following] = await Promise.all([
       this.listMembers(id, userId, ga),
-      tolerated('products', Promise.resolve(this.listAssociationProducts(id, userId))),
-      tolerated('partnerships', Promise.resolve(this.listAssociationPartnerships(id, userId))),
-      userId ? this.followStatus(userId, id).then((r) => r.following) : Promise.resolve(false),
+      tolerated('products', Promise.resolve(this.listAssociationProducts(id, userId)), []),
+      tolerated('partnerships', Promise.resolve(this.listAssociationPartnerships(id, userId)), []),
+      userId
+        ? tolerated(
+            'follow status',
+            this.followStatus(userId, id).then((r) => r.following),
+            false
+          )
+        : Promise.resolve(false),
     ]);
     return { association, members, products, partnerships, following };
   }

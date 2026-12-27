@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { AssociationsController } from './associations.controller';
@@ -17,7 +18,13 @@ import { testGridService } from '../grid/grid.fixture';
 describe('AssociationsController.pageBySlug', () => {
   const row = { id: 'a1', slug: 'bde', name: 'BDE', type: 'association' };
 
-  function make(over: { products?: () => Promise<unknown[]>; follows?: boolean } = {}) {
+  function make(
+    over: {
+      products?: () => Promise<unknown[]>;
+      partnerships?: () => Promise<unknown[]>;
+      follows?: boolean | Error;
+    } = {}
+  ) {
     const service = {
       withPaymentsReady: jest.fn((rows: unknown[]) => Promise.resolve(rows)),
       findBySlug: jest.fn(() => Promise.resolve(row)),
@@ -28,8 +35,16 @@ describe('AssociationsController.pageBySlug', () => {
     const products = {
       listByAssoc: jest.fn(over.products ?? (() => Promise.resolve([{ id: 'p1' }]))),
     };
-    const partnerships = { listActiveByAssoc: jest.fn(() => Promise.resolve([{ id: 'c1' }])) };
-    const follows = { isFollowing: jest.fn(() => Promise.resolve(over.follows ?? true)) };
+    const partnerships = {
+      listActiveByAssoc: jest.fn(over.partnerships ?? (() => Promise.resolve([{ id: 'c1' }]))),
+    };
+    const follows = {
+      isFollowing: jest.fn(() =>
+        over.follows instanceof Error
+          ? Promise.reject(over.follows)
+          : Promise.resolve(over.follows ?? true)
+      ),
+    };
     const controller = new AssociationsController(
       service as unknown as AssociationsService,
       products as unknown as ProductsService,
@@ -72,6 +87,26 @@ describe('AssociationsController.pageBySlug', () => {
     const page = await controller.pageBySlug('bde', 'u1');
     expect(page.products).toEqual([]);
     expect(page.members).toHaveLength(1);
+  });
+
+  it('answers no partnership cards, not a failed page, when that read throws', async () => {
+    const { controller } = make({ partnerships: () => Promise.reject(new Error('cards down')) });
+    const page = await controller.pageBySlug('bde', 'u1');
+    expect(page.partnerships).toEqual([]);
+    expect(page.products).toEqual([{ id: 'p1' }]);
+  });
+
+  it('answers following=false, not a failed page, when the follow read throws, logged at error', async () => {
+    const { controller } = make({ follows: new Error('follows down') });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const page = await controller.pageBySlug('bde', 'u1');
+    expect(page.following).toBe(false);
+    expect(page.members).toHaveLength(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('follow status'),
+      expect.any(String)
+    );
+    error.mockRestore();
   });
 
   it('does not ask the follow table for a caller with no session', async () => {

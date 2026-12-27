@@ -32,7 +32,6 @@ vi.mock('$lib/associations/api', async (orig) => ({
 }));
 vi.mock('$lib/follows/followState.svelte', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  readAssociationFollowed: vi.fn(async () => false),
 }));
 vi.mock('$app/state', () => ({
   page: { url: new URL('https://x.test/associations/a'), params: {} },

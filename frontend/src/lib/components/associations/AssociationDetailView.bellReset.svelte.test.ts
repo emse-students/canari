@@ -33,7 +33,6 @@ vi.mock('$lib/associations/api', async (orig) => ({
 }));
 vi.mock('$lib/follows/followState.svelte', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  readAssociationFollowed: vi.fn(async () => false),
   oweAssociationFollow: follow.answer,
 }));
 vi.mock('$lib/components/suggestions/FollowAlsoSuggestions.svelte', () => ({ default: () => {} }));

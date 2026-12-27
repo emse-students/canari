@@ -432,15 +432,17 @@ rows marked fixed are the numbers to compare.
 
 `GET /api/associations/slug/:slug/page` answers `{ association, members, products, partnerships, following }`
 (`AssociationsController.pageBySlug`, social-service). The page used to read the slug, then wait for
-the id to ask four things keyed by it: two serial levels, now one (**-1 RTT**; the bell still starts the
-moment the id is known). Each part is produced by the very handler that serves its own route, so the
+the id to ask four things keyed by it: two serial levels, now one (**-1 RTT**; the bell starts once the page bundle
+arrives, so it gains no overlap with the roster). Each part is produced by the very handler that serves its own route, so the
 rules cannot drift: roster permissions only for `MANAGE_MEMBERS`, the review-cohort filter, the buyer's
-own product view. A shop or partnership read that fails is an empty list (logged, as the page always
-treated it); the association and the roster failing fail the read. A caller with no session gets
+own product view. A shop, partnership or follow read that fails is an empty answer (`[]`, `false`; logged at error with
+the stack, as the page always treated it); the association and the roster failing fail the read. A caller with no session gets
 `following: false` and the follow table is not asked. The client (`getAssociationPageBySlug`) teaches
 the follow ledger the answer under the epoch captured before the await.
 
-No fallback to the four old routes: a client calling an estate that predates the route would get a
-404 shaped like an unknown slug, and web and server ship together per estate (stable: production and
-the stores together; pre-release: dev and the testers). The four routes stay for every other caller.
-Tests: `associations.controller.page-by-slug.spec.ts`, `AssociationDetailView.onePageRead.svelte.test.ts`.
+No fallback to the four old reads. A client calling an estate that predates the route gets a 404 shaped
+like an unknown slug, so `getAssociationPageBySlug` logs an accusing `[LEGACY]` line on a 404 before it
+surfaces as "not found"; the shim is dated in [legacy-compatibility](../legacy-compatibility.md#the-association-page-in-one-read-2026-12-27).
+The client wrappers that only the old page used (`listAssociationProducts`, `listAssociationPartnerships`,
+`readAssociationFollowed`, `getAssociationFollowStatus`) are deleted; the server routes stay for other callers.
+Tests: `associations.controller.page-by-slug.spec.ts`, `AssociationDetailView.onePageRead.svelte.test.ts` (including a follow epoch that moves during the request), `associationPage.legacy404.test.ts`.
