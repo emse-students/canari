@@ -95,13 +95,15 @@ export function occurrencesOf(value: unknown, optionId: string): number {
  * question with an answer: a string stands for one seat only and becomes a one-element list; a list
  * must hold exactly `seats` strings, each one of the question's own options. Anything else is the
  * typed 400 `FORM_ANSWER_NOT_AN_OPTION` naming the question. An empty answer is left to the
- * required check; a hidden question's answer is not touched (it is dropped by the caller).
+ * required check; a hidden question's answer is not touched (it is dropped by the caller), and
+ * neither is an answer equal to the stored one (`stored`, an edit).
  */
 export function settleGuestMenus(
   items: readonly GuestMenuItem[],
   answers: Record<string, unknown>,
   visible: ReadonlySet<string>,
-  seats: number
+  seats: number,
+  stored?: Record<string, unknown> | null
 ): Record<string, unknown> {
   let out = answers;
   for (const item of items) {
@@ -109,6 +111,9 @@ export function settleGuestMenus(
     const value = answers[item.id];
     if (value === undefined || value === null || value === '') continue;
     if (Array.isArray(value) && value.length === 0) continue;
+    // An answer an edit leaves as it was is not judged: a plain string stored before the mark was
+    // switched on (it counts `seats` places, `option-quota.ts`) never blocks the edit of another question.
+    if (stored && JSON.stringify(stored[item.id]) === JSON.stringify(value)) continue;
     const list = typeof value === 'string' ? [value] : value;
     const declared = new Set((item.options ?? []).map((o) => o.id).filter(Boolean));
     const valid =

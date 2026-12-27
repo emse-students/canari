@@ -197,7 +197,7 @@ import {
   hasOptionQuota,
   normaliseOptionQuotas,
   optionsOverbookedByRow,
-  pickedLimited,
+  freesAPlace,
   quotaOptionsOf,
 } from './option-quota';
 import { assertGuestMenuConfig, normaliseGuestMenus, settleGuestMenus } from './guest-menu';
@@ -6062,11 +6062,9 @@ export class FormsService {
         // promoted in THIS transaction, as every freeing that writes a row does (`waitlist.ts`), and
         // told after the commit. Judged on the picks of the limited options only.
         const limited = quotaOptionsOf(form.items ?? []);
-        const freed =
-          limited.length > 0 &&
-          pickedLimited(limited, row.answers ?? {}).some(
-            (option) => !pickedLimited(limited, stored).includes(option)
-          );
+        // Per option, by the places it takes (`placesTakenBy`): a guest moved off a limited option
+        // frees a place even when the option stays picked by another seat of the same party.
+        const freed = freesAPlace(limited, row.answers, stored, Number(row.seats ?? 1));
         if (freed) {
           this.logger.log(
             `[FORM_EDIT] ${tag}: a limited option was freed - promoting the waiting list`
@@ -6153,7 +6151,8 @@ export class FormsService {
               )
             ),
             new Set([...visible, ...locked]),
-            Number(row.seats ?? 1)
+            Number(row.seats ?? 1),
+            row.answers
           ),
           new Set([...visible, ...locked])
         ),

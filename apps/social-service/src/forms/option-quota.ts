@@ -3,7 +3,7 @@ import type { EntityManager } from 'typeorm';
 import { isChoiceQuestion } from './answer-options';
 import { formRefusal } from './answer-bounds';
 import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
-import { isGuestMenu, occurrencesOf } from './guest-menu';
+import { occurrencesOf } from './guest-menu';
 
 /**
  * A QUOTA PER OPTION (G-QUOTA, 2026-12-17): "navette: 50 places", "menu vegetarien: 30".
@@ -60,7 +60,7 @@ export interface QuotaOption {
   itemId: string;
   optionId: string;
   quota: number;
-  /** Each seat of an answer takes one place of this option, instead of the whole party picking it once. */
+  /** The question is single-choice or drop-down: a LIST answer there is one pick per seat (`isSeatList`). */
   perGuest: boolean;
 }
 
@@ -88,12 +88,22 @@ export function quotaOptionsOf(items: readonly QuotaItem[] | null | undefined): 
           itemId: item.id,
           optionId: option.id,
           quota: option.quota,
-          perGuest: isGuestMenu(item),
+          perGuest: isSeatList(item),
         });
       }
     }
   }
   return out;
+}
+
+/**
+ * Whether a question's answer is a LIST OF SEATS' PICKS when it is a list: a single-choice or
+ * drop-down question (a multiple choice's list is a SET of options for the whole party). Only a
+ * menu per guest ever stores a list there, so the TYPE decides the count, never the mark's present
+ * state: switching the mark on or off over stored answers leaves every count right.
+ */
+export function isSeatList(item: { type?: string }): boolean {
+  return item.type === 'single_choice' || item.type === 'dropdown';
 }
 
 /** Whether any option of the form is limited. */
@@ -130,8 +140,10 @@ export function normaliseOptionQuotas<T extends QuotaItem>(items: readonly T[] |
 }
 
 /**
- * The places an answer takes of one limited option: the occurrences of the option in a per-guest
- * list, else `seats` when it picks the option at all (the whole party), else 0. Pure.
+ * The places an answer takes of one limited option, by the SHAPE stored and the question's type (never
+ * the mark's current state): a string is the whole party's one pick, `seats` places; a list on a
+ * single-choice question is one pick per seat, one place per element; a list on a multiple choice is
+ * a set for the whole party, `seats` places when it names the option. Pure; the SQL says the same.
  */
 export function placesTakenBy(
   option: QuotaOption,
@@ -139,8 +151,24 @@ export function placesTakenBy(
   seats: number
 ): number {
   const value = answers?.[option.itemId];
-  if (option.perGuest) return occurrencesOf(value, option.optionId);
+  if (Array.isArray(value) && option.perGuest) return occurrencesOf(value, option.optionId);
   return pickedIds(value).includes(option.optionId) ? seats : 0;
+}
+
+/**
+ * Whether an edit FREES a place of any limited option: some option takes fewer places after it than
+ * before. Counted in places (`placesTakenBy`), not in membership, so a guest moved off an option
+ * another seat of the party still picks frees a place too (the waiting list then moves).
+ */
+export function freesAPlace(
+  limited: readonly QuotaOption[],
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown> | null | undefined,
+  seats: number
+): boolean {
+  return limited.some(
+    (option) => placesTakenBy(option, before, seats) > placesTakenBy(option, after, seats)
+  );
 }
 
 /** The option ids an answer's value names, whatever its shape (one id, or a list). */
@@ -182,10 +210,11 @@ export const QUOTA_COUNTED_SQL = `(
  *
  * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 255): one answer names one option
  * for its whole party, so a party of three taking an option takes three places of it
- * (`seats-and-early-bird.ts`). One seat is the old count of rows. A question in `$4` (a menu per
- * guest, `guest-menu.ts`) counts ONE place per element instead: each seat named its own option.
+ * (`seats-and-early-bird.ts`). One seat is the old count of rows. A LIST answer on a question in `$4`
+ * (single-choice or drop-down, `isSeatList`) counts ONE place per element: each seat named its own
+ * option (`guest-menu.ts`); a plain string there is the whole party's pick and counts `seats`.
  */
-export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(CASE WHEN a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END)::int AS n
+export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(CASE WHEN jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END)::int AS n
   FROM submissions s
   CROSS JOIN LATERAL jsonb_each(
     CASE WHEN jsonb_typeof(s.answers) = 'object' THEN s.answers ELSE '{}'::jsonb END
@@ -343,13 +372,12 @@ export async function assertOptionPlaces(
     context.seats ?? 1
   );
   const heldSeats = context.seats ?? 1;
-  // A whole-party pick already held stays whatever the quota says now; a per-guest option stays too
-  // unless the edit takes MORE places of it than the row held (moving a guest onto it is new demand).
-  const refused = full.filter((option) =>
-    option.perGuest
-      ? placesTakenBy(option, answers, heldSeats) >
-        placesTakenBy(option, context.alreadyHeld, heldSeats)
-      : placesTakenBy(option, context.alreadyHeld, heldSeats) === 0
+  // An option the row already holds stays whatever the quota says now; only the places an edit takes
+  // BEYOND those the row held are new demand (a swap or moving a guest off an option is free).
+  const refused = full.filter(
+    (option) =>
+      placesTakenBy(option, answers, heldSeats) >
+      placesTakenBy(option, context.alreadyHeld, heldSeats)
   );
   if (refused.length === 0) return;
   const first = refused[0];

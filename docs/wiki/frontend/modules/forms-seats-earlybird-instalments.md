@@ -154,18 +154,24 @@ at edit on the VISIBLE questions: a wrong length, an unknown option or a string 
 Results read a marked question as a list of picks (`isPickList` in `form-results.ts`): one pick per guest. The
 responses table and the export read the list like a multiple choice (joined).
 
-**Counting** (`option-quota.ts`, the one door of the quota, unchanged in shape). `QuotaOption.perGuest` carries the
-mark; `placesTakenBy` is the one pure reading of "how many places does this answer take of this option": the
-occurrences in the list for a marked question, `seats` when a whole-party answer picks the option, else 0. The count
-statement (`OPTION_PICKS_SQL`) sums `1` per list element for the marked question ids (parameter `$4`) and `seats` for
-the others, over the SAME rows (`QUOTA_COUNTED_SQL`: paid, deposit paid, free, cash waiting, an online payment within its
+**Counting** (`option-quota.ts`, the one door of the quota, unchanged in shape). `placesTakenBy` is the one pure reading of "how many
+places does this answer take of this option", and it reads the SHAPE STORED and the question's TYPE, never the mark's
+present state: a string is the whole party's pick, `seats` places; a list on a single-choice or drop-down question is
+one pick per seat, one place per element; a list on a multiple choice is a set for the party, `seats` places. So
+switching the mark on or off over stored rows can neither overbook nor overcount (a legacy string on a 3-seat row counts 3
+either way; a list stored while the mark was on counts its elements after it went off). The count statement
+(`OPTION_PICKS_SQL`) says the same: `1` per element when the value is an array on a question id of `$4` (single-choice or
+drop-down), else `seats`, over the SAME rows (`QUOTA_COUNTED_SQL`: paid, deposit paid, free, cash waiting, an online payment within its
 hold, and the waiting list), under the SAME form lock (`lockFormSeats`) by the SAME writers, so concurrent
 parties cannot both take the last places. Every re-entry (resume, cash switch, late payment, promotion of a paid-over-capacity
 answer, the waiting list's own pre-check) calls `optionsOverbookedByRow`, which now judges the list's places.
 
-- **Edit.** A whole-party pick already held stays whatever the quota says now (as before). A marked option is refused
-  only for places BEYOND those the row held: swapping two guests' menus, or moving a guest OFF a full option, is
-  always allowed; moving one ONTO it (a new place) is `OPTION_FULL`. Moving a guest off an option promotes the waiting list in the same transaction.
+- **Edit.** An option is refused only for places BEYOND those the row held (`placesTakenBy` after > before): a
+  pick already held stays whatever the quota says now, swapping two guests' menus or moving a guest OFF a full option
+  is always allowed, moving one ONTO it is `OPTION_FULL`. A stored answer the edit leaves unchanged is not re-judged
+  (`settleGuestMenus` `stored`), so a legacy string never blocks the edit of another question. Whether an edit FREES a
+  place is also counted in places (`freesAPlace`), not by membership: moving one guest off an option another seat still
+  picks promotes the waiting list in the same transaction.
 - **Refund.** There is no refund of one seat: a refund (or a cancellation, an expiry) is of the whole answer, whose
   status leaves `QUOTA_COUNTED_SQL`, so ALL its guests' places are freed in the same instant, with no job. A deposit
   paid answer (`paid_deposit`) holds its places like a paid one; an unpaid balance cancels nothing (G-DEPOSIT).
@@ -179,8 +185,7 @@ answer, the waiting list's own pre-check) calls `optionsOverbookedByRow`, which 
 text is one per answer) and a role in the price grid, at save, `400 FORM_GUEST_MENU_CONFIG` (`assertGuestMenuConfig`); the
 editor shuts the switch while either exists and sends the mark only where it holds (`guestMenuPayload`). A price per guest would
 break `unit price x seats`. (2) A MULTIPLE-choice question cannot carry it (a set per guest has no shape in the list): the save
-drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them: an old
-string answer counts one place per `occurrencesOf`, an old whole-party answer keeps its seats until edited. (4) An
+drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them, and does not change any count (above). (4) An
 anonymous form has one seat, so the mark is a list of one.
 
 **The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question

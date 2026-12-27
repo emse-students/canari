@@ -818,6 +818,49 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(await statusOf(refunded)).toBe('refunded');
     });
 
+    it('a legacy string on a marked question counts the whole party (seats places)', async () => {
+      const formId = await menuForm();
+      // Stored before the mark was switched on: a party of two that picked o-yes once.
+      await row(formId, U(1), 'paid', { answers: { 'q-bus': 'o-yes' }, seats: 2 });
+      expect((await service.hasSubmission(formId, U(9))).fullOptions).toEqual([
+        { itemId: 'q-bus', optionId: 'o-yes' },
+      ]);
+    });
+
+    it('flipping the mark on and off over stored rows keeps every count', async () => {
+      const formId = await makeForm({ items: ITEMS as any, maxSeatsPerAnswer: 4 });
+      const setMark = (on: boolean) =>
+        ds.query(`UPDATE forms SET items = $2::jsonb WHERE id = $1`, [
+          formId,
+          JSON.stringify([
+            { ...BUS[0], ...(on ? { quotaPerGuest: true } : {}), options: options(4) },
+          ]),
+        ]);
+      await setMark(false);
+      // A string on 2 seats (2 places) and a list from an earlier life of the mark (2 places).
+      await row(formId, U(1), 'paid', { answers: { 'q-bus': 'o-yes' }, seats: 2 });
+      await row(formId, U(2), 'paid', { answers: { 'q-bus': ['o-yes', 'o-yes'] }, seats: 2 });
+      for (const on of [false, true, false]) {
+        await setMark(on);
+        expect((await service.hasSubmission(formId, U(9))).fullOptions).toEqual([
+          { itemId: 'q-bus', optionId: 'o-yes' },
+        ]);
+      }
+    });
+
+    it('an edit that moves a guest off an option still picked by another seat promotes the waiting party', async () => {
+      const formId = await menuForm({ maxSubmissions: 3 });
+      const mine = (await party(formId, U(1), ['o-yes', 'o-yes'])) as any;
+      // A waiting party that promised o-yes once: option full (2 of 2), so it holds no place yet.
+      const waiting = await row(formId, U(2), 'waiting', {
+        answers: { 'q-bus': ['o-yes'] },
+        seats: 1,
+      });
+      await service.editAnswer(formId, mine.submissionId, U(1), { 'q-bus': ['o-yes', 'o-no'] });
+      // o-yes keeps one pick of the party, yet one place was freed: the line moved.
+      expect(await statusOf(waiting)).not.toBe('waiting');
+    });
+
     it('a question not marked keeps the whole-party rule (seats places of its one option)', async () => {
       const formId = await makeForm({ maxSeatsPerAnswer: 4 });
       await service.submit(formId, {

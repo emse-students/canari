@@ -1,6 +1,7 @@
 import {
   fullOptionsOf,
   assertOptionPlaces,
+  freesAPlace,
   isValidQuota,
   overbookedOptions,
   placesTakenBy,
@@ -35,7 +36,7 @@ describe('quotaOptionsOf', () => {
       { id: 'q2', type: 'short_text', options: [{ id: 'x', quota: 4 }] },
     ];
     expect(quotaOptionsOf(items)).toEqual([
-      { itemId: 'q1', optionId: 'a', quota: 3, perGuest: false },
+      { itemId: 'q1', optionId: 'a', quota: 3, perGuest: true },
     ]);
   });
 });
@@ -95,9 +96,27 @@ describe('a menu per guest: the places an answer takes', () => {
     expect(placesTakenBy(each, null, 2)).toBe(0);
   });
 
+  it('a LEGACY STRING on a seat-list question counts the whole party, mark or no mark', () => {
+    // Stored before the mark was switched on, or by a client that predates it: `seats` places.
+    expect(placesTakenBy(each, { q1: 'a' }, 3)).toBe(3);
+    expect(placesTakenBy(each, { q1: 'b' }, 3)).toBe(0);
+    // A multiple choice's list is a set for the whole party: seats places, whatever its length.
+    expect(placesTakenBy(whole, { q1: ['a', 'b'] }, 3)).toBe(3);
+  });
+
+  it('the mark itself never changes a count: only the type and the stored shape do', () => {
+    const on = [{ ...choice([{ id: 'a', quota: 3 }]), quotaPerGuest: true }];
+    const off = [choice([{ id: 'a', quota: 3 }])];
+    expect(quotaOptionsOf(on)).toEqual(quotaOptionsOf(off));
+    // A list stored while the mark was on, read after it went off (and the reverse for a string).
+    const [opt] = quotaOptionsOf(off);
+    expect(placesTakenBy(opt, { q1: ['a', 'a', 'b'] }, 3)).toBe(2);
+    expect(placesTakenBy(opt, { q1: 'a' }, 3)).toBe(3);
+  });
+
   const marked = [{ ...choice([{ id: 'a', quota: 3 }, { id: 'b' }]), quotaPerGuest: true }];
 
-  it('flags the option as per guest only on a marked single-choice question', () => {
+  it('flags the option as a seat list on a single-choice question, never on a multiple choice', () => {
     expect(quotaOptionsOf(marked)[0].perGuest).toBe(true);
     expect(
       quotaOptionsOf([
@@ -114,8 +133,9 @@ describe('a menu per guest: the places an answer takes', () => {
     expect(query).toHaveBeenCalledWith(OPTION_PICKS_SQL, ['f1', ['q1'], [], ['q1']]);
     // 2 taken + 2 guests > 3
     expect(full.map((o) => o.optionId)).toEqual(['a']);
+    // The SQL is the same rule: a list element on a seat-list question is one place, a string is `seats`.
     expect(OPTION_PICKS_SQL).toContain(
-      'CASE WHEN a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END'
+      "CASE WHEN jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END"
     );
   });
 
@@ -133,6 +153,17 @@ describe('a menu per guest: the places an answer takes', () => {
     ).toEqual(['a']);
   });
 
+  it('an edit frees a place when an option takes fewer places, even if it stays picked', () => {
+    const limited = quotaOptionsOf(marked);
+    const frees = (before: unknown, after: unknown) =>
+      freesAPlace(limited, { q1: before }, { q1: after }, 3);
+    expect(frees(['a', 'a', 'b'], ['a', 'b', 'b'])).toBe(true);
+    expect(frees(['a', 'b', 'b'], ['b', 'a', 'b'])).toBe(false);
+    expect(frees(['a', 'b', 'b'], ['a', 'a', 'b'])).toBe(false);
+    // A whole-party string moved to another option frees all its seats.
+    expect(frees('a', 'b')).toBe(true);
+  });
+
   it('an edit is refused only for places beyond those the row held', async () => {
     const query = jest.fn(async (..._args: unknown[]): Promise<any> => [
       { itemId: 'q1', optionId: 'a', n: 3 },
@@ -143,7 +174,9 @@ describe('a menu per guest: the places an answer takes', () => {
         exceptSubmissionId: 's1',
         alreadyHeld: held,
       });
-    // The option is full (3 of 3 without this row). Same count of a: allowed (a swap).
+    // The option is full (3 of 3 without this row). A legacy string of 2 seats stays as it was.
+    await expect(edit({ q1: 'a' }, { q1: 'a' })).resolves.toBeUndefined();
+    // Same count of a: allowed (a swap).
     await expect(edit({ q1: ['b', 'a'] }, { q1: ['a', 'b'] })).resolves.toBeUndefined();
     // Fewer: allowed. More: refused.
     await expect(edit({ q1: ['b', 'b'] }, { q1: ['a', 'b'] })).resolves.toBeUndefined();
