@@ -51,7 +51,7 @@ if [ "$1" = compose ]; then
           { name: "canari", services: (split("\n") | map(select(length > 0) | split("\t")) | map({ key: .[0], value: ({ image: .[1], raw: .[4] }
               + (if .[2] == "1" then { build: {} } else {} end)
               + (if .[3] != "" then { depends_on: (.[3] | split(",") | map({ key: ., value: {} }) | from_entries) } else {} end)
-              + (if $drift == .[0] and $n == "2" then { command: "drifted" } else {} end)) }) | from_entries) }'
+              + (if $drift == .[0] then { environment: { API_KEY: ("S3NTINEL-" + $n) } } else {} end)) }) | from_entries) }'
       exit 0 ;;
     *" ps -q "*) echo "cid-$svc" ;;
     *" ps --status running --services"*) cat "$STATE/running" 2>/dev/null ;;
@@ -181,7 +181,7 @@ if [ "$RC" = 1 ] && grep -q 'must name its major version' <<<"$OUT" && ! grep -q
 
 # THE REFUSAL OF A CONFIG DRIFT PRINTS PATHS, NEVER VALUES.
 run "$BASE" "$T_GARAGE" STUB_CFG_DRIFT=garage
-if grep -q 'services.garage.command' <<<"$OUT" && ! grep -q 'drifted' <<<"$OUT"; then ok 'a resolved-config refusal names the differing paths and never prints a value (the config holds secrets)'; else fail "drift paths: $OUT"; fi
+if grep -q 'services.garage.environment.API_KEY' <<<"$OUT" && ! grep -q 'S3NTINEL' <<<"$OUT"; then ok 'a resolved-config refusal names the differing path and never prints a value (a planted secret in the config never reaches the output)'; else fail "drift paths: $OUT"; fi
 
 # A CANCELLED JOB ROLLS BACK: SIGTERM while a service is recreated.
 cat >"$TMP/docker-slow" <<'STUB'
@@ -195,6 +195,18 @@ chmod +x "$TMP/docker-slow"
     bash -c 'export PPID_TARGET=$$; exec bash "$0" "$@"' "$SCRIPT" --path "$R" --base "$BASE" --target "$T_GARAGE" --tag v1.2.2 ) >"$TMP/sig.out" 2>&1
 RC=$?
 if [ "$RC" = 1 ] && grep -q 'the job was cancelled' "$TMP/sig.out" && grep -q 'ROLLING BACK garage' "$TMP/sig.out"; then ok 'a cancelled job (SIGTERM) rolls back what it touched'; else fail "signal: rc $RC $(cat "$TMP/sig.out")"; fi
+
+# THE ROLLBACK'S CHILDREN MUST NOT INHERIT AN IGNORED TERM: a docker child that is sent TERM during the rollback dies
+# (default disposition); under `trap '' TERM` it would survive and `survived` would exist.
+cat >"$TMP/docker-term" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in *" up -d "*garage*) if [ -e "$STATE/garage.wrongdone" ]; then kill -TERM $$; touch "$STATE/survived"; fi ;; esac
+exec "$REAL_STUB" "$@"
+STUB
+chmod +x "$TMP/docker-term"
+run "$BASE" "$T_GARAGE" STUB_WRONG_REF=garage DOCKER_CLI="$TMP/docker-term" REAL_STUB="$TMP/docker"
+if [ "$RC" = 1 ] && grep -q 'ROLLBACK' <<<"$OUT" && [ ! -e "$STATE/survived" ]; then ok 'the rollback runs docker with TERM at its default (not inherited as ignored)'; else fail "term inheritance: rc $RC survived=$([ -e "$STATE/survived" ] && echo yes || echo no) $OUT"; fi
+
 
 # THE REAL dump-auth-db.sh, with a stubbed crontab: the dc_old wiring and the retention of server-release dumps.
 mkdir -p "$TMP/bin" "$TMP/bk/pre-migration"

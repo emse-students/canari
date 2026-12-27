@@ -294,7 +294,9 @@ rollback() {
 }
 fail_deploy() {
   local why="$1" rc
-  trap '' INT TERM
+  # A HANDLER, not `trap "" ...`: an IGNORED signal is inherited by every child (docker would ignore TERM during the
+  # rollback), a handled one is reset to default in children; the no-op still stops this shell re-entering fail_deploy.
+  trap : INT TERM
   log "FAILED: $why"
   if [ "${#touched[@]}" -gt 0 ]; then
     rollback
