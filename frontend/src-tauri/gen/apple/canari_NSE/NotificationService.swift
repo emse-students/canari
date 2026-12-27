@@ -427,7 +427,7 @@ class NotificationService: UNNotificationServiceExtension {
     // shape: fixed sentences, nothing variable (the content-free rule).
     case "social_live_cut", "social_live_suspended", "social_live_withdrawn",
       "social_live_reinstated", "social_admin_profile_correction", "social_admin_report",
-      "social_admin_alumni_duplicate", "social_community_nickname_report",
+      "social_admin_alumni_duplicate", "social_alumni_merge_done", "social_community_nickname_report",
       // The neutral "new activity" (owner, 2026-12-19): fixed sentences, nothing variable.
       "social_quiet_activity",
       // MiGallery has new photos of the reader (N1, opt-in): fixed sentences, nothing variable.

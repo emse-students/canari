@@ -40,3 +40,14 @@ describe('CanaquizGameController', () => {
     expect(service.answer).toHaveBeenCalledWith('game', 'u2', 0, { value: true });
   });
 });
+
+describe('the results of a game (owner, 2026-12-26: an admin does not see an association quiz answers without elevation)', () => {
+  it('asks the service with the caller alone, so no admin marker can widen who reads them', async () => {
+    const service = { resultsFor: jest.fn().mockResolvedValue({}) };
+    const controller = new CanaquizGameController(service as never);
+    await controller.results('u1', 'game');
+    expect(service.resultsFor).toHaveBeenCalledTimes(1);
+    expect(service.resultsFor).toHaveBeenCalledWith('game', 'u1');
+    expect(CanaquizGameController.prototype.results.length).toBe(2);
+  });
+});

@@ -86,6 +86,8 @@
 "notif.social.admin_report.body" = "Un contenu ou une personne a été signalé.";
 "notif.social.admin_alumni_duplicate.title" = "Doublon Alumni à rattacher";
 "notif.social.admin_alumni_duplicate.body" = "Un compte créé par Alumni ressemble à un compte existant.";
+"notif.social.alumni_merge_done.title" = "Comptes rattachés";
+"notif.social.alumni_merge_done.body" = "Ton ancien compte a été rattaché à ton compte Alumni.";
 "notif.social.community_nickname_report.title" = "Pseudo signalé";
 "notif.social.community_nickname_report.body" = "Un pseudo a été signalé dans une de tes communautés.";
 "notif.social.booking_cancelled.title" = "%@ a annulé une réservation";

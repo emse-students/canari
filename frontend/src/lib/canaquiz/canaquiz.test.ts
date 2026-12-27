@@ -39,6 +39,7 @@ describe('canaquiz limits', () => {
     expect(limits.MAX_ACCEPTED_ANSWERS).toBe(CONTRACT.maxAcceptedAnswers);
     expect(limits.MIN_ORDER_ITEMS).toBe(CONTRACT.minOrderItems);
     expect(limits.MAX_ORDER_ITEMS).toBe(CONTRACT.maxOrderItems);
+    expect(limits.MAX_SLIDER_SPAN).toBe(CONTRACT.maxSliderSpan);
     expect(limits.MAX_TYPED_ANSWER_LENGTH).toBe(CONTRACT.maxTypedAnswerLength);
     expect(limits.MAX_SLIDE_BODY_LENGTH).toBe(CONTRACT.maxSlideBodyLength);
     expect(limits.MIN_TIME_LIMIT_SEC).toBe(CONTRACT.minTimeLimitSec);
