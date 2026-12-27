@@ -76,7 +76,7 @@ describe('CommunityModerationJournal', () => {
   it('words a nickname clear and a message removal, naming people from the client', async () => {
     listCommunityJournal.mockResolvedValue([
       line(),
-      line({ id: 'r2', act: 'community_message_removed', targetKind: 'community_message' }),
+      line({ id: 'r2', act: 'community_message_removed', targetKind: 'community_msg' }),
     ]);
     await render();
     expect(listCommunityJournal).toHaveBeenCalledWith('ws-1', 0);

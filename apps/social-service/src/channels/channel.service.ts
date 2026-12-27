@@ -7901,7 +7901,7 @@ export class ChannelService implements OnApplicationBootstrap {
           capacity: 'community',
           communityId: channel.workspaceId,
           actorId: userId,
-          target: { kind: 'community_message', id: messageId, channelId },
+          target: { kind: 'community_msg', id: messageId, channelId },
         });
       }
       return true;

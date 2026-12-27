@@ -11,7 +11,7 @@
 --
 -- WHAT IT STORES: ids and kinds only. The server holds no community name in clear (sealed state) and
 -- the journal adds none; a message's text is never copied (the row is dropped outright, the content is a
--- ciphertext anyway). "targetKind" 'community_message' names the removed message, "parentId" its salon.
+-- ciphertext anyway). "targetKind" 'community_msg' names the removed message, "parentId" its salon.
 --
 -- ADDITIVE: one nullable column, one partial index, three CHECKs widened (a list gains one value each,
 -- every existing row still passes) and one CHECK that holds on every existing row ('community' is a new
@@ -56,9 +56,11 @@ ALTER TABLE moderation_journal DROP CONSTRAINT IF EXISTS "CHK_moderation_journal
 ALTER TABLE moderation_journal ADD CONSTRAINT "CHK_moderation_journal_acted_as"
   CHECK ("actedAs" IN ('platform', 'moderator', 'bureau', 'author', 'community'));
 
+-- ('community_msg' fits the varchar(16) column of 195: no ALTER TYPE, so the file stays schema-only.)
+
 ALTER TABLE moderation_journal DROP CONSTRAINT IF EXISTS "CHK_moderation_journal_target_kind";
 ALTER TABLE moderation_journal ADD CONSTRAINT "CHK_moderation_journal_target_kind" CHECK ("targetKind" IN (
-  'post', 'comment', 'live', 'live_chat', 'user', 'report', 'game_score', 'community_message'
+  'post', 'comment', 'live', 'live_chat', 'user', 'report', 'game_score', 'community_msg'
 ));
 
 -- A community row always names its community: a row with none could be read by nobody.

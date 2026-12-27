@@ -91,7 +91,7 @@ export type JournalTarget =
   | { kind: 'report'; id: string }
   | { kind: 'game_score'; id: string; playerId: string }
   /** A community member's message removed by a moderator; `channelId` is its salon (the row's parent). */
-  | { kind: 'community_message'; id: string; channelId: string };
+  | { kind: 'community_msg'; id: string; channelId: string };
 
 /** One act, as its caller states it. */
 export interface JournalEntry {
@@ -274,7 +274,7 @@ async function placeOf(db: Queryable, target: JournalTarget): Promise<Place | nu
       return { ...NO_PLACE, authorId: target.playerId };
     case 'report':
       return reportPlace(db, target.id);
-    case 'community_message':
+    case 'community_msg':
       // A community's act has no association or author place: its scope is the community id.
       return NO_PLACE;
   }
@@ -285,7 +285,7 @@ function parentOf(target: JournalTarget): string | null {
   if (target.kind === 'comment') return target.postId;
   if (target.kind === 'live_chat') return target.liveId;
   if (target.kind === 'user') return target.inLive ?? null;
-  if (target.kind === 'community_message') return target.channelId;
+  if (target.kind === 'community_msg') return target.channelId;
   return null;
 }
 

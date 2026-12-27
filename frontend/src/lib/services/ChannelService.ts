@@ -95,7 +95,7 @@ export interface CommunityJournalRowDto {
   id: string;
   act: 'nickname_cleared' | 'community_message_removed';
   actorId: string;
-  targetKind: 'user' | 'community_message';
+  targetKind: 'user' | 'community_msg';
   targetId: string;
   parentId: string | null;
   createdAt: string;

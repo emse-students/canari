@@ -234,7 +234,7 @@ describe('the community journal (owner, 2026-12-26): scoped by the community, re
       capacity: 'community',
       communityId: 'ws-1',
       actorId: 'mod-1',
-      target: { kind: 'community_message', id: 'msg-1', channelId: 'salon-1' },
+      target: { kind: 'community_msg', id: 'msg-1', channelId: 'salon-1' },
     });
     // The insert alone: no place lookup before it, no bell notice after it.
     expect(db.calls).toHaveLength(1);
@@ -242,7 +242,7 @@ describe('the community journal (owner, 2026-12-26): scoped by the community, re
     expect(db.calls[0].params).toEqual([
       'community_message_removed',
       'community',
-      'community_message',
+      'community_msg',
       'msg-1',
       'salon-1',
       null,
@@ -294,5 +294,24 @@ describe('the community journal (owner, 2026-12-26): scoped by the community, re
       await readJournal(db as never, { userId: 'u1', isGlobalAdmin }, { limit: 10, offset: 0 });
       expect(db.calls[0].sql).toContain(`j."actedAs" <> 'community' AND`);
     }
+  });
+});
+
+describe('the journal CHECK lists fit their columns (a value longer than its varchar fails only on PostgreSQL)', () => {
+  const migrations = join(__dirname, '..', 'migrations');
+  const sql = ['195_moderation_journal.sql', '257_community_moderation_journal.sql']
+    .map((f) => readFileSync(join(migrations, f), 'utf8'))
+    .join('\n');
+  /** The quoted literals of the CHECK on `column`, as the migrations list them. */
+  const literals = (constraint: string): string[] =>
+    [...sql.matchAll(new RegExp(`"${constraint}"[\\s\\S]*?\\)\\);?\\n`, 'g'))]
+      .flatMap((m) => [...m[0].matchAll(/'([a-z_]+)'/g)].map((l) => l[1]))
+      .filter((v) => v.length > 0);
+
+  it('every targetKind fits varchar(16), every actedAs varchar(16), every act varchar(40)', () => {
+    expect(literals('CHK_moderation_journal_target_kind').filter((v) => v.length > 16)).toEqual([]);
+    expect(literals('CHK_moderation_journal_acted_as').filter((v) => v.length > 16)).toEqual([]);
+    expect(MODERATION_ACTS.filter((a) => a.length > 40)).toEqual([]);
+    expect(literals('CHK_moderation_journal_target_kind')).toContain('community_msg');
   });
 });

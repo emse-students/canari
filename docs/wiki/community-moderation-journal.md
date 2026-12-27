@@ -25,7 +25,7 @@ journal. A community moderator's pin and poll closing are not journaled (decided
 The server holds no community name in clear (the sealed-state chantier) and communities are autonomous,
 linked to no association ([decision](decisions/2026-12-24/communities-are-autonomous.md)). A row is
 `actedAs = 'community'`, `placeCommunityId` (the community id), the act, the actor id, the target kind
-(`user` or `community_message`) and id, and for a message its salon id as `parentId`. No community name,
+(`user` or `community_msg`) and id, and for a message its salon id as `parentId`. No community name,
 no person's name, no reason, no message text (the message is a ciphertext, and gone). The client names
 people from its own profile and nickname state. Migration 257 widens the three CHECKs of 195, adds the
 nullable `placeCommunityId`, a partial index on it, and a CHECK that a `community` row always names its

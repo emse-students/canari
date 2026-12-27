@@ -1,7 +1,7 @@
 /**
  * THE COMMUNITY MODERATION JOURNAL AGAINST A REAL POSTGRESQL - migration 257 included (owner,
  * 2026-12-06 and 2026-12-26: a community's own moderation is journaled for its CURRENT moderators
- * only, kept 90 days; docs/wiki/moderation-and-blocking.md#the-community-moderation-journal).
+ * only, kept 90 days; docs/wiki/community-moderation-journal.md).
  *
  * What a mock cannot see: the two acts writing a row in THEIR transaction (a moderator's delete of
  * someone else's message, a moderator's clear of someone else's nickname), the author's own delete
@@ -99,6 +99,7 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
     await q(sql('090_channel_message_client_id.sql'));
     await q(sql('093_channel_message_fanout.sql'));
     await createModerationJournal(ds);
+    await q(`CREATE TABLE user_blocks ("blockerId" varchar(255), "blockedId" varchar(255))`);
     const members = ds.getRepository(ChannelMember);
     const roles = ds.getRepository(ChannelRole);
     const redis = { publishChannelEvent: jest.fn().mockResolvedValue(undefined) };
@@ -173,7 +174,7 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
     await expect(
       q(
         `INSERT INTO moderation_journal (act, "actedAs", "targetKind", "targetId", "actorId")
-         VALUES ('community_message_removed', 'community', 'community_message', 'm', 'x')`
+         VALUES ('community_message_removed', 'community', 'community_msg', 'm', 'x')`
       )
     ).rejects.toThrow(/CHK_moderation_journal_community_place/);
   });
@@ -187,7 +188,7 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
       id: expect.any(String),
       act: 'community_message_removed',
       actorId: MOD,
-      targetKind: 'community_message',
+      targetKind: 'community_msg',
       targetId: sent.id,
       parentId: SALON,
       createdAt: expect.any(String),
@@ -299,7 +300,7 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
         act: 'community_message_removed',
         capacity: 'community',
         actorId: MOD,
-        target: { kind: 'community_message', id: 'm', channelId: SALON },
+        target: { kind: 'community_msg', id: 'm', channelId: SALON },
       })
     ).rejects.toThrow('go together');
     await expect(
@@ -312,5 +313,13 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
       })
     ).rejects.toThrow('go together');
     expect(await q(`SELECT 1 FROM moderation_journal`)).toEqual([]);
+    takeLogged(
+      'error',
+      /^\[JOURNAL\] community_message_removed by mod-one: capacity community and communityId none disagree - refused$/
+    );
+    takeLogged(
+      'error',
+      /^\[JOURNAL\] nickname_cleared by mod-one: capacity moderator and communityId [0-9a-f-]{36} disagree - refused$/
+    );
   });
 });
