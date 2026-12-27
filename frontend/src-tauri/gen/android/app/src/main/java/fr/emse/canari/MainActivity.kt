@@ -1340,6 +1340,8 @@ class MainActivity : TauriActivity() {
      * WebView and any call with it (see `onDestroy`). With
      * a call in the foreground service, Back means "leave the screen", as on every phone app.
      */
+    // Not calling super is the whole point (see above): super would finish the activity and the process.
+    @android.annotation.SuppressLint("MissingSuperCall")
     @Deprecated("Called by WryActivity's back callback; the dispatcher has no other hook for the root case")
     override fun onBackPressed() {
         // A BACK THE PAGE CAN TAKE IS TAKEN BY THE PAGE. Wry calls this only after `canGoBack()` said

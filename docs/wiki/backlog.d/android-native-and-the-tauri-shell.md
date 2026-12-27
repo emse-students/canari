@@ -11,7 +11,12 @@ native side drops the in-flight record and the pending line under one lock
 ([mobile](../frontend/mobile.md), "Android quick reply"). The mirror-lock question of this entry is
 settled there (the write already merges under the lock; nothing to preserve).
 
-**Reading owed (the lead, on the Mi 9T, with the alpha carrying this):** type a quick reply from the
+**This does not gate a stable (it is no `Reading owed - ` entry, gate 9 never sees it):** both orders of the
+race are pinned by the JVM and vitest tests, so the code is proven; what is left is a confirmation that the
+shade redraws, taken when the alpha is on the phone and an overlap happens to be staged, never waited for.
+Target `1.12.5` stays.
+
+**Reading (the lead, on the Mi 9T, with the alpha carrying this):** type a quick reply from the
 shade with the app open in the background at the PIN gate or with its mirror read stalled, so the
 handler logs `not seen delivered and absent from the mirror ... re-posted as pending`; open the app:
 logcat shows `quickReplyTakenByApp` and `adopted: reply id=... taken over by the app`, and the banner

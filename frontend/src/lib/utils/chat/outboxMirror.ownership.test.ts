@@ -36,6 +36,8 @@ const tauri = vi.hoisted(() => ({
   /** Every `release_native_reply` the page asked, and whether the next ones fail. */
   released: [] as Array<{ replyId: string; groupId: string }>,
   failRelease: false,
+  /** Whether the runtime is Android: only there is a native line to release. */
+  android: true,
 }));
 
 const toast = vi.hoisted(() => ({ shown: [] as string[] }));
@@ -44,6 +46,10 @@ vi.mock('$lib/stores/toast.svelte', async (importOriginal) => ({
   showToast: (message: string) => void toast.shown.push(message),
 }));
 
+vi.mock('$lib/utils/appVersion', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/appVersion')>()),
+  isAndroidTauriRuntime: () => tauri.android,
+}));
 vi.mock('$lib/utils/openExternal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/utils/openExternal')>()),
   isTauriRuntime: () => true,
@@ -207,6 +213,7 @@ beforeEach(() => {
   tauri.mergeWrites = false;
   tauri.released = [];
   tauri.failRelease = false;
+  tauri.android = true;
   toast.shown = [];
 });
 
@@ -279,6 +286,13 @@ describe('adoptOrphanedMirrorEntries - only the native lines', () => {
         release: () => {},
       });
       expect(tauri.released).toEqual([{ replyId: 'earlier', groupId: 'g1' }]);
+    });
+
+    it('asks nothing off Android, where no native line exists', async () => {
+      tauri.android = false;
+      tauri.mirror = [line('reply')];
+      expect(await adoptOrphanedMirrorEntries(makeStorage(), 'key', 'me')).toEqual(['reply']);
+      expect(tauri.released).toEqual([]);
     });
 
     it('tells nothing for a line it could not adopt (its conversation is not stored)', async () => {

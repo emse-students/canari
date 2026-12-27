@@ -106,6 +106,9 @@ android {
             "UnsafeProtectedBroadcastReceiver", "UnspecifiedImmutableFlag", "MissingTranslation",
             "ExtraTranslation", "StringFormatInvalid", "StringFormatCount", "WrongConstant", "Range",
             "MissingClass", "ForegroundServiceType", "ScheduleExactAlarm", "SpecifyJobSchedulerIdRange",
+            "ExportedContentProvider", "UnsafeIntentLaunch", "SetJavaScriptEnabled", "AddJavascriptInterface",
+            "JavascriptInterface", "TrustAllX509TrustManager", "HardcodedDebugMode",
+            "MutableImplicitPendingIntent", "MissingSuperCall", "ProtectedPermissions",
         )
     }
 }

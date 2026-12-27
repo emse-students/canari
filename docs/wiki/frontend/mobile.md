@@ -7150,7 +7150,12 @@ only works on compiled declarations`, AGP 9.0.1, Gradle 9.9): lint reads a `.gra
 enabled check whose scope includes Gradle files, and disabling every GradleDetector id did not stop it.
 `app/build.gradle.kts` therefore sets `checkOnly` to the checks that matter on a device (`NewApi`,
 `InlinedApi`, `MissingPermission`, exported components, immutable PendingIntents, translations,
-`ForegroundServiceType`, ...), none of which reads a build script; dependency and plugin-version
+`ForegroundServiceType`, ... and the security checks `ExportedContentProvider`, `UnsafeIntentLaunch`,
+`SetJavaScriptEnabled`, `AddJavascriptInterface`, `JavascriptInterface`, `TrustAllX509TrustManager`,
+`HardcodedDebugMode`, `MutableImplicitPendingIntent`, `MissingSuperCall`, `ProtectedPermissions`), none of which
+reads a build script. Each was added alone and the task run (2026-12-27): NONE of those tried crashed; the
+only finding was `MissingSuperCall` on `MainActivity.onBackPressed`, which deliberately does not call super
+(a root Back backgrounds the app), now an annotated `@SuppressLint`; dependency and plugin-version
 checks stay with Dependabot. `abortOnError = true`: an error fails the task. `compile-android-app`
 (`ci.yml`, `android-app-compile.sh`) runs it and asserts it executed, about a minute and no native
 build. The first run found real false positives, fixed rather than suppressed: lint does not follow

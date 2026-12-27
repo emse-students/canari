@@ -49,6 +49,7 @@ import {
 import { decodeAppMessage } from '$lib/proto/codec';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 import { appendLog } from '$lib/utils/sessionLog';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -320,22 +321,29 @@ export async function reconcileOutboxSent(
  * adopting it stayed "not sent yet" for good: the drain no longer sees the id, and a dead handler's
  * sweep would draw it again. Called once the line is the page's - adopted into the queue, or found
  * already sent - never before. A silent line is a control frame (a read mark, a reaction): it never
- * had a banner line, so nothing is asked. Idempotent natively; a failure is logged and never thrown
- * (the adoption stands, and the next pass over a line still native asks again).
+ * had a banner line, so nothing is asked, and only Android keeps a native line (iOS and the desktop
+ * ask nothing). Idempotent natively; a failure is logged and never thrown: the adoption stands, and
+ * only a line still native in the mirror (the `unclaimedNative` case) is asked again by a later pass -
+ * an adopted line or one found sent is not, so a failure there leaves its pending line until the
+ * next quick reply of that conversation redraws the banner.
+ * Said (one line) only when a record was actually held; the common "already decided" is silent here
+ * (the native side logs it), so a pass that asks again adds nothing.
  */
 export async function releaseNativeReply(
   line: Pick<OutboxMirrorEntry, 'id' | 'groupId' | 'silent'>
 ): Promise<void> {
-  if (!isTauriRuntime()) return;
+  if (!isAndroidTauriRuntime()) return;
   if (line.silent) return;
   try {
     const held = await invoke<boolean>('release_native_reply', {
       replyId: line.id,
       groupId: line.groupId,
     });
-    appendLog(
-      `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app - its native pending line cleared (record ${held ? 'was still held' : 'already decided'})`
-    );
+    if (held) {
+      appendLog(
+        `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app - its native in-flight record released and its pending line cleared`
+      );
+    }
   } catch (e) {
     appendLog(
       `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app but its native pending line was NOT cleared: ${String(e)}`

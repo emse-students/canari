@@ -19,6 +19,12 @@ object InFlightSweep {
      * ([repostThenCheck]), each under it, so the three never interleave on one reply. It is held over
      * the banner calls too, whose own lock (`READ_ELSEWHERE.lock`) always comes AFTER it; nothing
      * takes it from under that lock.
+     *
+     * IT IS GLOBAL, NOT PER REPLY, AND THAT IS ACCEPTABLE: the binder calls made under it (the banner
+     * re-post, the shade read and the cancel in `clearLine`) are `NotificationManager` calls that
+     * return in milliseconds and wait on nothing of ours, the sections are entered a few times per
+     * quick reply (a person typing, never a loop), and no other code takes this lock, so the worst a
+     * second reply sees is the first one's banner call. Never held across a POST or a drain.
      */
     val LOCK = Any()
 
