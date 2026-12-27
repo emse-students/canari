@@ -1,3 +1,3 @@
-### Fixed - a foreground Add of one device stores its Welcome in the same transaction as its commit
+### Fixed - the server accepts a foreground Add's Welcome inside its commit (the client sends it from the next stable)
 
-The Welcome (and its tree, read from the staged base) now travels inside `POST mls/commit`, so the admitted seat is never `pending` with no Welcome queued between the accept and a second request ([the foreground Add](docs/wiki/services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).
+`POST mls/commit` stores the Welcome of the one device it admits in the same transaction, for a person not yet on the roster too, and answers a resubmission of an accepted commit as a duplicate even when its target was revoked since ([the foreground Add](docs/wiki/services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).

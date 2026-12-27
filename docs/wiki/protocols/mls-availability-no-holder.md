@@ -176,9 +176,9 @@ never a candidate.
   commit per member that drains it (and the requester's KeyPackage it claimed) - no epoch, no
   Welcome, no replaced leaf.
 
-  **The foreground Add's window is closed for one device (1.12.6)**: its Welcome and the tree (read from
-  the staged base) travel inside the commit and are stored in the advance's transaction, as the
-  background Add's are ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).
+  **The foreground Add's window closes for one device once the client sends it (server 1.12.6, client the
+  next stable)**: its Welcome and the tree travel inside the commit and are stored in the advance's
+  transaction, as the background Add's are ([the foreground Add](../services/chat-delivery-mls-background-welcome.md#the-foreground-add-rides-the-same-door-1126)).
   A bulk Add of several devices still sends its one Welcome in a second call, so for that shape a stale
   ask drained in that round trip still passes the gate ([backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p3---a-foreground-add-stores-its-welcome-in-the-same-transaction-as-its-commit-what-is-left)). **A client older than
   this change** keeps what the gate cannot give it: its join is reported after the ACK (a re-Add in

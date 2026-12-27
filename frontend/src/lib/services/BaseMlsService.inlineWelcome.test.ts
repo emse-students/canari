@@ -11,6 +11,7 @@ import { recordingStage } from '../../test/recordingStage';
 import { plainCommitLock } from '$lib/mls-client/test/fixtures/plainCommitLock';
 import baseTrees from '$lib/mls-client/test/fixtures/staged-base-trees.json';
 import { toBase64 } from '$lib/utils/hex';
+import { inlineWelcomeGate } from '$lib/mls-client/commitSubmission';
 
 const unhex = (h: string): Uint8Array =>
   Uint8Array.from(h.match(/../g)!.map((b) => Number.parseInt(b, 16)));
@@ -26,10 +27,14 @@ describe('BaseMlsService - an Add of one device carries its Welcome in the commi
   const welcome = new Uint8Array([9, 8, 7]);
   let error: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
+    inlineWelcomeGate.on = true;
     error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    inlineWelcomeGate.on = false;
+    vi.restoreAllMocks();
+  });
 
   async function run(opts: {
     exportedTree: Uint8Array;
@@ -37,7 +42,8 @@ describe('BaseMlsService - an Add of one device carries its Welcome in the commi
     groupInfo?: Uint8Array;
   }) {
     const submitCommit = vi.fn().mockResolvedValue({ accepted: true, newEpoch: 6 });
-    const recorder = recordingStage(() => 5);
+    // The fixture is the base of epoch 1: the commit is staged on epoch 0.
+    const recorder = recordingStage(() => 0);
     const ctx = {
       pendingSubmission: recorder.pendingSubmission,
       userId: 'user-a',
@@ -45,7 +51,7 @@ describe('BaseMlsService - an Add of one device carries its Welcome in the commi
       delivery: { submitCommit },
       ...plainCommitLock,
       runUnderMlsLock: <T>(fn: () => Promise<T>) => fn(),
-      freshEpoch: vi.fn().mockResolvedValue(5),
+      freshEpoch: vi.fn().mockResolvedValue(0),
       ownLeafKey: vi.fn(async () => 'k-leaf'),
       mergePendingCommit: vi.fn().mockResolvedValue(undefined),
       mergePendingCommitOwingWelcome: vi.fn().mockResolvedValue(undefined),

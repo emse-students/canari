@@ -65,6 +65,27 @@ class Reader {
     return v;
   }
 
+  /** A u64 as a number; one above 2^53 is a corrupt epoch for this reader. */
+  u64(): number {
+    this.need(8);
+    const hi =
+      ((this.bytes[this.at] << 24) |
+        (this.bytes[this.at + 1] << 16) |
+        (this.bytes[this.at + 2] << 8) |
+        this.bytes[this.at + 3]) >>>
+      0;
+    const lo =
+      ((this.bytes[this.at + 4] << 24) |
+        (this.bytes[this.at + 5] << 16) |
+        (this.bytes[this.at + 6] << 8) |
+        this.bytes[this.at + 7]) >>>
+      0;
+    this.at += 8;
+    const v = hi * 2 ** 32 + lo;
+    if (!Number.isSafeInteger(v)) throw new ReadError(`an epoch of ${hi}:${lo}`);
+    return v;
+  }
+
   skip(n: number): void {
     this.need(n);
     this.at += n;
@@ -109,10 +130,13 @@ class ReadError extends Error {}
 
 /**
  * The TLS-serialised ratchet tree inside `groupInfo` (an `MlsMessageOut` GroupInfo, as a stage
- * returns it), or `null` - logged - when it is not a GroupInfo of protocol version 1.0 or carries no
- * ratchet-tree extension. Pure and total: it never throws.
+ * returns it), or `null` - logged - when it is not a GroupInfo of protocol version 1.0, carries no
+ * ratchet-tree extension, or - when `expectedEpoch` is given - is the base of another epoch. Pure and total: it never throws.
  */
-export function ratchetTreeOfGroupInfo(groupInfo: Uint8Array): Uint8Array | null {
+export function ratchetTreeOfGroupInfo(
+  groupInfo: Uint8Array,
+  expectedEpoch?: number
+): Uint8Array | null {
   try {
     const r = new Reader(groupInfo);
     if (r.u16() !== MLS_VERSION_10) throw new ReadError('not MLS protocol version 1.0');
@@ -120,7 +144,12 @@ export function ratchetTreeOfGroupInfo(groupInfo: Uint8Array): Uint8Array | null
     // GroupContext: only to step over it.
     r.skip(2 + 2); // protocol version, cipher suite
     r.vector(); // group_id
-    r.skip(8); // epoch
+    const epoch = r.u64();
+    // THE BASE OF THE EPOCH THE COMMIT CREATES, and no other: a stage that handed back a base for
+    // another epoch would carry a tree the Welcome's joiner could never use.
+    if (expectedEpoch !== undefined && epoch !== expectedEpoch) {
+      throw new ReadError(`epoch ${epoch}, expected ${expectedEpoch}`);
+    }
     r.vector(); // tree_hash
     r.vector(); // confirmed_transcript_hash
     r.vector(); // GroupContext extensions
@@ -151,7 +180,10 @@ export function ratchetTreeOfGroupInfo(groupInfo: Uint8Array): Uint8Array | null
 }
 
 /** {@link ratchetTreeOfGroupInfo}, base64 in and out - the form a submission carries. */
-export function ratchetTreeBase64OfGroupInfo(groupInfo: Uint8Array): string | null {
-  const tree = ratchetTreeOfGroupInfo(groupInfo);
+export function ratchetTreeBase64OfGroupInfo(
+  groupInfo: Uint8Array,
+  expectedEpoch?: number
+): string | null {
+  const tree = ratchetTreeOfGroupInfo(groupInfo, expectedEpoch);
   return tree ? toBase64(tree) : null;
 }

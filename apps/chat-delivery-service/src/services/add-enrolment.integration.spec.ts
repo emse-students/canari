@@ -970,4 +970,70 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
     // The admit itself is written, as it always was.
     expect(after.devices).toBe(1);
   });
+
+  describe('an Add that carries its Welcome (a foreground Add of one device)', () => {
+    /** The Add of `commitAt`, with the Welcome of the one device it admits inside the request. */
+    const addWithWelcome = (baseEpoch: number) =>
+      service.validateCommit(
+        {
+          groupId: GROUP,
+          deviceId: INVITER.deviceId,
+          baseEpoch,
+          proto: memberCommitFrame(GROUP, BigInt(baseEpoch)),
+          senderId: INVITER.userId,
+          excludeDeviceIds: [`${INVITEE.userId}:${INVITEE.deviceId}`],
+          admits: [INVITEE],
+          welcome: {
+            userId: INVITEE.userId,
+            deviceId: INVITEE.deviceId,
+            payload: 'd2VsY29tZQ==',
+            ratchetTree: 'VFJFRQ==',
+          },
+        },
+        INVITER.userId
+      );
+
+    it('is accepted for a person NOT YET ON THE ROSTER: the seat and the Welcome row exist together', async () => {
+      // The invitee has no roster row: only this commit enrols them.
+      expect(await enrolment()).toEqual({ seats: 0, openIntervals: 0, devices: 0 });
+
+      await expect(addWithWelcome(1)).resolves.toEqual({ accepted: true, newEpoch: 2 });
+
+      expect(await enrolment()).toEqual({ seats: 1, openIntervals: 1, devices: 1 });
+      expect(await queuedWelcomes()).toBe(1);
+      // ...so the Welcome's own later request finds that row and stores no second one.
+      await expect(refusalOf(welcome())).resolves.toBeNull();
+      expect(await queuedWelcomes()).toBe(1);
+    });
+
+    it('a resubmission of the accepted commit is answered as a duplicate even when its target was revoked since', async () => {
+      await addWithWelcome(1);
+      // The device was revoked after the accept: no key package answers for it any more.
+      await q(`DELETE FROM key_package WHERE "userId" = $1 AND "deviceId" = $2`, [
+        INVITEE.userId,
+        INVITEE.deviceId,
+      ]);
+
+      await expect(addWithWelcome(1)).resolves.toEqual({
+        accepted: true,
+        newEpoch: 2,
+        duplicate: true,
+      });
+      expect(await epoch()).toBe(2);
+    });
+
+    it('a NEW commit for a target revoked before it is still refused, with nothing written', async () => {
+      await q(`DELETE FROM key_package WHERE "userId" = $1 AND "deviceId" = $2`, [
+        INVITEE.userId,
+        INVITEE.deviceId,
+      ]);
+
+      await expect(addWithWelcome(1)).resolves.toMatchObject({
+        accepted: false,
+        reason: 'welcome_target_unknown',
+      });
+      expect(await epoch()).toBe(1);
+      expect(await queuedWelcomes()).toBe(0);
+    });
+  });
 });

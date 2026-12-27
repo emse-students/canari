@@ -54,12 +54,18 @@ describe('ratchetTreeOfGroupInfo', () => {
   // returned once the commit was merged (mls-core/tests/staged_base_carries_the_welcome_tree.rs).
   for (const [label, v] of Object.entries(vectors)) {
     it(`reads the tree a merge exports out of the base of an ${label}`, () => {
-      const tree = ratchetTreeOfGroupInfo(unhex(v.base));
+      const tree = ratchetTreeOfGroupInfo(unhex(v.base), v.epoch);
       expect(tree).not.toBeNull();
       expect(Array.from(tree!)).toEqual(Array.from(unhex(v.tree)));
       expect(warn).not.toHaveBeenCalled();
     });
   }
+
+  it('answers null, said once, for a base of another epoch than the one expected', () => {
+    const v = vectors['add-1'];
+    expect(ratchetTreeOfGroupInfo(unhex(v.base), v.epoch + 1)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
 
   it('returns it as base64 for a submission', () => {
     const v = vectors['add-2'];

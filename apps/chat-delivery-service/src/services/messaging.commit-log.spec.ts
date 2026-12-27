@@ -3347,17 +3347,52 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         expect(sent).not.toHaveBeenCalled();
       });
 
-      it('refuses, before the epoch moves, a Welcome to a person the group does not name', async () => {
+      it('refuses, before the epoch moves, a Welcome to a person the group does not name and the commit does not admit', async () => {
         tables({ keyPackages: [ownKey, newcomer], devices: [ownDevice], roster: [] });
         const sent = fanOut();
 
-        await expect(withWelcome()).resolves.toEqual({
+        await expect(
+          commit({ welcome }, 'user-1') as ReturnType<typeof service.validateCommit>
+        ).resolves.toEqual({
           accepted: false,
           currentEpoch: 5,
           reason: 'welcome_target_not_member',
         });
         expect(transaction).not.toHaveBeenCalled();
         expect(sent).not.toHaveBeenCalled();
+      });
+
+      it('accepts a Welcome to a person the group does not name YET but this commit admits: the seat is read after the enrolment', async () => {
+        tables({ keyPackages: [ownKey, newcomer], devices: [ownDevice], roster: [] });
+        fanOut();
+
+        await expect(withWelcome()).resolves.toEqual({ accepted: true, newEpoch: 6 });
+        expect(txQueuedRepo.save).toHaveBeenCalledWith(
+          expect.objectContaining({ recipientId: 'user-2', deviceId: 'phone-2', isWelcome: true })
+        );
+        // The seat is read once, AFTER the epoch advance that enrolled the person.
+        expect(txSeatRepo.findOne.mock.invocationCallOrder[0]).toBeGreaterThan(
+          groupUpdate.mock.invocationCallOrder[0]
+        );
+      });
+
+      it('answers a duplicate, not a refusal, when its target was revoked after the commit landed', async () => {
+        tables({ keyPackages: [ownKey], devices: [ownDevice], roster: [] });
+        fanOut();
+        // The log already holds these exact bytes from this device at this base.
+        jest
+          .spyOn(
+            service as unknown as { answerIfAlreadyAccepted: () => Promise<unknown> },
+            'answerIfAlreadyAccepted'
+          )
+          .mockResolvedValue({ accepted: true, newEpoch: 6, duplicate: true });
+
+        await expect(withWelcome()).resolves.toEqual({
+          accepted: true,
+          newEpoch: 6,
+          duplicate: true,
+        });
+        expect(transaction).not.toHaveBeenCalled();
       });
 
       it('refuses, before the epoch moves, a Welcome to a device registered to nobody', async () => {

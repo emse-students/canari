@@ -199,6 +199,7 @@ describe('MessagingService - sendWelcome does not touch membership status or the
         };
       }
       return {
+        update: queuedUpdate,
         // A copy of the same Welcome already queued (`findQueuedWelcome`) - none unless a case says.
         findOne: jest.fn(async () => {
           txReads.push('queued-copy');
@@ -252,6 +253,7 @@ describe('MessagingService - sendWelcome does not touch membership status or the
   // The conversation's user roster, which `dm_group_members` answers from.
   let roster: Set<string>;
 
+  const queuedUpdate = jest.fn(async () => ({ affected: 1 }));
   const body = {
     targetDeviceId: 'd2',
     targetUserId: 'u2',
@@ -582,6 +584,20 @@ describe('MessagingService - sendWelcome does not touch membership status or the
       // THE queued row, by its id - never a second row.
       expect(envelope).toContain('q-first');
       expect(deliveryRan.get('q-first')).toBe(true);
+    });
+
+    it('REPAIRS the stored tree when the later copy carries another one, and leaves an equal one alone', async () => {
+      queuedCopy = { ...firstRow, ratchetTree: 'T0xE' } as typeof firstRow;
+      await service.sendWelcome(undefined, body);
+      expect(queuedUpdate).toHaveBeenCalledWith(
+        { id: 'q-first' },
+        { ratchetTree: body.ratchetTreePayload }
+      );
+
+      queuedUpdate.mockClear();
+      queuedCopy = { ...firstRow, ratchetTree: body.ratchetTreePayload } as typeof firstRow;
+      await service.sendWelcome(undefined, body);
+      expect(queuedUpdate).not.toHaveBeenCalled();
     });
 
     it('publishes nothing when the first request already delivered the row, and re-arms its deferred push - the row is still queued', async () => {

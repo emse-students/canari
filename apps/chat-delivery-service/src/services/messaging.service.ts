@@ -649,6 +649,12 @@ interface WelcomeSeat {
   deviceId: string;
   keyGroup: boolean;
   claim: SeatClaim | null;
+  /**
+   * True when THIS commit enrols the target's person itself (its single admit, in a conversation):
+   * the roster row does not exist until {@link MessagingService.enrolAdmittedPeople} writes it in
+   * the advance's transaction, so the seat is read after that write and never before it.
+   */
+  enrolledByCommit?: boolean;
 }
 
 const COMMIT_LOG_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -3292,14 +3298,26 @@ export class MessagingService {
         targetUserId,
         targetDeviceId,
         traceId,
-        'COMMIT'
+        'COMMIT',
+        body.admits
       );
       if ('refused' in target) {
-        return {
-          accepted: false,
-          currentEpoch: targetGroup?.activeEpoch ?? 0,
-          reason: target.refused,
-        };
+        // THESE BYTES MAY HAVE LANDED ALREADY: a resubmission of an accepted commit whose target was
+        // revoked or removed since is the accepted commit again, never a refusal on which the client
+        // would clear a stage the group holds (as the admit pre-check above).
+        return (
+          (await this.answerIfAlreadyAccepted(
+            groupId,
+            baseEpoch,
+            commitProto,
+            deviceId,
+            traceId
+          )) ?? {
+            accepted: false,
+            currentEpoch: targetGroup?.activeEpoch ?? 0,
+            reason: target.refused,
+          }
+        );
       }
       welcome = {
         userId: target.userId,
@@ -3309,6 +3327,7 @@ export class MessagingService {
           typeof body.welcome.ratchetTree === 'string' ? body.welcome.ratchetTree : undefined,
         keyGroup: distributionScopeOf(targetGroup) !== null,
         claim: target.claim,
+        enrolledByCommit: target.enrolledByCommit,
       };
     }
 
@@ -3659,7 +3678,12 @@ export class MessagingService {
             // ...AND THE TARGET STILL HOLDS ITS SEAT, re-read under the locks this transaction holds
             // before anything is written, so a removal or an eviction racing this commit serialises
             // with it ({@link lockWelcomeSeat}).
-            if (!(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))) {
+            // A PERSON THIS COMMIT ENROLS has no roster row yet: its seat is read below, right
+            // after the enrolment writes it, under the same locks and for the same bar.
+            if (
+              welcome.enrolledByCommit !== true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
               throw new WelcomeSeatGone();
             }
           }
@@ -3815,6 +3839,14 @@ export class MessagingService {
                   `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} - ` +
                   `the Welcome it carries is for a person this commit may not admit`
               );
+              throw new WelcomeSeatGone();
+            }
+            // ...AND THE TARGET'S SEAT, for a person this commit just enrolled: the roster row exists
+            // now, and the seat is held to the same bar as a target already on the roster.
+            if (
+              welcome?.enrolledByCommit === true &&
+              !(await this.lockWelcomeSeat(m, welcome, group, groupId, traceId, 'COMMIT'))
+            ) {
               throw new WelcomeSeatGone();
             }
             if (refused.size > 0) {
@@ -6543,8 +6575,12 @@ export class MessagingService {
     targetUserId: string | undefined,
     targetDeviceId: string,
     traceId: string,
-    tag: string
-  ): Promise<{ userId: string; claim: SeatClaim | null } | { refused: WelcomeTargetRefusal }> {
+    tag: string,
+    enrolledBy?: ReadonlyArray<{ userId: string; deviceId: string }>
+  ): Promise<
+    | { userId: string; claim: SeatClaim | null; enrolledByCommit: boolean }
+    | { refused: WelcomeTargetRefusal }
+  > {
     const query: Record<string, string> = { deviceId: targetDeviceId };
     if (targetUserId) {
       query.userId = targetUserId;
@@ -6565,9 +6601,30 @@ export class MessagingService {
     const claim = scope
       ? await claimSeat(this.groupRepo.manager, groupId, deviceInfo.userId)
       : null;
-    const admissible = scope
-      ? await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId)
-      : await this.isOnRoster(groupId, deviceInfo.userId);
+    // A PERSON THE COMMIT ITSELF ENROLS IS NOT ON THE ROSTER YET, and must not be refused for it: a
+    // new member's Add (or a DM's first Add) writes the roster row in its own transaction, which
+    // decides the person under the same bar as every `admits` (`enrolAdmittedPeople`). Only a
+    // conversation has such a roster; a key group asks social-service above.
+    let enrolledByCommit = false;
+    let admissible: boolean;
+    if (scope) {
+      admissible = await isEntitledToDistributionGroup(scope, deviceInfo.userId, traceId);
+    } else {
+      admissible = await this.isOnRoster(groupId, deviceInfo.userId);
+      // A person already on the roster is checked as ever; only one the commit is about to enrol
+      // waits for that enrolment.
+      if (
+        !admissible &&
+        (enrolledBy ?? []).some(
+          (a) =>
+            a.deviceId === targetDeviceId &&
+            canonicalUserId(a.userId) === canonicalUserId(deviceInfo.userId)
+        )
+      ) {
+        enrolledByCommit = true;
+        admissible = true;
+      }
+    }
     if (!admissible) {
       this.logger.warn(
         `[${tag}][${traceId}] REJECT welcome_target_not_member group=${groupId} ` +
@@ -6575,7 +6632,7 @@ export class MessagingService {
       );
       return { refused: 'welcome_target_not_member' };
     }
-    return { userId: deviceInfo.userId, claim };
+    return { userId: deviceInfo.userId, claim, enrolledByCommit };
   }
 
   /** The queued row of a Welcome, as both doors that store one write it. */
@@ -8691,7 +8748,24 @@ export class MessagingService {
       // an owed Welcome whose first answer it never read, and the copy already queued is the answer.
       if (welcome && rows.length === 1) {
         const queued = await this.findQueuedWelcome(manager, groupId, welcome, rows[0].proto);
-        if (queued) return [queued];
+        if (queued) {
+          // THE LATER COPY'S TREE WINS: it is the one exported after the merge, where an inline
+          // Welcome's was read from the staged base. A row that lacks it, or holds another, is
+          // REPAIRED (a joiner given the wrong tree refuses its Welcome), and said at warn.
+          const carried = rows[0].ratchetTree;
+          if (carried && carried !== queued.ratchetTree) {
+            this.logger.warn(
+              `[${tag}][${traceId}] WELCOME_TREE_REPAIRED group=${groupId} ` +
+                `target=${sanitizeLogValue(welcome.userId)}:${sanitizeLogValue(welcome.deviceId)} ` +
+                `stored=${queued.ratchetTree ? 'another tree' : 'no tree'} - replaced by the copy's`
+            );
+            await manager
+              .getRepository(QueuedMessage)
+              .update({ id: queued.id }, { ratchetTree: carried });
+            queued.ratchetTree = carried;
+          }
+          return [queued];
+        }
       }
       // ONE ID IS ONE MESSAGE, whatever its sender retries: recorded before any row, under the group
       // lock that also orders it against a delete. Asked on an empty batch too - an emptied roster

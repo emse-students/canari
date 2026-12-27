@@ -15,7 +15,7 @@ import { TransportFailureError } from '$lib/utils/transportFailure';
 import { SessionExpiredError } from '$lib/stores/auth';
 import backgroundWelcomeIntent from './test/fixtures/background-welcome-intent.json';
 import baseTrees from './test/fixtures/staged-base-trees.json';
-import { inlineWelcomeOf, INLINE_WELCOME_BODY_BUDGET } from './commitSubmission';
+import { inlineWelcomeOf, inlineWelcomeGate, INLINE_WELCOME_BODY_BUDGET } from './commitSubmission';
 import { toBase64 } from '$lib/utils/hex';
 
 describe('isDefinitiveCommitRefusal - did the gate answer, and refuse?', () => {
@@ -171,10 +171,17 @@ describe('the Welcome that travels with its commit', () => {
   const real = (label: 'add-1' | 'add-2' | 'replace') => ({
     base: unhex(baseTrees[label].base),
     tree: toBase64(unhex(baseTrees[label].tree)),
+    baseEpoch: baseTrees[label].epoch - 1,
   });
-  const record = (intent: Uint8Array, groupInfo: Uint8Array, addedIndices = [0]): StagedRecord => ({
+  // The staged base of each fixture is the one of its epoch, so the record is staged on epoch - 1.
+  const record = (
+    intent: Uint8Array,
+    groupInfo: Uint8Array,
+    addedIndices = [0],
+    baseEpoch = 1
+  ): StagedRecord => ({
     intent,
-    baseEpoch: 5,
+    baseEpoch,
     commit: new Uint8Array([1]),
     groupInfo,
     welcome: new Uint8Array([3]),
@@ -189,12 +196,16 @@ describe('the Welcome that travels with its commit', () => {
   let warn: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    inlineWelcomeGate.on = true;
   });
-  afterEach(() => warn.mockRestore());
+  afterEach(() => {
+    warn.mockRestore();
+    inlineWelcomeGate.on = false;
+  });
 
   it('is the Welcome and the staged base tree of the ONE device a commit admits', () => {
-    const { base, tree } = real('add-2');
-    const submission = composeSubmission(record(oneDevice, base));
+    const { base, tree, baseEpoch } = real('add-2');
+    const submission = composeSubmission(record(oneDevice, base, [0], baseEpoch));
     expect(submission?.inlineWelcome).toEqual({
       userId: 'u-b',
       deviceId: 'd-b1',
@@ -207,7 +218,8 @@ describe('the Welcome that travels with its commit', () => {
   });
 
   it('is the same bytes for a resubmission as for the first request', () => {
-    const r = record(oneDevice, real('add-1').base);
+    const one = real('add-1');
+    const r = record(oneDevice, one.base, [0], one.baseEpoch);
     expect(JSON.stringify(composeSubmission(r))).toBe(JSON.stringify(composeSubmission(r)));
   });
 
@@ -217,8 +229,10 @@ describe('the Welcome that travels with its commit', () => {
       self: 'u-a:d-a',
       excludeDeviceIds: ['u-a:d-a', 'u-b:d-b1'],
     });
-    const { base, tree } = real('replace');
-    expect(composeSubmission(record(replaceIntent, base))?.inlineWelcome?.ratchetTree).toBe(tree);
+    const { base, tree, baseEpoch } = real('replace');
+    expect(
+      composeSubmission(record(replaceIntent, base, [0], baseEpoch))?.inlineWelcome?.ratchetTree
+    ).toBe(tree);
   });
 
   it('is absent for a bulk Add: one Welcome for several devices stays its own request', () => {
@@ -228,18 +242,19 @@ describe('the Welcome that travels with its commit', () => {
       excludeDeviceIds: ['u-a:d-a', 'u-b:d-b1', 'u-c:d-c1'],
       keyPackageDevices: ['d-b1', 'd-c1'],
     });
-    const submission = composeSubmission(record(bulk, real('add-2').base, [0, 1]));
+    const submission = composeSubmission(record(bulk, real('add-2').base, [0, 1], 1));
     expect(submission?.admits).toHaveLength(2);
     expect(submission?.inlineWelcome).toBeUndefined();
   });
 
   it('is absent when the stage made no Welcome, or admitted nobody', () => {
-    const base = real('add-1').base;
+    const { base, baseEpoch } = real('add-1');
     expect(
-      composeSubmission({ ...record(oneDevice, base), welcome: undefined })?.inlineWelcome
+      composeSubmission({ ...record(oneDevice, base, [0], baseEpoch), welcome: undefined })
+        ?.inlineWelcome
     ).toBeUndefined();
     const removal = encodeIntent({ groupId: 'g-1', self: 'u-a:d-a' });
-    expect(composeSubmission(record(removal, base, []))?.inlineWelcome).toBeUndefined();
+    expect(composeSubmission(record(removal, base, [], baseEpoch))?.inlineWelcome).toBeUndefined();
   });
 
   it('is absent, said once, when the base cannot be read: the Welcome goes in its own request', () => {
@@ -251,10 +266,31 @@ describe('the Welcome that travels with its commit', () => {
   });
 
   it('is absent, said once, when it would not fit the request body', () => {
-    const { base } = real('add-1');
-    const huge = { ...record(oneDevice, base), commit: new Uint8Array(INLINE_WELCOME_BODY_BUDGET) };
+    const { base, baseEpoch } = real('add-1');
+    const huge = {
+      ...record(oneDevice, base, [0], baseEpoch),
+      commit: new Uint8Array(INLINE_WELCOME_BODY_BUDGET),
+    };
     expect(inlineWelcomeOf([{ userId: 'u-b', deviceId: 'd-b1' }], huge)).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain('request of its own');
+  });
+
+  it('is absent when the base is the one of another epoch than the commit creates', () => {
+    const { base, baseEpoch } = real('add-1');
+    expect(
+      composeSubmission(record(oneDevice, base, [0], baseEpoch + 1))?.inlineWelcome
+    ).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('expected');
+  });
+
+  it('is absent whenever the switch is off, whatever the record holds', () => {
+    inlineWelcomeGate.on = false;
+    const { base, baseEpoch } = real('add-1');
+    expect(
+      composeSubmission(record(oneDevice, base, [0], baseEpoch))?.inlineWelcome
+    ).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

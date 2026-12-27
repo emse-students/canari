@@ -101,6 +101,29 @@ export interface InlineWelcome {
 export const INLINE_WELCOME_BODY_BUDGET = 8 * 1024 * 1024;
 
 /**
+ * THE ONE SWITCH of the inline Welcome - OFF in the build that ships the server's acceptance.
+ *
+ * Store builds reach users before the estate serves the same release, and a server that predates
+ * the field answers an UNTYPED 400 to a commit naming `welcome`, which the client reads as a
+ * definitive refusal (the stage is cleared). So the server learns to accept `welcome` in one stable
+ * and the client starts sending it in the NEXT one (two-stable rollout, lead's decision 2026-12-27;
+ * the follow-up is `docs/wiki/backlog.d/mls-inline-welcome-client-switch-on.md`). Turning this on
+ * is guarded by `commitSubmission.rollout.test.ts`: it fails until the changelog of a SHIPPED
+ * stable carries the server change ({@link INLINE_WELCOME_SERVER_MARKER}).
+ */
+export const INLINE_WELCOME_ENABLED = false;
+
+/**
+ * What {@link inlineWelcomeOf} reads - a TEST SEAM and nothing else: it starts as
+ * {@link INLINE_WELCOME_ENABLED} and only a test moves it, so the specs can exercise the composed
+ * request while the shipped constant stays off.
+ */
+export const inlineWelcomeGate = { on: INLINE_WELCOME_ENABLED };
+
+/** The line of the server change's changelog entry, which the rollout test looks for once shipped. */
+export const INLINE_WELCOME_SERVER_MARKER = '#the-foreground-add-rides-the-same-door-1126';
+
+/**
  * THE WELCOME THAT TRAVELS WITH ITS COMMIT, or `undefined` when it goes in a request of its own.
  *
  * Inline only for ONE admitted device with a Welcome: the server's gate takes one Welcome with a
@@ -114,10 +137,12 @@ export const INLINE_WELCOME_BODY_BUDGET = 8 * 1024 * 1024;
  */
 export function inlineWelcomeOf(
   admits: ReadonlyArray<{ userId: string; deviceId: string }>,
-  record: Pick<StagedRecord, 'commit' | 'groupInfo' | 'welcome'>
+  record: Pick<StagedRecord, 'commit' | 'groupInfo' | 'welcome' | 'baseEpoch'>,
+  enabled: boolean = inlineWelcomeGate.on
 ): InlineWelcome | undefined {
-  if (admits.length !== 1 || !record.welcome) return undefined;
-  const ratchetTree = ratchetTreeBase64OfGroupInfo(record.groupInfo);
+  if (!enabled || admits.length !== 1 || !record.welcome) return undefined;
+  // The base must be the one of the epoch the commit CREATES: base epoch + 1.
+  const ratchetTree = ratchetTreeBase64OfGroupInfo(record.groupInfo, record.baseEpoch + 1);
   if (!ratchetTree) return undefined;
   const payload = toBase64(record.welcome);
   const size =
