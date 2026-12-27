@@ -122,6 +122,12 @@ import {
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listingLedger';
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
+import {
+  settleOwedCommunityForgets,
+  snapshotOwedForgets,
+  type OwedSnapshots,
+} from '$lib/utils/graine/forget';
+import { dropForgetsOwedForHeld, forgetsOwed } from '$lib/utils/graine/forgetOwed';
 import { sealCommunityState, sealSalonState } from '$lib/utils/graine/stateGestures';
 import { rawChannelId } from '$lib/utils/graine/runtime';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
@@ -471,8 +477,20 @@ export function useChannelWorkspaces() {
     const epochAtRequest = ledger.tick;
     const landingAtRequest = notifNav.landing;
     const railOrderAtRequest = railOrderEpoch;
+    // What the owed purges may delete is fixed HERE, before the question goes out: anything that
+    // reaches this device after it is outside the snapshot and survives the purge.
+    // Awaited only when something is owed, so a listing with no debt issues its request in the same
+    // turn as before.
+    const owedSnapshot =
+      forgetsOwed(currentUserId() ?? '').length === 0
+        ? null
+        : await snapshotOwedForgets().catch((e: unknown) => {
+            console.error(`[GRAINE] the owed-purge snapshot threw: ${String(e)}`);
+            return null;
+          });
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
+    settleOwedForgetsAgainst(ctx, backendWorkspaces, epochAtRequest, owedSnapshot);
     const validChannelConversationIds: string[] = [];
     const validWorkspaceSlugs = new SvelteSet<string>();
 
@@ -1304,6 +1322,34 @@ export function useChannelWorkspaces() {
    * The sidebar id a community DTO is drawn under: its slug, else one derived from its id, else
    * `null` when it carries neither (and is then drawn under a random id nothing else can name).
    */
+  /**
+   * The owed Graine purges (G-E10) against one authoritative listing, the only moment the device
+   * knows which communities the server holds. A community removed on this device AFTER the request
+   * went out is not counted as held (the answer predates the removal, so it must not drop the debt
+   * the removal just wrote); the rest are the held set. Held communities have their debt dropped,
+   * then the remaining debts are settled serially against that same answer. Never awaited by the
+   * listing: a purge checkpoints, and a failure keeps its debt and logs.
+   */
+  function settleOwedForgetsAgainst(
+    ctx: ChannelWorkspaceContext,
+    listing: WorkspaceDto[],
+    epochAtRequest: number,
+    snapshot: OwedSnapshots | null
+  ): void {
+    const owner = currentUserId() ?? '';
+    if (!owner) return;
+    const heldIds: string[] = [];
+    for (const workspace of listing) {
+      const slug = workspaceSlugOf(workspace);
+      if (slug !== null && removedSinceRequest(ctx, 'community', slug, epochAtRequest)) continue;
+      heldIds.push(String(workspace.id ?? workspace._id));
+    }
+    dropForgetsOwedForHeld(owner, heldIds);
+    settleOwedCommunityForgets(async () => heldIds, snapshot).catch((e: unknown) => {
+      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
+    });
+  }
+
   function workspaceSlugOf(workspace: WorkspaceDto): string | null {
     const workspaceId = workspace.id ?? workspace._id;
     return (
@@ -1376,6 +1422,7 @@ export function useChannelWorkspaces() {
           : adoptHistoryVisibility(workspaceId, workspace.historyVisibility),
       channels: [],
     };
+    dropForgetsOwedForHeld(currentUserId() ?? '', [workspaceId]);
     channelWorkspaces = [...channelWorkspaces, created];
     return created;
   }
@@ -1522,6 +1569,7 @@ export function useChannelWorkspaces() {
       imageMediaId: event.imageMediaId ?? null,
       channels: [],
     };
+    dropForgetsOwedForHeld(currentUserId() ?? '', workspaceId ? [workspaceId] : []);
     channelWorkspaces = [...channelWorkspaces, created];
     // A COMMUNITY HEARD OF LIVE while a listing is in flight is absent from its answer; this is what
     // stops that listing from deleting the placeholder before the join's own listing names it.
@@ -2720,7 +2768,11 @@ export function useChannelWorkspaces() {
    * the only thing here that is key material, and a device keeping them for a community it can no
    * longer list is residue nothing else would ever come back for.
    */
-  async function purgeWorkspaceLocally(workspaceDbId: string, ctx: WorkspacePurgeContext) {
+  async function purgeWorkspaceLocally(
+    workspaceDbId: string,
+    ctx: WorkspacePurgeContext,
+    owner: string | null = currentUserId() ?? null
+  ) {
     // DATED GONE BEFORE THE FIRST AWAIT, the community and every salon on its rail: a listing in
     // flight answers from before this removal, and would otherwise draw all of it back.
     const doomed = channelWorkspaces.find((ws) => ws.workspaceDbId === workspaceDbId);
@@ -2728,7 +2780,7 @@ export function useChannelWorkspaces() {
       ledger.gone(communityLedgerKey(doomed.id));
       for (const ch of doomed.channels) ledger.gone(ch.id);
     }
-    await forgetCommunityGraine(workspaceDbId);
+    await forgetCommunityGraine(workspaceDbId, owner);
     const workspace = channelWorkspaces.find((ws) => ws.workspaceDbId === workspaceDbId);
     if (workspace) {
       for (const ch of workspace.channels) {
@@ -2751,9 +2803,12 @@ export function useChannelWorkspaces() {
   /** Removes the current user from a workspace, purges all of its channels from conversations and the sidebar, then deselects if the active channel was in that workspace. */
   async function leaveCurrentWorkspace(workspaceDbId: string, ctx: ChannelWorkspaceContext) {
     if (!workspaceDbId) return;
+    // The account that decides this, read BEFORE the first await: a sign-out or switch during the
+    // request must not hand the purge to another account's runtime.
+    const owner = currentUserId() ?? null;
     try {
       await service.leaveWorkspace(workspaceDbId);
-      await purgeWorkspaceLocally(workspaceDbId, ctx);
+      await purgeWorkspaceLocally(workspaceDbId, ctx, owner);
       ctx.log('You have left the community.');
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_community_leave(), error));
@@ -2774,9 +2829,10 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     if (!workspaceDbId) return;
+    const owner = currentUserId() ?? null;
     try {
       await service.deleteWorkspace(workspaceDbId, confirmationName);
-      await purgeWorkspaceLocally(workspaceDbId, ctx);
+      await purgeWorkspaceLocally(workspaceDbId, ctx, owner);
       ctx.log('Community deleted.');
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_community_delete(), error));

@@ -28,7 +28,8 @@ garantir la disponibilite"*, scoped to availability rather than deliberate refus
 | an outbox entry with no terminal state | the two permanent dispositions are `group-deleted` and `evicted`; a group nobody can repair is **neither**, so a held entry stays pending for the life of the install | the counter it needs exists (2026-09-14); what is missing is the PROOF a terminal disposition may be taken on, and a clock is not one |
 | `R-E9`, `R-E11` | peer-unresolved; `readWelcomeOwed() === null` | retried for ever, no counter |
 | `DE7` | a saved state that will not open | the ALTERED half rotates with no PIN since step 2 (PK1, #2001, `v1.3.0`); a LEGACY blob still offers only the old PIN or the reset until its first rewrite |
-| `G-E10` | `forgetCommunityGraine` with no runtime | warns, returns 0; seeds and joined groups stay |
+
+_`G-E10` is built (2026-12-27): a purge with no runtime, a failed durable delete or a throw part-way is kept as an owed community id and run at the next session wiring ([channel-encryption](../protocols/channel-encryption.md)). Left: a purge with no runtime AND no known account still only warns._
 
 ### P2 - the hand-off gate is built: its phone reading is owed (not a separate entry)
 
