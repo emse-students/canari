@@ -15,10 +15,10 @@ export interface EventEditBase {
   kind?: string;
 }
 
-const MINUTE_MS = 60_000;
+export const MINUTE_MS = 60_000;
 
 /** An instant at the minute, the precision the form shows (seconds are not part of what was read). */
-function minute(value: Date | string | null | undefined): number | null {
+export function minute(value: Date | string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   const t = (value instanceof Date ? value : new Date(value)).getTime();
   return Number.isNaN(t) ? null : Math.floor(t / MINUTE_MS);

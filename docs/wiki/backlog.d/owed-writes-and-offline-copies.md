@@ -10,7 +10,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 the post delete, the bio edit and the EVENT EDIT are queued since 1.12.6 (`associations/eventEditWritesOwed.ts`,
 kind `event-edit`, latest wins per event, only a change of plain values (title, description, dates, kind) is owed, as the changed fields alone plus their previous values as `base`; the server refuses an event no longer holding them with a 409 `EVENT_EDIT_STALE`, and its permission and reach checks answer at replay; every refusal, a 404 included, is handed to the open form or told in a toast with the title; a change of co-organisers, recurrence, registration, reach or form link is sent directly and told when offline; the
 post and bio in [posts](../frontend/modules/posts.md#a-post-edit-and-a-post-delete-are-owed-writes-1126)
-and [offline](../offline.md)). What is left: an event CREATE (needs a client-id column on the server to be
+and [offline](../offline.md)). The event delete and the profile role-history delete are owed writes too (`eventDeleteWritesOwed.ts`, `roleHistoryDeleteOwed.ts`; [offline](../offline.md)). What is left: an event CREATE (needs a client-id column on the server to be
 idempotent, so not code-only: a held migration), and the typed fields of the association create and edit
 forms, kept on the device (`lib/utils/localDraft.ts`) but SENT only when the member comes back and presses
 save (they need the server's permission and uniqueness answers, so they keep the draft and say "needs a
@@ -56,3 +56,7 @@ Reading owed (prose, on the first alpha holding it): on the Mi 9T in airplane mo
 Reading owed (prose, on the first alpha holding the post and bio writes): on the Mi 9T in airplane mode, edit a post's text, delete another post, edit the bio, kill the app, reconnect, and see the server hold each (the deleted card gone, the edit shown, the bio saved).
 
 Reading owed (prose, on the first alpha holding the event edit): on the Mi 9T in airplane mode, edit the title of an event of an association agenda, save ("Modification conservee" shown), kill the app, reconnect, and see the server hold the new title; then do it as a member who lost the right meanwhile and see the toast naming the event.
+
+Reading owed (prose, on the first alpha holding the event and role-history deletes): on the Mi 9T in airplane mode, delete an event in the agenda (it stays, labelled "suppression en attente") and a role-history entry on the profile, kill the app, reconnect, and see both gone on the server. Then repeat on an event that gets a registration from another account while the phone is offline: the delete must be refused with the "changed while you were offline" toast and the event must stay.
+
+Follow-up: `event-delete-base.ts` and `event-edit-base.ts` still each hold their own title/description/date/kind comparison (the minute helper is shared); fold the comparison into one module with the two codes kept (`EVENT_EDIT_STALE`, `EVENT_DELETE_STALE`).

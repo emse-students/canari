@@ -5,6 +5,10 @@ import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { calendarDayOf } from '$lib/calendar/feedEvents';
 import { eventKey } from '$lib/calendar/eventKey';
 import { readAgendaWindow } from '$lib/calendar/agendaCopy';
+import {
+  markOwedEventDeletes,
+  onEventDeleteRefused,
+} from '$lib/associations/eventDeleteWritesOwed';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 import {
@@ -293,7 +297,12 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
   const rollingActive = $derived(scheduleLayout);
   onMount(() => {
     scheduleLayout = isScheduleAgendaViewport();
-    return onViewportChange(SCHEDULE_AGENDA_QUERY, (narrow) => {
+    // An owed delete the server refused: the event is back, so the window is read again.
+    const stopRefused = onEventDeleteRefused(() => {
+      Log.d('agendaMonth', 'an owed event delete was refused - reloading');
+      void reload();
+    });
+    const stopViewport = onViewportChange(SCHEDULE_AGENDA_QUERY, (narrow) => {
       if (narrow === scheduleLayout) return;
       scheduleLayout = narrow;
       /**
@@ -306,6 +315,10 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
        */
       void reload();
     });
+    return () => {
+      stopRefused();
+      stopViewport();
+    };
   });
 
   // ── The rolling window (schedule layout only) ─────────────────────────────
@@ -369,7 +382,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
           ctx.load(rollingChunkRangeISO(windowStart, 0, count))
         );
         if (mine !== generation) return dropStale('reload');
-        events = read.events;
+        events = markOwedEventDeletes(read.events);
         fromCopy = read.fromCopy;
         loadedMonths = count;
       } else {
@@ -378,7 +391,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
           ctx.load(monthRangeISO(focusDate))
         );
         if (mine !== generation) return dropStale('reload');
-        events = read.events;
+        events = markOwedEventDeletes(read.events);
         fromCopy = read.fromCopy;
       }
     } catch {
@@ -403,7 +416,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
       );
       if (mine !== generation) return dropStale('loadMore');
       if (read.fromCopy) fromCopy = true;
-      events = mergeEventsById(events, read.events);
+      events = mergeEventsById(events, markOwedEventDeletes(read.events));
       loadedMonths += count;
       loadError = '';
     } catch {

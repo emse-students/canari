@@ -7,7 +7,6 @@
     listAssociationCalendarEvents,
     createAssociationCalendarEvent,
     updateAssociationCalendarEvent,
-    deleteAssociationCalendarEvent,
     validateAssociationCalendarEvent,
     listAssociationLinkCandidates,
     agendaSubscriptionIcsAbsoluteUrl,
@@ -61,6 +60,8 @@
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import { m } from '$lib/paraglide/messages';
   import { eventKey, onePerEvent } from '$lib/calendar/eventKey';
 
@@ -359,12 +360,18 @@
       }))
     )
       return;
-    try {
-      await deleteAssociationCalendarEvent(associationId, id);
-      await agenda.reload();
-    } catch (e) {
+    const userId = currentUserId();
+    const target = agenda.events.find((e) => e.id === id);
+    if (!userId || !target) {
+      Log.w('AssociationCalendar', `delete of ${id.slice(0, 8)} not taken: no account or event`);
       agenda.loadError = m.common_delete_error();
+      return;
     }
+    const result = await tapEventDelete(userId, target);
+    Log.d('AssociationCalendar', `delete of ${id.slice(0, 8)}: ${result}`);
+    if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
+    // A refused delete reloads the agenda by itself (the handler tells it, and told the member).
+    if (result !== 'dropped') await agenda.reload();
   }
 
   async function validateEvent(id: string) {

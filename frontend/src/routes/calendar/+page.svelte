@@ -19,7 +19,6 @@
     listMyAssociations,
     listAssociationLinkCandidates,
     createAssociationCalendarEvent,
-    deleteAssociationCalendarEvent,
     hasPermissionFlag,
     findBdeAssociationWithFlag,
     AssociationPermissionFlag,
@@ -58,7 +57,7 @@
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
+  import { tapEventDelete } from '$lib/associations/eventDeleteWritesOwed';
   import Card from '$lib/components/ui/Card.svelte';
   import MonthCalendarGridRich from '$lib/components/calendar/MonthCalendarGridRich.svelte';
   import AgendaUpcoming from '$lib/components/calendar/AgendaUpcoming.svelte';
@@ -562,23 +561,19 @@
     }
     agenda.detailModalOpen = false;
     agenda.detailEvent = null;
-    try {
-      await deleteAssociationCalendarEvent(target.associationId, id);
-      await agenda.reload();
-    } catch (e) {
-      // SAID AND LOGGED, never swallowed: a delete needs the server's verdict (permissions and
-      // co-organisers), so it is not queued - the event is still in the agenda and the admin knows.
-      console.error(`[CALENDAR] delete of event ${id.slice(0, 8)} failed:`, e);
-      // THE SENTENCE FOLLOWS THE ANSWER: a refusal (403 ...) is not cured by a connection.
-      const status = refusalStatus(e);
-      showToast(
-        status === null
-          ? m.asso_calendar_delete_failed()
-          : (describeApiRefusal(status, m.asso_calendar_action_delete()) ??
-              m.asso_calendar_delete_failed_server()),
-        'error'
-      );
+    const userId = currentUserId();
+    if (!userId) {
+      console.warn(`[CALENDAR] delete of event ${id.slice(0, 8)} not taken: no signed-in account`);
+      showToast(m.asso_calendar_delete_failed(), 'error');
+      return;
     }
+    // An OWED write: kept on the device, sent now, replayed at the reconnect. The server's permission
+    // and co-organiser answers decide at replay; a refusal is told by the handler (never a silent drop).
+    const result = await tapEventDelete(userId, target);
+    console.log(`[CALENDAR] delete of event ${id.slice(0, 8)}: ${result}`);
+    if (result === 'pending') showToast(m.asso_calendar_delete_pending(), 'info');
+    // A refused delete reloads the agenda by itself (the handler tells it, and told the member).
+    if (result !== 'dropped') await agenda.reload();
   }
 
   // ── Event deposit (global admins + BDE validators) ────────────────────────

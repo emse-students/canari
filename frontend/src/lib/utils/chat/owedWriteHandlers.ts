@@ -60,6 +60,11 @@ import {
 } from '$lib/posts/postChangeWritesOwed';
 import { deliverReactionNotice, OWED_REACTION_NOTICE } from './reactionNoticeOwed';
 import { deliverProfileBio, OWED_PROFILE_BIO } from '$lib/profile/profileBioWritesOwed';
+import { deliverEventDelete, OWED_EVENT_DELETE } from '$lib/associations/eventDeleteWritesOwed';
+import {
+  deliverRoleHistoryDelete,
+  OWED_ROLE_HISTORY_DELETE,
+} from '$lib/profile/roleHistoryDeleteOwed';
 import { deliverEventEdit, OWED_EVENT_EDIT } from '$lib/associations/eventEditWritesOwed';
 
 /** Owed kind of a salon edit; target is the edited message id. */
@@ -288,6 +293,16 @@ const profileBio: OwedHandler = async (entry: OwedWrite, userId: string) => {
   await deliverProfileBio(entry, userId);
 };
 
+const eventDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverEventDelete(entry, userId);
+};
+
+const roleHistoryDelete: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  assertSessionIs(userId);
+  await deliverRoleHistoryDelete(entry, userId);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit, salonReady);
@@ -299,6 +314,8 @@ export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_POST_DELETE, postDelete);
   registerOwedHandler(OWED_POST_EDIT, postEdit);
   registerOwedHandler(OWED_PROFILE_BIO, profileBio);
+  registerOwedHandler(OWED_EVENT_DELETE, eventDelete);
+  registerOwedHandler(OWED_ROLE_HISTORY_DELETE, roleHistoryDelete);
   registerOwedHandler(OWED_EVENT_EDIT, eventEdit);
   registerOwedHandler(OWED_REACTION_NOTICE, reactionNotice);
   registerOwedHandler(OWED_COMMENT_LIKE, commentLike);

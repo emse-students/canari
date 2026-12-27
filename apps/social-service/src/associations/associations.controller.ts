@@ -72,6 +72,7 @@ import {
   RejectCalendarEventDto,
   ReorderMembersDto,
   RequestPaymentDelegationDto,
+  DeleteAssociationCalendarEventDto,
   UpdateAssociationDto,
   UpdateAssociationCalendarEventDto,
   UpdateMemberRoleDto,
@@ -1406,13 +1407,15 @@ export class AssociationsController {
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga: string | undefined,
     @Param('id') id: string,
-    @Param('eventId') eventId: string
+    @Param('eventId') eventId: string,
+    @Body() dto?: DeleteAssociationCalendarEventDto
   ) {
     const { isGlobalAdmin, isBde } = await this.assertMayRegulateEvent(userId, ga, id, eventId);
     return this.service.deleteCalendarEvent(id, eventId, {
       isGlobalAdmin,
       isBde,
       callerUserId: userId,
+      base: dto?.base,
     });
   }
 

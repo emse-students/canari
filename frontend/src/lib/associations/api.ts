@@ -497,6 +497,12 @@ export interface AssociationCalendarEvent {
   participationMode?: 'none' | 'simple' | 'form';
   /** The seat limit of "simple" mode, or null. */
   participantLimit?: number | null;
+  /**
+   * Opaque digest the SERVER computes of what deleting the event would cascade to (registrations and
+   * per-session changes). An owed delete names it, and the server refuses the delete if it moved.
+   * Absent from an older server or a saved copy of one.
+   */
+  registrationMarker?: string;
   /** Poster/banner image URL (public, served via media-service). */
   imageUrl: string | null;
   /** The ACCEPTED co-organisers (D39); one asked and not yet answering is not here. */
@@ -1220,13 +1226,34 @@ export async function getEventWriteSide(
   );
 }
 
+/**
+ * What an owed (offline) event delete was confirmed on: the event as the member saw it and the
+ * registration marker the SERVER served with it (never a device time). The server refuses it (409
+ * `EVENT_DELETE_STALE`) when the event changed or the marker moved. A direct delete sends none.
+ */
+export interface EventDeleteBase {
+  title: string;
+  description?: string | null;
+  startsAt: string;
+  endsAt?: string | null;
+  kind?: string;
+  marker: string;
+}
+
 export async function deleteAssociationCalendarEvent(
   associationId: string,
-  eventId: string
+  eventId: string,
+  base?: EventDeleteBase
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/api/associations/${encodeURIComponent(associationId)}/events/${encodeURIComponent(eventId)}`,
-    { method: 'DELETE' }
+    base
+      ? {
+          method: 'DELETE',
+          body: JSON.stringify({ base }),
+          headers: { 'Content-Type': 'application/json' },
+        }
+      : { method: 'DELETE' }
   );
 }
 
