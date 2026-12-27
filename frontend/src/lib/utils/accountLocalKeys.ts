@@ -243,7 +243,8 @@ export const ACCOUNT_KEY = {
    * not run to its end on this device - community ids only. Drained when the session's Graine
    * wiring is next installed, so a purge that found no runtime is owed, never lost.
    */
-  graineForgetOwed: (userId: string) => `canari_graine_forget_owed:v1:${userId}`,
+  // Lower-cased HERE, once: a wipe of `Alice` must reach what was written for `alice`.
+  graineForgetOwed: (userId: string) => `canari_graine_forget_owed:v1:${userId.toLowerCase()}`,
   /**
    * `graine/pagedHistoryAnswer.ts`: per community, the history ask in flight and which pages of a
    * paged answer to it arrived - request ids and page numbers only, no key material.

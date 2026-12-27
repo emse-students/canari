@@ -1713,13 +1713,21 @@ at the same deploy, so no row loses data it could still have been read with.
   mirror through a new `forget_graine_channel` command. All three stores, because none stands in for
   the others: the durable rows are what the app READS, the mirror is what a background push reads,
   **A purge that cannot finish is owed, not lost (audit item G-E10, 1.12.6):** with no Graine runtime
-  wired, or when the durable delete fails or the purge throws part-way, `forgetCommunityGraine`
-  writes the community id to a per-account record (`graine/forgetOwed.ts`, `ACCOUNT_KEY.graineForgetOwed`,
-  swept with the account) and `settleOwedCommunityForgets` runs every owed purge when
-  `sessionAuth` next installs the runtime. The id is cleared only by a purge that ran to its end, so
-  the exit rests on durable state and never on a clock; a purge with no runtime AND no known account
-  still only warns. The purge is idempotent (`forgetDistributionGroup` answers null for a group
-  already left, the delete is by workspace id), so a repeat is harmless.
+  wired, or when the seed rows cannot be read or deleted, or the purge throws part-way,
+  `forgetCommunityGraine` writes the community id (with a failed-retry count) to a per-account record
+  (`graine/forgetOwed.ts`, `ACCOUNT_KEY.graineForgetOwed`, user id case folded in the key builder,
+  swept with the account). **A debt is wrong, not merely late, for a community the account holds
+  again**, so it is dropped at the source whenever a listing, a join or a live event shows the
+  community held, and `settleOwedCommunityForgets` re-checks the server's listing before purging
+  anything: a held community is skipped and its debt dropped, an unreadable listing purges nothing
+  and counts a failed retry (ERROR). The settle is AWAITED in `loginImpl` after the runtime is wired
+  and before `markInboundReady` (no inbound frame can store a seed meanwhile), runs serially, and
+  only in the leader tab. An entry is cleared only by a purge that ran to its end (rows read AND
+  deleted; the maps and the mirror are cleared by community even when the rows are unreadable, but
+  the debt stays), never by a clock. A purge decided for an account that is no longer the wired one
+  is not run on the other account's store: the debt is kept for its owner. A purge with no runtime
+  AND no known account still only warns. The purge is idempotent (`forgetDistributionGroup` answers
+  null for a group already left, the delete is by workspace id).
   and the maps are what an open tab answers from. `deleteGraineSessionsForWorkspace` had existed
   since WP-13 with **no caller at all** - a purge implemented and never wired, which is why a member
   who left a community kept every seed they had held.

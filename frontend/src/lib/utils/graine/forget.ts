@@ -1,7 +1,14 @@
-import { isGraineReady, requireGraineRuntime, forgetWorkspaceGraineState } from './runtime';
+import {
+  cachedSessionIdsOfWorkspace,
+  forgetWorkspaceGraineState,
+  isGraineReady,
+  knownChannelIdsOfWorkspace,
+  requireGraineRuntime,
+} from './runtime';
+import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import { forgetWorkspaceRepairState } from './repair';
 import { forgetGraineChannelMirror } from './graineMirror';
-import { forgetsOwed, noteForgetOwed, settleForgetOwed } from './forgetOwed';
+import { forgetsOwed, noteForgetOwed, noteForgetRetryFailed, settleForgetOwed } from './forgetOwed';
 
 /**
  * Erases every trace of one community's Graine material from this device.
@@ -50,6 +57,16 @@ export async function forgetCommunityGraine(
     return 0;
   }
   const { userId } = requireGraineRuntime('forgetCommunityGraine');
+  if (owner && owner.toLowerCase() !== userId) {
+    // The account that decided this purge is not the one wired now (a sign-out or a switch between
+    // two awaits): this runtime's store is another account's, so it is not touched, and the debt
+    // is kept for the account that owes it.
+    noteForgetOwed(owner.toLowerCase(), workspaceId);
+    console.warn(
+      `[GRAINE] community ${workspaceId.slice(0, 8)} purged for an account that is no longer wired - owed to it`
+    );
+    return 0;
+  }
   let outcome: { dropped: number; complete: boolean };
   try {
     outcome = await purgeWithRuntime(workspaceId);
@@ -64,33 +81,70 @@ export async function forgetCommunityGraine(
   return dropped;
 }
 
+/** Serialises settles: two overlapping runs would race each other's drop-checkpoints. */
+let settling: Promise<number> = Promise.resolve(0);
+
 /**
- * Runs every purge this account still owes, once the Graine wiring is installed. A purge that runs
- * to its end clears its debt; one that does not keeps it for the next install. The ids are read
- * from the durable record, so the answer to "what is left" never depends on what a previous run
- * remembered. A throw of one community never stops the others.
+ * Runs every purge this account still owes, once the Graine wiring is installed and BEFORE the
+ * inbound pipeline opens (so no seed received now can be stored and then purged by this run).
  *
- * @returns How many debts were settled.
+ * **A purge is wrong, not merely late, for a community the account holds again.** So before purging
+ * anything the settle reads the authoritative membership (`listHeld`, the server's listing): a
+ * community found HELD has its debt dropped (logged) and is NOT purged; when the listing cannot be
+ * read nothing is purged and every debt is kept - never learn by deleting what a fact could have
+ * told. A purge that runs to its end clears its debt; one that does not counts a failed retry
+ * (ERROR) and keeps it. A follower tab leaves the debt to the leader. A throw of one community
+ * never stops the others, and concurrent calls run one after the other.
+ *
+ * @param listHeld the community ids the server lists for this account.
+ * @returns How many debts were settled by a purge.
  */
-export async function settleOwedCommunityForgets(): Promise<number> {
+export function settleOwedCommunityForgets(
+  listHeld: () => Promise<readonly string[]>
+): Promise<number> {
+  settling = settling.then(
+    () => settleOnce(listHeld),
+    () => settleOnce(listHeld)
+  );
+  return settling;
+}
+
+async function settleOnce(listHeld: () => Promise<readonly string[]>): Promise<number> {
   if (!isGraineReady()) return 0;
   const { userId } = requireGraineRuntime('settleOwedCommunityForgets');
   const owed = forgetsOwed(userId);
   if (owed.length === 0) return 0;
-  console.info(`[GRAINE] ${owed.length} owed community purge(s) - running them`);
+  if (getTabLeadership() !== 'leader') {
+    console.info(`[GRAINE] ${owed.length} owed community purge(s) left to the leader tab`);
+    return 0;
+  }
+  let held: Set<string>;
+  try {
+    held = new Set(await listHeld());
+  } catch (e) {
+    console.error(
+      `[GRAINE] ${owed.length} owed community purge(s) NOT run: the membership listing could not be read, so a rejoined community cannot be ruled out: ${String(e)}`
+    );
+    for (const workspaceId of owed) noteForgetRetryFailed(userId, workspaceId);
+    return 0;
+  }
+  console.info(`[GRAINE] ${owed.length} owed community purge(s) - checking, then running them`);
   let settled = 0;
   for (const workspaceId of owed) {
+    if (held.has(workspaceId)) {
+      settleForgetOwed(userId, workspaceId, 'held-again');
+      continue;
+    }
     try {
       const { complete } = await purgeWithRuntime(workspaceId);
       if (complete) {
         settleForgetOwed(userId, workspaceId);
         settled++;
       } else {
-        console.warn(
-          `[GRAINE] owed purge of community ${workspaceId.slice(0, 8)} is still incomplete - kept`
-        );
+        noteForgetRetryFailed(userId, workspaceId);
       }
     } catch (e) {
+      noteForgetRetryFailed(userId, workspaceId);
       console.error(
         `[GRAINE] owed purge of community ${workspaceId.slice(0, 8)} threw - kept: ${String(e)}`
       );
@@ -99,7 +153,11 @@ export async function settleOwedCommunityForgets(): Promise<number> {
   return settled;
 }
 
-/** The purge itself, with a runtime in place. `complete` is false when the durable delete failed. */
+/**
+ * The purge itself, with a runtime in place. `complete` is false when the seed rows could not be
+ * read or deleted: the in-memory maps and the native mirror are then cleared by community from what
+ * this tab knows, but the mirror's other channels cannot be named, so the debt stays.
+ */
 async function purgeWithRuntime(
   workspaceId: string
 ): Promise<{ dropped: number; complete: boolean }> {
@@ -137,20 +195,24 @@ async function purgeWithRuntime(
   // native mirror are indexed by, and after the delete there is nothing left to derive them from.
   let sessionIds: string[] = [];
   let channelIds: string[] = [];
+  let complete = true;
   try {
     const held = await storage.getGraineSessionsForWorkspace(workspaceId, deviceKey());
     sessionIds = held.map((session) => session.sessionId);
     channelIds = [...new Set(held.map((session) => session.channelId))];
   } catch (e) {
     // An unreadable store still gets its rows dropped below - the delete is by workspace id, a
-    // clear column, and needs no device key. What is lost is only the list of what to un-cache.
+    // clear column, and needs no device key. What is lost is the list of what to un-cache: the maps
+    // are cleared by community from what this tab knows, but the purge is NOT complete.
+    complete = false;
+    sessionIds = cachedSessionIdsOfWorkspace(workspaceId);
+    channelIds = knownChannelIdsOfWorkspace(workspaceId);
     console.warn(
       `[GRAINE] could not enumerate the seeds of community ${workspaceId.slice(0, 8)} before purging them: ${String(e)}`
     );
   }
 
   let dropped = 0;
-  let complete = true;
   try {
     dropped = await storage.deleteGraineSessionsForWorkspace(workspaceId);
   } catch (e) {

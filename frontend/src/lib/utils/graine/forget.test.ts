@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import type { StoredGraineSession } from '$lib/db/types';
 import { forgetCommunityGraine, settleOwedCommunityForgets } from './forget';
-import { forgetsOwed } from './forgetOwed';
+import {
+  dropForgetsOwedForHeld,
+  forgetRetriesFailed,
+  forgetsOwed,
+  noteForgetOwed,
+} from './forgetOwed';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import {
   cacheGraineSession,
   cachedGraineSession,
@@ -23,6 +29,9 @@ import {
  * Everything here is about residue that NOTHING else would ever come back for: a purge that drops
  * the sidebar entry while leaving key material behind looks complete from every screen in the app.
  */
+
+const tab = vi.hoisted(() => ({ role: 'leader' as string }));
+vi.mock('$lib/mls-client/tabLeader', () => ({ getTabLeadership: () => tab.role }));
 
 const listWorkspaceMembers = vi.fn();
 vi.mock('$lib/services/ChannelService', () => ({
@@ -196,6 +205,8 @@ describe('forgetCommunityGraine', () => {
   });
 });
 
+const none = async () => [] as string[];
+
 describe('a purge that could not finish is owed, then run (G-E10)', () => {
   const runtimeWith = (storage: Record<string, unknown>) =>
     setGraineRuntime({
@@ -211,6 +222,149 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
 
   beforeEach(() => {
     localStorage.clear();
+    tab.role = 'leader';
+  });
+
+  it('never purges a community the server lists as held (a rejoin), and drops its debt', async () => {
+    noteForgetOwed('alice', 'ws-1');
+    noteForgetOwed('alice', 'ws-left');
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 1;
+      },
+    });
+
+    await expect(settleOwedCommunityForgets(async () => ['ws-1'])).resolves.toBe(1);
+
+    // ws-1 was rejoined: its seeds are NOT touched, its debt is gone; ws-left is purged.
+    expect(deleted).toEqual(['ws-left']);
+    expect(forgetsOwed('alice')).toEqual([]);
+    expect(forgetDistributionGroup).not.toHaveBeenCalledWith(workspaceScope('ws-1'));
+  });
+
+  it('purges NOTHING when the membership listing cannot be read, and counts the failed retry', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    noteForgetOwed('alice', 'ws-1');
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 1;
+      },
+    });
+
+    await expect(
+      settleOwedCommunityForgets(async () => {
+        throw new Error('offline');
+      })
+    ).resolves.toBe(0);
+
+    expect(deleted).toEqual([]);
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+    expect(forgetRetriesFailed('alice', 'ws-1')).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('NOT run'));
+  });
+
+  it('a purge whose seed rows could not be read is NOT complete, yet clears the maps by community', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    cacheGraineSession(mkSession());
+    registerChannelWorkspace('chan-1', 'ws-1', false);
+    noteForgetOwed('alice', 'ws-1');
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => {
+        throw new Error('device key is wrong');
+      },
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 2;
+      },
+    });
+
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(0);
+
+    // Cleared WITHOUT the rows, from what this tab knows...
+    expect(cachedGraineSession('s-1')).toBeNull();
+    expect(workspaceForChannel('chan-1')).toBeNull();
+    expect(forgetMirror).toHaveBeenCalledWith('chan-1', 'alice');
+    // ...but the mirror's other channels cannot be named: the debt stays, one retry failed.
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+    expect(forgetRetriesFailed('alice', 'ws-1')).toBe(1);
+  });
+
+  it('a follower tab leaves the debt to the leader', async () => {
+    tab.role = 'follower';
+    noteForgetOwed('alice', 'ws-1');
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 1;
+      },
+    });
+
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(0);
+
+    expect(deleted).toEqual([]);
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+  });
+
+  it('two settles at once run one after the other, never together', async () => {
+    noteForgetOwed('alice', 'ws-1');
+    let inside = 0;
+    let overlapped = false;
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        inside++;
+        if (inside > 1) overlapped = true;
+        await Promise.resolve();
+        deleted.push(workspaceId);
+        inside--;
+        return 1;
+      },
+    });
+
+    const [a, b] = await Promise.all([
+      settleOwedCommunityForgets(none),
+      settleOwedCommunityForgets(none),
+    ]);
+
+    expect(overlapped).toBe(false);
+    // The second run reads the durable record AFTER the first settled it: nothing left.
+    expect([a, b]).toEqual([1, 0]);
+    expect(deleted).toEqual(['ws-1']);
+  });
+
+  it("refuses to purge another account's runtime, and keeps the debt for the account that owes it", async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 1;
+      },
+    });
+
+    await expect(forgetCommunityGraine('ws-1', 'Bob')).resolves.toBe(0);
+
+    expect(deleted).toEqual([]);
+    expect(forgetsOwed('bob')).toEqual(['ws-1']);
+  });
+
+  it('the record key folds the user id case, so a wipe of one spelling reaches the other', () => {
+    noteForgetOwed('Alice', 'ws-1');
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+    expect(ACCOUNT_KEY.graineForgetOwed('Alice')).toBe(ACCOUNT_KEY.graineForgetOwed('alice'));
+  });
+
+  it('a listing or a join that shows the community held drops its debt at once', () => {
+    noteForgetOwed('alice', 'ws-1');
+    noteForgetOwed('alice', 'ws-2');
+    expect(dropForgetsOwedForHeld('alice', ['ws-1', 'ws-3'])).toEqual(['ws-1']);
+    expect(forgetsOwed('alice')).toEqual(['ws-2']);
   });
 
   it('keeps the community for the account when no runtime is wired, and runs it at the next wiring', async () => {
@@ -229,12 +383,12 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
         return 2;
       },
     });
-    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(1);
     expect(deleted).toEqual(['ws-1']);
     expect(forgetDistributionGroup).toHaveBeenCalled();
     expect(forgetsOwed('alice')).toEqual([]);
     // Settled means settled: a second wiring finds nothing to run.
-    await expect(settleOwedCommunityForgets()).resolves.toBe(0);
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(0);
     expect(deleted).toEqual(['ws-1']);
   });
 
@@ -259,7 +413,7 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
     await expect(forgetCommunityGraine('ws-1', 'alice')).resolves.toBe(0);
     expect(forgetsOwed('alice')).toEqual(['ws-1']);
     // Still failing: the debt stays, the settle reports nothing settled.
-    await expect(settleOwedCommunityForgets()).resolves.toBe(0);
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(0);
     expect(forgetsOwed('alice')).toEqual(['ws-1']);
 
     runtimeWith({
@@ -269,7 +423,7 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
         return 2;
       },
     });
-    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(1);
     expect(forgetsOwed('alice')).toEqual([]);
   });
 
@@ -300,7 +454,7 @@ describe('a purge that could not finish is owed, then run (G-E10)', () => {
       },
     });
 
-    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+    await expect(settleOwedCommunityForgets(none)).resolves.toBe(1);
 
     expect(forgetsOwed('alice')).toEqual(['ws-bad']);
     expect(deleted).toEqual(['ws-1']);

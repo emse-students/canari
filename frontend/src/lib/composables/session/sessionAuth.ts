@@ -2728,11 +2728,6 @@ export async function loginImpl(
       userId: ctx.getUserId(),
       mlsService,
     });
-    // Purges the account owed (a community left while no Graine runtime was wired, or whose durable
-    // delete failed): the durable record says what is left, so this runs them and nothing else.
-    settleOwedCommunityForgets().catch((e: unknown) => {
-      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
-    });
     // What a frame arriving on a distribution group MEANS. The MLS layer routes them here and
     // refuses to acknowledge one with no handler wired, so this is the difference between a seed
     // stored and a seed redelivered for ever.
@@ -2940,6 +2935,17 @@ export async function loginImpl(
      * sweep, reconciliation - stays where it was, below the restore, because it reasons about the
      * conversations this device holds and must not run before they are loaded.
      */
+    // THE OWED COMMUNITY PURGES RUN HERE, AWAITED, BEFORE THE GATE OPENS: a purge of a community the
+    // account holds again would erase seeds received after the rejoin, so it runs only while no
+    // inbound frame can store one, and only for communities the server does not list. It never
+    // throws (it keeps a debt it cannot settle); see `settleOwedCommunityForgets`.
+    await settleOwedCommunityForgets(async () =>
+      (await distributionChannels.listUserWorkspaces()).map((ws) => String(ws.id ?? ws._id))
+    ).catch((e: unknown) => {
+      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
+      return 0;
+    });
+    stopIfSignedOut('owed-purges');
     await mlsService.markInboundReady();
     stopIfSignedOut('inbound-ready');
 
