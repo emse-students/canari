@@ -86,8 +86,10 @@ export function createSeenUpToPusher(userId: string, delayMs = 2000) {
     try {
       const stored = await advanceSeenUpTo(value, { leaving });
       sent = Math.max(sent, value);
-      // The server's answer is the truth: a clamped value must not stay in the copy.
-      localStorage.setItem(seenKeyFor(userId), String(stored.seenUpTo));
+      // The server's answer is the truth: a clamped value must not stay in the copy. A date noted
+      // while this request was in flight is newer than the answer and stays (it is still pending).
+      const keep = pending > value ? pending : 0;
+      localStorage.setItem(seenKeyFor(userId), String(Math.max(stored.seenUpTo, keep)));
     } catch (e) {
       Log.w('seenUpTo', 'push failed, kept pending', e);
     }

@@ -85,6 +85,21 @@ describe('seen up to, the device side', () => {
     expect(advanceSeenUpTo).toHaveBeenCalledWith(5, { leaving: false });
   });
 
+  it('does not lower the copy when the answer to an older push arrives after a newer note', async () => {
+    const pusher = createSeenUpToPusher('u1', 1000);
+    let answer: (v: { seenUpTo: number }) => void = () => {};
+    advanceSeenUpTo.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    pusher.note(10);
+    const inFlight = pusher.flush();
+    pusher.note(20);
+    answer({ seenUpTo: 10 });
+    await inFlight;
+    expect(localStorage.getItem(seenKeyFor('u1'))).toBe('20');
+    // The newer date is still pending and goes out next.
+    await pusher.flush();
+    expect(advanceSeenUpTo).toHaveBeenLastCalledWith(20, { leaving: false });
+  });
+
   it('asks a request sent as the page is left to outlive it', async () => {
     const pusher = createSeenUpToPusher('u1', 1000);
     pusher.note(7);
