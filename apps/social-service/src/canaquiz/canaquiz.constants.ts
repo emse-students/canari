@@ -35,7 +35,7 @@ export const CANAQUIZ_SCORED_KINDS = [
   'ordering',
   'slider',
 ] as const;
-export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'slide'] as const;
+export const CANAQUIZ_UNSCORED_KINDS = ['poll', 'word_cloud', 'slide'] as const;
 export const CANAQUIZ_KINDS = [...CANAQUIZ_SCORED_KINDS, ...CANAQUIZ_UNSCORED_KINDS] as const;
 export type CanaquizKind = (typeof CANAQUIZ_KINDS)[number];
 
