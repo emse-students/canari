@@ -35,7 +35,7 @@ describe('authoring a word cloud', () => {
   it('is worth nothing, like a poll', () => {
     expect(() =>
       validateQuestion({ kind: 'word_cloud', prompt: 'Q', points: 1000, config: {} })
-    ).toThrow();
+    ).toThrow(/CanaQuiz refused: points_invalid/);
     expect(isScoredKind('word_cloud')).toBe(false);
   });
 });
