@@ -7389,6 +7389,7 @@ ${rejectionReason}`
     type Step =
       | { kind: 'none'; inFlight: boolean }
       | { kind: 'standby-refused'; associationId: string }
+      | { kind: 'key-held'; associationId: string; at: Date | string | null }
       | {
           kind: 'standby-held';
           associationId: string;
@@ -7467,6 +7468,16 @@ ${rejectionReason}`
         return { kind: 'none', inFlight: n > 0 };
       }
       const [holder] = holders;
+      if (
+        ready &&
+        cause === 'webhook-validated' &&
+        !holder.ready &&
+        holder.cause === 'request-key-invalid'
+      ) {
+        // BUSINESS_VALIDATED answers "is the Business validated", never "is the stored key valid":
+        // it does not clear a key refusal (only a verified key does, `clearKeyRefusalAfterVerifiedKey`).
+        return { kind: 'key-held', associationId: holder.id, at: holder.at };
+      }
       if (!ready && cause === 'request-refused') {
         const back = await this.switchBackOnRefusal(manager, holder, vendorToken, where);
         if (back) return { kind: 'switched-back', holder, ...back };
@@ -7589,6 +7600,19 @@ ${rejectionReason}`
         kind: 'held-by-lydia',
         associationId: step.associationId,
         previousCause: step.cause,
+        previousAt: step.at ? new Date(step.at) : null,
+      };
+    }
+    if (step.kind === 'key-held') {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(step.associationId)}: a BUSINESS_VALIDATED does NOT clear ` +
+          `the refusal of its payment credentials (request-key-invalid) - nothing written (${where}); ` +
+          `a key verified by Lydia clears it`
+      );
+      return {
+        kind: 'held-by-lydia',
+        associationId: step.associationId,
+        previousCause: 'request-key-invalid',
         previousAt: step.at ? new Date(step.at) : null,
       };
     }
@@ -8038,6 +8062,45 @@ ${rejectionReason}`
       this.logger.error(
         `${LYDIA_READINESS_LOG_TAG} revert after ${cause} (${ref.path} ${sanitizeLog(ref.id ?? '')}) ` +
           `FAILED - the holder still reads ready: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Clears a refusal of an association's payment credentials once Lydia accepted a NEW key for its
+   * ACTIVE Business (an admin's replace, checked by core before it is stored): the one event that
+   * answers "is the stored key valid". Only a holder that is not ready with the cause
+   * `request-key-invalid` changes; any other state, and a pending or retired Business (whose token
+   * is not the active one), writes nothing - never a bridge switch. Marks it ready by `admin` with
+   * the acting admin, so the ordinary transition runs (products released, managers told). Never
+   * throws: the key is stored, and a failure here is an ERROR line.
+   */
+  async clearKeyRefusalAfterVerifiedKey(vendorToken: string, actor: string): Promise<boolean> {
+    this.logger.debug(
+      `${LYDIA_READINESS_LOG_TAG} verified key saved: looking for a key refusal to clear`
+    );
+    try {
+      const rows: Array<{ id: string }> = await this.assoRepo.query(
+        `SELECT id FROM associations
+          WHERE "lydiaAccountId" = $1 AND "lydiaOnboardingComplete" = false
+            AND "lydiaReadinessCause" = 'request-key-invalid'`,
+        [vendorToken]
+      );
+      if (rows.length !== 1) return false;
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(rows[0].id)}: a key Lydia accepted clears ` +
+          `its request-key-invalid refusal`
+      );
+      const outcome = await this.setLydiaReadiness(vendorToken, true, 'admin', {
+        path: 'admin',
+        actor,
+      });
+      return outcome.kind === 'transitioned';
+    } catch (err: unknown) {
+      this.logger.error(
+        `${LYDIA_READINESS_LOG_TAG} clearing a key refusal after a verified key FAILED - the holder ` +
+          `still reads not ready: ${err instanceof Error ? err.message : String(err)}`
       );
       return false;
     }

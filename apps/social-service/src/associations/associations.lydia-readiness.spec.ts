@@ -320,6 +320,41 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(notifier.tell).not.toHaveBeenCalled();
   });
 
+  it('a BUSINESS_VALIDATED never clears a key refusal: held, nothing written, nobody told', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update, notifier } = makeReadiness(row);
+    const outcome = await service.setLydiaReadiness(VENDOR, true, 'webhook-validated', {
+      path: 'webhook',
+    });
+    expect(outcome).toMatchObject({ kind: 'held-by-lydia', previousCause: 'request-key-invalid' });
+    expect(row).toMatchObject({ ready: false, cause: 'request-key-invalid' });
+    expect(update).not.toHaveBeenCalled();
+    expect(notifier.tell).not.toHaveBeenCalled();
+    expect(logs.warn.join('|')).toContain('does NOT clear');
+  });
+
+  it('a key Lydia accepted clears a key refusal, and only that one', async () => {
+    captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update } = makeReadiness(row);
+    const query = jest.fn(async () =>
+      !row.ready && row.cause === 'request-key-invalid' ? [{ id: HOLDER }] : []
+    );
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(true);
+    expect(row).toMatchObject({ ready: true, cause: 'admin' });
+    expect(update).toHaveBeenCalledWith('release', [HOLDER, CLUB]);
+    // Another refusal (a blocked Business) is not a key's to clear.
+    const blocked: Holder = { id: HOLDER, ready: false, cause: 'request-blocked' };
+    const other = makeReadiness(blocked);
+    (other.service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = jest.fn(
+      async () => (blocked.cause === 'request-key-invalid' ? [{ id: HOLDER }] : [])
+    );
+    expect(await other.service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(blocked.ready).toBe(false);
+  });
+
   it('error 102 on an association an ADMIN marked ready: reverted, managers AND admins told once, the cause and code kept, a replay silent', async () => {
     const logs = captureLogs();
     const row: Holder = { id: HOLDER, ready: true, cause: 'admin' };
@@ -374,7 +409,7 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(saved).toHaveLength(0);
   });
 
-  it.each(['request-refused', 'request-blocked', 'request-key-invalid'])(
+  it.each(['request-refused', 'request-blocked'])(
     'an unsigned VALIDATED CLEARS %s (owner, 2026-12-10): a transition, a WARN naming the earlier cause, managers told nothing',
     async (cause) => {
       const logs = captureLogs();
