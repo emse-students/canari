@@ -334,6 +334,47 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(logs.warn.join('|')).toContain('does NOT clear');
   });
 
+  it('a verified key finding the cause moved to request-blocked before the write clears NOTHING', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update, notifier } = makeReadiness(row);
+    // The unlocked read still saw the key refusal; a 2701 lands before the locked write.
+    const query = jest.fn(async () => {
+      row.cause = 'request-blocked';
+      return [{ id: HOLDER }];
+    });
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(row).toMatchObject({ ready: false, cause: 'request-blocked' });
+    expect(update).not.toHaveBeenCalled();
+    expect(notifier.tell).not.toHaveBeenCalled();
+    expect(logs.warn.join('|')).toContain('cause moved to request-blocked');
+  });
+
+  it('the clear reads only an active not-ready holder with the key refusal, journals it as a verified key, and accuses a duplicate holder', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, manager } = makeReadiness(row);
+    const query = jest.fn(async () => [{ id: HOLDER }]);
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(true);
+    const sql = String((query.mock.calls[0] as unknown[])[0]);
+    expect(sql).toContain('"lydiaOnboardingComplete" = false');
+    expect(sql).toContain(`"lydiaReadinessCause" = 'request-key-invalid'`);
+    const journal = manager.query.mock.calls.find(([s]) =>
+      String(s).startsWith('INSERT INTO lydia_account_events')
+    );
+    expect(journal?.[1]).toEqual(
+      expect.arrayContaining(['manual-validation', 'key verified by Lydia'])
+    );
+    // Two holders of one token: nothing is cleared, and it is said.
+    query.mockResolvedValueOnce([{ id: HOLDER }, { id: 'other' }]);
+    row.ready = false;
+    row.cause = 'request-key-invalid';
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(logs.warn.join('|')).toContain('2 associations hold ONE vendor token');
+  });
+
   it('a key Lydia accepted clears a key refusal, and only that one', async () => {
     captureLogs();
     const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };

@@ -639,6 +639,9 @@ export const LYDIA_CASHIER_PHONE_PURPOSE = 'lydia-cashier-phone/v1';
 /** What a cashier phone must look like when stored: E.164, no French trunk `0`, as core-service validated it. */
 const E164_RE = /^\+(?!330)[1-9]\d{7,14}$/;
 
+/** The journal sentence of a readiness change that a key Lydia accepted made (display only). */
+export const LYDIA_KEY_VERIFIED_SENTENCE = 'key verified by Lydia';
+
 /** Where a readiness change came from, for its log line. */
 export interface LydiaReadinessRef {
   /** `shop`, `form`, `form-guest` (a refused request/do), `webhook` or `admin`. */
@@ -647,6 +650,12 @@ export interface LydiaReadinessRef {
   id?: string;
   /** The admin's id, for the journal of a manual validation. */
   actor?: string;
+  /**
+   * Set ONLY by a key Lydia accepted (`clearKeyRefusalAfterVerifiedKey`): the change may clear a
+   * `request-key-invalid` refusal and nothing else - checked under the holder's row lock, in the
+   * statement's own transaction - and the journal says the key was verified.
+   */
+  keyVerified?: true;
 }
 
 /** What `setLydiaReadiness` did. */
@@ -7391,6 +7400,12 @@ ${rejectionReason}`
       | { kind: 'standby-refused'; associationId: string }
       | { kind: 'key-held'; associationId: string; at: Date | string | null }
       | {
+          kind: 'cause-moved';
+          associationId: string;
+          cause: LydiaReadinessCause | null;
+          at: Date | string | null;
+        }
+      | {
           kind: 'standby-held';
           associationId: string;
           cause: LydiaReadinessCause;
@@ -7426,7 +7441,7 @@ ${rejectionReason}`
         );
       let holders = await selectHolders();
       let switched: { historicalWasReady: boolean; switchCount: number } | null = null;
-      if (holders.length === 0) {
+      if (holders.length === 0 && !ref.keyVerified) {
         // Not an ACTIVE Business: perhaps the standby of a bridge (lydia-account-bridge.ts).
         const standby = await this.standbyReadinessStep(manager, vendorToken, ready, cause, where);
         if (standby.kind === 'switched') {
@@ -7478,6 +7493,16 @@ ${rejectionReason}`
         // it does not clear a key refusal (only a verified key does, `clearKeyRefusalAfterVerifiedKey`).
         return { kind: 'key-held', associationId: holder.id, at: holder.at };
       }
+      if (ref.keyVerified && (holder.ready || holder.cause !== 'request-key-invalid')) {
+        // The refusal this verified key was to clear is gone (another cause was written between the
+        // caller's read and this lock): a key proves a key, never anything else.
+        return {
+          kind: 'cause-moved',
+          associationId: holder.id,
+          cause: holder.cause,
+          at: holder.at,
+        };
+      }
       if (!ready && cause === 'request-refused') {
         const back = await this.switchBackOnRefusal(manager, holder, vendorToken, where);
         if (back) return { kind: 'switched-back', holder, ...back };
@@ -7520,7 +7545,7 @@ ${rejectionReason}`
                 : 'readiness-refused',
           result: cause,
           code: LYDIA_REFUSAL_CODES[cause] ?? null,
-          sentence: extra.sentence,
+          sentence: ref.keyVerified && ready ? LYDIA_KEY_VERIFIED_SENTENCE : extra.sentence,
           actor: cause === 'admin' ? (ref.actor ?? null) : null,
         });
       if (transitioned || cause === 'admin') await journal({ sentence: storedDetail });
@@ -7598,6 +7623,18 @@ ${rejectionReason}`
       );
       return {
         kind: 'held-by-lydia',
+        associationId: step.associationId,
+        previousCause: step.cause,
+        previousAt: step.at ? new Date(step.at) : null,
+      };
+    }
+    if (step.kind === 'cause-moved') {
+      this.logger.warn(
+        `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(step.associationId)}: a verified key found the ` +
+          `cause moved to ${step.cause ?? 'none'} before it could clear the key refusal - nothing written`
+      );
+      return {
+        kind: 'replay',
         associationId: step.associationId,
         previousCause: step.cause,
         previousAt: step.at ? new Date(step.at) : null,
@@ -8087,6 +8124,12 @@ ${rejectionReason}`
             AND "lydiaReadinessCause" = 'request-key-invalid'`,
         [vendorToken]
       );
+      if (rows.length > 1) {
+        this.logger.warn(
+          `${LYDIA_READINESS_LOG_TAG} ${rows.length} associations hold ONE vendor token and a key refusal - ` +
+            `nothing cleared (a verified key never guesses its holder)`
+        );
+      }
       if (rows.length !== 1) return false;
       this.logger.warn(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(rows[0].id)}: a key Lydia accepted clears ` +
@@ -8095,6 +8138,7 @@ ${rejectionReason}`
       const outcome = await this.setLydiaReadiness(vendorToken, true, 'admin', {
         path: 'admin',
         actor,
+        keyVerified: true,
       });
       return outcome.kind === 'transitioned';
     } catch (err: unknown) {
