@@ -36,6 +36,7 @@ Windows origin (WebView2). Added with the 1.12.6 work:
   refuses a pre-release version such as `1.12.6-alpha.1`; macOS `dmg`, universal (`aarch64` and
   `x86_64`). macOS is the one `optional` leg (`continue-on-error`), a failure there is shown and does
   not fail the run.
+- **Installers are collected from the top level of each bundler directory, never by a recursive walk** (`.github/scripts/desktop-collect.sh`, `desktop-collect.test.sh`): the AppImage bundler leaves `appimage/tools/linuxdeploy-plugin-appimage.AppImage`, which `v1.12.4-alpha.5` took for a second installer. The refusal of two bundles for one release name stays. Windows installs the prebuilt `wasm-pack.exe` through `scripts/install-wasm-pack.sh` (Git Bash reports `MINGW64_NT`, which the script used to refuse).
 - **The estate is asserted, not assumed.** A downloaded binary cannot be re-pointed, so
   `.github/scripts/native-frontend-env.sh` (the ONE implementation `android.yml`, `ios.yml` and `desktop.yml` all call) writes the frontend `.env` and refuses an alpha that does
   not read dev or a stable that does not read production (the verdict is `lib/backend-url.sh`'s, the

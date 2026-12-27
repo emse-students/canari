@@ -191,25 +191,9 @@ jobs:
             echo "::error::no release bundle directory under frontend/src-tauri/target"
             exit 1
           fi
-          mkdir -p desktop-out
-          count=0
-          while IFS= read -r f; do
-            ext="${f##*.}"
-            case "$f" in *.AppImage) ext=AppImage ;; *-setup.exe) ext=setup.exe ;; esac
-            dest="desktop-out/Canari_${VERSION}_${PLATFORM}.${ext}"
-            if [ -e "$dest" ]; then
-              echo "::error::two bundles map to ${dest} (second: $f): refusing to let the last one win"
-              exit 1
-            fi
-            echo "bundle: $f -> $dest"
-            cp "$f" "$dest"
-            count=$((count + 1))
-          done < <(find "$bundle_root" -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \))
-          if [ "$count" -lt 1 ]; then
-            echo "::error::the build produced no installer (looked for AppImage, deb, setup.exe, dmg under $bundle_root)"
-            exit 1
-          fi
-          echo "collected $count installer(s)"
+          # Only the top level of each bundler directory is an installer (the AppImage bundler's own
+          # tools/ helper is not): the walk and its test are in the script.
+          bash .github/scripts/desktop-collect.sh "$bundle_root" desktop-out "$VERSION" "$PLATFORM"
           # THE CHECKSUMS TRAVEL WITH THE INSTALLERS: an unsigned binary has no publisher to vouch for it,
           # so the digest on the release page is the only thing a user can compare against.
           if command -v sha256sum >/dev/null 2>&1; then SUM="sha256sum"; else SUM="shasum -a 256"; fi
