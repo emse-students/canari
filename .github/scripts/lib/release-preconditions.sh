@@ -66,17 +66,19 @@ kind_ships_production() {
 # IS A SERVER-ONLY RELEASE ALLOWED TO TAKE THIS NUMBER? Gate 2's question for `vX.Y.Z-server.N`.
 #
 # It ships the servers of X.Y.Z's latest pre-release, so it makes sense only while X.Y.Z is still on
-# its way: once the stable `vX.Y.Z` exists, production already runs that tree or a newer one and
-# this would put OLDER code back. And N must rise, because production's images are tagged by the
+# its way: once the stable `vX.Y.Z` exists - or a HIGHER stable does, which makes X.Y.Z an abandoned
+# version whose alphas were never shipped - production already runs a newer tree and this would put
+# OLDER code back, on a database a newer release already migrated forward. And N must rise, because production's images are tagged by the
 # release's tag and a rerun of a lower number would move them back.
 #
 # args:   <version being released>   stdin: every `v*` tag name, one per line
 # stdout: `current`             the stable of X.Y.Z has not shipped and no higher server release exists
 #         `shipped v<X.Y.Z>`    the stable of this version exists - REFUSE
+#         `behind v<X.Y.Z>`     a HIGHER stable exists, so this version is abandoned - REFUSE
 #         `stale <tag>`         a server release of X.Y.Z with a higher number exists - REFUSE
 #         `undecidable <why>`   no evidence either way, which is not permission
 classify_server_release() {
-  local want="${1#v}" core n tag best=0 best_tag='' have_self=0
+  local want="${1#v}" core n tag best=0 best_tag='' have_self=0 top_stable=''
   local -a tags=()
   if ! [[ "$want" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-server\.([0-9]+)$ ]]; then
     printf 'undecidable %s is not a server-only version\n' "${want:-(empty)}"
@@ -98,6 +100,9 @@ classify_server_release() {
       printf 'shipped v%s\n' "$core"
       return 0
     fi
+    if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      top_stable="$(printf '%s\n%s\n' "$top_stable" "$tag" | sed '/^$/d' | sort -V | tail -1)"
+    fi
     if [[ "$tag" =~ ^v${core//./\.}-server\.([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt "$best" ]; then
       best="${BASH_REMATCH[1]}"
       best_tag="$tag"
@@ -108,11 +113,65 @@ classify_server_release() {
     printf 'undecidable v%s itself is not in the tag list, so the list is incomplete\n' "$want"
     return 0
   fi
-  if [ "$best" -gt "$n" ]; then
+  if [ -n "$top_stable" ] && [ "$(printf 'v%s\n%s\n' "$core" "$top_stable" | sort -V | tail -1)" = "$top_stable" ]; then
+    printf 'behind %s\n' "$top_stable"
+  elif [ "$best" -gt "$n" ]; then
     printf 'stale %s\n' "$best_tag"
   else
     printf 'current\n'
   fi
+}
+
+# MAY A SERVER-ONLY RELEASE BUILD ON WHAT PRODUCTION SERVES? The commit production was built from
+# (`prod-released`'s first parent: the stable's bump commit sits on top of the commit it built) must be
+# an ancestor of the target, or the release would put code OLDER than production's back on a database
+# a newer release migrated forward.
+# args:   <compare status of `{prod parent}...{target}`>
+# stdout: `forward <status>` | `rollback <status>` | `undecidable <why>`
+classify_prod_ancestry() {
+  case "${1-}" in
+    identical|ahead) printf 'forward %s\n' "$1" ;;
+    behind|diverged) printf 'rollback %s\n' "$1" ;;
+    '')              printf 'undecidable status is empty\n' ;;
+    *)               printf 'undecidable unknown status %s\n' "$1" ;;
+  esac
+}
+
+# IS THE DIFF NOTHING BUT IMAGE PINS? (owner, 2026-11-19, decision 16: the scan releases a DIGEST BUMP
+# by itself and "anything larger opens an issue"; a larger change is a stable.) An ALLOWLIST: every
+# changed file is a Dockerfile, a compose file or a workflow, and every changed LINE names a digest
+# (`@sha256:<64 hex>`) or a pinned action (`uses: x@<40 hex>`). An empty diff is not a bump.
+# stdin:  `git diff -U0 <prod parent> <target>`
+# stdout: `pin-only <n files>` | `larger <why>` | `empty`
+classify_pin_only_diff() {
+  local line file='' files=0 changed=0
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      'diff --git '*) file=''; ;;
+      '+++ '*|'--- '*)
+        file="${line#??? }"
+        [ "$file" = '/dev/null' ] && { printf 'larger a file is added or removed\n'; return 0; }
+        file="${file#[ab]/}"
+        case "$file" in
+          *Dockerfile*|*compose*.yml|*compose*.yaml|.github/workflows/*) ;;
+          *) printf 'larger %s is not an image pin file\n' "$file"; return 0 ;;
+        esac
+        ;;
+      '@@'*) ;;
+      '+'*|'-'*)
+        changed=$((changed + 1))
+        if ! [[ "$line" =~ @sha256:[0-9a-f]{64} ]] && ! [[ "$line" =~ uses:.*@[0-9a-f]{40} ]]; then
+          printf 'larger a line of %s changes more than a digest: %s\n' "${file:-?}" "${line:0:80}"
+          return 0
+        fi
+        ;;
+      'index '*|'new file'*|'deleted file'*|'old mode'*|'new mode'*|'similarity'*|'rename '*|'Binary'*)
+        case "$line" in index*) ;; *) printf 'larger %s\n' "$line"; return 0 ;; esac ;;
+    esac
+    case "$line" in '+++ '*) files=$((files + 1)) ;; esac
+  done
+  if [ "$changed" -eq 0 ]; then printf 'empty\n'; else printf 'pin-only %s files\n' "$files"; fi
 }
 
 # THE NEXT SERVER-ONLY TAG FOR A VERSION - the weekly scan's answer to "which tag do I cut?".
@@ -128,6 +187,76 @@ next_server_tag() {
     fi
   done
   printf 'v%s-server.%s\n' "$core" "$((best + 1))"
+}
+
+# THE SERVER-ONLY RELEASE'S OWN QUESTIONS (gate 2's second half and the pin-only gate). Reads VERSION, CORE,
+# TARGET_SHA, REPO and the `ok`/`refuse`/`hint`/`step` of the caller; asks the API through `gh`.
+server_release_gate() {
+  local CORE="${CORE:-${VERSION%%-*}}"
+  local TAGS SERVER_STATE SRV_PROD SRV_PARENT ANCESTRY PIN_VERDICT
+  if TAGS="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)"; then
+    SERVER_STATE="$(printf '%s\n' "$TAGS" | classify_server_release "$VERSION")"
+  else
+    SERVER_STATE="undecidable the tag list could not be read: $(printf '%s' "$TAGS" | tail -3 | tr '\n' ' ')"
+  fi
+  case "$SERVER_STATE" in
+    current)
+      ok "v$CORE is above the latest stable, has not shipped, and no higher server-only number exists for it"
+      ;;
+    'shipped '*)
+      refuse "${SERVER_STATE#shipped } has already been released"
+      hint 'A server-only release ships the servers of the version still on its way. Production runs that'
+      hint 'tree or a newer one, and this would put older code back. Cut the next version'"'"'s pre-release.'
+      ;;
+    'behind '*)
+      refuse "${SERVER_STATE#behind } is a higher stable than v$CORE, so $CORE is an abandoned version"
+      hint 'Its pre-releases were never shipped, and production already runs newer code on a database a newer'
+      hint 'release migrated forward. A server-only release of it would put OLD code back: refused.'
+      ;;
+    'stale '*)
+      refuse "${SERVER_STATE#stale } is newer than $VERSION and has already been released"
+      hint 'A rerun re-reads the same tag and would move production back: cut a NEW tag with a higher number.'
+      ;;
+    *)
+      refuse "could not tell whether this number may be used - ${SERVER_STATE#undecidable }"
+      hint 'An unreadable answer is not permission.'
+      ;;
+  esac
+
+  # AND IT BUILDS ON WHAT PRODUCTION SERVES, AND ITS DIFF IS NOTHING BUT IMAGE PINS (owner, 2026-11-19,
+  # decision 16: the scan releases a digest bump; "anything larger opens an issue", a larger change is a
+  # STABLE). `prod-released` names the stable's bump commit, whose first parent is the commit it built.
+  step 'the server-only release builds on production and ships only image pins'
+  SRV_PROD="$(gh api "repos/$REPO/git/ref/tags/prod-released" --jq '.object.sha' 2>/dev/null)" || SRV_PROD=""
+  SRV_PARENT=""
+  [[ "$SRV_PROD" =~ ^[0-9a-f]{40}$ ]] && { SRV_PARENT="$(gh api "repos/$REPO/commits/$SRV_PROD" --jq '.parents[0].sha // empty' 2>/dev/null)" || SRV_PARENT=""; }
+  [ -n "$SRV_PARENT" ] || SRV_PARENT="$SRV_PROD"
+  if ! [[ "$SRV_PARENT" =~ ^[0-9a-f]{40}$ ]]; then
+    refuse "could not read what production was built from (prod-released: '${SRV_PROD:-nothing}')"
+  else
+    ANCESTRY="$(classify_prod_ancestry "$(gh api "repos/$REPO/compare/$SRV_PARENT...$TARGET_SHA" --jq '.status' 2>/dev/null)")"
+    case "$ANCESTRY" in
+      'forward '*) ok "${TARGET_SHA:0:8} descends from the commit production was built from (${SRV_PARENT:0:8})" ;;
+      'rollback '*)
+        refuse "${TARGET_SHA:0:8} does not descend from ${SRV_PARENT:0:8}, which production was built from (${ANCESTRY#rollback })"
+        hint 'It would put older code back on a database a newer release migrated forward: refused.'
+        ;;
+      *) refuse "could not compare with what production was built from - ${ANCESTRY#undecidable }" ;;
+    esac
+    if git fetch -q --depth 1 origin "$SRV_PARENT" || git rev-parse -q --verify "$SRV_PARENT^{commit}" >/dev/null; then
+      PIN_VERDICT="$(git diff -U0 "$SRV_PARENT" "$TARGET_SHA" | classify_pin_only_diff)"
+      case "$PIN_VERDICT" in
+        'pin-only '*) ok "the diff since production is image pins only (${PIN_VERDICT#pin-only })" ;;
+        *)
+          refuse "the diff since production is not an image-pin bump: ${PIN_VERDICT}"
+          hint 'A server-only release ships a digest bump and nothing larger (owner, 2026-11-19, decision 16): a'
+          hint 'larger change - code, a migration, the web bundle - is a STABLE, with its stores and its readings.'
+          ;;
+      esac
+    else
+      refuse "could not fetch ${SRV_PARENT:0:8} to read the diff since production"
+    fi
+  fi
 }
 
 # HAS THE DEV ESTATE ALREADY SERVED THE COMMIT THIS RELEASE WOULD PUT IN PRODUCTION?

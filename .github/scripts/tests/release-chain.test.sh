@@ -1073,10 +1073,29 @@ else
   fail 'serve-prod-server is missing or no longer gated on the server-only kind'
 fi
 SD_BLOCK="$(sed -n '/^  serve-dev:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
-if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -q "kind == 'prerelease' && 'dev'" "$RY"; then
-  pass 'dev and the dev build follow kind == prerelease, so a server-only release builds the PRODUCTION estate and never serves dev'
+if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -qF "(needs.preflight.outputs.kind == 'stable' || needs.preflight.outputs.kind == 'server') && 'production' || 'dev'" "$RY"; then
+  pass 'dev serves only an alpha, and the estate reads production for a stable OR a server-only release, so a server-only release builds the PRODUCTION estate and never serves dev'
 else
   fail 'the dev estate or the dev build would take a server-only release'
+fi
+# THE OUTPUT EVERY JOB READS: without the `kind=` line every `kind == ...` condition is false and a release does nothing.
+# shellcheck disable=SC2016  # the pattern is the workflow's own text, not an expansion
+if grep -qF 'echo "kind=${KIND_VERDICT%% *}"' "$RY"; then
+  pass 'the resolve step writes the kind= output the conditions read'
+else
+  fail 'the resolve step no longer writes kind= - every kind == condition would be false'
+fi
+SH_BLOCK="$(sed -n '/^  shipped:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF 'needs: [preflight, bump, serve-prod, serve-prod-server]' <<<"$SH_BLOCK" && grep -qF "kind == 'server'" <<<"$SH_BLOCK"; then
+  pass 'the shipped check reads production marker for a server-only release too'
+else
+  fail 'a server-only release that did not reach production would report success'
+fi
+# shellcheck disable=SC2016
+if grep -qF 'kind_ships_production "$(release_kind "$RELEASE_TAG")"' "$RY" && ! grep -q "contains(.*'-server.')" "$RY"; then
+  pass 'the Lydia check reads the classified kind, not a string match'
+else
+  fail 'the Lydia check matches a string again'
 fi
 BUMP_BLOCK="$(sed -n '/^  bump:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
 if [ "$(grep -cF "        if: \${{ needs.preflight.outputs.kind != 'server' }}" <<<"$BUMP_BLOCK")" -eq 2 ] \

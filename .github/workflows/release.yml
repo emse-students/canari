@@ -129,12 +129,20 @@ jobs:
       # where nothing has been published yet: production accepts exactly `production`
       # (infrastructure/deploy/render-env.sh, user 2026-10-23). The value is never printed.
       - name: Production names the real Lydia
-        if: ${{ !contains(github.event.release.tag_name || inputs.version, '-') || contains(github.event.release.tag_name || inputs.version, '-server.') }}
         env:
           LYDIA_ENV: ${{ secrets.LYDIA_ENV }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
         run: |
+          set -euo pipefail
+          # The CLASSIFIED kind, never a string match: the stable and the server-only release deploy production.
+          # shellcheck source=/dev/null
+          source .github/scripts/lib/release-preconditions.sh
+          if ! kind_ships_production "$(release_kind "$RELEASE_TAG")"; then
+            echo "$RELEASE_TAG does not deploy production; LYDIA_ENV is not asked."
+            exit 0
+          fi
           if [ "${LYDIA_ENV:-}" != 'production' ]; then
-            echo "::error::The GitHub secret LYDIA_ENV is not exactly 'production' (unset, or another word). A stable deploys production, whose render accepts only 'production'; set the secret before tagging, or the deploy would fail AFTER the stores took the version."
+            echo "::error::The GitHub secret LYDIA_ENV is not exactly 'production' (unset, or another word). A stable or server-only release deploys production, whose render accepts only 'production'; set the secret before tagging, or the deploy would fail AFTER the stores took the version."
             exit 1
           fi
 
@@ -368,15 +376,26 @@ jobs:
       # A SERVER-ONLY RELEASE BUMPS NOTHING (2026-12-26): no manifest, no store build number, no
       # changelog, no release branch. The commit every arm builds is the one the preflight approved,
       # which is exactly its latest pre-release's commit.
-      - name: A server-only release writes no version
+      - name: A server-only release writes no version, and builds the commit dev served
         id: nobump
         if: ${{ needs.preflight.outputs.kind == 'server' }}
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
           TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
         run: |
           set -euo pipefail
-          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
-          echo "server-only release: nothing is bumped, every arm builds ${TARGET_SHA:0:8}"
+          # THE COMMIT DEV SERVED IS THE ALPHA'S BUMP COMMIT (on release/vX.Y.Z), not the tag's commit the
+          # preflight approved: they differ by the manifests' version. Production builds what dev served,
+          # asserted rather than assumed: the marker's commit must be a child of the approved commit.
+          DEV_SHA="$(gh api "repos/$REPO/git/ref/tags/dev-deployed" --jq '.object.sha')"
+          PARENT="$(gh api "repos/$REPO/commits/$DEV_SHA" --jq '.parents[0].sha // empty')"
+          if [ "$DEV_SHA" != "$TARGET_SHA" ] && [ "$PARENT" != "$TARGET_SHA" ]; then
+            echo "::error::dev serves ${DEV_SHA:0:8}, which is neither ${TARGET_SHA:0:8} nor its bump commit: dev has not served the latest pre-release as it stands, so production is not given a tree dev did not run."
+            exit 1
+          fi
+          echo "sha=$DEV_SHA" >> "$GITHUB_OUTPUT"
+          echo "server-only release: nothing is bumped, every arm builds ${DEV_SHA:0:8}, the commit dev served"
 
       - name: Bump every manifest, both store build numbers, and the changelog
         if: ${{ needs.preflight.outputs.kind != 'server' }}
@@ -551,7 +570,7 @@ jobs:
       version: ${{ needs.preflight.outputs.version }}
       # THE ONE PLACE THE RELEASE KIND BECOMES AN ESTATE NAME. Everything downstream reads the name.
       # A server-only release is a PRODUCTION build (it carries the pre-release bit, but not the estate).
-      estate: ${{ needs.preflight.outputs.kind == 'prerelease' && 'dev' || 'production' }}
+      estate: ${{ (needs.preflight.outputs.kind == 'stable' || needs.preflight.outputs.kind == 'server') && 'production' || 'dev' }}
     secrets: inherit
 
   # `vars.DEV_ENVIRONMENT_ENABLED` IS READ HERE AND NOWHERE ELSE. It used to be one clause of a
@@ -639,10 +658,11 @@ jobs:
   # one kind that waits for no store: there is none. The stable's arm keeps its success dependency on
   # both stores, and this one exists so that dependency never has to be waived with a status function.
   # Exactly one of the two runs; the other is one skipped row. What protects production is the preflight
-  # (CI green on the commit, dev has served it, no held migration, no advisory) and the deploy itself:
-  # `deploy-environment.sh` replaces one service at a time and puts the previous container back in
-  # rotation when its health check fails, the MiConnect steps refuse before any service moves, and
-  # `prod-released` moves only after every step, so a rerun of the previous stable IS the rollback.
+  # (CI green on the commit, dev has served it, no held migration, no advisory, a diff of image pins and
+  # nothing else) and the deploy itself: `deploy-environment.sh` replaces one service at a time and puts the
+  # previous container back in rotation when its health check fails, the MiConnect steps refuse before any
+  # service moves, and `prod-released` moves only after every step. THERE IS NO RELEASE-LEVEL ROLLBACK: a
+  # rerun of the previous stable would re-run the store arms, which refuse a lower build number.
   serve-prod-server:
     name: Production estate (server-only)
     needs: [preflight, bump, build]
@@ -804,11 +824,11 @@ jobs:
   # This job depends on nothing and gates nothing - it only refuses to let the run report success
   # for a release production never received.
   #
-  # STABLES ONLY: a pre-release has no production estate, so there is no marker to move.
+  # STABLES AND SERVER-ONLY RELEASES: a pre-release has no production estate, so there is no marker to move.
   shipped:
     name: Did it reach production
-    needs: [preflight, bump, serve-prod]
-    if: always() && needs.preflight.outputs.prerelease == 'false'
+    needs: [preflight, bump, serve-prod, serve-prod-server]
+    if: always() && (needs.preflight.outputs.kind == 'stable' || needs.preflight.outputs.kind == 'server')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -826,5 +846,7 @@ jobs:
           REPO: ${{ github.repository }}
           RELEASED_SHA: ${{ needs.bump.outputs.sha }}
           VERSION: ${{ needs.preflight.outputs.version }}
-          ESTATE_RESULT: ${{ needs.serve-prod.result }}
+          # A server-only release's estate is the other call of the same library: either way the MARKER is
+          # what is read, and it must have reached the released commit.
+          ESTATE_RESULT: ${{ needs.preflight.outputs.kind == 'server' && needs.serve-prod-server.result || needs.serve-prod.result }}
         run: bash .github/scripts/release-shipped.sh

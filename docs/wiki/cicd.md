@@ -3887,10 +3887,12 @@ entry says so. The server-only release kind and the trigger from a finding to it
 
 ### Server-only releases, `vX.Y.Z-server.N` (2026-12-26)
 
-**What it is.** A third release kind for a change that touches no client: a digest bump of a server
-image. It deploys production's servers from X.Y.Z's latest pre-release commit, with **no store build, no
-version bump, no `store/whats-new.txt`, no release branch and no landing on `main`**. The owner allowed
-the change to `release_kind()` and `release-preflight.sh` for this chantier (2026-12-26).
+**What it is.** A third release kind for ONE change: a digest bump of a server image (owner decision 16,
+[2026-11-19](decisions/owner-decisions-of-2026-11-19.md): the scan releases a digest bump by itself and
+"anything larger opens an issue"). It deploys production's servers from X.Y.Z's latest pre-release
+commit, with **no store build, no version bump, no `store/whats-new.txt`, no release branch and no
+landing on `main`**. The owner allowed the change to `release_kind()` and `release-preflight.sh` for this
+chantier (2026-12-26). **A larger change is a stable**: the preflight refuses it, the scan opens an issue.
 
 **How it fits the hyphen rule.** The hyphen still means "not a stable": no store receives it. The exact
 shape `-server.<digits>` is carved out of the generic label BEFORE the pre-release branch, so
@@ -3899,36 +3901,44 @@ server tag. `latest_prerelease_tag` skips server tags, otherwise one would be ta
 CLAUDE.md's definition stands: a stable is the tag with no hyphen.
 
 **How to cut one.** `gh release create vX.Y.Z-server.N --prerelease --target <latest alpha's commit>
---generate-notes`, where X.Y.Z is the newest version with a pre-release and no stable. It is published
-FLAGGED as a pre-release (GitHub's "latest" stays the stable; the `released` event is refused for this
-kind) and the target is the same assertion as a stable's: the workflow files run from the tag's commit.
+--generate-notes`, X.Y.Z being a version ABOVE the latest stable. It is published FLAGGED as a
+pre-release (GitHub's "latest" stays the stable; the `released` event is refused for this kind) and the
+target is the same assertion as a stable's: the workflow files run from the tag's commit.
 
-**Which of the nine gates apply.** 1 version (the shape), 2 on `main` plus its own currency (the
-stable of X.Y.Z has not shipped, no higher `-server.M` exists: `classify_server_release`), 3 `CI passed`
-on the commit, 4 exactly the latest pre-release's commit, tag published on it, **dev has served it**
-(the same classifiers as a stable), 6 held migrations, 7 advisories, 8 MiConnect's pin. **5 (release
-notes) and 9 (readings) are stable-only**: no store, no new version. `kind_ships_production()` is the one
-statement of which kinds production's gates ask.
+**The gates.** 1 version (the shape), 2 on `main` plus the server gate (`server_release_gate`):
+X.Y.Z is above the latest stable (a lower one is an ABANDONED version whose alphas were never shipped),
+its stable has not shipped, no higher `-server.M` exists; the target descends from the commit
+`prod-released` was built from (its first parent: the stable's bump commit sits on top of it), and
+**`git diff -U0` from that commit is image pins only** (`classify_pin_only_diff`: Dockerfile, compose or
+workflow files, every changed line naming an `@sha256:` digest or a pinned action). 3 `CI passed`, 4 the
+exact latest pre-release commit, the tag published on it, **dev has served it**, 6 held migrations, 7
+advisories, 8 MiConnect's pin. **5 (notes) and 9 (readings) are stable-only**: no store, no new version,
+and gate 9 stays consistent because the diff cannot carry a reading. `kind_ships_production()` states which
+kinds the production gates ask. A diff against the stable's own build commit is pin-only only while
+nothing else merged since: in practice right after a stable or a previous server release.
 
 **What runs.** `release.yml` resolves the kind once (`kind` output). The bump job writes nothing and hands
-down the approved commit; `android` and `ios` are skipped; `build` builds the PRODUCTION estate (the
-pre-release bit stays true, so notes and the stable-only jobs leave it alone); `serve-prod-server` calls
-`serve-prod.yml`, the library the stable uses, behind the build alone. The deploy is the stable's:
-rolling replacement, the previous container back in rotation when a health check fails,
-`prod-released` moved last, so a rerun of the previous stable is the rollback. **Honest limit: every
-service shares one image tag, so the web bundle and SSR of that pre-release commit reach production
-too.** A strictly server-only tree (the stable's own commit plus the bump) needs a hotfix branch flow
-that does not exist; the commit is a pre-release dev already serves, and a web bundle one pre-release
-ahead is the cost.
+down **the commit dev served** (the `dev-deployed` marker, asserted to be the approved alpha commit or its
+bump commit), so production builds the tree dev ran; `android` and `ios` are skipped; `build` builds the
+PRODUCTION estate; `serve-prod-server` calls `serve-prod.yml` behind the build alone (the stable's
+`serve-prod` keeps its success dependency on both stores, no `always()`); `shipped` reads the
+`prod-released` marker for it too. The deploy is the stable's: rolling replacement, a service whose health
+check fails keeps the previous container in rotation, `prod-released` moves last. **There is NO
+release-level rollback**: re-running the previous stable would re-run the store arms, which refuse a lower
+build number, so a failed server release is answered by a corrected one. `/api/version` reports the
+pre-release dev served (its bumped manifests). Every service shares one image tag, so the web bundle and SSR
+are rebuilt from that same commit; with a pin-only diff since production they are production's own code.
 
 **The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`) runs
-`server-release-trigger.sh` on the findings: due when the vulnerable digest is gone from `main` AND from
-the latest pre-release (until a pre-release carries the bump it WAITS: dev must serve the commit).
-Switch `SERVER_RELEASE_AUTO_TRIGGER=true` (repository variable, the lead's): it mints the App token
-(a release made with `GITHUB_TOKEN` raises no `release` event) and publishes. Off, or refused: ONE issue
-"Server-only release due: vX.Y.Z-server.N" with the exact command, refreshed, never doubled.
-`server-release-trigger.test.sh` and the new `release-preflight.test.sh` / `release-chain.test.sh` cases
-hold it.
+`server-release-trigger.sh` on the findings. Due when the vulnerable digest is gone from `main` AND from
+the latest pre-release (until one carries the bump it WAITS: dev must serve the commit), the version is
+above the latest stable, the commit descends from production's build, and the diff is pin-only. Then, with
+the repository variable `SERVER_RELEASE_AUTO_TRIGGER=true`, it mints the App token (a release made with
+`GITHUB_TOKEN` raises no `release` event; an empty token is a failure, never a fallback) and publishes. Off
+or refused: ONE issue "Server-only release due" with the exact command. A larger diff: one issue saying it
+is a stable, never a publication. **Done is `prod-released` containing the commit**, not a tag's existence,
+so a failed release reopens its issue. `server-release-trigger.test.sh` and the `release-preflight.test.sh`
+(classifiers and the gate end to end on a `gh` stub) and `release-chain.test.sh` cases hold it.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 

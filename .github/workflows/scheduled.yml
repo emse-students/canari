@@ -71,7 +71,7 @@ on:
         description: 'Which one to run by hand'
         type: choice
         default: all
-        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, macos-rerun]
+        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images, server-release, macos-rerun]
       upstream_targets:
         description: "upstream only: replace the probed targets (name|url lines) - for a drill; with dry_run unchecked it really opens and closes issues"
         type: string
@@ -1148,7 +1148,7 @@ jobs:
     if: >
       github.event.schedule == '0 4 * * 1' ||
       (github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["all", "deployed-images"]'), inputs.job))
+      contains(fromJSON('["all", "deployed-images", "server-release"]'), inputs.job))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -1242,7 +1242,7 @@ jobs:
       !cancelled() && needs.deployed-images.result == 'success' && (
       github.event.schedule == '0 4 * * 1' ||
       (github.event_name == 'workflow_dispatch' &&
-      contains(fromJSON('["all", "deployed-images"]'), inputs.job)))
+      contains(fromJSON('["all", "deployed-images", "server-release"]'), inputs.job)))
     runs-on: ubuntu-24.04
     # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app

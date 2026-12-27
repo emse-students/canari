@@ -790,6 +790,14 @@ srv 1.2.3-server.1 $'v1.2.3-server.1\nv1.2.3' 'shipped v1.2.3' 'once the stable 
 srv 1.2.3-server.1 $'v1.2.3-alpha.1' 'undecidable v1.2.3-server.1 itself is not in the tag list, so the list is incomplete' 'a list without the release own tag is partial and refused'
 srv 1.2.3-server.1 '' 'undecidable no tag was listed' 'an empty list is refused'
 srv 1.2.3-alpha.1 'v1.2.3-alpha.1' 'undecidable 1.2.3-alpha.1 is not a server-only version' 'an alpha is not asked this question'
+srv 1.1.0-server.1 $'v1.2.2\nv1.1.0-alpha.1\nv1.1.0-server.1' 'behind v1.2.2' 'a version below the latest stable is abandoned and refused'
+pin() { local got; got="$(printf '%b' "$1" | classify_pin_only_diff)"; if [[ "$got" == "$2"* ]]; then pass "$3"; else fail "$3 - expected '$2', got '$got'"; fi; }
+H="diff --git a/x/Dockerfile b/x/Dockerfile\nindex 1..2\n--- a/x/Dockerfile\n+++ b/x/Dockerfile\n@@ -1 +1 @@\n"
+D64="$(printf 'a%.0s' $(seq 64))"
+pin "${H}-FROM i@sha256:$D64\n+FROM i@sha256:${D64//a/b}\n" 'pin-only' 'a digest swap in a Dockerfile is a bump'
+pin "${H}-RUN a\n+RUN b\n" 'larger' 'a changed instruction is larger than a bump'
+pin "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-x\n+y\n" 'larger' 'a source file is not a pin file'
+pin '' 'empty' 'an empty diff is not a bump'
 if [ "$(printf 'v1.2.3-server.1\nv1.2.4-server.7\nv1.2.3-server.2\n' | next_server_tag 1.2.3)" = 'v1.2.3-server.3' ]; then
   pass 'the next number follows the highest of the SAME version'
 else
@@ -804,6 +812,67 @@ for step in 'no advisory touches' 'production MiConnect would take'; do
 done
 CTX="$(grep -A2 -F 'the stable (or server-only release) is its latest' "$PFS")"
 if grep -q 'kind_ships_production' <<<"$CTX"; then pass 'the dev-served gate is asked of a server-only release'; else fail 'a server-only release skips the dev-served gate'; fi
+
+printf '\nthe server-only gate, END TO END on a gh stub and a real repository (the version, the ancestry, the pin-only diff)\n'
+SG="$(mktemp -d)"
+git init -q -b main "$SG/origin"
+for kv in user.email=t@example.invalid user.name=t tag.gpgSign=false commit.gpgSign=false core.autocrlf=false; do git -C "$SG/origin" config "${kv%%=*}" "${kv#*=}"; done
+printf 'FROM img@sha256:%064d\n' 1 >"$SG/origin/Dockerfile.x"
+git -C "$SG/origin" add -A && git -C "$SG/origin" commit -qm built
+SG_BUILT="$(git -C "$SG/origin" rev-parse HEAD)"
+git -C "$SG/origin" checkout -q -b release
+printf '1\n' >"$SG/origin/VERSION" && git -C "$SG/origin" add -A && git -C "$SG/origin" commit -qm bump
+SG_PROD="$(git -C "$SG/origin" rev-parse HEAD)"
+git -C "$SG/origin" checkout -q main
+printf 'FROM img@sha256:%064d\n' 2 >"$SG/origin/Dockerfile.x"
+git -C "$SG/origin" add -A && git -C "$SG/origin" commit -qm pinbump
+SG_PIN="$(git -C "$SG/origin" rev-parse HEAD)"
+printf 'export const x = 1;\n' >"$SG/origin/code.ts"
+git -C "$SG/origin" add -A && git -C "$SG/origin" commit -qm feature
+SG_BIG="$(git -C "$SG/origin" rev-parse HEAD)"
+git clone -q "$SG/origin" "$SG/work" 2>/dev/null
+git -C "$SG/work" fetch -q origin "$SG_PROD" 2>/dev/null
+mkdir -p "$SG/bin"
+cat >"$SG/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+a="$*"
+case "$a" in
+  *matching-refs/tags/v*) cat "$SG_TAGS" ;;
+  *git/ref/tags/prod-released*) printf '%s\n' "$SG_PROD" ;;
+  *"/commits/$SG_PROD"*) printf '%s\n' "$SG_BUILT" ;;
+  */compare/*) printf '%s\n' "$SG_STATUS" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$SG/bin/gh"
+sgate() { # <version> <target> <compare status> <tags, newline separated>
+  printf '%s\n' "$4" >"$SG/tags"
+  SG_OUT="$(
+    cd "$SG/work" || exit 1
+    FAILED=0
+    step() { printf 'STEP %s\n' "$1"; }
+    ok() { printf 'OK %s\n' "$1"; }
+    refuse() { FAILED=1; printf 'REFUSE %s\n' "$1"; }
+    hint() { :; }
+    export PATH="$SG/bin:$PATH" SG_TAGS="$SG/tags" SG_PROD SG_BUILT SG_STATUS="$3"
+    REPO=x/y VERSION="$1" CORE="${1%%-*}" TARGET_SHA="$2" server_release_gate
+    printf 'FAILED=%s\n' "$FAILED"
+  )"
+}
+TAGS_OK=$'v1.2.2\nv1.2.3-alpha.1\nv1.2.3-server.1'
+sgate 1.2.3-server.1 "$SG_PIN" ahead "$TAGS_OK"
+if grep -qx 'FAILED=0' <<<"$SG_OUT" && grep -qF 'image pins only' <<<"$SG_OUT"; then pass 'a pin-only bump on production passes the server gate'; else fail "pin bump refused: $SG_OUT"; fi
+sgate 1.2.3-server.1 "$SG_BIG" ahead "$TAGS_OK"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'not an image-pin bump' <<<"$SG_OUT"; then pass 'a larger diff is refused: a larger change is a stable'; else fail "larger diff passed: $SG_OUT"; fi
+sgate 1.1.0-server.1 "$SG_PIN" ahead $'v1.2.2\nv1.1.0-alpha.1\nv1.1.0-server.1'
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'abandoned version' <<<"$SG_OUT"; then pass 'a version below the latest stable is refused as abandoned'; else fail "abandoned version passed: $SG_OUT"; fi
+sgate 1.2.3-server.1 "$SG_PIN" diverged "$TAGS_OK"
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'does not descend' <<<"$SG_OUT"; then pass 'a commit that does not descend from what production was built from is refused'; else fail "rollback passed: $SG_OUT"; fi
+sgate 1.2.3-server.1 "$SG_PIN" ahead $'v1.2.3\nv1.2.3-server.1'
+if grep -qx 'FAILED=1' <<<"$SG_OUT" && grep -qF 'already been released' <<<"$SG_OUT"; then pass 'once the stable of the version shipped, the server gate refuses'; else fail "shipped passed: $SG_OUT"; fi
+sgate 1.2.3-server.1 "$SG_PIN" ahead ''
+if grep -qx 'FAILED=1' <<<"$SG_OUT"; then pass 'an unreadable tag list refuses, never permission'; else fail "empty tag list passed: $SG_OUT"; fi
+rm -rf "$SG"
 
 printf '\n'
 if [ "$FAIL" -ne 0 ]; then

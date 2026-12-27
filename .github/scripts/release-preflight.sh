@@ -9,7 +9,8 @@
 # the same mechanism, used on purpose.
 #
 # A SERVER-ONLY RELEASE (`vX.Y.Z-server.N`) answers 1, 2 (its own currency question), 3, 4, 6, 7 and 8; 5 and 9 are
-# stable-only because no store and no new version is involved (docs/wiki/cicd.md, server-only releases).
+# stable-only because no store and no new version is involved; a server-only release must also build on
+# production and differ from it by image pins alone (owner decision 16, 2026-11-19) (docs/wiki/cicd.md, server-only releases).
 #
 # THE NINE QUESTIONS, in the order that makes a refusal cheapest to read:
 #
@@ -125,32 +126,10 @@ case "$ON_MAIN" in
     ;;
 esac
 
-# Gate 2's second question, server-only releases (2026-12-26): its stable has not shipped and its number rises.
-if [ "$KIND" = 'server' ]; then
-  if TAGS="$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref | sub("^refs/tags/"; "")' 2>&1)"; then
-    SERVER_STATE="$(printf '%s\n' "$TAGS" | classify_server_release "$VERSION")"
-  else
-    SERVER_STATE="undecidable the tag list could not be read: $(printf '%s' "$TAGS" | tail -3 | tr '\n' ' ')"
-  fi
-  case "$SERVER_STATE" in
-    current)
-      ok "v$CORE has not shipped and no higher server-only number exists for it"
-      ;;
-    'shipped '*)
-      refuse "${SERVER_STATE#shipped } has already been released"
-      hint 'A server-only release ships the servers of the version still on its way. Production runs that'
-      hint 'tree or a newer one, and this would put older code back. Cut the next version'"'"'s pre-release.'
-      ;;
-    'stale '*)
-      refuse "${SERVER_STATE#stale } is newer than $VERSION and has already been released"
-      hint 'A rerun re-reads the same tag and would move production back: cut a NEW tag with a higher number.'
-      ;;
-    *)
-      refuse "could not tell whether this number may be used - ${SERVER_STATE#undecidable }"
-      hint 'An unreadable answer is not permission.'
-      ;;
-  esac
-fi
+# Gate 2's second question, server-only releases (2026-12-26): its stable has not shipped, no higher stable
+# exists, its number rises, it builds on what production serves and its diff is image pins alone.
+# `server_release_gate` (lib/release-preconditions.sh) carries it, so the test can run it on a `gh` stub.
+[ "$KIND" = 'server' ] && server_release_gate
 
 # Gate 2's second question, pre-releases only: nothing newer has already shipped. The `main still
 # points at it` half used to refuse a stale pre-release by accident; `classify_prerelease_currency`
