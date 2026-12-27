@@ -35,7 +35,6 @@ mail sign-in's prefill.
    mailbox reads as a refused password (the remembered one forgotten, nothing said about the closure).
    The reading: one `AuthRequest` for an address on `etu.emse.fr` that has no mailbox, its fault code
    re-designed on a fact that does separate the two (a pull request, not a note). **The decisive line is built** (2026-12-25): the in-app log says `the AuthRequest was answered <code> (<kind>)` ([procedure](../mail-client-transport.md#d7---the-typed-errors)); what is left is the single sign-in.
-   re-designed on a fact that does separate the two (a pull request, not a note).
 
 The production reading closes the entry (production access: the lead).
 
@@ -51,6 +50,8 @@ no new-mail notification for a reaction (page and Android native watch, [decisio
    `In-Reply-To` for a `header` read, `cd: reaction` for an RFC 9078 part and its content, the French Outlook fallback
    wording (which the banner rule also reads), and the raw-message send keeps `From`, files a Sent copy and keeps the
    RFC 9078 part first; Outlook and Gmail draw the reaction. Until then every failure shows the message as today and logs it.
+The reaction still counting in the server's unread badge and message count is decided: left as is (owner, 2026-12-27,
+[mail-reactions](../mail-reactions.md#the-servers-counts-stay-as-they-are-owner-2026-12-27-laisser-tel-quel)).
 
 Delete this section when the reads above are done.
 
