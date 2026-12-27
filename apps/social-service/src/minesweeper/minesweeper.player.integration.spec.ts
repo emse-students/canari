@@ -75,8 +75,8 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     const log = knownLog(opts.flags ?? false);
     const row = await q(
       `INSERT INTO minesweeper_scores ("challengeId", "userId", "durationMs", "moveCount", "verifiedAt",
-         "guessCount", "flagActions", "flagsPlaced")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+         "guessCount", "flagActions", "flagsPlaced", "bbbv")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [
         challenge.rows[0].id,
         userId,
@@ -86,6 +86,8 @@ maybe('minesweeper player profile against PostgreSQL', () => {
         opts.facts ? 0 : null,
         opts.facts ? (opts.flags ? 3 : 0) : null,
         opts.facts ? (opts.flags ? 2 : 0) : null,
+        // A submit writes the 3BV with the other facts (migration 254): an OLD row has none, and is what the drain fills.
+        opts.facts ? 120 : null,
       ]
     );
     if (opts.replay !== false) {
@@ -129,6 +131,7 @@ maybe('minesweeper player profile against PostgreSQL', () => {
       '217_minesweeper_achievements.sql',
       '221_minesweeper_super8_topgun_catchup.sql',
       '231_minesweeper_flags_placed.sql',
+      '254_minesweeper_loss_summaries.sql',
     ])
       await q(migration(f));
     await createModerationJournal({ query: (sql) => q(sql) });
@@ -249,7 +252,7 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     if (!own.visible) throw new Error('hidden');
     // 2 ranked games lost on top of 4 won: 6 played, 2 lost.
     expect(own).toMatchObject({ won: 4, played: 6, lost: 2 });
-    expect(own.winRate).toBeCloseTo(4 / 6);
+    expect(Object.keys(own)).not.toContain('winRate');
 
     const other = await player.profile('ann', 'bob');
     expect(other).toMatchObject({ visible: true, self: false, won: 4 });

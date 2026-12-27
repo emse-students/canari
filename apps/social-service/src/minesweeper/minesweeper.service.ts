@@ -57,6 +57,7 @@ import {
   watchReveal,
 } from './cheat';
 import { createMoveTally, flagTapShare, tallyMove } from './minesweeper.composition';
+import { threeBv } from './minesweeper.figures';
 import {
   gapShape,
   implausiblePace,
@@ -457,6 +458,7 @@ export class MinesweeperService {
     const watch = createCheatWatch();
     const tally = createMoveTally();
     const achievementTally = createAchievementTally();
+    const facts = { bbbv: null as number | null };
     const result = verifySolve(
       challenge.seed,
       moves,
@@ -469,6 +471,8 @@ export class MinesweeperService {
       // Each reveal is judged on the board as the player saw it: a guess that survives adds its odds (a chord's
       // opened cells included), and every move is tallied for what a hand does besides opening cells.
       (board, move) => {
+        // The board is whole once the first move has placed the mines: measured on the board the second move sees.
+        if (facts.bbbv === null && board.minesPlaced) facts.bbbv = threeBv(board);
         tallyMove(tally, board, move);
         observeAchievementMove(achievementTally, board, move);
         if (move.type === 'reveal') watchReveal(watch, board, move.y * board.width + move.x);
@@ -548,6 +552,8 @@ export class MinesweeperService {
       wrongFlags: achievementTally.wrongFlags,
       allMinesFlagged: allMinesFlagged(achievementTally),
       hasEight: achievementTally.hasEight,
+      // 0 = unmeasurable (a one-move log); NULL stays "not read yet" for the drain.
+      bbbv: facts.bbbv ?? 0,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -555,6 +561,11 @@ export class MinesweeperService {
       await this.challenges.manager.transaction(async (em) => {
         await em.save(MinesweeperChallenge, challenge);
         await em.save(MinesweeperScore, score);
+        // A summary of this challenge (a device that left the game while another won it) would count the game twice
+        // in the player's own totals: the win replaces it, decided by the row, in the same transaction.
+        await em.query(`DELETE FROM minesweeper_loss_summaries WHERE "challengeId" = $1`, [
+          challenge.id,
+        ]);
       });
     } catch (err) {
       // Two devices racing the same win: the unique index on `challengeId` let one in. The loser
@@ -894,6 +905,24 @@ export class MinesweeperService {
   }
 
   /**
+   * The outcome of every STARTED ranked game of an account, oldest first, true for a win: what a streak is read from.
+   * The same started set as `startedChallenges` (an unplayed spare is no game). Only the booleans leave the database, so
+   * the streaks never carry a lost game's content, and a long history costs one narrow read.
+   */
+  async startedOutcomes(userId: string): Promise<boolean[]> {
+    this.logger.debug(`minesweeper started outcomes user=${userId}`);
+    const rows = (await this.challenges.query(
+      `SELECT (status = 'submitted') AS won FROM minesweeper_challenges
+       WHERE "userId" = $1
+         AND (status IN ('played', 'submitted', 'rejected', 'expired')
+              OR (status = 'open' AND "startedAt" < $2))
+       ORDER BY "startedAt" ASC, id ASC`,
+      [userId, STATS_STARTED_CUTOFF]
+    )) as Array<{ won: boolean }>;
+    return rows.map((r) => r.won === true);
+  }
+
+  /**
    * The caller's own ranked record. Only RANKED games are known to the server: a casual game never
    * opens a challenge, so "played" is the challenges ACTUALLY STARTED (`played`, `submitted`,
    * `rejected`, the legacy `expired`, and the `open` rows issued before `STATS_STARTED_CUTOFF`, which
@@ -911,7 +940,6 @@ export class MinesweeperService {
     return {
       played,
       lost: played - won,
-      winRate: played > 0 ? won / played : null,
       ...record,
     };
   }
