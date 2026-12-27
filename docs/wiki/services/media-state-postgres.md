@@ -30,7 +30,7 @@ liveness lock, the session tables and the boot import of a pre-Postgres file.
 | Staged bytes of sessions and chunks | the media object store under `upload-staging/<session>/` |
 | Legacy chunk uploads | `media_upload_sessions` with `part_bytes = 0`, `media_chunk_upload_parts` |
 | Live segments | second Garage node `garage-live`, bucket `canari-live` |
-| Pre-Postgres JSON file `media_meta/media_metadata.json` | volume `media_meta`, mounted read-only; read once at boot, never written |
+| Pre-Postgres JSON file `media_meta/media_metadata.json` | GONE (2026-12-26): no mount, no read, no backup; the `import` mark in `media_index_marks` is checked at boot instead (below) |
 
 An entry stays ONE jsonb document because the service reads and writes whole entries and columns would turn every
 new class into a migration. A NULL `entry` (or `erased_at`) is a REMOVAL, never a deleted row.
@@ -99,24 +99,37 @@ are never in a backup. `GARAGE_LIVE_*` configure it ([lives](lives.md), [live re
 media-service is `overlap`: the new container starts beside the old one, both proxies take the old one out of rotation
 through a side file (`ROTATION_SIDE_SERVICES="call-service media-service"`, rotation `frontend:3011,mesh:3011`, callers on
 `http://mesh:3011`) and it drains (`drainOnSigterm`). `overlap` needs no writable volume: `media_upload_sessions` and
-`live_segments` are not mounted and `media_meta` is `:ro` (`replace-modes.py` accepts a read-only mount of any kind).
+`live_segments` and `media_meta` are not mounted: the service has no volume at all.
 The first deploy from a pre-Postgres build is a stop then a start: `replace_overlap` reads the running container's
 `canari.deploy.replace` label for a service in `HANDOVER_SERVICES`; anything but `overlap` means a build that cannot
 share state, so the service is recreated in place once; every later release overlaps.
 
-**The JSON import.** A file WITHOUT `postgresSeq` was written by a build without Postgres and one judgement decides it
-(`importVerdict`, shared by both stores): the same sha256 as the `import` mark is already imported; no rows after the
-`snapshot` mark means import as truth (rows upserted, unnamed rows removed, both marks written in the same
-transaction as the rows); otherwise rows were committed the file never saw and a base file
-(`media_metadata.postgres.json`) says what the rollback started from, so it is MERGED (only what that build changed; a key
-Postgres removed after the base stays removed; an erased-owner record is never lowered; `reapplyErasures` then re-erases);
-no base means REFUSED, Postgres stays the index, one ERROR with the counts. A file with `postgresSeq`, or an unreadable
-file or base, is never imported (an unreadable one refuses the boot). The file is read-only; nothing writes it.
+**The JSON import is gone (2026-12-26).** Until then a file WITHOUT `postgresSeq` was imported once at boot (judged by
+`importVerdict`, merged against a base file after a rollback). Both estates hold the `import` mark and their index, so the
+import code, the `media_meta` mounts, the `snapshot` mark read and the volume archive in the backup scripts were deleted
+(the `snapshot` row stays in the table, unread). **The gate that replaces it:** `judgeImportMark` (shared by both stores)
+makes the boot REFUSE to start, with `ImportMarkMissingError` naming the fix, when `media_index_marks` has no `import` row:
+this build would otherwise serve an index that never received the legacy file. A BRAND-NEW estate (no legacy file ever) uses the operator's one-shot `bun dist/cli/mark-fresh-index.js`
+(`cli/mark-fresh-index.ts`, `judgeFreshMark`, step in [MIGRATION](../../../infrastructure/MIGRATION.md#5-first-deployment)): it refuses unless the index tables are
+empty and the media bucket is empty (or the operator passes `--acknowledge-bucket-objects=N`, the count it prints), so an
+empty index beside a populated bucket is never accepted silently. **Unindexed objects (what is true).** Nothing deletes
+an object the index does not name AT THE MOMENT it is found: until the reconciler runs it answers 404, and with
+`MEDIA_ORPHAN_RECLAIM_APPLY` on it is re-registered as an ownerless, unclassified, private entry (`orphan-reclaim.ts`),
+kept. But that entry then enters the normal life of an entry: the classification pass decides its class from the rows
+that name it, and the class's idle retention or the public-image and vault reclaim (delete outbox) CAN delete it, so
+with the apply switches on an unindexed object can end up deleted. That is why the command refuses a non-empty bucket
+without the exact count. The local stack and the CI boot have a second way: a fresh start is also allowed
+when the database is EMPTY (no row at all) and `TYPEORM_SYNCHRONIZE=1` (the local stack and the CI boot, never an estate, refused
+next to `NODE_ENV=production`): the boot then writes the mark with the digest `fresh-start`, so the next boot is judged like an
+estate boot. A missing mark over rows is refused even with the flag; a local database from before this change refuses too, and the fix is to wipe the local database volume. The fix on an estate is to run the previous release once
+(it imports and writes the mark) or to restore a database that carries the mark. An older backup archive that still holds
+`media_meta.tar.gz` is tolerated: `restore.sh` and `restore-test.sh` ignore the member and say so in one log line
+([backup](../infrastructure/backup.md)).
 
 ### Boot
 
 `bootMediaIndex` refuses to start when `JWT_SECRET` is unset, builds a pool from `DB_*`, checks that the tables exist
-(refusing and naming the migration file otherwise), imports the file if due, loads every live row. Deployed estates get the
+(refusing and naming the migration file otherwise), refuses a database without the `import` mark (above), loads every live row. Deployed estates get the
 tables from the deploy's migration step, which runs before any service is replaced; locally and in the CI boot
 (`TYPEORM_SYNCHRONIZE=1`) the service applies its own idempotent `src/migrations` files under the same lock.
 

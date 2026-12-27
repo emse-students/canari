@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
 import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
@@ -130,8 +129,6 @@ export type ServerVersionInfo = {
   callRelay: CallRelay;
   livesMode: LivesMode;
   mailMode: MailMode;
-  /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
-  pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
@@ -162,12 +159,6 @@ export type AppVersionCheckResult = {
   livesMode: LivesMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
-  /**
-   * What an MLS push tells Google and Apple (`platform_config.push_mode`); `full` until a server has
-   * said otherwise - the description that never understates what they see. Read by the privacy
-   * policy only: chat-delivery-service enforces the switch on every push.
-   */
-  pushMode: PushMode;
   /** Whether a receive-only drain may defer its MLS checkpoint; `off` until a server has said otherwise. */
   checkpointSkipMode: CheckpointSkipMode;
   /** Whether a call answered on the native ring joins before the app lock; `off` until a server said otherwise. */
@@ -263,16 +254,6 @@ function normalizeMailMode(raw: unknown): MailMode {
 }
 
 /**
- * The push mode a `/api/version` body carries (`push.mode`). ABSENT OR UNKNOWN READS AS `full`: the
- * privacy policy then describes the full payload, which says MORE than the estate may send - a
- * server older than the field, or a value this client does not know, never makes it claim less.
- */
-function normalizePushMode(raw: unknown): PushMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return PUSH_MODES.find((known) => known === mode) ?? 'full';
-}
-
-/**
  * The checkpoint-skip mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is
  * the behaviour every client has always had, so a server that does not publish the switch - or a
  * value this client does not know - can only ever mean today's durability.
@@ -322,7 +303,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     mailMode: normalizeMailMode(obj.mail),
-    pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
     callAnswerUnlockMode: normalizeCallAnswerUnlockMode(obj.callAnswerUnlock),
     presencePost: obj.presencePost === true,
@@ -345,7 +325,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   mail: { mode: MailMode };
-  push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
   callAnswerUnlock: { mode: CallAnswerUnlockMode };
   presencePost: boolean;
@@ -360,7 +339,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     mail: { mode: info.mailMode },
-    push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
     callAnswerUnlock: { mode: info.callAnswerUnlockMode },
     presencePost: info.presencePost,
@@ -489,7 +467,6 @@ export function buildAppVersionCheckResult(
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
-    pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
     callAnswerUnlockMode: serverInfo?.callAnswerUnlockMode ?? 'off',
     presencePost: serverInfo?.presencePost ?? false,

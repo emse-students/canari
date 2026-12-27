@@ -19,6 +19,7 @@ import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
+import { wasResent } from '$lib/utils/stuckReadResend';
 
 /** The rejecters of the GETs parked until the app is back on screen, released at the session teardown. */
 const parkedForScreen = new Set<(reason: Error) => void>();
@@ -73,10 +74,20 @@ async function attempt(
   deadlineMs: number | undefined
 ): Promise<Response> {
   try {
-    return await trackedFetch(fetch, url, init, { deadlineMs });
+    // Only this FIRST attempt may be re-sent when it is proven stuck in the resume window
+    // (`stuckReadResend.ts`), and only with the default deadline: a caller that set its own knows
+    // the route is slow. The retries below are never watched: ONE re-send per logical request.
+    return await trackedFetch(fetch, url, init, {
+      deadlineMs,
+      mayResend: deadlineMs === undefined ? () => !connectivity.isOffline : undefined,
+    });
   } catch (e) {
     const isGet = (init.method ?? 'GET').toUpperCase() === 'GET';
     if (!(e instanceof RequestDeadlineError) || !isGet || connectivity.isOffline) throw e;
+    if (wasResent(e)) {
+      console.warn(`[API] ${e.message} - already re-sent once as a stuck read, no further retry`);
+      throw e;
+    }
     if (isSuspendedFailure(e)) {
       // PARKED BY THE OS, NOT STALLED: a retry now would go into the same freeze. The GET is
       // idempotent, so it is replayed once at the return to screen (immediately when already back).

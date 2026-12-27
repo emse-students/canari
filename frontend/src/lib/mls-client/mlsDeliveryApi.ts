@@ -908,17 +908,17 @@ export const SELF_CONVERSATION_VERSION = 1;
 /**
  * THE DEVICE-COMPOSED PUSH TITLE CAPABILITY this build states on every `register-device` (server
  * migration 243, `key_package."composedTitlesVersion"`): 1 when the native push reader composes
- * `<community> - #<salon>` from the sealed copy of the names on the phone (Android native only; iOS
- * states it with its own reader), 0 otherwise. The server strips the names from a salon push only
+ * `<community> - #<salon>` from the sealed copy of the names on the phone (Android and iOS native: the
+ * Kotlin service, the notification extension and `canari_push.mm`), 0 otherwise. The server strips the names from a salon push only
  * for a device that STATED 1, never by guessing from a version string. Sent as 0 too, so an older
  * build reinstalled on the same id reads 0 again.
  * docs/wiki/protocols/sealed-names-slice-e2-cd.md
  */
-const COMPOSED_TITLES_VERSION_ANDROID_NATIVE = 1;
+const COMPOSED_TITLES_VERSION_NATIVE = 1;
 
-/** The capability a build running on `deviceOs` states: see {@link COMPOSED_TITLES_VERSION_ANDROID_NATIVE}. Native builds only: a web caller passes 0 itself. */
+/** The capability a build running on `deviceOs` states: see {@link COMPOSED_TITLES_VERSION_NATIVE}. Native builds only: a web caller passes 0 itself. */
 export function composedTitlesVersionForNative(deviceOs: string): number {
-  return deviceOs === 'android' ? COMPOSED_TITLES_VERSION_ANDROID_NATIVE : 0;
+  return deviceOs === 'android' || deviceOs === 'ios' ? COMPOSED_TITLES_VERSION_NATIVE : 0;
 }
 
 /**
@@ -2189,7 +2189,7 @@ export class MlsDeliveryApi {
     deviceAppVersion?: string;
     /**
      * The device-composed push title capability this build states (see
-     * {@link COMPOSED_TITLES_VERSION_ANDROID_NATIVE}); REQUIRED so no caller can forget to state 0.
+     * {@link COMPOSED_TITLES_VERSION_NATIVE}); REQUIRED so no caller can forget to state 0.
      */
     composedTitlesVersion: number;
     /**

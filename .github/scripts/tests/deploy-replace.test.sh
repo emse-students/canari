@@ -839,7 +839,9 @@ mesh pinned no -"
       *) return 1 ;;
       esac
     }
-    rotation_subrequest_ports() { echo read >&2; }
+    # The stub drains its stdin like the real reader: the caller pipes the dump into it under pipefail,
+    # and a stub that exits unread lets the writer take SIGPIPE (141) on a loaded runner.
+    rotation_subrequest_ports() { cat >/dev/null; echo read >&2; }
     rotation_reload() { echo "reload:$3:$4"; }
     rotation_apply front plain 2>&1
     rotation_apply front retiring 2>&1

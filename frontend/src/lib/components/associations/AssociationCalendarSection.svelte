@@ -16,7 +16,10 @@
     type AssociationCalendarEvent,
     type AssociationCalendarFeedEvent,
     type AssociationLinkCandidates,
+    type UpdateAssociationCalendarEventPayload,
   } from '$lib/associations/api';
+  import { saveEventEdit } from '$lib/associations/eventEditWritesOwed';
+  import { currentUserId } from '$lib/stores/userState.svelte';
   import {
     buildIcsCalendar,
     downloadTextFile,
@@ -123,6 +126,8 @@
 
   let modalOpen = $state(false);
   let editingId = $state<string | null>(null);
+  /** The update payload the open edit form started from: what an owed edit is diffed against. */
+  let seedUpdate: UpdateAssociationCalendarEventPayload = {};
   let formValues = $state<EventFormValues>(blankEventFormValues());
   let linkCandidates = $state<AssociationLinkCandidates | null>(null);
   /** The poster of the event being edited - its state and its two endpoints, shared with the
@@ -275,6 +280,7 @@
   async function openEdit(ev: AssociationCalendarEvent) {
     editingId = ev.id;
     formValues = eventFormValuesFrom(ev);
+    seedUpdate = toUpdatePayload(formValues, capabilities);
     poster.set(ev.imageUrl ?? null);
     modalOpen = true;
     // D39: the co-organisers' states (accepted / pending / refused) arrive after the form opens; the
@@ -285,7 +291,10 @@
       () => getEventWriteSide(associationId, ev.id),
       () => getParticipationState(ev.id)
     );
-    if (editingId === ev.id) formValues = { ...formValues, ...fields };
+    if (editingId === ev.id) {
+      formValues = { ...formValues, ...fields };
+      seedUpdate = toUpdatePayload(formValues, capabilities);
+    }
     await ensureLinkCandidates();
   }
 
@@ -304,10 +313,13 @@
    */
   async function submitEvent(values: EventFormValues) {
     if (editingId) {
-      await updateAssociationCalendarEvent(
+      await saveEventEdit(
+        currentUserId(),
         associationId,
         editingId,
-        toUpdatePayload(values, capabilities)
+        toUpdatePayload(values, capabilities),
+        seedUpdate,
+        values.title
       );
     } else {
       await createAssociationCalendarEvent(associationId, toCreatePayload(values, capabilities));
