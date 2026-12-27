@@ -22,8 +22,8 @@ package fr.emse.canari.push
  * per quick reply in flight - and a delivery of any other message records nothing.
  *
  * IN MEMORY, ON PURPOSE: the handler and the drains it races live in one process. A process that
- * dies between the enqueue and the decision leaves its banner to the next process (backlog
- * `android-native-and-the-tauri-shell` (its quick-reply section)).
+ * dies between the enqueue and the decision leaves its banner to the next process
+ * (`InFlightReplyStore.sweepAtStart`).
  *
  * No Android import: the JVM test project compiles it.
  */

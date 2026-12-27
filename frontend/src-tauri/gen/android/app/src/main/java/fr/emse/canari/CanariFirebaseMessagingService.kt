@@ -275,6 +275,29 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
+         * THE APP'S OUTBOX TOOK A NATIVE QUICK REPLY OVER (Rust `release_native_reply`, from the page's
+         * adoption of a mirror line, or its finding the line already sent): the pending line the
+         * handler (or a dead handler's sweep) re-posted would stay for good - the drain no longer sees
+         * the id - so the in-flight record is dropped and the line removed, [replyDelivered]'s way: a
+         * takeover is not a read, only that line goes. Returns whether a record was still held (false:
+         * the handler had decided already; the line is cleared all the same). Idempotent.
+         */
+        @JvmStatic
+        fun quickReplyTakenByApp(replyId: String, groupId: String): Boolean {
+            val context = CanariApplication.appContext()
+            if (context == null) {
+                Log.e(TAG, "quickReplyTakenByApp: no Application context - reply id=${replyId.take(8)} not cleared")
+                return false
+            }
+            Log.d(TAG, "quickReplyTakenByApp: reply id=${replyId.take(8)} group=${ConversationRef.of(groupId)}")
+            return InFlightReplyStore.adopted(context, replyId) { clearPendingReplyLine(context, groupId, replyId) }
+        }
+
+        /** Removes the pending line of reply [messageId] from the banner of [groupId] ([replyDelivered]: nothing else goes). */
+        internal fun clearPendingReplyLine(context: Context, groupId: String, messageId: String) =
+            replyDelivered(context, groupId, messageId)
+
+        /**
          * THE REPLIES OF [accountId] NO TAKE CAN SETTLE ANY MORE (Rust `unclaimed_quick_replies`):
          * recorded as handed over and absent from the file, so a page life took each one. Answered as
          * ids, one per line, and NOTHING is drawn here: only the page knows whether it holds the
@@ -1313,7 +1336,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * Called by [drainOutboxBackground] for every entry it delivered - the ONE drain every
          * native send goes through (the quick reply's first try, [OutboxRetryWorker], a push-woken
          * drain, the boot drain), so no delivery path OF A LIVE PROCESS can leave the notice behind
-         * (a process that dies first: backlog `android-native-and-the-tauri-shell` (its quick-reply section)). Only the quick
+         * (a process that dies first: [InFlightReplyStore.sweepAtStart], and the app's own takeover, [quickReplyTakenByApp]). Only the quick
          * reply's FIRST-TRY success treats answering as reading, with its watermark
          * ([CanariNotificationActionReceiver]).
          */
@@ -4482,9 +4505,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val os = if (!PushShowOutcome.readsOs(outcome)) null else try {
                 val manager = known ?: getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val postedOn = channel?.let { id ->
-                    shortcutId?.takeIf { android.os.Build.VERSION.SDK_INT >= 30 }
-                        ?.let { manager.getNotificationChannel(id, it) }
-                        ?: manager.getNotificationChannel(id)
+                    // The guard is written on SDK_INT where the call is, which is what lint reads.
+                    if (shortcutId != null && android.os.Build.VERSION.SDK_INT >= 30) {
+                        manager.getNotificationChannel(id, shortcutId)
+                    } else {
+                        null
+                    } ?: manager.getNotificationChannel(id)
                 }
                 PushShowOutcome.OsState(
                     notificationsEnabled = manager.areNotificationsEnabled(),

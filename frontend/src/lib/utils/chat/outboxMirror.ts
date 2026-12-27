@@ -313,6 +313,36 @@ export async function reconcileOutboxSent(
   }
 }
 
+/**
+ * THE APP'S OUTBOX TOOK A NATIVE LINE OVER: tells the Android side to drop that reply's in-flight
+ * record and to remove the pending ("not sent yet") line its banner may carry (`release_native_reply`,
+ * `InFlightReplyStore`). Without it, a quick reply the handler re-posted as pending while the app was
+ * adopting it stayed "not sent yet" for good: the drain no longer sees the id, and a dead handler's
+ * sweep would draw it again. Called once the line is the page's - adopted into the queue, or found
+ * already sent - never before. A silent line is a control frame (a read mark, a reaction): it never
+ * had a banner line, so nothing is asked. Idempotent natively; a failure is logged and never thrown
+ * (the adoption stands, and the next pass over a line still native asks again).
+ */
+export async function releaseNativeReply(
+  line: Pick<OutboxMirrorEntry, 'id' | 'groupId' | 'silent'>
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  if (line.silent) return;
+  try {
+    const held = await invoke<boolean>('release_native_reply', {
+      replyId: line.id,
+      groupId: line.groupId,
+    });
+    appendLog(
+      `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app - its native pending line cleared (record ${held ? 'was still held' : 'already decided'})`
+    );
+  } catch (e) {
+    appendLog(
+      `[OUTBOX_MIRROR] ${line.id.slice(0, 8)}… taken over by the app but its native pending line was NOT cleared: ${String(e)}`
+    );
+  }
+}
+
 /** A mirror entry turned back into queue state: what to flush, and what to show meanwhile. */
 interface AdoptedMirrorEntry {
   outbox: OutboxEntry;
@@ -515,6 +545,8 @@ export async function adoptOrphanedMirrorEntries(
   const unclaimedNative = mirror.filter((e) => e.id && e.owner !== 'page' && known.has(e.id));
   if (claims && unclaimedNative.length) {
     for (const line of unclaimedNative) claims.hold(line.id);
+    // A page life that adopted these may have died before it told the native side: said again, it is idempotent.
+    for (const line of unclaimedNative) await releaseNativeReply(line);
     appendLog(
       `[OUTBOX_MIRROR] ${unclaimedNative.length} queued entr(y/ies) still native in the mirror - held until claimed`
     );
@@ -562,6 +594,7 @@ export async function adoptOrphanedMirrorEntries(
         `[OUTBOX_MIRROR] Orphan ${orphan.id.slice(0, 8)}… is already sent by its stored row - not adopted, the next write drops it`
       );
       sentNativeLines.add(orphan.id);
+      await releaseNativeReply(orphan);
       continue;
     }
     let rebuilt = adoptMirrorEntry(orphan, userId);
@@ -667,6 +700,7 @@ export async function adoptOrphanedMirrorEntries(
       appendLog(line);
     }
     adopted.push(orphan.id);
+    await releaseNativeReply(orphan);
   }
   appendLog(`[OUTBOX_MIRROR] ${adopted.length}/${orphans.length} orphan entr(y/ies) adopted`);
   return settleWaiting(stillWaiting, adopted);

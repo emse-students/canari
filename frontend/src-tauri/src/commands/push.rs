@@ -2482,6 +2482,60 @@ pub(crate) fn acknowledge_quick_reply(reply_id: String, outcome: String) -> Resu
     }
 }
 
+/// THE APP'S OUTBOX TOOK A NATIVE QUICK REPLY OVER (Android): the page adopted its mirror line, or
+/// found it already sent. The native side then drops the in-flight record of `reply_id` and removes
+/// the pending line its re-post left on the banner of `group_id`
+/// (`CanariFirebaseMessagingService.quickReplyTakenByApp`) - nothing native would ever deliver that
+/// id again, so the line would stay "not sent yet" for good. Idempotent. `true` when a record was
+/// still held; `false` when none was (the handler had decided: the line is cleared all the same), on
+/// a JNI failure (logged), and off Android, where no native side keeps such a record.
+#[tauri::command]
+pub(crate) fn release_native_reply(reply_id: String, group_id: String) -> Result<bool, String> {
+    log::info!(
+        "[QUICK_REPLY] the app took reply {reply_id} over - its native pending line is cleared"
+    );
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::JValue;
+        let held = crate::commands::notifications::with_native_builder(|env, class| {
+            let (id, group) = match (env.new_string(&reply_id), env.new_string(&group_id)) {
+                (Ok(id), Ok(group)) => (id, group),
+                (a, b) => {
+                    log::error!(
+                        "[QUICK_REPLY] new_string failed ({:?}/{:?}) - reply {reply_id} not released",
+                        a.err(),
+                        b.err()
+                    );
+                    return false;
+                }
+            };
+            match env
+                .call_static_method(
+                    class,
+                    "quickReplyTakenByApp",
+                    "(Ljava/lang/String;Ljava/lang/String;)Z",
+                    &[JValue::Object(&id), JValue::Object(&group)],
+                )
+                .and_then(|v| v.z())
+            {
+                Ok(held) => held,
+                Err(e) => {
+                    log::error!(
+                        "[QUICK_REPLY] quickReplyTakenByApp failed: {e} - reply {reply_id} not released"
+                    );
+                    false
+                }
+            }
+        });
+        Ok(held)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = group_id;
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod session_key_tests {
     use super::session_key_of;
@@ -2709,6 +2763,11 @@ mod quick_reply_tests {
             assert_eq!(QuickReplyOutcome::parse(word).map(|o| o as i32), Some(code));
         }
         assert_eq!(QuickReplyOutcome::parse("queued"), None);
+    }
+
+    #[test]
+    fn releasing_a_native_reply_off_android_is_a_logged_no_op() {
+        assert_eq!(release_native_reply("r1".into(), "g1".into()), Ok(false));
     }
 
     #[test]

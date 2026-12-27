@@ -13,6 +13,15 @@ import org.json.JSONObject
  * Pure Kotlin: `android-tests` compiles it as it is.
  */
 object InFlightSweep {
+    /**
+     * THE ONE LOCK OF A RECORD'S FATE: the start-of-process sweep decides a record, the PAGE takes a
+     * reply over ([adopted]) and the handler that re-posts a pending line checks whether the page did
+     * ([repostThenCheck]), each under it, so the three never interleave on one reply. It is held over
+     * the banner calls too, whose own lock (`READ_ELSEWHERE.lock`) always comes AFTER it; nothing
+     * takes it from under that lock.
+     */
+    val LOCK = Any()
+
     /** The durable key/value file the records live in (one JSON string per reply id). */
     interface Records {
         fun all(): Map<String, String>
@@ -86,16 +95,58 @@ object InFlightSweep {
      * THE HANDLER'S OWN SEQUENCE: records [entry] BEFORE [body] (which queues and decides the reply),
      * and clears it AFTER, however [body] ends - a return or a throw. Only a process death skips the
      * clear, which is what the next [sweep] repairs. `CanariNotificationActionReceiver` runs its whole
-     * send-and-decide inside this, so the order is tested here, on the code it ships.
+     * send-and-decide inside this, so the order is tested here, on the code it ships. [body] is told
+     * whether the record was written: with none, a record's absence proves nothing ([repostThenCheck]).
      */
-    inline fun <T> around(records: Records, entry: InFlightReplies.Entry, log: Logger, body: () -> T): T {
-        record(records, entry, log)
+    inline fun <T> around(records: Records, entry: InFlightReplies.Entry, log: Logger, body: (recorded: Boolean) -> T): T {
+        val recorded = record(records, entry, log)
         try {
-            return body()
+            return body(recorded)
         } finally {
             clear(records, entry.replyId, log)
         }
     }
+
+    /**
+     * THE APP'S OUTBOX TOOK THE REPLY OVER (adopted it from the mirror, or found it already sent): the
+     * pending line a re-post left on the banner would never be cleared by any native path - the drain
+     * no longer sees the id, and a dead handler's sweep would re-post it again. So the record goes and
+     * [clearLine] removes the line by the reply's id, in one critical section ([LOCK]) with the sweep
+     * and the handler's own re-post. Idempotent: a record or a line already gone is no error. Returns
+     * whether a record was removed (a handler or a sweep had not decided it yet).
+     */
+    fun adopted(records: Records, replyId: String, log: Logger, clearLine: () -> Unit): Boolean = synchronized(LOCK) {
+        val held = records.all().containsKey(replyId)
+        log.i("adopted: reply id=${replyId.take(8)} taken over by the app, record ${if (held) "removed" else "already decided"} - its pending line is cleared")
+        if (held) clear(records, replyId, log)
+        try {
+            clearLine()
+        } catch (e: Exception) {
+            log.e("adopted: reply id=${replyId.take(8)} pending line NOT cleared: ${throwableSite(e)}")
+        }
+        held
+    }
+
+    /**
+     * THE HANDLER'S RE-POST OF A PENDING LINE, IN THE SAME CRITICAL SECTION AS [adopted]: runs [repost]
+     * (which ends the RemoteInput spinner, and must), then, when the record this handler wrote is GONE,
+     * the page took the reply over before the re-post - its [adopted] ran first and found no line - so
+     * [clearLine] removes the line just drawn. Either order of the two ends with no pending line for an
+     * adopted reply and the spinner ended. [recorded] false (the write failed) proves nothing: no check.
+     */
+    fun <T> repostThenCheck(records: Records, replyId: String, recorded: Boolean, log: Logger, repost: () -> T, clearLine: () -> Unit): T =
+        synchronized(LOCK) {
+            val out = repost()
+            if (recorded && !records.all().containsKey(replyId)) {
+                log.i("repostThenCheck: reply id=${replyId.take(8)} was taken over by the app before its re-post - the pending line is cleared")
+                try {
+                    clearLine()
+                } catch (e: Exception) {
+                    log.e("repostThenCheck: reply id=${replyId.take(8)} pending line NOT cleared: ${throwableSite(e)}")
+                }
+            }
+            out
+        }
 
     /**
      * The start-of-process sweep: decides the records of a DEAD handler ([thisProcess] is never
@@ -130,20 +181,37 @@ object InFlightSweep {
         log.i("sweepAtStart: ${plan.decide.size} quick reply(ies) whose handler died before its decision")
         for (entry in plan.decide) {
             try {
-                when (val decision = InFlightReplies.decide(entry, delivered)) {
-                    is InFlightReplies.Decision.Answered -> {
-                        log.i("sweepAtStart: reply id=${entry.replyId.take(8)} was delivered - its banner is answered group=${ConversationRef.of(entry.groupId)}")
-                        banner.answered(entry, decision.receivedAt)
-                    }
-                    InFlightReplies.Decision.RepostPending -> {
-                        log.w("sweepAtStart: reply id=${entry.replyId.take(8)} not seen delivered - its banner is re-posted as pending group=${ConversationRef.of(entry.groupId)}")
-                        banner.repostPending(entry)?.let { late -> banner.answered(entry, late) }
-                    }
-                }
-                clear(records, entry.replyId, log)
+                // Under the record's lock, and the record read AGAIN: the page may have taken the reply
+                // over since the list above, and its pending line is then none of this sweep's.
+                synchronized(LOCK) { decideOne(records, entry, delivered, banner, log) }
             } catch (e: Exception) {
                 log.e("sweepAtStart: reply id=${entry.replyId.take(8)} not decided, kept for the next start group=${ConversationRef.of(entry.groupId)}: ${throwableSite(e)}")
             }
         }
+    }
+
+    /** One record of the sweep; the caller holds [LOCK]. */
+    private fun decideOne(
+        records: Records,
+        entry: InFlightReplies.Entry,
+        delivered: Map<String, Long>?,
+        banner: Banner,
+        log: Logger,
+    ) {
+        if (!records.all().containsKey(entry.replyId)) {
+            log.i("sweepAtStart: reply id=${entry.replyId.take(8)} was taken over by the app meanwhile - left alone")
+            return
+        }
+        when (val decision = InFlightReplies.decide(entry, delivered)) {
+            is InFlightReplies.Decision.Answered -> {
+                log.i("sweepAtStart: reply id=${entry.replyId.take(8)} was delivered - its banner is answered group=${ConversationRef.of(entry.groupId)}")
+                banner.answered(entry, decision.receivedAt)
+            }
+            InFlightReplies.Decision.RepostPending -> {
+                log.w("sweepAtStart: reply id=${entry.replyId.take(8)} not seen delivered - its banner is re-posted as pending group=${ConversationRef.of(entry.groupId)}")
+                banner.repostPending(entry)?.let { late -> banner.answered(entry, late) }
+            }
+        }
+        clear(records, entry.replyId, log)
     }
 }

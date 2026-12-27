@@ -29,8 +29,20 @@ internal object InFlightReplyStore {
         InFlightSweep.record(records(context), entry, LOGGER)
 
     /** The handler's record-before, clear-after sequence around [body] ([InFlightSweep.around]). */
-    internal inline fun <T> around(context: Context, entry: InFlightReplies.Entry, body: () -> T): T =
+    internal inline fun <T> around(context: Context, entry: InFlightReplies.Entry, body: (recorded: Boolean) -> T): T =
         InFlightSweep.around(records(context), entry, LOGGER, body)
+
+    /**
+     * THE APP'S OUTBOX TOOK [replyId] OVER: the record goes and [clearLine] removes the pending line
+     * its re-post left ([InFlightSweep.adopted]). Called by the page, through
+     * `CanariFirebaseMessagingService.quickReplyTakenByApp`.
+     */
+    fun adopted(context: Context, replyId: String, clearLine: () -> Unit): Boolean =
+        InFlightSweep.adopted(records(context), replyId, LOGGER, clearLine)
+
+    /** The handler's pending re-post, then the check that the page did not take the reply meanwhile ([InFlightSweep.repostThenCheck]). */
+    internal fun <T> repostThenCheck(context: Context, replyId: String, recorded: Boolean, repost: () -> T, clearLine: () -> Unit): T =
+        InFlightSweep.repostThenCheck(records(context), replyId, recorded, LOGGER, repost, clearLine)
 
     /** Clears the record of [replyId]: the handler decided. */
     fun clear(context: Context, replyId: String) = InFlightSweep.clear(records(context), replyId, LOGGER)

@@ -7120,6 +7120,45 @@ for every size, and nothing whole in the page above what the server could take a
   start-of-process sweep takes only ANOTHER process's records of the signed-in account
   (`InFlightReplies.plan`, so a reply that starts the process is never swept by its own sweep), drops
   the rest unread, and a sign-out clears them all (`clearAccountNotifications`).
+  **When the app's outbox takes the reply over** (2026-12-27): a reply the handler re-posted as pending
+  (not seen delivered, its line gone from the mirror because the page adopted it) was "not sent yet" on
+  its banner for good - the drain no longer sees the id and a dead handler's sweep drew it again. The
+  page now says so: after `adoptOrphanedMirrorEntries` queues a native text line (or finds it already
+  sent, or finds it still native in a queue that holds it) it calls `release_native_reply`
+  (`outboxMirror.ts`, `push.rs`), which reaches `CanariFirebaseMessagingService.quickReplyTakenByApp`:
+  the in-flight record is dropped and the pending line removed BY THE REPLY'S ID (the line carries it,
+  `replyDelivered`'s way: a takeover is not a read, only that line goes). **No timer, and the three
+  actors are serialised by one lock** (`InFlightSweep.LOCK`; the banner's `READ_ELSEWHERE.lock` always
+  comes after it): the page's takeover, the sweep (which re-reads the record under the lock and leaves a
+  taken one alone) and the handler's own re-post (`repostThenCheck`: after it ends the spinner, a
+  record that is GONE means the page took the reply first, so the line just drawn is cleared). Either
+  order ends with the spinner ended and no pending line. A control frame (`silent`) never had a line
+  and asks nothing. Tested by `InFlightSweepTest` (JVM) and `outboxMirror.ownership.test.ts`.
+  **Does `store_outbox_mirror` need the native outbox lock, or the in-flight ids? Neither - it already
+  takes the lock, and the question is the wrong one.** Since 2026-11-21 the page's write is a MERGE
+  (`merge_outbox_mirror`: only its own `owner: "page"` lines, every native line kept unless the page
+  holds its id) and it runs under `OUTBOX_LOCK` (`under_outbox_lock`); the in-flight record is a
+  separate `SharedPreferences` file that no mirror write touches, so there is nothing for the mirror
+  write to preserve. What was missing was the page telling the native side it adopted, above.
+  **Left for a device reading:** that the shade really drops the line (needs a quick reply typed while
+  the page adopts it: not reproducible without killing the handler), in the backlog entry.
+
+#### Android lint runs in CI (2026-12-27)
+
+`./gradlew :app:lintUniversalDebug` crashed in `UastGradleVisitor.visitBuildScript` (`findFirCompiledSymbol
+only works on compiled declarations`, AGP 9.0.1, Gradle 9.9): lint reads a `.gradle.kts` script for ANY
+enabled check whose scope includes Gradle files, and disabling every GradleDetector id did not stop it.
+`app/build.gradle.kts` therefore sets `checkOnly` to the checks that matter on a device (`NewApi`,
+`InlinedApi`, `MissingPermission`, exported components, immutable PendingIntents, translations,
+`ForegroundServiceType`, ...), none of which reads a build script; dependency and plugin-version
+checks stay with Dependabot. `abortOnError = true`: an error fails the task. `compile-android-app`
+(`ci.yml`, `android-app-compile.sh`) runs it and asserts it executed, about a minute and no native
+build. The first run found real false positives, fixed rather than suppressed: lint does not follow
+a `SDK_INT` read into a local (`IncomingCallActivity.sendAnswer`) or through a `takeIf` lambda
+(`recordShowOutcome`), so the guards are written on the field itself; and `app_name` and
+`main_activity_title` are `translatable="false"`. To add a check to `checkOnly`, run the task first:
+a check that scopes Gradle files brings the crash back. To reproduce locally, generate the Tauri
+Android project first (`cargo check --lib --target aarch64-linux-android` writes `tauri.settings.gradle`).
 - **Android shortcut at sign-out.** `ConversationShortcuts.push` reads the signed-in account before and
   after the platform took the shortcut, under the lock the erase takes (`ShortcutPublishGuard`), and
   withdraws what an overtaking sign-out would leave behind.
