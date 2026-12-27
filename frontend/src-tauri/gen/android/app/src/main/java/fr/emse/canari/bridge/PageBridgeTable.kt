@@ -32,6 +32,8 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
     "canariPrivacyScreen" to mapOf("set" to listOf(ArgType.BOOL)),
     "canariCamera" to mapOf("set" to listOf(ArgType.STRING)),
     "canariDeviceLock" to mapOf("unlockedAndActive" to emptyList()),
+    "canariDeepLink" to mapOf("claim" to listOf(ArgType.STRING)),
+    "canariProcessExit" to mapOf("take" to emptyList()),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
@@ -50,6 +52,8 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
 val PAGE_BRIDGE_ASKS: Set<Pair<String, String>> = setOf(
     "canariCall" to "isDndRegrantOwed",
     "canariDeviceLock" to "unlockedAndActive",
+    "canariDeepLink" to "claim",
+    "canariProcessExit" to "take",
 )
 
 /**

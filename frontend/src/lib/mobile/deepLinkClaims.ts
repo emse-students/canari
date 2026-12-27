@@ -32,6 +32,12 @@
  * claim is ALSO taken in native memory (`window.canariDeepLink`, `MainActivity`), which outlives every
  * WebView and dies with the process exactly like `currentUrl`. `sessionStorage` stays the claim
  * everywhere else (iOS and desktop never recreate the WebView under a running process).
+ *
+ * THE NATIVE CLAIM IS A PROMISE since 2026-12-27 (the bridge moved onto the origin-checked message
+ * port, which is one-way: the shell answers). The WebView-local claim is still decided SYNCHRONOUSLY,
+ * before the first await, so a repeat in this WebView is refused at once and the claim is posted in the
+ * order it was made; only the process-wide half waits for the answer. `onOpenUrl` (which acts at once
+ * and only records) does not wait for it.
  */
 
 import {
@@ -53,15 +59,15 @@ function safeSessionStorage(): Storage | null {
 }
 
 /**
- * The name `MainActivity` registers the bridge under (`addJavascriptInterface(DeepLinkBridge(), ...)`).
- * `deepLinkClaims.test.ts` pairs it with the Kotlin text: a rename on one side only would turn every
- * recreated activity back into a replay, silently.
+ * The name the bridge has on the message port (`libs/contracts/android-page-bridges.json`, dispatched
+ * by `MainActivity`). `deepLinkClaims.test.ts` pairs it with the contract and the Kotlin text: a
+ * rename on one side only would turn every recreated activity back into a replay, silently.
  */
 export const NATIVE_BRIDGE_NAME = 'canariDeepLink';
 
-/** The Android bridge (`MainActivity.DeepLinkBridge`): the claim a process keeps across WebViews. */
+/** The Android bridge (`MainActivity.answerDeepLinkClaim`): the claim a process keeps across WebViews. */
 export interface NativeLaunchClaim {
-  claim(url: string): boolean;
+  claim(url: string): Promise<boolean> | boolean;
 }
 
 /** The bridge when this WebView has one (Android), else null. */
@@ -74,10 +80,12 @@ function nativeLaunchClaim(): NativeLaunchClaim | null {
 
 export interface DeepLinkClaims {
   /**
-   * Claims `url` for this session. Returns `true` the first time it is seen and `false` for every
-   * repeat, so the caller processes a launch URL exactly once however often it re-reads it.
+   * Claims `url` for this session. Resolves `true` the first time it is seen and `false` for every
+   * repeat, so the caller processes a launch URL exactly once however often it re-reads it. The
+   * WebView-local half is recorded before this returns; the caller that only RECORDS may ignore the
+   * promise (it never rejects).
    */
-  claim(url: string): boolean;
+  claim(url: string): Promise<boolean>;
   /** Forgets the claim. Exists for tests and for a deliberate re-arm; nothing in the app calls it. */
   reset(): void;
 }
@@ -108,7 +116,7 @@ export function createDeepLinkClaims(
   };
 
   return {
-    claim(url: string): boolean {
+    async claim(url: string): Promise<boolean> {
       if (read() === url) return false;
       memo = url;
       guardedStorage(
@@ -131,7 +139,7 @@ export function createDeepLinkClaims(
             `[deeplink] Android without the ${NATIVE_BRIDGE_NAME} bridge: a recreated activity will replay its launch URL`
           );
         }
-        if (bridge && !bridge.claim(url)) {
+        if (bridge && !(await bridge.claim(url))) {
           console.log(
             '[deeplink] launch URL already acted on earlier in this process (the activity was recreated), ignoring the replay'
           );

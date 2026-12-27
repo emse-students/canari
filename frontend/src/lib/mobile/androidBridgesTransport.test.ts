@@ -91,6 +91,50 @@ describe('the four bridges that joined the port keep the API their callers use',
   });
 });
 
+describe('canariDeepLink and canariProcessExit joined the port as Promise requests', () => {
+  it('canariDeepLink.claim(url) asks with the url and settles with the shell boolean', async () => {
+    const { win, posted } = page();
+    const ask = (win.canariDeepLink as { claim(u: string): Promise<boolean> }).claim('x://a');
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariDeepLink', m: 'claim', a: ['x://a'] });
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(
+      asked.i!,
+      asked.n!,
+      true
+    );
+    await expect(ask).resolves.toBe(true);
+  });
+
+  it('claims keep the order the page made them in (the port is one queue)', () => {
+    const { win, posted } = page();
+    const bridge = win.canariDeepLink as { claim(u: string): Promise<boolean> };
+    void bridge.claim('x://1');
+    void bridge.claim('x://2');
+    expect(posted.map((p) => p.a[0])).toEqual(['x://1', 'x://2']);
+  });
+
+  it('canariProcessExit.take() settles with the verdict text', async () => {
+    const { win, posted } = page();
+    const ask = (win.canariProcessExit as { take(): Promise<string> }).take();
+    const asked = posted.at(-1)!;
+    expect(asked).toMatchObject({ b: 'canariProcessExit', m: 'take', a: [] });
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(
+      asked.i!,
+      asked.n!,
+      '{"inFront":false}'
+    );
+    await expect(ask).resolves.toBe('{"inFront":false}');
+  });
+
+  it('their Kotlin dispatch answers the claim in place and the exit read off the UI thread', () => {
+    expect(mainActivity).toContain('"claim" -> answerDeepLinkClaim(');
+    expect(mainActivity).toContain('"take" -> answerProcessExit(');
+    const exit = mainActivity.slice(mainActivity.indexOf('private fun answerProcessExit('));
+    expect(exit.slice(0, exit.indexOf('\n    }\n'))).toContain('bridgeIo.execute');
+    expect(mainActivity).not.toContain('ProcessExitBridge');
+  });
+});
+
 describe('the page API is the one the callers use', () => {
   it('canariTheme: set, setStatusBarHidden and setGround post one message each', () => {
     const { win, posted } = page();

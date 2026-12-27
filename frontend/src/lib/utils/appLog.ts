@@ -790,14 +790,16 @@ export interface PreviousProcessVerdict {
 
 /**
  * Takes the native verdict on the previous process's death, ONCE per process (the native side hands
- * it to the first page only). `null` where there is none to take: iOS, an older Android, a build
+ * it to the first page only), asked now and settled when the shell answers. `null` where there is none to take: iOS, an older Android, a build
  * without the bridge, or a page reloaded in a live process. Never throws.
  */
-function takePreviousProcessVerdict(): PreviousProcessVerdict | null {
+async function takePreviousProcessVerdict(): Promise<PreviousProcessVerdict | null> {
   try {
-    const bridge = (window as Window & { canariProcessExit?: { take(): string } })
+    const bridge = (window as Window & { canariProcessExit?: { take(): Promise<string> | string } })
       .canariProcessExit;
-    const raw = bridge?.take();
+    // A Promise since 2026-12-27 (the bridge is on the message port); the ask is POSTED at the call,
+    // so it is still taken at every boot, before this session writes anything.
+    const raw = await bridge?.take();
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PreviousProcessVerdict>;
     if (
@@ -1049,14 +1051,18 @@ export function installAppLogFlushTriggers(): void {
   const keepMarker = isMobileTauriRuntime();
   const previous = keepMarker ? readOnScreenMarker() : null;
   // Taken at EVERY boot, marker or not: the native side hands it to the process's first page only.
-  const exit = keepMarker ? takePreviousProcessVerdict() : null;
+  const exit = keepMarker ? takePreviousProcessVerdict() : Promise.resolve(null);
   // The spill is folded FIRST, through the write chain, so the previous session's report names the
   // true last line and no write of this session lands before the lines that are older than it.
   const folded =
     keepMarker && isSpillAvailable()
       ? (flushChain = flushChain.then(() => foldSpillIntoRing()))
       : Promise.resolve();
-  if (previous) void folded.then(() => reportPreviousSessionEnd(previous, exit));
+  if (previous) {
+    void Promise.all([folded, exit]).then(([, verdict]) =>
+      reportPreviousSessionEnd(previous, verdict)
+    );
+  }
   if (keepMarker) void reportPreviousWriterStall();
   if (keepMarker && isAppInForeground()) writeOnScreenMarker('on-screen');
   onAppScreenChange((onScreen) => {

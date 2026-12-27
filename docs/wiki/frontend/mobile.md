@@ -1574,8 +1574,8 @@ activity intent (`MAIN`), WebView state restore, history (the callback page alre
 **Fix, three parts, no timer.**
 
 - **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
-  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
-  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws is logged with
+  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)` (a Promise since 2026-12-27, on the message port);
+  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws or rejects is logged with
   `console.error` and the local claim stands. The URL is never logged.
 - **A spent callback is typed, not guessed.** `handleOidcCallback` throws
   `OidcSignInError('no-sign-in-pending')` when no state is saved (a different state stays the CSRF
@@ -2741,7 +2741,9 @@ shim against a recording port and reads `MainActivity` as text for the dispatch 
 
 **Privacy fails safe.** On a WebView without `WEB_MESSAGE_LISTENER` or `DOCUMENT_START_SCRIPT` (or when the shim asset cannot be read) the page can never ask for `FLAG_SECURE`, so `secureWithoutBridges` sets it for the WHOLE session, still logging the missing capability at error: a referent space is never open unprotected.
 
-**Still `addJavascriptInterface`, and why each waits:** `canariDeepLink.claim` and `canariWakes.begin/proven` are read SYNCHRONOUSLY by their callers (`deepLinkClaims.ts` returns the claim to a sync caller, `wakeSession.ts` hands the session number to the registration), so each needs its callers made async and a proof the order they hold (claim before acting, `begin` before the registration is sent) survives a round trip. `canariProcessExit.take` is read synchronously in `installAppLogFlushTriggers`, before the marker is set. `canariTurn` runs inside the draw hold across a turn: its round trip must be MEASURED on the Mi 9T before it is accepted (reading in the backlog entry).
+**Two more moved (2026-12-27): `canariDeepLink.claim(url)` and `canariProcessExit.take()`, both as Promise requests** (contract: `ask`). The page was made async where it read them: `deepLinkClaims.claim` returns a Promise (`hooks.client.ts` awaits it in the `getCurrent()` chain, which was already one; the live `onOpenUrl` path only RECORDS the claim and does not wait). The WebView-local half of the claim is still decided synchronously before the first await, and the port is one ordered queue, so a claim is posted, and settled by the shell on the UI thread, in the order the page made them (claim before acting holds). `takePreviousProcessVerdict` is async and is still ASKED at every boot before this session writes anything; `reportPreviousSessionEnd` waits for both the spill fold and the verdict (a rejected ask is a warning, then the session accuses as it did with no verdict). The exit read runs on `bridgeIo`; `answerScript(id, nonce, String)` quotes a text reply as a JSON literal.
+
+**Still `addJavascriptInterface`, and why each waits:** `canariWakes.begin/proven` is read SYNCHRONOUSLY by `wakeSession.ts` (the session number goes to the push registration) and sits beside the push-payload code another chantier is changing, so it moves with that work. `canariTurn` runs inside the draw hold across a turn: its round trip must be MEASURED on the Mi 9T before it is accepted (reading in the backlog entry).
 
 ### A one-time microphone or camera grant ends the process at the save dialog (2026-12-13)
 

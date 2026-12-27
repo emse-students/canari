@@ -113,6 +113,9 @@ class PageBridgeTest {
         assertEquals("window.__canariRinger=2;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(2))
         assertEquals("window.__canariRinger=-1;window.dispatchEvent(new CustomEvent('canari:ringer'));", ringerModeScript(-1))
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(3,77,true);", answerScript(3, 77, true))
+        // A text answer is a JSON string literal: a quote, a backslash or a newline cannot end the script.
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"{\\\"a\\\":1}\");", answerScript(4, 5, "{\"a\":1}"))
+        assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"\");", answerScript(4, 5, ""))
     }
 
     // ---- the shared contract: libs/contracts/android-page-bridges.json ----

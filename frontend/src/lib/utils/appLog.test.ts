@@ -882,6 +882,50 @@ describe('an unclean end is reported at the next boot', () => {
     delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
   });
 
+  it('the verdict may arrive later, as a Promise from the message port, and still decides the line', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[Call] before the reclaim']);
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    (window as unknown as { canariProcessExit: { take(): Promise<string> } }).canariProcessExit = {
+      take: () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve('{"inFront":false,"reason":"low-memory","importance":"cached"}'),
+            5
+          )
+        ),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('ended in the background'))
+    );
+    expect(warn).not.toHaveBeenCalled();
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
+  it('a request the port rejects is said and the session still accuses', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    (window as unknown as { canariProcessExit: { take(): Promise<string> } }).canariProcessExit = {
+      take: () => Promise.reject(new Error('the bridge port is absent')),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ended while on screen'))
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('verdict could not be read'));
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
   it('a death in FRONT, or no verdict at all, still accuses', async () => {
     tauri();
     appLog.installAppLogFlushTriggers();

@@ -1,5 +1,5 @@
 /*
- * THE PAGE SIDE OF THE ANDROID BRIDGES (the six, then canariIme, canariPrivacyScreen, canariCamera and canariDeviceLock) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * THE PAGE SIDE OF THE ANDROID BRIDGES (the six, then canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink and canariProcessExit) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * `MainActivity` injects this file at document start for the app's own origin ONLY
  * (`WebViewCompat.addDocumentStartJavaScript` with the same origin rules as the listener), then
@@ -14,8 +14,9 @@
  *   RINGER_UNTOLD (-2): an app tone asked then WAITS for the `canari:ringer` event that follows each push.
  * - `canariAudio.pullMediaVolume()` asks the shell to dispatch the `canari-device-volume` event
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
- * - `canariCall.isDndRegrantOwed()` and `canariDeviceLock.unlockedAndActive()` return a Promise<boolean>, answered by the shell through
- *   `window.__canariBridgeAnswer(id, value)`.
+ * - `canariCall.isDndRegrantOwed()`, `canariDeviceLock.unlockedAndActive()` and `canariDeepLink.claim(url)` return a Promise<boolean>,
+ *   and `canariProcessExit.take()` a Promise<string>, answered by the shell through
+ *   `window.__canariBridgeAnswer(id, nonce, value)`.
  *
  * A missing port is a defect, said once at error level, and the call is dropped: there is no
  * fallback to another transport.
@@ -32,6 +33,8 @@ var CANARI_BRIDGE_SPEC = {
   canariPrivacyScreen: { fire: ['set'] },
   canariCamera: { fire: ['set'] },
   canariDeviceLock: { ask: ['unlockedAndActive'] },
+  canariDeepLink: { ask: ['claim'] },
+  canariProcessExit: { ask: ['take'] },
   canariCall: {
     fire: [
       'start',
