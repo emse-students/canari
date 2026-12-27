@@ -147,6 +147,7 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
       ADD COLUMN IF NOT EXISTS "reviewedBy" varchar,
       ADD COLUMN IF NOT EXISTS "reviewedAt" timestamptz,
       ADD COLUMN IF NOT EXISTS "reportedUserId" varchar,
+      ADD COLUMN IF NOT EXISTS "carriedText" varchar(400),
       ADD COLUMN IF NOT EXISTS "createdAt" timestamp NOT NULL DEFAULT now();
     -- A reported community nickname's notice (community_nickname_report, owner, 2026-12-01) reads
     -- the community's members and roles. A FULL COPY of the two entities' columns, not the four the

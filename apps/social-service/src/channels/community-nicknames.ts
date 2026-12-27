@@ -124,6 +124,18 @@ export function nicknameReportIsCurrentSql(r: string, m: string): string {
 }
 
 /**
+ * SQL: `r`'s subject names the VERSION of the member's nickname `m` carries now - the member row and the
+ * instant it was set, and nothing about the text. A clear or a replacement moves the instant, so a
+ * subject whose version was changed or cleared no longer matches. Unlike {@link nicknameReportIsCurrentSql}
+ * it does not look at the plaintext column, so it still answers once the server holds no plaintext:
+ * what lets a report's CARRIED text (migration 258) be served exactly while its version is the one shown.
+ */
+export function nicknameReportVersionShownSql(r: string, m: string): string {
+  return `(${r}."contentId" = ${m}.id::text || '@'
+      || floor(extract(epoch FROM ${m}."nicknameSetAt") * 1000)::bigint::text)`;
+}
+
+/**
  * The reviewer a report is closed under when no person closed it: its subject left with the member row
  * (a departure, an erasure, a deleted community). Not an account id, so it names nobody.
  */
@@ -143,7 +155,7 @@ export async function closeNicknameReportsOfLeaving(
 ): Promise<void> {
   await manager.query(
     `UPDATE content_reports r
-        SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now()
+        SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now(), "carriedText" = NULL
        FROM channel_members m
       WHERE r."contentType" = 'nickname' AND r.status = 'pending'
         AND ${nicknameReportMemberSql('r', 'm')}

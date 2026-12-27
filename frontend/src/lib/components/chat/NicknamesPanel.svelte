@@ -235,7 +235,15 @@
     error = '';
     notice = '';
     try {
-      await createReport('nickname', reporting.subject, reason);
+      // The text this device SHOWS rides with the report (the reporter's word, never the server's):
+      // the day the server holds no plaintext of a nickname, a moderator still reads what was reported.
+      await createReport(
+        'nickname',
+        reporting.subject,
+        reason,
+        undefined,
+        reporting.text || undefined
+      );
       notice = m.post_signalement_merci();
     } catch (err) {
       if (err instanceof ModerationApiError && err.isAlreadyReported) {

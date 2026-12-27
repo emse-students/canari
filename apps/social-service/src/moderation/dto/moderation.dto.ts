@@ -38,6 +38,16 @@ export class CreateReportDto {
   @IsOptional()
   @MaxLength(LIVE_CHAT_REPORT_TEXT_MAX_BYTES)
   message?: string;
+
+  /**
+   * `nickname` only: the nickname text the reporter's device read, so a moderator keeps reading what
+   * was reported when the server holds no plaintext to look it up in. Refused (400) on any other
+   * type. The reporter's word: the server normalizes it and never treats it as its own fact.
+   */
+  @IsString()
+  @IsOptional()
+  @MaxLength(400)
+  carriedText?: string;
 }
 
 /** DTO for reviewing a report (dismiss or mark actioned). */

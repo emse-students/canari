@@ -18,6 +18,7 @@ import {
   mutedActorRefused,
   nicknameReportIsCurrentSql,
   nicknameReportMemberSql,
+  nicknameReportVersionShownSql,
   notOwnNicknameCaseSql,
   NICKNAME_ACTOR_MUTED,
   NICKNAME_REQUIRES_MODERATION,
@@ -37,6 +38,12 @@ export interface CommunityNicknameEntry {
   nickname: string | null;
   setBy: string;
   at: number;
+  /**
+   * The clear revision of the member's nickname (`channel_members."nicknameRev"`, migration 258),
+   * bumped by every write: what a sealed nickname record is written against. Absent from a server
+   * that predates it, so a client reads a missing value as unknown, never as 0.
+   */
+  rev: number;
   reportSubject: string;
 }
 
@@ -61,6 +68,7 @@ interface NicknameRow {
   nickname: string | null;
   nicknameSetBy: string | null;
   nicknameSetAt: Date | string | null;
+  nicknameRev: string | number | null;
 }
 
 /**
@@ -89,7 +97,7 @@ export class CommunityNicknamesService {
   async list(workspaceId: string, viewerId: string): Promise<CommunityNicknameEntry[]> {
     await this.memberOrRefuse(workspaceId, viewerId);
     const rows: NicknameRow[] = await this.memberRepo.query(
-      `SELECT id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt"
+      `SELECT id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt", "nicknameRev"
          FROM channel_members
         WHERE "workspaceId" = $1 AND "nicknameSetAt" IS NOT NULL`,
       [workspaceId]
@@ -256,7 +264,8 @@ export class CommunityNicknamesService {
         );
         if (current.length === 0) {
           await tx.query(
-            `UPDATE content_reports SET status = 'reviewed', "reviewedBy" = $2, "reviewedAt" = now()
+            `UPDATE content_reports
+                SET status = 'reviewed', "reviewedBy" = $2, "reviewedAt" = now(), "carriedText" = NULL
               WHERE id = $1::uuid AND status = 'pending'`,
             [opts.onlyIfReported, actor]
           );
@@ -266,7 +275,7 @@ export class CommunityNicknamesService {
       if (opts.reviewReportsOnReplaced) {
         await tx.query(
           `UPDATE content_reports r
-              SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now()
+              SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now(), "carriedText" = NULL
              FROM channel_members m
             WHERE m."workspaceId" = $1 AND m."userId" = $2 AND m.nickname IS NOT NULL
               AND r."contentType" = 'nickname' AND r.status = 'pending'
@@ -275,11 +284,24 @@ export class CommunityNicknamesService {
           [workspaceId, target, actor]
         );
       }
+      // THE TEXT A REPORT CARRIED LEAVES WITH THE VERSION IT DESCRIBES (migration 258): whatever
+      // this write is - a replacement, or a member clearing their own name, which leaves the report
+      // pending - the version about to be replaced is gone, and the reporter's copy of its text must
+      // not outlive it in the row. Same lock, same transaction, before the version moves.
+      await tx.query(
+        `UPDATE content_reports r SET "carriedText" = NULL
+           FROM channel_members m
+          WHERE m."workspaceId" = $1 AND m."userId" = $2
+            AND r."contentType" = 'nickname' AND r."carriedText" IS NOT NULL
+            AND ${nicknameReportVersionShownSql('r', 'm')}`,
+        [workspaceId, target]
+      );
       const updated: NicknameRow[][] | NicknameRow[] = await tx.query(
         `UPDATE channel_members
-            SET nickname = $3, "nicknameSetBy" = $4, "nicknameSetAt" = now()
+            SET nickname = $3, "nicknameSetBy" = $4, "nicknameSetAt" = now(),
+                "nicknameRev" = "nicknameRev" + 1
           WHERE "workspaceId" = $1 AND "userId" = $2
-          RETURNING id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt"`,
+          RETURNING id::text, "userId", nickname, "nicknameSetBy", "nicknameSetAt", "nicknameRev"`,
         [workspaceId, target, value, actor]
       );
       // node-postgres answers an UPDATE ... RETURNING through TypeORM as [rows, count].
@@ -324,7 +346,10 @@ export class CommunityNicknamesService {
       createdAt: Date | string;
     }[] = await this.memberRepo.query(
       `SELECT r.id::text AS "reportId", m."userId",
-              CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')} THEN m.nickname END AS nickname,
+              COALESCE(
+                CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')} THEN m.nickname END,
+                CASE WHEN ${nicknameReportVersionShownSql('r', 'm')} THEN r."carriedText" END
+              ) AS nickname,
               m."nicknameSetBy" AS "setBy", r.reason, r.details, r."createdAt"
          FROM content_reports r
          JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
@@ -347,7 +372,7 @@ export class CommunityNicknamesService {
     await this.moderatorOrRefuse(workspaceId, actor);
     const done: [unknown[], number] | unknown[] = await this.memberRepo.query(
       `UPDATE content_reports r
-          SET status = 'dismissed', "reviewedBy" = $3, "reviewedAt" = now()
+          SET status = 'dismissed', "reviewedBy" = $3, "reviewedAt" = now(), "carriedText" = NULL
          FROM channel_members m
         WHERE r.id = $2::uuid AND r."contentType" = 'nickname' AND r.status = 'pending'
           AND ${nicknameReportMemberSql('r', 'm')} AND m."workspaceId" = $1
@@ -469,6 +494,7 @@ function toEntry(row: NicknameRow): CommunityNicknameEntry {
     nickname: row.nickname,
     setBy: row.nicknameSetBy ?? '',
     at,
+    rev: Number(row.nicknameRev ?? 0),
     reportSubject: nicknameReportSubject(row.id, at),
   };
 }

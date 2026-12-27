@@ -45,7 +45,7 @@ import {
   LIVE_CHAT_REPORT_TEXT_MAX_BYTES,
 } from '../lives/live.constants';
 import { ContentReport, type ReportContentType } from './entities/content-report.entity';
-import { parseNicknameReportSubject } from '../channels/community-nicknames';
+import { normalizeNickname, parseNicknameReportSubject } from '../channels/community-nicknames';
 import { UserModeration } from './entities/user-moderation.entity';
 import { sanitizeLog } from '../common/log.utils';
 import {
@@ -90,6 +90,8 @@ export interface CreateReportData {
   liveId?: string;
   /** `live_chat` only: the line's plaintext as the reporter's client opened it. */
   message?: string;
+  /** `nickname` only: the nickname text as the reporter's device read it (the reporter's word). */
+  carriedText?: string;
 }
 
 /**
@@ -268,7 +270,24 @@ export class ModerationService {
       // The setter is read from the membership row, never taken from the client: it is who a mute
       // that follows the report acts on.
       reportedUserId = await this.assertReportableNickname(data.reporterId, data.contentId);
-      data = { ...data, contentId: data.contentId.toLowerCase() };
+      data = {
+        ...data,
+        contentId: data.contentId.toLowerCase(),
+        carriedText: this.normalizedCarriedText(data),
+      };
+    } else if (data.carriedText !== undefined) {
+      // Only a nickname report carries a text: any other type naming one is a client that does not
+      // know the contract, refused rather than stored.
+      this.logger.warn(
+        `[REPORT] REFUSED reporter=${data.reporterId.slice(0, 8)}: carriedText on a ${data.contentType} report (400 REPORT_CARRIED_TEXT_NOT_ALLOWED)`
+      );
+      throw new BadRequestException(
+        refusalBody(
+          400,
+          'REPORT_CARRIED_TEXT_NOT_ALLOWED',
+          'Only a nickname report carries the reported text.'
+        )
+      );
     }
     if (data.contentType === 'comment') {
       // The writer is read from the stored comment, never taken from the client: an anonymous
@@ -420,6 +439,29 @@ export class ModerationService {
     return rows[0].setBy;
   }
 
+  /**
+   * The text a nickname report carries, in the form the server's rule keeps a nickname in (NFKC,
+   * control and format characters dropped, trimmed), or null when none was sent or it is empty once
+   * normalized. A text the rule refuses (too long) is a 400: the device sends what it shows, which
+   * is already normalized, so this is a client that did not run the rule.
+   */
+  private normalizedCarriedText(data: CreateReportData): string | null {
+    if (data.carriedText === undefined) return null;
+    const normalized = normalizeNickname(data.carriedText);
+    if (normalized.ok === false) {
+      this.logger.warn(
+        `[REPORT] REFUSED reporter=${data.reporterId.slice(0, 8)}: carried nickname text refused (${normalized.code})`
+      );
+      throw new BadRequestException(
+        refusalBody(400, normalized.code, 'The carried nickname text is not a valid nickname.')
+      );
+    }
+    this.logger.debug(
+      `[REPORT] reporter=${data.reporterId.slice(0, 8)} carries a nickname text (${normalized.value === null ? 'empty' : 'kept'})`
+    );
+    return normalized.value;
+  }
+
   /** `readPostOpenVerdict` for a reporter, refused as {@link unreportable}. Returns their blocks. */
   private async assertOpenableBy(
     post: OpenablePost,
@@ -485,6 +527,7 @@ export class ModerationService {
       reason: data.reason,
       details: data.details ?? null,
       reportedUserId: data.reportedUserId,
+      carriedText: data.carriedText ?? null,
     });
     try {
       return await repo.save(report);
@@ -885,7 +928,7 @@ export class ModerationService {
     // A reported nickname's preview is its text while that VERSION is still shown, and null once it
     // was changed or cleared - a moderator then reads that the report describes something gone.
     const nicknamePreviews = await this.nicknamePreviews(
-      reports.filter((r) => r.contentType === 'nickname').map((r) => r.contentId)
+      reports.filter((r) => r.contentType === 'nickname')
     );
 
     const lives = await this.liveReportStates(reports.filter((r) => r.contentType === 'live'));
@@ -1004,27 +1047,34 @@ export class ModerationService {
     });
   }
 
-  /** The text of each reported nickname version still shown, by report subject. */
-  private async nicknamePreviews(subjects: string[]): Promise<Map<string, string>> {
+  /**
+   * The text of each reported nickname version still shown, by report subject: the server's own
+   * plaintext while it holds one, else the text the reporter's device CARRIED (migration 258, the
+   * reporter's word). A version changed or cleared since is shown as nothing, as ever: the instant
+   * the subject names must still be the member row's.
+   */
+  private async nicknamePreviews(reports: ContentReport[]): Promise<Map<string, string>> {
     const previews = new Map<string, string>();
-    const parsed = subjects.flatMap((s) => {
-      const p = parseNicknameReportSubject(s);
-      return p ? [{ subject: s, ...p }] : [];
+    const parsed = reports.flatMap((report) => {
+      const p = parseNicknameReportSubject(report.contentId);
+      return p ? [{ subject: report.contentId, carried: report.carriedText, ...p }] : [];
     });
     if (parsed.length === 0) return previews;
-    const rows: { id: string; at: string; nickname: string }[] =
+    const rows: { id: string; at: string; nickname: string | null }[] =
       await this.reportRepo.manager.query(
         `SELECT id::text AS id,
                 floor(extract(epoch FROM "nicknameSetAt") * 1000)::bigint::text AS at,
                 nickname
            FROM channel_members
-          WHERE id::text = ANY($1) AND nickname IS NOT NULL`,
+          WHERE id::text = ANY($1)`,
         [parsed.map((p) => p.memberRowId)]
       );
     const shown = new Map(rows.map((r) => [`${r.id}@${r.at}`, r.nickname]));
     for (const p of parsed) {
-      const text = shown.get(`${p.memberRowId}@${p.setAtMs}`);
-      if (text) previews.set(p.subject, text);
+      const key = `${p.memberRowId}@${p.setAtMs}`;
+      if (!shown.has(key)) continue; // the version is gone: the report describes something gone
+      const text = shown.get(key) ?? p.carried;
+      if (text && !previews.has(p.subject)) previews.set(p.subject, text);
     }
     return previews;
   }
@@ -1183,7 +1233,8 @@ export class ModerationService {
       const updated = await m.update(
         ContentReport,
         { id: reportId, status: Not(action) },
-        { status: action, reviewedBy: moderatorId, reviewedAt: new Date() }
+        // The carried text of a nickname report leaves with the handling (migration 258).
+        { status: action, reviewedBy: moderatorId, reviewedAt: new Date(), carriedText: null }
       );
       if (updated.affected !== 1) {
         if (await m.exists(ContentReport, { where: { id: reportId } })) {

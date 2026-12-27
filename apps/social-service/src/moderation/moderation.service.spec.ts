@@ -359,6 +359,59 @@ describe('ModerationService - reports', () => {
       expect(reportRepo.save).not.toHaveBeenCalled();
     });
 
+    describe('a nickname report CARRIES the text its reporter read (migration 258)', () => {
+      const SUBJECT = '00000000-0000-4000-8000-0000000000b1@1700000000000';
+      const report = (over: Record<string, unknown> = {}) => ({
+        reporterId: 'alice',
+        contentType: 'nickname' as const,
+        contentId: SUBJECT,
+        reason: 'harassment',
+        ...over,
+      });
+
+      beforeEach(() => {
+        // The version is shown to the reporter, set by `bob`.
+        reportRepo.manager.query.mockResolvedValue([{ setBy: 'bob' }]);
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      });
+
+      it('stores it in the server form of a nickname: normalized, never longer than the rule', async () => {
+        await service.createReport(report({ carriedText: '  Chef\u200B du bar ' }));
+        expect(reportRepo.save).toHaveBeenCalledWith(
+          expect.objectContaining({ contentType: 'nickname', carriedText: 'Chef du bar' })
+        );
+      });
+
+      it('stores nothing for a report that carries none, or only invisible characters', async () => {
+        await service.createReport(report());
+        await service.createReport(report({ reporterId: 'carol', carriedText: '\u200B  ' }));
+        for (const call of reportRepo.save.mock.calls) {
+          expect(call[0].carriedText).toBeNull();
+        }
+      });
+
+      it('refuses a text past the nickname limit, writing nothing', async () => {
+        await expect(
+          service.createReport(report({ carriedText: 'x'.repeat(101) }))
+        ).rejects.toMatchObject({ response: { code: 'nickname_too_long' } });
+        expect(reportRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('refuses a carried text on any other type of report, writing nothing', async () => {
+        // MUTATION: dropping the `else if` branch stores it on a post or a person.
+        await expect(
+          service.createReport({
+            reporterId: 'alice',
+            contentType: 'user',
+            contentId: 'bob',
+            reason: 'harassment',
+            carriedText: 'Chef',
+          })
+        ).rejects.toMatchObject({ response: { code: 'REPORT_CARRIED_TEXT_NOT_ALLOWED' } });
+        expect(reportRepo.save).not.toHaveBeenCalled();
+      });
+    });
+
     it('auto-hides a post at the threshold, and counts content_reports to decide it', async () => {
       reportRepo.count.mockResolvedValue(5);
 

@@ -82,6 +82,17 @@ export class ContentReport {
   @Column({ nullable: true })
   reportedUserId: string | null;
 
+  /**
+   * `nickname` only (migration 258): the nickname text the REPORTER'S device read and sent with the
+   * report, normalized by the server's rule. It is the reporter's word, never the server's: a
+   * moderator's device, which holds the community's key, can compare it with the sealed record. Held
+   * only while the report is pending (every statement that closes a nickname report clears it) and
+   * served to a community's moderators only when the server has no plaintext of the reported version
+   * to answer with.
+   */
+  @Column({ type: 'varchar', length: 400, nullable: true, default: null })
+  carriedText: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 }
