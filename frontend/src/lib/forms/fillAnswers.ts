@@ -7,6 +7,7 @@ import { hasAnswerFormat, judgeAnswerFormat, type AnswerFormatProblem } from './
 import { hasOrderedUnits, isProductGrid } from './productGridFill';
 import { FILLABLE_QUESTION_TYPE_VALUES } from './questionTypes';
 import { isFormBlock } from './formBlocks';
+import { guestMenuComplete, isGuestMenu } from './guestMenu';
 
 /**
  * WHAT A PERSON FILLING A FORM HAS ANSWERED - the rules the fill page applies, taken out of it.
@@ -75,6 +76,8 @@ export function isKnownQuestionType(type: string): boolean {
  */
 export function isItemAnswered(item: FormItem, value: unknown): boolean {
   if (isProductGrid(item)) return hasOrderedUnits(value);
+  // A menu per guest is answered when EVERY seat has its pick; a half-filled one is no answer.
+  if (isGuestMenu(item) && Array.isArray(value)) return guestMenuComplete(value);
   if (isMatrix(item)) {
     if (!value || typeof value !== 'object') return false;
     const rows = value as Record<string, unknown>;
@@ -137,6 +140,8 @@ export function firstMissingAnswer(
       } else if (!isItemAnswered(item, rows)) {
         return { itemId, kind: 'matrix', label: item.label };
       }
+    } else if (isGuestMenu(item) && Array.isArray(value)) {
+      if (!guestMenuComplete(value)) return { itemId, kind: 'select', label: item.label };
     } else if (Array.isArray(value) || item.type === 'multiple_choice') {
       if (!hasValue(value)) return { itemId, kind: 'select', label: item.label };
     } else if (!hasValue(value)) {
@@ -306,6 +311,8 @@ export function visibleAnswers(visible: FormItem[], selections: Selections): Sel
         Object.entries(value as Record<string, unknown>).filter(([, cell]) => hasValue(cell))
       );
       if (Object.keys(rows).length > 0) out[item.id] = rows;
+    } else if (isGuestMenu(item) && Array.isArray(value)) {
+      if (guestMenuComplete(value)) out[item.id] = value;
     } else if (hasValue(value)) {
       out[item.id] = value;
     }

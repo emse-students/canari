@@ -550,7 +550,9 @@
                       cause:
                         view.pause.cause === 'request-blocked'
                           ? m.asso_lydia_paused_blocked()
-                          : m.asso_lydia_paused_refused(),
+                          : view.pause.cause === 'request-key-invalid'
+                            ? m.asso_lydia_paused_key_invalid()
+                            : m.asso_lydia_paused_refused(),
                     })}
                   {/if}
                 </p>

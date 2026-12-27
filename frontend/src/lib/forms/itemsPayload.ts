@@ -4,6 +4,7 @@ import { PRODUCT_GRID_TYPE } from './productGridContract';
 import { editorProductGrid, productGridPayload } from './productGridEditor';
 import { formBlockPayload, isFormBlock } from './formBlocks';
 import { quotaPayload } from './optionQuota';
+import { guestMenuPayload } from './guestMenu';
 
 /** Question types that carry no option list, so their options are dropped on save. */
 const TYPES_WITHOUT_OPTIONS = [
@@ -67,6 +68,9 @@ export function toFormItemsPayload(items: any[]): FormItem[] {
       ...rest,
       // A comment is a choice question's: a question turned into another type does not carry it.
       ...(!pricesOptions && item.allowComment ? { allowComment: false } : {}),
+      // The menu per guest is sent only where it holds (`guestMenuPayload`); never as a stale mark.
+      quotaPerGuest: undefined,
+      ...guestMenuPayload(item),
       ...formatPayload(item),
       ...(item.type === PRODUCT_GRID_TYPE && productGrid
         ? {

@@ -23,7 +23,6 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
   didMyAssociationsProbeFail,
   ensureMyAssociations,
-  getAssociationFollowStatus,
   listMyFollowedAssociations,
 } from '$lib/associations/api';
 import { listBlockedUsers, onBlocksChanged } from '$lib/users/blocks';
@@ -428,24 +427,6 @@ export function recordAssociationFollowed(
  * Every writer below captures the epoch BEFORE its await and writes (or rolls back) only if it did
  * not move: a tap on account A's screen answered after the switch to B must leave B's ledger alone.
  */
-
-/**
- * The association page's own read of whether the reader follows `associationId`: the ledger learns
- * it ONLY from a real answer (and only if the reader did not change meanwhile). A failed read is
- * said as a warning, writes nothing - it is not "not followed" - and the page, which still needs
- * a value to draw its button, gets `false`.
- */
-export async function readAssociationFollowed(associationId: string): Promise<boolean> {
-  const at = epoch;
-  try {
-    const { following } = await getAssociationFollowStatus(associationId);
-    recordAssociationFollowed(associationId, following, at);
-    return following;
-  } catch (err) {
-    warnFailedRead('the association follow status', err);
-    return false;
-  }
-}
 
 /**
  * Withdraws a request, and answers where the pair stands afterwards: `null` when withdrawn - or

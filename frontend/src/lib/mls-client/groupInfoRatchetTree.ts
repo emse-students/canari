@@ -173,7 +173,8 @@ export function ratchetTreeOfGroupInfo(
     return found.slice();
   } catch (e) {
     console.warn(
-      `[COMMIT] the staged base's ratchet tree could not be read (${String(e instanceof Error ? e.message : e)}) - no inline Welcome`
+      "[COMMIT] the staged base's ratchet tree could not be read - no inline Welcome",
+      e
     );
     return null;
   }

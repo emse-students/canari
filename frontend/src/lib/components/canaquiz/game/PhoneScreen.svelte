@@ -83,7 +83,9 @@
   const fraction = $derived(timeFraction(left, question?.timeLimitSec ?? 0));
   const seconds = $derived(Math.ceil(left / 1000));
   const choices = $derived(question?.choices ?? []);
-  const isTyped = $derived(question?.kind === 'typed_answer');
+  const isCloud = $derived(question?.kind === 'word_cloud');
+  /** A typed answer and a word cloud share the text box; only the label and the scoring differ. */
+  const isTyped = $derived(question?.kind === 'typed_answer' || isCloud);
   const isTrueFalse = $derived(question?.kind === 'true_false');
   const isOrdering = $derived(question?.kind === 'ordering');
   const orderItems = $derived(question?.items ?? []);
@@ -260,7 +262,9 @@
             submitTyped();
           }}
         >
-          <label for="cq-typed">{m.canaquiz_game_typed_label()}</label>
+          <label for="cq-typed">
+            {isCloud ? m.canaquiz_game_cloud_label() : m.canaquiz_game_typed_label()}
+          </label>
           <Input
             id="cq-typed"
             class="ph-typed"
@@ -364,9 +368,13 @@
         {#if isPoll}
           <h2>{m.canaquiz_game_poll_thanks()}</h2>
           <p class="hint">
-            {pollChoice
-              ? m.canaquiz_game_poll_chose({ choice: pollChoice })
-              : m.canaquiz_game_poll_none()}
+            {#if game.reveal?.kind === 'word_cloud'}
+              {me?.answered ? m.canaquiz_game_cloud_sent() : m.canaquiz_game_poll_none()}
+            {:else}
+              {pollChoice
+                ? m.canaquiz_game_poll_chose({ choice: pollChoice })
+                : m.canaquiz_game_poll_none()}
+            {/if}
           </p>
         {:else if result?.correct}
           <h2>{m.canaquiz_game_right()}</h2>

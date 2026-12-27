@@ -46,6 +46,8 @@ export interface FormItem {
   requireEveryRow?: boolean;
   /** A choice question that takes an optional free comment (kept under `commentKey(id)`). */
   allowComment?: boolean;
+  /** A single-choice question answered with one option PER SEAT (`guestMenu.ts`, G-SEATS). */
+  quotaPerGuest?: boolean;
   /** A short text question's format (`answerFormat.ts`): `number`, `phone`, `email`; absent: free text. */
   format?: string;
   /** A `number` format's inclusive bounds. */
@@ -1429,6 +1431,9 @@ export interface EditableAnswer {
   editedAt?: string | null;
   /** The questions that touch the price: drawn read-only, never sent changed. */
   lockedItemIds: string[];
+  /** The seats this answer takes and its guests' names (a menu per guest is edited per seat). */
+  seats?: number;
+  seatNames?: string[] | null;
 }
 
 /**

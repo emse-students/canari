@@ -12,6 +12,8 @@
     optionClosed?: (opt: FormOption) => boolean;
     optionFull?: (opt: FormOption) => boolean;
     onUploadingChange?: (uploading: boolean) => void;
+    /** One label per seat: a menu-per-guest question draws one pick each. */
+    seatLabels?: string[];
     /** Told the text typed beside Autre and the free comment, as the page holds them. */
     onNotes?: (notes: { other: unknown; comment: unknown }) => void;
   }
@@ -24,6 +26,7 @@
     optionClosed,
     optionFull,
     onUploadingChange,
+    seatLabels,
     onNotes,
   }: Props = $props();
 
@@ -53,4 +56,5 @@
   {optionClosed}
   {optionFull}
   {onUploadingChange}
+  {seatLabels}
 />

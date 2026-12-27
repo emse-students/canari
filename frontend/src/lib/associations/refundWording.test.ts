@@ -150,6 +150,9 @@ describe("a payment's refund state", () => {
     expect(notRefundableHint(standing({ refundable: false, reason: 'untraceable' }))).toBe(
       m.asso_refund_untraceable()
     );
+    expect(notRefundableHint(standing({ refundable: false, reason: 'answer-erased' }))).toBe(
+      m.asso_refund_answer_erased()
+    );
     expect(notRefundableHint(standing({ refundable: false, reason: 'not-online' }))).toBeNull();
   });
 });

@@ -70,3 +70,6 @@ export const CANAQUIZ_REMOVED = 'CANAQUIZ_REMOVED';
 export const CANAQUIZ_CHARACTER_INVALID = 'CANAQUIZ_CHARACTER_INVALID';
 /** How many distinct typed spellings the host's reveal lists (the most given first). */
 export const CANAQUIZ_TYPED_SPELLINGS_SHOWN = 12;
+
+/** How many distinct words a word cloud's host view lists at most (the most given first). */
+export const CANAQUIZ_CLOUD_WORDS_SHOWN = 40;

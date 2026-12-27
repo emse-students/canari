@@ -95,6 +95,7 @@ export const FORM_REFUSALS = {
     400,
     'The seats asked for, or the guests named, are not valid for this form.',
   ],
+  FORM_GUEST_MENU_CONFIG: [400, 'A menu per guest cannot be priced or have an "Autre".'],
   FORM_EARLY_BIRD_CONFIG: [400, 'The early-bird price of this form is not valid.'],
   FORM_DEPOSIT_CONFIG: [400, 'The deposit of this form is not valid.'],
   FORM_BALANCE_NOT_ASKABLE: [409, 'This answer has no balance to pay.'],

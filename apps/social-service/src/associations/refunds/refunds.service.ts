@@ -44,6 +44,10 @@ import {
   type RefundSideEffect,
   type RefundWithdrawal,
 } from './refund-codes';
+import {
+  FORM_ANSWER_RETENTION_DAYS,
+  FORM_CLOSED_AT_SQL,
+} from '../../forms/form-answer-retention.scheduler';
 import { associationRefusal } from '../../common/association-refusal-codes';
 import { associationNotFoundBody } from '../../common/refusal-codes';
 
@@ -1112,6 +1116,7 @@ export class RefundsService implements OnApplicationBootstrap {
     const out = new Map<string, Target>();
     const productIds: string[] = [];
     const answerIds: string[] = [];
+    const unlinked: PurchaseRecord[] = [];
     for (const record of records) {
       if (record.paymentMethod !== 'online')
         out.set(record.id, { ok: false, reason: 'not-online' });
@@ -1119,7 +1124,31 @@ export class RefundsService implements OnApplicationBootstrap {
         out.set(record.id, { ok: false, reason: 'not-received' });
       } else if (record.source === 'product') productIds.push(record.id);
       else if (record.submissionId) answerIds.push(record.submissionId);
+      else if (record.formId) unlinked.push(record);
       else out.set(record.id, { ok: false, reason: 'untraceable' });
+    }
+    // A form payment naming no answer is either older than migration 120 (never traceable) or an
+    // answer ERASED a year after its form closed: the form's own end tells the two apart.
+    if (unlinked.length > 0) {
+      const erased = new Set(
+        (
+          (await manager.query(
+            `SELECT f.id FROM forms f
+              WHERE f.id = ANY($1::uuid[])
+                AND ${FORM_CLOSED_AT_SQL} <= NOW() - make_interval(hours => 24 * $2::int)`,
+            [unlinked.map((r) => r.formId), FORM_ANSWER_RETENTION_DAYS]
+          )) as { id: string }[]
+        ).map((r) => r.id)
+      );
+      for (const record of unlinked) {
+        const reason: NotRefundableReason = erased.has(record.formId as string)
+          ? 'answer-erased'
+          : 'untraceable';
+        this.logger.debug(
+          `[LYDIA-REFUND] payment ${record.id}: no answer to refund through (${reason})`
+        );
+        out.set(record.id, { ok: false, reason });
+      }
     }
     const checkouts = productIds.length
       ? ((await manager.query(

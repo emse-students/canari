@@ -30,6 +30,13 @@ describe('appRouteForDeepLink', () => {
     expect(route('fr.emse.canari://bookings')).toBe('/bookings');
     // The referents' neutral push names no page: its host resolves to the referents' home.
     expect(route('fr.emse.canari://activity')).toBe('/vss/referents');
+    // The MiGallery new-photos push: the tap route of the sibling site, signed in by the handoff.
+    expect(route('fr.emse.canari://ecosystem/migallery?dest=%2Fmes-photos')).toBe(
+      '/ecosystem/migallery?dest=%2Fmes-photos'
+    );
+    // A site or a path off the registry's allowlist is no route: the tap lands on the list.
+    expect(route('fr.emse.canari://ecosystem/evil?dest=%2Fmes-photos')).toBeNull();
+    expect(route('fr.emse.canari://ecosystem/migallery?dest=%2Fmes-photos%2Fconfirmer')).toBeNull();
     // A new item in a global admin's queue (2026-11-18): the queue itself.
     expect(route('fr.emse.canari://admin-profile-corrections')).toBe('/admin/profile-corrections');
     expect(route('fr.emse.canari://admin-moderation')).toBe('/admin/moderation');

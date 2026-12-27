@@ -1,6 +1,6 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import type { LossSummary } from './lossSummary';
-import { OWED_DECLARES_KEY } from './settings';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /**
  * The storage key of the CURRENT account's debts: a declaration is the account's own fact (its tutorial, its old way
@@ -9,7 +9,7 @@ import { OWED_DECLARES_KEY } from './settings';
  */
 export function owedDeclaresKey(): string | null {
   const userId = currentUserId();
-  return userId ? `${OWED_DECLARES_KEY}.${userId}` : null;
+  return userId ? ACCOUNT_KEY.minesweeperOwedDeclares(userId) : null;
 }
 
 /**

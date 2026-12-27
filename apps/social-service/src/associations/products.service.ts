@@ -497,7 +497,7 @@ interface ClosingContext {
    * ONE paid record and ONE paid answer for that form - so that answer can only be this record's
    * (`deliveryOf`).
    */
-  ownFormAnswer: (record: PurchaseRecord, submissionId: unknown) => boolean;
+  ownFormAnswer: (record: PurchaseRecord, submissionId: unknown) => boolean | 'erased';
 }
 
 /**
@@ -523,13 +523,18 @@ interface ClosingContext {
 function deliveryOf(
   tag: Pick<UserTag, 'createdAt' | 'metadata'>,
   record: Pick<PurchaseRecord, 'paidAt' | 'stripePaymentIntentId'>,
-  ownSubmission: boolean
+  ownSubmission: boolean | 'erased'
 ): { delivered: boolean; detail: string } {
   const meta = tag.metadata ?? {};
   if (meta.purchaseRecordId != null) {
     return { delivered: false, detail: 'its tag is already the delivery of another payment' };
   }
   if (meta.submissionId != null) {
+    if (ownSubmission === 'erased') {
+      // The one-year erasure of a closed form's answers (`form-answer-retention.scheduler.ts`): the
+      // answer the tag names is gone, so nothing can say whose delivery it was - never "another answer".
+      return { delivered: false, detail: 'the form answer that granted its tag was erased' };
+    }
     return ownSubmission
       ? { delivered: true, detail: 'its tag was granted by this form answer' }
       : { delivered: false, detail: 'its tag was granted by another form answer' };
@@ -4693,7 +4698,8 @@ export class ProductsService {
         if (record.source !== 'form' || !record.formId || !record.userId) return false;
         if (typeof submissionId !== 'string') return false;
         const answer = answersById.get(submissionId);
-        if (!answer) return false;
+        // Looked up above and absent: the answer is gone (erased), unless the id was never a uuid.
+        if (!answer) return isUUID(submissionId) ? 'erased' : false;
         const sameForm = answer.formId === record.formId;
         const sameBuyer = answer.userId === record.userId;
         const key = pair(record.formId, record.userId);

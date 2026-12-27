@@ -91,6 +91,8 @@ export const PLAIN_PREFIXES: readonly string[] = [
   '/q',
   '/vss',
   '/dev',
+  // A transit page: it hands the person to a sibling site and leaves (the notification tap route).
+  '/ecosystem',
   '/app-shell',
   '/robots.txt',
   '/sitemap.xml',

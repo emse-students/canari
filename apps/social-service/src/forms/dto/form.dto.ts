@@ -192,6 +192,15 @@ export class FormItemDto {
   allowComment?: boolean;
 
   /**
+   * A single-choice or drop-down question asks ONE option PER SEAT (a menu per guest,
+   * `guest-menu.ts`); its option quotas then count one place per guest. Absent or false: the whole
+   * party picks one option, as before. Dropped at save from any other type; refused with a price.
+   */
+  @IsBoolean()
+  @IsOptional()
+  quotaPerGuest?: boolean;
+
+  /**
    * A SHORT TEXT question's format (`answer-format.ts`): `number`, `phone` or `email`; absent or
    * `text` is a free answer. Normalised at save (`answer-format-rules.ts`): dropped on any other type.
    */
