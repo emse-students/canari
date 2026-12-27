@@ -141,6 +141,7 @@
   "ecosystem_tap_title": "Ouvrir {site}",
   "ecosystem_tap_body": "Canari t'ouvre {site}, déjà connecté.",
   "ecosystem_tap_open": "Ouvrir {site}",
+  "ecosystem_tap_page_title": "Site du réseau Canari",
   "ecosystem_tap_back": "Retour aux notifications",
   "nav_home_label": "Accueil",
   "nav_logout_title": "Fermer la session",

@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { ECOSYSTEM_TAP_DEST_PARAM, ecosystemTapTarget } from '$lib/navigation/ecosystemTap';
@@ -81,12 +82,7 @@
         <p class="text-text-muted mt-1 text-sm">{m.ecosystem_tap_body({ site: siteLabel })}</p>
       </div>
       <Button onclick={open} class="w-full">{m.ecosystem_tap_open({ site: siteLabel })}</Button>
-      <a
-        href={resolve('/notifications')}
-        class="text-text-muted hover:text-text-main block text-xs"
-      >
-        {m.ecosystem_tap_back()}
-      </a>
+      <BackArrow href={resolve('/notifications')} label={m.ecosystem_tap_back()} />
     </div>
   </PageContainer>
 {/if}
