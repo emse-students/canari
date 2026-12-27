@@ -1695,10 +1695,11 @@ export class AuthController {
       this.logger.warn(`[WS-TICKET] refused user=${userId}: unknown socket`);
       throw new BadRequestException('Invalid sock');
     }
-    if (sock === 'mail') {
-      // The relay has no device id: the ticket is bound to the account and to the relay alone.
+    if (sock === 'mail' || sock === 'call') {
+      // The relay and the call socket have no device id: the ticket is bound to the account and to
+      // that one socket alone.
       this.assertCanSignAccessToken('socket ticket');
-      this.logger.debug(`[WS-TICKET] minted user=${userId} sock=mail`);
+      this.logger.debug(`[WS-TICKET] minted user=${userId} sock=${sock}`);
       return {
         ticket: signSocketTicket(
           this.accessKeys,
@@ -1707,7 +1708,7 @@ export class AuthController {
           undefined,
           Math.floor(Date.now() / 1000),
           undefined,
-          'mail'
+          sock
         ),
         expiresIn: SOCKET_TICKET_TTL_SECONDS,
       };

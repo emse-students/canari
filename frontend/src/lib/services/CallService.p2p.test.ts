@@ -70,6 +70,12 @@ vi.mock('$lib/stores/notificationPreferences.svelte', () => ({
   notificationPreferences: { callsAllowed: vi.fn(() => true) },
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: async () => 'session-token' }));
+// The mint is a network call of its own: the test serves it (and the real URL decision stays real).
+const ticketMint = vi.hoisted(() => ({ answer: 'call-ticket' as string | undefined }));
+vi.mock('$lib/mls-client/socketTicket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/mls-client/socketTicket')>()),
+  mintCallSocketTicket: vi.fn(async () => ticketMint.answer),
+}));
 vi.mock('$lib/utils/callAudio', () => ({
   buildCallAudioConstraints: () => true,
   configureCallAudioSenders: async () => {},
@@ -896,6 +902,23 @@ async function callerJoined(service: CallService) {
 }
 
 describe('a peer-to-peer call, client side', () => {
+  it('opens the signalling socket with a single-use ticket, never the access token, when the mint succeeds', async () => {
+    ticketMint.answer = 'call-ticket';
+    const ws = await callerJoined(new CallService(fakeMls));
+    expect(ws.url).toMatch(/\/api\/call\?ticket=call-ticket$/);
+    expect(ws.url).not.toContain('session-token');
+  });
+
+  it('falls back to the query token only when the mint failed, and sends nothing of the ticket then', async () => {
+    ticketMint.answer = undefined;
+    try {
+      const ws = await callerJoined(new CallService(fakeMls));
+      expect(ws.url).toMatch(/\/api\/call\?token=session-token$/);
+    } finally {
+      ticketMint.answer = 'call-ticket';
+    }
+  });
+
   it('refuses on an engine that cannot encrypt, before any request', async () => {
     vi.stubGlobal('RTCRtpScriptTransform', undefined);
     const service = new CallService(fakeMls);

@@ -58,10 +58,23 @@ export async function mintMailRelayTicket(
   return await requestTicket(accessToken, { sock: 'mail' }, 'MAIL-RELAY', fetchImpl);
 }
 
-/** The mint round trip both sockets share; `tag` only prefixes the log lines. */
+/**
+ * Mints the ticket for the call signalling socket (`sock: "call"`, `/api/call`): bound to the account
+ * and to that socket, with no device. Resolves `undefined` after a WARN when it cannot: the call
+ * socket then opens with the query token, exactly as the chat socket does.
+ */
+export async function mintCallSocketTicket(
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string | undefined> {
+  console.debug('[CALL] asking a call socket ticket');
+  return await requestTicket(accessToken, { sock: 'call' }, 'CALL', fetchImpl);
+}
+
+/** The mint round trip every socket shares; `tag` only prefixes the log lines. */
 async function requestTicket(
   accessToken: string,
-  payload: { deviceId: string } | { sock: 'mail' },
+  payload: { deviceId: string } | { sock: 'mail' | 'call' },
   tag: string,
   fetchImpl: typeof fetch
 ): Promise<string | undefined> {
@@ -109,4 +122,16 @@ export async function mintSocketTicketFor(
   const deviceId = mls.getDeviceId();
   const ticket = await mintSocketTicket(accessToken, deviceId, fetchImpl);
   return ticket === undefined ? undefined : { ticket, deviceId };
+}
+
+/**
+ * The query of the call socket's URL: the single-use `ticket` when the mint succeeded, the account's
+ * access token only when it did not (a cross-origin WebView cannot send the cookie), nothing when
+ * there is neither (a same-origin web tab relies on the `canari_ws_token` cookie). A ticket is never
+ * sent beside the token: the server reads a ticket first and alone.
+ */
+export function callSocketQuery(ticket: string | undefined, token: string | undefined): string {
+  if (ticket) return `?ticket=${encodeURIComponent(ticket)}`;
+  if (token) return `?token=${encodeURIComponent(token)}`;
+  return '';
 }

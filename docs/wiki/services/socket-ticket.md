@@ -90,12 +90,23 @@ ticket the relay. No `sock` in the body means `ws`, as before; an unknown `sock`
 failed (one WARN); the native mail client talks TLS itself and opens no relay socket. The relay counts ALL its upgrades (ticket, query token, cookie) under its OWN key,
 `canari:mail-credential:<kind>:<day>`, so it never inflates the `/api/ws` adoption number below.
 
+## The call socket takes it too (2026-12-27)
+
+`/api/call` (`apps/call-service`) reads `?ticket=` FIRST and ALONE, as the other two routes do
+(`choose_credential`, `authenticate_upgrade`), against `sock: "call"`. That socket has no device id, so the mint is
+`POST /api/auth/socket-ticket {"sock": "call"}` and the ticket carries NO `dev`: a ticket that names a device, or any
+other `sock`, is refused BEFORE the spend, so a chat or mail ticket opens no call socket and is not burnt. call-service has
+its own copy of the verifier (`decode_signed`, ported from the gateway) and its own ledger, `SET canari:call-ticket:<jti> 1
+NX EX 180` on `REDIS_URL`; with no Redis a ticket is a 503 (single use cannot be proven), as a down ledger is. Upgrades are
+counted under `canari:call-credential:<ticket|query_token|cookie>:<YYYY-MM-DD>` (its own family, so it never inflates
+`/api/ws`). The client (`callSocketQuery`, `mintCallSocketTicket`) mints at every open and resume of the signalling
+socket and sends the ticket, the query token only when the mint failed (one WARN). nginx drops the whole query of
+`/api/call` from the access log (`/api/calls/...`, the REST routes, keep theirs). **A skewed rollout** is the chat
+socket's: call-service and core-service ship BEFORE a client that mints, or the call socket answers 401 to a ticket.
+
 ## What is not built yet
 
-The call socket (`/api/call`, `apps/call-service`) still takes `?token=`: it has its own copy of the access-token
-verifier and no ticket ledger, so it needs `sock: "call"` bound to the account only, a Redis `SET NX` ledger of its
-own, and the client mint in `CallService`, [backlog](../backlog.d/auth-refresh-sign-out-and-sessions.md).
-The gateway REFUSING the query path waits on `minClientVersion`:
+The gateway and call-service REFUSING the query path wait on `minClientVersion`:
 [legacy-compatibility](../legacy-compatibility.md#the-websocket-query-token-2026-12-26-refused-once-the-floor-covers-tickets).
 The phone measurement (a ticket round trip on a weak link) is owed; its outcome decides nothing but whether
 `Sec-WebSocket-Protocol` is ever worth building.

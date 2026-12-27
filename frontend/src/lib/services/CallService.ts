@@ -43,6 +43,7 @@ import {
   whenMlsReady,
 } from '$lib/composables/session/mlsReadiness';
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import { callSocketQuery, mintCallSocketTicket } from '$lib/mls-client/socketTicket';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
 import {
   CallGroupSessionEndedError,
@@ -3266,14 +3267,14 @@ export class CallService {
       m === 'https:' ? 'wss:' : 'ws:'
     );
 
-    // Same-origin web can use the canari_ws_token cookie; Tauri mobile needs ?token=
-    // (cross-origin WebSocket cannot send WebView cookies - parity with chat-gateway).
-    let tokenParam = '';
+    // A single-use ticket INSTEAD of the access token in the URL (docs/wiki/services/socket-ticket.md):
+    // the mint success sends the ticket, a failed mint (one WARN from the mint) the query token as
+    // before, and no token at all leaves the canari_ws_token cookie (same-origin web) to authenticate.
+    // Never a retry with the token after the server refuses a ticket.
+    let query = '';
     try {
       const token = await getToken();
-      if (token) {
-        tokenParam = `?token=${encodeURIComponent(token)}`;
-      }
+      query = callSocketQuery(token ? await mintCallSocketTicket(token) : undefined, token);
     } catch {
       appendLog('[Call] signalling WS: no in-memory token, relying on canari_ws_token cookie');
     }
@@ -3282,9 +3283,9 @@ export class CallService {
     // call that is already over.
     this.assertSetupLive(seq, 'before the signalling socket');
 
-    const wsUrl = `${wsBase}/api/call${tokenParam}`;
+    const wsUrl = `${wsBase}/api/call${query}`;
     appendLog(
-      `[Call] connecting signalling WebSocket${tokenParam ? ' (token in query)' : ' (cookie auth)'}`
+      `[Call] connecting signalling WebSocket${query.startsWith('?ticket=') ? ' (ticket in query)' : query ? ' (token in query)' : ' (cookie auth)'}`
     );
 
     return new Promise<void>((resolve, reject) => {

@@ -201,6 +201,18 @@ impl AccessKeys {
 
     /// Verifies `token` as an account's token (signature, algorithm, expiry) at `now` - any `type`.
     pub fn decode_account(&self, token: &str, now: u64) -> Result<Claims, TokenRejection> {
+        self.decode_signed::<Claims>(token, now, |c| c.exp)
+    }
+
+    /// Verifies the signature, algorithm and (leeway-adjusted) expiry of ANY claim shape this
+    /// estate's issuer signs. `exp_of` names the expiry of the shape, so one body serves the
+    /// account claims and the socket ticket ([`crate::socket_ticket`]).
+    pub fn decode_signed<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        now: u64,
+        exp_of: impl Fn(&T) -> usize,
+    ) -> Result<T, TokenRejection> {
         let header = decode_header(token).map_err(TokenRejection::Invalid)?;
         let claims = match header.alg {
             Algorithm::ES256 => {
@@ -210,7 +222,7 @@ impl AccessKeys {
                     );
                     return Err(TokenRejection::Invalid(ErrorKind::InvalidEcdsaKey.into()));
                 };
-                Self::verify(token, key, Algorithm::ES256)?
+                Self::verify::<T>(token, key, Algorithm::ES256)?
             }
             Algorithm::HS256 => {
                 let Some(legacy) = self.legacy.as_ref().filter(|l| now < l.until) else {
@@ -222,14 +234,14 @@ impl AccessKeys {
                 // jsonwebtoken 12 refuses an empty HMAC key; `parse` never builds one.
                 let key =
                     DecodingKey::from_secret(&legacy.secret).map_err(TokenRejection::Invalid)?;
-                Self::verify(token, &key, Algorithm::HS256)?
+                Self::verify::<T>(token, &key, Algorithm::HS256)?
             }
             other => {
                 tracing::debug!("[access-token] refused algorithm {other:?}");
                 return Err(TokenRejection::Invalid(ErrorKind::InvalidAlgorithm.into()));
             }
         };
-        if (claims.exp as u64).saturating_add(EXPIRY_LEEWAY_SECS) < now {
+        if (exp_of(&claims) as u64).saturating_add(EXPIRY_LEEWAY_SECS) < now {
             tracing::debug!("[access-token] expired token refused");
             return Err(TokenRejection::Invalid(ErrorKind::ExpiredSignature.into()));
         }
@@ -249,10 +261,14 @@ impl AccessKeys {
     }
 
     /// The signature and shape check; the expiry is judged by the caller against ITS clock.
-    fn verify(token: &str, key: &DecodingKey, alg: Algorithm) -> Result<Claims, TokenRejection> {
+    fn verify<T: serde::de::DeserializeOwned>(
+        token: &str,
+        key: &DecodingKey,
+        alg: Algorithm,
+    ) -> Result<T, TokenRejection> {
         let mut validation = Validation::new(alg);
         validation.validate_exp = false;
-        decode::<Claims>(token, key, &validation)
+        decode::<T>(token, key, &validation)
             .map(|data| data.claims)
             .map_err(TokenRejection::Invalid)
     }
