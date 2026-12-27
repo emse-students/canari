@@ -54,7 +54,10 @@ import {
   until,
 } from '../chat.mjs';
 import { addMember, leaveGroup, openGroupSettings, removeMember } from './addmember.mjs';
-import { bystanderNames } from '../mlsrow.mjs';
+import { BYSTANDER_ACCOUNTS, bystanderNames } from '../mlsrow.mjs';
+
+/** The standing bystanders every group of this file is created with (the panel needs two people chosen, #3793): each roster count reads this many above the creator and the peer. */
+const BYST = BYSTANDER_ACCOUNTS.length;
 import { conversationRows, groupIdByName } from './idb.mjs';
 import { psql } from '../estate.mjs';
 import { closeOverlays, createGroup, deleteGroup, openGroup } from '../groupnav.mjs';
@@ -249,11 +252,11 @@ async function renameGroup(cx, to) {
  * LIVE group behind - the shape `cleanup.mjs` measured on 2026-08-21, where the only two live
  * throwaway groups on prod were both from runs that died at the invite step.
  */
-async function withGroup(cx, n, fn, { bystanders = false } = {}) {
+async function withGroup(cx, n, fn) {
   const name = mark(`GRP${n}`);
   await closeOverlays(cx);
   // Since #3793 the panel creates a group only from at least two chosen people (the standing bystanders).
-  await createGroup(cx, name, { label: `grp${n}`, ...(bystanders ? { members: bystanderNames() } : {}) });
+  await createGroup(cx, name, { label: `grp${n}`, members: bystanderNames() });
   await openGroup(cx, name, { navigate: false, label: `grp${n}` });
   try {
     return await fn(name);
@@ -502,9 +505,9 @@ async function grp1() {
       const surplusAfterCommit = surplus.filter((r) => r.ts > addedAt).map((r) => r.id.slice(0, 8));
 
       const ok =
-        alone.count === 1 &&
-        after.count === 2 &&
-        peerCount === 2 &&
+        alone.count === 1 + BYST &&
+        after.count === 2 + BYST &&
+        peerCount === 2 + BYST &&
         w2GotW1 &&
         w1GotW2 &&
         missingOnPeer.length === 0 &&
@@ -628,7 +631,7 @@ async function grp2() {
         !offersSelf &&
         submit.present &&
         submit.disabled === true &&
-        roster.count === 2;
+        roster.count === 2 + BYST;
       await recordObserved(
         'GRP-2',
         ok ? 'PASS' : 'FAIL',
@@ -743,8 +746,8 @@ async function grp3() {
       );
 
       const ok =
-        both.count === 2 &&
-        afterRemoval.count === 1 &&
+        both.count === 2 + BYST &&
+        afterRemoval.count === 1 + BYST &&
         peerReadBefore &&
         peerStillHasBefore &&
         !peerGotAfter &&
@@ -857,7 +860,7 @@ async function grp4() {
         // rather than at the moment the panel opens - see `panelReaches`. Both ends are recorded: the
         // count the panel opened with, and how long the second member took to appear.
         rosterAtOpen = (await panelOf(w1)).count;
-        rosterWaitMs = await panelReaches(w1, 2, 60000);
+        rosterWaitMs = await panelReaches(w1, 2 + BYST, 60000);
         rosterAfterJoin = (await panelOf(w1)).count;
         await closeOverlays(w1);
       }
@@ -951,7 +954,7 @@ async function grp4() {
         shapeOk &&
         invitationNamesGroup === true &&
         joinedMs !== null &&
-        rosterAfterJoin === 2 &&
+        rosterAfterJoin === 2 + BYST &&
         crossed === true;
       await recordObserved(
         'GRP-4',
@@ -1000,7 +1003,7 @@ async function grp5() {
     const name = mark('GRP5');
     const renamed = `${name}-R`;
     await closeOverlays(w1);
-    await createGroup(w1, name, { label: 'grp5' });
+    await createGroup(w1, name, { label: 'grp5', members: bystanderNames() });
     await openGroup(w1, name, { navigate: false, label: 'grp5' });
     try {
       await addPeer(w1);
@@ -1219,8 +1222,8 @@ async function grp8() {
     await ensureChat(w1);
     await ensureChat(w2);
     return await withGroup(w1, 8, async (name) => {
-      // The creator and the two standing bystanders the panel needs; the peer is Added on top.
-      const BASE = 3;
+      // The creator and the standing bystanders the panel needs (`BYST`); the peer is Added on top.
+      const BASE = 1 + BYST;
       const ownerIds = (await panelOf(w1)).removableIds;
       const rounds = [];
       for (let i = 1; i <= 2; i++) {
@@ -1294,7 +1297,7 @@ async function grp8() {
         }
       );
       return ok;
-    }, { bystanders: true });
+    });
   } finally {
     w1.close();
     w2.close();
@@ -1345,7 +1348,7 @@ async function grp9() {
       const labelsThatAreIds = p.removeControlNames.filter((l) => /[0-9a-f]{64}/.test(l));
 
       const ok =
-        p.count === 2 && rowsThatAreIds.length === 0 && namesPresent && labelsThatAreIds.length === 0;
+        p.count === 2 + BYST && rowsThatAreIds.length === 0 && namesPresent && labelsThatAreIds.length === 0;
       await recordObserved(
         'GRP-9',
         ok ? 'PASS' : 'FAIL',
@@ -1390,8 +1393,8 @@ async function grp10() {
     const a = mark('GRP10');
     const b = mark('GRP10');
     await closeOverlays(w1);
-    await createGroup(w1, a, { label: 'grp10-a' });
-    await createGroup(w1, b, { label: 'grp10-b' });
+    await createGroup(w1, a, { label: 'grp10-a', members: bystanderNames() });
+    await createGroup(w1, b, { label: 'grp10-b', members: bystanderNames() });
     try {
       await openGroup(w1, a, { navigate: false, label: 'grp10-a' });
       await openGroupSettings(w1);

@@ -205,7 +205,10 @@ if ((await evaluate(W1, 'location.pathname')) !== '/chat') {
 // and the button is disabled until the name lands - a click on a disabled control is discarded in
 // silence. `createGroup` carries that post-condition, and the two others its siblings had learnt.
 const { createGroup } = await import('../groupnav.mjs');
-await createGroup(W1, NAME, { label: 'del1' });
+// Since #3793 the panel needs two people chosen: the standing bystanders, so the roster counts below read two above the creator and the peer.
+const { BYSTANDER_ACCOUNTS, bystanderNames } = await import('../mlsrow.mjs');
+const BYST = BYSTANDER_ACCOUNTS.length;
+await createGroup(W1, NAME, { label: 'del1', members: bystanderNames() });
 console.log(`[del1] created ${NAME}`);
 
 // --- 2. W1 fills the group with history BEFORE the peer exists in it ---------------------------
@@ -308,8 +311,8 @@ for (const q of candidates) {
   if (!enabled) continue;
   await realClick(W1, "text=Envoyer l'invitation");
   await until(W1, `!/Envoyer l'invitation/.test(document.body.innerText)`, 25000).catch(() => {});
-  await until(W1, `/MEMBRES \\(2\\)/.test(document.body.innerText)`, 20000).catch(() => {});
-  if ((await rosterCount()) === 2) {
+  await until(W1, `/MEMBRES \\(${2 + BYST}\\)/.test(document.body.innerText)`, 20000).catch(() => {});
+  if ((await rosterCount()) === 2 + BYST) {
     invited = hit.text;
     break;
   }
@@ -320,7 +323,7 @@ for (const q of candidates) {
 if (!invited) throw new Error('no candidate account could be added to the group');
 await sleep(3000);
 await settle(W1);
-console.log(`[del1] peer invited: ${JSON.stringify(invited)} - roster is at 2 (Add commit merged)`);
+console.log(`[del1] peer invited: ${JSON.stringify(invited)} - roster is at ${2 + BYST} (Add commit merged)`);
 
 // --- 4. W2 joins, and we wait for it to ASK for the history it is missing ---------------------
 //

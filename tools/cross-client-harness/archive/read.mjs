@@ -778,7 +778,8 @@ async function read10() {
   // on a ten-second timeout every time and had never produced a verdict. See `createGroup`.
   const { createGroup } = await import('../groupnav.mjs');
   await goto(w2, '/chat');
-  await createGroup(w2, NAME, { label: 'read10' });
+  const { bystanderNames } = await import('../mlsrow.mjs');
+  await createGroup(w2, NAME, { label: 'read10', members: bystanderNames() });
   await openGroup(w2, NAME, { navigate: true, label: 'read10-create' });
 
   // THE SHARED GESTURE, and this is the call site that proves why it must be shared. What used to be

@@ -2892,6 +2892,24 @@ export const STARTUP_DECISION_NARRATION = [
     /^\[siblingCallSignal\] (?:(?:frame|socket-open|another tab heard a sibling call change|the return to the foreground): (?:nobody follows the sibling check here, nothing asked|the sibling check runs)|(?:frame|socket-open) while hidden: asked on the return to the foreground|back in the foreground: a change was heard while hidden, asked)$/
   ),
   atLevels(['debug'], /^\[callPresence\] checking whether a sibling device is in a call$/),
+  // THE STARTUP OF A WEB SEAT, read on ADM-11 / ADM-12 against dev (2026-12-22, 176 unexplained lines on
+  // W6): each is a debug decision or a one-time capability record the coding standard asks logged, and
+  // none carries a failure (a thrown round is a `warn` with other words, `a round threw`, that stays dirt):
+  //  - a batch gate (`users/batch`, `avatar-presence`) opening a round, releasing the ids queued during
+  //    it, or reset with the ids staying queued;
+  //  - the opened state of a community read, and the first sight of a group queueing its tree read
+  //    (the read's own outcome, `N member(s) read after ...`, is classified in the boot list);
+  //  - the web host's chosen MLS capability, logged ONCE per document with the engine facts.
+  atLevels(
+    ['debug'],
+    /^\[BatchGate\] [\w/-]+: (?:round of \d+ id\(s\)|\d+ id\(s\) queued during the round leave together|reset, \d+ queued id\(s\) stay)$/
+  ),
+  atLevels(['debug'], /^\[STATE\] reading the opened state of community [0-9a-f]{8}$/),
+  atLevels(['debug'], /^\[GROUP_LABEL\] [0-9a-f]{8}\.\.\. first sight - the tree read is queued$/),
+  atLevels(
+    ['log', 'info', 'debug'],
+    /^\[MLS-HOST\] capability=\w+ \(.*\); build=\S*; facts=\{.*\} engine=".*"$/
+  ),
 ];
 
 /**
@@ -3138,6 +3156,9 @@ export const FRESH_DEVICE_FIRST_SESSION_NARRATION = [
   /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. waits for the server to hold this device's KeyPackage \((?:absent|first publication running, not read), a round is running\): the commit gate refuses an activation without one$/,
   /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. woken by a settled key package round - reading the fact again$/,
   /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. the tree holds this account's other device and not this one - not built, a member's Add is its door$/,
+  // THE SAME DECISION FOR A NEW PERSON (admission fix-forward, slice 3): a seat whose tree holds no leaf of
+  // its account is not joined from outside; a member's Add is its door. Read on ADM-12's W9 (2026-12-22).
+  /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add \(admission fix-forward, slice 3\)$/,
   /^\[MLS\] fresh key package round waits for the round in flight to settle$/,
   /^\[AUTHORSHIP\] restored (?:deletion of )?[0-9a-f]{8} not provable (?:here|now): \S+ has no leaf in the tree and no pin - no trusted key$/,
   /^\[AUTHORSHIP\] \d+ restored message\(s\) in [0-9a-f]{8}… relayed by [0-9a-f]{8} carry no author proof - kept, marked unverified$/,
