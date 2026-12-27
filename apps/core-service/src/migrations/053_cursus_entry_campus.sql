@@ -14,8 +14,10 @@
 -- campus from the claim's `campus`, so a stored row stays in this shape.
 --
 -- WHY HELD: it rewrites `users.cursus`, which every sign-in and every space reader reads. Read-only count:
---   SELECT count(*) FROM users WHERE campus IS NOT NULL AND jsonb_typeof(cursus) = 'array'
---     AND EXISTS (SELECT 1 FROM jsonb_array_elements(cursus) e WHERE NOT (e ? 'campus'));
+--   SELECT count(*) FROM users WHERE campus IS NOT NULL
+--     AND CASE WHEN jsonb_typeof(cursus) = 'array'
+--              THEN EXISTS (SELECT 1 FROM jsonb_array_elements(cursus) e WHERE NOT (e ? 'campus'))
+--              ELSE false END;
 -- IDEMPOTENT: a re-run finds no entry lacking a campus. ROLLBACK: an older image ignores the extra key.
 
 SET lock_timeout = '5s';
@@ -29,9 +31,11 @@ UPDATE users u SET cursus = (
              ORDER BY t.i)
       FROM jsonb_array_elements(u.cursus) WITH ORDINALITY AS t(e, i))
   WHERE u.campus IS NOT NULL
-    AND jsonb_typeof(u.cursus) = 'array'
-    AND jsonb_array_length(u.cursus) > 0
-    AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) AS x(e)
-                 WHERE jsonb_typeof(x.e) = 'object' AND NOT (x.e ? 'campus'));
+    -- One CASE, not `AND`s: PostgreSQL does not promise the order of ANDed predicates, and
+    -- jsonb_array_elements raises on a cursus that is not a list (an object, a scalar).
+    AND CASE WHEN jsonb_typeof(u.cursus) = 'array'
+             THEN EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) AS x(e)
+                           WHERE jsonb_typeof(x.e) = 'object' AND NOT (x.e ? 'campus'))
+             ELSE false END;
 
 COMMIT;

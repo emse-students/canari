@@ -479,6 +479,110 @@ maybe('the campus and formation grid against PostgreSQL', () => {
     });
   });
 
+  describe('248 gates ALL FOUR couples before it writes anything', () => {
+    it('a month project spread over two removed couples is refused, naming the first, and nothing is written', async () => {
+      const { client } = await fresh();
+      // Each removed space has "another space" for the project, but both are removed: it would be orphaned.
+      await client.query(
+        `INSERT INTO calendar_month_projects (id, month) VALUES ('${M1}', '2026-12');
+         INSERT INTO calendar_month_project_spaces ("projectId", "spaceId", month)
+           SELECT '${M1}', id, '2026-12' FROM spaces
+            WHERE (formation, campus) IN (('ISMIN', 'saint-etienne'), ('FISA', 'gardanne'))`
+      );
+      // A rule on the FIRST couple: a per-couple loop would already have deleted it before reaching FISA.
+      await client.query(
+        `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ('${A1}', 'ISMIN', 'saint-etienne')`
+      );
+      await expect(client.query(M248)).rejects.toThrow(
+        /content would lose its last space on ISMIN:saint-etienne: 0 poster map\(s\), 1 month project\(s\)/
+      );
+      await client.query('ROLLBACK');
+      expect(await rows(client, `SELECT count(*)::int AS n FROM formation_campuses`)).toEqual([
+        { n: 10 },
+      ]);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM association_audiences`)).toEqual([
+        { n: 1 },
+      ]);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM grid_journal`)).toEqual([{ n: 0 }]);
+      await client.end();
+    });
+
+    it('an institution reach on two removed couples is refused; with a kept space it is cleaned instead', async () => {
+      const { client } = await fresh();
+      await client.query(
+        `INSERT INTO posts (id, "reachSpaces")
+           VALUES ('${P1}', '[{"formation":"ICM","campus":"gardanne"},{"formation":"PDIS","campus":"gardanne"}]')`
+      );
+      await expect(client.query(M248)).rejects.toThrow(
+        /content would lose its last space on ICM:gardanne: .* 1 institution reach\(es\)/
+      );
+      await client.query('ROLLBACK');
+      expect(await rows(client, `SELECT count(*)::int AS n FROM formation_campuses`)).toEqual([
+        { n: 10 },
+      ]);
+      await client.query(
+        `UPDATE posts SET "reachSpaces" = '[{"formation":"ICM","campus":"gardanne"},{"formation":"PDIS","campus":"gardanne"},{"formation":"Autre","campus":"gardanne"}]'`
+      );
+      await client.query(M248);
+      expect(await rows(client, `SELECT "reachSpaces" AS r FROM posts`)).toEqual([
+        { r: [{ formation: 'Autre', campus: 'gardanne' }] },
+      ]);
+      await client.end();
+    });
+
+    it('a pin spread over two removed couples is refused, naming the first, and nothing is written', async () => {
+      const { client } = await fresh();
+      await client.query(
+        `INSERT INTO post_space_pins (post_id, space_id)
+           SELECT '${P1}', id FROM spaces
+            WHERE (formation, campus) IN (('ICM', 'gardanne'), ('PDIS', 'gardanne'))`
+      );
+      await client.query(
+        `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ('${A1}', 'ICM', 'gardanne')`
+      );
+      await expect(client.query(M248)).rejects.toThrow(
+        /content would lose its last space on ICM:gardanne: 0 poster map\(s\), 0 month project\(s\), 1 pin\(s\)/
+      );
+      await client.query('ROLLBACK');
+      expect(await rows(client, `SELECT count(*)::int AS n FROM formation_campuses`)).toEqual([
+        { n: 10 },
+      ]);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM association_audiences`)).toEqual([
+        { n: 1 },
+      ]);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM post_space_pins`)).toEqual([
+        { n: 2 },
+      ]);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM grid_journal`)).toEqual([{ n: 0 }]);
+      await client.end();
+    });
+
+    it('a reachSpaces that is not a list (legacy row, CHECK not validated) neither raises nor blocks', async () => {
+      const { client } = await fresh();
+      await client.query(
+        `INSERT INTO posts (id, "reachSpaces") VALUES ('${P1}', '{"formation":"ICM","campus":"gardanne"}');
+         INSERT INTO association_calendar_events (id, "reachSpaces") VALUES ('${E1}', '"x"')`
+      );
+      await client.query(M248);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM formation_campuses`)).toEqual([
+        { n: 6 },
+      ]);
+      expect(await rows(client, `SELECT "reachSpaces" AS r FROM posts`)).toEqual([
+        { r: { formation: 'ICM', campus: 'gardanne' } },
+      ]);
+      await client.end();
+    });
+
+    it('a re-run after success skips every couple already gone and writes nothing', async () => {
+      const { client } = await fresh();
+      await client.query(M248);
+      const before = await rows(client, `SELECT count(*)::int AS n FROM grid_journal`);
+      await client.query(M248);
+      expect(await rows(client, `SELECT count(*)::int AS n FROM grid_journal`)).toEqual(before);
+      await client.end();
+    });
+  });
+
   it('the service removes a couple exactly as 248 does: the same rows are left on the same fixtures', async () => {
     const viaMigration = await fresh();
     await viaMigration.client.query(FIXTURE);
