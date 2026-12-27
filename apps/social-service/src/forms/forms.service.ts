@@ -200,6 +200,7 @@ import {
   pickedLimited,
   quotaOptionsOf,
 } from './option-quota';
+import { assertGuestMenuConfig, normaliseGuestMenus, settleGuestMenus } from './guest-menu';
 import type { AnswerFormatRule } from './answer-format';
 import {
   dropEmptyAnswers,
@@ -1229,7 +1230,9 @@ export class FormsService {
     assertFormItemsShape(input.items);
     input = {
       ...input,
-      items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+      items: normaliseAnswerFormats(
+        normaliseGuestMenus(normaliseOptionQuotas(normaliseChoiceNotes(input.items)))
+      ),
     };
     // A text or image block keeps a block's fields alone, and no question may depend on one.
     input = {
@@ -1243,6 +1246,7 @@ export class FormsService {
     this.assertPublicConfigValid(input);
     assertSeatsAndEarlyBirdConfig(input);
     assertDepositConfig(input);
+    assertGuestMenuConfig(input.items, input.priceMatrix as PriceMatrix | null | undefined);
     assertMultipleChoiceGridOneGroup(
       input.priceMatrix as PriceMatrix | null | undefined,
       (input.items ?? []) as PricedItem[]
@@ -2186,7 +2190,9 @@ export class FormsService {
     if (input.items !== undefined) {
       input = {
         ...input,
-        items: normaliseAnswerFormats(normaliseOptionQuotas(normaliseChoiceNotes(input.items))),
+        items: normaliseAnswerFormats(
+          normaliseGuestMenus(normaliseOptionQuotas(normaliseChoiceNotes(input.items)))
+        ),
       };
     }
     // Only the questions this edit SENDS are judged, against the stored ones: a duplicate already
@@ -2263,6 +2269,7 @@ export class FormsService {
     } as CreateFormDto & { anonymous: boolean };
     assertSeatsAndEarlyBirdConfig(effective);
     assertDepositConfig(effective);
+    assertGuestMenuConfig(items, effective.priceMatrix as PriceMatrix | null | undefined);
     this.assertFormOptionsCoherent(effective, form as unknown as CreateFormDto);
     this.assertPublicConfigValid(effective);
     const keptSplits = assertMultipleChoiceGridOneGroup(
@@ -3796,6 +3803,9 @@ export class FormsService {
     // neither charged nor required, so it is not kept either - it would read as a choice nobody
     // paid for. A question the form does not declare is kept as it always was.
     const declaredIds = new Set((form.items ?? []).map((item) => item.id));
+    // THE SEATS, judged before the answers are settled: a menu per guest names one option per seat
+    // (`guest-menu.ts`), so the answers cannot be judged without them.
+    const { seats, seatNames } = parseSeatsRequest(form, input);
     // A short answer with a format is judged HERE, for a member and a guest alike, and stored in its
     // normalised spelling; a skipped optional question is stored as ABSENT, never as ""
     // (`answer-format-rules.ts`). A refusal is typed (`FORM_ANSWER_FORMAT_INVALID`), before any write.
@@ -3804,10 +3814,15 @@ export class FormsService {
         form.items ?? [],
         settleAnswerNotes(
           form.items ?? [],
-          Object.fromEntries(
-            Object.entries(input.answers ?? {}).filter(
-              ([key]) => !declaredIds.has(key) || visible.has(key)
-            )
+          settleGuestMenus(
+            form.items ?? [],
+            Object.fromEntries(
+              Object.entries(input.answers ?? {}).filter(
+                ([key]) => !declaredIds.has(key) || visible.has(key)
+              )
+            ),
+            visible,
+            seats
           ),
           visible
         ),
@@ -3848,7 +3863,6 @@ export class FormsService {
     // SEATS AND THE EARLY-BIRD (`seats-and-early-bird.ts`): judged here, ONCE, before anything is
     // written - the seats the form allows, and whether the early-bird instant has passed on the
     // DATABASE clock. What applied is frozen on the row, so a resume or a late payment never moves it.
-    const { seats, seatNames } = parseSeatsRequest(form, input);
     const earlyBirdPercent = earlyBirdAppliedPercent(
       form,
       form.earlyBirdEndsAt ? await this.beforeInstant(form.earlyBirdEndsAt) : false
@@ -6131,10 +6145,15 @@ export class FormsService {
         items,
         settleAnswerNotes(
           items,
-          Object.fromEntries(
-            Object.entries(merged).filter(
-              ([key]) => !declared.has(key) || visible.has(key) || locked.has(key)
-            )
+          settleGuestMenus(
+            items,
+            Object.fromEntries(
+              Object.entries(merged).filter(
+                ([key]) => !declared.has(key) || visible.has(key) || locked.has(key)
+              )
+            ),
+            new Set([...visible, ...locked]),
+            Number(row.seats ?? 1)
           ),
           new Set([...visible, ...locked])
         ),

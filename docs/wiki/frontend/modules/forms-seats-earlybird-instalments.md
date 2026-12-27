@@ -11,7 +11,7 @@ SERVER's, and every capacity read changes together. The module is [forms](forms.
   anonymous form (its answers wait in batches counted by rows) with a typed 400.
 - **Answer**: `submissions."seats"` (default 1) and `submissions."seatNames"` (jsonb array of the OTHER guests' names, length
   `seats - 1`, each 1..80 characters). The respondent is seat 1; every other guest has a name (the "one name per guest").
-  The menu per guest at a gala is NOT in this slice: a per-guest choice needs a per-seat answer shape (see Not built).
+  The menu per guest at a gala is a later slice (2026-12-27): see "A menu per guest" below.
 - **Capacity is a SUM of seats, never a count of rows**: `countSeatsTaken`, `countActiveSubmissions`, the late-payment
   check of `markPaid`, `isFormFull`, the waiting list's promotion and the option quotas all read `SUM(seats)` over the
   SAME predicate (`seatHoldingWhere`). A submit fits when `taken + seats <= maxSubmissions`; with `seats = 1` that is
@@ -135,4 +135,64 @@ unless it is anonymous (guests are third parties' personal data), a guest-names 
 answer that got one) gets the percent applied. The words come from the client (`seats`, `seatNames`, `earlyBird` of
 `ExportLabels`); a build older than them gets the export without those columns, logged `[LEGACY]`.
 
-**Not built, and why**: the per-guest MENU at the gala (the option quota would count per guest).
+**Nothing of G-SEATS is left unbuilt** (the menu per guest: next section).
+
+## A menu per guest (G-SEATS leftover, built 2026-12-27, no migration)
+
+Owner, 2026-12-27: "a name per guest (and their menu at the gala)". A party of three at a gala wants three menus, and
+"vegetarian: 30" must count GUESTS, not parties. Charter: principle 2 (a wrong caterer count is lost money) and 7 (one switch per question).
+
+**What a form says.** A single-choice or drop-down question may carry `quotaPerGuest: true` (in the `forms.items`
+jsonb: no migration, like the option quota). Default absent: the whole party picks ONE option, as every form did, and
+that pick takes `seats` places of a limited option. Marked: the answer names one option PER SEAT.
+
+**The answer shape.** A list of option ids of length `seats`, in seat order (the respondent first, then the guests in
+`seatNames` order), ALWAYS a list (a plain string from a client that predates this, valid for ONE seat only, is
+stored as a one-element list), so every reader sees one shape. `settleGuestMenus` (`guest-menu.ts`) judges it at submit and
+at edit on the VISIBLE questions: a wrong length, an unknown option or a string for a party is the typed 400
+`FORM_ANSWER_NOT_AN_OPTION` naming the question. Seats never change in an edit, so the length is fixed by the row.
+Results read a marked question as a list of picks (`isPickList` in `form-results.ts`): one pick per guest. The
+responses table and the export read the list like a multiple choice (joined).
+
+**Counting** (`option-quota.ts`, the one door of the quota, unchanged in shape). `QuotaOption.perGuest` carries the
+mark; `placesTakenBy` is the one pure reading of "how many places does this answer take of this option": the
+occurrences in the list for a marked question, `seats` when a whole-party answer picks the option, else 0. The count
+statement (`OPTION_PICKS_SQL`) sums `1` per list element for the marked question ids (parameter `$4`) and `seats` for
+the others, over the SAME rows (`QUOTA_COUNTED_SQL`: paid, deposit paid, free, cash waiting, an online payment within its
+hold, and the waiting list), under the SAME form lock (`lockFormSeats`) by the SAME writers, so concurrent
+parties cannot both take the last places. Every re-entry (resume, cash switch, late payment, promotion of a paid-over-capacity
+answer, the waiting list's own pre-check) calls `optionsOverbookedByRow`, which now judges the list's places.
+
+- **Edit.** A whole-party pick already held stays whatever the quota says now (as before). A marked option is refused
+  only for places BEYOND those the row held: swapping two guests' menus, or moving a guest OFF a full option, is
+  always allowed; moving one ONTO it (a new place) is `OPTION_FULL`. Moving a guest off an option promotes the waiting list in the same transaction.
+- **Refund.** There is no refund of one seat: a refund (or a cancellation, an expiry) is of the whole answer, whose
+  status leaves `QUOTA_COUNTED_SQL`, so ALL its guests' places are freed in the same instant, with no job. A deposit
+  paid answer (`paid_deposit`) holds its places like a paid one; an unpaid balance cancels nothing (G-DEPOSIT).
+- **Waiting list.** A waiting answer counts its list as places (promised a seat), and `planPromotion` asks the door
+  with the stored list before converting, so a promotion cannot overbook a menu either. A party whose guests do not
+  all fit stays waiting (the form's own head-blocks-the-line rule is unchanged).
+- **A full option refuses, it never queues** (G-QUOTA): the page greys an option with no place left, but a party
+  of three with two places left sees it open and the server answers `OPTION_FULL` naming the question.
+
+**Judgement calls, reversible.** (1) NEVER PRICED in v1: a marked question refuses an option supplement, an "Autre" (its
+text is one per answer) and a role in the price grid, at save, `400 FORM_GUEST_MENU_CONFIG` (`assertGuestMenuConfig`); the
+editor shuts the switch while either exists and sends the mark only where it holds (`guestMenuPayload`). A price per guest would
+break `unit price x seats`. (2) A MULTIPLE-choice question cannot carry it (a set per guest has no shape in the list): the save
+drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them: an old
+string answer counts one place per `occurrencesOf`, an old whole-party answer keeps its seats until edited. (4) An
+anonymous form has one seat, so the mark is a list of one.
+
+**The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question
+(`ChoiceNotesEditor`). The fill page (member and public) draws, for a marked question, one drop-down per seat labelled
+"Choice for You / <guest name>" (`FormQuestion` `seatLabels`, `guestMenu.ts`); the list follows the seats stepper, and a
+half-filled menu is no answer (it blocks a required question and is never sent). An answer being changed draws the seats and
+names it was sent with.
+
+**Tests.** `guest-menu.spec.ts` and `option-quota.spec.ts` (pure rules and the count arithmetic, asserting the `$4`
+parameter and the SQL's per-element branch), `option-quota.integration.spec.ts` "a menu per guest" (PostgreSQL: one place
+per guest, the stored shape, the refusals, three parties racing for the last two places, the edit rules, refund and
+waiting rows), `guestMenu.test.ts` (the page). Mutation-checked on the unit specs: reading `seats` for a marked option
+(`placesTakenBy`) and summing `s.seats` in the SQL's per-guest branch each make `option-quota.spec.ts` fail.
+**The PostgreSQL spec needs `SOCIAL_IT_DATABASE_URL`: it was written beside the unit specs and runs in CI, not on the
+workstation that built this slice** - read its first CI result before trusting the concurrency claim.

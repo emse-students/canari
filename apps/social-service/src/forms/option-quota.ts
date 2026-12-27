@@ -3,6 +3,7 @@ import type { EntityManager } from 'typeorm';
 import { isChoiceQuestion } from './answer-options';
 import { formRefusal } from './answer-bounds';
 import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
+import { isGuestMenu, occurrencesOf } from './guest-menu';
 
 /**
  * A QUOTA PER OPTION (G-QUOTA, 2026-12-17): "navette: 50 places", "menu vegetarien: 30".
@@ -27,6 +28,10 @@ import { PENDING_HOLD_CUTOFF_SQL } from './seat-hold';
  * (`OPTION_FULL`) and names the question, so the page can grey the option beforehand and say which
  * one went while the person was typing.
  *
+ * PLACES PER PICK: by default one answer names one option for its whole party, so it takes `seats`
+ * places of it. A single-choice question marked `quotaPerGuest` (`guest-menu.ts`) names one option PER
+ * SEAT instead and each element of its list takes ONE place; `QuotaOption.perGuest` carries the mark.
+ *
  * Not offered on an ANONYMOUS form: its answers wait in `form_answer_held` for their batch, outside
  * the rows counted here, so a quota would not hold (`FORM_ANONYMOUS_OPTION_QUOTA`,
  * `form-option-rules.ts`).
@@ -45,6 +50,8 @@ export interface QuotaItem {
   id?: string;
   type?: string;
   label?: string;
+  /** A menu per guest (`guest-menu.ts`): each seat names its own option. */
+  quotaPerGuest?: boolean | null;
   options?: { id?: string; label?: string; quota?: number | null; other?: boolean }[] | null;
 }
 
@@ -53,6 +60,8 @@ export interface QuotaOption {
   itemId: string;
   optionId: string;
   quota: number;
+  /** Each seat of an answer takes one place of this option, instead of the whole party picking it once. */
+  perGuest: boolean;
 }
 
 /** The key of an option in a count: the question id and the option id, never joined by a label. */
@@ -75,7 +84,12 @@ export function quotaOptionsOf(items: readonly QuotaItem[] | null | undefined): 
     if (!isChoiceQuestion(item)) continue;
     for (const option of item.options ?? []) {
       if (option.id && isValidQuota(option.quota)) {
-        out.push({ itemId: item.id, optionId: option.id, quota: option.quota });
+        out.push({
+          itemId: item.id,
+          optionId: option.id,
+          quota: option.quota,
+          perGuest: isGuestMenu(item),
+        });
       }
     }
   }
@@ -113,6 +127,20 @@ export function normaliseOptionQuotas<T extends QuotaItem>(items: readonly T[] |
     });
     return changed ? { ...item, options: options as T['options'] } : item;
   });
+}
+
+/**
+ * The places an answer takes of one limited option: the occurrences of the option in a per-guest
+ * list, else `seats` when it picks the option at all (the whole party), else 0. Pure.
+ */
+export function placesTakenBy(
+  option: QuotaOption,
+  answers: Record<string, unknown> | null | undefined,
+  seats: number
+): number {
+  const value = answers?.[option.itemId];
+  if (option.perGuest) return occurrencesOf(value, option.optionId);
+  return pickedIds(value).includes(option.optionId) ? seats : 0;
 }
 
 /** The option ids an answer's value names, whatever its shape (one id, or a list). */
@@ -154,9 +182,10 @@ export const QUOTA_COUNTED_SQL = `(
  *
  * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 255): one answer names one option
  * for its whole party, so a party of three taking an option takes three places of it
- * (`seats-and-early-bird.ts`; a per-guest menu is not built). One seat is the old count of rows.
+ * (`seats-and-early-bird.ts`). One seat is the old count of rows. A question in `$4` (a menu per
+ * guest, `guest-menu.ts`) counts ONE place per element instead: each seat named its own option.
  */
-export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(s.seats)::int AS n
+export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(CASE WHEN a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END)::int AS n
   FROM submissions s
   CROSS JOIN LATERAL jsonb_each(
     CASE WHEN jsonb_typeof(s.answers) = 'object' THEN s.answers ELSE '{}'::jsonb END
@@ -188,10 +217,14 @@ export async function countOptionPicks(
   const taken = new Map<string, number>();
   if (limited.length === 0) return taken;
   const itemIds = [...new Set(limited.map((option) => option.itemId))];
+  const perGuestIds = [
+    ...new Set(limited.filter((option) => option.perGuest).map((option) => option.itemId)),
+  ];
   const rows = (await manager.query(OPTION_PICKS_SQL, [
     formId,
     itemIds,
     exceptIds(exceptSubmissionId),
+    perGuestIds,
   ])) as Array<{ itemId: string; optionId: string; n: number }>;
   for (const row of rows) taken.set(quotaKey(row.itemId, row.optionId), Number(row.n));
   return taken;
@@ -213,7 +246,10 @@ export async function overbookedOptions(
   if (picked.length === 0) return [];
   const taken = await countOptionPicks(manager, formId, picked, exceptSubmissionId);
   return picked.filter(
-    (option) => (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) + seats > option.quota
+    (option) =>
+      (taken.get(quotaKey(option.itemId, option.optionId)) ?? 0) +
+        placesTakenBy(option, answers, seats) >
+      option.quota
   );
 }
 
@@ -306,12 +342,15 @@ export async function assertOptionPlaces(
     context.exceptSubmissionId,
     context.seats ?? 1
   );
-  const kept = new Set(
-    pickedLimited(quotaOptionsOf(items), context.alreadyHeld ?? {}).map((o) =>
-      quotaKey(o.itemId, o.optionId)
-    )
+  const heldSeats = context.seats ?? 1;
+  // A whole-party pick already held stays whatever the quota says now; a per-guest option stays too
+  // unless the edit takes MORE places of it than the row held (moving a guest onto it is new demand).
+  const refused = full.filter((option) =>
+    option.perGuest
+      ? placesTakenBy(option, answers, heldSeats) >
+        placesTakenBy(option, context.alreadyHeld, heldSeats)
+      : placesTakenBy(option, context.alreadyHeld, heldSeats) === 0
   );
-  const refused = full.filter((option) => !kept.has(quotaKey(option.itemId, option.optionId)));
   if (refused.length === 0) return;
   const first = refused[0];
   logger.log(
