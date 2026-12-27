@@ -125,7 +125,7 @@ export function settleOwedCommunityForgets(
 }
 
 /** What one owed community held on this device at one instant: ids, never times. */
-export interface OwedSnapshot {
+interface OwedSnapshot {
   /** The readable seed sessions. */
   sessionIds: string[];
   /** The channels those sessions belong to (raw ids), for the native mirror. */
