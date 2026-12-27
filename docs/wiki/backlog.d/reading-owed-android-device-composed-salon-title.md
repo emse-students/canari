@@ -4,6 +4,7 @@ target: 1.12.5
 
 _2026-12-27: moved to `1.12.5` by the lead: the reading needs `PUSH_DEVICE_COMPOSED_TITLES=1` in the dev host's env file, which the deploy account owns and the lead's account cannot write; the switch stays off on production meanwhile. Not a regression._
 
+deferred: 2026-12-27 access-missing: PUSH_DEVICE_COMPOSED_TITLES=1 must be set in the dev host env file, which the lead's account cannot write.
 reading-bucket: E
 reading-when: next-alpha
 reading-procedure: On the Mi 9T (build carrying slice E2c PR 3), against dev with `PUSH_DEVICE_COMPOSED_TITLES=1` set for the test and the app signed in with a community and a salon opened once (so the sealed copy exists): a salon push from another account shows a banner naming the community and the salon, though the payload carried neither. Then remove the copy (sign out and in without opening the salon, or delete `channel_names.json` from the app data on a debug build) and send another: the banner reads the generic unnamed-salon word, never a wrong name, and logcat shows one `[CHANNEL_NAMES] ... no name is held` WARN. PASS on both deletes this entry; unset the switch afterwards.
