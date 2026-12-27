@@ -10,7 +10,11 @@ import {
   LYDIA_RESPONSABLE_REFUSAL,
   LYDIA_RESPONSABLE_SOCIAL_REFUSAL,
 } from './lydiaResponsableRefusal';
-import { PAYMENTS_BLOCKED, PAYMENTS_NOT_ACTIVATED } from './paymentRefusal';
+import {
+  PAYMENTS_BLOCKED,
+  PAYMENTS_CREDENTIALS_INVALID,
+  PAYMENTS_NOT_ACTIVATED,
+} from './paymentRefusal';
 import { LYDIA_BUSINESS_HOLDS_PAYMENTS, LYDIA_ONBOARDING_REFUSAL } from './lydiaOnboardingRefusal';
 import { LYDIA_CASHIER_REFUSAL, LYDIA_CASHIER_SOCIAL_REFUSAL } from './lydiaCashierCodes';
 import { LYDIA_CASHIER_ADD_ENABLED, LYDIA_RESPONSABLE_HANDOVER_ENABLED } from './lydiaCashiers';
@@ -47,6 +51,7 @@ describe('Lydia codes follow the shared contract', () => {
   it('the social codes are the contract social codes', () => {
     expect(PAYMENTS_NOT_ACTIVATED).toBe(CONTRACT.social.paymentsNotActivated);
     expect(PAYMENTS_BLOCKED).toBe(CONTRACT.social.paymentsBlocked);
+    expect(PAYMENTS_CREDENTIALS_INVALID).toBe(CONTRACT.social.paymentsCredentialsInvalid);
     expect(LYDIA_ENROLMENT_IN_FLIGHT).toBe(CONTRACT.social.enrolmentInFlight);
     expect(LYDIA_ONBOARDING_REFUSAL.PENDING_VALIDATION).toBe(
       CONTRACT.social.businessPendingValidation

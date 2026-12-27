@@ -40,10 +40,11 @@ export interface LydiaAccountEvent {
   last4?: string | null;
 }
 
-/** Lydia's own error code behind a refusal cause (error 5 or 2701 on a real `request/do`). */
+/** Lydia's own error code behind a refusal cause (error 5, 2701 or 102 on a real `request/do`). */
 export const LYDIA_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'request-refused': '5',
   'request-blocked': '2701',
+  'request-key-invalid': '102',
 };
 
 /**

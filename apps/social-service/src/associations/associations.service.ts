@@ -110,6 +110,7 @@ import {
   type LydiaReadinessCause,
   cleanLydiaRefusalDetail,
   isLydiaRefusalCause,
+  type LydiaRefusalCause,
 } from './lydia-readiness';
 import {
   HELD_BUSINESSES_SQL,
@@ -7676,7 +7677,7 @@ ${rejectionReason}`
     } else {
       this.logger.error(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)} reverted: request/do answered ` +
-          `error ${cause === 'request-blocked' ? '2701' : '5'} (${where}); before: ${before}; ` +
+          `error ${LYDIA_REFUSAL_CODES[cause] ?? cause} (${where}); before: ${before}; ` +
           `${withheld} on-sale product(s) withheld; ${admins} global admin(s) told; ${notices}`
       );
     }
@@ -7793,9 +7794,7 @@ ${rejectionReason}`
       );
       return { kind: 'refused', associationId };
     }
-    const lydiaRefusedIt =
-      bridge.standbyReadinessCause === 'request-refused' ||
-      bridge.standbyReadinessCause === 'request-blocked';
+    const lydiaRefusedIt = isLydiaRefusalCause(bridge.standbyReadinessCause);
     if (lydiaRefusedIt && cause !== 'admin') {
       // Lydia itself answered error 5 or 2701 for this Business (a switch back, or a block recorded
       // on it since): an unsigned VALIDATED does not overrule Lydia - otherwise a stream of forged
@@ -8027,7 +8026,7 @@ ${rejectionReason}`
    */
   async revertLydiaReadinessAfterRefusal(
     vendorToken: string,
-    cause: 'request-refused' | 'request-blocked',
+    cause: LydiaRefusalCause,
     ref: LydiaReadinessRef,
     detail: string | null = null
   ): Promise<boolean> {

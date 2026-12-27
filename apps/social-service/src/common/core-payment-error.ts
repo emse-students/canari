@@ -1,5 +1,5 @@
 import { BadGatewayException, BadRequestException, HttpException } from '@nestjs/common';
-import type { LydiaReadinessCause } from '../associations/lydia-readiness';
+import type { LydiaRefusalCause } from '../associations/lydia-readiness';
 import { cleanLydiaRefusalDetail, paymentsNotReady } from '../associations/lydia-readiness';
 import { describeHttpError } from './http-error-log';
 import { sanitizeLog } from './log.utils';
@@ -74,6 +74,12 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
 /**
+ * Mirrors core-service's `LYDIA_BUSINESS_KEY_INVALID`: `request/do` answered error 102 or 103, the
+ * association's own payment credentials (its vendor token) are refused. Reverts the holder's readiness.
+ */
+export const LYDIA_BUSINESS_KEY_INVALID = 'LYDIA_BUSINESS_KEY_INVALID';
+
+/**
  * Mirrors core-service's `LYDIA_PROVIDER_UNKNOWN`: `request/do` answered error 104, OUR Provider
  * token is refused. A platform failure: it changes no association's readiness (never a
  * `lydiaReadinessRefusal`), the checkout is released as unissued and the buyer reads the generic
@@ -88,6 +94,13 @@ export const LYDIA_PROVIDER_UNKNOWN = 'LYDIA_PROVIDER_UNKNOWN';
  */
 export const CHECKOUT_REQUEST_INVALID = 'CHECKOUT_REQUEST_INVALID';
 
+/** What each Lydia refusal says about the Business, for the log line only. */
+const BUSINESS_REFUSAL_WORDS: Readonly<Record<LydiaRefusalCause, string>> = {
+  'request-refused': 'not validated',
+  'request-blocked': 'blocked',
+  'request-key-invalid': 'refused on its payment credentials (102/103)',
+};
+
 /** The body `code` of a failed core call, when core answered one. */
 function coreCodeOf(err: unknown): unknown {
   const data = (err as CoreAnswer | null)?.response?.data;
@@ -97,15 +110,14 @@ function coreCodeOf(err: unknown): unknown {
 /**
  * The readiness cause a failed `create-checkout-session` names, classified on core's typed CODE and
  * never on Lydia's sentence: `request-refused` (error 5, not validated), `request-blocked` (error
- * 2701), or null for every other failure. A non-null answer means the holder of the vendor token
+ * 2701), `request-key-invalid` (error 102 or 103, the association's own credentials refused), or null for every other failure. A non-null answer means the holder of the vendor token
  * must stop being ready (`AssociationsService.revertLydiaReadinessAfterRefusal`).
  */
-export function lydiaReadinessRefusal(
-  err: unknown
-): Extract<LydiaReadinessCause, 'request-refused' | 'request-blocked'> | null {
+export function lydiaReadinessRefusal(err: unknown): LydiaRefusalCause | null {
   const code = coreCodeOf(err);
   if (code === LYDIA_BUSINESS_NOT_VALIDATED) return 'request-refused';
   if (code === LYDIA_BUSINESS_BLOCKED) return 'request-blocked';
+  if (code === LYDIA_BUSINESS_KEY_INVALID) return 'request-key-invalid';
   return null;
 }
 
@@ -125,7 +137,8 @@ export function lydiaRefusalDetail(err: unknown): string | null {
  * each a typed 400 core answers on a fact it already holds:
  * - `PAYMENT_PROVIDER_REFUSED`: Lydia ANSWERED `request/do` with an error code, or with an HTTP 4xx
  *   outside core's `LYDIA_HTTP_NOT_A_REFUSAL` (`postForm`);
- * - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED`: Lydia's error 5 / 2701, answered before
+ * - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED` / `LYDIA_BUSINESS_KEY_INVALID`: Lydia's error
+ *   5 / 2701 / 102 or 103, answered before
  *   any request exists;
  * - `LYDIA_PROVIDER_UNKNOWN`: error 104, our Provider token refused, before any request exists;
  * - `AMOUNT_OUT_OF_RANGE`: core refused the amount before calling Lydia;
@@ -139,6 +152,7 @@ export const CHECKOUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   PAYMENT_PROVIDER_REFUSED,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_BUSINESS_KEY_INVALID,
   LYDIA_PROVIDER_UNKNOWN,
   AMOUNT_OUT_OF_RANGE,
   CHECKOUT_REQUEST_INVALID,
@@ -266,7 +280,7 @@ export function mapCorePaymentError(err: unknown, logger: WarnLogger, what: stri
   if (readinessCause) {
     // Typed for the payer: the association cannot take payments, which is not their request's fault.
     logger.warn(
-      `[${what}] Lydia refused the request: the Business is ${readinessCause === 'request-blocked' ? 'blocked' : 'not validated'}: ${describeHttpError(err)}`
+      `[${what}] Lydia refused the request: the Business is ${BUSINESS_REFUSAL_WORDS[readinessCause]}: ${describeHttpError(err)}`
     );
     return paymentsNotReady(readinessCause, false);
   }

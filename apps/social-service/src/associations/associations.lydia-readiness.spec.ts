@@ -320,6 +320,46 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(notifier.tell).not.toHaveBeenCalled();
   });
 
+  it('error 102 on an association an ADMIN marked ready: reverted, managers AND admins told once, the cause and code kept, a replay silent', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: true, cause: 'admin' };
+    const { service, update, notifier, saved } = makeReadiness(row, undefined, {
+      admins: ['admin-1'],
+    });
+    const outcome = await service.setLydiaReadiness(
+      VENDOR,
+      false,
+      'request-key-invalid',
+      { path: 'form', id: 'sub-1' },
+      'Token marchand invalide'
+    );
+    expect(outcome.kind).toBe('transitioned');
+    expect(row).toMatchObject({
+      ready: false,
+      cause: 'request-key-invalid',
+      detail: 'Token marchand invalide',
+    });
+    // The on-sale products stop selling, the managers and the platform admins are told.
+    expect(update).toHaveBeenCalledWith('withhold', [HOLDER, CLUB]);
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(saved.map((r) => r.recipientId)).toEqual(['admin-1']);
+    expect(saved[0]).toMatchObject({
+      meta: expect.objectContaining({ cause: 'request-key-invalid', audience: 'global-admin' }),
+    });
+    // Accused at ERROR with the holder and Lydia's own code, never the vendor token.
+    const error = logs.error.join('|');
+    expect(error).toContain(`holder ${HOLDER} reverted: request/do answered error 102`);
+    expect(error).not.toContain(VENDOR);
+    // The next doomed request of ANOTHER payer replays: nothing written, nobody told again.
+    const replay = await service.setLydiaReadiness(VENDOR, false, 'request-key-invalid', {
+      path: 'form',
+      id: 'sub-2',
+    });
+    expect(replay.kind).toBe('replay');
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(1);
+  });
+
   it('a 2701 after an error-5 revert updates the cause, with no transition and no second notice', async () => {
     captureLogs();
     const row: Holder = { id: HOLDER, ready: false, cause: 'request-refused' };
@@ -334,7 +374,7 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(saved).toHaveLength(0);
   });
 
-  it.each(['request-refused', 'request-blocked'])(
+  it.each(['request-refused', 'request-blocked', 'request-key-invalid'])(
     'an unsigned VALIDATED CLEARS %s (owner, 2026-12-10): a transition, a WARN naming the earlier cause, managers told nothing',
     async (cause) => {
       const logs = captureLogs();
@@ -1286,6 +1326,7 @@ describe('AssociationsService - the payer`s refusal and the unlink', () => {
     [null, 'PAYMENTS_NOT_ACTIVATED'],
     ['request-refused', 'PAYMENTS_BLOCKED'],
     ['request-blocked', 'PAYMENTS_BLOCKED'],
+    ['request-key-invalid', 'PAYMENTS_CREDENTIALS_INVALID'],
   ])(
     'assertPaymentsReady on a target not ready (cause %s) is the typed 409 %s',
     async (cause, code) => {

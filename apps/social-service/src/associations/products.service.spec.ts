@@ -5530,6 +5530,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
     it.each([
       ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED'],
       ['LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED'],
+      ['LYDIA_BUSINESS_KEY_INVALID', 'request-key-invalid', 'PAYMENTS_CREDENTIALS_INVALID'],
     ])(
       'core`s %s (error 5 / 2701): the attempt released, the HOLDER reverted (%s), the payer`s typed 409 %s',
       async (coreCode, cause, payerCode) => {

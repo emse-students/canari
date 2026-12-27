@@ -4,14 +4,22 @@ import { ConflictException } from '@nestjs/common';
  * Why an association's `lydiaOnboardingComplete` last changed (migration 118). The two `request-*`
  * causes are Lydia's own answer to a real `request/do` (error 5, the Business is not validated;
  * error 2701, the Business is blocked), the only fact Lydia gives about a Business's state
- * (lydia-api.md); `webhook-validated` is the UNSIGNED `BUSINESS_VALIDATED` webhook (risk accepted by
+ * (lydia-api.md); `request-key-invalid` is error 102 or 103 on a real `request/do` (the association's own
+ * payment credentials refused, 2026-12-27); `webhook-validated` is the UNSIGNED `BUSINESS_VALIDATED` webhook (risk accepted by
  * the owner, 2026-10-30), `admin` the global admin's "Valider l'onboarding".
  */
 export type LydiaReadinessCause =
   | 'webhook-validated'
   | 'admin'
   | 'request-refused'
-  | 'request-blocked';
+  | 'request-blocked'
+  | 'request-key-invalid';
+
+/** The causes that are Lydia's OWN refusal of a Business on a real `request/do` (error 5, 2701, 102 or 103). */
+export type LydiaRefusalCause = Extract<
+  LydiaReadinessCause,
+  'request-refused' | 'request-blocked' | 'request-key-invalid'
+>;
 
 /** Every cause, for the readers that check a value they did not write. */
 export const LYDIA_READINESS_CAUSES: readonly LydiaReadinessCause[] = [
@@ -19,11 +27,16 @@ export const LYDIA_READINESS_CAUSES: readonly LydiaReadinessCause[] = [
   'admin',
   'request-refused',
   'request-blocked',
+  'request-key-invalid',
 ];
 
-/** Whether `cause` is Lydia's own refusal of a Business (error 5 or 2701 on a real request). */
-export function isLydiaRefusalCause(cause: LydiaReadinessCause | null | undefined): boolean {
-  return cause === 'request-refused' || cause === 'request-blocked';
+/** Whether `cause` is Lydia's own refusal of a Business (error 5, 2701, 102 or 103 on a real request). */
+export function isLydiaRefusalCause(
+  cause: LydiaReadinessCause | null | undefined
+): cause is LydiaRefusalCause {
+  return (
+    cause === 'request-refused' || cause === 'request-blocked' || cause === 'request-key-invalid'
+  );
 }
 
 /** The tag of every readiness line: a transition, a replay and a revert. */
@@ -38,6 +51,15 @@ export const PAYMENTS_NOT_ACTIVATED = 'PAYMENTS_NOT_ACTIVATED';
 
 /** The `code` of the same 409 when Lydia itself refused the Business (error 5 or 2701 on a real request). */
 export const PAYMENTS_BLOCKED = 'PAYMENTS_BLOCKED';
+
+/**
+ * The `code` of the same 409 when Lydia refused the association's OWN payment credentials (error 102
+ * or 103 on a real `request/do`: "Token marchand invalide"). The payer is told the association's
+ * payment setup has a problem and its organisers are warned, never Lydia's sentence; the answer
+ * they gave is kept and resumes once the credentials are fixed. Mirrored in
+ * `libs/contracts/lydia-refusal-codes.json` and the frontend's `paymentRefusal.ts`.
+ */
+export const PAYMENTS_CREDENTIALS_INVALID = 'PAYMENTS_CREDENTIALS_INVALID';
 
 /**
  * The `code` of the 409 refusing to start a `business/create` while another one's outcome is not
@@ -71,8 +93,9 @@ export function cleanLydiaRefusalDetail(raw: unknown): string | null {
 }
 
 /**
- * The typed 409 for a payment target that is not ready: `PAYMENTS_BLOCKED` when Lydia ITSELF refused
- * the Business (either `request-*` cause: error 5 or 2701 on a real `request/do`), and
+ * The typed 409 for a payment target that is not ready: `PAYMENTS_CREDENTIALS_INVALID` when Lydia
+ * refused the Business's credentials (`request-key-invalid`), `PAYMENTS_BLOCKED` when Lydia ITSELF
+ * refused the Business (error 5 or 2701 on a real `request/do`), and
  * `PAYMENTS_NOT_ACTIVATED` otherwise (the Business is not validated yet: an enrolment in progress).
  * The payer is told the two apart and never Lydia's sentence (owner, 2026-12-10); the managers read
  * it on their payments card. ONE builder for `assertPaymentsReady`, `preparePurchase`,
@@ -83,6 +106,14 @@ export function paymentsNotReady(
   cause: LydiaReadinessCause | null | undefined,
   delegated: boolean
 ): ConflictException {
+  if (cause === 'request-key-invalid') {
+    return new ConflictException({
+      statusCode: 409,
+      code: PAYMENTS_CREDENTIALS_INVALID,
+      delegated,
+      message: 'The payment credentials of this association were refused by the payment provider',
+    });
+  }
   if (cause === 'request-blocked' || cause === 'request-refused') {
     return new ConflictException({
       statusCode: 409,

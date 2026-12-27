@@ -62,6 +62,14 @@ describe('providerRefusalMessage', () => {
     expect(m.shop_payments_not_activated()).not.toBe(m.shop_payments_blocked());
   });
 
+  it('words refused payment credentials apart, never with the provider sentence, and keeps the answer', () => {
+    const err = new SocialApiError('Token marchand invalide', 'PAYMENTS_CREDENTIALS_INVALID', 409);
+    const text = providerRefusalMessage(err);
+    expect(text).toBe(m.shop_payments_credentials_invalid());
+    expect(text).not.toContain('Token marchand');
+    expect(text).not.toBe(m.shop_payments_blocked());
+  });
+
   it('words an out-of-range amount from the typed bounds, not from the server prose', () => {
     const err = new SocialApiError('Lydia accepts ...', 'AMOUNT_OUT_OF_RANGE', 400, {
       minCents: 50,
