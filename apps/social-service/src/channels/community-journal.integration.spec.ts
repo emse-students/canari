@@ -99,6 +99,24 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
     await q(sql('090_channel_message_client_id.sql'));
     await q(sql('093_channel_message_fanout.sql'));
     await createModerationJournal(ds);
+    // The global read (`readJournal`) joins core's bio erasures, the users and the associations.
+    await q(
+      readFileSync(
+        join(
+          __dirname,
+          '..',
+          '..',
+          '..',
+          'core-service',
+          'src',
+          'migrations',
+          '035_bio_erasures.sql'
+        ),
+        'utf8'
+      )
+    );
+    await q(`CREATE TABLE users (id varchar(255) PRIMARY KEY, "displayName" varchar)`);
+    await q(`CREATE TABLE associations (id uuid PRIMARY KEY, name varchar, type varchar)`);
     await q(`CREATE TABLE user_blocks ("blockerId" varchar(255), "blockedId" varchar(255))`);
     const members = ds.getRepository(ChannelMember);
     const roles = ds.getRepository(ChannelRole);
