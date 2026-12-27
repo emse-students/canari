@@ -206,7 +206,7 @@ describe('the recorded line', () => {
 
   it('reads the conversation channel and the paused state, and only for a line whose verdict they decide', () => {
     expect(service).toContain('val os = if (!PushShowOutcome.readsOs(outcome)) null else try {');
-    expect(service).toContain('manager.getNotificationChannel(id, it)');
+    expect(service).toContain('manager.getNotificationChannel(id, shortcutId)');
     expect(service).toContain('manager.areNotificationsPaused()');
   });
 

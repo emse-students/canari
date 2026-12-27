@@ -549,7 +549,11 @@ describe('the builder records what it posted and keeps the stamps current', () =
     expect(
       fn.split('replyAnswered(context, groupId, pushCtx, messageId, text, sentAt,').length - 1
     ).toBe(2);
-    expect(fn.slice(fn.indexOf('repostReplyPending('))).toContain('?.let { late -> replyAnswered(');
+    // The re-post runs inside `repostThenCheck` (the page's takeover is checked under one lock), and a
+    // delivery that landed meanwhile still runs the one success action.
+    const repost = fn.slice(fn.indexOf('InFlightReplyStore.repostThenCheck('));
+    expect(repost).toContain('repostReplyPending(context, groupId, messageId, text,');
+    expect(repost).toContain('if (late != null) replyAnswered(');
     // The success action is the only place that cancels and announces the read.
     const answered = handle.slice(handle.indexOf('private fun replyAnswered('));
     const body = answered.slice(0, answered.indexOf('private fun sendReadWatermark('));

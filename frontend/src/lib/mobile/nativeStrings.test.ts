@@ -46,7 +46,9 @@ const BRAND_ONLY = ['app_name', 'main_activity_title'];
 function parseStrings(path: string): Map<string, string> {
   const source = readFileSync(path, 'utf8');
   const entries = new Map<string, string>();
-  for (const m of source.matchAll(/<string name="([^"]+)"\s*>([\s\S]*?)<\/string>/g)) {
+  for (const m of source.matchAll(
+    /<string name="([^"]+)"(?:\s+[\w:]+="[^"]*")*\s*>([\s\S]*?)<\/string>/g
+  )) {
     entries.set(m[1], m[2]);
   }
   return entries;
