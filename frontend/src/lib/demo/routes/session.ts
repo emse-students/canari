@@ -35,6 +35,9 @@ export const DEMO_PROFILE: UserProfile = {
 };
 
 post('/api/auth/refresh', () => ({ access_token: demoAccessToken() }));
+// A native socket asks a single-use ticket before it opens (socketTicket.ts); the demo's socket is
+// silent and ignores the URL, but a request with no fixture is a demo gap that fails every shot.
+post('/api/auth/socket-ticket', () => ({ ticket: 'demo-socket-ticket', expiresIn: 30 }));
 get('/api/version', () => DEMO_VERSION);
 get('/api/users/me', () => DEMO_PROFILE);
 get('/api/users/me/help-seen', () => ({ seen: [...HELP_IDS], ageSeconds: {} }));
