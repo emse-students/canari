@@ -130,6 +130,12 @@
     scriptedInput,
     witnessDig,
   } from '$lib/minesweeper/trust';
+  import {
+    createPointerRecorder,
+    notePointer,
+    pointerSampleOf,
+    pointerSignals,
+  } from '$lib/minesweeper/pointerSignals';
   import { AUDIT_EVERY_DIGS, boardTampered, watchDom } from '$lib/minesweeper/domAudit';
   import { m } from '$lib/paraglide/messages';
   import {
@@ -282,6 +288,8 @@
   let inputWitness = createInputWitness();
   /** The trusted presses of this game per pointer kind (`playContext.ts`), sent with a ranked win as context. */
   let pointerTally = createPointerTally();
+  /** How the trusted mouse moved this game (`pointerSignals.ts`), sent with a ranked win for the server to judge. */
+  let pointerRecorder = createPointerRecorder();
   /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
   let gridEl: HTMLElement | null = $state(null);
   /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
@@ -440,6 +448,7 @@
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
     pointerTally = createPointerTally();
+    pointerRecorder = createPointerRecorder();
     domTampered = false;
     rankedDigs = 0;
     submitMessage = null;
@@ -669,6 +678,7 @@
       domTampered,
       pointerType: dominantPointer(pointerTally) ?? undefined,
       deviceClass: deviceClass(),
+      pointerSignals: pointerSignals(pointerRecorder) ?? undefined,
     });
     submitPending = true;
     winRank = null;
@@ -795,6 +805,10 @@
       if (shape) {
         noteShape(inputWitness, trusted, shape);
         notePress(pointerTally, trusted, shape.type, shape.pointerType);
+      }
+      if (trusted) {
+        const sample = pointerSampleOf(e);
+        if (sample) notePointer(pointerRecorder, sample);
       }
     };
     for (const type of INPUT_EVENTS)

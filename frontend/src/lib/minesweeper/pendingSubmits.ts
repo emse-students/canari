@@ -28,6 +28,7 @@ import {
   type MinesweeperSubmitResponse,
 } from './api';
 import type { DeviceClass, DominantPointer } from './playContext';
+import type { PointerSignals } from './pointerSignals';
 import type { TimedMove } from './replay';
 
 /**
@@ -44,6 +45,8 @@ export interface PendingSubmit {
   /** What the game was played with (`playContext.ts`): context for a moderator, sent with the win. */
   pointerType?: DominantPointer;
   deviceClass?: DeviceClass;
+  /** How the mouse moved (`pointerSignals.ts`): evidence for a moderator's log, never a reason to refuse. */
+  pointerSignals?: PointerSignals;
 }
 
 /**
@@ -79,6 +82,7 @@ const sendEntry: SubmitFn = (e) =>
     domTampered: e.domTampered,
     pointerType: e.pointerType,
     deviceClass: e.deviceClass,
+    pointerSignals: e.pointerSignals,
   });
 
 /** Statuses that are about the REQUEST, not a verdict on the submit: asked again later. */
