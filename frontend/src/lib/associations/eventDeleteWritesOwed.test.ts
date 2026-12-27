@@ -34,6 +34,7 @@ import {
   resetOwedWritesForTest,
 } from '$lib/utils/chat/owedWrites';
 import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+import { OWED_EVENT_EDIT } from '$lib/associations/eventEditWritesOwed';
 import { m } from '$lib/paraglide/messages';
 import {
   EVENT_DELETE_STALE,
@@ -163,15 +164,15 @@ describe('an event delete tapped with no network', () => {
   });
 
   it('forgets an edit owed for the same event: an edit-then-delete sends only the delete', async () => {
-    oweWrite(ME, { kind: 'event-edit', target: 'e1', payload: { eventId: 'e1' } });
-    oweWrite(ME, { kind: 'event-edit', target: 'e2', payload: { eventId: 'e2' } });
+    oweWrite(ME, { kind: OWED_EVENT_EDIT, target: 'e1', payload: { eventId: 'e1' } });
+    oweWrite(ME, { kind: OWED_EVENT_EDIT, target: 'e2', payload: { eventId: 'e2' } });
     h.deleteEvent.mockImplementationOnce(unreachable);
     await tapEventDelete(ME, ev);
     expect(
       listOwedWrites(ME)
         .map((e) => `${e.kind}:${e.target}`)
         .sort()
-    ).toEqual(['event-delete:a1:e1', 'event-edit:e2']);
+    ).toEqual(['event-delete:a1:e1', `${OWED_EVENT_EDIT}:e2`]);
   });
 
   it('stays owed on a 503: a down server is not a verdict', async () => {

@@ -10,6 +10,9 @@ import { PlatformService } from './platform.service';
 import { AnnouncementService } from './announcement.service';
 import { PlatformAdminController } from './platform-admin.controller';
 import { AnnouncementController } from './announcement.controller';
+import { AuthSession } from '../auth/entities/auth-session.entity';
+import { MiconnectReaderClient } from '../auth/handoff/miconnect-reader.client';
+import { MigalleryAdmissionService } from './migallery-admission.service';
 import { HelpSeenService } from './help-seen.service';
 import { HelpSeenController } from './help-seen.controller';
 import { LydiaContractService } from './lydia-contract.service';
@@ -32,6 +35,7 @@ import { AppLogRetentionService, AppLogService } from './app-log.service';
       PlatformAnnouncementSeen,
       HelpSeen,
       AppLogSubmission,
+      AuthSession,
       User,
     ]),
   ],
@@ -48,10 +52,12 @@ import { AppLogRetentionService, AppLogService } from './app-log.service';
     PlatformService,
     AnnouncementService,
     HelpSeenService,
+    MiconnectReaderClient,
+    MigalleryAdmissionService,
     LydiaContractService,
     AppLogService,
     AppLogRetentionService,
   ],
-  exports: [PlatformService],
+  exports: [PlatformService, MiconnectReaderClient],
 })
 export class PlatformModule {}

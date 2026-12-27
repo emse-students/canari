@@ -19,6 +19,7 @@
  * the screen would be wrong: the first confirmation is the truthful one).
  */
 import { deleteAssociationCalendarEvent, type EventDeleteBase } from '$lib/associations/api';
+import { OWED_EVENT_EDIT } from '$lib/associations/eventEditWritesOwed';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { m } from '$lib/paraglide/messages';
 import { showToast } from '$lib/stores/toast.svelte';
@@ -36,8 +37,6 @@ import {
 
 /** Owed kind of an event delete; target is `<association id>:<event id>`. */
 export const OWED_EVENT_DELETE = 'event-delete';
-/** Owed kind of an event edit (declared by the event-edit write, target is the event id). */
-const OWED_EVENT_EDIT_KIND = 'event-edit';
 /** The server's code for an owed delete confirmed on a state the event no longer holds. */
 export const EVENT_DELETE_STALE = 'EVENT_DELETE_STALE';
 
@@ -109,7 +108,7 @@ export function tapEventDelete(
     registrationMarker?: string;
   }
 ): Promise<SetWriteResult> {
-  forgetOwedWrite(userId, OWED_EVENT_EDIT_KIND, event.id);
+  forgetOwedWrite(userId, OWED_EVENT_EDIT, event.id);
   const target = targetOf(event.associationId, event.id);
   const owed = listOwedWrites(userId).find(
     (e) => e.kind === OWED_EVENT_DELETE && e.target === target

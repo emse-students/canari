@@ -5,6 +5,7 @@ import {
   MAX_CHOICES,
   MAX_ORDER_ITEMS,
   MAX_PROMPT_LENGTH,
+  MAX_SLIDER_SPAN,
   MAX_SLIDE_BODY_LENGTH,
   MAX_TIME_LIMIT_SEC,
   MAX_TYPED_ANSWER_LENGTH,
@@ -124,6 +125,15 @@ export function questionReason(input: {
         texts.push(text.toLowerCase());
       }
       return new Set(texts).size === texts.length ? null : 'items_duplicate';
+    }
+    case 'slider': {
+      const { min, max, correct, margin } = config;
+      if (![min, max, correct, margin].every((v) => Number.isInteger(v))) return 'config_invalid';
+      const lo = min as number;
+      const hi = max as number;
+      if (hi <= lo || hi - lo > MAX_SLIDER_SPAN) return 'slider_range';
+      if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
+      return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
     }
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);

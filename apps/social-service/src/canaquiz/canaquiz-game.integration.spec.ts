@@ -619,6 +619,27 @@ maybe('CanaQuiz live game against PostgreSQL (migration 211)', () => {
     });
   });
 
+  it('scores a slider 80 % on closeness and 20 % on the server clock, and 0 past the margin', async () => {
+    const { game } = await newGame([
+      q('slider', { min: 0, max: 100, correct: 50, margin: 4 }, 1000, 10),
+    ]);
+    const id = game.gameId;
+    await games.join('carol', game.code, 'Carol');
+    await begin(id);
+    await games.answer(id, 'alice', 0, { value: 50 }); // exact, instant: all 1000
+    clock.advance(5_000);
+    await games.answer(id, 'bob', 0, { value: 52 }); // 2 off a margin of 4, half the time gone
+    const [a, b] = (await rows(id, 0)).sort((x, y) => y.points - x.points);
+    expect(a.points).toBe(1000);
+    expect(a.correct).toBe(true);
+    expect(b.correct).toBe(true);
+    // accuracy 1 - 2/5 = 0.6: 1000 * (0.8 * 0.6 + 0.2 * 0.5) = 580
+    expect(b.points).toBe(580);
+    await expect(games.answer(id, 'carol', 0, { value: 101 })).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
   it('refuses the results of a game still running', async () => {
     const { game } = await newGame();
     await begin(game.gameId);

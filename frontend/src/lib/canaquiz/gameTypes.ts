@@ -7,6 +7,7 @@ type QuestionKind =
   | 'true_false'
   | 'typed_answer'
   | 'ordering'
+  | 'slider'
   | 'poll'
   | 'slide';
 
@@ -20,6 +21,9 @@ interface PublicQuestion {
   choices?: string[];
   /** Ordering: the items in the order they are SHOWN; an answer lists positions in this list. */
   items?: string[];
+  /** Slider: the bounds the thumb moves within. */
+  min?: number;
+  max?: number;
   body?: string | null;
 }
 
@@ -37,6 +41,8 @@ interface RevealView {
   typed?: Array<{ text: string; count: number; correct: boolean }>;
   /** Host only: how many typed answers the host hid (their text is in no list). */
   typedHidden?: number;
+  /** Slider: the margin around `correct[0]` that earned points; `counts` is a histogram across the range. */
+  margin?: number;
 }
 
 export interface RankedPlayer {
@@ -117,7 +123,8 @@ export type AnswerBody =
   | { choices: number[] }
   | { value: boolean }
   | { text: string }
-  | { order: number[] };
+  | { order: number[] }
+  | { value: number };
 
 /** One question of the host's results: what was asked and how the room answered (hidden text left out). */
 interface QuestionResult {

@@ -500,11 +500,6 @@ services:
       GARAGE_LIVE_ENDPOINT: garage-live
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
-    volumes:
-      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-state-postgres.md "Slice 5: the flip (built 2026-12-07)"): the
-      # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
-      # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
-      - media_meta:/app/media_meta:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3011/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -928,4 +923,3 @@ volumes:
   # The live segments' Garage node: DELIBERATELY not backed up (D2), like the `live_segments` directory before it (gone with slice 5).
   garage_live_meta:
   garage_live_data:
-  media_meta:

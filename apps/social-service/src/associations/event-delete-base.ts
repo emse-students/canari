@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ConflictException, Logger } from '@nestjs/common';
+import { minute } from './event-edit-base';
 import type { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
 
 const logger = new Logger('EventDeleteBase');
@@ -21,13 +22,6 @@ export interface EventDeleteBase {
   kind?: string;
   marker: string;
 }
-
-const MINUTE_MS = 60_000;
-const minute = (v: Date | string | null | undefined): number | null => {
-  if (v === null || v === undefined) return null;
-  const t = (v instanceof Date ? v : new Date(v)).getTime();
-  return Number.isNaN(t) ? null : Math.floor(t / MINUTE_MS);
-};
 
 /** The raw query function of a repository (`Repository.query`). */
 export type RawQuery = (sql: string, params: unknown[]) => Promise<unknown[]>;

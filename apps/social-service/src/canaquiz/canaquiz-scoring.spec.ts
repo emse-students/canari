@@ -1,4 +1,4 @@
-import { judgeAnswer, scoreAnswer } from './canaquiz-scoring';
+import { judgeAnswer, scoreAnswer, scoreSlider } from './canaquiz-scoring';
 
 describe('scoreAnswer (half flat, half decaying with the server-measured time)', () => {
   const LIMIT = 20_000;
@@ -84,5 +84,65 @@ describe('judgeAnswer', () => {
     };
     expect(judgeAnswer(poll, { choices: [1] })?.correct).toBeNull();
     expect(judgeAnswer({ kind: 'slide', config: { body: '' } }, { choices: [0] })).toBeNull();
+  });
+});
+
+describe('the slider question', () => {
+  const slider = (margin: number) => ({
+    kind: 'slider' as const,
+    config: { min: 0, max: 100, correct: 50, margin },
+  });
+  const LIMIT = 20_000;
+
+  it('judges a value inside the margin right, with accuracy 1 on the exact value', () => {
+    expect(judgeAnswer(slider(5), { value: 50 })).toEqual({
+      answer: { value: 50 },
+      correct: true,
+      accuracy: 1,
+    });
+    const edge = judgeAnswer(slider(5), { value: 55 });
+    expect(edge?.correct).toBe(true);
+    expect(edge?.accuracy).toBeCloseTo(1 / 6);
+    expect(judgeAnswer(slider(5), { value: 47 })?.accuracy).toBeCloseTo(1 - 3 / 6);
+  });
+
+  it('judges a value past the margin wrong, with no accuracy', () => {
+    expect(judgeAnswer(slider(5), { value: 56 })).toEqual({
+      answer: { value: 56 },
+      correct: false,
+      accuracy: 0,
+    });
+    expect(judgeAnswer(slider(0), { value: 51 })?.correct).toBe(false);
+    expect(judgeAnswer(slider(0), { value: 50 })?.correct).toBe(true);
+  });
+
+  it('refuses what is not a whole number inside the range', () => {
+    for (const value of [-1, 101, 50.5, '50', null, NaN, Infinity, true]) {
+      expect(judgeAnswer(slider(5), { value })).toBeNull();
+    }
+    expect(judgeAnswer(slider(5), {})).toBeNull();
+    expect(judgeAnswer(slider(5), { choices: [1] })).toBeNull();
+  });
+
+  it('splits the points 80 % accuracy and 20 % speed', () => {
+    expect(scoreSlider(1000, 1, 0, LIMIT)).toBe(1000);
+    expect(scoreSlider(1000, 1, LIMIT, LIMIT)).toBe(800);
+    expect(scoreSlider(1000, 0.5, 0, LIMIT)).toBe(600);
+    expect(scoreSlider(1000, 0.5, LIMIT / 2, LIMIT)).toBe(500);
+    expect(scoreSlider(2000, 1, 0, LIMIT)).toBe(2000);
+  });
+
+  it('earns 0 when late, with no accuracy, or for a question worth nothing', () => {
+    expect(scoreSlider(1000, 1, LIMIT + 1, LIMIT)).toBe(0);
+    expect(scoreSlider(1000, 0, 0, LIMIT)).toBe(0);
+    expect(scoreSlider(0, 1, 0, LIMIT)).toBe(0);
+  });
+
+  it('pays a closer answer more, and never more than the points', () => {
+    const close = scoreSlider(1000, judgeAnswer(slider(5), { value: 51 })!.accuracy!, 4000, LIMIT);
+    const far = scoreSlider(1000, judgeAnswer(slider(5), { value: 55 })!.accuracy!, 4000, LIMIT);
+    expect(close).toBeGreaterThan(far);
+    expect(far).toBeGreaterThan(0);
+    expect(scoreSlider(1000, 7, -50, LIMIT)).toBe(1000);
   });
 });
