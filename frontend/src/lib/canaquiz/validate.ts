@@ -135,6 +135,8 @@ export function questionReason(input: {
       if ((correct as number) < lo || (correct as number) > hi) return 'slider_correct';
       return (margin as number) < 0 || (margin as number) > hi - lo ? 'slider_margin' : null;
     }
+    case 'word_cloud':
+      return null;
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);
       return body === null || body.length > MAX_SLIDE_BODY_LENGTH ? 'slide_body' : null;

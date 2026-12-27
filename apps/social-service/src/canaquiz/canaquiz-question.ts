@@ -214,6 +214,10 @@ export function validateQuestion(input: QuestionInput): ValidQuestion {
       normalised = { min: lo, max: hi, correct, margin };
       break;
     }
+    case 'word_cloud':
+      // Nothing to configure: the prompt is the question and the players type a word (a cloud has no key).
+      normalised = {};
+      break;
     case 'slide': {
       const body = config.body === undefined ? '' : textOf(config.body);
       if (body === null || body.length > CANAQUIZ_MAX_SLIDE_BODY_LENGTH) {

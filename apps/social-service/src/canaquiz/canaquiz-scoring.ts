@@ -1,13 +1,13 @@
 import { normalizeTypedAnswer, type ValidQuestion } from './canaquiz-question';
 import { judgeOrder, shownOf } from './canaquiz-ordering';
 import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
-import { CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
+import { CANAQUIZ_MAX_TYPED_ANSWER_LENGTH, CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
 
 /** A player's answer as the wire carries it; its shape depends on the question's kind. */
 export type PlayerAnswer =
   | { choices: number[] } // multiple_choice, poll
   | { value: boolean } // true_false
-  | { text: string } // typed_answer
+  | { text: string } // typed_answer, word_cloud
   | { order: number[] } // ordering: display positions, first rank first
   | { value: number }; // slider: a whole number in [min, max] (true_false carries a boolean `value`)
 
@@ -43,6 +43,11 @@ export function scoreSlider(
   if (basePoints <= 0 || limitMs <= 0 || elapsedMs > limitMs || accuracy <= 0) return 0;
   const speed = 1 - Math.max(0, elapsedMs) / limitMs;
   return Math.round(basePoints * (0.8 * Math.min(1, accuracy) + 0.2 * speed));
+}
+
+/** A word-cloud answer in its grouping form: trimmed, lower case, runs of spaces collapsed. */
+export function cloudWord(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 /**
@@ -87,6 +92,19 @@ export function judgeAnswer(
         answer: { text: input.text.trim() },
         correct: typed !== '' && accepted.includes(typed),
       };
+    }
+    case 'word_cloud': {
+      // Stored in its grouping form (lower case, one space between words) so that "Chat" and "chat  "
+      // are ONE word on the cloud AND one spelling for the host's hide gesture, which matches the
+      // stored text exactly. No right answer: never scored.
+      if (typeof input.text !== 'string' || input.text.length > CANAQUIZ_MAX_TYPED_INPUT_LENGTH) {
+        return null;
+      }
+      const word = cloudWord(input.text);
+      if (!word || word.length > CANAQUIZ_MAX_TYPED_ANSWER_LENGTH || !normalizeTypedAnswer(word)) {
+        return null;
+      }
+      return { answer: { text: word }, correct: null };
     }
     case 'ordering': {
       const judged = judgeOrder(shownOf(config), input.order);

@@ -9,6 +9,7 @@
   import Confetti from './Confetti.svelte';
   import { characterFor } from '$lib/canaquiz/gameCharacters';
   import { sliderBars } from '$lib/canaquiz/sliderView';
+  import { cloudWords } from '$lib/canaquiz/wordCloud';
   import type { GameState, RankedPlayer } from '$lib/canaquiz/gameTypes';
   import {
     ANSWER_SHAPES,
@@ -232,6 +233,8 @@
       : []
   );
   const typedList = $derived(game.reveal?.typed ?? []);
+  /** Word cloud reveal: each word the players gave, sized by how often (the host hides one with a tap). */
+  const cloudList = $derived(cloudWords(typedList));
   const choices = $derived(question?.choices ?? []);
   const podium = $derived(podiumColumns(top));
   const podiumDelay = (place: 1 | 2 | 3): number => (place === 2 ? 900 : place === 1 ? 1700 : 100);
@@ -399,6 +402,31 @@
           {/if}
         {:else}
           <div class="hint big">{m.canaquiz_game_typed_wait()}</div>
+        {/if}
+      {:else if question?.kind === 'word_cloud'}
+        {#if rev}
+          {#if cloudList.length > 0}
+            <div class="typedl cloud">
+              {#each cloudList as w, i (w.text)}
+                <span data-size={w.size} style="animation-delay:{i * 0.05}s;font-size:{w.size}cqw">
+                  {#if onHideText}<Button
+                      variant="bare"
+                      class="pv-text-hide"
+                      title={m.canaquiz_game_hide_text()}
+                      onclick={() => {
+                        Log.d('CANAQUIZ', 'host hides a word of the cloud');
+                        onHideText(w.text);
+                      }}
+                    >
+                      {w.text}
+                    </Button>{:else}{w.text}{/if}
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="hint">{m.canaquiz_game_hint_cloud()}</div>
+        {:else}
+          <div class="hint big">{m.canaquiz_game_cloud_wait()}</div>
         {/if}
       {:else if isSlider}
         {#if rev}
@@ -795,6 +823,13 @@
     font-size: 2.3cqw;
     font-weight: 700;
     animation: cq-join 0.5s both;
+  }
+  .typedl.cloud {
+    align-items: center;
+    gap: 1.6cqw 2.4cqw;
+  }
+  .typedl.cloud span {
+    line-height: 1.1;
   }
   .typedl :global(.pv-text-hide) {
     cursor: pointer;
