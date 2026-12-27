@@ -930,6 +930,8 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     @"social_admin_profile_correction" : @"admin_profile_correction",
     @"social_admin_report" : @"admin_report",
     @"social_admin_alumni_duplicate" : @"admin_alumni_duplicate",
+    // An admin's merge of the reader's old account completed (2026-12-26): fixed sentences.
+    @"social_alumni_merge_done" : @"alumni_merge_done",
     @"social_community_nickname_report" : @"community_nickname_report",
     // The neutral "new activity" (owner, 2026-12-19): fixed title and body, no actor, no fragment -
     // nothing on a lock screen says what the activity is.

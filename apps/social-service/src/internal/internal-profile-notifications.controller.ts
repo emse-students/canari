@@ -14,6 +14,7 @@ import {
   ProfileCorrectionBodyDto,
   ProfileCorrectionFiledBodyDto,
 } from './internal-lydia-bodies.dto';
+import { NOTIFICATIONS_TARGET } from '../push/push-target';
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
@@ -126,8 +127,9 @@ export class InternalProfileNotificationsController {
   /**
    * An admin's "Rattacher" (D48) completed: MiConnect merged the duplicate into the person's Alumni
    * account, and core-service (`AlumniMergeService.complete`) tells the merge TARGET, whose
-   * account now holds the old data. In-app row only (`skipPush`), like the correction answers: the
-   * native push tables have no sentence for the type yet. The row's `postId` is the merge id.
+   * account now holds the old data. The in-app row and a content-free push (`social_alumni_merge_done`,
+   * a fixed sentence, no name): a tap opens `/notifications` (`NOTIFICATIONS_TARGET`), where the row
+   * says it, so no deep-link host is needed. The row's `postId` is the merge id.
    */
   @Post('alumni-merge-done')
   @HttpCode(200)
@@ -147,7 +149,7 @@ export class InternalProfileNotificationsController {
       actorId: SYSTEM_ACTOR_ID,
       actorName: SYSTEM_ACTOR_NAME,
       text: '',
-      skipPush: true,
+      pushData: { target: NOTIFICATIONS_TARGET },
     });
     this.logger.log(
       `[ALUMNI_MERGE_NOTIFY] done notice for ${body.recipientId.slice(0, 8)} merge=${body.mergeId.slice(0, 8)}`

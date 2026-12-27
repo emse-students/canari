@@ -11,6 +11,18 @@ unknown content key would only log a warning per call; the push is a follow-up. 
 (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`), so no older build draws an unknown row
 ([legacy-compatibility](../../legacy-compatibility.md#the-client-floor-of-every-notification-type-owner-2026-11-10)).
 
+**Amended 2026-12-26 (lead, reversible): the push is added.** The follow-up this decision named is
+built: the same call now also sends ONE content-free push, key `social_alumni_merge_done` (fixed title
+"Comptes rattachés", no name, no fragment), floor `1.12.4` (`ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION`,
+separate from the row's `1.10.1`, so no build below it is shown an unknown key). Its tap carries
+`target: 'notifications'` (an existing host: no new deep link on either platform), where the bell row
+says it. No category switch governs it (about the reader's own account, like the profile
+correction answers) and the daily cap counts it as workflow (`FREE`). Native strings: Android
+`notif_social_alumni_merge_done_*` and the `CanariFirebaseMessagingService` mapping; iOS
+`notif.social.alumni_merge_done.*` in the app and NSE tables plus the NSE and `canari_push.mm`
+fixed-key lists. Compiled only by the store builds: the Android reading on the Mi 9T is owed after
+the next alpha, the iOS one is deferred (owner's standing rule), both in the backlog entry.
+
 **Why.** Charter principle 1 (your data is yours): a person whose accounts were merged is told that it
 happened and what it means, in the app they use. Principle 7 (simple): it reuses the notification path
 of the profile correction answers (`profile_correction_applied`), same table, same page, platform as

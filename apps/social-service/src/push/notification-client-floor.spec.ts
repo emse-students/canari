@@ -4,6 +4,8 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { clientVersionAtLeast } from '../common/client-version';
 import {
+  ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION,
+  ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
   CAMPUS_TREND_MIN_CLIENT_VERSION,
   HEADERLESS_CLIENT_VERSION,
   MIN_APP_VERSION_DATA_KEY,
@@ -12,7 +14,12 @@ import {
   notificationTypesRenderableBy,
 } from './notification-client-floor';
 import { PushService, UNTRACED_DATA_KEY } from './push.service';
-import { campusTrendContent, mentionContent, liveStartedContent } from './push-content';
+import {
+  alumniMergeDoneContent,
+  campusTrendContent,
+  mentionContent,
+  liveStartedContent,
+} from './push-content';
 
 /**
  * NEVER SEND A NOTIFICATION TO A CLIENT TOO OLD TO RENDER IT (owner, 2026-11-10). Two services and a
@@ -158,6 +165,19 @@ describe('notificationTypesRenderableBy', () => {
     );
   });
 
+  it('withholds the merge-done PUSH below 1.12.4 while its bell row shows from 1.10.1', () => {
+    expect(notificationTypesRenderableBy('1.10.1')).toContain('alumni_merge_done');
+    expect(NOTIFICATION_TYPE_MIN_CLIENT.alumni_merge_done).toBe(
+      ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION
+    );
+    expect(PUSH_KEY_MIN_CLIENT.social_alumni_merge_done).toBe(
+      ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION
+    );
+    expect(clientVersionAtLeast('1.12.3-alpha.7', ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION)).toBe(
+      false
+    );
+  });
+
   it("serves a community's nickname report from 1.8.5 only: a type and a key older builds lack", () => {
     expect(notificationTypesRenderableBy('1.8.4')).not.toContain('community_nickname_report');
     expect(notificationTypesRenderableBy('1.8.5-alpha.1')).toContain('community_nickname_report');
@@ -187,6 +207,19 @@ describe('PushService.notifyContent writes the key floor', () => {
     });
     expect(await sent(liveStartedContent('Ana', ''))).toMatchObject({
       [MIN_APP_VERSION_DATA_KEY]: '1.5.4',
+    });
+  });
+
+  it('carries the 1.12.4 floor with the merge-done key and its notifications target', async () => {
+    expect(
+      await sent(alumniMergeDoneContent(), {
+        type: 'social',
+        postId: 'm1',
+        target: 'notifications',
+      })
+    ).toMatchObject({
+      [MIN_APP_VERSION_DATA_KEY]: ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
+      target: 'notifications',
     });
   });
 
