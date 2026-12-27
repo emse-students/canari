@@ -54,6 +54,17 @@ export const ACCOUNT_KEY = {
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
+  /**
+   * `seenUpTo.ts`: the device's offline copy of the account's feed "seen up to" date (epoch ms), the
+   * server holding the truth - one instant, no post ids.
+   */
+  feedSeenUpTo: (userId: string) => `posts_last_seen_ts:${userId}`,
+  /**
+   * `minesweeper/owedDeclares.ts`: the declarations the server has not answered yet, sent again at the
+   * next natural moment - the account's own facts, never another's after a re-login. Found missing from
+   * this list by the tightened rule 4 of the guard (2026-12-27).
+   */
+  minesweeperOwedDeclares: (userId: string) => `canari.minesweeper.owed-declares.${userId}`,
   pinProven: (userId: string) => `canari_pin_proven:v1:${userId}`,
   /**
    * `pinSaltSealedUnder.ts`: the fingerprint of the account PIN salt this device's local state was
@@ -504,6 +515,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.visitorAccount(userId),
     ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
+    ACCOUNT_KEY.feedSeenUpTo(userId),
+    ACCOUNT_KEY.minesweeperOwedDeclares(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),

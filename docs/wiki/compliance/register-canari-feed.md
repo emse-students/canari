@@ -123,6 +123,13 @@ one gesture). Two levels:
 
 **Retention.**
 
+- **"Seen up to" (owner, 2026-11-10, decision B; migration 258, `user_seen_up_to`).** ONE date per
+  account: the publication instant of the newest post the reader's feed showed them. It draws the
+  "Nouveau" badge on every device of the account and places Pour toi's first band (a followed post
+  placed after it). Never a per-post history, never sent to anyone, written monotone (a device cannot
+  move it back) and clamped to the server clock. Kept until the account is erased (the erasure deletes
+  the row); the device keeps an offline copy until sign-out. Same basis (6.1.b), no new recipient.
+
 - Until deleted. Reels: the admin setting `retention_reel_days` at publication (365 days by default;
   a lowered value applies to new reels only; [retention-settings](../retention-settings.md);
   `ReelRetentionScheduler`).

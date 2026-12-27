@@ -893,7 +893,7 @@ Built 2026-11-09 to decision 8 and L13. The server is `posts/suggested-posts.ts`
   3; best first (then newest), at most 10 per read.
 - **Placed by the SERVER since 1.6.9** (owner, 2026-11-10): the suggestions of PEOPLE
   (`suggestedPostIds(..., { peopleOnly: true })`) are merged into Pour toi's ranked window by the same
-  score as the followed posts, in their own band after the followed posts under 48 h, with no quota,
+  score as the followed posts, in their own band after the followed posts not yet seen (48 h without a seen-up-to date), with no quota,
   served with `feedSuggested` ([posts](frontend/modules/posts.md#pour-toi---the-ranked-tab-owner-2026-11-10)).
   The client's `placeSuggestedPosts` and its per-reader read are DELETED, and so is Campus's slot.
   Marked "Suggestion" as plain small muted text on the post header's meta line
