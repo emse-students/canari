@@ -194,7 +194,7 @@ export async function createSpace(
   } catch (e) {
     Log.w(
       'BOOKINGS',
-      `createSpace: space ${created.id.slice(0, 8)} created but its hours were not saved: ${e instanceof Error ? e.message : String(e)}`
+      `createSpace: space ${created.id.slice(0, 8)} created but its hours were not saved (${e instanceof BookingsApiError ? `status=${e.status} code=${e.code ?? 'none'}` : 'transport failure'})`
     );
     return { ...created, hoursSaved: false };
   }
