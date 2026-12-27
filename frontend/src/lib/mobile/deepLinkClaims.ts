@@ -34,7 +34,11 @@
  * everywhere else (iOS and desktop never recreate the WebView under a running process).
  */
 
-import { guardedStorage } from '$lib/utils/browserStorage';
+import {
+  guardedStorage,
+  guardedStorageRead,
+  sessionStorageOrNull,
+} from '$lib/utils/browserStorage';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
 
 const STORAGE_KEY = 'canari:deeplink:handled';
@@ -45,14 +49,7 @@ const STORAGE_KEY = 'canari:deeplink:handled';
  * in-memory behaviour - but throwing out of a deep-link handler is not.
  */
 function safeSessionStorage(): Storage | null {
-  try {
-    if (typeof sessionStorage === 'undefined') return null;
-    // Touch it: the throw happens on ACCESS, not on the typeof.
-    sessionStorage.getItem(STORAGE_KEY);
-    return sessionStorage;
-  } catch {
-    return null;
-  }
+  return sessionStorageOrNull('deepLinkClaims');
 }
 
 /**
@@ -101,11 +98,13 @@ export function createDeepLinkClaims(
 
   const read = (): string | null => {
     if (memo !== null) return memo;
-    try {
-      return store?.getItem(STORAGE_KEY) ?? null;
-    } catch {
-      return null;
-    }
+    return guardedStorageRead(
+      'deepLinkClaims',
+      'reading the claim',
+      'taken as no claim; a replayed launch URL is acted on again',
+      () => store?.getItem(STORAGE_KEY) ?? null,
+      null
+    );
   };
 
   return {
@@ -148,11 +147,13 @@ export function createDeepLinkClaims(
     },
     reset(): void {
       memo = null;
-      try {
-        store?.removeItem(STORAGE_KEY);
-      } catch {
-        // Nothing to do - the memo is already cleared, which is the half that matters.
-      }
+      // The memo is already cleared, which is the half that matters; a refusal is said once.
+      guardedStorage(
+        'deepLinkClaims',
+        'clearing the claim',
+        'the stored claim stays until the tab closes',
+        () => store?.removeItem(STORAGE_KEY)
+      );
     },
   };
 }

@@ -1101,7 +1101,7 @@ earlier reaches the floor clients as a wrong sentence and a dead link, which no 
 
 **`event_reminder` (2026-12-24)**: the reminder before an agenda event a person took part in, bell row and push key `social_event_reminder` (category `events`), floor `1.12.4` (`EVENT_REMINDER_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-24/event-participation-and-reminders.md)).
 
-**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row only (no push key), floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
+**`alumni_merge_done` (2026-12-11)**: the notice an alumnus gets when an admin's "Rattacher" completes, a bell row from floor `1.10.1` (`ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION`) and, since 2026-12-26, a push key `social_alumni_merge_done` with its own floor `1.12.4` (`ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION`: a build below it is skipped by chat-delivery, never shown an unknown key) ([decision](decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)).
 
 **`association_request_pending` and `association_request_decided` (owner, 2026-12-24)**: a student's association request told to its BDE's managers, and its answer to the requester, bell rows only (no push key), floor `1.12.4` (`ASSOCIATION_REQUEST_NOTICE_MIN_CLIENT_VERSION`) ([association-creation-requests](association-creation-requests.md#notices-bell-rows-no-push)).
 
@@ -1407,6 +1407,14 @@ made exclusive on the server - today a `pending` row withdrawn from Redis is sti
 (2) a CLIENT FLOOR - `minClientVersion` at least the first release carrying D2/D3 (`1.6.7` at the
 earliest; read it from `gh release list` and the merge commit). Then the constant flips to `true` in its own one-line pull request, and once a later floor is
 reached the constant and its two reads go.
+
+### 2026-12-26 - groups marked with the conversation kind are held back until every client advertises the capability
+
+**Site:** `frontend/mls-core/src/conversation_kind.rs` (`leaf_capabilities`, `CONVERSATION_KIND_EXTENSION_TYPE`).
+**Shim (decided by the lead, 2026-12-26):** openmls refuses a Welcome, a commit path and an Update whose leaf capabilities do
+not list a group-context extension the group carries, so a marked group cannot be joined by a client without the capability.
+Phase 1 (every new KeyPackage and external-join leaf lists the type) ships in `1.12.4`; phase 2 (creating marked groups) is NOT built.
+**The gate is a constant:** `CONVERSATION_KIND_MARKER_OPEN = false` in `frontend/mls-core/src/conversation_kind.rs`, read by `create_group` through `new_group_extensions` (a test pins that a new group carries no group-context extension while it is `false`; open without phase 2 built, it refuses). **It flips only when all three hold:** (1) the server's minimum client version is at or above the first version shipping phase 1 (read it from `gh release list`); (2) a MEASURED ZERO of key packages lacking the type, read from the `key package census` load line, whose tail now reads `N without the kind type` (`key_package_census_at`, `without_kind`), on every bench device, plus a one-off count over the served rows (each served package parsed for its leaf capabilities; no such script exists yet: owed before the flip); (3) the server stops serving packages lacking the capability. A creation that still meets one refuses with a typed error logged at warning level; it never creates an unmarked group in its place ([design](backlog.d/dm-marker-signed-in-the-group-context.md)).
 
 ### No date yet - a bare `userId` MLS credential, written by builds before 2026-07-24
 
@@ -2160,8 +2168,8 @@ stores serve it; then delete the route and its method, with its specs, and this 
 ### 2026-12-25 - `push.mode` in `GET /api/version`, constant `wake`
 
 **Site:** `VersionService` (`push: { mode: 'wake' }`) and its test. The estate switch is gone (owner, 2026-12-24), but builds that render the privacy policy from `push.mode` still read the field, and one that reads an absent value shows `full`, which understates what is done.
-**Target:** 1.12.4 (WP-W7, [entry](backlog.d/push-payloads-w7-retire-the-full-path.md)) for the frontend change that renders a fixed wake sentence.
-**Removal condition:** minClientVersion at or above the first stable whose privacy page no longer reads `push.mode` (WP-W7, target 1.12.4); then delete the field and its test.
+**Built (2026-12-26):** the privacy page renders a fixed wake sentence and no longer reads `push.mode` ([content-free-push section 14](protocols/content-free-push-2026-12.md#14-the-privacy-page-and-the-entity-let-go-of-the-switch-2026-12-26)); it ships in `1.12.4`.
+**Removal condition:** `minClientVersion` at or above `1.12.4`; then delete the field and its test.
 
 ### 2026-12-24 - a recurring event is served as its next session to a client that did not ask for sessions
 

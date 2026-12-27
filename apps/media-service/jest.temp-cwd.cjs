@@ -17,11 +17,12 @@ const os = require('os');
 const path = require('path');
 
 /**
- * EVERY UPLOAD KEYS ITS OWNER. Since slice 2 of the move to Postgres, a reservation and an upload
- * in flight are ledger rows keyed by the owner's pseudonym (`erasedOwnerKey`, derived from
- * `JWT_SECRET`), so a spec that uploads needs the secret the estate always has. A spec about an
- * unset secret deletes it itself.
+ * EVERY UPLOAD KEYS ITS OWNER. A reservation and an upload in flight are ledger rows keyed by the
+ * owner's pseudonym (`erasedOwnerKey`, derived from `MEDIA_ERASED_OWNER_SECRET`), so a spec that
+ * uploads needs the secret the estate always has. A spec about an unset secret deletes it itself.
+ * `JWT_SECRET` is only the HS256 window's secret now (the HS256 specs below).
  */
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 process.env.JWT_SECRET ??= 'test-erasure-key';
 
 /**

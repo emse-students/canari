@@ -66,7 +66,7 @@ import {
 } from './canaquiz-ranking';
 import { buildResults, type GameResults } from './canaquiz-results';
 import { withShownOrders } from './canaquiz-ordering';
-import { isScoredKind, judgeAnswer, scoreAnswer } from './canaquiz-scoring';
+import { isScoredKind, judgeAnswer, scoreAnswer, scoreSlider } from './canaquiz-scoring';
 import { type GameQuestion, QuizGame } from './entities/quiz-game.entity';
 import { QuizAnswer } from './entities/quiz-answer.entity';
 import { QuizPlayer } from './entities/quiz-player.entity';
@@ -811,7 +811,9 @@ export class CanaquizGameService {
       const limitMs = (q.timeLimitSec ?? 0) * 1000;
       const points =
         judged.correct === true && isScoredKind(q.kind)
-          ? scoreAnswer(q.points, elapsedMs, limitMs)
+          ? judged.accuracy === undefined
+            ? scoreAnswer(q.points, elapsedMs, limitMs)
+            : scoreSlider(q.points, judged.accuracy, elapsedMs, limitMs)
           : 0;
       const result = await m
         .getRepository(QuizAnswer)

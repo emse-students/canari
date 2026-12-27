@@ -11,6 +11,8 @@ export interface SummaryLabels {
   answered: (count: number) => string;
   correct: (count: number) => string;
   typedHidden: (count: number) => string;
+  /** A slider's right value and the margin that earned points. */
+  sliderRight: (value: number, margin: number) => string;
   points: (points: number) => string;
   /** Shown for a player whose pseudonym the host hid (a ranked row with no name). */
   hiddenName: string;
@@ -46,6 +48,9 @@ export function summaryLines(results: GameResults, labels: SummaryLabels): Summa
     if (r.kind === 'typed_answer') {
       for (const t of r.typed ?? []) lines.push({ text: `${t.text} (${t.count})` });
       if (r.typedHidden) lines.push({ text: labels.typedHidden(r.typedHidden) });
+    } else if (r.kind === 'slider') {
+      const right = (r.correct as number[] | null)?.[0];
+      if (right !== undefined) lines.push({ text: labels.sliderRight(right, r.margin ?? 0) });
     } else if (r.kind === 'ordering') {
       // The right order, each rank with how many players put the right item there.
       const items = q.question.items ?? [];

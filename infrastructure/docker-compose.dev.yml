@@ -167,6 +167,9 @@ services:
       WS_MAX_FRAME_BYTES: ${WS_MAX_FRAME_BYTES:-}
       WS_MAX_FRAMES_PER_MINUTE: ${WS_MAX_FRAMES_PER_MINUTE:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:?CANAQUIZ_GUEST_TOKEN_SECRET is required}
+      USAGE_KEY_SECRET: ${USAGE_KEY_SECRET:?USAGE_KEY_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -459,6 +462,8 @@ services:
       NODE_ENV: production
       PORT: "3011"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      MEDIA_ERASED_OWNER_SECRET: ${MEDIA_ERASED_OWNER_SECRET:?MEDIA_ERASED_OWNER_SECRET is required}
       # Verifies access tokens with the issuer's PUBLIC key; the HS256 window is the rolling migration only.
       ACCESS_TOKEN_PUBLIC_KEY: ${ACCESS_TOKEN_PUBLIC_KEY:-}
       ACCESS_TOKEN_LEGACY_HS256_UNTIL: ${ACCESS_TOKEN_LEGACY_HS256_UNTIL:-}
@@ -496,11 +501,6 @@ services:
       GARAGE_LIVE_ENDPOINT: garage-live
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
-    volumes:
-      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-state-postgres.md "Slice 5: the flip (built 2026-12-07)"): the
-      # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
-      # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
-      - media_meta:/app/media_meta:ro
     # Production's, plus `start_interval`: the deploy read this service as `none` until 2026-10-19,
     # and it carries the live segments `LIVE_ENABLED` opens on dev.
     healthcheck:
@@ -673,7 +673,9 @@ services:
       DB_DATABASE: auth_db
       CHANNELS_ENCRYPTION_SECRET: "${CHANNELS_ENCRYPTION_SECRET:?CHANNELS_ENCRYPTION_SECRET is required - see .env.example}"
       USER_SERVICE_URL: http://mesh:3012
-      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
+      # Its OWN secrets, never JWT_SECRET (docs/wiki/access-token-keys.md): one per derived key.
+      CANAQUIZ_GUEST_TOKEN_SECRET: ${CANAQUIZ_GUEST_TOKEN_SECRET:?CANAQUIZ_GUEST_TOKEN_SECRET is required}
+      VSS_WORK_SECRET: ${VSS_WORK_SECRET:?VSS_WORK_SECRET is required}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       SERVICE_ACCOUNT_USER_ID: ${SERVICE_ACCOUNT_USER_ID:-}
       MEDIA_SERVICE_URL: http://mesh:3011
@@ -939,4 +941,3 @@ volumes:
   # The live segments' Garage node: DELIBERATELY not backed up (D2), like the `live_segments` directory before it (gone with slice 5).
   garage_live_meta:
   garage_live_data:
-  media_meta:

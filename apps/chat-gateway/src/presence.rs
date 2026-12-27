@@ -533,7 +533,7 @@ mod tests {
         let audience = PresenceAudience::new(base.clone(), base, SECRET.to_string());
         let state = Arc::new(AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         ));
@@ -893,7 +893,7 @@ mod tests {
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
         let state = Arc::new(AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         ));
@@ -919,7 +919,7 @@ mod tests {
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
         let state = Arc::new(AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         ));
@@ -947,7 +947,7 @@ mod tests {
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
         let state = Arc::new(AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         ));
@@ -979,7 +979,7 @@ mod tests {
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
         let state = Arc::new(AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         ));
@@ -1045,7 +1045,7 @@ mod tests {
         let audience = PresenceAudience::new(String::new(), String::new(), String::new());
         let mut state = AppState::new(
             client,
-            "test-secret".to_string(),
+            crate::state::DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             audience,
         );

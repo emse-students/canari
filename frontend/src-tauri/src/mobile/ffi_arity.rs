@@ -154,3 +154,25 @@ fn the_channel_names_call_has_one_shape_in_kotlin_and_jni() {
         "JNI export"
     );
 }
+
+/// The iOS spelling of the salon-names call: four strings in the extern "C" function and both
+/// headers, as in Kotlin and JNI above.
+#[test]
+fn the_channel_names_call_has_one_shape_on_ios() {
+    let want = vec!["str", "str", "str", "str"];
+    assert_eq!(
+        classes(&params_of(IOS, "fn canari_native_channel_names"), false),
+        want,
+        "iOS extern C fn"
+    );
+    assert_eq!(
+        classes(&params_of(NSE_H, "canari_native_channel_names"), true),
+        want,
+        "canari_mls_ffi.h"
+    );
+    assert_eq!(
+        classes(&params_of(BRIDGE_H, "canari_native_channel_names"), true),
+        want,
+        "canari_rust_bridge.h"
+    );
+}

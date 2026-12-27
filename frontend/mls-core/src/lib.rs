@@ -4,6 +4,7 @@ pub mod admission;
 pub mod app_ledgers;
 pub mod authorship;
 pub(crate) mod byte_compat;
+pub mod conversation_kind;
 pub mod crypto;
 pub mod device_trust;
 pub mod fork_check;

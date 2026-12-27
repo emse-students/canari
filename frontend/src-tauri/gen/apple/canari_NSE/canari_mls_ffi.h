@@ -97,6 +97,14 @@ char *canari_native_unnamed_group_title(const char *data_dir, const char *user_i
                                         const char *name_statement_json, int64_t server_at_ms,
                                         int32_t declared_kind);
 
+/// The names this phone holds for a salon, from the sealed channel_names.json under data_dir (the
+/// App Group directory in the extension): user_id is push_context.json's account, channel_id the id a
+/// salon push carries, cache_key_b64 the install's native cache key. Returns
+/// `{"title","workspace","channel"}` or `{"title": null, "reason": <token>}`. Caller frees with
+/// canari_free_string.
+char *canari_native_channel_names(const char *data_dir, const char *user_id,
+                                  const char *channel_id, const char *cache_key_b64);
+
 /// Decrypts an end-to-end-encrypted media blob (AES-256-GCM) into raw plaintext bytes for a
 /// notification thumbnail (WP-XP-3). key_b64/iv_b64 are the base64 CEK (32 bytes) + IV (12 bytes)
 /// from the MLS-decrypted MediaMsg; cipher_ptr/cipher_len point at the downloaded ciphertext||tag.

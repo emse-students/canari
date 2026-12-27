@@ -13,12 +13,13 @@ pub const GUEST_TOKEN_KIND: &str = "quiz_guest";
 pub const GUEST_SUBJECT_PREFIX: &str = "qg:";
 
 /// HKDF salt and label of the key guest tokens are signed with, from the same contract file. A
-/// guest token is signed with a key DERIVED from `JWT_SECRET`, never with `JWT_SECRET`: it cannot
-/// verify as any account token, and no account token verifies as it.
+/// guest token is signed with a key DERIVED from its own secret (`CANAQUIZ_GUEST_TOKEN_SECRET`,
+/// shared with social-service), never with `JWT_SECRET`: it cannot verify as any account token,
+/// and no account token verifies as it.
 pub const GUEST_KEY_SALT: &[u8] = b"canari-quiz-guest";
 pub const GUEST_KEY_INFO: &[u8] = b"quiz-guest/v1";
 
-/// The key guest tokens are signed and verified with, derived from the gateway's `JWT_SECRET`.
+/// The key guest tokens are signed and verified with, derived from `CANAQUIZ_GUEST_TOKEN_SECRET`.
 pub fn guest_key(secret: &[u8]) -> [u8; 32] {
     crate::usage::hkdf_sha256_32(GUEST_KEY_SALT, secret, GUEST_KEY_INFO)
 }

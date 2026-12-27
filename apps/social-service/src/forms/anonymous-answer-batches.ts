@@ -146,6 +146,11 @@ export const SUBMISSION_COLUMNS_A_RELEASE_LEAVES_UNSET: readonly string[] = [
   // A switch to cash in progress: an anonymous form takes no money, and the switch refuses it
   // (`cashSwitchRowRefusal`), so no anonymous answer is ever claimed.
   'cashSwitchClaimId',
+  // An anonymous form takes ONE seat and no money (`assertSeatsAndEarlyBirdConfig`): the seat count keeps
+  // its default 1, and no guest names or early-bird percent exist on such an answer.
+  'seats',
+  'seatNames',
+  'earlyBirdPercent',
   // A manager's review (G-REVIEW) is refused on an anonymous form (`FORM_REVIEW_ANONYMOUS`): no joined
   // answer is ever reviewed, and a status would single one answer out.
   'reviewStatus',

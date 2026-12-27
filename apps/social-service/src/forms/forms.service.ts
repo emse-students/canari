@@ -141,6 +141,13 @@ import {
   type OnlineCollects,
   type WaitlistTrigger,
 } from './waitlist';
+import {
+  applyAnswerFactors,
+  assertSeatsAndEarlyBirdConfig,
+  earlyBirdAppliedPercent,
+  parseSeatsRequest,
+  seatsFit,
+} from './seats-and-early-bird';
 import { FormWaitlistNoticeService } from './waitlist-notice.service';
 import { computeFormResults, type FormResults, type ResultsItem } from './form-results';
 import { Submission } from './entities/submission.entity';
@@ -1206,6 +1213,7 @@ export class FormsService {
     };
     this.assertFormOptionsCoherent(input);
     this.assertPublicConfigValid(input);
+    assertSeatsAndEarlyBirdConfig(input);
     assertMultipleChoiceGridOneGroup(
       input.priceMatrix as PriceMatrix | null | undefined,
       (input.items ?? []) as PricedItem[]
@@ -1564,6 +1572,34 @@ export class FormsService {
   }
 
   /**
+   * A capacity below the seats of a party already WAITING is refused: that party could never fit, and
+   * the head of the line blocks everyone behind it, so the line would be stuck for good. The manager
+   * promotes or removes that answer first (typed 400 `FORM_SEATS_CONFIG`). RUN UNDER THE FORM'S SEAT
+   * LOCK (`lockFormSeats`, taken by the caller): `submit` joins the line under the same lock and
+   * re-validates its seats against the form re-read there, so the two cannot interleave.
+   */
+  private async assertCapacityHoldsWaitingParties(
+    manager: EntityManager,
+    formId: string,
+    capacity: number | null | undefined
+  ): Promise<void> {
+    if (!capacity) return;
+    const seats =
+      (await manager.maximum(Submission, 'seats', { formId, paymentStatus: WAITING })) ?? 0;
+    if (seats > capacity) {
+      this.logger.warn(
+        `[WAITLIST] capacity ${capacity} refused on form ${formId.slice(0, 8)}: a waiting answer needs ${seats} seat(s)`
+      );
+      throw new BadRequestException(
+        formAreaRefusal(
+          'FORM_SEATS_CONFIG',
+          `a waiting answer needs ${seats} seats, more than the capacity ${capacity}`
+        )
+      );
+    }
+  }
+
+  /**
    * A paid form's ONLINE payment is PAUSED while it is not offered now (`onlineOffered`,
    * `payment-offer.ts`): its editor took online off (a cash-only form), or its association cannot
    * collect online now (`collectsNow`: a list whose payment delegation was revoked or never
@@ -1596,7 +1632,7 @@ export class FormsService {
     // The live "Reserver ma place" holds of the other people are seats taken as well - on a capped
     // form only (an uncapped one holds none), and never an anonymous one (`holdSeat` refuses it).
     if (!form.anonymous) {
-      const answers = await this.submissionRepo.count({ where: seatHoldingWhere(form.id) });
+      const answers = (await this.submissionRepo.sum('seats', seatHoldingWhere(form.id))) ?? 0;
       return form.maxSubmissions
         ? answers + (await countLiveSeatHolds(this.submissionRepo, form.id, exceptUserId))
         : answers;
@@ -1604,7 +1640,7 @@ export class FormsService {
     // Both counts from ONE snapshot: a release between two reads would count its batch twice (held
     // in the first, stored in the second) or not at all.
     return this.submissionRepo.manager.transaction('REPEATABLE READ', async (m) => {
-      const stored = await m.count(Submission, { where: seatHoldingWhere(form.id) });
+      const stored = (await m.sum(Submission, 'seats', seatHoldingWhere(form.id))) ?? 0;
       return stored + (await heldAnswerCount(m, form.id));
     });
   }
@@ -1635,9 +1671,8 @@ export class FormsService {
         return false;
       }
     }
-    const waiting = await this.submissionRepo.count({
-      where: { formId: form.id, paymentStatus: WAITING },
-    });
+    const waiting =
+      (await this.submissionRepo.sum('seats', { formId: form.id, paymentStatus: WAITING })) ?? 0;
     return free <= waiting;
   }
 
@@ -1709,6 +1744,10 @@ export class FormsService {
       basePrice: form.basePrice,
       currency: form.currency,
       allowCashPayment: form.allowCashPayment,
+      // The seats an answer may take and the early-bird price, for the page to show and total.
+      maxSeatsPerAnswer: form.maxSeatsPerAnswer,
+      earlyBirdPercent: form.earlyBirdPercent,
+      earlyBirdEndsAt: form.earlyBirdEndsAt,
       // A guest has no cursus: one slice. `cursusSlices` is what a current page totals from;
       // [LEGACY] `pricing` and `productGridPrices` are the same slice, for a page older than D32
       // (legacy-compatibility.md, "the single pricing slice of a fill page").
@@ -2180,7 +2219,16 @@ export class FormsService {
           : (form.cashPaymentExpiryDays ?? undefined),
       requiresPayment: input.requiresPayment ?? form.requiresPayment,
       basePrice: input.basePrice ?? form.basePrice,
+      // Seats and the early-bird, as the form WILL be saved (`!== undefined`: an explicit null clears).
+      maxSeatsPerAnswer: input.maxSeatsPerAnswer ?? form.maxSeatsPerAnswer,
+      maxSubmissions:
+        input.maxSubmissions !== undefined ? input.maxSubmissions : form.maxSubmissions,
+      earlyBirdEndsAt:
+        input.earlyBirdEndsAt !== undefined ? input.earlyBirdEndsAt : form.earlyBirdEndsAt,
+      earlyBirdPercent:
+        input.earlyBirdPercent !== undefined ? input.earlyBirdPercent : form.earlyBirdPercent,
     } as CreateFormDto & { anonymous: boolean };
+    assertSeatsAndEarlyBirdConfig(effective);
     this.assertFormOptionsCoherent(effective, form as unknown as CreateFormDto);
     this.assertPublicConfigValid(effective);
     const keptSplits = assertMultipleChoiceGridOneGroup(
@@ -2355,7 +2403,22 @@ export class FormsService {
     // transaction that saves it. A draft has no reminder yet - its publication writes them.
     const opensAfter = form.opensAt ? new Date(form.opensAt).getTime() : null;
     const moves = status === FORM_PUBLISHED && opensAfter !== opensBefore;
+    // A capacity LOWERED (or set where there was none) is judged against the parties already waiting,
+    // UNDER the form's seat lock: `submit` joins the line under the same lock, so a save and a join can
+    // never interleave into a waiting party the new capacity could not hold.
+    const lowersCapacity =
+      status === FORM_PUBLISHED &&
+      !!effective.maxSubmissions &&
+      (!capacityBefore || effective.maxSubmissions < capacityBefore);
     if (inTransaction) {
+      if (lowersCapacity) {
+        await lockFormSeats(inTransaction, formId);
+        await this.assertCapacityHoldsWaitingParties(
+          inTransaction,
+          formId,
+          effective.maxSubmissions
+        );
+      }
       if (citedAfter.length > 0) {
         await this.formItemImages.claimForSave(inTransaction, form.items, formId, userId);
       }
@@ -2374,12 +2437,21 @@ export class FormsService {
       status === FORM_PUBLISHED &&
       (capacityFreed(capacityBefore, form.maxSubmissions) ||
         (await this.submissionRepo.count({ where: { formId, paymentStatus: WAITING } })) > 0);
-    if (citedBefore.length === 0 && citedAfter.length === 0 && !moves && !promotes) {
+    if (
+      citedBefore.length === 0 &&
+      citedAfter.length === 0 &&
+      !moves &&
+      !promotes &&
+      !lowersCapacity
+    ) {
       return withStatus(await this.formRepo.save(written as Form));
     }
     let promoted: PromotedAnswer[] = [];
     const saved = await this.formRepo.manager.transaction(async (m) => {
-      if (promotes) await lockFormSeats(m, formId);
+      if (promotes || lowersCapacity) await lockFormSeats(m, formId);
+      if (lowersCapacity) {
+        await this.assertCapacityHoldsWaitingParties(m, formId, effective.maxSubmissions);
+      }
       if (citedBefore.length > 0 || citedAfter.length > 0) {
         await this.formItemImages.claimForSave(m, form.items, formId, userId);
       }
@@ -3394,6 +3466,8 @@ export class FormsService {
         answers: true,
         lines: true,
         priceLockedItemIds: true,
+        seats: true,
+        earlyBirdPercent: true,
       },
     });
     if (!row) return none;
@@ -3453,7 +3527,10 @@ export class FormsService {
    */
   private async assertResumeQuote(
     form: Form,
-    row: Pick<Submission, 'id' | 'answers' | 'totalPaid' | 'lines' | 'priceLockedItemIds'>,
+    row: Pick<
+      Submission,
+      'id' | 'answers' | 'totalPaid' | 'lines' | 'priceLockedItemIds' | 'seats' | 'earlyBirdPercent'
+    >,
     /** The member answering, or undefined for a guest (priced as a guest's submit prices it). */
     userId: string | undefined,
     path: Exclude<PricingPath, 'submit'>
@@ -3468,7 +3545,7 @@ export class FormsService {
     for (const [questionId, value] of Object.entries(selections)) {
       if (visible.has(questionId)) visibleAnswers[questionId] = value;
     }
-    const { totalCents, lines } = this.priceAnswer(
+    const { totalCents: quotedCents, lines } = this.priceAnswer(
       form,
       facts,
       visible,
@@ -3477,6 +3554,12 @@ export class FormsService {
       { ...answers },
       path
     );
+    // The seats and the early-bird percent are the ROW's, frozen when it was sent: a resume never
+    // re-judges the instant, so a payment after the early-bird ended keeps its reduced price.
+    const totalCents = applyAnswerFactors(quotedCents, {
+      seats: Number(row.seats ?? 1),
+      earlyBirdPercent: row.earlyBirdPercent ?? null,
+    });
     // The WHOLE quote, not only its sum: a price moved from one line to another, or a question that
     // fixes the price now and did not then, is another sale at the same total. A row with no stored
     // snapshot (before migration 166) cannot be compared, and is refused rather than guessed.
@@ -3654,7 +3737,7 @@ export class FormsService {
         await this.formFiles.attach(manager, submission, id, input.userId!, storedFileAnswers);
       }
     };
-    const { totalCents, lines } = this.priceAnswer(
+    const { totalCents: quotedCents, lines } = this.priceAnswer(
       form,
       facts,
       visible,
@@ -3663,6 +3746,21 @@ export class FormsService {
       storedAnswers,
       'submit'
     );
+    // SEATS AND THE EARLY-BIRD (`seats-and-early-bird.ts`): judged here, ONCE, before anything is
+    // written - the seats the form allows, and whether the early-bird instant has passed on the
+    // DATABASE clock. What applied is frozen on the row, so a resume or a late payment never moves it.
+    const { seats, seatNames } = parseSeatsRequest(form, input);
+    const earlyBirdPercent = earlyBirdAppliedPercent(
+      form,
+      form.earlyBirdEndsAt ? await this.beforeInstant(form.earlyBirdEndsAt) : false
+    );
+    const totalCents = applyAnswerFactors(quotedCents, { seats, earlyBirdPercent });
+    if (seats > 1 || earlyBirdPercent !== null) {
+      this.logger.debug(
+        `[FORMS] submit ${formTag(form)}: quoted ${quotedCents} cents, seats=${seats} ` +
+          `earlyBird=${earlyBirdPercent ?? 'none'} -> ${totalCents} cents`
+      );
+    }
     // What the price depends on NOW, kept with the row it prices (migration 166): an answer change
     // reads it, so a supplement removed later still locks its question here (`rowLockedItemIds`).
     const priceLockedItemIds = priceSnapshot(form);
@@ -3801,6 +3899,19 @@ export class FormsService {
         // The association BEFORE the form: the lock order its delete takes (association first).
         await this.assertAssociationLiveUnderLock(manager, form, 'submit');
         await lockFormSeats(manager, id);
+        // THE SEATS ARE JUDGED AGAINST THE FORM AS IT IS UNDER THE LOCK: the one read before this
+        // transaction may predate a save that lowered the capacity (which takes the same lock and
+        // refuses a capacity under a waiting party), and a party joining on that stale read would be
+        // a waiting row the line could never promote.
+        // A single seat always fits a capacity of at least one, so only a party is re-judged.
+        if (seats > 1) {
+          const lockedForm = await manager.findOne(Form, {
+            where: { id },
+            select: { id: true, maxSeatsPerAnswer: true, maxSubmissions: true },
+          });
+          if (lockedForm) parseSeatsRequest(lockedForm, input);
+          else throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
+        }
         // A NEW ANSWER NEVER TAKES A FREED PLACE AHEAD OF THE QUEUE: the first in line is promoted into
         // every free place BEFORE this answer's seat is counted, under the same lock (a hold that
         // lapsed before the expiry job said so is such a place).
@@ -3865,23 +3976,37 @@ export class FormsService {
             where: livePendingWhere(id, { id: existingPending.id }),
           })) > 0;
 
-        if (form.maxSubmissions && !holdsSeat) {
+        // The seats this answer must still FIND: all of them, or - a retry whose row already holds
+        // its seats - only the extra ones it now asks for.
+        const heldSeats = holdsSeat && existingPending ? Number(existingPending.seats) : 0;
+        const extraSeats = seats - heldSeats;
+        if (form.maxSubmissions && extraSeats > 0) {
           // An anonymous answer waiting for its batch holds its place like a stored one.
           // The live holds of OTHER people count as taken; this person's own is their seat.
           const count =
             (await countSeatsTaken(manager, id, input.userId)) +
             (form.anonymous ? await heldAnswerCount(manager, id) : 0);
-          if (count >= form.maxSubmissions) {
-            if (!mayWait) throw formRefusal(FORM_FULL, 'Form is full');
+          // SEATS LEFT OVER BEHIND A HEAD THAT DOES NOT FIT ARE THE HEAD'S (`waitlist.ts`): while anybody
+          // waits, a newcomer joins the line even if its own seats would fit, or a stream of small
+          // answers would keep the head from ever finding all of its seats.
+          const someoneWaits =
+            !holdsSeat &&
+            !form.anonymous &&
+            (await manager.count(Submission, { where: { formId: id, paymentStatus: WAITING } })) >
+              0;
+          if (someoneWaits || !seatsFit(count, extraSeats, form.maxSubmissions)) {
+            // A row that already holds seats never trades them for a place in line.
+            if (!mayWait || holdsSeat) throw formRefusal(FORM_FULL, 'Form is full');
             joinsWaitlist = true;
             this.logger.log(
-              `[WAITLIST] submit on ${formTag(form)}: full (${count}/${form.maxSubmissions}) - the answer joins the waiting list`
+              `[WAITLIST] submit on ${formTag(form)}: ${seats} seat(s) do not fit (${count}/${form.maxSubmissions}) - the answer joins the waiting list`
             );
           }
         }
         // A QUOTA PER OPTION (`option-quota.ts`), read under the same lock as the seats: the row a
         // retry reuses is excluded, so a person never counts against their own earlier pick.
         await assertOptionPlaces(manager, id, form.items ?? [], storedAnswers, {
+          seats,
           exceptSubmissionId: existingPending?.id ?? null,
         });
         // The person's own seat hold is spent by their answer, in this transaction: the answer takes
@@ -3982,6 +4107,9 @@ export class FormsService {
               answers: storedAnswers,
               lines,
               priceLockedItemIds,
+              seats,
+              seatNames,
+              earlyBirdPercent,
               totalPaid: 0,
               paymentStatus: 'free',
               paymentMethod: null,
@@ -4002,6 +4130,9 @@ export class FormsService {
             answers: storedAnswers,
             lines,
             priceLockedItemIds,
+            seats,
+            seatNames,
+            earlyBirdPercent,
             respondentIdentity,
             totalPaid: totalCents,
             paymentStatus: WAITING,
@@ -4041,6 +4172,10 @@ export class FormsService {
           // The retry's lines replace the old ones with its answer: the row says what THIS request charges.
           existingPending.lines = lines;
           existingPending.priceLockedItemIds = priceLockedItemIds;
+          // The retry is a new submit: its seats and its early-bird are judged again with it.
+          existingPending.seats = seats;
+          existingPending.seatNames = seatNames;
+          existingPending.earlyBirdPercent = earlyBirdPercent;
           // The retry is a new submit: what it carries of the respondent is read again with it.
           existingPending.respondentIdentity = respondentIdentity;
           existingPending.totalPaid = totalCents;
@@ -4075,6 +4210,9 @@ export class FormsService {
             answers: storedAnswers,
             lines,
             priceLockedItemIds,
+            seats,
+            seatNames,
+            earlyBirdPercent,
             totalPaid: totalCents,
             paymentStatus: totalCents > 0 ? 'pending' : 'free',
             paymentMethod: null,
@@ -4311,7 +4449,7 @@ export class FormsService {
         const taken = await this.submissionRepo.manager.transaction('READ COMMITTED', (m) =>
           countSeatsTaken(m, form.id, callerId)
         );
-        if (taken >= form.maxSubmissions) {
+        if (!seatsFit(taken, Number(row.seats), form.maxSubmissions)) {
           this.logger.log(
             `[Forms] resumePayment ${submissionId} refused before settling: ${formTag(form)} is full (${taken}/${form.maxSubmissions})`
           );
@@ -4417,7 +4555,7 @@ export class FormsService {
         // unless it is a promoted answer within its hold, whose seat is its own.
         if (form.maxSubmissions && !ownSeat) {
           const count = await countSeatsTaken(manager, form.id, callerId);
-          if (count >= form.maxSubmissions) {
+          if (!seatsFit(count, Number(locked.seats), form.maxSubmissions)) {
             this.logger.log(
               `[Forms] resumePayment ${submissionId} refused: ${formTag(form)} is full (${count}/${form.maxSubmissions})`
             );
@@ -4908,7 +5046,7 @@ export class FormsService {
           );
           // The capacity, as a fresh submit counts it: this row holds no seat, so it needs one free.
           const count = await countSeatsTaken(manager, form.id, who.userId);
-          if (count >= form.maxSubmissions) {
+          if (!seatsFit(count, Number(locked.seats), form.maxSubmissions)) {
             this.logger.log(
               `[Forms] switchToCash ${submissionId} refused: ${formTag(form)} is full (${count}/${form.maxSubmissions})`
             );
@@ -5136,6 +5274,19 @@ export class FormsService {
       `[Forms] guest cash switch: submission ${submissionId} is ${view.paymentStatus}`
     );
     return view;
+  }
+
+  /**
+   * Whether the DATABASE clock is still before `instant`: the one reading of "has the early-bird
+   * ended" (`seats-and-early-bird.ts`), taken from the database like every hold, never the service's.
+   */
+  private async beforeInstant(instant: Date | string): Promise<boolean> {
+    const [row] = (await this.submissionRepo.manager.query(
+      `SELECT now() < $1::timestamptz AS before`,
+      [instant instanceof Date ? instant.toISOString() : instant]
+    )) as { before: boolean }[];
+    this.logger.debug(`[FORMS] early-bird instant ${String(instant)}: before=${row.before}`);
+    return row.before === true;
   }
 
   /**
@@ -5744,6 +5895,7 @@ export class FormsService {
         // A pick of a limited option the row did not hold takes a place of it: judged under the lock,
         // like a submit (`option-quota.ts`). A pick it already held stays, whatever the quota says now.
         await assertOptionPlaces(manager, formId, form.items ?? [], stored, {
+          seats: Number(row.seats ?? 1),
           exceptSubmissionId: row.id,
           alreadyHeld: row.answers,
         });
@@ -6732,9 +6884,13 @@ export class FormsService {
             select: { id: true, maxSubmissions: true, allowMultipleSubmissions: true, items: true },
           });
           const taken = form?.maxSubmissions
-            ? await manager.count(Submission, { where: seatHoldingWhere(submission.formId) })
+            ? ((await manager.sum(Submission, 'seats', seatHoldingWhere(submission.formId))) ?? 0)
             : 0;
-          if (form?.maxSubmissions && taken >= form.maxSubmissions) status = 'paid_over_capacity';
+          if (
+            form?.maxSubmissions &&
+            !seatsFit(taken, Number(submission.seats), form.maxSubmissions)
+          )
+            status = 'paid_over_capacity';
           // A late payment whose limited option was filled meanwhile takes no place of it: the
           // money landed, the place did not (`option-quota.ts`), the same outcome as a full form.
           if (status === 'paid' && form && hasOptionQuota(form.items)) {
@@ -7921,7 +8077,7 @@ export class FormsService {
           message: 'This answer would owe a payment the form cannot take now.',
         });
       }
-      const held = await m.count(Submission, { where: seatHoldingWhere(formId) });
+      const held = (await m.sum(Submission, 'seats', seatHoldingWhere(formId))) ?? 0;
       const answer = await promoteWaitingRow(m, row, form, plan);
       this.logger.log(
         `[WAITLIST] by-hand: ${submissionId.slice(0, 8)} -> ${answer.status} on form ${formId.slice(0, 8)} ` +

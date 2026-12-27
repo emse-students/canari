@@ -306,7 +306,6 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
       ds.getRepository(GroupMember),
       ds.getRepository(Group),
       ds.getRepository(KeyPackage),
-      ds.getRepository(OneTimeKeyPackage),
       ds.getRepository(DeviceGroupMembership),
       ds.getRepository(PushToken),
       ds.getRepository(MlsCommitLog),

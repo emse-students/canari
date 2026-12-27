@@ -2183,6 +2183,13 @@ export class TauriMlsService extends BaseMlsService {
     return new Uint8Array(gi);
   }
 
+  /** Tauri-native `invoke` wrapper - `mls_external_join_tree_identities`. */
+  protected async externalJoinTreeIdentitiesIn(groupInfoBytes: Uint8Array): Promise<string[]> {
+    return this.native<string[]>('mls_external_join_tree_identities', {
+      groupInfoBytes: Array.from(groupInfoBytes),
+    });
+  }
+
   /** Tauri-native `invoke` wrapper - `mls_external_join_standing`. */
   protected async externalJoinStandingIn(
     groupInfoBytes: Uint8Array

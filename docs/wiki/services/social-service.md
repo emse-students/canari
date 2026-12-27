@@ -53,7 +53,7 @@ from `channelAudience` and is derived from access after the row is saved.
 | `INTERNAL_SECRET` | service-to-service calls (`X-Internal-Secret`) |
 | `MEDIA_SERVICE_URL`, `USER_SERVICE_URL`, `DELIVERY_INTERNAL_URL` | callees (`internal/service-urls.ts`; internal bases carry no `/api` prefix) |
 | `PORT` (3014), `FRONTEND_URL`, `ALLOW_ORIGIN` | listen port and CORS origins (`cors-origins.ts`) |
-| `JWT_SECRET` | CanaQuiz guest tokens |
+| `CANAQUIZ_GUEST_TOKEN_SECRET`, `VSS_WORK_SECRET` | the CanaQuiz guest-token key (shared with chat-gateway) and the anonymous-deposit work MAC; each required, the boot refuses without it (`secrets/own-secrets.ts`). Never `JWT_SECRET`, which this service no longer receives |
 | `COMMUNITY_OWNED_MAX` | communities one account may create (default 20; set and invalid throws) |
 | `LIVE_ENABLED`, `CANAQUIZ_ENABLED`, `LYDIA_RECONCILE_ENABLED` | feature switches |
 | `LYDIA_KEY_ENCRYPTION_SECRET`, `AGENDA_SIGNING_KEY`, `LIVE_REPORT_SIGNING_KEY`, `CERCLE_API_KEY` | secrets |

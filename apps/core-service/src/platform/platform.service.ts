@@ -113,7 +113,6 @@ const DEFAULT_ROW: PlatformConfig = {
   paymentProvider: 'disabled',
   callsMode: 'off',
   livesMode: 'off',
-  pushMode: 'wake',
   checkpointSkipMode: 'off',
   callAnswerUnlockMode: 'off',
   mailMode: 'off',

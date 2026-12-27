@@ -272,7 +272,7 @@ import {
 } from '$lib/utils/mediaErrors';
 import { responseOrigin } from '$lib/utils/apiRefusal';
 import type { ReleaseAnswer } from '$lib/utils/chat/uploadReleaseMarks';
-import { readApiJson } from '$lib/utils/apiJson';
+import { assertAnsweredByApi, readApiJson } from '$lib/utils/apiJson';
 import {
   assertWithinRequestBudget,
   GATEWAY_MAX_BODY_BYTES,
@@ -1062,7 +1062,11 @@ export class MediaService {
       if (!initRes.ok) {
         throw await uploadRefusalFrom(initRes, 'chunked upload init failed');
       }
-      const { uploadId } = await initRes.json();
+      const { uploadId } = (await readApiJson(
+        initRes,
+        'POST /api/media/upload/chunk/init',
+        transport?.signal
+      )) as { uploadId: string };
 
       // Whatever ends this attempt before the object exists (a cancel, a refusal, a stall, a lost
       // session) leaves staged bytes that the NEXT attempt, under a new uploadId, never reuses:
@@ -1104,6 +1108,9 @@ export class MediaService {
               { sessionLost: chunkRes.status === 404 }
             );
           }
+          // A portal's 200 stored no chunk: without this the loop moves on and `complete` fails far
+          // from the cause. NotFromApiError is a transport failure, so the attempt is retried.
+          assertAnsweredByApi(chunkRes, `POST /api/media/upload/chunk/:id (chunk ${i + 1})`);
         }
 
         // 3.3 Complete chunked upload
@@ -1145,7 +1152,9 @@ export class MediaService {
         throw await uploadRefusalFrom(res, 'media upload failed');
       }
 
-      const data = await res.json();
+      const data = (await readApiJson(res, 'POST /api/media/upload', transport?.signal)) as {
+        mediaId: string;
+      };
       mediaId = data.mediaId;
     }
 

@@ -46,6 +46,7 @@ describe('FormsService - public forms', () => {
         return Promise.resolve({ id: 's1', ...row });
       }),
       count: jest.fn(() => Promise.resolve(0)),
+      sum: jest.fn(() => Promise.resolve(0)),
     };
     const formRepo: any = {
       findOne: jest.fn(() =>
@@ -56,6 +57,7 @@ describe('FormsService - public forms', () => {
     };
     const submissionRepo: any = {
       count: jest.fn(() => Promise.resolve(0)),
+      sum: jest.fn(() => Promise.resolve(0)),
       // The live "Reserver ma place" holds of a capped form (`countLiveSeatHolds`): none here.
       query: jest.fn(() => Promise.resolve([{ n: 0 }])),
       manager: {
@@ -195,6 +197,8 @@ describe('FormsService - public forms', () => {
           'currency',
           'cursusSlices',
           'description',
+          'earlyBirdEndsAt',
+          'earlyBirdPercent',
           'fileRetentionDays',
           'formFull',
           'fullOptions',
@@ -202,6 +206,7 @@ describe('FormsService - public forms', () => {
           'id',
           'imageUrl',
           'items',
+          'maxSeatsPerAnswer',
           'opensAt',
           'paymentsPaused',
           'pricing',
@@ -275,7 +280,7 @@ describe('FormsService - public forms', () => {
 
     it('says when the form is full', async () => {
       const { service, submissionRepo } = makeService({ form: baseForm({ maxSubmissions: 3 }) });
-      submissionRepo.count.mockResolvedValueOnce(3);
+      submissionRepo.sum.mockResolvedValueOnce(3);
       expect((await service.getPublic('f1')).formFull).toBe(true);
     });
   });

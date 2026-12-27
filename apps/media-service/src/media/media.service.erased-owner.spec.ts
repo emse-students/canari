@@ -19,9 +19,6 @@
  *    before it still runs; it survives a restart (its row), and a JSON index entry that is not a
  *    digest is dropped at the import.
  */
-import * as fs from 'fs-extra';
-import * as os from 'os';
-import * as path from 'path';
 import { Logger } from '@nestjs/common';
 import { MediaService, REMOVAL_ROW_KEPT_MS, bootMediaIndex } from './media.service';
 import { OWNER_ERASED, erasedOwnerKey, erasedOwnerKeptMs } from './erased-owners';
@@ -29,7 +26,7 @@ import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import { MediaIndex } from './media-index';
 
 // The record is keyed by an HMAC under this secret (erased-owners.ts).
-process.env.JWT_SECRET ??= 'test-erasure-key';
+process.env.MEDIA_ERASED_OWNER_SECRET ??= 'test-erasure-key';
 
 type Entry = {
   ownerId?: string;
@@ -337,7 +334,7 @@ describe('the record', () => {
       (first.internals.meta.committedCopy().erasedOwners[key] ?? 0) + erasedOwnerKeptMs();
     // A second replica over the same rows sweeps: the upload in flight is a ledger row it reads.
     const second = build();
-    const replicaTwo = new MediaIndex<Entry>(first.backend, null);
+    const replicaTwo = new MediaIndex<Entry>(first.backend);
     await replicaTwo.boot();
     second.internals.meta = replicaTwo;
     await expect(second.forget(lapsed)).resolves.toBe(0);
@@ -381,34 +378,11 @@ describe('the record', () => {
     await service.removeAllOwnedBy('alice');
 
     const restarted = build();
-    const rebooted = new MediaIndex<Entry>(backend, null);
+    const rebooted = new MediaIndex<Entry>(backend);
     await rebooted.boot();
     restarted.internals.meta = rebooted;
     expect(Object.keys(rebooted.committedCopy().erasedOwners)).toEqual([erasedOwnerKey('alice')]);
     await expect(restarted.service.upload(Buffer.alloc(1), 'alice')).rejects.toMatchObject(refusal);
-  });
-
-  it('is imported from the JSON index of a build without Postgres, an entry that is not a digest with a time dropped', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erased-import-'));
-    const file = path.join(dir, 'media_metadata.json');
-    await fs.writeJson(file, {
-      items: {},
-      erasedOwners: {
-        [erasedOwnerKey('alice')]: Date.now(),
-        'not-a-digest': 1,
-        [erasedOwnerKey('bob')]: 'yesterday',
-      },
-    });
-
-    const restarted = build();
-    const imported = new MediaIndex<Entry>(new MemoryIndexBackend<Entry>(), file);
-    await imported.boot();
-    restarted.internals.meta = imported;
-    expect(Object.keys(imported.committedCopy().erasedOwners)).toEqual([erasedOwnerKey('alice')]);
-    expect(indexWarned.some((w) => w.includes('2 unreadable row(s), not imported'))).toBe(true);
-    await expect(restarted.service.upload(Buffer.alloc(1), 'alice')).rejects.toMatchObject(refusal);
-    await imported.close();
-    fs.removeSync(dir);
   });
 });
 
@@ -504,13 +478,13 @@ describe('at boot, every erasure holds again', () => {
 });
 
 describe('the boot', () => {
-  it('refuses to start without JWT_SECRET, before any connection: every ledger row is keyed with it', async () => {
-    const previous = process.env.JWT_SECRET;
-    delete process.env.JWT_SECRET;
+  it('refuses to start without MEDIA_ERASED_OWNER_SECRET, before any connection: every ledger row is keyed with it', async () => {
+    const previous = process.env.MEDIA_ERASED_OWNER_SECRET;
+    delete process.env.MEDIA_ERASED_OWNER_SECRET;
     try {
-      await expect(bootMediaIndex()).rejects.toThrow('JWT_SECRET is unset');
+      await expect(bootMediaIndex()).rejects.toThrow('MEDIA_ERASED_OWNER_SECRET is unset');
     } finally {
-      process.env.JWT_SECRET = previous;
+      process.env.MEDIA_ERASED_OWNER_SECRET = previous;
     }
   });
 });

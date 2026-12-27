@@ -194,13 +194,13 @@ pub struct AppState {
     /// This process's identity in the shared sessions hash, so two gateway processes - which both
     /// number their connections from 0 - never write the same session field.
     pub instance_id: String,
-    /// The platform secret the derived keys (CanaQuiz guest token, usage dashboard) come from; it no
-    /// longer verifies an account token outside the rolling window.
-    pub jwt_secret: String,
+    /// The secret the CanaQuiz guest token is verified with ([`DerivedSecrets::guest`]); its own
+    /// secret, shared with social-service which mints the token, and never the platform signing secret.
+    pub guest_secret: String,
     /// What an ACCESS token is verified with: core-service's public key, and the HS256 secret only
     /// while the rolling window is open ([`crate::access_token`]).
     pub access_keys: crate::access_token::AccessKeys,
-    /// The usage dashboard's element key, derived from `jwt_secret` ([`crate::usage::UsageKey`]).
+    /// The usage dashboard's element key, derived from [`DerivedSecrets::usage`] ([`crate::usage::UsageKey`]).
     pub usage_key: crate::usage::UsageKey,
     /// Who may see whose presence: asked of chat-delivery and social-service on every
     /// `POST /api/presence` and its legacy `GET` (WP-PRESENCE).
@@ -221,6 +221,59 @@ pub struct AppState {
     pub catchup: Option<Arc<crate::suspended::CatchUp>>,
 }
 
+/// The two secrets this gateway derives a key from, each its OWN (2026-12-26): neither is
+/// the platform signing secret, so a break-in at a service holding the platform secret cannot mint a guest pass
+/// or read the usage dashboard's elements, and rotating one moves nothing else.
+#[derive(Clone)]
+pub struct DerivedSecrets {
+    /// `CANAQUIZ_GUEST_TOKEN_SECRET`: the guest game token's key root, shared with social-service.
+    /// A rotation ends every guest pass (a guest rejoins with the game code).
+    pub guest: String,
+    /// `USAGE_KEY_SECRET`: the usage dashboard's HMAC key root. A rotation counts a person once
+    /// more in the day's, week's and month's figures it falls inside ([`crate::usage::UsageKey`]).
+    pub usage: String,
+}
+
+impl DerivedSecrets {
+    /// Builds the pair from the two raw values, refusing an unset or empty one by name.
+    ///
+    /// # Errors
+    /// The message names the first missing variable.
+    pub fn from_values(guest: Option<&str>, usage: Option<&str>) -> Result<Self, String> {
+        tracing::debug!("[derived-secrets] reading the guest and usage secrets");
+        let need = |name: &str, v: Option<&str>| match v.filter(|s| !s.is_empty()) {
+            Some(s) => Ok(s.to_string()),
+            None => {
+                let e = format!(
+                    "{name} is missing or empty: the gateway cannot key what it derives from it"
+                );
+                tracing::error!("[derived-secrets] {e}");
+                Err(e)
+            }
+        };
+        Ok(DerivedSecrets {
+            guest: need("CANAQUIZ_GUEST_TOKEN_SECRET", guest)?,
+            usage: need("USAGE_KEY_SECRET", usage)?,
+        })
+    }
+
+    /// [`DerivedSecrets::from_values`] over the process environment.
+    pub fn from_env() -> Result<Self, String> {
+        let guest = std::env::var("CANAQUIZ_GUEST_TOKEN_SECRET").ok();
+        let usage = std::env::var("USAGE_KEY_SECRET").ok();
+        Self::from_values(guest.as_deref(), usage.as_deref())
+    }
+
+    /// One secret for both, for a test that needs a state and nothing about the keys.
+    #[cfg(test)]
+    pub fn for_tests(secret: &str) -> Self {
+        DerivedSecrets {
+            guest: secret.to_string(),
+            usage: secret.to_string(),
+        }
+    }
+}
+
 impl AppState {
     /// Every registry of sockets the suspension signal must reach: the chat sockets, and the mail
     /// relay's while the relay is on. The one list the event and the catch-up both read.
@@ -232,12 +285,12 @@ impl AppState {
         registries
     }
 
-    /// Create a new `AppState` from an open Redis client, a JWT secret string (the root of the
-    /// derived guest and usage keys), the access-token verification keys and the client that
-    /// establishes the presence audience.
+    /// Create a new `AppState` from an open Redis client, the secrets the guest and usage keys
+    /// derive from, the access-token verification keys and the client that establishes the
+    /// presence audience.
     pub fn new(
         redis_client: RedisClient,
-        jwt_secret: String,
+        secrets: DerivedSecrets,
         access_keys: crate::access_token::AccessKeys,
         presence_audience: PresenceAudience,
     ) -> Self {
@@ -256,8 +309,8 @@ impl AppState {
             frame_limits: crate::frame_census::FrameLimits::default(),
             limit_endings: crate::frame_census::LimitEndings::default(),
             instance_id: uuid::Uuid::new_v4().to_string(),
-            usage_key: crate::usage::UsageKey::derive(jwt_secret.as_bytes()),
-            jwt_secret,
+            usage_key: crate::usage::UsageKey::derive(secrets.usage.as_bytes()),
+            guest_secret: secrets.guest,
             access_keys,
             presence_audience,
             legacy_presence_gets: crate::presence::LegacyGetTally::new(std::time::Instant::now()),
@@ -389,12 +442,52 @@ impl AppState {
 mod tests {
     use super::*;
 
+    #[test]
+    fn each_derived_key_has_its_own_secret_and_none_falls_back() {
+        let ok = DerivedSecrets::from_values(Some("g"), Some("u")).unwrap();
+        assert_eq!((ok.guest.as_str(), ok.usage.as_str()), ("g", "u"));
+        let no_guest = DerivedSecrets::from_values(None, Some("u")).err().unwrap();
+        assert!(
+            no_guest.contains("CANAQUIZ_GUEST_TOKEN_SECRET"),
+            "{no_guest}"
+        );
+        let no_usage = DerivedSecrets::from_values(Some("g"), Some(""))
+            .err()
+            .unwrap();
+        assert!(no_usage.contains("USAGE_KEY_SECRET"), "{no_usage}");
+    }
+
+    #[test]
+    fn the_usage_key_follows_its_own_secret_alone() {
+        let a = DerivedSecrets {
+            guest: "g1".into(),
+            usage: "u".into(),
+        };
+        let b = DerivedSecrets {
+            guest: "g2".into(),
+            usage: "u".into(),
+        };
+        let c = DerivedSecrets {
+            guest: "g1".into(),
+            usage: "u2".into(),
+        };
+        let key = |s: &DerivedSecrets| {
+            crate::usage::UsageKey::derive(s.usage.as_bytes()).element("alice")
+        };
+        assert_eq!(
+            key(&a),
+            key(&b),
+            "a guest-secret rotation must not move the census"
+        );
+        assert_ne!(key(&a), key(&c), "a usage-secret rotation must");
+    }
+
     /// Build an `AppState` with no I/O: `Client::open` only parses the URL, it
     /// does not connect, and neither method under test touches Redis.
     fn state() -> AppState {
         AppState::new(
             RedisClient::open("redis://127.0.0.1/").unwrap(),
-            "test-secret".to_string(),
+            DerivedSecrets::for_tests("test-secret"),
             crate::access_token::AccessKeys::legacy_for_tests("test-secret"),
             PresenceAudience::new(String::new(), String::new(), String::new()),
         )
