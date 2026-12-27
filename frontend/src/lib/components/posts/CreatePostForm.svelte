@@ -59,6 +59,7 @@
     emptyPostComposerDraft,
     heldPostComposerMedia,
     holdPostComposerMedia,
+    restorePostComposerMedia,
     isPostComposerDraftWorthKeeping,
     loadPostComposerDraft,
     POST_NEW_FORM_ID_KEY,
@@ -562,7 +563,35 @@
       });
   });
 
+  /**
+   * A composer opened with no media in memory (a cold start, a reload) asks the device copy for them
+   * (`composerMediaStore.ts`). Started at mount, BEFORE the hold effect's first empty list could
+   * delete the copy; applied only while the member has picked nothing since, so a fresh pick is
+   * never overwritten by an older copy.
+   */
+  async function restoreDeviceMedia() {
+    if (selectedFiles.length > 0) return;
+    const copy = await restorePostComposerMedia();
+    if (copy.length === 0) return;
+    if (selectedFiles.length > 0) {
+      Log.d('POST_COMPOSER', 'device copy of the media ignored: the member picked media meanwhile');
+      return;
+    }
+    const admitted = admitAttachments(0, copy);
+    const notice = attachmentCapNotice(admitted);
+    if (notice) showToast(notice);
+    const files = admitted.accepted;
+    selectedFiles = files;
+    filePreviews = files.map((f) => (needsThumbIcon(f) ? '' : URL.createObjectURL(f)));
+    fileThumbIcons = files.map((f) => needsThumbIcon(f));
+    mediaCaptions = files.map(() => '');
+    draftRestored = true;
+    draftRestoredMedia = true;
+    Log.d('POST_COMPOSER', `${files.length} media restored from the device copy`);
+  }
+
   onMount(async () => {
+    void restoreDeviceMedia();
     const saved = loadPostComposerDraft();
     if (saved) {
       applyComposerDraft(saved);

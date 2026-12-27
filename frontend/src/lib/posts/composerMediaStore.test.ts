@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+/**
+ * The device copy of the new-post composer's media over a real IndexedDB (fake-indexeddb): what a
+ * killed app brings back, what a smaller list replaces, what another account never reads, and what
+ * sign-out erases.
+ */
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  COMPOSER_MEDIA_MAX_BYTES,
+  composerMediaDbName,
+  eraseComposerMedia,
+  loadComposerMedia,
+  saveComposerMedia,
+} from './composerMediaStore';
+
+let n = 0;
+let user = '';
+
+const file = (name: string, text = 'bytes', type = 'image/jpeg') =>
+  new File([text], name, { type, lastModified: 1_700_000_000_000 });
+
+beforeEach(() => {
+  user = `media-user-${++n}`;
+  localStorage.setItem('canari_saved_user', user);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  localStorage.removeItem('canari_saved_user');
+  vi.restoreAllMocks();
+});
+
+describe('composer media device copy', () => {
+  it('brings back the files that were saved, bytes and names included', async () => {
+    expect(
+      await saveComposerMedia(user, [file('a.jpg', 'AAA'), file('b.pdf', 'BB', 'application/pdf')])
+    ).toBe('saved');
+    const back = await loadComposerMedia(user);
+    expect(back.map((f) => [f.name, f.type, f.size, f.lastModified])).toEqual([
+      ['a.jpg', 'image/jpeg', 3, 1_700_000_000_000],
+      ['b.pdf', 'application/pdf', 2, 1_700_000_000_000],
+    ]);
+    expect(await back[0].text()).toBe('AAA');
+  });
+
+  it('replaces the whole list on every save and deletes it on an empty one', async () => {
+    await saveComposerMedia(user, [file('a.jpg'), file('b.jpg')]);
+    await saveComposerMedia(user, [file('c.jpg')]);
+    expect((await loadComposerMedia(user)).map((f) => f.name)).toEqual(['c.jpg']);
+    expect(await saveComposerMedia(user, [])).toBe('cleared');
+    expect(await loadComposerMedia(user)).toEqual([]);
+  });
+
+  it('does not copy a list above the bound, and drops the older copy so it never resurrects', async () => {
+    await saveComposerMedia(user, [file('old.jpg')]);
+    const big = file('big.mp4', 'x');
+    Object.defineProperty(big, 'size', { value: COMPOSER_MEDIA_MAX_BYTES + 1 });
+    expect(await saveComposerMedia(user, [big])).toBe('too-large');
+    expect(await loadComposerMedia(user)).toEqual([]);
+  });
+
+  it('writes and reads nothing for an account that is not the one signed in', async () => {
+    await saveComposerMedia(user, [file('mine.jpg')]);
+    const other = `${user}-other`;
+    expect(await saveComposerMedia(other, [file('x.jpg')])).toBe('account-gone');
+    expect(await loadComposerMedia(other)).toEqual([]);
+    localStorage.setItem('canari_saved_user', other);
+    // The other account has its own database: never the first one's files.
+    expect(await loadComposerMedia(other)).toEqual([]);
+  });
+
+  it('erases the database at sign-out, and a late save cannot bring it back', async () => {
+    await saveComposerMedia(user, [file('a.jpg')]);
+    await eraseComposerMedia(user, 'signed out');
+    localStorage.removeItem('canari_saved_user');
+    expect(await saveComposerMedia(user, [file('late.jpg')])).toBe('account-gone');
+    const names = (await indexedDB.databases()).map((d) => d.name);
+    expect(names).not.toContain(composerMediaDbName(user));
+  });
+});

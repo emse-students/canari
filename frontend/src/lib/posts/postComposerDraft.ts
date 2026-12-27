@@ -3,6 +3,7 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { getSavedUserId } from '$lib/stores/user';
 import { emptyPollOptions, newPollOption, type PollDraftOption } from './pollDraft';
 import { reachDraftFrom, type InstitutionReachDraft } from './institutionReach';
+import { loadComposerMedia, saveComposerMedia } from './composerMediaStore';
 
 /**
  * Sentinel value of `selectedAssociationId`/`PostComposerDraft.selectedAssociationId` meaning "post
@@ -11,7 +12,7 @@ import { reachDraftFrom, type InstitutionReachDraft } from './institutionReach';
  */
 export const ANONYMOUS_POST_IDENTITY = '__anonymous__';
 
-/** Full composer state saved while creating a post (images are not persisted). */
+/** Full composer state saved while creating a post (the media are copied by `composerMediaStore.ts`). */
 export interface PostComposerDraft {
   version: 1;
   markdown: string;
@@ -192,37 +193,60 @@ export function isPostComposerDraftWorthKeeping(draft: PostComposerDraft): boole
 }
 
 /**
- * The media picked in the composer, held IN MEMORY while it is closed (the text draft's twin).
+ * The media picked in the composer, held IN MEMORY while it is closed (the text draft's twin), and
+ * copied to the device (`composerMediaStore.ts`) so a killed app or a reload brings them back too.
  *
  * The composer keeps unsent text as a draft that survives closing it (`savePostComposerDraft`), and
  * nothing asks before a close. Its media did not follow: Back closed the composer holding a video
  * just filmed with the in-app camera, with no question, and the video was gone at the next open (Mi
- * 9T, v1.2.9-alpha.1). Media follow the text's rule now - kept, not asked about - but in memory
- * only: a photo or a 90 s video does not belong in `localStorage`, so a reload still loses them,
- * and the draft banner says which of the two it restored. Owned by the account like the text
- * draft, so a second account never opens the first one's media.
+ * 9T, v1.2.9-alpha.1). Media follow the text's rule now - kept, not asked about. Memory serves a
+ * close; the device copy (bounded in size, best effort, logged) serves a kill or a reload. Owned by
+ * the account like the text draft, so a second account never opens the first one's media.
  */
 let heldMedia: { userId: string; files: File[] } | null = null;
+
+/** Accounts whose device copy this realm has read: only after that may an empty list delete it. */
+const durableRead = new Set<string>();
+
+/**
+ * The device copy's writes in ONE chain, so the last pick is the last write: two overlapping writes
+ * of an effect that fires on every change could otherwise land out of order.
+ */
+let durableChain: Promise<unknown> = Promise.resolve();
+
+function chainDurable<T>(job: () => Promise<T>): Promise<T> {
+  const next = durableChain.then(job, job);
+  durableChain = next.catch(() => undefined);
+  return next;
+}
 
 /** Holds the composer's current media for the signed-in account (an empty list forgets them). */
 export function holdPostComposerMedia(files: readonly File[]): void {
   const userId = getSavedUserId();
   if (!userId || files.length === 0) {
     heldMedia = null;
+    // An empty list BEFORE the device copy was read is just a composer that has not restored yet:
+    // it must not delete what it is about to restore.
+    if (userId && durableRead.has(userId)) {
+      void chainDurable(() => saveComposerMedia(userId, []));
+    }
     return;
   }
-  heldMedia = { userId, files: [...files] };
+  const snapshot = [...files];
+  heldMedia = { userId, files: snapshot };
+  void chainDurable(() => saveComposerMedia(userId, snapshot));
 }
 
 /**
  * Drops the held media at sign-out: the files are the leaving account's, and nothing of theirs stays
  * in memory for the next one (the account check in {@link heldPostComposerMedia} would hide them, but
- * hidden is not gone).
+ * hidden is not gone). The device copy is erased by `eraseComposerMedia` on the same sign-out.
  */
 export function forgetPostComposerMedia(): void {
   if (heldMedia)
     console.log(`[POST_COMPOSER] sign-out: ${heldMedia.files.length} held media dropped`);
   heldMedia = null;
+  durableRead.clear();
 }
 
 /** The media held for the signed-in account, or an empty list. */
@@ -230,6 +254,20 @@ export function heldPostComposerMedia(): File[] {
   const userId = getSavedUserId();
   if (!heldMedia || heldMedia.userId !== userId) return [];
   return [...heldMedia.files];
+}
+
+/**
+ * The media the device copy holds for the signed-in account, for a composer opened with none in
+ * memory (a cold start). Read behind every earlier write of the chain, and once it settles an empty
+ * list may delete the copy ({@link holdPostComposerMedia}).
+ */
+export async function restorePostComposerMedia(): Promise<File[]> {
+  const userId = getSavedUserId();
+  if (!userId) return [];
+  const files = await chainDurable(() => loadComposerMedia(userId));
+  durableRead.add(userId);
+  console.log(`[POST_COMPOSER] device copy read: ${files.length} media`);
+  return files;
 }
 
 export function clearPostComposerDraft(): void {

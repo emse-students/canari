@@ -1,10 +1,15 @@
 // @vitest-environment happy-dom
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { newPollOption } from './pollDraft';
 import {
   composerAllowsReel,
   clearPostComposerDraft,
+  forgetPostComposerMedia,
+  heldPostComposerMedia,
+  holdPostComposerMedia,
+  restorePostComposerMedia,
   postComposerDraftKey,
   emptyPostComposerDraft,
   isPostComposerDraftWorthKeeping,
@@ -154,5 +159,43 @@ describe('composerAllowsReel (review of #2124: what a reel cannot carry keeps th
     ['a linked event', { linkedCalendarEventId: 'ev-1' }],
   ])('%s keeps the video attached to the post', (_, set) => {
     expect(composerAllowsReel({ ...none, ...set })).toBe(false);
+  });
+});
+
+describe('the composer media device copy', () => {
+  const pick = (name: string) => new File(['b'], name, { type: 'image/jpeg' });
+
+  async function settle() {
+    // The writes run on one chain: reading through it waits for every write queued before.
+    await restorePostComposerMedia();
+  }
+
+  it('holds a pick durably, and a cold start restores it from the copy', async () => {
+    signIn('media-cold');
+    await restorePostComposerMedia();
+    holdPostComposerMedia([pick('a.jpg')]);
+    await settle();
+    forgetPostComposerMedia(); // the process died: memory is gone, the device copy is not
+    expect(heldPostComposerMedia()).toEqual([]);
+    expect((await restorePostComposerMedia()).map((f) => f.name)).toEqual(['a.jpg']);
+  });
+
+  it('an empty list before the copy was read does not delete it (a composer not yet restored)', async () => {
+    signIn('media-early');
+    await restorePostComposerMedia();
+    holdPostComposerMedia([pick('keep.jpg')]);
+    await settle();
+    forgetPostComposerMedia();
+    holdPostComposerMedia([]); // the mounting composer's first effect, before its restore
+    expect((await restorePostComposerMedia()).map((f) => f.name)).toEqual(['keep.jpg']);
+  });
+
+  it('an empty list after the copy was read deletes it (published, or the draft cleared)', async () => {
+    signIn('media-clear');
+    await restorePostComposerMedia();
+    holdPostComposerMedia([pick('gone.jpg')]);
+    holdPostComposerMedia([]);
+    await settle();
+    expect(await restorePostComposerMedia()).toEqual([]);
   });
 });
