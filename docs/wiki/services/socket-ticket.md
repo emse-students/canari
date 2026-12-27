@@ -75,7 +75,8 @@ line on both sides.
 
 The ticket is a secret. The gateway's refusals print reasons and device ids, never the ticket or its claims
 (`no_log_line_can_carry_a_ticket` scans the source); core-service logs user and device only; the client
-masks it (`ticket=***`) and the access log already drops the whole `/api/ws` query
+masks it (`ticket=***`) and the access log drops the whole query of `/api/ws` and of `/api/mail/relay` (the relay since 2026-12-27: a refused
+upgrade is logged by nginx before the gateway ever redeems)
 ([logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location)).
 
 ## The mail relay takes it too (2026-12-27)
@@ -86,8 +87,8 @@ routes), and redeems it through the same `redeem` against `sock: "mail"`. That s
 relay, and a mail ticket opens no chat socket (wrong audience, refused BEFORE the spend, so it is not burnt), nor a chat
 ticket the relay. No `sock` in the body means `ws`, as before; an unknown `sock` is a 400. The web client
 (`platformTransport`, `mintMailRelayTicket`) mints at every open and sends the ticket, the token only when the mint
-failed (one WARN); the native mail client talks TLS itself and opens no relay socket. Upgrades are counted in the same
-`ticket` counter.
+failed (one WARN); the native mail client talks TLS itself and opens no relay socket. The relay counts ALL its upgrades (ticket, query token, cookie) under its OWN key,
+`canari:mail-credential:<kind>:<day>`, so it never inflates the `/api/ws` adoption number below.
 
 ## What is not built yet
 

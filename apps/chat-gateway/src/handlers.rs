@@ -322,7 +322,11 @@ pub async fn ws_handler(
             .await
             {
                 Ok(sub) => {
-                    count_credential_of(&state, crate::socket_ticket::CredentialKind::Ticket);
+                    count_credential_of(
+                        &state,
+                        crate::socket_ticket::AUDIENCE_WS,
+                        crate::socket_ticket::CredentialKind::Ticket,
+                    );
                     member_upgrade(ws, state, headers, params, sub)
                 }
                 Err(crate::socket_ticket::TicketRefusal::LedgerDown) => {
@@ -365,12 +369,18 @@ pub async fn ws_handler(
 /// the number the dated query-token refusal is decided on.
 pub(crate) fn count_credential_of(
     state: &Arc<AppState>,
+    audience: &'static str,
     kind: crate::socket_ticket::CredentialKind,
 ) {
     let client = state.redis_client.clone();
     tokio::spawn(async move {
-        crate::socket_ticket::count_credential(&client, kind, crate::access_token::now_secs())
-            .await;
+        crate::socket_ticket::count_credential(
+            &client,
+            audience,
+            kind,
+            crate::access_token::now_secs(),
+        )
+        .await;
     });
 }
 

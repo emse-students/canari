@@ -986,6 +986,7 @@ pub async fn mail_relay_handler(
                 Ok(sub) => {
                     crate::handlers::count_credential_of(
                         &state,
+                        crate::socket_ticket::AUDIENCE_MAIL,
                         crate::socket_ticket::CredentialKind::Ticket,
                     );
                     sub
@@ -998,10 +999,18 @@ pub async fn mail_relay_handler(
                 }
             }
         }
-        Some(crate::socket_ticket::SocketCredential::Token(token, _kind)) => {
+        Some(crate::socket_ticket::SocketCredential::Token(token, kind)) => {
             match decode_access_claims(&token, &state.access_keys, crate::access_token::now_secs())
             {
-                Ok(claims) => claims.sub,
+                Ok(claims) => {
+                    // The relay's own count of every credential kind (its key is not `/api/ws`'s).
+                    crate::handlers::count_credential_of(
+                        &state,
+                        crate::socket_ticket::AUDIENCE_MAIL,
+                        kind,
+                    );
+                    claims.sub
+                }
                 Err(TokenRejection::NotAnAccessToken(kind)) => {
                     tracing::warn!("[mail-relay] refused: a '{kind}' token is not an access token");
                     return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();

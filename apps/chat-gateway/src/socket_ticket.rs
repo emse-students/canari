@@ -196,19 +196,31 @@ pub fn choose_credential(
 /// Seconds a day's counter is kept: 40 days, long enough to read a month and the week around it.
 const COUNTER_TTL_SECS: u64 = 40 * 24 * 3600;
 
-/// The counter key of `kind` on the UTC day of `now`.
-pub fn counter_key(kind: CredentialKind, now: u64) -> String {
+/// The counter key of `kind` on the UTC day of `now`, for the socket `audience` (`ws` or `mail`). The
+/// relay counts under its OWN key: its upgrades must never inflate the adoption of tickets on `/api/ws`,
+/// the number the dated refusal of that route's query token is decided on.
+pub fn counter_key(audience: &str, kind: CredentialKind, now: u64) -> String {
+    let family = if audience == AUDIENCE_MAIL {
+        "mail-credential"
+    } else {
+        "ws-credential"
+    };
     let day = chrono::DateTime::from_timestamp(now as i64, 0)
         .map(|d| d.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "unknown".to_string());
-    format!("canari:ws-credential:{}:{day}", kind.label())
+    format!("canari:{family}:{}:{day}", kind.label())
 }
 
 /// Counts one upgrade by credential kind, best effort: a failure logs and never blocks the socket.
 /// The count is anonymous (no account, no device) and is what the dated query-token refusal reads
 /// ([legacy-compatibility](docs/wiki/legacy-compatibility.md)).
-pub async fn count_credential(client: &redis::Client, kind: CredentialKind, now: u64) {
-    let key = counter_key(kind, now);
+pub async fn count_credential(
+    client: &redis::Client,
+    audience: &str,
+    kind: CredentialKind,
+    now: u64,
+) {
+    let key = counter_key(audience, kind, now);
     let mut con = match client.get_multiplexed_async_connection().await {
         Ok(c) => c,
         Err(e) => {
@@ -446,16 +458,28 @@ mod tests {
     fn the_counter_key_names_the_kind_and_the_utc_day() {
         // 2026-12-26T23:59:59Z and the next second.
         assert_eq!(
-            counter_key(CredentialKind::Ticket, 1_798_329_599),
+            counter_key(AUDIENCE_WS, CredentialKind::Ticket, 1_798_329_599),
             "canari:ws-credential:ticket:2026-12-26"
         );
         assert_eq!(
-            counter_key(CredentialKind::QueryToken, 1_798_329_600),
+            counter_key(AUDIENCE_WS, CredentialKind::QueryToken, 1_798_329_600),
             "canari:ws-credential:query_token:2026-12-27"
         );
         assert_eq!(
-            counter_key(CredentialKind::Cookie, 1_798_329_600),
+            counter_key(AUDIENCE_WS, CredentialKind::Cookie, 1_798_329_600),
             "canari:ws-credential:cookie:2026-12-27"
+        );
+    }
+
+    #[test]
+    fn the_relay_counts_under_its_own_key() {
+        assert_eq!(
+            counter_key(AUDIENCE_MAIL, CredentialKind::Ticket, 1_798_329_599),
+            "canari:mail-credential:ticket:2026-12-26"
+        );
+        assert_ne!(
+            counter_key(AUDIENCE_MAIL, CredentialKind::Cookie, 1_798_329_600),
+            counter_key(AUDIENCE_WS, CredentialKind::Cookie, 1_798_329_600)
         );
     }
 
