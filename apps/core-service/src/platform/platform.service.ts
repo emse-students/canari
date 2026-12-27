@@ -109,7 +109,6 @@ const DEFAULT_ROW: PlatformConfig = {
   paymentProvider: 'disabled',
   callsMode: 'off',
   livesMode: 'off',
-  pushMode: 'wake',
   // The two dead columns (switches removed 2026-12-26) are born `on`, never the SQL default `off`: a
   // fresh estate rolled back to an older image would otherwise read `off` and lose both behaviours.
   checkpointSkipMode: 'on',

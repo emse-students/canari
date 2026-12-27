@@ -10,7 +10,7 @@ Sauvegarde complete de toutes les donnees persistantes, avec une copie locale
 | --- | --- | --- |
 | PostgreSQL Canari (`auth_db`) | `pg_dump` (dump logique coherent) | users, channels, posts, forms, paiements, **et l historique MLS chiffre** (`queued_message`, `mls_*`) |
 | Garage (`${CANARI_COMPOSE_PROJECT}_garage_data`, `${CANARI_COMPOSE_PROJECT}_garage_meta`) | **depot restic deduplique uniquement** (voir plus bas) | medias chiffres |
-| media-service (`${CANARI_COMPOSE_PROJECT}_media_meta`) | tar du volume + depot restic | metadonnees media |
+| media-service (index des medias) | dans `auth_db` (dump ci-dessus) ; le volume `media_meta` n est plus sauvegarde (2026-12-26) | metadonnees media |
 | PostgreSQL Authentik (`miconnect`, **sur une autre VM**) | `pg_dump` par SSH a commande forcee | identites, config OIDC |
 
 Non sauvegarde car transitoire : Redis.
@@ -192,7 +192,7 @@ sauvegarde dedupliquee change tout. Le modele chiffre est dans
 [storage-forecast](../../docs/wiki/infrastructure/storage-forecast.md).
 
 `backup-objects.sh` sauvegarde `${CANARI_COMPOSE_PROJECT}_garage_data`,
-`${CANARI_COMPOSE_PROJECT}_garage_meta` et `${CANARI_COMPOSE_PROJECT}_media_meta` dans un depot
+et `${CANARI_COMPOSE_PROJECT}_garage_meta` dans un depot
 **restic** (image jetable, aucune dependance hote),
 applique une retention 14 jours / 8 semaines / 6 mois, verifie l integrite du depot, puis
 miroite le depot sur le serveur offsite. Planifie a **04:00**, apres le tar.

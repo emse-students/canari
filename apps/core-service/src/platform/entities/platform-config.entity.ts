@@ -52,18 +52,6 @@ export class PlatformConfig {
   livesMode!: LivesMode;
 
   /**
-   * What a push tells Google and Apple (migration 018): today's payloads, or a content-free
-   * wake-up the device completes from this estate. A new row starts on `wake` (migration 054).
-   */
-  @Column({
-    name: 'push_mode',
-    type: 'varchar',
-    length: 16,
-    default: 'wake',
-  })
-  pushMode!: PushMode;
-
-  /**
    * DEAD COLUMN (migration 020): the checkpoint-skip switch was removed on 2026-12-26 and NOTHING reads
    * or writes it any more - a receive-only drain always defers its checkpoint. It stays mapped, and in
    * the database, only so that an image older than this change keeps working; the drop is
@@ -212,18 +200,6 @@ export type LivesMode = 'off' | 'on';
 export const LIVES_MODES: readonly LivesMode[] = ['off', 'on'];
 
 /**
- * What an MLS push carries. `full` is today's payload (conversation and sender ids, the names on a
- * visible frame, the inline ciphertext); `wake` sends a device that declared it understands one only
- * `type`, `queuedMessageId` and `silent`, and the device fetches the rest from this estate
- * (docs/wiki/backlog.d/push-payloads-content-free-push.md). Read by
- * chat-delivery-service on every MLS push with a capable destination
- * (`apps/chat-delivery-service/src/utils/push-mode.ts`, the same two values, held together by the
- * column's CHECK constraint). Not published to clients: the push itself says which shape it is.
- */
-export type PushMode = 'full' | 'wake';
-
-/** Every {@link PushMode}, for the DTO's validation. */
-export const PUSH_MODES: readonly PushMode[] = ['full', 'wake'];
 
 /**
  * Whether the Mail tab is shown (decision D12 of the mail client). `off` hides it; `on` shows it to

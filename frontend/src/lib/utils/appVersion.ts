@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
 import { MAIL_MODES, type MailMode } from '$lib/mail/mailModes';
 import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
@@ -97,8 +96,6 @@ export type ServerVersionInfo = {
   callRelay: CallRelay;
   livesMode: LivesMode;
   mailMode: MailMode;
-  /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
-  pushMode: PushMode;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
   presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
@@ -127,12 +124,6 @@ export type AppVersionCheckResult = {
   livesMode: LivesMode;
   /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
   mailMode: MailMode;
-  /**
-   * What an MLS push tells Google and Apple (`platform_config.push_mode`); `full` until a server has
-   * said otherwise - the description that never understates what they see. Read by the privacy
-   * policy only: chat-delivery-service enforces the switch on every push.
-   */
-  pushMode: PushMode;
   /**
    * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
    * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
@@ -224,13 +215,6 @@ function normalizeMailMode(raw: unknown): MailMode {
 }
 
 /**
- * The push mode a `/api/version` body carries (`push.mode`). ABSENT OR UNKNOWN READS AS `full`: the
- * privacy policy then describes the full payload, which says MORE than the estate may send - a
- * server older than the field, or a value this client does not know, never makes it claim less.
- */
-function normalizePushMode(raw: unknown): PushMode {
-  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
-  return PUSH_MODES.find((known) => known === mode) ?? 'full';
 }
 
 /** Parses `/api/version` JSON into a normalized {@link ServerVersionInfo}. */
@@ -261,7 +245,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     mailMode: normalizeMailMode(obj.mail),
-    pushMode: normalizePushMode(obj.push),
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
@@ -282,7 +265,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   mail: { mode: MailMode };
-  push: { mode: PushMode };
   presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
@@ -295,7 +277,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     mail: { mode: info.mailMode },
-    push: { mode: info.pushMode },
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
@@ -421,7 +402,6 @@ export function buildAppVersionCheckResult(
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     mailMode: serverInfo?.mailMode ?? 'off',
-    pushMode: serverInfo?.pushMode ?? 'full',
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,

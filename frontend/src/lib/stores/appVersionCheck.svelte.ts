@@ -1,4 +1,4 @@
-import { guardedStorage } from '$lib/utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
@@ -14,7 +14,6 @@ import {
 } from '$lib/utils/appVersion';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { parseRetentionRead, type ServedRetention } from '$lib/legal/retention';
-import type { PushMode } from '$lib/admin/pushMode';
 import { readMailModeHint, writeMailModeHint } from '$lib/mail/mailModeHint';
 
 const CACHED_SERVER_VERSION_KEY = 'canari:last_server_version_info';
@@ -63,9 +62,6 @@ let liveMailMode = $state<MailMode | null>(null);
 let mailModeHint = $state<MailMode | null>(
   typeof window === 'undefined' ? null : readMailModeHint()
 );
-/** The push mode of the last LIVE answer this process obtained; see {@link serverPushMode}. */
-let livePushMode = $state<PushMode>('full');
-
 function loadCachedServerInfo(): ReturnType<typeof parseServerVersionInfo> {
   if (typeof sessionStorage === 'undefined') return null;
   try {
@@ -220,16 +216,6 @@ export function serverRetention(): ServedRetention | null {
 }
 
 /**
- * What this estate's MLS pushes tell Google and Apple (`push.mode`), as the LATEST LIVE `/api/version`
- * answer of THIS PROCESS gave it - `full` before one, and `full` again from the start of every
- * refresh until that refresh's live answer says otherwise. Read by the privacy policy, which
- * describes the wake only on a live `wake`: a cached `wake`, or an earlier answer kept through a
- * refresh that failed or ran offline, could outlive the switch being put back, and the policy must
- * never claim less than the estate sends (docs/wiki/protocols/content-free-push.md). While a refresh
- * runs the page therefore shows the full description - the one that never claims less.
- */
-export function serverPushMode(): PushMode {
-  return livePushMode;
 }
 
 /**
@@ -310,9 +296,6 @@ export async function refreshAppVersionCheck(
     Log.d('VERSION', 'a live answer is held - reused, no request');
     return lastCheck;
   }
-  // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
-  // start below leaves `full`, never the value of an earlier answer.
-  livePushMode = 'full';
 
   // With no network the probe cannot answer, and its retry ladder (3 x 8 s timeouts plus backoff)
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
@@ -336,7 +319,6 @@ export async function refreshAppVersionCheck(
 
       if (live) {
         saveCachedServerInfo(live);
-        livePushMode = live.pushMode;
         adoptLiveMailMode(live.mailMode);
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };

@@ -86,7 +86,6 @@ describe('parseServerVersionInfo', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -210,7 +209,6 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'on',
       mailMode: 'off',
-      pushMode: 'full',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -234,7 +232,6 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -309,7 +306,6 @@ describe('fetchServerAppVersionReliable', () => {
       callRelay: 'none',
       livesMode: 'off',
       mailMode: 'off',
-      pushMode: 'full',
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -485,24 +481,6 @@ describe('the mail switch of /api/version', () => {
     const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
     expect(parseServerVersionInfo(cached)).toEqual(info);
     expect(info?.mailMode).toBe('on');
-  });
-});
-
-describe('the push switch of /api/version (content-free push, reading 5)', () => {
-  it.each(['full', 'wake'] as const)('reads %s', (mode) => {
-    expect(parseServerVersionInfo({ version: '1.2.3', push: { mode } })?.pushMode).toBe(mode);
-  });
-  it.each([undefined, 'wake', { mode: 'WAKE' }, { mode: true }])(
-    'reads %j as full - the policy never claims less than the estate may send',
-    (raw) => {
-      expect(parseServerVersionInfo({ version: '1.2.3', push: raw })?.pushMode).toBe('full');
-    }
-  );
-  it('survives the cache round trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', push: { mode: 'wake' } });
-    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
-    expect(parseServerVersionInfo(cached)).toEqual(info);
-    expect(info?.pushMode).toBe('wake');
   });
 });
 

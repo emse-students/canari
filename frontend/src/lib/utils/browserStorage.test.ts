@@ -4,6 +4,7 @@ import {
   BrowserStorageError,
   classifyStorageThrow,
   guardedStorage,
+  guardedStorageRead,
   resetBrowserStorageReports,
 } from './browserStorage';
 
@@ -99,5 +100,37 @@ describe('guardedStorage', () => {
       throw new Error('boom');
     });
     expect(String(warn.mock.calls[0][0])).toContain('(other)');
+  });
+});
+
+describe('guardedStorageRead', () => {
+  it('answers what the read returned, and logs nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(guardedStorageRead('T', 'reading', 'x', () => 'stored', null)).toBe('stored');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('answers the fallback and warns once per cause when the read throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const op = (): string => {
+      throw new Error('boom');
+    };
+    expect(guardedStorageRead('T', 'reading the mark', 'taken as absent', op, 'none')).toBe('none');
+    expect(guardedStorageRead('T', 'reading the mark', 'taken as absent', op, 'none')).toBe('none');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('(other) - taken as absent');
+  });
+
+  it('keeps a blocked storage at debug, and a warn when the caller says the loss is a defect', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const op = (): boolean => {
+      throw denied();
+    };
+    expect(guardedStorageRead('T', 'reading a', 'x', op, false)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenCalledTimes(1);
+    guardedStorageRead('T', 'reading b', 'x', op, false, 'w');
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

@@ -26,7 +26,7 @@ import org.json.JSONObject
 const val BRIDGE_PORT = "canariBridge"
 
 /** One call from the page: [bridge] and [method] name what to run, [args] are the JSON arguments. */
-class PageBridgeCall(val bridge: String, val method: String, val args: JSONArray, val id: Int?) {
+class PageBridgeCall(val bridge: String, val method: String, val args: JSONArray, val id: Int?, val nonce: Int? = null) {
     /** The string argument at [i], or null when absent or not a string (never coerced). */
     fun str(i: Int): String? = args.opt(i) as? String
 
@@ -67,7 +67,8 @@ fun parsePageBridgeMessage(data: String?): PageBridgeMessage {
     if (bridge.isEmpty() || method.isEmpty()) return PageBridgeMessage.Refused("no bridge or method name")
     val args = o.optJSONArray("a") ?: JSONArray()
     val id = if (o.has("i")) (o.opt("i") as? Number)?.toInt() else null
-    return PageBridgeMessage.Call(PageBridgeCall(bridge, method, args, id))
+    val nonce = if (o.has("n")) (o.opt("n") as? Number)?.toInt() else null
+    return PageBridgeMessage.Call(PageBridgeCall(bridge, method, args, id, nonce))
 }
 
 /**
@@ -88,5 +89,11 @@ fun ringerModeScript(mode: Int): String =
 /** The DOM event dispatched after every ringer push; its twin is `RINGER_EVENT` in `androidRinger.ts`. */
 const val RINGER_EVENT = "canari:ringer"
 
-/** The script that answers the page's request [id] with a boolean (a number and a boolean only). */
-fun answerScript(id: Int, value: Boolean): String = "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$value);"
+/**
+ * The script that answers the page's request [id] with a boolean (numbers and a boolean only). [nonce] is the one
+ * the asking DOCUMENT drew at shim start and sent with the request: request ids restart at 1 in every
+ * document, so the shim ignores an answer whose nonce is not its own (an answer to a document that was
+ * reloaded meanwhile).
+ */
+fun answerScript(id: Int, nonce: Int, value: Boolean): String =
+    "window.__canariBridgeAnswer&&window.__canariBridgeAnswer($id,$nonce,$value);"

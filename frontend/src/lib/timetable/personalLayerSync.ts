@@ -31,6 +31,7 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
+import { guardedStorageRead } from '$lib/utils/browserStorage';
 import { sealedDraftStore, type SealedWrite } from '$lib/utils/sealedDraftStore';
 import { OCC_VERSION } from './icsParser';
 import { readIdentity } from './fetchIdentity';
@@ -307,11 +308,13 @@ function isStored(raw: unknown): raw is Stored {
 let cache: { userId: string; deviceKey: string; raw: string | null; held: Persisted } | null = null;
 
 const rawOf = (userId: string): string | null => {
-  try {
-    return localStorage.getItem(ACCOUNT_KEY.timetablePersonal(userId, SLOT));
-  } catch {
-    return null;
-  }
+  return guardedStorageRead<string | null>(
+    'CAL-PERSONAL',
+    'reading the sealed personal layer',
+    'taken as absent; the layer is rebuilt from the self thread',
+    () => localStorage.getItem(ACCOUNT_KEY.timetablePersonal(userId, SLOT)),
+    null
+  );
 };
 
 /**

@@ -139,6 +139,8 @@ describe('categoryOfDataPush', () => {
     'social_admin_profile_correction',
     'social_admin_report',
     'social_admin_alumni_duplicate',
+    // The merged alumnus's one push (2026-12-26): about their own account, no switch governs it.
+    'social_alumni_merge_done',
     'social_community_nickname_report',
   ])('never files %s: an item waiting for the admins always goes out', (contentKey) => {
     expect(categoryOfDataPush({ type: 'social', contentKey })).toBeNull();

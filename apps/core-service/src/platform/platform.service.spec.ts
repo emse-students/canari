@@ -74,7 +74,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia' as const,
       callsMode: 'off' as const,
       livesMode: 'off' as const,
-      pushMode: 'full' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
@@ -96,7 +95,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia' as const,
       callsMode: 'off' as const,
       livesMode: 'off' as const,
-      pushMode: 'full' as const,
       mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
@@ -120,7 +118,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia',
       callsMode: 'off',
       livesMode: 'off',
-      pushMode: 'full',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -149,23 +146,9 @@ describe('PlatformService', () => {
     expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ callsMode: 'off' }));
   });
 
-  it('ensureDefaults creates the row in WAKE mode - a fresh estate shows Google and Apple no content (owner, 2026-12-24)', async () => {
-    repo.findOne.mockResolvedValue(null);
-    repo.save.mockImplementation(async (row) => row as PlatformConfig);
-
-    await service.ensureDefaults();
-
-    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ pushMode: 'wake' }));
-  });
-
-  it('migration 054 sets the column default to wake, and the entity agrees', () => {
-    const sql = readFileSync(
-      join(__dirname, '..', 'migrations', '054_platform_config_push_mode_default_wake.sql'),
-      'utf8'
-    );
-    expect(sql).toMatch(/ALTER COLUMN push_mode SET DEFAULT 'wake'/);
+  it('the entity maps no push_mode column: the estate switch is retired (WP-W7), the column is inert until a held migration drops it', () => {
     const entity = readFileSync(join(__dirname, 'entities', 'platform-config.entity.ts'), 'utf8');
-    expect(entity).toMatch(/name: 'push_mode',[^}]*default: 'wake'/s);
+    expect(entity).not.toMatch(/push_mode|pushMode|PushMode/);
   });
 
   it('ensureDefaults creates the row with lives OFF - a fresh estate never opens lives by itself', async () => {
@@ -216,7 +199,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia',
       callsMode: 'off',
       livesMode: 'off',
-      pushMode: 'full',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -290,7 +272,6 @@ describe('PlatformService', () => {
         paymentProvider: provider,
         callsMode: 'off',
         livesMode: 'off',
-        pushMode: 'full',
         mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
@@ -372,7 +353,6 @@ describe('PlatformService', () => {
         paymentProvider: provider,
         callsMode: 'off',
         livesMode: 'off',
-        pushMode: 'full',
         mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
@@ -439,7 +419,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia',
       callsMode: 'off',
       livesMode: 'off',
-      pushMode: 'full',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -470,7 +449,6 @@ describe('PlatformService', () => {
       paymentProvider: 'lydia',
       callsMode: 'off',
       livesMode: 'off',
-      pushMode: 'full',
       mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
@@ -533,7 +511,6 @@ describe('PlatformService', () => {
   it('updateConfig no longer has a push switch: a stray pushMode is never written, journalled or published', async () => {
     const existing = rowWithMin('0.13.0');
     existing.livesMode = 'on';
-    existing.pushMode = 'wake';
 
     const result = await service.updateConfig({ pushMode: 'full' } as never, ADMIN);
 
@@ -820,7 +797,6 @@ describe('PlatformService', () => {
       const before = { pushMode: 'full', retentionReelDays: 365, maintenanceMessage: null };
       expect(
         diffConfigChanges(before as unknown as PlatformConfig, {
-          pushMode: 'full',
           retentionReelDays: 30,
           maintenanceMessage: 'x',
         })

@@ -110,9 +110,16 @@ export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
 
 /**
  * The first build that draws the notice an alumnus gets when an admin's merge of their old account
- * completes (`alumni_merge_done`, 2026-12-11). A bell row only: no push, so no push key.
+ * completes (`alumni_merge_done`, 2026-12-11). Its bell row is drawn from here.
  */
 export const ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION = '1.10.1';
+
+/**
+ * The first build whose native push tables carry `social_alumni_merge_done` (2026-12-26). A build
+ * below it would show the key as an unknown one, so its push is withheld (its bell row still shows
+ * from {@link ALUMNI_MERGE_DONE_MIN_CLIENT_VERSION}).
+ */
+export const ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION = '1.12.4';
 
 /**
  * The first build that draws the two association-request notices (owner, 2026-12-24): a request
@@ -308,6 +315,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  social_alumni_merge_done: ALUMNI_MERGE_DONE_PUSH_MIN_CLIENT_VERSION,
   social_community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
 };
 

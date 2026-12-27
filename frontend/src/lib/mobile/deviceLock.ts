@@ -5,7 +5,7 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
  * (owner decision of 2026-12-05: a call answered on the native ring may connect before the app's
  * lock only once the PHONE is unlocked - "téléphone déverrouillé").
  *
- * - Android: `window.canariDeviceLock.unlockedAndActive()` (`MainActivity.DeviceLockBridge`):
+ * - Android: `window.canariDeviceLock.unlockedAndActive()` (`MainActivity.answerDeviceLock`, a Promise over the message port):
  *   `KeyguardManager.isDeviceLocked` is false and the activity is resumed.
  * - iOS: the `canariDeviceLock` reply handler (`canari_ios.mm`): `applicationState == Active` and
  *   `isProtectedDataAvailable`. A PushKit launch in the background, or a CallKit answer still on the
@@ -17,7 +17,7 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
 
 /** `window.canariDeviceLock` on Android (`MainActivity.onWebViewCreate`). */
 interface AndroidDeviceLockBridge {
-  unlockedAndActive(): boolean;
+  unlockedAndActive(): Promise<boolean>;
 }
 
 /** `window.webkit.messageHandlers.canariDeviceLock` on iOS: a reply handler, so `postMessage` resolves. */
@@ -44,7 +44,7 @@ export async function deviceUnlockedAndActive(log: (msg: string) => void): Promi
       return false;
     }
     try {
-      const unlocked = bridge.unlockedAndActive() === true;
+      const unlocked = (await bridge.unlockedAndActive()) === true;
       log(`[CALL_UNLOCK] device lock (Android): unlockedAndActive=${unlocked}`);
       return unlocked;
     } catch (e) {

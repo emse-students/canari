@@ -30,8 +30,9 @@
  * feature must always be "the media expires as it would have before", never "the media expires
  * sooner".
  */
-import { guardedStorage } from '$lib/utils/browserStorage';
+import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { appendLog } from './sessionLog';
+import { errorName } from './errorName';
 
 /** Where the per-day dedup marker lives. Not sensitive: opaque ids and a date. */
 const STORAGE_KEY = 'canari-media-touched';
@@ -57,15 +58,22 @@ function today(): string {
  */
 function readTouched(): TouchedToday {
   const empty = { day: today(), ids: [] };
+  // The worst outcome of "nothing reported yet" is one redundant request.
+  const raw = guardedStorageRead<string | null>(
+    'mediaTouch',
+    'reading the touched-today record',
+    'one extra request per view',
+    () => localStorage.getItem(STORAGE_KEY),
+    null
+  );
+  if (!raw) return empty;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<TouchedToday>;
     if (parsed.day !== empty.day || !Array.isArray(parsed.ids)) return empty;
     return { day: empty.day, ids: parsed.ids.filter((id): id is string => typeof id === 'string') };
-  } catch {
-    // A corrupt or unavailable store must not break rendering: the worst outcome of returning
-    // "nothing reported yet" is one redundant request.
+  } catch (e) {
+    // A corrupt record must not break rendering: it is replaced at the next write.
+    appendLog(`[MEDIA-TOUCH] the touched-today record is malformed - ignored: ${errorName(e)}`);
     return empty;
   }
 }

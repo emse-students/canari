@@ -587,9 +587,6 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // Dev is where lives are read on the bench phones, so its lives kill switch (migration 015)
         // is open too; production's row defaults to `off`.
         lives_mode: 'on',
-        // The column is inert since 2026-12-24 (every push is a wake; no switch reads it), seeded at
-        // the value a fresh estate is born with (migration 054) until a held migration drops it.
-        push_mode: 'wake',
         // The two columns are inert since 2026-12-26 (the checkpoint-skip and call-answer switches
         // were removed, both behaviours are always on), seeded at the value production holds so an
         // image older than the removal behaves as today, until a held migration drops them.
