@@ -107,6 +107,20 @@ export class ChannelMember {
   })
   nicknameSetAt?: Date | null;
 
+  /**
+   * The clear revision of {@link nickname} (migration 259): bumped in the same statement as every
+   * nickname write, so a sealed nickname record can be compared with the plaintext without being
+   * opened (the names' `plainRev`). Column update and raw SQL only, like the nickname itself.
+   */
+  @Column({
+    type: 'bigint',
+    default: 0,
+    select: false,
+    insert: false,
+    update: false,
+  })
+  nicknameRev?: string;
+
   /** Display order of this member's workspaces in their own sidebar (ascending). Personal, not shared across members. */
   @Column({ type: 'int', default: 0 })
   sortOrder: number;

@@ -117,9 +117,28 @@ export function communityModeratesNicknameReportSql(r: string, reader: string): 
 /**
  * SQL: `r`'s subject is the version `m` shows NOW (member row id and set-at instant, both). One
  * definition, for the moderators' list, the clear and its re-check under the lock.
+ *
+ * KEYED ON THE VERSION, NEVER ON THE PRESENCE OF THE PLAINTEXT: a report names a version that had a
+ * text when it was filed, and a clear or a replacement moves the instant, so "the version is the one
+ * shown" already says "it is not a reset". Once the server holds no plaintext (the nicknames' last
+ * step) a test on `nickname IS NOT NULL` would be false for every version: a moderator's rename would
+ * leave the old version's reports pending for ever and the admin's conditional clear would always
+ * answer "version gone".
  */
 export function nicknameReportIsCurrentSql(r: string, m: string): string {
-  return `(${m}.nickname IS NOT NULL AND ${r}."contentId" = ${m}.id::text || '@'
+  return nicknameReportVersionShownSql(r, m);
+}
+
+/**
+ * SQL: `r`'s subject names the VERSION of the member's nickname `m` carries now - the member row and the
+ * instant it was set, and nothing about the text. A clear or a replacement moves the instant, so a
+ * subject whose version was changed or cleared no longer matches. It does not look at the plaintext
+ * column, so it still answers once the server holds no plaintext ({@link nicknameReportIsCurrentSql}
+ * is this same predicate): what lets a report's CARRIED text (migration 259) be served exactly while
+ * its version is the one shown.
+ */
+export function nicknameReportVersionShownSql(r: string, m: string): string {
+  return `(${r}."contentId" = ${m}.id::text || '@'
       || floor(extract(epoch FROM ${m}."nicknameSetAt") * 1000)::bigint::text)`;
 }
 
@@ -143,7 +162,7 @@ export async function closeNicknameReportsOfLeaving(
 ): Promise<void> {
   await manager.query(
     `UPDATE content_reports r
-        SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now()
+        SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now(), "carriedText" = NULL
        FROM channel_members m
       WHERE r."contentType" = 'nickname' AND r.status = 'pending'
         AND ${nicknameReportMemberSql('r', 'm')}

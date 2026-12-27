@@ -30,7 +30,7 @@ import { noteMissingSeed } from './repair';
 import { requireGraineRuntime, isGraineReady } from './runtime';
 import { claimStateAsk, pruneStateAsks } from './stateReadLedger';
 import { openStateRecord, stateRecordAuthorMatches, type StateRecordBody } from './stateRecord';
-import { stateChannelIdOf, type StateScope } from './stateScope';
+import { stateChannelIdOf, type NameStateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateNote } from './stateSeedNotes';
 
 /** A name this device opened, with the plaintext revision the record mirrors. */
@@ -74,7 +74,7 @@ function defaultStateReaderDeps(): StateReaderDeps {
   };
 }
 
-function scopeOfRow(row: StateRecordRowDto): StateScope | null {
+function scopeOfRow(row: StateRecordRowDto): NameStateScope | null {
   if (row.kind === 'salon') {
     return row.channelId ? { kind: 'salon', channelId: row.channelId.toLowerCase() } : null;
   }
