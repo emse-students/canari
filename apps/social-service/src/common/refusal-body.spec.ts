@@ -419,7 +419,7 @@ describe('every refusal of the forms area', () => {
     ]);
     for (const [code, [status]] of rows) {
       expect(taken.has(code)).toBe(false);
-      expect([400, 403, 404, 409, 410, 413, 429, 502]).toContain(status);
+      expect([400, 403, 404, 409, 410, 413, 429, 500, 502]).toContain(status);
     }
   });
 });

@@ -65,6 +65,7 @@ const SEEN_ON_PAGE = [
   'repost_personal_requested',
   'form_reminder',
   'form_cash_expiring',
+  'form_balance_due',
   'form_waitlist_promoted',
   'form_waitlist_promoted_payment_due',
   'form_paid_over_capacity',

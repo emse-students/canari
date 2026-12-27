@@ -890,6 +890,7 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'form_paid_over_capacity',
   'form_paid_over_capacity_refund',
   'form_cash_expiring',
+  'form_balance_due',
   'form_cash_pending',
   'form_stale_open',
   'form_waitlist_promoted',

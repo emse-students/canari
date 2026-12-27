@@ -138,7 +138,7 @@ export function pickedLimited(
  * count's own predicate (`seatHoldingWhere`) plus the waiting list - see the header.
  */
 export const QUOTA_COUNTED_SQL = `(
-  s."paymentStatus" IN ('paid', 'free', 'pending_cash')
+  s."paymentStatus" IN ('paid', 'paid_deposit', 'free', 'pending_cash')
   OR (s."paymentStatus" = 'waiting' AND NOT EXISTS (
         SELECT 1 FROM submissions t
          WHERE t."formId" = s."formId" AND t."userId" = s."userId"
