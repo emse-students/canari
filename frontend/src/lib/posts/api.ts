@@ -1355,3 +1355,16 @@ export async function unsubscribeFormReminder(formId: string): Promise<{ ok: boo
 export async function checkFormReminder(formId: string): Promise<{ subscribed: boolean }> {
   return request<{ subscribed: boolean }>(`/api/forms/${encodeURIComponent(formId)}/remind`);
 }
+
+/** "Seen up to" (decision B, 2026-11-10): the caller's one server-side feed date, epoch ms, or null. */
+export async function getSeenUpTo(): Promise<{ seenUpTo: number | null }> {
+  return request('/api/posts/me/seen-up-to');
+}
+
+/** Advances it (the server keeps the greater of the two and clamps to its clock); answers what is stored. */
+export async function advanceSeenUpTo(seenUpTo: number): Promise<{ seenUpTo: number }> {
+  return request('/api/posts/me/seen-up-to', {
+    method: 'PUT',
+    body: JSON.stringify({ seenUpTo }),
+  });
+}

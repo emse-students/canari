@@ -463,7 +463,11 @@
           de la publication ou de son compte), le nombre de ces notifications reçues chaque jour
           (sept jours) et le nombre de suggestions reçues chaque semaine (quatorze jours après la
           fin de la semaine). Une tendance pour une publication que cet appareil a déjà affichée ne
-          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7).
+          vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7). Pour que le
+          repère « Nouveau » soit le même sur tous vos appareils et que « Pour toi » commence par ce
+          que vous n'avez pas encore vu, Canari conserve une seule date par compte : celle de la
+          publication la plus récente que votre fil vous a montrée, jamais la liste des publications
+          vues, jusqu'à l'effacement de votre compte.
         </dd>
       </div>
       <div>

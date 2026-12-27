@@ -84,8 +84,7 @@
   import { RefreshCw, SquarePen, Inbox, Clock } from '@lucide/svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { m } from '$lib/paraglide/messages';
-
-  const LAST_SEEN_KEY = 'posts_last_seen_ts';
+  import { createSeenUpToPusher, loadSeenUpTo, readLocalSeenUpTo } from '$lib/posts/seenUpTo';
 
   let {
     data,
@@ -251,6 +250,8 @@
   let lastSeenTs = $state(0);
   const elementPostTs = new SvelteMap<Element, number>();
   let seenObserver: IntersectionObserver | null = null;
+  /** Sends the advanced date to the server ("seen up to": one date per account, shared by its devices). */
+  let seenPusher: ReturnType<typeof createSeenUpToPusher> | null = null;
 
   function getSeenObserver(): IntersectionObserver {
     if (!seenObserver) {
@@ -265,7 +266,7 @@
           }
           if (maxTs > lastSeenTs) {
             lastSeenTs = maxTs;
-            localStorage.setItem(LAST_SEEN_KEY, String(maxTs));
+            seenPusher?.note(maxTs);
           }
         },
         { threshold: 0.3 }
@@ -792,13 +793,33 @@
 
   onMount(() => connectivity.onReconnect(onReconnect));
 
+  // The pending "seen up to" date leaves with the page: on hide and on leaving the route.
+  onMount(() => {
+    const flushSeen = () => void seenPusher?.flush();
+    window.addEventListener('pagehide', flushSeen);
+    return () => {
+      window.removeEventListener('pagehide', flushSeen);
+      flushSeen();
+    };
+  });
+
   onMount(() => {
     if (userId) {
       void loadScheduled();
     }
 
-    const stored = localStorage.getItem(LAST_SEEN_KEY);
-    lastSeenTs = stored ? parseInt(stored, 10) : 0;
+    // "Seen up to": the device's copy draws the badge at once, the server's date (the account's other
+    // devices included) replaces it when it is greater.
+    const seenUser = userId;
+    if (seenUser) {
+      lastSeenTs = readLocalSeenUpTo(seenUser);
+      seenPusher = createSeenUpToPusher(seenUser);
+      void loadSeenUpTo(seenUser).then((best) => {
+        if (best > lastSeenTs) lastSeenTs = best;
+      });
+    } else {
+      Log.d('POSTS', 'seen-up-to not synced - no signed-in account');
+    }
 
     // Attach pull-to-refresh to the root scroll container (page-scroll-wrap in +layout.svelte).
     const scrollContainer = document.querySelector<HTMLElement>('.page-scroll-wrap');
