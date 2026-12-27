@@ -38,6 +38,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/release-preconditions.sh
 source "$HERE/lib/release-preconditions.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/estate-postchecks.sh
+source "$HERE/lib/estate-postchecks.sh"
 
 DEPLOY_PATH=''
 BASE=''
@@ -51,7 +54,6 @@ CURL="${CURL:-curl}"
 ATTEMPTS="${SERVER_RELEASE_ATTEMPTS:-30}"
 DELAY="${SERVER_RELEASE_DELAY:-3}"
 DATASTORES='postgres redis garage garage-live'
-NON_CRITICAL='adminer'
 
 die() { printf '::error::server-release-deploy: %s\n' "$*" >&2; exit 1; }
 log() { printf 'server-release-deploy: %s\n' "$*"; }
@@ -81,7 +83,7 @@ G=("$GIT" -C "$DEPLOY_PATH")
 
 # 1. THE BASE IS THE ONE THE GATE JUDGED: the host's own tag must equal it.
 LOCAL_MARKER="$("${G[@]}" rev-parse -q --verify 'refs/tags/prod-released^{commit}' 2>/dev/null)" || LOCAL_MARKER=''
-[ "$LOCAL_MARKER" = "$BASE" ] || die "the host's prod-released (${LOCAL_MARKER:0:8}) is not the base the gate judged (${BASE:0:8}): production changed, or the marker diverged from GitHub's. Nothing was changed."
+[ "$LOCAL_MARKER" = "$BASE" ] || die "the host's prod-released (${LOCAL_MARKER:0:8}) is not the base the gate judged (${BASE:0:8}): production changed, or the marker diverged from GitHub's. Nothing was changed. If a previous run deployed and then FAILED TO PUSH its marker, the host tag is ahead of GitHub: align it with GitHub's, then dispatch again: git -C '$DEPLOY_PATH' fetch origin '+refs/tags/prod-released:refs/tags/prod-released'"
 # 2. THE TARGET DESCENDS FROM IT AND THE DIFF IS IMAGE PINS ALONE, re-proved here.
 "${G[@]}" cat-file -e "$BASE^{commit}" 2>/dev/null || die "the base ${BASE:0:8} is not in the host repository"
 "${G[@]}" merge-base --is-ancestor "$BASE" "$TARGET" || die "the base ${BASE:0:8} is not an ancestor of the target ${TARGET:0:8}: this is not a forward server release. Nothing was changed."
@@ -120,8 +122,13 @@ dcx "$new" config --format json >"$tmp/new.json" || die 'compose could not resol
 jq -S 'del(.services[].image)' "$tmp/old.json" >"$tmp/old.noimg.json" || die 'cannot read the base configuration'
 jq -S 'del(.services[].image)' "$tmp/new.json" >"$tmp/new.noimg.json" || die 'cannot read the target configuration'
 if ! cmp -s "$tmp/old.noimg.json" "$tmp/new.noimg.json"; then
-  log "REFUSED: the resolved configuration differs in more than image pins:"
-  diff "$tmp/old.noimg.json" "$tmp/new.noimg.json" | sed -n 1,20p | sed 's/^/    /'
+  log "REFUSED: the resolved configuration differs in more than image pins, at these paths (values are never printed: the resolved config holds the environment's secrets):"
+  # The paths only. A path names a key, never its value; a structural change with no scalar leaf has no path.
+  jqr -n --slurpfile a "$tmp/old.noimg.json" --slurpfile b "$tmp/new.noimg.json" '
+    [($a[0] | [paths(scalars)]), ($b[0] | [paths(scalars)])] | add | unique
+    | map(select(. as $p | ($a[0] | getpath($p)) != ($b[0] | getpath($p)))) | map(map(tostring) | join(".")) | .[]' |
+    sed -n 1,20p | sed 's/^/    /'
+  log '    (a structural difference with no scalar leaf prints no path: compare the two compose files)'
   die 'refused before touching docker; nothing was changed'
 fi
 mapfile -t changed < <(jqr --slurpfile o "$tmp/old.json" '. as $n | $n.services | to_entries[] | select(.value.image != $o[0].services[.key].image) | .key' "$tmp/new.json" | sort)
@@ -175,9 +182,29 @@ take_dump() {
   # shellcheck source=/dev/null
   . "$BACKUP_LIB"
   export POSTGRES_USER
-  dc_old_fn() { dcx "$old" "$@"; }
-  pre_migration_backup "server-release-${TARGET:0:8}" "$PROJECT" dc_old_fn
+  pre_migration_backup "server-release-${TARGET:0:8}" "$PROJECT" dc_old || return 1
+  prune_dumps
 }
+
+# prune_dumps: keep the 3 latest server-release dumps of this project, delete older ones. The lib's own rule
+# (no retention) is about migration dumps and stays true: only files named `server-release-*` go.
+prune_dumps() {
+  local root dir f n=0
+  root="$(canari_backup_dir)" || return 0
+  dir="$root/pre-migration"
+  # shellcheck disable=SC2012  # newest first by mtime; the names are ours (no odd characters)
+  while IFS= read -r f; do
+    n=$((n + 1))
+    [ "$n" -gt 3 ] || continue
+    log "retention: removing the older server-release dump $(basename "$f")"
+    rm -f -- "$f" || log "retention: could not remove $f"
+  done < <(ls -1t "$dir"/"$PROJECT"-*-server-release-*.sql.gz 2>/dev/null)
+  return 0
+}
+
+# The compose of each side, for the rollback and the post-checks.
+dc_new() { dcx "$new" "$@"; }
+dc_old() { dcx "$old" "$@"; }
 
 touched=()
 # apply_service <service>: 0 when the new image runs, 1 (with the reason logged) otherwise.
@@ -194,7 +221,15 @@ apply_service() {
     log "service $s: the MAJOR version differs between the old image (${a:-none}) and the new one (${b:-none}): a major upgrade is a stable's"
     return 2
   fi
-  [ -n "$a" ] || log "service $s: the image names no major-version variable to compare"
+  # A datastore whose image names no major variable cannot be proven to stay on its major: refuse it.
+  case " $DATASTORES " in
+    *" $s "*)
+      if [ -z "$a" ] || [ -z "$b" ]; then
+        log "service $s: a datastore image must name its major version (PG_MAJOR, REDIS_VERSION or *_MAJOR) for the guard to compare: refusing, this bump is a stable's"
+        return 2
+      fi ;;
+    *) [ -n "$a" ] || log "service $s: the image names no major-version variable to compare" ;;
+  esac
   touched+=("$s")
   dcx "$new" up -d --wait --no-deps "$s" || { log "service $s: up failed"; return 1; }
   verify "$s" "$want" || return 1
@@ -210,40 +245,8 @@ apply_service() {
   fi
 }
 
-# rollback: every touched service back on the base text, verified. 0 when all verified.
-rollback() {
-  local i s rc=0
-  log "ROLLING BACK ${touched[*]:-nothing}: recreating from the base text (old digests)"
-  for ((i = ${#touched[@]} - 1; i >= 0; i--)); do
-    s="${touched[$i]}"
-    if dcx "$old" up -d --wait --no-deps "$s" && verify "$s" "${OLD_IMG[$s]}"; then
-      log "service $s: rolled back to ${OLD_IMG[$s]}"
-    else
-      log "service $s: THE ROLLBACK FAILED, the container may not run ${OLD_IMG[$s]}"
-      rc=1
-    fi
-  done
-  return $rc
-}
-fail_deploy() {
-  local why="$1"
-  log "FAILED: $why"
-  if [ "${#touched[@]}" -gt 0 ]; then
-    if rollback; then
-      die "$why. Every touched service was recreated on its previous digest and verified; the estate is as it was and prod-released does not move."
-    fi
-    die "$why. THE ROLLBACK ALSO FAILED for at least one service (see above): the estate is in an unknown state, a human looks. prod-released does not move."
-  fi
-  die "$why. Nothing was recreated."
-}
-
-for s in "${changed[@]}"; do
-  apply_service "$s"
-  rc=$?
-  [ "$rc" -eq 0 ] || fail_deploy "service $s was not deployed"
-done
-
-# THE DEPENDENTS OF A RECREATED DATASTORE RESTART (same images), so no app service keeps a pool on the old one.
+# THE DEPENDENTS OF A DATASTORE THAT IS RECREATED: restarted afterwards (same images), so no app service keeps a
+# pool on the killed container. ALL replicas of a dependent restart at once: a short outage, by design.
 dependents=()
 for s in "${changed[@]}"; do
   case " $DATASTORES " in *" $s "*) ;; *) continue ;; esac
@@ -253,37 +256,72 @@ for s in "${changed[@]}"; do
     dependents+=("$d")
   done < <(jqr --arg s "$s" '.services | to_entries[] | select((.value.depends_on // {}) | has($s)) | .key' "$tmp/new.json")
 done
+# datastore_touched: 0 when a datastore was (or is being) recreated.
+datastore_touched() {
+  local t
+  for t in "${touched[@]:-}"; do
+    case " $DATASTORES " in *" $t "*) return 0 ;; esac
+  done
+  return 1
+}
+
+ESTATE_CRITICAL="$(jqr '.services | keys[]' "$tmp/new.json" | estate_critical_services | tr '\n' ' ' | sed 's/ *$//')"
+ESTATE_PORT="$FRONTEND_HOST_PORT"
+export ESTATE_CRITICAL ESTATE_PORT
+
+# rollback: every touched service back on the base text, verified; then, if a datastore was touched, the SAME
+# dependents restart and the SAME post-checks as the deploy. 0 only when all of it passes; 1 when a service did
+# not come back; 2 when the services are back but the estate post-checks fail (DEGRADED).
+rollback() {
+  local i s rc=0
+  log "ROLLING BACK ${touched[*]:-nothing}: recreating from the base text (old digests)"
+  for ((i = ${#touched[@]} - 1; i >= 0; i--)); do
+    s="${touched[$i]}"
+    if dc_old up -d --wait --no-deps "$s" && verify "$s" "${OLD_IMG[$s]}"; then
+      log "service $s: rolled back to ${OLD_IMG[$s]}"
+    else
+      log "service $s: THE ROLLBACK FAILED, the container may not run ${OLD_IMG[$s]}"
+      rc=1
+    fi
+  done
+  [ "$rc" -eq 0 ] || return 1
+  if datastore_touched && [ "${#dependents[@]}" -gt 0 ]; then
+    log "rollback: restarting the dependents of the datastore(s) again: ${dependents[*]}"
+    dc_old restart "${dependents[@]}" || { log "rollback: the dependents ${dependents[*]} did not restart"; return 2; }
+  fi
+  ESTATE_DC=dc_old estate_postchecks || return 2
+  return 0
+}
+fail_deploy() {
+  local why="$1" rc
+  trap '' INT TERM
+  log "FAILED: $why"
+  if [ "${#touched[@]}" -gt 0 ]; then
+    rollback
+    rc=$?
+    case "$rc" in
+      0) die "$why. Every touched service was recreated on its previous digest, its dependents restarted and the estate post-checks passed: the estate is as it was, and prod-released does not move." ;;
+      2) die "$why. ROLLBACK DEGRADED: the services run their previous digests, but the estate post-checks FAIL after the rollback (see above): the estate is NOT as it was, a human looks. prod-released does not move." ;;
+      *) die "$why. THE ROLLBACK ALSO FAILED for at least one service (see above): the estate is in an unknown state, a human looks. prod-released does not move." ;;
+    esac
+  fi
+  die "$why. Nothing was recreated."
+}
+# A CANCELLED JOB ROLLS BACK TOO: the runner sends INT/TERM, and the handler is the same fail_deploy.
+trap 'fail_deploy "the job was cancelled (signal)"' INT TERM
+
+for s in "${changed[@]}"; do
+  apply_service "$s"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail_deploy "service $s was not deployed"
+done
+
 if [ "${#dependents[@]}" -gt 0 ]; then
   log "restarting the dependents of the recreated datastore(s): ${dependents[*]}"
-  dcx "$new" restart "${dependents[@]}" || fail_deploy "the dependents ${dependents[*]} did not restart"
+  dc_new restart "${dependents[@]}" || fail_deploy "the dependents ${dependents[*]} did not restart"
 fi
 
-# THE STABLE'S OWN POST-CHECKS: every critical service running (`Restarting` fatal), then /api/version.
-critical="$(jqr '.services | keys[]' "$tmp/new.json" | grep -vxE "$NON_CRITICAL" | tr '\n' ' ')"
-critical_pattern="$(printf '%s' "$critical" | sed 's/ *$//; s/ /|/g')"
-log "requiring running:$critical"
-ready=0
-missing=''
-for i in $(seq 1 "$ATTEMPTS"); do
-  running="$(dcx "$new" ps --status running --services || true)"
-  all="$(dcx "$new" ps --all || true)"
-  if grep -E "($critical_pattern)" <<<"$all" | grep -E 'Restarting|Exit|Dead|unhealthy' >/dev/null; then
-    printf '%s\n' "$all"
-    fail_deploy 'a required service is restarting, exited, dead or unhealthy'
-  fi
-  missing=''
-  for s in $critical; do grep -qx "$s" <<<"$running" || missing="$missing $s"; done
-  if [ -z "$missing" ]; then ready=1; break; fi
-  sleep "$DELAY"
-done
-[ "$ready" -eq 1 ] || fail_deploy "timed out waiting for:$missing"
-log 'every required service is running'
-status=000
-for i in $(seq 1 "$ATTEMPTS"); do
-  status="$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${FRONTEND_HOST_PORT}/api/version" || true)"
-  [ "$status" = 200 ] && break
-  sleep "$DELAY"
-done
-[ "$status" = 200 ] || fail_deploy "/api/version answered HTTP $status, not 200"
-log 'api/version answers 200'
+# THE STABLE'S OWN POST-CHECKS (lib/estate-postchecks.sh, shared with the rollback).
+ESTATE_DC=dc_new estate_postchecks || fail_deploy 'the estate post-checks failed'
+trap - INT TERM
 log "done: ${#changed[@]} service(s) recreated on the pinned digests (${changed[*]}), dependents restarted: ${dependents[*]:-none}"

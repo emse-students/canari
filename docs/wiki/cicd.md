@@ -3958,24 +3958,37 @@ name, `--project-directory` and `--env-file`. **The resolved configs are compare
 --format json` of the old and new text, with every `image` deleted, must be identical; the services that
 changed and their images are read from that JSON, never from a text scan. Any other difference (a port, a
 volume, an environment key), a `build:`, an image without a digest, or an empty diff is a refusal BEFORE docker
-changes anything.
+changes anything, and the refusal prints the differing PATHS only, never a value (the resolved config holds the
+environment's secrets and this log is public). The deploy needs `jq` on the host (authentik's `release-lib.sh`
+already does) and refuses cleanly, changing nothing, without it. **A host marker that is not the gate's base**
+refuses and prints the command that aligns it: a run that deployed and then failed to push its marker leaves the
+host tag ahead of GitHub's, cleared by `git fetch origin '+refs/tags/prod-released:refs/tags/prod-released'`.
 
 **Per service**: log, pull, **major-version guard** (the old and new image's `PG_MAJOR`, `REDIS_VERSION` or
-`*_MAJOR` env must be equal, else refuse: a major bump is a migration, hence a stable), then `up -d --wait
+`*_MAJOR` env must be equal, else refuse: a major bump is a migration, hence a stable; **a datastore image that
+names no such variable (garage) is refused too**, the guard cannot prove it stays on its major, so its bump is a
+stable's), then `up -d --wait
 --no-deps` and a check with `docker inspect` that the container runs the expected reference AND image id.
 **PostgreSQL gets a dump first**, through the existing backup entry point (`pre_migration_backup`); a failed
-dump refuses the release. After a recreate, postgres must answer a bounded `pg_isready` loop (attempts, not a
+dump refuses the release; only the latest 3 `server-release-*` dumps are kept (the deploy prunes them; the backup
+lib's no-retention rule is about migration dumps and is untouched). After a recreate, postgres must answer a bounded `pg_isready` loop (attempts, not a
 sleep). Once a datastore (postgres, redis, garage) is recreated and healthy, the services that depend on it are
-restarted so no stale connection survives.
+restarted so no stale connection survives. **All replicas of a dependent restart at once, so a datastore bump is a
+short outage** (seconds), accepted for a pin bump; the post-checks wait it out.
 
-**Rollback is deterministic.** If a recreate or a check fails, every touched service is recreated from the BASE
-text (the old digests), in reverse order, and verified; the job then fails loudly, saying whether the rollback
-held, and the marker has not moved. The estate check is the stable's: every critical service running
-(`Restarting` is fatal) and `/api/version` answering 200 on the frontend port.
+**Rollback is deterministic and ends in the same checks.** If a recreate or a check fails (or the job is
+cancelled: an INT/TERM trap runs the same path), every touched service is recreated from the BASE text (the old
+digests), in reverse order, and verified; **if a datastore was touched, its dependents are restarted AGAIN**, and
+the SAME post-check function then runs. The job fails loudly, and says "the estate is as it was" only when all of
+that passed; otherwise it prints `ROLLBACK DEGRADED` (services back, post-checks failing) or `THE ROLLBACK ALSO
+FAILED`. The marker has not moved. **The post-checks are one function** (`lib/estate-postchecks.sh`, used by the
+deploy and by its rollback): every critical service running (`Restarting` is fatal) and `/api/version` answering
+200 on the frontend port. `deploy-environment.sh` (the owner's file) keeps its own copy, and a test asserts the two
+keep the same exempt list, fatal states and probe.
 
 **The marker stays coherent.** Only after every check passes does `serve-prod-server` move `prod-released` to
-the target (as the stable's deploy does), **with the token in a masked `http.extraheader`, never in the push
-URL** (`serve-prod.yml`'s stable step the same). The target descends from the old marker, so: the next
+the target (as the stable's deploy does), **with the token in a one-shot `http.extraheader` carried by `GIT_CONFIG_*` in the
+push's environment (masked in the log), never in the URL or argv** (`serve-prod.yml`'s stable step the same). The target descends from the old marker, so: the next
 stable's gate 6 compares migrations from it (no migration in a pin-only diff) and its deploy resets the
 host tree to the alpha as always; the next server release builds its branch at the new marker, finds the
 earlier picks "already applied" (empty) and carries only new ones; `ahead` (gate 2) holds. `shipped` checks out

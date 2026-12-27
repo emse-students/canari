@@ -7,7 +7,7 @@
 # records every call, REFUSES a compose call missing -p, --project-directory or --env-file, resolves a minimal
 # `config --format json` from the compose text it is given, and models pull/up/ps/exec/restart/inspect.
 # Run by `make test-ci-scripts`.
-# shellcheck disable=SC2015,SC2016
+# shellcheck disable=SC2012,SC2015,SC2016
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -85,6 +85,7 @@ case "$1 $2" in
   "image inspect")
     case "$4" in
       *Config.Env*)
+        case "$5" in *garage*) [ -n "${STUB_NO_MAJOR:-}" ] && exit 0; echo GARAGE_MAJOR=2; exit 0 ;; esac
         case "$5" in *"${STUB_MAJOR_BUMP:-nomatch}"*) echo 'PG_MAJOR=19' ;; *) echo 'PG_MAJOR=18' ;; esac ;;
       *) echo "id-of-$5" ;;
     esac ;;
@@ -94,7 +95,8 @@ chmod +x "$TMP/docker"
 cat >"$TMP/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >>"$CALLS"
-echo "${STUB_HTTP:-200}"
+n=$(( $(cat "$STATE/curlcount" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$STATE/curlcount"
+if [ "$n" -le "${STUB_HTTP_FAILS:-0}" ]; then echo 502; else echo "${STUB_HTTP:-200}"; fi
 STUB
 chmod +x "$TMP/curl"
 cat >"$TMP/backup.sh" <<'STUB'
@@ -159,6 +161,61 @@ run "$BASE" "$T_GARAGE" STUB_RESTARTING=core
 if [ "$RC" = 1 ] && grep -q 'restarting, exited, dead or unhealthy' <<<"$OUT" && grep -q 'rolled back' <<<"$OUT"; then ok 'a critical service Restarting is fatal and rolls back'; else fail "restarting: rc $RC $OUT"; fi
 run "$BASE" "$T_GARAGE" STUB_HTTP=502
 if [ "$RC" = 1 ] && grep -q '/api/version answered HTTP 502' <<<"$OUT" && grep -q 'rolled back' <<<"$OUT"; then ok 'an /api/version that does not answer 200 is fatal and rolls back'; else fail "api/version: rc $RC $OUT"; fi
+
+
+# ROLLBACK OF A DATASTORE: the dependents restart AGAIN and the SAME post-checks run, and "as it was" is printed only when they pass.
+run "$BASE" "$T_PG" STUB_HTTP=502
+LASTUP="$(grep -n ' up -d.*postgres$' "$CALLS" | tail -1 | cut -d: -f1)"
+LASTRESTART="$(grep -n ' restart core$' "$CALLS" | tail -1 | cut -d: -f1)"
+LASTCURL="$(grep -n '^curl ' "$CALLS" | tail -1 | cut -d: -f1)"
+FIRSTUP="$(grep -n ' up -d.*postgres$' "$CALLS" | sed -n 1p | cut -d: -f1)"
+if [ "$RC" = 1 ] && [ "$LASTUP" != "$FIRSTUP" ] && [ "$LASTRESTART" -gt "$LASTUP" ] && [ "$LASTCURL" -gt "$LASTRESTART" ] && grep -q 'ROLLBACK DEGRADED' <<<"$OUT" && ! grep -q 'estate is as it was' <<<"$OUT"; then
+  ok 'a datastore rollback restarts the dependents AGAIN, re-runs the post-checks, and says DEGRADED (never "as it was") when they fail'
+else fail "pg rollback degraded: rc $RC last up $LASTUP restart $LASTRESTART curl $LASTCURL $OUT"; fi
+run "$BASE" "$T_PG" STUB_HTTP_FAILS=3
+if [ "$RC" = 1 ] && grep -q 'the estate is as it was' <<<"$OUT" && ! grep -q 'DEGRADED' <<<"$OUT" && [ "$(cat "$STATE/postgres.img")" = "pg:18@$(px 1)" ]; then ok 'when the post-checks pass after the rollback, and only then, the estate is said to be as it was'; else fail "pg rollback clean: rc $RC $OUT"; fi
+
+# A DATASTORE IMAGE THAT NAMES NO MAJOR VARIABLE (garage) CANNOT BE PROVEN TO STAY ON ITS MAJOR: refused.
+run "$BASE" "$T_GARAGE" STUB_NO_MAJOR=1
+if [ "$RC" = 1 ] && grep -q 'must name its major version' <<<"$OUT" && ! grep -q ' up -d' "$CALLS"; then ok 'a datastore image with no major-version variable (garage) is refused before up'; else fail "no major: rc $RC $OUT"; fi
+
+# THE REFUSAL OF A CONFIG DRIFT PRINTS PATHS, NEVER VALUES.
+run "$BASE" "$T_GARAGE" STUB_CFG_DRIFT=garage
+if grep -q 'services.garage.command' <<<"$OUT" && ! grep -q 'drifted' <<<"$OUT"; then ok 'a resolved-config refusal names the differing paths and never prints a value (the config holds secrets)'; else fail "drift paths: $OUT"; fi
+
+# A CANCELLED JOB ROLLS BACK: SIGTERM while a service is recreated.
+cat >"$TMP/docker-slow" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in *" up -d "*"garage"*) if [ ! -e "$STATE/slowdone" ]; then touch "$STATE/slowdone"; kill -TERM "$PPID_TARGET"; sleep 1; fi ;; esac
+exec "$REAL_STUB" "$@"
+STUB
+chmod +x "$TMP/docker-slow"
+: >"$CALLS"; rm -rf "$STATE"; mkdir -p "$STATE"; printf 'postgres\nredis\ngarage\ncore\n' >"$STATE/running"
+( env DOCKER_CLI="$TMP/docker-slow" REAL_STUB="$TMP/docker" CURL="$TMP/curl" SERVER_RELEASE_BACKUP_LIB="$TMP/backup.sh" SERVER_RELEASE_DELAY=0 SERVER_RELEASE_ATTEMPTS=3 \
+    bash -c 'export PPID_TARGET=$$; exec bash "$0" "$@"' "$SCRIPT" --path "$R" --base "$BASE" --target "$T_GARAGE" --tag v1.2.2 ) >"$TMP/sig.out" 2>&1
+RC=$?
+if [ "$RC" = 1 ] && grep -q 'the job was cancelled' "$TMP/sig.out" && grep -q 'ROLLING BACK garage' "$TMP/sig.out"; then ok 'a cancelled job (SIGTERM) rolls back what it touched'; else fail "signal: rc $RC $(cat "$TMP/sig.out")"; fi
+
+# THE REAL dump-auth-db.sh, with a stubbed crontab: the dc_old wiring and the retention of server-release dumps.
+mkdir -p "$TMP/bin" "$TMP/bk/pre-migration"
+printf '#!/usr/bin/env bash\necho "BACKUP_DIR=%s"\n' "$TMP/bk" >"$TMP/bin/crontab"; chmod +x "$TMP/bin/crontab"
+for d in 2001 2002 2003 2004; do : >"$TMP/bk/pre-migration/canari-${d}0101T000000Z-server-release-aaaa000$((d - 2000)).sql.gz"; touch -d "${d}-01-01" "$TMP/bk/pre-migration/canari-${d}0101T000000Z-server-release-aaaa000$((d - 2000)).sql.gz"; done
+: >"$TMP/bk/pre-migration/canari-20000101T000000Z-0042_held.sql.gz"; touch -d 2000-01-01 "$TMP/bk/pre-migration/canari-20000101T000000Z-0042_held.sql.gz"
+run "$BASE" "$T_PG" PATH="$TMP/bin:$PATH" SERVER_RELEASE_BACKUP_LIB="$REPO_ROOT/infrastructure/backup/dump-auth-db.sh"
+NEWDUMP="$(ls "$TMP/bk/pre-migration"/canari-*-server-release-"${T_PG:0:8}".sql.gz 2>/dev/null | sed -n 1p)"
+KEPT="$(ls "$TMP/bk/pre-migration"/canari-*-server-release-*.sql.gz | wc -l | tr -d ' ')"
+if [ "$RC" = 0 ] && [ -n "$NEWDUMP" ] && gzip -t "$NEWDUMP" && grep -q 'exec -T postgres sh -c' "$CALLS" && [ "$KEPT" = 3 ] && [ -e "$TMP/bk/pre-migration/canari-20000101T000000Z-0042_held.sql.gz" ]; then
+  ok 'the REAL backup entry point dumps through the base compose, keeps the latest 3 server-release dumps, and never touches a migration dump'
+else fail "real dump: rc $RC kept $KEPT new '$NEWDUMP' $OUT"; fi
+
+# THE POST-CHECKS ARE THE STABLE'S, kept identical to deploy-environment.sh (owner file, not edited): the load-bearing tokens match.
+LIB="$REPO_ROOT/.github/scripts/lib/estate-postchecks.sh"
+DE="$REPO_ROOT/infrastructure/deploy/deploy-environment.sh"
+same=1
+for tok in 'NON_CRITICAL="adminer"' "grep -E 'Restarting|Exit|Dead|unhealthy'" '--status running --services' 'grep -qx' '/api/version'; do
+  grep -qF -- "$tok" "$LIB" && grep -qF -- "$tok" "$DE" || { same=0; echo "  token missing in one copy: $tok"; }
+done
+[ "$same" = 1 ] && ok 'the estate post-checks and the stable'"'"'s keep the same exempt list, fatal states and probe' || fail 'the two post-check copies diverged'
 
 git -C "$R" tag -f prod-released "$T_GARAGE" >/dev/null
 run "$BASE" "$T_TWO"

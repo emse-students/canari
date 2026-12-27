@@ -454,11 +454,13 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # NO TOKEN IN THE URL (process list, remote config): a one-shot, masked `http.extraheader`.
+          # NO TOKEN IN THE URL OR IN ARGV (process list, remote config): a one-shot `http.extraheader` carried by
+          # `GIT_CONFIG_*` in the environment of the push, masked in the log (still readable by the runner account itself).
           B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$B64"
           git -C "$DEPLOY_PATH" tag -f prod-released "$INPUT_SHA"
-          git -C "$DEPLOY_PATH" -c "http.extraheader=AUTHORIZATION: basic $B64" push -f \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
+            git -C "$DEPLOY_PATH" push -f \
             "https://github.com/${REPO}.git" \
             refs/tags/prod-released
           echo "📌 prod-released -> ${INPUT_SHA} (v${INPUT_VERSION})"

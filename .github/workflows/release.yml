@@ -728,8 +728,9 @@ jobs:
             --registry "$REGISTRY" \
             --image-prefix "$IMAGE_PREFIX"
 
-      # NO TOKEN IN THE URL: it would sit in the process list and in the host repository's remote config. The
-      # credential travels in a one-shot `http.extraheader`, masked in the log.
+      # NO TOKEN IN THE URL OR IN ARGV: the credential travels in the environment of the one push
+      # (`GIT_CONFIG_*` = a one-shot `http.extraheader`), masked in the log. It is not in the process list or the
+      # remote config; it is still readable from this step's environment by the same account, which is the runner's.
       - name: Record the released commit
         env:
           TARGET_SHA: ${{ needs.preflight.outputs.target_sha }}
@@ -741,7 +742,8 @@ jobs:
           B64="$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$B64"
           git -C "$DEPLOY_PATH" tag -f prod-released "$TARGET_SHA"
-          git -C "$DEPLOY_PATH" -c "http.extraheader=AUTHORIZATION: basic $B64" push -f \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $B64" \
+            git -C "$DEPLOY_PATH" push -f \
             "https://github.com/${REPO}.git" refs/tags/prod-released
           echo "prod-released -> ${TARGET_SHA} (v${VERSION})"
 
