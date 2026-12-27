@@ -3484,7 +3484,8 @@ export type LydiaReadinessCause =
   | 'webhook-validated'
   | 'admin'
   | 'request-refused'
-  | 'request-blocked';
+  | 'request-blocked'
+  | 'request-key-invalid';
 
 /** The person recorded as the Lydia cashier of an association: the last 2 phone digits only. */
 export interface LydiaResponsable {

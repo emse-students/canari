@@ -169,6 +169,9 @@ export function providerRefusalMessage(err: unknown, guest = false): string | nu
   if (err instanceof SocialApiError && err.code === PAYMENTS_BLOCKED) {
     return m.shop_payments_blocked();
   }
+  if (err instanceof SocialApiError && err.code === PAYMENTS_CREDENTIALS_INVALID) {
+    return m.shop_payments_credentials_invalid();
+  }
   return null;
 }
 
@@ -180,6 +183,12 @@ export const PAYMENTS_NOT_ACTIVATED = 'PAYMENTS_NOT_ACTIVATED';
 
 /** The body `code` of social-service's 409 when Lydia blocked the association's Business. */
 export const PAYMENTS_BLOCKED = 'PAYMENTS_BLOCKED';
+
+/**
+ * The body `code` of social-service's 409 when Lydia refused the association's own payment credentials:
+ * the payer is told the setup has a problem, its organisers are warned, and their answer is kept.
+ */
+export const PAYMENTS_CREDENTIALS_INVALID = 'PAYMENTS_CREDENTIALS_INVALID';
 
 /**
  * The body `code` of a refusal because the amount is outside what can be paid (the provider's

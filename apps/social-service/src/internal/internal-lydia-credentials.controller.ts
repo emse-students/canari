@@ -18,6 +18,7 @@ import {
   type ProviderCredentialStatus,
 } from '../associations/lydia-credentials.service';
 import { assertInternalSecret } from './internal-secret.util';
+import { AssociationsService } from '../associations/associations.service';
 
 /** Body of the Provider credential write (an admin's paste). */
 export class SetProviderCredentialDto {
@@ -113,7 +114,10 @@ export class SetBusinessKeyDto {
 export class InternalLydiaCredentialsController {
   private readonly logger = new Logger(InternalLydiaCredentialsController.name);
 
-  constructor(private readonly credentials: LydiaCredentialsService) {}
+  constructor(
+    private readonly credentials: LydiaCredentialsService,
+    private readonly associations: AssociationsService
+  ) {}
 
   /** The decrypted Provider pair, for the payment provider's calls. */
   @Get('provider-pair')
@@ -219,6 +223,7 @@ export class InternalLydiaCredentialsController {
   ): Promise<void> {
     assertInternalSecret(secret);
     await this.credentials.setBusinessKey(body.vendorToken, body.key, body.actor);
+    await this.associations.clearKeyRefusalAfterVerifiedKey(body.vendorToken, body.actor);
   }
 
   /** Journals a business webhook received by core (`subject` is the vendor token, `result` the event). */
