@@ -642,16 +642,17 @@ jobs:
       prerelease: ${{ needs.preflight.outputs.prerelease }}
     secrets: inherit
 
-  # THE DESKTOP APPS (owner, 2026-11-27): Windows, macOS and Linux installers, UNSIGNED, attached to the
-  # release. NOTHING WAITS FOR THIS JOB: it is in no `needs:` below, so a red desktop leg never delays
-  # production, and it is re-run alone. Like the phones it builds from the bump's commit, never from `main`.
+  # THE DESKTOP APPS (owner, 2026-11-27): Windows, macOS and Linux installers, UNSIGNED. THIS JOB ONLY
+  # BUILDS (`contents: read`), in parallel with the stores: no estate job waits for it, so a red desktop
+  # leg never delays production, and it is re-run alone (only the `release` concurrency group is held
+  # until its slowest leg ends). Like the phones it builds from the bump's commit, never from `main`.
+  # ATTACHING is `desktop-attach` below, after the estate the build points at took the version.
   desktop:
     name: Desktop apps
     needs: [preflight, bump]
     if: needs.preflight.outputs.kind != 'server'
-    # `contents: write` to attach the installers to the published release.
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/desktop.yml
     with:
       sha: ${{ needs.bump.outputs.sha }}
@@ -691,6 +692,43 @@ jobs:
       version: ${{ needs.preflight.outputs.version }}
       services_args: ${{ needs.build.outputs.services_args }}
     secrets: inherit
+
+  # THE DESKTOP INSTALLERS ARE PUBLISHED LAST (review of #5459), by two jobs sharing one composite action.
+  # A stable's installers point at production, so they are attached only once `serve-prod` SUCCEEDED (it
+  # waits for both stores): were a store arm to fail, production would stay on the previous release while
+  # a public client of the new one pointed at it. An alpha's point at dev and follow `serve-dev`. Each is a
+  # plain success dependency with no result test, so a failed or skipped estate leaves it skipped.
+  desktop-attach-stable:
+    name: Attach the desktop installers (stable)
+    needs: [preflight, desktop, serve-prod]
+    if: needs.preflight.outputs.kind == 'stable'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight.outputs.target_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/attach-desktop
+        with:
+          version: ${{ needs.preflight.outputs.version }}
+
+  desktop-attach-dev:
+    name: Attach the desktop installers (pre-release)
+    needs: [preflight, desktop, serve-dev]
+    if: needs.preflight.outputs.kind == 'prerelease'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.preflight.outputs.target_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/attach-desktop
+        with:
+          version: ${{ needs.preflight.outputs.version }}
 
   # A SERVER-ONLY RELEASE'S PRODUCTION ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
   # It runs on the deploy host, and only `serve-prod.yml` (the estate library) may name that runner (no-self-hosted-ci),

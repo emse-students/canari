@@ -417,7 +417,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/server-release-issue.test.sh
 	@bash .github/scripts/tests/server-release-deploy.test.sh
 	@bash .github/scripts/tests/backend-url.test.sh
-	@bash .github/scripts/tests/desktop-frontend-env.test.sh
+	@bash .github/scripts/tests/native-frontend-env.test.sh
 	@bun .github/scripts/tests/desktop-arm.test.mjs
 	@bash .github/scripts/tests/release-chain.test.sh
 	@bash .github/scripts/tests/release-notes-body.test.sh

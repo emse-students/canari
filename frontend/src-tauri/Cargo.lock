@@ -592,6 +592,7 @@ dependencies = [
  "block2",
  "hkdf 0.12.4",
  "jni",
+ "keyring",
  "libc",
  "log",
  "mls-core",

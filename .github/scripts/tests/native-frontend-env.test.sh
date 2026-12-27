@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # =================================================================================================
-# THE DESKTOP BUILD BAKES ITS ESTATE IN - `desktop-frontend-env.sh`. A downloaded binary cannot be
+# THE DESKTOP BUILD BAKES ITS ESTATE IN - `native-frontend-env.sh`. A downloaded binary cannot be
 # re-pointed, so the assertion that an alpha reads dev and a stable reads production is the one place
 # a mistake ships to users. Each case runs the real script and reads what it wrote.
 # =================================================================================================
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT="$HERE/../desktop-frontend-env.sh"
+SCRIPT="$HERE/../native-frontend-env.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

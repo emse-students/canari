@@ -10,4 +10,4 @@ _2026-12-27: the CI build per OS, the estate assertion and the real desktop keyr
 
 1. **Updates without a store**: `tauri-plugin-updater` reading a signed manifest on the GitHub release. Needs the owner's Tauri update key pair (`bun tauri signer generate`): public half in `tauri.conf.json`, private half a repository secret, added to `infrastructure/MIGRATION.md`. Not built because the plugin cannot compile in without the key.
 2. **A reading per release on a real machine of each OS** ([device-verification](../device-verification.md)): the Windows install read end to end on the lead's machine, Linux from the CI build under a virtual display plus the Secret Service leg on a real desktop, macOS later. Procedure in [desktop-app](../desktop-app.md#owed-and-why-it-is-not-built).
-3. **The first run of `desktop.yml` on a runner** (dispatch it by hand, `publish` off): nothing has been bundled on CI yet.
+3. **The first run of `desktop.yml` on a runner** (dispatch it by hand): nothing has been bundled on CI yet.

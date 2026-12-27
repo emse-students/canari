@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The frontend `.env` of a DESKTOP build, with the estate assertion every shipped client carries.
+# The frontend `.env` of a NATIVE-client build, with the estate assertion every shipped client carries.
 #
 # A desktop binary bakes its backend origin in and cannot be re-pointed after it is downloaded, so
 # an alpha built against production would write real data and a stable built against dev would
 # point every user at a box wiped every Monday. The verdict is `lib/backend-url.sh`'s, the one copy
 # `build.yml`, `android.yml` and `ios.yml` share.
 #
-# Usage: desktop-frontend-env.sh <env-file>
+# Usage: native-frontend-env.sh <env-file>
 # Reads IS_PRERELEASE (the string "true" or "false"), APP_URL, IDP_URL and IDP_CLIENT.
 # Exits 1, writing nothing, when a name is empty or the URL belongs to the wrong estate.
 set -euo pipefail
@@ -15,27 +15,27 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/backend-url.sh disable=SC1091
 source "$HERE/lib/backend-url.sh"
 
-OUT="${1:?usage: desktop-frontend-env.sh <env-file>}"
-echo "desktop-frontend-env: prerelease=${IS_PRERELEASE:-} -> ${OUT}"
+OUT="${1:?usage: native-frontend-env.sh <env-file>}"
+echo "native-frontend-env: prerelease=${IS_PRERELEASE:-} -> ${OUT}"
 
 KIND="stable"
 [ "${IS_PRERELEASE:-}" = "true" ] && KIND="pre-release"
 
 for name in APP_URL IDP_URL IDP_CLIENT; do
   if [ -z "${!name:-}" ]; then
-    echo "::error::${name} is empty for a ${KIND} desktop build. Each estate's secrets live in its own environment, and there is no fallback between them."
+    echo "::error::${name} is empty for a ${KIND} native build. Each estate's secrets live in its own environment, and there is no fallback between them."
     exit 1
   fi
 done
 
 VERDICT="$(classify_backend_url "$APP_URL")"
-echo "desktop-frontend-env: the backend URL classifies as ${VERDICT}"
+echo "native-frontend-env: the backend URL classifies as ${VERDICT}"
 if [ "$KIND" = "pre-release" ] && [ "$VERDICT" != "dev" ]; then
-  echo "::error::This is a PRE-RELEASE but its backend URL resolves to '${VERDICT}', not dev. Refusing to build an alpha desktop app pointing anywhere else."
+  echo "::error::This is a PRE-RELEASE but its backend URL resolves to '${VERDICT}', not dev. Refusing to build an alpha native app pointing anywhere else."
   exit 1
 fi
 if [ "$KIND" = "stable" ] && [ "$VERDICT" != "production" ]; then
-  echo "::error::This is a STABLE release but its backend URL resolves to '${VERDICT}', not production. Refusing to build a production desktop app pointing anywhere else."
+  echo "::error::This is a STABLE release but its backend URL resolves to '${VERDICT}', not production. Refusing to build a production native app pointing anywhere else."
   exit 1
 fi
 
@@ -48,4 +48,4 @@ fi
   # The banner the dev web estate and the alpha phones carry: an unset value reads as production.
   if [ "$KIND" = "pre-release" ]; then echo "VITE_DEPLOY_ENVIRONMENT=development"; fi
 } > "$OUT"
-echo "desktop-frontend-env: wrote $(wc -l < "$OUT") lines"
+echo "native-frontend-env: wrote $(wc -l < "$OUT") lines"

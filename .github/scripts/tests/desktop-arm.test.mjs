@@ -3,11 +3,14 @@
  * THE DESKTOP ARM IS A LIBRARY THAT HOLDS NOTHING BACK (2026-12-27). Nothing here can run off GitHub,
  * so this reads the two files for the shape the owner's decisions need:
  *
- * - `desktop.yml` is `workflow_call` (plus a publish:false dispatch), never a trigger of its own, and
- *   not a fifth way into the chain (no `workflow_run`, no `push`);
- * - `release.yml` calls it from the bump's commit, never `main`, with the one scope it writes with;
- * - NO job waits for it: a red desktop leg must never delay production or a store (`serve-prod`,
- *   `shipped` and `notes` name no `desktop`);
+ * - `desktop.yml` is `workflow_call` (plus a dispatch), never a trigger of its own, and not a fifth way
+ *   into the chain (no `workflow_run`, no `push`); it only BUILDS (`contents: read`, no release write,
+ *   no persisted credential) and a production-estate dispatch is refused off `main`;
+ * - `release.yml` calls it from the bump's commit, never `main`;
+ * - NO estate job waits for the build: a red desktop leg must never delay production or a store;
+ * - ATTACHING is `desktop-attach`, which waits for the estate the build points at: a stable's
+ *   installers wait for `serve-prod` SUCCESS (a store arm failing must not leave a public client of
+ *   version X on a production still at X-1), an alpha's for `serve-dev`;
  * - it is skipped for a server-only release (no client changed);
  * - macOS alone is optional, and the Windows installer is NSIS (the MSI refuses a pre-release string);
  * - it runs no store step and reads no signing secret: the apps are UNSIGNED by decision.
@@ -48,16 +51,13 @@ const code = strip(desktop);
 console.log('desktop.yml is a library with no door of its own:');
 check(/^  workflow_call:/m.test(code), 'it is callable', 'it is not workflow_call, so release.yml cannot use it');
 check(!/^  (workflow_run|push|pull_request|schedule|release):/m.test(code), 'it has no trigger of its own', 'it grew a trigger: a fifth way into the chain');
-check(
-  /publish:\n\s+description: [^\n]+\n\s+required: false\n\s+default: false/.test(code),
-  'its hand dispatch defaults publish to false',
-  'its hand dispatch does not default publish to false: a compile check would attach to a release',
-);
-check(
-  /if: inputs\.publish && github\.event_name == 'release'/.test(code),
-  'attaching to the release is gated on publish',
-  'the release upload is not gated on publish',
-);
+check(!/\bpublish\b/.test(code), 'it has no publish switch: it cannot attach to a release', 'it grew a publish switch');
+check(!/gh release|contents: write/.test(code), 'it writes to no release', 'it writes to a release: the upload belongs to desktop-attach');
+check(/contents: read/.test(code), 'its build job is contents: read', 'its build job is not contents: read');
+check(/persist-credentials: false/.test(code), 'checkout persists no credential', 'checkout persists the token');
+check(/workflow_dispatch' && format\('\{0\}', inputs\.prerelease\) != 'true' && github\.ref != 'refs\/heads\/main'/.test(code), 'a production-estate dispatch off main is refused', 'a dispatch can read production secrets from any branch');
+check(/SHA256SUMS_/.test(code), 'it publishes SHA-256 sums with the installers', 'no checksums beside the unsigned installers');
+check(/two bundles map to/.test(code), 'a name collision fails instead of last-wins', 'two bundles may overwrite each other');
 check(!/uses: .*(upload-google-play|testflight)|altool|submit\.mjs/.test(code), 'it reaches no store', 'it reaches a store');
 check(!/ANDROID_KEY|APPLE_|CERTIFICATE|SIGNING_IDENTITY|TAURI_SIGNING/.test(code), 'it reads no signing secret (unsigned by decision)', 'it reads a signing secret');
 check(!/ref: main$/m.test(code), 'it never checks out main by name', 'it checks out main by name');
@@ -75,13 +75,30 @@ check(arm !== '', 'release.yml has a desktop job', 'release.yml has no desktop j
 check(/uses: \.\/\.github\/workflows\/desktop\.yml/.test(arm), 'it calls desktop.yml', 'it does not call desktop.yml');
 check(/needs: \[preflight, bump\]/.test(arm), 'it needs only the preflight and the bump', 'it waits for more than the preflight and the bump');
 check(/sha: \$\{\{ needs\.bump\.outputs\.sha \}\}/.test(arm), 'it builds the bump commit', 'it does not build the bump commit');
-check(/contents: write/.test(arm), 'it grants the one scope desktop.yml writes with', 'it lacks contents: write, so the run would fail at startup');
+check(/contents: read/.test(arm) && !/contents: write/.test(arm), 'the build arm is contents: read', 'the build arm holds a write scope');
 check(/kind != 'server'/.test(arm), 'a server-only release skips it', 'a server-only release would build desktop apps');
 for (const job of ['serve-prod', 'serve-dev', 'shipped', 'notes', 'web-hashes', 'android', 'ios']) {
   const b = jobBlock(release, job);
   const needs = (b.match(/^\s+needs: .*$/m) || [''])[0];
   check(b !== '' && !/desktop/.test(needs), `${job} does not wait for desktop`, `${job} waits for desktop (or is gone): a red desktop leg would hold it`);
 }
+
+console.log('the attach jobs publish last, after the estate the build points at:');
+const needsOf = (b) => (b.match(/^\s+needs: .*$/m) || [''])[0];
+const stable = jobBlock(release, 'desktop-attach-stable');
+const dev = jobBlock(release, 'desktop-attach-dev');
+check(stable !== '' && dev !== '', 'release.yml has both attach jobs', 'an attach job is missing: some installers are never attached');
+check(/needs: \[preflight, desktop, serve-prod\]/.test(stable), 'a stable waits for the build AND serve-prod', `a stable's needs are '${needsOf(stable).trim()}': a client could be published before production took it`);
+check(/kind == 'stable'/.test(stable), 'the stable job is the stable only', 'the stable job is not limited to a stable');
+check(/needs: \[preflight, desktop, serve-dev\]/.test(dev), 'an alpha waits for the build AND serve-dev', `an alpha's needs are '${needsOf(dev).trim()}'`);
+check(/kind == 'prerelease'/.test(dev), 'the dev job is the pre-release only', 'the dev job is not limited to a pre-release');
+for (const [n, b] of [['stable', stable], ['dev', dev]]) {
+  check(!/always\(\)|\.result/.test(b), `${n}: a plain success dependency, no always()`, `${n}: always() or a result test turns the gate into a formality`);
+  check(/contents: write/.test(b) && /attach-desktop/.test(b), `${n}: the only job with contents: write, via the composite action`, `${n}: lacks contents: write or the attach action`);
+  check(/persist-credentials: false/.test(b), `${n}: checkout persists no credential`, `${n}: checkout persists the token`);
+}
+const action = strip(read('.github/actions/attach-desktop/action.yml'));
+check(/gh release upload/.test(action) && /pattern: desktop-\*/.test(action), 'the action uploads the desktop artefacts', 'the attach action uploads nothing');
 
 if (failures > 0) {
   console.log(`\n${failures} failure(s)`);
