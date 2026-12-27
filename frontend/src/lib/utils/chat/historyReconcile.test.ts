@@ -1619,6 +1619,60 @@ describe('a member that holds nothing we lack - the walk is driven by its ANSWER
     expect(holdsUnrepairedProof(OTHER)).toBe(false);
   });
 
+  it('an ask for an unreadable frame is not absorbed by the window of a PLAIN ask on the same group', async () => {
+    // Read FAIL 2026-11-17: an exchange about another gap answered "have I already asked", and every
+    // later lost frame logged "not asking again" while the holder was never asked.
+    const mls = elections({ target: W3 }, { target: W1 });
+    const now = Date.now();
+    await reconcileGroup(mls, GROUP, log, now);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: false });
+
+    await raiseReconcile(mls, GROUP, log);
+
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: true });
+  });
+
+  it('absorbs a plain ask into the window of an ask for an unreadable frame, and a second such ask too', async () => {
+    const mls = elections({ target: W3 }, { target: W1 });
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+
+    expect(await reconcileGroup(mls, GROUP, log, Date.now() + 1)).toBe(false);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('plain, then proof, then proof again: the third ask is absorbed (the proof window REPLACES the plain one)', async () => {
+    const mls = elections({ target: W3 }, { target: W1 });
+    const now = Date.now();
+    await reconcileGroup(mls, GROUP, log, now);
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+
+    expect(await reconcileGroup(mls, GROUP, log, Date.now() + 1)).toBe(false);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('a plain ask that FAILS does not delete the window of the proof ask that replaced it', async () => {
+    let failPlain!: (e: Error) => void;
+    const plainFails = new Promise<never>((_, reject) => (failPlain = reject));
+    const mls = elections({ target: W3 });
+    mls.sendHistoryRequest
+      .mockImplementationOnce(() => plainFails)
+      .mockResolvedValue({ target: W1 });
+
+    const plain = reconcileGroup(mls, GROUP, log, Date.now());
+    await flushMacrotask();
+    await raiseReconcile(mls, GROUP, log); // proof ask replaces the plain window
+    failPlain(new Error('offline'));
+    await plain;
+
+    // The proof window is still the one standing: a further proof ask is absorbed.
+    const before = mls.sendHistoryRequest.mock.calls.length;
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest.mock.calls.length).toBe(before);
+  });
+
   it('excludes the member that answered and elects another AT ONCE - no further edge needed', async () => {
     const mls = elections({ target: W3 }, { target: W1 });
     await raiseReconcile(mls, GROUP, log);

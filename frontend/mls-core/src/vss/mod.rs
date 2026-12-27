@@ -18,6 +18,7 @@ pub mod codec;
 pub mod dossier;
 pub mod keys;
 pub mod notes;
+pub mod pairing;
 pub mod pcstore;
 pub mod referent;
 pub mod work;
@@ -30,6 +31,8 @@ mod life_vectors;
 mod notes_tests;
 #[cfg(test)]
 mod notes_vectors;
+#[cfg(test)]
+mod pairing_tests;
 #[cfg(test)]
 mod referent_tests;
 #[cfg(test)]
