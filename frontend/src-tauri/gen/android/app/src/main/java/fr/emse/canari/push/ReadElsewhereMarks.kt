@@ -305,7 +305,8 @@ class ReadElsewhereMarks<M>(
      * 2). The banner is cancelled when nothing UNREAD is left (an own answer alone counts as empty),
      * else [repost] rebuilds it with the lines that stay and returns what it posted (null: it could not, and the banner is left as it was). All in
      * one critical section with the record. (A quick reply whose handler still runs learned of the
-     * delivery earlier, at the send, through [AwaitedReplies].) A peer line the conversation's mark
+     * delivery earlier, at the send, through [AwaitedReplies].) A reaction line is never unread (its
+     * clock is the reactor's, no mark weighs it) and is dropped with the covered peer lines. A peer line the conversation's mark
      * ALREADY covers - a read that came while the reply was queued - goes with it: it was read, and a
      * re-post must not show it again - unless an answer ("Vous") stays, which keeps the history it
      * was answered under, as [answerReply] drew it. With nothing unread left, a banner the
@@ -333,11 +334,11 @@ class ReadElsewhereMarks<M>(
         val answered = rest.any { lineOf(it).own }
         val kept = rest.filter {
             val line = lineOf(it)
-            answered || line.own || line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt)
+            answered || line.own || line.pendingReply || (!line.reaction && !coversLocked(conversationId, line.sentAt, line.serverAt))
         }
         val unread = kept.any {
             val line = lineOf(it)
-            !line.own && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
+            !line.own && !line.reaction && (line.pendingReply || !coversLocked(conversationId, line.sentAt, line.serverAt))
         }
         if (!unread) {
             return@synchronized if (cancelUnlessHeldLocked(conversationId, banner, kept, holds, repost, cancel)) {

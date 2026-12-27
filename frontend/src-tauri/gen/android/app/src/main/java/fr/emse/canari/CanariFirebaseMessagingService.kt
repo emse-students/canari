@@ -1219,11 +1219,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         style.isGroupConversation = previous.isGroupConversation
                         left.forEach { style.addMessage(it) }
                         // The newest MESSAGE line: a reaction's instants are the reactor's clock, no read mark.
-                        val newest = (left.lastOrNull { !it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) } ?: left.last()).extras
+                        val newest = left.lastOrNull { !it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) }?.extras
                         repostBanner(
                             context, manager, groupId, notifId, existing, style,
-                            sentAt = newest.getLong(LINE_SENT_AT, 0L),
-                            serverAt = newest.getLong(LINE_SERVER_AT, 0L),
+                            sentAt = newest?.getLong(LINE_SENT_AT, 0L) ?: 0L,
+                            serverAt = newest?.getLong(LINE_SERVER_AT, 0L) ?: 0L,
                         )
                         false
                     }
@@ -4803,7 +4803,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 held
                     ?.messages
                     ?.filter { SupersededLines.kept(it.timestamp, replaces, alsoSupersedes) }
-                    ?.takeLast(MAX_NOTIF_MESSAGES - 1)
+                    ?.let { ReactionBanner.bounded(it, MAX_NOTIF_MESSAGES - 1) { m -> m.extras.getBoolean(ReactionBanner.LINE_REACTION, false) } }
                     ?.forEach { style.addMessage(it) }
                 // A REPLACING LINE TAKES THE PLACE OF THE LINE IT REPLACES ([SupersededLines.insertionIndex]):
                 // appended, a replayed message read as newer than the lines that came after it.
@@ -5106,7 +5106,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val messageLines = style.messages.filterNot { it.extras.getBoolean(ReactionBanner.LINE_REACTION, false) }
                 val reactionSentAt = messageLines.maxOfOrNull { it.extras.getLong(LINE_SENT_AT, 0L) } ?: 0L
                 val reactionServerAt = messageLines.maxOfOrNull { it.extras.getLong(LINE_SERVER_AT, 0L) } ?: 0L
-                if (quickActions && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
+                // A banner holding no message line (reactions only) offers neither action: nothing to answer or acknowledge.
+                if (quickActions && joinsBundle && groupId.isNotEmpty() && !groupId.startsWith("channel_")) {
                     // NO SUGGESTED ANSWER TO A PLACEHOLDER: the chips would answer "Nouveau message",
                     // a sentence this device wrote ([PlaceholderReplies]). Reply and mark-read stay.
                     val replies = PlaceholderReplies.of(newestIsPlaceholder(style.messages))
@@ -5122,7 +5123,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     )
                     notifBuilder.addAction(buildReplyAction(this, res, groupId, notifId, actionSentAt, actionServerAt, replies.generatedReplies))
                     notifBuilder.addAction(buildMarkReadAction(this, res, groupId, notifId, actionSentAt, actionServerAt))
-                } else if (quickActions && ChannelReadMark.offered(groupId, if (reaction) reactionSentAt else sentAt, showsMessage)) {
+                } else if (quickActions && joinsBundle && ChannelReadMark.offered(groupId, if (reaction) reactionSentAt else sentAt, showsMessage)) {
                     // A SALON offers "Mark as read" ONLY: its read state is a server row the receiver
                     // reaches with one PushSecret call. Reply stays off - the send is end-to-end
                     // encrypted under a Graine session the broadcast receiver cannot seal. And only on a

@@ -983,6 +983,23 @@ class ReadElsewhereMarksTest {
         assertEquals(listOf(1001), cancelled)
     }
 
+    // A delivery weighs a reaction like a read does: never unread. [m1 covered, reaction, r0] -> r0
+    // delivered leaves no unread message, so the banner goes.
+    @Test
+    fun `a delivery with only a covered message and a reaction left cancels the banner`() {
+        val marks = marks()
+        val r0 = Msg(null, null, pendingReply = true, replyId = "r0")
+        val reaction = Msg(sentAt = 9_999L, serverAt = 0L, reaction = true)
+        marks.remember("g1", Banner(1001, "messages", listOf(m1, reaction, r0)))
+        marks.record("g1", Read(2_000L, serverClock = true))
+        val cancelled = mutableListOf<Int>()
+        assertEquals(
+            Delivery.CANCELLED,
+            marks.replyDelivered("g1", "r0", shade = { null }, cancel = { cancelled += it }, holds = notHeld) { _, _ -> throw AssertionError("nothing unread: not re-posted") },
+        )
+        assertEquals(listOf(1001), cancelled)
+    }
+
     // The reaction does not keep a conversation unread, and does not hide a message that is.
     @Test
     fun `a reaction line never keeps a read banner up, an unread message line still does`() {

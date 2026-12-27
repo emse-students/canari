@@ -50,6 +50,20 @@ object ReactionBanner {
      */
     fun carriesMessage(reactionFlags: List<Boolean>): Boolean = reactionFlags.isEmpty() || reactionFlags.any { !it }
 
+    /**
+     * The history re-injected under a size bound: REACTION lines are dropped first (oldest first) so a
+     * reaction never evicts an unread message line; only when no reaction is left to drop does the
+     * oldest message line go. Order is kept.
+     */
+    fun <T> bounded(lines: List<T>, max: Int, isReaction: (T) -> Boolean): List<T> {
+        var excess = lines.size - max
+        if (excess <= 0) return lines
+        val dropReactions = lines.filter(isReaction).take(excess).toHashSet()
+        excess -= dropReactions.size
+        val rest = lines.filterNot { it in dropReactions }
+        return if (excess > 0) rest.drop(excess) else rest
+    }
+
     /** One notification of the shade as the badge sees it. */
     data class Shown(val id: Int, val channel: String?, val reactionFlags: List<Boolean>)
 
