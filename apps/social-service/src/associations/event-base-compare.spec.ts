@@ -1,3 +1,4 @@
+import type { AssociationCalendarEvent } from './entities/association-calendar-event.entity';
 import { minute, staleEventFields } from './event-base-compare';
 
 const ev = {
@@ -5,7 +6,7 @@ const ev = {
   description: 'Desc',
   startsAt: new Date('2027-01-10T18:00:30Z'),
   endsAt: null,
-  kind: 'party',
+  kind: 'party' as AssociationCalendarEvent['kind'],
 };
 
 describe('staleEventFields', () => {
