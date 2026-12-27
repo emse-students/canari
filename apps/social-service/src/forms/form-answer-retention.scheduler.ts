@@ -26,6 +26,20 @@ const TAG = '[FORM_ANSWER_GC]';
 export const FORM_CLOSED_AT_SQL = `LEAST(f."closedAt", f."deletedAt")`;
 
 /**
+ * A PAID ANSWER WHOSE ACCOUNTING WRITE NEVER LANDED, as SQL over `submissions` `s` and `forms` `f`:
+ * the form belongs to an association, money was taken (`totalPaid` > 0, a paid status) and the claim
+ * flag of the `purchase_records` write is NULL (`purchaseRecordedAt`, or `balanceRecordedAt` once
+ * the balance is paid). Migration 084 backfilled the flag on every paid row, so a NULL is a write
+ * that failed and was released for the next replay: the answer is then the ONLY record of that
+ * amount and is kept, and the run logs it at WARN for someone to replay.
+ */
+export const FORM_ANSWER_UNRECORDED_SQL = `(
+  f."associationId" IS NOT NULL AND s."totalPaid" > 0
+  AND s."paymentStatus" IN ('paid', 'paid_deposit', 'paid_over_capacity')
+  AND (s."purchaseRecordedAt" IS NULL
+       OR (s."balancePaidAt" IS NOT NULL AND s."balanceRecordedAt" IS NULL)))`;
+
+/**
  * THE ANSWERS WHOSE MONEY IS STILL OWED OR MOVING, as SQL over `submissions` aliased `s`: never
  * purged, whatever the form's age, because the answer is what a payment, a refund or a callback
  * still reads. A row is KEPT while any of these holds:
@@ -42,7 +56,8 @@ export const FORM_ANSWER_MONEY_OPEN_SQL = `(
   s."paymentStatus" IN ('paid_over_capacity', 'pending', 'payment_due', 'pending_cash')
   OR (s."paymentStatus" = 'paid_deposit' AND s."balancePaidAt" IS NULL)
   OR (s."balanceRequestedAt" IS NOT NULL AND s."balancePaidAt" IS NULL)
-  OR s."cashSwitchClaimId" IS NOT NULL)`;
+  OR s."cashSwitchClaimId" IS NOT NULL
+  OR ${FORM_ANSWER_UNRECORDED_SQL})`;
 
 /** What one run did, returned for the specs and summarised in the log. */
 export interface FormAnswerPurgeReport {
@@ -56,6 +71,8 @@ export interface FormAnswerPurgeReport {
   heldAnswers: number;
   /** Submissions deleted, per form id (a form id names no person). */
   byForm: Record<string, number>;
+  /** Answers kept because their accounting write never landed (`FORM_ANSWER_UNRECORDED_SQL`), per form. */
+  stuck: Record<string, number>;
 }
 
 /**
@@ -125,6 +142,7 @@ export class FormAnswerRetentionScheduler {
       respondents: 0,
       heldAnswers: 0,
       byForm: {},
+      stuck: {},
     };
 
     for (;;) {
@@ -134,9 +152,12 @@ export class FormAnswerRetentionScheduler {
           `WITH gone AS (
              DELETE FROM submissions
               WHERE id IN (
+                -- The forms join is not locked: only the answers are, and a form's end moves one way.
                 SELECT s.id FROM submissions s JOIN forms f ON f.id = s."formId"
                  WHERE ${FORM_CLOSED_AT_SQL} <= $1::timestamptz - make_interval(hours => 24 * $2::int)
                    AND NOT ${FORM_ANSWER_MONEY_OPEN_SQL}
+                   -- A refund opened after this read but before the DELETE is not seen: its own lock
+                   -- on the answer (refunds.service) is what orders it, and a pending one is re-read next run.
                    AND NOT EXISTS (
                      SELECT 1 FROM purchase_records pr JOIN lydia_refunds r ON r."purchaseRecordId" = pr.id
                       WHERE pr."submissionId" = s.id AND r.status = 'pending')
@@ -168,6 +189,21 @@ export class FormAnswerRetentionScheduler {
       [now.toISOString(), FORM_ANSWER_RETENTION_DAYS]
     );
     report.respondents = respondents ?? 0;
+
+    const stuck = (await this.formRepo.query(
+      `SELECT s."formId", count(*)::int AS n FROM submissions s JOIN forms f ON f.id = s."formId"
+        WHERE ${FORM_CLOSED_AT_SQL} <= $1::timestamptz - make_interval(hours => 24 * $2::int)
+          AND ${FORM_ANSWER_UNRECORDED_SQL}
+        GROUP BY s."formId"`,
+      [now.toISOString(), FORM_ANSWER_RETENTION_DAYS]
+    )) as Array<{ formId: string; n: number }>;
+    for (const row of stuck) report.stuck[row.formId] = row.n;
+    if (stuck.length > 0) {
+      this.logger.warn(
+        `${TAG} KEPT past the window: paid answers whose purchase record was never written ` +
+          `(a stuck accounting write to replay), per form ${stuck.map((r) => `${r.formId}:${r.n}`).join(',')}`
+      );
+    }
 
     // An anonymous form's answers still waiting for their batch carry the same personal data (the
     // answers, the respondent snapshot) and the privacy page promises the same erasure.

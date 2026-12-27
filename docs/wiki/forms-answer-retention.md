@@ -33,7 +33,7 @@ into accounting rows; no migration is needed. ## What is never purged while it i
 
 An answer is skipped, however old its form, while its status is `pending`, `payment_due`,
 `pending_cash` or `paid_over_capacity`, while it is a `paid_deposit` with no `balancePaidAt` or has an
-open balance request, while a switch to cash holds it (`cashSwitchClaimId`), or while a refund of
+open balance request, while a PAID answer's accounting write never landed (`FORM_ANSWER_UNRECORDED_SQL`: an association's form, `totalPaid` > 0, a paid status, `purchaseRecordedAt` NULL - or `balanceRecordedAt` NULL once the balance is paid; migration 084 backfilled the flag, so a NULL is a failed `purchase_records` write and the answer is the only record of the amount; the run logs it at WARN per form for someone to replay), while a switch to cash holds it (`cashSwitchClaimId`), or while a refund of
 one of its payments is pending. Candidates are locked `FOR UPDATE SKIP LOCKED`, so a refund or a
 callback holding the row is never deleted under it. The flag that stops overlap is per process; with
 replicas two runs divide the rows through the lock.
@@ -43,7 +43,7 @@ replicas two runs divide the rows through the lock.
 - The accounting scope survives: `purchaseIdsTakenBy` (`payment-delegation.util.ts`) also matches the
   record's own `lydiaVendorToken` (migration 169), not only the answer's.
 - A refund of such a payment is refused with `LYDIA_REFUND_NOT_REFUNDABLE`, reason `answer-erased`
-  (the refund screen and the privacy page say so).
+  (the refund screen and the privacy page say so). `answer-erased` is an INFERENCE from the form's end being past the window, not a proof that this answer was purged (a record with no answer link on such a form reads the same).
 - A tier tag whose `metadata.submissionId` names an erased answer reads "the form answer that
   granted its tag was erased" in the closing check, never "another form answer".
  Consequence: a payment older than a year past its form's close can no longer be

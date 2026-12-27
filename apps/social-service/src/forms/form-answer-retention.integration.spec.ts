@@ -10,6 +10,7 @@
  * Everything happens in a throwaway schema, dropped at the end.
  */
 import { Client } from 'pg';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { DataSource } from 'typeorm';
 import { Form } from './entities/form.entity';
 import { Submission } from './entities/submission.entity';
@@ -76,11 +77,14 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
     );
   });
 
-  async function form(n: number, o: { closedAt?: Date | null; deletedAt?: Date | null } = {}) {
+  async function form(
+    n: number,
+    o: { closedAt?: Date | null; deletedAt?: Date | null; associationId?: string } = {}
+  ) {
     await q(
-      `INSERT INTO forms (id, title, "ownerId", status, "closedAt", "deletedAt", items)
-       VALUES ($1, $2, 'owner', 'published', $3, $4, '[]')`,
-      [id(n), `Form ${n}`, o.closedAt ?? null, o.deletedAt ?? null]
+      `INSERT INTO forms (id, title, "ownerId", status, "closedAt", "deletedAt", items, "associationId")
+       VALUES ($1, $2, 'owner', 'published', $3, $4, '[]', $5)`,
+      [id(n), `Form ${n}`, o.closedAt ?? null, o.deletedAt ?? null, o.associationId ?? null]
     );
   }
 
@@ -91,6 +95,8 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
        VALUES ($1, $2, 'someone', '{"q":"secret"}', 1200, $3)`,
       [id(sub), id(n), status]
     );
+    // The accounting write landed (its claim flag), as on every row since migration 084.
+    await q(`UPDATE submissions SET "purchaseRecordedAt" = NOW() WHERE id = $1`, [id(sub)]);
     if (extra) await q(`UPDATE submissions SET ${extra} WHERE id = $1`, [id(sub)]);
     await q(
       `INSERT INTO purchase_records (id, "userId", source, "formId", "submissionId", "amountCents",
@@ -124,6 +130,7 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
       respondents: 0,
       heldAnswers: 0,
       byForm: { [id(1)]: 1 },
+      stuck: {},
     });
   });
 
@@ -214,6 +221,7 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
       respondents: 0,
       heldAnswers: 0,
       byForm: {},
+      stuck: {},
     });
   });
 
@@ -267,6 +275,44 @@ maybe('the one-year erasure of a closed form answers against PostgreSQL', () => 
       }
       await scheduler.purgeOnce(NOW);
       expect(await submissions()).toEqual([]);
+    });
+  });
+
+  describe('a paid answer whose purchase record was never written is kept and reported', () => {
+    it.each([
+      ['paid, record never written', 'paid', `"purchaseRecordedAt" = NULL`],
+      [
+        'paid_over_capacity, record never written',
+        'paid_over_capacity',
+        `"purchaseRecordedAt" = NULL`,
+      ],
+      [
+        'a deposit plan, balance paid but never recorded',
+        'paid',
+        `"balancePaidAt" = NOW(), "balanceRecordedAt" = NULL`,
+      ],
+    ])('keeps %s', async (_label, status, extra) => {
+      await form(1, { closedAt: ago(400), associationId: id(99) });
+      await answered(1, 11, status, extra);
+      await answered(1, 12, 'paid');
+
+      const report = await scheduler.purgeOnce(NOW);
+
+      expect(await submissions()).toEqual([id(11)]);
+      expect(report.stuck).toEqual({ [id(1)]: 1 });
+      expect(takeLogged('warn', /KEPT past the window/)).toBeDefined();
+    });
+
+    it('does not apply to a form with no association, nor to a free answer', async () => {
+      await form(1, { closedAt: ago(400) });
+      await answered(1, 11, 'paid', `"purchaseRecordedAt" = NULL`);
+      await form(2, { closedAt: ago(400), associationId: id(99) });
+      await answered(2, 12, 'free', `"purchaseRecordedAt" = NULL, "totalPaid" = 0`);
+
+      const report = await scheduler.purgeOnce(NOW);
+
+      expect(await submissions()).toEqual([]);
+      expect(report.stuck).toEqual({});
     });
   });
 

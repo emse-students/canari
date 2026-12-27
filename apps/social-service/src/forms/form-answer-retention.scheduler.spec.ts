@@ -20,6 +20,7 @@ function world(batches: string[][]) {
       return Promise.resolve((pending.shift() ?? []).map((id) => ({ id, formId: `form-${id}` })));
     if (sql.startsWith('UPDATE purchase_records'))
       return Promise.resolve([[], (params[0] as string[]).length]);
+    if (sql.includes('GROUP BY s."formId"')) return Promise.resolve([{ formId: 'form-x', n: 2 }]);
     if (sql.startsWith('DELETE FROM form_respondents')) return Promise.resolve([[], 2]);
     if (sql.startsWith('DELETE FROM form_answers_held')) return Promise.resolve([[], 4]);
     return Promise.reject(new Error(`unexpected query ${sql}`));
@@ -48,10 +49,12 @@ describe('FormAnswerRetentionScheduler', () => {
       respondents: 2,
       heldAnswers: 4,
       byForm: { 'form-a': 1, 'form-b': 1, 'form-c': 1 },
+      stuck: { 'form-x': 2 },
     });
     // Money owed or moving is excluded and the candidates are locked, in the very statement.
     expect(deletesSql(queries)).toContain('SKIP LOCKED');
     expect(deletesSql(queries)).toContain('paid_over_capacity');
+    expect(deletesSql(queries)).toContain('purchaseRecordedAt');
     const deletes = queries.filter((q) => q.sql.includes('FROM gone'));
     expect(deletes).toHaveLength(3);
     expect(deletes[0].params).toEqual([NOW.toISOString(), 365, 500]);
