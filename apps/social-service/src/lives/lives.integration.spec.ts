@@ -134,6 +134,11 @@ const ENDED_BY_ASSOCIATION = readFileSync(
   join(__dirname, '..', 'migrations', '194_live_ended_by_its_association.sql'),
   'utf8'
 );
+/** Migration 258: the report's carried text, read by the reported-line queries. */
+const REPORT_CARRIED_TEXT = readFileSync(
+  join(__dirname, '..', 'migrations', '258_community_nickname_revision_and_report_carry.sql'),
+  'utf8'
+);
 const LIVE_REPLAYS = readFileSync(
   join(__dirname, '..', 'migrations', '156_live_replays.sql'),
   'utf8'
@@ -566,6 +571,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(CHAT_REPLAY);
     await q(ENDED_BY_ASSOCIATION);
     await q(ENDED_BY_ASSOCIATION);
+    await q(`CREATE TABLE IF NOT EXISTS channel_members ("nicknameSetAt" timestamptz)`);
+    await q(REPORT_CARRIED_TEXT);
     process.env.LIVE_ENABLED = 'true';
     process.env[LIVE_KEY_ENCRYPTION_SECRET_ENV] = KEY_SECRET;
   });

@@ -5,6 +5,7 @@
    * unhandled `AbortError` when happy-dom cancels its animation at close, which a test of the PANEL's
    * own wiring (what it sends with the report) has no reason to exercise.
    */
+  import Button from '$lib/components/ui/Button.svelte';
   import type { ReportReason } from '$lib/moderation/reasons';
 
   let {
@@ -20,5 +21,5 @@
 
 {#if open}
   <p data-stub-report-preview>{targetPreview}</p>
-  <button data-stub-report-submit onclick={() => onSubmit('harassment')}>submit</button>
+  <Button data-stub-report-submit onclick={() => onSubmit('harassment')}>submit</Button>
 {/if}
