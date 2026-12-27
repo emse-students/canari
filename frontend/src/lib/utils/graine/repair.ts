@@ -215,6 +215,14 @@ const historyUnanswerableAt = new Map<string, number>();
  * blank (`docs/wiki/protocols/channel-encryption.md`, WP-33). The want stays in {@link wants}; only
  * the sending waits, and what ends the wait is presence, not a clock.
  */
+/**
+ * What this session has already SAID about ours-offline, so a sibling closed most of the time does
+ * not re-log it at every flush and every decode: a key group (own device offline) and a session id
+ * (no reachable holder). Memory only, cleared with the rest of the repair state.
+ */
+const saidOwnOffline = new Set<string>();
+const saidNoHolder = new Set<string>();
+
 const parked = new Map<string, { sessions: Map<string, string[]>; cancel: () => void }>();
 
 /** Communities whose history request waits for a member to come online, with that waiter's cancel. */
@@ -618,11 +626,13 @@ async function resolveRepairTargets(
   const answering = await answeringDevicesOn(groupId, devices, label);
   const { userId } = requireGraineRuntime('cannot ask for a missing seed');
   const ownOnGroup = await ownDevicesOnTheGroup(scope);
-  const ownOtherDevices = ownDeviceReachable(ownOnGroup, answering, userId);
-  if (ownOnGroup && !ownOtherDevices) {
+  const verdict = ownDeviceReachable(ownOnGroup, devices, userId, mlsService.getDeviceId());
+  const ownOtherDevices = verdict.reachable;
+  if (ownOnGroup && !ownOtherDevices && !saidOwnOffline.has(groupId)) {
+    saidOwnOffline.add(groupId);
     console.info(
-      `[GRAINE] our other device(s) sit on the key group of ${label} but none is online - not ` +
-        `electing ourselves, a request to them would reach nobody`
+      `[GRAINE] our other device(s) sit on the key group of ${label} but none is online (${verdict.why}) ` +
+        `- not electing ourselves, a request to them would reach nobody`
     );
   }
   return {
@@ -638,24 +648,39 @@ async function resolveRepairTargets(
 
 /**
  * Whether a request addressed to ourselves reaches anybody: another device of ours is on the group
- * (`ownOnGroup`, the server's delivery rows) AND presence says one of them is online.
+ * (`ownOnGroup`, the server's delivery rows) AND the roster's per-device presence says one of them
+ * is online.
  *
  * The delivery rows say a device JOINED, never that it is awake, and our own user is always "online"
  * through THIS device, so the election's user-level presence cannot tell. A request sent to our
  * other device while it is closed is a transport frame nobody receives, and electing ourselves for
- * it marked the session asked and skipped the other members, who hold the same seed. `answering`
- * names only OTHER devices of ours (this one is no leaf of the tree it is read from), so a named
- * device of ours is an online sibling. `null` is a server that did not say, and keeps the old
- * reading: reachable whenever one sits on the group.
+ * it marked the session asked and skipped the other members, who hold the same seed.
+ *
+ * **PRESENCE ALONE JUDGES OUR SIBLING, NEVER OUR LOCAL TREE.** A sibling that just joined, or whose
+ * commit this device has not processed yet, is not a leaf of our copy of the tree, and reading that
+ * as "offline" would end a solo-user community on `exhausted` where the old code asked it. The
+ * delivery rows already vouch that it is on the group. `onlineDevices === null` is a server that did
+ * not say, and keeps the old reading: reachable whenever one sits on the group.
+ *
+ * @returns the verdict and the case that decided it, for the one line the caller says.
  */
 export function ownDeviceReachable(
   ownOnGroup: boolean,
-  answering: ReadonlyMap<string, string[]> | null,
-  userId: string
-): boolean {
-  if (!ownOnGroup) return false;
-  if (answering === null) return true;
-  return (answering.get(userId.toLowerCase())?.length ?? 0) > 0;
+  onlineDevices: ReadonlyMap<string, string[]> | null,
+  userId: string,
+  selfDeviceId: string
+): {
+  reachable: boolean;
+  why: 'not-on-group' | 'no-presence' | 'sibling-online' | 'sibling-offline';
+} {
+  if (!ownOnGroup) return { reachable: false, why: 'not-on-group' };
+  if (onlineDevices === null) return { reachable: true, why: 'no-presence' };
+  const siblings = (onlineDevices.get(userId.toLowerCase()) ?? []).filter(
+    (d) => d !== selfDeviceId
+  );
+  return siblings.length > 0
+    ? { reachable: true, why: 'sibling-online' }
+    : { reachable: false, why: 'sibling-offline' };
 }
 
 /**
@@ -1048,18 +1073,21 @@ async function requestSeedsForChannel(
       // That is the walk TERMINATING on a proof, so the want is dropped rather than left to be
       // retried for ever - and it is said once, here, rather than discovered as a permanently blank
       // message every time the salon is opened.
-      console.warn(
-        `[GRAINE] session ${sessionId} of channel ${channelId.slice(0, 8)} has no reachable holder - ` +
-          `its sender ${senderId} is gone or does not hold it, and every other member has declined` +
-          // WHICH EXHAUSTION THIS IS. "Nobody left to ask" and "we have no second device and the
-          // community has no second member" are different situations with the same silence, and only
-          // the first is the walk terminating on a proof.
-          (ownOtherDevices
-            ? ', our own other device(s) included'
-            : ownDevicesOffline
-              ? ' (our other device is offline - asked again at the next start)'
-              : ' (we have no other device)')
-      );
+      const firstTime = !saidNoHolder.has(sessionId);
+      saidNoHolder.add(sessionId);
+      if (firstTime)
+        console.warn(
+          `[GRAINE] session ${sessionId} of channel ${channelId.slice(0, 8)} has no reachable holder - ` +
+            `its sender ${senderId} is gone or does not hold it, and every other member has declined` +
+            // WHICH EXHAUSTION THIS IS. "Nobody left to ask" and "we have no second device and the
+            // community has no second member" are different situations with the same silence, and only
+            // the first is the walk terminating on a proof.
+            (ownOtherDevices
+              ? ', our own other device(s) included'
+              : ownDevicesOffline
+                ? ' (our other device is offline - asked again when the row is next decoded)'
+                : ' (we have no other device)')
+        );
       forgetAskedSession(sessionId, 'no-holder');
       continue;
     }
@@ -2099,6 +2127,8 @@ export function releaseRequestsHeldForKeyGroup(groupId: string, rejoinedWorkspac
 /** Test seam: drops every in-memory trace of what has been asked. */
 export function resetGraineRepairState(): void {
   resetStateAsks();
+  saidOwnOffline.clear();
+  saidNoHolder.clear();
   asked.clear();
   handedToLeader.clear();
   handoverLanes.clear();
