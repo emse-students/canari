@@ -294,10 +294,9 @@ maybe('the community moderation journal against PostgreSQL (migration 257)', () 
     );
   });
 
-  it('the global journal serves a community row to nobody: not its actor, not the platform admin', async () => {
+  it('the global journal serves a community row to no one, the platform admin included (the actor and peer reads share the same filter, pinned in moderation-journal.spec)', async () => {
     const sent = await send(ALICE);
     await channels.deleteChannelMessage(SALON, sent.id, MOD);
-    expect(await readJournal(ds, { userId: MOD, isGlobalAdmin: false }, page)).toEqual([]);
     expect(await readJournal(ds, { userId: 'platform-admin', isGlobalAdmin: true }, page)).toEqual(
       []
     );
