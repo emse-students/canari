@@ -30,6 +30,75 @@ export const DEVICE_CLASSES = [
 ] as const;
 export type DeviceClass = (typeof DEVICE_CLASSES)[number];
 
+/** The summary of how a mouse moved, bounded field by field (`pointer-signals.ts`). */
+export class PointerSignalsDto {
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  presses!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  moves!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(60000)
+  holdMedianMs!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  instantHolds!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  pressureHalf!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  samplesPerEvent100!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(20000)
+  mouseHz!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(20000)
+  eventHz!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  segments!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  straightMedian100!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  peakMedianPct!: number;
+
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  maxAvgMedian10!: number;
+
+  /** -1 when the page was zoomed or scaled, where a fractional coordinate means nothing. */
+  @IsInt()
+  @Min(-1)
+  @Max(100)
+  fractionalPct!: number;
+}
+
 /** One timed dig / flag action from the client move log. */
 export class MinesweeperMoveDto {
   @IsIn(['reveal', 'flag'])
@@ -118,4 +187,14 @@ export class SubmitMinesweeperDto {
   @IsOptional()
   @IsIn(DEVICE_CLASSES)
   deviceClass?: DeviceClass;
+
+  /**
+   * How the mouse moved (`frontend/src/lib/minesweeper/pointerSignals.ts`): a summary of bounded integers the server
+   * reads in OBSERVE-ONLY mode (`pointer-signals.ts`), never a reason to refuse or mark a win. Absent from builds that
+   * predate it, and from games played with a finger.
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PointerSignalsDto)
+  pointerSignals?: PointerSignalsDto;
 }

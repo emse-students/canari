@@ -68,6 +68,7 @@ import {
   witnessedStart,
   type TimedMove,
 } from './minesweeper.timings';
+import { pointerTells, WARN_TELLS } from './pointer-signals';
 import { journalModerationAct } from '../moderation/moderation-journal';
 import {
   REJECTION_WINDOW_MS,
@@ -579,8 +580,15 @@ export class MinesweeperService {
     await this.keepReplay(score.id, dto.moves);
     // Announced on the end-of-game screen only (owner, 2026-12-15); never fails the win.
     const achievements = await this.achievements.judgeNewWin(userId, score.id);
+    const pointerTellList = pointerTells(dto.pointerSignals);
+    if (pointerTellList.length > 0) {
+      const line = `minesweeper pointer tells user=${userId} id=${challengeId} tells=${pointerTellList.join(',')} signals=${JSON.stringify(dto.pointerSignals)}`;
+      // Observe-only: it never changes the verdict, a moderator reads it (`pointer-signals.ts`).
+      if (pointerTellList.length >= WARN_TELLS) this.logger.warn(line);
+      else this.logger.log(line);
+    }
     this.logger.log(
-      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'}`
+      `minesweeper score ok user=${userId} id=${challengeId} scored=${durationMs} server=${serverDurationMs} claimed=${dto.claimedDurationMs} gap=${gapMs}ms moves=${moves.length} witnessed=${witnessed} pointer=${dto.pointerType ?? 'none'} device=${dto.deviceClass ?? 'none'} pointer_tells=${pointerTellList.length}`
     );
 
     const personalBestMs = previousBest
