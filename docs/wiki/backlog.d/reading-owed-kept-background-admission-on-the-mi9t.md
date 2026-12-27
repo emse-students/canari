@@ -1,6 +1,9 @@
 ## P2 - Reading owed - Android: the kept admission ends admitted, and a clean 3-push herd
 
-target: 1.12.4
+target: 1.12.6
+deferred: 2026-12-27 waits-on-entry:mls-background-admission-of-a-stranded-new-device.md: the admission end cannot be shown before the stale-base slice lands.
+
+_2026-12-27: moved to `1.12.6` by the lead: the admission end of the reading waits on the stale-base slice, which targets 1.12.6 (mls-background-admission-of-a-stranded-new-device.md). Not a regression._
 
 Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 

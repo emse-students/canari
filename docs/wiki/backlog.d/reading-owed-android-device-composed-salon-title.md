@@ -1,6 +1,9 @@
 ## P2 - Reading owed - the salon push named from the sealed copy on the phone (Android, and iOS since PR 4)
 
-target: 1.12.4
+target: 1.12.5
+deferred: 2026-12-27 access-missing: PUSH_DEVICE_COMPOSED_TITLES=1 is set in the dev host env file, which belongs to the deploy account and is not writable from the lead's account; the switch is moving to a GitHub variable in a separate pull request.
+
+_2026-12-27: moved to `1.12.5` by the lead: the reading needs `PUSH_DEVICE_COMPOSED_TITLES=1` in the dev host's env file, which the deploy account owns and the lead's account cannot write; the switch stays off on production meanwhile. Not a regression._
 
 reading-bucket: E
 reading-when: next-alpha

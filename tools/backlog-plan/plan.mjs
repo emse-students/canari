@@ -20,6 +20,12 @@
  * and the page lists them under one `### Readings owed` heading, an anchor that therefore never
  * moves, with or without a reading owed (it then reads "None owed").
  *
+ * A DEFERRAL IS MACHINE-READABLE (owner, 2026-12-27, "Autoriser un report motive"): a reading may
+ * target a later tier only with a `deferred: <date> <kind>: <why>` line, the kind one of
+ * `DEFER_KINDS` or `waits-on-entry:<file>.md` (that entry must exist and target no later than the
+ * reading). `--owed X` still lists only the readings targeting X, so a deferred reading never blocks
+ * the stable it was moved past, and gate 9 needs no change.
+ *
  * THE ORDER INSIDE A TIER. P1 first, then the entries with no severity (the chantiers, decisions and
  * questions the owner placed in the tier), then P2, then P3; inside a group the OLDEST first (the
  * owner's order of 2026-11-11), the age being the earliest `YYYY-MM-DD` in the title, else the first
@@ -73,6 +79,17 @@ export const READING_BUCKETS = 'CDEGHIT';
 export const READING_WHEN = ['now', 'next-alpha'];
 
 /**
+ * Why a reading may target a later tier than the earliest (owner, 2026-12-27, "Autoriser un report
+ * motive"): a closed set of blocker kinds, each written as a `deferred: <date> <kind>: <text>` line.
+ * `waits-on-entry:<file>.md` names a backlog entry that must still exist and target a version no
+ * later than the reading's own, so the wait cannot outlive what it waits on.
+ */
+export const DEFER_KINDS = ['hardware-absent', 'access-missing', 'owner-decision'];
+
+/** One `deferred:` line: date, kind (or `waits-on-entry:<file>.md`), then a reason of some substance. */
+const DEFERRED = /^deferred: (\d{4}-\d{2}-\d{2}) (hardware-absent|access-missing|owner-decision|waits-on-entry:([A-Za-z0-9._-]+\.md)): (.{15,})$/;
+
+/**
  * The most readings the backlog may hold. A RATCHET: a new reading raises it in the same pull
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
  * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken. Two
@@ -104,6 +121,28 @@ export function readTriage(lines) {
 }
 
 /**
+ * The `deferred:` lines of a fragment, parsed; an unparsable one is returned in `bad`.
+ * @param {string[]} lines the file's lines
+ * @returns {{ ok: Array<{date: string, kind: string, waitsOn: string|null, text: string}>, bad: string[] }}
+ */
+export function readDeferred(lines) {
+  const ok = [];
+  const bad = [];
+  // Only the header block counts: the lines glued to `target:` with no blank line between them. A
+  // `deferred:` quoted in prose, a procedure or a fenced block is text, not a deferral.
+  const at = lines.findIndex((x) => x.startsWith('target: '));
+  const header = [];
+  for (let i = at < 0 ? lines.length : at + 1; i < lines.length && lines[i].trim() !== ''; i++) header.push(lines[i]);
+  for (const l of header.filter((x) => x.startsWith('deferred:'))) {
+    const m = DEFERRED.exec(l.trim());
+    if (m && m[1] > new Date().toISOString().slice(0, 10)) bad.push(`${l.trim()} (dated in the future)`);
+    else if (m) ok.push({ date: m[1], kind: m[3] ? 'waits-on-entry' : m[2], waitsOn: m[3] ?? null, text: m[4] });
+    else bad.push(l.trim());
+  }
+  return { ok, bad };
+}
+
+/**
  * What is wrong with a reading's triage, one sentence each; empty when it is complete.
  * @param {{bucket: string, when: string, procedure: string}} t
  * @returns {string[]}
@@ -132,7 +171,7 @@ export function owedAgainst(entries, version) {
  * Reads every fragment of `backlog.d/` into what the plan needs. Never throws on a bad fragment:
  * the problem is returned, so `--check` and the CI test can name every one at once.
  * @param {string} root the repository root
- * @returns {{ entries: Array<{file: string, title: string, target: string|null, severity: string, date: string, reading: boolean}>, problems: string[] }}
+ * @returns {{ entries: Array<{file: string, title: string, target: string|null, severity: string, date: string, reading: boolean, deferred: Array<{date: string, kind: string, waitsOn: string|null, text: string}>}>, problems: string[] }}
  */
 export function collect(root = ROOT) {
   const dir = join(root, 'docs', 'wiki', 'backlog.d');
@@ -151,15 +190,32 @@ export function collect(root = ROOT) {
       target = null;
     }
     const reading = READING_TITLE.test(title);
-    if (reading && target && target !== TIERS[0]) {
-      problems.push(`${file}: a reading targets the earliest version, ${TIERS[0]}, not ${target}`);
+    const deferred = readDeferred(lines);
+    for (const b of deferred.bad) {
+      problems.push(`${file}: unreadable '${b.slice(0, 60)}': write 'deferred: YYYY-MM-DD <${DEFER_KINDS.join('|')}|waits-on-entry:<file>.md>: <why, at least 15 characters>'`);
+    }
+    if (reading && target && target !== TIERS[0] && !deferred.ok.length) {
+      problems.push(`${file}: a reading targets the earliest version, ${TIERS[0]}, not ${target}, unless it carries a 'deferred: <date> <blocker kind>: <why>' line (kinds: ${DEFER_KINDS.join(', ')}, waits-on-entry:<file>.md)`);
     }
     const triage = reading ? readTriage(lines) : null;
     if (reading) for (const p of triageProblems(triage)) problems.push(`${file}: ${p}`);
     const sev = /^P([123])\b/.exec(title);
     const date =
       /\d{4}-\d{2}-\d{2}/.exec(title)?.[0] ?? /\d{4}-\d{2}-\d{2}/.exec(lines.slice(1).join('\n'))?.[0] ?? '9999-99-99';
-    entries.push({ file, title, target, severity: sev ? `P${sev[1]}` : '-', date, reading, triage });
+    entries.push({ file, title, target, severity: sev ? `P${sev[1]}` : '-', date, reading, triage, deferred: deferred.ok });
+  }
+  // A wait on an entry is true only while that entry exists and is planned no later than the reading.
+  for (const e of entries) {
+    for (const d of e.deferred.filter((x) => x.waitsOn)) {
+      const w = entries.find((x) => x.file === d.waitsOn);
+      if (!w) problems.push(`${e.file}: waits-on-entry:${d.waitsOn}, which does not exist (it shipped or was deleted: take the reading)`);
+      else if (w.file === e.file) problems.push(`${e.file}: waits-on-entry names itself`);
+      else if (w.reading) problems.push(`${e.file}: waits-on-entry:${d.waitsOn} is itself a reading, not a blocker`);
+      else if (w.deferred.length) problems.push(`${e.file}: waits-on-entry:${d.waitsOn} is itself deferred, a chain with no real blocker`);
+      else if (!w.target || !e.target || TIERS.indexOf(w.target) > TIERS.indexOf(e.target)) {
+        problems.push(`${e.file}: waits-on-entry:${d.waitsOn} targets ${w.target}, later than the reading's ${e.target}`);
+      }
+    }
   }
   for (const t of TIERS) if (!VERSION.test(t)) problems.push(`TIERS holds '${t}', which is not a version number`);
   return { entries, problems };
@@ -193,8 +249,8 @@ export function render(entries, stamp = '') {
     '[roadmap](roadmap.md).',
     '',
     `Order inside a version: P1, then the entries with no severity, then P2, then P3; the oldest first`,
-    'inside each group. The readings - an entry owed a measurement and nothing else - all sit in the',
-    `earliest version, as a checklist.`,
+    'inside each group. The readings - an entry owed a measurement and nothing else - sit in the',
+    'earliest version, as a checklist; one deferred later, with its blocker, is listed under that version.',
     '',
   ];
   for (const tier of TIERS) {
@@ -210,14 +266,19 @@ export function render(entries, stamp = '') {
       out.push('');
     }
     const readings = mine.filter((e) => e.reading).sort(byAge);
-    if (readings.length || tier === TIERS[0]) {
+    if (tier === TIERS[0]) {
       // The earliest tier ALWAYS carries the heading, even with nothing owed: CHANGELOG.md links to
       // `plan.md#readings-owed`, and the day the last reading closes must not break those links.
       out.push('### Readings owed', '');
       if (!readings.length) out.push('_None owed._', '');
-      for (const e of readings) out.push(`- [ ] [${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
-      out.push('');
+    } else if (readings.length) {
+      out.push('### Readings deferred to this version', '');
     }
+    for (const e of readings) {
+      const why = e.deferred.map((d) => `${d.date} ${d.kind === 'waits-on-entry' ? `waits on ${d.waitsOn}` : d.kind}: ${d.text}`).join('; ');
+      out.push(`- [ ] ${why ? `_deferred, ${label(why)}_ ` : ''}[${label(e.title.replace(READING_TITLE, ''))}](backlog.d/${e.file})`);
+    }
+    if (readings.length || tier === TIERS[0]) out.push('');
   }
   return out.join('\n').replace(/\n+$/, '\n');
 }
