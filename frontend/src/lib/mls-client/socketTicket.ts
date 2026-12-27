@@ -42,29 +42,54 @@ export async function mintSocketTicket(
   fetchImpl: typeof fetch = fetch
 ): Promise<string | undefined> {
   console.debug(`[WS] asking a socket ticket for device ${deviceId}`);
+  return await requestTicket(accessToken, { deviceId }, 'WS', fetchImpl);
+}
+
+/**
+ * Mints the ticket for the mail relay socket (`sock: "mail"`): bound to the account and to the relay,
+ * with no device (that socket has none). Resolves `undefined` after a WARN when it cannot: the relay
+ * then opens with the query token, exactly as the chat socket does.
+ */
+export async function mintMailRelayTicket(
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string | undefined> {
+  console.debug('[MAIL-RELAY] asking a relay socket ticket');
+  return await requestTicket(accessToken, { sock: 'mail' }, 'MAIL-RELAY', fetchImpl);
+}
+
+/** The mint round trip both sockets share; `tag` only prefixes the log lines. */
+async function requestTicket(
+  accessToken: string,
+  payload: { deviceId: string } | { sock: 'mail' },
+  tag: string,
+  fetchImpl: typeof fetch
+): Promise<string | undefined> {
   try {
     const res = await fetchImpl(`${coreUrl()}/api/auth/socket-ticket`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceId }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(SOCKET_TICKET_REQUEST_CEILING_MS),
     });
     if (!res.ok) {
       console.warn(
-        `[WS] socket ticket refused (HTTP ${res.status}) - opening with the query token instead`
+        `[${tag}] socket ticket refused (HTTP ${res.status}) - opening with the query token instead`
       );
       return undefined;
     }
     const body = (await res.json()) as SocketTicketAnswer;
     if (typeof body.ticket !== 'string' || body.ticket === '') {
-      console.warn('[WS] socket ticket answer carries no ticket - opening with the query token');
+      console.warn(
+        `[${tag}] socket ticket answer carries no ticket - opening with the query token`
+      );
       return undefined;
     }
     return body.ticket;
   } catch (e) {
     // A transport failure answers nothing about the account: never a sign-out, only the old path.
     console.warn(
-      '[WS] socket ticket request failed - opening with the query token instead',
+      `[${tag}] socket ticket request failed - opening with the query token instead`,
       e instanceof Error ? e.name : typeof e
     );
     return undefined;

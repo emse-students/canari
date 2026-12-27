@@ -28,3 +28,12 @@ export class BindDeviceBodyDto {
   @IsOptional()
   deviceId?: unknown;
 }
+
+/** `{ deviceId?, sock? }`: the socket ticket mint. `sock` is `ws` (default, needs `deviceId`) or `mail`. */
+export class SocketTicketBodyDto {
+  @IsOptional()
+  deviceId?: unknown;
+
+  @IsOptional()
+  sock?: unknown;
+}

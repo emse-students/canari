@@ -33,7 +33,7 @@ Presence, the addressing capabilities and the admin census are on
 | Method | Path | Auth | Answer |
 | --- | --- | --- | --- |
 | GET | `/api/ws` | access token (cookie or `?token=`) | WebSocket upgrade |
-| GET | `/api/mail/relay` | same token | the mail relay; 404 unless `MAIL_RELAY_ENABLED` |
+| GET | `/api/mail/relay` | same token, or a `?ticket=` (`sock: mail`) | the mail relay; 404 unless `MAIL_RELAY_ENABLED` |
 | POST | `/api/presence` | access token | presence of the asked users the caller may see |
 | GET | `/api/presence?users=` | access token | legacy form of the same answer |
 | GET | `/api/admin/presence` | global admin | anonymous counts of connected devices |
@@ -45,7 +45,7 @@ nginx runs `auth_request` before the HTTP routes; the gateway also verifies the 
 ### WebSocket authentication
 
 The token is read from the `canari_ws_token` cookie, else from `?token=` (a native socket cannot
-forward the WebView's cookies) in `socket_token`. A client may send a single-use `?ticket=` instead, redeemed once in
+forward the WebView's cookies) by `choose_credential`. A client may send a single-use `?ticket=` instead, redeemed once in
 Redis ([socket-ticket](socket-ticket.md)). A missing or invalid token is a `401`.
 `decode_socket_claims` accepts two kinds:
 

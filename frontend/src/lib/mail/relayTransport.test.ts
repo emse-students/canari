@@ -58,6 +58,18 @@ function opener() {
   return { sockets, pending, received, ends };
 }
 
+describe('mailRelayUrl with a ticket', () => {
+  it('carries the ticket and NOT the token, redacted in the log form', () => {
+    const { url, redacted } = mailRelayUrl('https://x.test', 'access', 'watch', 'abc123', 't k');
+    expect(url).toBe(
+      'https://x.test/api/mail/relay?ticket=t%20k&use=watch&cid=abc123'.replace('https', 'wss')
+    );
+    expect(url).not.toContain('access');
+    expect(redacted).toContain('ticket=***');
+    expect(redacted).not.toContain('t%20k');
+  });
+});
+
 describe('mailRelayUrl', () => {
   it('turns the API base into the relay URL, and never logs the token', () => {
     expect(mailRelayUrl('https://dev.example.test/')).toEqual({

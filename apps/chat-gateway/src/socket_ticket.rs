@@ -20,6 +20,8 @@ use serde::Deserialize;
 pub const TICKET_KIND: &str = "ws_ticket";
 /// The audience of a ticket for `/api/ws`.
 pub const AUDIENCE_WS: &str = "ws";
+/// The audience of a ticket for `/api/mail/relay`: bound to the account only (that socket has no device id).
+pub const AUDIENCE_MAIL: &str = "mail";
 /// Seconds a redeemed `jti` stays in the ledger. The expiry is checked strictly in [`redeem`] (the
 /// verifier's 60 s leeway does not apply to a ticket), so the entry only has to outlive the ticket's
 /// own 30 s life: 180 s is that with a wide margin for clock skew between the minter and this process.
@@ -89,18 +91,21 @@ impl TicketLedger for redis::Client {
     }
 }
 
-/// Redeems `ticket` for an upgrade of `device_id`: verifies it, checks what it is bound to, then
-/// spends it. Returns the account id it names. The order is deliberate: a ticket is spent only when
-/// everything else already holds, so a wrong-device attempt does not burn the owner's ticket.
+/// Redeems `ticket` for an upgrade of the socket `audience` (and of `device_id` when that socket
+/// names one; the mail relay passes `None` and its ticket must carry none): verifies it, checks what
+/// it is bound to, then spends it. Returns the account id it names. The order is deliberate: a ticket
+/// is spent only when everything else already holds, so a wrong-socket or wrong-device attempt does
+/// not burn the owner's ticket.
 pub async fn redeem(
     ticket: &str,
     keys: &AccessKeys,
-    device_id: &str,
+    audience: &str,
+    device_id: Option<&str>,
     now: u64,
     ledger: &impl TicketLedger,
 ) -> Result<String, TicketRefusal> {
     // `{:?}` escapes a newline or a control character the client put in `?device_id=`.
-    tracing::debug!("[ws-ticket] redeem for device {device_id:?}");
+    tracing::debug!("[ws-ticket] redeem for socket {audience} device {device_id:?}");
     let claims = match keys.decode_signed::<TicketClaims>(ticket, now, |c| c.exp) {
         Ok(c) => c,
         Err(TokenRejection::Invalid(e)) => {
@@ -120,11 +125,11 @@ pub async fn redeem(
         tracing::debug!("[ws-ticket] refused: expired");
         return Err(TicketRefusal::Expired);
     }
-    if claims.sock.as_deref() != Some(AUDIENCE_WS) {
+    if claims.sock.as_deref() != Some(audience) {
         tracing::warn!("[ws-ticket] refused: minted for another socket");
         return Err(TicketRefusal::WrongAudience);
     }
-    if claims.dev.as_deref() != Some(device_id) {
+    if claims.dev.as_deref() != device_id {
         tracing::warn!("[ws-ticket] refused: minted for another device");
         return Err(TicketRefusal::WrongDevice);
     }
@@ -291,9 +296,9 @@ mod tests {
     async fn a_ticket_is_redeemed_once_and_names_its_account() {
         let ledger = MemLedger::default();
         let t = ticket(NOW + 30, "dev-a", "j1");
-        let first = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let first = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert_eq!(first.unwrap(), "user-1");
-        let second = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let second = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert!(matches!(second, Err(TicketRefusal::Replayed)));
     }
 
@@ -302,7 +307,7 @@ mod tests {
         let ledger = MemLedger::default();
         // 10 s past exp: inside the 60 s leeway of an access token, outside a ticket's.
         let t = ticket(NOW - 10, "dev-a", "j2");
-        let r = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let r = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert!(matches!(r, Err(TicketRefusal::Expired)));
         assert!(
             ledger.seen.lock().unwrap().is_empty(),
@@ -314,10 +319,14 @@ mod tests {
     async fn a_ticket_is_bound_to_its_device_and_a_wrong_try_does_not_spend_it() {
         let ledger = MemLedger::default();
         let t = ticket(NOW + 30, "dev-a", "j3");
-        let wrong = redeem(&t, &keys(), "dev-b", NOW, &ledger).await;
+        let wrong = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-b"), NOW, &ledger).await;
         assert!(matches!(wrong, Err(TicketRefusal::WrongDevice)));
         // The owner's own upgrade still works: the thief's attempt burned nothing.
-        assert!(redeem(&t, &keys(), "dev-a", NOW, &ledger).await.is_ok());
+        assert!(
+            redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -325,7 +334,9 @@ mod tests {
         let ledger = MemLedger::default();
         let t = ticket_with(TICKET_KIND, NOW + 30, "dev-a", AUDIENCE_WS, "j4", "user-2");
         assert_eq!(
-            redeem(&t, &keys(), "dev-a", NOW, &ledger).await.unwrap(),
+            redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger)
+                .await
+                .unwrap(),
             "user-2"
         );
     }
@@ -334,7 +345,43 @@ mod tests {
     async fn another_socket_audience_is_refused() {
         let ledger = MemLedger::default();
         let t = ticket_with(TICKET_KIND, NOW + 30, "dev-a", "call", "j5", "user-1");
-        let r = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let r = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
+        assert!(matches!(r, Err(TicketRefusal::WrongAudience)));
+    }
+
+    #[tokio::test]
+    async fn a_mail_ticket_has_no_device_and_opens_only_the_relay() {
+        let ledger = MemLedger::default();
+        // A mail ticket carries no `dev`: it is minted without one.
+        let t = encode(
+            &Header::new(Algorithm::HS256),
+            &serde_json::json!({
+                "sub": "user-1", "exp": NOW + 30, "type": TICKET_KIND, "jti": "m1", "sock": AUDIENCE_MAIL
+            }),
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        // The chat socket refuses it (wrong audience) and does not spend it...
+        let ws = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
+        assert!(matches!(ws, Err(TicketRefusal::WrongAudience)));
+        // ...the relay admits it once, and a replay is refused.
+        assert_eq!(
+            redeem(&t, &keys(), AUDIENCE_MAIL, None, NOW, &ledger)
+                .await
+                .unwrap(),
+            "user-1"
+        );
+        assert!(matches!(
+            redeem(&t, &keys(), AUDIENCE_MAIL, None, NOW, &ledger).await,
+            Err(TicketRefusal::Replayed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_chat_ticket_opens_no_relay() {
+        let ledger = MemLedger::default();
+        let t = ticket(NOW + 30, "dev-a", "m2");
+        let r = redeem(&t, &keys(), AUDIENCE_MAIL, None, NOW, &ledger).await;
         assert!(matches!(r, Err(TicketRefusal::WrongAudience)));
     }
 
@@ -342,7 +389,7 @@ mod tests {
     async fn an_access_token_is_no_ticket() {
         let ledger = MemLedger::default();
         let t = ticket_with("access", NOW + 30, "dev-a", AUDIENCE_WS, "j6", "user-1");
-        let r = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let r = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert!(matches!(r, Err(TicketRefusal::NotATicket)));
     }
 
@@ -353,13 +400,21 @@ mod tests {
             ..Default::default()
         };
         let t = ticket(NOW + 30, "dev-a", "j7");
-        let r = redeem(&t, &keys(), "dev-a", NOW, &ledger).await;
+        let r = redeem(&t, &keys(), AUDIENCE_WS, Some("dev-a"), NOW, &ledger).await;
         assert!(matches!(r, Err(TicketRefusal::LedgerDown)));
     }
 
     #[tokio::test]
     async fn garbage_is_invalid() {
-        let r = redeem("not.a.jwt", &keys(), "dev-a", NOW, &MemLedger::default()).await;
+        let r = redeem(
+            "not.a.jwt",
+            &keys(),
+            AUDIENCE_WS,
+            Some("dev-a"),
+            NOW,
+            &MemLedger::default(),
+        )
+        .await;
         assert!(matches!(r, Err(TicketRefusal::Invalid)));
     }
 
@@ -426,14 +481,24 @@ mod tests {
         let device = v["deviceId"].as_str().unwrap();
         let ledger = MemLedger::default();
 
-        let sub = redeem(token, &keys, device, NOW, &ledger).await.unwrap();
+        let sub = redeem(token, &keys, AUDIENCE_WS, Some(device), NOW, &ledger)
+            .await
+            .unwrap();
         assert_eq!(sub, v["subject"].as_str().unwrap());
         assert!(matches!(
-            redeem(token, &keys, device, NOW, &ledger).await,
+            redeem(token, &keys, AUDIENCE_WS, Some(device), NOW, &ledger).await,
             Err(TicketRefusal::Replayed)
         ));
         assert!(matches!(
-            redeem(token, &keys, "another-device", NOW, &MemLedger::default()).await,
+            redeem(
+                token,
+                &keys,
+                AUDIENCE_WS,
+                Some("another-device"),
+                NOW,
+                &MemLedger::default()
+            )
+            .await,
             Err(TicketRefusal::WrongDevice)
         ));
     }
@@ -445,6 +510,7 @@ mod tests {
         let sources = [
             include_str!("socket_ticket.rs"),
             include_str!("handlers.rs"),
+            include_str!("mail_relay.rs"),
         ];
         for src in sources {
             let production = src.split("#[cfg(test)]").next().unwrap();

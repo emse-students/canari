@@ -85,6 +85,37 @@ describe('POST /auth/socket-ticket', () => {
     expect(isAccessTokenType(claims.type)).toBe(false);
   });
 
+  it('mints a mail relay ticket with no device and its own socket, no device needed', async () => {
+    const { controller } = build();
+    const out = await controller.mintSocketTicket(req(bearer({ sub: 'user-a', sid: 's1' })), {
+      sock: 'mail',
+    });
+    const claims = jwt.verify(out.ticket, JWT_SECRET) as Record<string, unknown>;
+    expect(claims).toMatchObject({ sub: 'user-a', type: 'ws_ticket', sock: 'mail' });
+    expect(claims).not.toHaveProperty('dev');
+    expect(isAccessTokenType(claims.type)).toBe(false);
+  });
+
+  it.each(['call', 42, '', {}])('refuses the socket %p', async (sock) => {
+    const { controller } = build();
+    await expect(
+      controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), { deviceId: 'd', sock })
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('mints no mail ticket for an ended session or a suspended account', async () => {
+    await expect(
+      build({ live: false }).controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
+        sock: 'mail',
+      })
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      build({ suspended: true }).controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
+        sock: 'mail',
+      })
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('gives every ticket its own jti', async () => {
     const { controller } = build();
     const a = await controller.mintSocketTicket(req(bearer({ sub: 'u', sid: 's' })), {
