@@ -133,6 +133,7 @@
   import {
     createPointerRecorder,
     notePointer,
+    incoherentPointer,
     pointerSampleOf,
     pointerSignals,
   } from '$lib/minesweeper/pointerSignals';
@@ -957,7 +958,11 @@
       cheatWatch.moveCount >= GAME_PACE_MIN_MOVES &&
       revealCell(cloneBoard(board), index % board.width, Math.floor(index / board.width)).status ===
         'won';
-    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness)) return;
+    // A pointer that contradicts itself (`pointerSignals.ts`): pressure, hold time and fractions no mouse produces.
+    const incoherent = incoherentPointer(pointerRecorder);
+    if (incoherent) console.debug('[minesweeper] the pointer contradicts itself', { incoherent });
+    if (cheatVerdict(cheatWatch, wins) === null && !scriptedInput(inputWitness) && !incoherent)
+      return;
     if (springTrap(board, index)) {
       trapSprung = true;
       console.debug('[minesweeper] reveal settled', { index });

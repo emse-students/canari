@@ -222,6 +222,41 @@ export function pointerSignals(rec: PointerRecorder): PointerSignals | null {
   };
 }
 
+/** Presses (or positions) needed before an incoherent pointer springs the trap: a lone press says nothing. */
+export const INCOHERENT_MIN_PRESSES = 8;
+export const INCOHERENT_MIN_POSITIONS = 50;
+/** The share of a game's presses (or positions) that must be impossible for a hand. */
+const INCOHERENT_SHARE = 0.9;
+
+/**
+ * WHEN THE POINTER CONTRADICTS ITSELF, THE GAME IS A SCRIPT'S (owner, 2026-12-27). Unlike the server's tells, which
+ * only count, these three are things a mouse cannot do, and they spring the trap (`trap.ts`) like a pace does:
+ * - `pressure`: a pressed mouse reports a pressure of 0.5 (Pointer Events); a driver that says 0 is not a mouse.
+ * - `instant_hold`: a button pressed and released in under {@link INSTANT_HOLD_MS}, press after press.
+ * - `fractions`: a whole-pixel mouse reporting fractional coordinates, on a page that is not zoomed or scaled.
+ * A cheater who patches the client passes; the server logs the same evidence (`pointer-signals.ts`). Returns the name
+ * of the contradiction, or null.
+ */
+export function incoherentPointer(
+  rec: PointerRecorder
+): 'pressure' | 'instant_hold' | 'fractions' | null {
+  if (rec.presses >= INCOHERENT_MIN_PRESSES) {
+    if (rec.presses - rec.pressureHalf >= INCOHERENT_SHARE * rec.presses) return 'pressure';
+    if (
+      rec.holds.length >= INCOHERENT_MIN_PRESSES &&
+      rec.holds.filter((h) => h < INSTANT_HOLD_MS).length >= INCOHERENT_SHARE * rec.holds.length
+    )
+      return 'instant_hold';
+  }
+  if (
+    rec.unscaledPositions >= INCOHERENT_MIN_POSITIONS &&
+    rec.unscaledPositions === rec.positions &&
+    rec.fractional >= INCOHERENT_SHARE * rec.unscaledPositions
+  )
+    return 'fractions';
+  return null;
+}
+
 /** The shape of a trusted pointer event as the recorder reads it, or null for any other event. */
 export function pointerSampleOf(e: Event): PointerSample | null {
   if (e.type !== 'pointermove' && e.type !== 'pointerdown' && e.type !== 'pointerup') return null;

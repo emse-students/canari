@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createPointerRecorder,
+  incoherentPointer,
   median,
   notePointer,
   pointerSignals,
@@ -40,7 +41,7 @@ function handGame() {
       const t = 1000 * k + i * 16;
       const x = 10 + p * 300;
       const y = 10 + p * 200 + Math.sin(u * Math.PI) * 40;
-      move(rec, t, x + 0.4, y + 0.3, [t - 12, t - 8, t - 4, t]);
+      move(rec, t, Math.round(x), Math.round(y), [t - 12, t - 8, t - 4, t]);
     }
     press(rec, 1000 * k + 700, 0.5, 80);
   }
@@ -92,5 +93,38 @@ describe('pointerSignals', () => {
     expect(median([])).toBe(0);
     expect(median([3, 1, 2])).toBe(2);
     expect(median([1, 2, 3, 4])).toBe(2.5);
+  });
+});
+
+describe('incoherentPointer', () => {
+  it('lets a hand through', () => {
+    expect(incoherentPointer(handGame())).toBeNull();
+  });
+  it('catches a driver that presses with no pressure, instantly, on fractional positions', () => {
+    const rec = scriptGame();
+    expect(incoherentPointer(rec)).toBe('pressure');
+    rec.pressureHalf = rec.presses; // pressure fixed: the hold time still gives it away
+    expect(incoherentPointer(rec)).toBe('instant_hold');
+  });
+  it('catches whole-pixel mouse reporting fractions on an unscaled page', () => {
+    const rec = createPointerRecorder();
+    for (let i = 0; i < 60; i++) move(rec, i * 16, i + 0.37, 5.6);
+    expect(incoherentPointer(rec)).toBe('fractions');
+  });
+  it('judges nothing from a few presses, or a scaled page', () => {
+    const few = createPointerRecorder();
+    for (let i = 0; i < 3; i++) press(few, i * 500, 0, 0);
+    expect(incoherentPointer(few)).toBeNull();
+    const scaled = createPointerRecorder();
+    for (let i = 0; i < 60; i++)
+      notePointer(scaled, {
+        ...base,
+        type: 'pointermove',
+        t: i * 16,
+        x: i + 0.4,
+        y: 1,
+        unscaled: false,
+      });
+    expect(incoherentPointer(scaled)).toBeNull();
   });
 });
