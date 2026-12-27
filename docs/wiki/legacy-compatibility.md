@@ -2215,3 +2215,22 @@ stores serve it; then delete the route and its method, with its specs, and this 
 
 **Site:** the full builders (`buildPushDataFields`, `buildInternalApnsRequest`, `buildInternalAndroidHalf`) and the `legacyTitle` / `legacyBody` shim in chat-delivery; every send takes them for a token below the version its wake needs (`wakeVersion` under 1 for an MLS frame, under 2 for an envelope), and for no other. **The estate switch is gone (2026-12-25):** `platform_config.push_mode` is read by nothing, `GET /api/version` publishes `push.mode` as the constant `wake` for the builds that render the privacy policy from it, and the admin picker is removed (the column drops in a held migration with this entry).
 **Not retired (decided 2026-12-24, the owner's every-push-in-wake decision):** the 2026-12-22 production counts were android 86 at version 1 and ios 165 at version 0, against 77 and 65 at version 2, and the floor reaches only the client. **Removal condition:** both readings of [content-free-push section 8.1](protocols/content-free-push.md#81-when-few-is-reached---the-measure-that-retires-the-full-path) hold, written dated below, run with `tools/read-only-sql/push-wake-floor.sql`; then WP-W7 deletes the builders, the shim, the `push.mode` constant and the column.
+
+### 2026-12-24 - a cursus entry with no `campus` key (WP-D1b)
+
+**What it is.** A person may hold several formation x campus couples, so a cursus entry is `{formation, promo,
+campus}` ([decisions](decisions/2026-12-24/campuses-and-formations-are-data.md)). Until then every entry took
+`users.campus`. `isReaderSpaceSql` and `readerSpaces` (`spaces/reader-spaces.ts`) therefore still read an entry
+WITHOUT a `campus` key as "this formation on the account's campus", so a reader is not locked out between the deploy
+and migration `core-053` (held, it writes the key on every stored entry) or before their next sign-in (the parser
+fills it).
+
+**Retired when** the count below reads 0 on both estates after `053` is applied and one stable has shipped:
+
+```sql
+SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
+  AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) e WHERE jsonb_typeof(e) = 'object' AND NOT (e ? 'campus'));
+```
+
+**Removal.** Drop the `OR (user.campus = space.campus AND jsonb_path_exists(...))` branch of `isReaderSpaceSql` and the
+`: user.campus` fallback of `readerSpaces`; `reader-spaces.spec.ts` names both.

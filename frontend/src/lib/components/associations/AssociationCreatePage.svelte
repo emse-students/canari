@@ -37,9 +37,9 @@
   } from '$lib/associations/audienceRules';
   import { audienceLine } from '$lib/associations/audienceText';
   import CellPicker from '$lib/components/associations/CellPicker.svelte';
+  import { formationsOfCampus, gridHasCouple } from '$lib/grid/campusGrid.svelte';
   import {
     CAMPUSES,
-    FORMATIONS,
     campusLabel,
     formationLabel,
     type Campus,
@@ -156,15 +156,17 @@
   const campusOptions = $derived<PickerOption[]>(
     CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) }))
   );
+  /** Only the formations attached to the chosen campus: a couple the grid does not hold is not offered. */
   const formationOptions = $derived<PickerOption[]>(
-    FORMATIONS.map((f) => ({ value: f, label: formationLabel(f) }))
+    formationsOfCampus(reachCampus).map((f) => ({ value: f, label: formationLabel(f) }))
   );
 
   /** A choice that still lacks its campus or formation cannot be submitted (it would reach nobody). */
   const reachIncomplete = $derived(
     kind === 'institution' &&
       ((reach === 'campus' && !reachCampus) ||
-        (reach === 'cell' && (!reachCampus || !reachFormation)) ||
+        (reach === 'cell' &&
+          (!reachCampus || !reachFormation || !gridHasCouple(reachFormation, reachCampus))) ||
         (reach === 'custom' && reachCells.size === 0))
   );
 
@@ -441,7 +443,11 @@
                   label={m.inst_new_reach_campus_label()}
                   variant="field"
                   density="default"
-                  onValueChange={(v) => (reachCampus = v as Campus)}
+                  onValueChange={(v) => {
+                    reachCampus = v as Campus;
+                    if (reachFormation && !gridHasCouple(reachFormation, reachCampus))
+                      reachFormation = '';
+                  }}
                 />
               </div>
               {#if reach === 'cell'}

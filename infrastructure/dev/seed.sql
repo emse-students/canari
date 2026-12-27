@@ -55,13 +55,9 @@ INSERT INTO "association_audiences" ("id", "associationId", "formation", "campus
 
 INSERT INTO "spaces" ("id", "formation", "campus", "bdeAssociationId") VALUES
   ('28b2eb0b-f9a6-457a-bf5e-19917b28b4d1', 'ICM', 'saint-etienne', '97db8795-6284-46b1-bd94-b1a3c94ee10e'),
-  ('b4ab3906-e37f-4446-ad70-15c15be98823', 'ICM', 'gardanne', NULL),
-  ('6422a96a-822b-4290-853d-f0a5241fb9ea', 'ISMIN', 'saint-etienne', NULL),
   ('2a49c555-d319-4652-9f40-af38fc620400', 'ISMIN', 'gardanne', NULL),
   ('c8db2b35-2b0f-4896-b1d1-a28cba4fc305', 'FISA', 'saint-etienne', NULL),
-  ('1dfe5546-cf10-43d6-98ad-272fd1e03cf7', 'FISA', 'gardanne', NULL),
   ('b0dd2545-19c1-4794-8e48-24b0e1098ec5', 'PDIS', 'saint-etienne', NULL),
-  ('4a19452d-c76f-4dfd-ac83-56548a41d11d', 'PDIS', 'gardanne', NULL),
   ('49a75c97-8b74-4899-a43d-fdb1feb98ada', 'Autre', 'saint-etienne', NULL),
   ('a359a9f3-3b13-4e2b-a983-a0660be5839f', 'Autre', 'gardanne', NULL);
 

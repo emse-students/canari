@@ -23,6 +23,7 @@ import { AGENDA_TOKEN_NOT_ALONE } from './directory-query';
 import { AssociationPermissionFlag } from './entities/association-member.entity';
 import { assertReviewerReachesAssociation } from './review-cohort-reach';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
+import { testGridService } from '../grid/grid.fixture';
 
 describe('AssociationsController cotisation config gating (D5)', () => {
   function makeController() {
@@ -57,7 +58,8 @@ describe('AssociationsController cotisation config gating (D5)', () => {
       followsService as FollowsService,
       userTagService as UserTagService,
       userProfileService as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     return { controller, service, productsService };
@@ -186,7 +188,8 @@ describe('AssociationsController cotisation options capability', () => {
       {} as FollowsService,
       userTagService as unknown as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
 
     const out = await controller.cotisationOptions('asso1', 'user1', undefined);
@@ -241,7 +244,8 @@ describe('AssociationsController response shape', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
 
@@ -355,7 +359,8 @@ describe('AssociationsController payout account read', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -407,7 +412,8 @@ describe('AssociationsController directory scope (D37)', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -496,7 +502,8 @@ describe('AssociationsController delete tier', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -607,7 +614,8 @@ describe('AssociationsController calendar event writes', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -778,7 +786,8 @@ describe('AssociationsController event verdicts and deposits (WP6c step 2)', () 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -906,7 +915,8 @@ describe('AssociationsController feed.ics eventId and the signed selection', () 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
   }
   const res = { setHeader: jest.fn() } as never;
@@ -1186,7 +1196,8 @@ describe('AssociationsController POST calendar/feed-signature (2026-10-06)', () 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     await expect(
       controller.signCalendarFeedSelection('u1', { campus: 'gardanne', formation: 'ICM' })
@@ -1255,7 +1266,8 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -1515,7 +1527,8 @@ describe('AssociationsController POST products/:productId/checkout - the free am
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     const warn = jest.spyOn((controller as any).logger, 'warn').mockImplementation(() => undefined);
     return { controller, productsService, warn };
@@ -1589,7 +1602,8 @@ describe('AssociationsController.listMembers and the review cohort', () => {
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never
+      {} as never,
+      testGridService()
     );
     return { controller, service };
   }
@@ -1643,6 +1657,7 @@ describe('AssociationsController member writes read the BDE tier apart from the 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
+      {} as never,
       {} as never
     );
     return { controller, service };

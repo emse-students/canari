@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { OTHERS_BUCKET_ID, type AudienceCondition, type Dimension } from './audience';
-import { SPACE_FORMATIONS } from '../spaces/space.entity';
+import type { Grid } from '../grid/grid';
 import {
   assertMatrixValid,
   type CellValue,
@@ -23,6 +23,8 @@ import { pricingAreaRefusal } from '../common/pricing-refusal-codes';
  * silently matches nobody, or a price decided by the order of two groups.
  */
 export interface CriteriaContext {
+  /** The formation slugs of the grid (WP-D1b): a condition may name no other. */
+  formations: readonly string[];
   /** `variantKey`s the beneficiary association sells; `null` is the base tier. */
   tierKeys: (string | null)[];
   /**
@@ -41,9 +43,11 @@ export interface CriteriaContext {
  */
 export function criteriaContextFor(
   tiers: readonly { variantKey: string | null }[],
-  items: readonly { id?: string; options?: readonly { id?: string }[] }[]
+  items: readonly { id?: string; options?: readonly { id?: string }[] }[],
+  grid: Grid
 ): CriteriaContext {
   return {
+    formations: grid.formations.map((f) => f.slug),
     tierKeys: tiers.map((t) => t.variantKey),
     questions: new Map(
       items.map((item) => [
@@ -83,14 +87,14 @@ function asStringArray(value: unknown, where: string): string[] {
 export const AUDIENCE_FORMATION_UNKNOWN = 'AUDIENCE_FORMATION_UNKNOWN';
 
 /**
- * Formation values: each one of the formations a profile may name (`SPACE_FORMATIONS`, the list a
+ * Formation values: each one of the formations a profile may name (the grid's formations, the list a
  * cursus is validated against). Any other string matches NOBODY, for ever - a question nobody sees,
  * a form nobody may submit, a priced cell nobody falls in - so it is refused where it is written,
  * for a condition and for a grid dimension alike.
  */
-function asFormationValues(value: unknown, where: string): string[] {
+function asFormationValues(value: unknown, where: string, ctx: CriteriaContext): string[] {
   const values = asStringArray(value, where);
-  const known: readonly string[] = SPACE_FORMATIONS;
+  const known = ctx.formations;
   const unknown = values.filter((v) => !known.includes(v));
   if (unknown.length > 0) {
     throw new BadRequestException({
@@ -237,7 +241,7 @@ export function parseAudienceCondition(
   }
   if (doc.formation !== undefined) {
     const f = asRecord(doc.formation, `${where}.formation`);
-    condition.formation = { values: asFormationValues(f.values, `${where}.formation.values`) };
+    condition.formation = { values: asFormationValues(f.values, `${where}.formation.values`, ctx) };
   }
   if (doc.answer !== undefined) {
     const a = asRecord(doc.answer, `${where}.answer`);
@@ -361,7 +365,7 @@ export function parseDimension(raw: unknown, ctx: CriteriaContext, where: string
           return {
             id: bucketId,
             label,
-            values: asFormationValues(b.values, `${where}.buckets[${i}].values`),
+            values: asFormationValues(b.values, `${where}.buckets[${i}].values`, ctx),
           };
         }),
       };

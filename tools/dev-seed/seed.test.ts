@@ -18,6 +18,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+// @ts-expect-error a plain module shared with the CI script tests, no declaration file
+import { seededGrid } from '../../.github/scripts/tests/campus-grid-seed.mjs';
 import { entityFiles, normalizeCheck, parseEntityFile, readChecks, readSchema } from './entities';
 import {
   REPO_ROOT,
@@ -204,7 +206,26 @@ describe('references inside the set resolve', () => {
     expect(pairs('association_members', 'associationId', 'userId').size).toBe(
       rows.association_members.length
     );
-    expect(pairs('spaces', 'formation', 'campus').size).toBe(10);
+    expect(pairs('spaces', 'formation', 'campus').size).toBe(6);
+  });
+
+  // `spaces` has a FOREIGN KEY on `formation_campuses` (FK_spaces_couple). The seed does not fill that
+  // table: migrations 247 then 248 leave exactly six couples, and a space for any other couple makes the
+  // reset violate the key and roll back every time once 248 is applied on dev.
+  test('every seeded space is a couple that survives migrations 247 and 248', () => {
+    const grid = seededGrid(
+      readFileSync(join(REPO_ROOT, 'apps/social-service/src/migrations/247_campus_formation_grid.sql'), 'utf8'),
+      readFileSync(join(REPO_ROOT, 'apps/social-service/src/migrations/248_remove_nonexistent_couples.sql'), 'utf8')
+    );
+    const kept = new Set(
+      grid.formations.flatMap((f: { slug: string; campuses: string[] }) =>
+        f.campuses.map((c) => `${f.slug}|${c}`)
+      )
+    );
+    expect(kept.size).toBe(6);
+    const seeded = rows.spaces.map((r) => `${r.formation}|${r.campus}`);
+    expect(seeded.filter((couple) => !kept.has(couple))).toEqual([]);
+    expect(new Set(seeded)).toEqual(kept);
   });
 });
 

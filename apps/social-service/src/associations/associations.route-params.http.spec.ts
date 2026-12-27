@@ -6,6 +6,7 @@ import type { AddressInfo } from 'net';
 import { ROUTE_PARAMS_GUARD } from '../common/route-params';
 import { FollowsService } from '../follows/follows.service';
 import { SpacesService } from '../spaces/spaces.service';
+import { GridService } from '../grid/grid.service';
 import { UserProfileService } from './user-profile.service';
 import { UserTagService } from '../users/user-tag.service';
 import { AssociationsController } from './associations.controller';
@@ -64,6 +65,7 @@ describe('a malformed path id is refused before the association role guard', () 
         { provide: PartnershipsService, useValue: {} },
         { provide: UserProfileService, useValue: {} },
         { provide: SpacesService, useValue: {} },
+        { provide: GridService, useValue: {} },
       ],
     })
     class RouteOnlyModule {}

@@ -4,6 +4,10 @@ import { ProfileEditService } from './profile-edit.service';
 import { MiconnectEditorClient } from './miconnect-editor.client';
 import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import { validateProfileEdit } from './miconnect-profile';
+import { TEST_GRID, testGridQuery } from './grid.fixture';
+
+/** `validateProfileEdit` against the six-couple test grid. */
+const validateWithGrid = (input: unknown) => validateProfileEdit(input, TEST_GRID);
 import {
   PROFILE_EDIT_CODES,
   ProfileEditInvalidError,
@@ -19,27 +23,66 @@ import { UserRowGoneError } from './user-write';
 const UUID = '11111111-2222-3333-4444-555555555555';
 const EDIT = {
   campus: 'gardanne',
-  cursus: [{ formation: 'ISMIN', promo: 2024 }],
+  cursus: [{ formation: 'ISMIN', promo: 2024, campus: 'gardanne' }],
   posts: ['ME'],
   firstName: 'Camille',
   lastName: 'Durand',
 };
 
 describe('validateProfileEdit', () => {
-  it('accepts every formation the enrolment offers, PDIS included', () => {
-    for (const formation of ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre']) {
-      const r = validateProfileEdit({ ...EDIT, cursus: [{ formation, promo: 2024 }] });
-      expect(r.ok).toBe(true);
+  it('accepts every couple of the grid, PDIS included', () => {
+    for (const f of TEST_GRID.formations) {
+      for (const campus of f.campuses) {
+        const r = validateWithGrid({
+          ...EDIT,
+          campus,
+          cursus: [{ formation: f.slug, promo: 2024 }],
+        });
+        expect(r).toMatchObject({ ok: true, profile: { cursus: [{ formation: f.slug, campus }] } });
+      }
     }
   });
 
+  it('REFUSES a couple that is not attached: the choice is impossible, not counted later', () => {
+    // ISMIN exists but is attached to gardanne only (owner, 2026-12-24).
+    const r = validateWithGrid({
+      ...EDIT,
+      campus: 'saint-etienne',
+      cursus: [{ formation: 'ISMIN', promo: 2024 }],
+    });
+    expect(r).toEqual({
+      ok: false,
+      problems: [{ field: 'cursus', reason: 'formation not attached to that campus' }],
+    });
+  });
+
+  it('lets a person hold several couples on different campuses (D6 amended)', () => {
+    const r = validateWithGrid({
+      ...EDIT,
+      cursus: [
+        { formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
+        { formation: 'ICM', promo: 2021, campus: 'saint-etienne' },
+      ],
+    });
+    expect(r).toMatchObject({
+      ok: true,
+      profile: {
+        campus: 'gardanne',
+        cursus: [
+          { formation: 'ISMIN', campus: 'gardanne' },
+          { formation: 'ICM', campus: 'saint-etienne' },
+        ],
+      },
+    });
+  });
+
   it('accepts a complete profile and trims the names', () => {
-    const r = validateProfileEdit({ ...EDIT, firstName: '  Camille ' });
+    const r = validateWithGrid({ ...EDIT, firstName: '  Camille ' });
     expect(r).toEqual({ ok: true, profile: { version: 1, ...EDIT } });
   });
 
   it('reports EVERY problem at once, naming the field', () => {
-    const r = validateProfileEdit({
+    const r = validateWithGrid({
       campus: 'paris',
       cursus: [{ formation: 'MBA', promo: 2024 }],
       posts: ['CEO'],
@@ -52,7 +95,7 @@ describe('validateProfileEdit', () => {
   });
 
   it('enforces D11: a profile needs a cursus or a post', () => {
-    const r = validateProfileEdit({ ...EDIT, cursus: [], posts: [] });
+    const r = validateWithGrid({ ...EDIT, cursus: [], posts: [] });
     expect(r).toEqual({
       ok: false,
       problems: [{ field: 'profile', reason: 'a profile needs a cursus or a post' }],
@@ -60,11 +103,11 @@ describe('validateProfileEdit', () => {
   });
 
   it('refuses an impossible entry year and a non-object body', () => {
-    expect(validateProfileEdit({ ...EDIT, cursus: [{ formation: 'ICM', promo: 1816 }] }).ok).toBe(
+    expect(validateWithGrid({ ...EDIT, cursus: [{ formation: 'ICM', promo: 1816 }] }).ok).toBe(
       false
     );
-    expect(validateProfileEdit(null).ok).toBe(false);
-    expect(validateProfileEdit([]).ok).toBe(false);
+    expect(validateWithGrid(null).ok).toBe(false);
+    expect(validateWithGrid([]).ok).toBe(false);
   });
 });
 
@@ -108,6 +151,7 @@ describe('ProfileEditService', () => {
     };
     const dataSource = {
       transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+      query: testGridQuery,
     } as unknown as DataSource;
     const feedPages = { dropFor: jest.fn(async () => undefined) };
     const service = new ProfileEditService(
@@ -189,7 +233,7 @@ describe('ProfileEditService', () => {
       lastName: 'Durand',
       firstName: 'Camille',
       posts: ['ME'],
-      cursus: [{ promo: 2024, formation: 'ISMIN' }],
+      cursus: [{ promo: 2024, formation: 'ISMIN', campus: 'gardanne' }],
       campus: 'gardanne',
       version: 1,
     };
@@ -360,7 +404,10 @@ describe('ProfileEditService', () => {
 
     it('leaves them when only the name or the posts changed', async () => {
       const { service, feedPages } = make({
-        user: { campus: 'gardanne', cursus: [{ formation: 'ISMIN', promo: 2024 }] },
+        user: {
+          campus: 'gardanne',
+          cursus: [{ formation: 'ISMIN', promo: 2024, campus: 'gardanne' }],
+        },
       });
       await service.applyEdit('u-target', 'u-admin', { ...EDIT, firstName: 'Camille-Anne' });
       expect(feedPages.dropFor).not.toHaveBeenCalled();

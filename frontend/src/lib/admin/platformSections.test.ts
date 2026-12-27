@@ -27,6 +27,7 @@ describe('platform sections', () => {
       'payments',
       'features',
       'data',
+      'campuses',
       'announcement',
       'schemes',
       'journal',

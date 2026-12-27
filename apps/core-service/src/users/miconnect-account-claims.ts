@@ -1,4 +1,5 @@
 import { readSchoolMail } from './mail-class';
+import type { Grid } from './grid';
 import {
   parseProfileClaims,
   type MiconnectClaims,
@@ -57,8 +58,9 @@ export function claimsOfAccount(account: MiconnectAccount): {
 /** The sync's profile of an account: the claims, parsed by the sign-in's own parser. */
 export function profileOfAccount(
   account: MiconnectAccount,
-  who: string
+  who: string,
+  grid: Grid
 ): { profile: MiconnectProfile; names: MiconnectNames } {
   const { claims, names, schoolMailGranted } = claimsOfAccount(account);
-  return { profile: parseProfileClaims(claims, who, schoolMailGranted), names };
+  return { profile: parseProfileClaims(claims, grid, who, schoolMailGranted), names };
 }

@@ -18,7 +18,7 @@
     type SpaceRow,
   } from '$lib/associations/api';
   import {
-    ALL_CELLS,
+    allCells,
     campusCells,
     cellOf,
     coverage,
@@ -32,7 +32,8 @@
   } from '$lib/associations/audienceRules';
   import { editSectionHref, entityBase } from '$lib/associations/editSections';
   import { publicSectionHref } from '$lib/associations/publicSections';
-  import { CAMPUSES, FORMATIONS, campusLabel, formationLabel } from '$lib/profile/miconnectProfile';
+  import { CAMPUSES, campusLabel, formationLabel } from '$lib/profile/miconnectProfile';
+  import { formationsOfCampus } from '$lib/grid/campusGrid.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import AdminEntityCreateForm from '$lib/components/admin/spaces/AdminEntityCreateForm.svelte';
   import AdminDependenciesPanel from '$lib/components/admin/spaces/AdminDependenciesPanel.svelte';
@@ -382,7 +383,7 @@
               </th>
               {#each CAMPUSES as campus (campus)}
                 <th
-                  colspan={FORMATIONS.length + 1}
+                  colspan={formationsOfCampus(campus).length + 1}
                   class="text-text-main border-cn-border border-l px-2 pt-3 pb-1 text-center text-xs font-bold"
                 >
                   {campusLabel(campus)}
@@ -396,7 +397,7 @@
                 >
                   {m.admin_spaces_col_campus()}
                 </th>
-                {#each FORMATIONS as formation (formation)}
+                {#each formationsOfCampus(campus) as formation (formation)}
                   <th class="text-text-muted px-1.5 pb-3 text-center text-xs font-semibold">
                     {formationLabel(formation)}
                   </th>
@@ -407,7 +408,7 @@
           <tbody class="divide-cn-border/70 divide-y">
             {#each rows as association (association.id)}
               {@const reached = reachOf(association)}
-              {@const everyone = coverage(ALL_CELLS, reached)}
+              {@const everyone = coverage(allCells(), reached)}
               <tr>
                 <th class="text-text-main min-w-48 px-4 py-2 text-left text-sm font-medium">
                   <span class="flex items-center gap-2.5">
@@ -457,7 +458,7 @@
                       aria-pressed={everyone === 'all'}
                       aria-label={m.admin_spaces_everyone_aria({ association: association.name })}
                       onclick={() =>
-                        toggleReachGroup(association, ALL_CELLS, `${association.id}:all`)}
+                        toggleReachGroup(association, allCells(), `${association.id}:all`)}
                       class="{cellButton} {boxClass(everyone)}"
                     >
                       {#if everyone === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
@@ -490,7 +491,7 @@
                       {#if state === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
                     </Button>
                   </td>
-                  {#each FORMATIONS as formation (formation)}
+                  {#each formationsOfCampus(campus) as formation (formation)}
                     {@const cell = cellOf(formation, campus)}
                     {@const space = spaceOf(cell)}
                     {@const cellKey = `${association.id}:${cell}`}

@@ -14,6 +14,7 @@ import { PurchaseRecordModule } from './users/purchase-record.module';
 import { ModerationModule } from './moderation/moderation.module';
 import { InternalModule } from './internal/internal.module';
 import { PublicModule } from './public/public.module';
+import { GridModule } from './grid/grid.module';
 import { RedisModule } from './common/redis';
 import { AdminQueueSignalModule } from './admin-queues/admin-queue-signal.service';
 import { LiveListSignalModule } from './lives/live-list-signal';
@@ -41,6 +42,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     // Guards the public Cercle cotisant-status check (`PublicController`) against API-key brute-forcing.
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 20 }]),
     RedisModule,
+    GridModule,
     UsageModule,
     AdminQueueSignalModule,
     LiveListSignalModule,

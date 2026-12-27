@@ -85,7 +85,8 @@
     "globalSetup": "<rootDir>/../jest-global-setup.cjs",
     "setupFilesAfterEnv": [
       "<rootDir>/../jest-integration-budget.cjs",
-      "<rootDir>/common/testing/integration-log-guard.it-fixture.ts"
+      "<rootDir>/common/testing/integration-log-guard.it-fixture.ts",
+      "<rootDir>/grid/grid.jest-setup.ts"
     ]
   }
 }

@@ -14,7 +14,7 @@ import {
   Min,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
-import { CAMPUSES, POSTS, type Campus, type CursusEntry, type Post } from '../miconnect-profile';
+import { POSTS, type Campus, type CursusEntry, type Post } from '../miconnect-profile';
 
 /** Strips control/format chars and applies NFKC normalization to prevent homoglyph attacks. */
 const NormalizeText = () =>
@@ -214,7 +214,8 @@ export class DirectoryQueryDto {
   formation?: string;
 
   /** Filter by MiConnect campus. */
-  @IsIn(CAMPUSES)
+  @IsString()
+  @MaxLength(32)
   @IsOptional()
   campus?: Campus;
 

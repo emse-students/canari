@@ -40,7 +40,7 @@ describe('ReadGrantsService.setCell', () => {
 
   it('is idempotent: a state already held writes no journal line and keeps the cache', async () => {
     const { service, queries, dropCache } = setup({ write: [] });
-    await expect(service.setCell('admin-1', 'u-1', 'gardanne', 'ICM', true)).resolves.toEqual({
+    await expect(service.setCell('admin-1', 'u-1', 'saint-etienne', 'ICM', true)).resolves.toEqual({
       changed: false,
     });
     expect(queries.some((q) => q.sql.startsWith('INSERT INTO read_grant_journal'))).toBe(false);

@@ -42,6 +42,7 @@ import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
 import { signAgendaSelection } from './agenda-signature';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { testGridService } from '../grid/grid.fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -239,7 +240,16 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       { enabled: () => false, tell: async () => 0 } as never
     );
-    controller = new AssociationsController(service, none, none, none, none, none, none);
+    controller = new AssociationsController(
+      service,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      testGridService()
+    );
   });
 
   afterAll(async () => {

@@ -161,6 +161,7 @@ import {
   type CursusView,
 } from '../pricing/audience';
 import { cheapestCell, type CellValue, type PriceMatrix } from '../pricing/price-matrix';
+import { loadGrid } from '../grid/grid';
 import { parsePriceMatrix, type CriteriaContext } from '../pricing/validate';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { associationNotFoundBody, userNotFoundBody } from '../common/refusal-codes';
@@ -815,7 +816,12 @@ export class ProductsService {
       where: { associationId, type: 'membership' },
       select: { variantKey: true },
     });
-    return { tierKeys: tierVariantKeys(tiers), questions: new Map() };
+    const grid = await loadGrid(this.productRepo.manager);
+    return {
+      formations: grid.formations.map((f) => f.slug),
+      tierKeys: tierVariantKeys(tiers),
+      questions: new Map(),
+    };
   }
 
   /**

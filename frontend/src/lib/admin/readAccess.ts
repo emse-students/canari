@@ -6,7 +6,8 @@
  * is ONE rule the card and its test read, and the page never re-derives it.
  */
 import type { DocumentReviewerGrant, ReadGrant } from '$lib/associations/api';
-import { CAMPUSES, FORMATIONS, type Campus, type Formation } from '$lib/profile/miconnectProfile';
+import { CAMPUSES, type Campus, type Formation } from '$lib/profile/miconnectProfile';
+import { formationsOfCampus, gridHasCouple } from '$lib/grid/campusGrid.svelte';
 
 /** A cell's identity: one string per (person, campus, formation-or-whole-campus). */
 export function cellKey(userId: string, campus: string, formation: string | null): string {
@@ -19,8 +20,13 @@ export interface CampusScopes {
   scopes: (Formation | null)[];
 }
 
-/** Every scope of a campus, in display order: the whole campus, then each formation. */
-export const CAMPUS_SCOPES: readonly (Formation | null)[] = [null, ...FORMATIONS];
+/**
+ * Every scope of a campus, in display order: the whole campus, then each formation ATTACHED to it
+ * (a grant names a couple the grid holds, WP-D1b).
+ */
+export function campusScopes(campus: Campus): (Formation | null)[] {
+  return [null, ...formationsOfCampus(campus)];
+}
 
 /**
  * Groups ONE person's grants by campus, in `CAMPUSES` order; a campus they hold nothing on is
@@ -31,8 +37,7 @@ export function groupGrantsByCampus(grants: readonly ReadGrant[]): CampusScopes[
   const held = new Set(grants.map((g) => `${g.campus}|${g.formation ?? '*'}`));
   for (const g of grants) {
     const knownCampus = (CAMPUSES as readonly string[]).includes(g.campus);
-    const knownScope =
-      g.formation === null || (FORMATIONS as readonly string[]).includes(g.formation);
+    const knownScope = g.formation === null || gridHasCouple(g.formation, g.campus);
     if (!knownCampus || !knownScope) {
       console.warn('[admin.read-access] grant cell unknown to this client, not drawn', {
         campus: g.campus,
@@ -42,7 +47,7 @@ export function groupGrantsByCampus(grants: readonly ReadGrant[]): CampusScopes[
   }
   return CAMPUSES.map((campus) => ({
     campus,
-    scopes: CAMPUS_SCOPES.filter((scope) => held.has(`${campus}|${scope ?? '*'}`)),
+    scopes: campusScopes(campus).filter((scope) => held.has(`${campus}|${scope ?? '*'}`)),
   })).filter((group) => group.scopes.length > 0);
 }
 
