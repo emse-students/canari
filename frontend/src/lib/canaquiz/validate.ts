@@ -26,7 +26,8 @@ import {
 export function normalizeTypedAnswer(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s/g, ' ')
+    .replace(/[\p{Cf}\p{Cc}\p{P}\p{S}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

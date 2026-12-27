@@ -824,12 +824,14 @@
     font-weight: 700;
     animation: cq-join 0.5s both;
   }
+  /* The sizes and these paddings and gaps are what `cloudHeight` (wordCloud.ts) estimates: keep them equal. */
   .typedl.cloud {
     align-items: center;
-    gap: 1.6cqw 2.4cqw;
+    gap: 1cqw 1.4cqw;
   }
   .typedl.cloud span {
     line-height: 1.1;
+    padding: 0.3em 0.8em;
   }
   .typedl :global(.pv-text-hide) {
     cursor: pointer;

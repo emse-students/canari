@@ -1,4 +1,4 @@
-import { normalizeTypedAnswer, type ValidQuestion } from './canaquiz-question';
+import { normalizeTypedAnswer, stripInvisible, type ValidQuestion } from './canaquiz-question';
 import { judgeOrder, shownOf } from './canaquiz-ordering';
 import { CANAQUIZ_MAX_TYPED_INPUT_LENGTH } from './canaquiz-game.constants';
 import { CANAQUIZ_MAX_TYPED_ANSWER_LENGTH, CANAQUIZ_SCORED_KINDS } from './canaquiz.constants';
@@ -45,9 +45,12 @@ export function scoreSlider(
   return Math.round(basePoints * (0.8 * Math.min(1, accuracy) + 0.2 * speed));
 }
 
-/** A word-cloud answer in its grouping form: trimmed, lower case, runs of spaces collapsed. */
+/**
+ * A word-cloud answer in its grouping form: invisible and format characters dropped, trimmed, lower
+ * case, runs of spaces collapsed. A word made only of invisible characters comes out empty.
+ */
 export function cloudWord(text: string): string {
-  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+  return stripInvisible(text).trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 /**
@@ -89,7 +92,7 @@ export function judgeAnswer(
       const typed = normalizeTypedAnswer(input.text);
       const accepted = (config.accepted as string[]).map(normalizeTypedAnswer);
       return {
-        answer: { text: input.text.trim() },
+        answer: { text: stripInvisible(input.text).trim() },
         correct: typed !== '' && accepted.includes(typed),
       };
     }
@@ -101,7 +104,13 @@ export function judgeAnswer(
         return null;
       }
       const word = cloudWord(input.text);
-      if (!word || word.length > CANAQUIZ_MAX_TYPED_ANSWER_LENGTH || !normalizeTypedAnswer(word)) {
+      // Counted in code points, as a person counts: an emoji is one character, not two.
+      if (
+        !word ||
+        [...word].length > CANAQUIZ_MAX_TYPED_ANSWER_LENGTH ||
+        // Only punctuation draws a blank pill; an emoji is a word.
+        /^[\p{P}\p{Z}]*$/u.test(word)
+      ) {
         return null;
       }
       return { answer: { text: word }, correct: null };

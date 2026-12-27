@@ -65,6 +65,30 @@ describe('answering a word cloud', () => {
   it('accepts exactly 20 characters', () => {
     expect(judgeAnswer(q, { text: 'x'.repeat(20) })).not.toBeNull();
   });
+
+  it('refuses a word made only of invisible characters, which would be an empty pill', () => {
+    expect(judgeAnswer(q, { text: '\u200B\u200B' })).toBeNull();
+    expect(judgeAnswer(q, { text: ' \u200D\uFEFF\u202E ' })).toBeNull();
+    expect(judgeAnswer(q, { text: '\u0007\t' })).toBeNull();
+  });
+
+  it('drops the right-to-left override and zero-width characters from a real word', () => {
+    expect(cloudWord('\u202Eabc')).toBe('abc');
+    expect(judgeAnswer(q, { text: 'ca\u200Bfe' })?.answer).toEqual({ text: 'cafe' });
+    // A tab or a newline separates two words, it does not glue them.
+    expect(cloudWord('a\tb\nc')).toBe('a b c');
+  });
+
+  it('keeps a combining sequence whole and counts it by what is typed', () => {
+    const accented = 'e\u0301'.repeat(20); // 20 letters, 40 code points
+    expect(judgeAnswer(q, { text: 'e\u0301' })?.answer).toEqual({ text: 'e\u0301' });
+    expect(judgeAnswer(q, { text: accented })).toBeNull();
+  });
+
+  it('counts an emoji as one character: 20 of them pass, 21 do not', () => {
+    expect(judgeAnswer(q, { text: '\u{1F600}'.repeat(20) })).not.toBeNull();
+    expect(judgeAnswer(q, { text: '\u{1F600}'.repeat(21) })).toBeNull();
+  });
 });
 
 describe('the reveal of a word cloud', () => {

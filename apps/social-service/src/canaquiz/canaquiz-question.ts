@@ -63,9 +63,19 @@ export function questionRefusal(reason: CanaquizReason, index?: number): BadRequ
 export function normalizeTypedAnswer(text: string): string {
   return text
     .toLowerCase()
-    .replace(/[\p{P}\p{S}]/gu, '')
+    .replace(/\s/g, ' ')
+    .replace(/[\p{Cf}\p{Cc}\p{P}\p{S}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Drops the characters a screen does not draw or that reorder it: zero-width and other format
+ * characters (ZWSP, the right-to-left override, ...) and control characters. Whitespace is turned
+ * into a plain space first, so a tab or a newline separates words instead of gluing them.
+ */
+export function stripInvisible(text: string): string {
+  return text.replace(/\s/g, ' ').replace(/[\p{Cf}\p{Cc}]/gu, '');
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

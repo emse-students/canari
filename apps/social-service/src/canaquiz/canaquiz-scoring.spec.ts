@@ -77,6 +77,14 @@ describe('judgeAnswer', () => {
     expect(judgeAnswer(q, { text: 'x'.repeat(101) })).toBeNull();
   });
 
+  it('ignores invisible characters in a typed answer, and never stores them', () => {
+    const q = { kind: 'typed_answer' as const, config: { accepted: ['ASSE'] } };
+    const judged = judgeAnswer(q, { text: '\u202EAS\u200BSE' });
+    expect(judged?.correct).toBe(true);
+    expect(judged?.answer).toEqual({ text: 'ASSE' });
+    expect(judgeAnswer(q, { text: '\u200B' })?.correct).toBe(false);
+  });
+
   it('has no right answer for a poll, and answers nothing for a slide', () => {
     const poll = {
       kind: 'poll' as const,
