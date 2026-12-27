@@ -4199,6 +4199,22 @@ web push actions exist.
 
 ### How a reaction notifies its author - the one account
 
+**Decision of 2026-12-27 (owner, after a user's feedback: a message and its reaction reached the shade as two
+notifications): "Toujours dans la conversation".** On Android a reaction is a SILENT LINE of its conversation's
+MessagingStyle banner - same id, same bundle - never a notification of its own: it updates the banner without a
+sound (`setOnlyAlertOnce`), or creates it silently when none stands, keeps the banner's channel (a mention stays a
+mention), and is covered by any read of the conversation like the rest of the banner (`ReactionBanner`,
+`ReadElsewhereMarks.Line.reaction`). It never makes an UNREAD conversation: a banner of reactions only is not in
+the messages bundle and the launcher badge does not count it. **This retires the reaction channel of 2026-09-17**
+(`canari_reactions_v3`, which let a reader silence reactions apart from messages; WhatsApp and Messenger do the
+same): the owner traded that switch for the grouping, and the channel is deleted at the next start
+(`SUPERSEDED_CHANNELS`). A reader who wants no reaction alert mutes the category in the app (`reactions`), which
+the server still honours. Charter: principle 3 (your attention is not for sale) is served, one conversation makes one
+thing to look at; principle 2 holds, the reaction itself stays in the conversation. iOS needed nothing: its push
+already files a reaction under the conversation's `threadIdentifier` and stable id (`canari_push.mm`), the same
+notification as the messages. Open: the push carries no text of the reacted message (it never does, by design),
+so the line says "a réagi X à ton message", not a snippet.
+
 **This is the ONE statement of the current truth** (read on the Mi 9T on 2026-12-11, 1:1 and group, 3 runs
 per state: [the reading](../device-verification.md)); every
 other page links here. A reaction reaches its author by TWO independent triggers, deduplicated by
@@ -4206,7 +4222,7 @@ identity (below), and the author sees a SYSTEM NOTIFICATION or nothing - never a
 
 | Author's app | 1:1 and group (same rule) | Which trigger |
 |---|---|---|
-| Background, process alive | notification, `canari_reactions_v3`, title = the reactor, body "a réagi X à votre message" | the push (`type=social`, `reaction=true`) |
+| Background, process alive | a silent line of the conversation's own notification (Android), title = the reactor, body "a réagi X à ton message" | the push (`type=social`, `reaction=true`) |
 | Killed (swiped away, evicted, OS-killed; FCM revives the process) | the same notification | the push |
 | Force-stopped (`am force-stop`, "Force stop" in Settings) | **nothing until the app is next opened** | none: Android delivers no FCM to a force-stopped app. An OS rule, not a Canari defect |
 | Foreground, ANOTHER screen (feed, another conversation) | notification | the frame trigger (the push is suppressed by `MainActivity.isInForeground`) |
@@ -4230,7 +4246,7 @@ emoji and the actor, never its text ([content-free-push](../protocols/content-fr
 `push_mode=wake` a `type=wake` message precedes it. Category `reactions` (`push-category.ts`).
 
 **The client half.** Android: `CanariFirebaseMessagingService.onMessageReceived` posts on
-`canari_reactions_v3` (one notification id and one key `reaction:<groupId>` per conversation: 1015 and 1016 on the bench) unless
+the conversation's own banner (the ONE notification id of the conversation, no id or key of its own) unless
 `ForegroundGuard.actsInForeground` holds, which logs `[PUSH_SHOW] outcome=suppressed-foreground-guard`.
 iOS: the NSE and `willPresent`, collapse id `reactionCollapseId`. Every client: `notifyInboundReaction`
 (`useMessaging`) asks the pure decision in `utils/chat/reactionNotification.ts`, which draws it when
@@ -4256,9 +4272,7 @@ says the bubble on screen already carries the reaction, which is true only while
 open, yet `MainActivity.isInForeground` (and iOS `willPresent`) is true on the feed and in any other
 conversation too, and a reaction had no second trigger: a reaction that landed while the app was open
 anywhere notified nobody. The frame trigger below is that second trigger; the guard is unchanged. In the
-background the reaction is posted on `canari_reactions_v3` (IMPORTANCE_DEFAULT: a sound and a shade
-entry, no heads-up, no vibration - by design), and `MainActivity.onResume` clears it with the message
-notifications.
+background the reaction is added to the conversation's banner as a SILENT line (see the decision below).
 
 #### The frame trigger of a reaction (2026-11-17)
 
@@ -4332,8 +4346,8 @@ identity makes the two posts one:
 
 - **Android**: both stamp the line with the reaction's own instant (`ReactionMsg.at`; the push carries
   it as `at`, forwarded by `notify-reaction`), and post the ONE composition `showReactionNotification`
-  (`notif_reaction_body`, `CHANNEL_REACTIONS`, no quick actions) under the ONE key `reaction:<groupId>`
-  and ONE lock (`REACTION_POST_LOCK`), so whichever lands second is recognised by `alreadyPosted` or,
+  (`notif_reaction_body`, `reaction = true`, the banner's own quick actions) on the conversation's ONE
+  notification id and ONE lock (`REACTION_POST_LOCK`), so whichever lands second is recognised by `alreadyPosted` or,
   once dismissed, by the alerted ledger. The frame reaches it through `notify_native_message` with
   `reaction = true`.
 - **iOS**: the page posts through the plugin, whose request identifier is `"\(notification.id)"`;

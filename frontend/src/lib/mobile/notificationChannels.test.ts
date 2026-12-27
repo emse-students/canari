@@ -250,7 +250,7 @@ describe('a channel sound is never built from a numeric resource id (2026-12-09)
         /const val RAW_\w+ = "([^"]+)"/g
       ),
     ].map((m) => m[1]);
-    expect(names.length).toBe(11);
+    expect(names.length).toBe(10);
     for (const name of names) {
       expect(matches(name), `${name} must match tools:keep="@raw/${pattern}"`).toBe(true);
       expect(existsSync(resolve(ANDROID_MAIN, `res/raw/${name}.wav`))).toBe(true);
@@ -289,7 +289,8 @@ describe('the palette-A notification channels (2026-10-09)', () => {
     // A channel's sound is immutable once created: only a NEW id carries a new sound.
     expect(ktId('CHANNEL_MESSAGES')).toBe('canari_messages_v3');
     expect(ktId('CHANNEL_MENTIONS')).toBe('canari_mentions_v3');
-    expect(ktId('CHANNEL_REACTIONS')).toBe('canari_reactions_v3');
+    // THE REACTION CHANNEL IS RETIRED (owner, 2026-12-27): no Kotlin constant, a line of the banner.
+    expect(fcmServiceKt).not.toContain('CHANNEL_REACTIONS');
     expect(CHANNEL_MESSAGES).toBe('canari_messages_v3');
     expect(CHANNEL_MENTIONS).toBe('canari_mentions_v3');
     expect(CHANNEL_REACTIONS).toBe('canari_reactions_v3');
@@ -320,30 +321,23 @@ describe('the palette-A notification channels (2026-10-09)', () => {
       'canari_messages_v2',
       'canari_reactions',
       'canari_reactions_v2',
+      'canari_reactions_v3',
     ]);
-    for (const c of ['CHANNEL_MESSAGES', 'CHANNEL_MENTIONS', 'CHANNEL_REACTIONS']) {
+    for (const c of ['CHANNEL_MESSAGES', 'CHANNEL_MENTIONS']) {
       expect(old).not.toContain(ktId(c));
     }
     expect(old).not.toContain(CHANNEL_CALLS);
     expect(applicationKt).toContain('deleteSupersededChannels(manager)');
   });
 
-  it.each([
-    'message',
-    'reaction',
-    'mention',
-    'mail',
-    'comment',
-    'confirm',
-    'post',
-    'social',
-    'device',
-    'sync',
-  ])('the %s channel plays its bundled res/raw file BY NAME, and the file exists', (name) => {
-    expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
-    expect(channelSoundKt).toContain(`"canari_gazouillis_${name}"`);
-    expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
-  });
+  it.each(['message', 'mention', 'mail', 'comment', 'confirm', 'post', 'social', 'device', 'sync'])(
+    'the %s channel plays its bundled res/raw file BY NAME, and the file exists',
+    (name) => {
+      expect(applicationKt).toContain(`ChannelSound.RAW_${name.toUpperCase()}`);
+      expect(channelSoundKt).toContain(`"canari_gazouillis_${name}"`);
+      expect(existsSync(resolve(ANDROID_MAIN, `res/raw/canari_gazouillis_${name}.wav`))).toBe(true);
+    }
+  );
 
   it('comments and form reminders have their own sounding channels (owner, 2026-12-09)', () => {
     // The social channel stays silent; a comment push (`commentId`) and a form reminder pick

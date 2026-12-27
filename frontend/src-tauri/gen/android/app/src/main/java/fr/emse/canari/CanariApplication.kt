@@ -428,13 +428,15 @@ class CanariApplication : Application() {
          * (2026-10-09), then the `_v2` ones whose sound was stored as a NUMERIC resource id that a later
          * build renumbered (2026-12-09, [ChannelSound]). A channel's sound is IMMUTABLE once created, so
          * the sounds live on new ids (`_v3`, by name) and these are deleted: left alone they would stay in the user's settings as a
-         * second, dead "Messages" entry. Deleting is idempotent and cheap; what the user set on an old
+         * second, dead "Messages" entry. `canari_reactions_v3` is retired too (owner, 2026-12-27): a reaction
+         * is a silent line of its conversation's banner, not a notification of its own. Deleting is idempotent and cheap; what the user set on an old
          * channel (importance, vibration, a sound of their own) is read BEFORE the delete and carried.
          */
         private val SUPERSEDED_CHANNELS =
             listOf(
                 "canari_messages", "canari_mentions", "canari_reactions",
                 "canari_messages_v2", "canari_mentions_v2", "canari_reactions_v2",
+                "canari_reactions_v3",
                 "canari_forms",
             ) + IncomingRing.SUPERSEDED_CHANNEL_IDS
 
@@ -527,7 +529,6 @@ class CanariApplication : Application() {
         private val SOUNDING_CHANNELS = mapOf(
             CanariFirebaseMessagingService.CHANNEL_MESSAGES to ChannelSound.RAW_MESSAGE,
             CanariFirebaseMessagingService.CHANNEL_MENTIONS to ChannelSound.RAW_MENTION,
-            CanariFirebaseMessagingService.CHANNEL_REACTIONS to ChannelSound.RAW_REACTION,
             CanariFirebaseMessagingService.CHANNEL_CALLS to ChannelSound.RAW_RING,
             MAIL_CHANNEL_ID to ChannelSound.RAW_MAIL,
             CanariFirebaseMessagingService.CHANNEL_COMMENTS to ChannelSound.RAW_COMMENT,
@@ -694,28 +695,6 @@ class CanariApplication : Application() {
                         // None stays None, the user's own sound stays; otherwise Canari's ring, by name.
                         ChannelSoundAndroid.apply(this, context, oldCalls?.channel, ChannelSound.RAW_RING, ringAttrs)
                         setBypassDnd(true)
-                    }
-                )
-            }
-            if (manager.getNotificationChannel(CanariFirebaseMessagingService.CHANNEL_REACTIONS) == null) {
-                val old = ChannelSoundAndroid.oldChannel(manager, listOf("canari_reactions_v2", "canari_reactions"))
-                // Heard but not intrusive: IMPORTANCE_DEFAULT makes a sound and shows in the shade
-                // without a heads-up, and there is no vibration and no bypassDnd. A reaction is
-                // something you want to know about, not something that should interrupt you - which
-                // is the entire reason it left CHANNEL_MESSAGES.
-                val audioAttrs = AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .build()
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        CanariFirebaseMessagingService.CHANNEL_REACTIONS,
-                        res.getString(R.string.notif_channel_reactions_name),
-                        ChannelSoundAndroid.importance(NotificationManager.IMPORTANCE_DEFAULT, old)
-                    ).apply {
-                        description = res.getString(R.string.notif_channel_reactions_desc)
-                        enableVibration(false)
-                        ChannelSoundAndroid.apply(this, context, old, ChannelSound.RAW_REACTION, audioAttrs)
                     }
                 )
             }

@@ -113,7 +113,10 @@ describe('the outbox nudge', () => {
 
   it('keeps every fixed id out of the unread badge, through the one table', () => {
     const count = body(service, 'internal fun countUnreadConversations(');
-    expect(count).toContain('sbn.id !in FixedNotifIds.ALL &&');
+    expect(count).toContain('FixedNotifIds.ALL');
+    expect(count).toContain(
+      'ReactionBanner.unreadIds(shown, setOf(CHANNEL_MESSAGES, CHANNEL_MENTIONS), FixedNotifIds.ALL)'
+    );
     expect(count).not.toMatch(/sbn\.id != /);
   });
 });
