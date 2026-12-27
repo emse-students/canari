@@ -7,14 +7,17 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 ### P2 - burn down the request bodies the WAF guard records as debts
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
-in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
-poll and calendar-event bodies (images, media, polls, poll options, both `reach`es); 2026-12-20: `SetPosterEntriesDto` (cap 333; the client chunks at 330 since 1.11.0, older builds already hit the WAF wall). **2026-12-22:** `media-service` is down to one untyped body (`initUploadSession`, whose `header` is a free value to shape first) and 25 handlers got DTOs (`internal-bodies.dto.ts`: the id batches, the purges, the live trim, the retention and upload hints); six Lydia routes of `core-service` too (`lydia-bodies.dto.ts`). The reel purge was itself a debt nobody had recorded: 500 items of two leaves plus `reason` is 1001, so the social client now batches 499 and the DTO caps at 499. **Done 2026-12-26: `CreateSpaceDto`** (the hours moved onto the availability `PUT`, the legacy shape bounded, [shim](../legacy-compatibility.md#the-first-hours-inside-the-space-creation-2026-12-26-removal-at-the-floor-carrying-the-two-call-creation)). **Left:**
-`UpdatePosterProjectDto.layout` (builds before
-1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,
-`FormItemDto`, `SaveFormDraftDto`: another open pull request owns that file); and the bodies typed inline
-or as `unknown`, which the guard cannot measure (give each a DTO): 69 in `chat-delivery-service`, 26 in `social-service`, 22 in `core-service` (the Lydia webhooks, the account and profile bodies), 1 in `media-service`. **2026-12-24:** the whole `ChannelsController` (27 handlers, `channels/dto/`) and 13 `Internal*` handlers of `social-service` are classes (`internal/internal-bodies.dto.ts`); 26 untyped remain there. **Also 2026-12-24:** the Lydia cashier (8) and enrolment (6) routes, the two profile notifications and the legacy cotisation claim are classes (`internal/internal-lydia-bodies.dto.ts`, scalars only). `InternalPresenceController` is done: the shared bound is 999 (2026-12-24). **2026-12-25:** `social-service` is done but one: its 16 association, calendar-month and live bodies and its 9 follow, queue, birthday, gallery-notice, refund and presence bodies are classes. **Left there: `PosterController.publish`**, whose body is the whole published map (up to 400 units and 40 zones of up to 400 associations, far above 1000 leaves): it needs its own design (a size-bounded or packed document), not a DTO. **`media-service` is done** (the upload session opening: its `header` is a hex string). **2026-12-25: `chat-delivery-service` (all 69) and `core-service` (all 9) have no untyped body left** (`StrictBody`, below; `request-body-leaves-copies.test.mjs` fails if either list is ever non-empty again). Their former state, kept for the record: **`core-service` was down to 9**, each needing a design and not a DTO: the erasure journal replay (`AccountErasureRestoreController.replay`: the journal has no size bound, so the caller must chunk it), the two passkey restore bodies (a WebAuthn response object), `BioErasureController.erase` (its own strict pipe, deliberately `unknown`), `PaymentController.createCheckout` (`lineItems` and a free `metadata` record), the two Lydia webhooks (bodies Lydia owns, keys we do not choose), `PlatformAdminController.putLydiaContract` (the fee and band tables) and `UsersController.setProfile` (a profile document whose unknown keys survive an edit). Each fix deletes its
-baseline line, and the guard fails if a line is left behind. Mechanism and rule:
-[request-body-ceiling](../infrastructure/request-body-ceiling.md).
+in `request-body-leaves.baseline.json`, what already existed the day it landed. Every handler of the
+four apps now has a typed body except the one below. **Done 2026-12-27:** the form definition arrays
+(`CreateFormDto.items`, `paymentMethods`, `FormItemDto.options`, `rows`) carry ceilings, the draft
+`document` is an exempt free document on a packed route, `PosterController.publish` has a class, and
+`PATCH bookings/spaces/:id` is on the packed allowlist (it was an `over` debt hidden as unbounded).
+**Left:** `UpdatePosterProjectDto.layout` (builds before 1.10.1 still send the object, so it cannot be
+bounded until they are gone); the two `over` entries `CreateFormDto` and `SpaceSettingsDto`, whose
+recorded worst case is only a safety ceiling (the packed routes bound them tighter: shrink the numbers
+when a measured real maximum of options per question is read from the database, a reading this
+checkout cannot take). Each fix deletes its baseline line, and the guard fails if a line is left
+behind. Mechanism and rule: [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 
 ### P3 - what the production log read of the `1.7.0` stable day left unexplained: one line remains (2026-11-18)
 

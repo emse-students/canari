@@ -11,6 +11,7 @@ const CASES: Array<[string, string]> = [
   ['PUT', '/api/forms/f1/submissions/s1/answers'],
   ['POST', '/api/public/forms/f1/submit'],
   ['POST', '/api/bookings/spaces'],
+  ['PATCH', '/api/bookings/spaces/s1'],
   ['PUT', '/api/bookings/resources/r1/availability'],
 ];
 const routeOf = (method: string, url: string) =>
@@ -62,6 +63,11 @@ describe('packed routes of this app', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(next).not.toHaveBeenCalled();
     }
+  });
+
+  it('takes a packed space edit only on the space itself, never on a sub-route', () => {
+    expect(run('PATCH', '/api/bookings/spaces/s1', 5000).next).toHaveBeenCalled();
+    expect(run('PATCH', '/api/bookings/spaces/s1/resources', 5000).next).not.toHaveBeenCalled();
   });
 
   it('refuses a packed body on a route outside the list', () => {

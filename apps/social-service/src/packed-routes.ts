@@ -5,6 +5,7 @@ import {
   GRID_MAX_ROWS,
   PRODUCT_GRID_MAX_CELLS,
 } from './forms/answer-bounds';
+import { MAX_SPACE_ITEMS } from './bookings/dto/space.dto';
 import type { PackedRoute } from './packed-body';
 
 /**
@@ -42,9 +43,11 @@ const SUBMIT_MAX_LEAVES =
 const SUBMIT_MAX_CHARS = charsFor(SUBMIT_MAX_LEAVES, 3 * FORM_MAX_QUESTIONS);
 
 /**
- * A FORM DEFINITION (create, update, draft save). `CreateFormDto.items`, `FormItemDto.options` and
- * `rows` declare no `@ArrayMaxSize`, so no ceiling exists; the bound is the one the answer side
- * implies: at most `FORM_MAX_QUESTIONS` questions, each with the 20 scalar fields of an item, at
+ * A FORM DEFINITION (create, update, draft save). The DTO's own array ceilings
+ * (`FORM_ITEMS_BODY_MAX`, `FORM_ITEM_OPTIONS_BODY_MAX`, `FORM_ITEM_ROWS_BODY_MAX`) are safety bounds
+ * far above any real form, and measuring them gives a worst case no editor approaches (the
+ * `over` entries of `request-body-leaves.baseline.json`); the bound HERE is the tighter one the
+ * answer side implies: at most `FORM_MAX_QUESTIONS` questions, each with the 20 scalar fields of an item, at
  * most `ANSWER_MAX_SELECTIONS` options of 4 leaves (more options than a person may tick is not a
  * form) and at most `GRID_MAX_ROWS` rows, plus 100 leaves for the form itself. Four long texts per
  * question (label, description, hint, ...).
@@ -56,6 +59,15 @@ const DEFINITION_MAX_LEAVES =
     (ITEM_SCALAR_LEAVES + ANSWER_MAX_SELECTIONS * OPTION_LEAVES + GRID_MAX_ROWS) +
   100;
 const DEFINITION_MAX_CHARS = charsFor(DEFINITION_MAX_LEAVES, 4 * FORM_MAX_QUESTIONS);
+
+/**
+ * A SPACE SETTINGS EDIT (`PATCH bookings/spaces/:id`): the same question shape as a form's, at most
+ * `MAX_SPACE_ITEMS` of them (the DTO's own cap), plus 100 leaves for the settings and the poster.
+ */
+const SPACE_UPDATE_MAX_LEAVES =
+  MAX_SPACE_ITEMS * (ITEM_SCALAR_LEAVES + ANSWER_MAX_SELECTIONS * OPTION_LEAVES + GRID_MAX_ROWS) +
+  100;
+const SPACE_UPDATE_MAX_CHARS = charsFor(SPACE_UPDATE_MAX_LEAVES, 4 * MAX_SPACE_ITEMS);
 
 const id = '[^/]+';
 
@@ -103,6 +115,14 @@ export const PACKED_ROUTES: readonly PackedRoute[] = [
     path: /^\/api\/bookings\/spaces$/,
     maxLeaves: 1930,
     maxChars: charsFor(1930, 250),
+  },
+  // The settings of a space with its questions: a client packs every bookings write above the
+  // budget, so this route needs its entry or a long question list is refused as an unknown route.
+  {
+    method: 'PATCH',
+    path: new RegExp(`^/api/bookings/spaces/${id}$`),
+    maxLeaves: SPACE_UPDATE_MAX_LEAVES,
+    maxChars: SPACE_UPDATE_MAX_CHARS,
   },
   // The availability: 200 lines x 4 leaves + 100 exceptions x 2 = 1000 leaves (baseline), all short.
   {
