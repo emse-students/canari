@@ -787,7 +787,7 @@ async function read10() {
   // took `[0]` of any small floating list (the dropdown is PORTALLED, and the sidebar's own DM row
   // for that person matches an unscoped search), it clicked through `realClick` on a global
   // `'ul li, ol li'` rather than dispatching a real pointer sequence at the option's own centre
-  // (`element.click()` leaves "Envoyer l'invitation" DISABLED), and it waited for `MEMBRES (2)` -
+  // (`element.click()` leaves "Envoyer l'invitation" DISABLED), and it waited for the roster to read two more people (`MEMBRES (N)`) -
   // a rendering of the outcome rather than the outcome. READ-10 had never produced a verdict.
   // DISPLAY NAMES, NOT LOGINS, and this is the second half of why READ-10 never produced a verdict.
   // `usernames()` says in its own doc that it is "for the member pickers that search by it"; the

@@ -55,9 +55,6 @@ import {
 } from '../chat.mjs';
 import { addMember, leaveGroup, openGroupSettings, removeMember } from './addmember.mjs';
 import { BYSTANDER_ACCOUNTS, bystanderNames } from '../mlsrow.mjs';
-
-/** The standing bystanders every group of this file is created with (the panel needs two people chosen, #3793): each roster count reads this many above the creator and the peer. */
-const BYST = BYSTANDER_ACCOUNTS.length;
 import { conversationRows, groupIdByName } from './idb.mjs';
 import { psql } from '../estate.mjs';
 import { closeOverlays, createGroup, deleteGroup, openGroup } from '../groupnav.mjs';
@@ -78,6 +75,9 @@ import {
 } from '../watch.mjs';
 import { OWNER_NAME, PEER_NAME, PORTS } from '../names.mjs';
 import { SITE } from '../site.mjs';
+
+/** The standing bystanders every group of this file is created with (the panel needs two people chosen, #3793): each roster count reads this many above the creator and the peer. */
+const BYST = BYSTANDER_ACCOUNTS.length;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { W1, W2 } = PORTS;

@@ -2906,9 +2906,12 @@ export const STARTUP_DECISION_NARRATION = [
   ),
   atLevels(['debug'], /^\[STATE\] reading the opened state of community [0-9a-f]{8}$/),
   atLevels(['debug'], /^\[GROUP_LABEL\] [0-9a-f]{8}\.\.\. first sight - the tree read is queued$/),
+  // PINNED to the one capability a Chromium or Firefox web seat must choose, at the one level the
+  // line is emitted at (`appendLog` -> console.log): `tab-election` on an engine that HAS a
+  // SharedWorker is a defect accused where it fails (mlsHostCapability.ts), so it stays dirt.
   atLevels(
-    ['log', 'info', 'debug'],
-    /^\[MLS-HOST\] capability=\w+ \(.*\); build=\S*; facts=\{.*\} engine=".*"$/
+    ['log'],
+    /^\[MLS-HOST\] capability=shared-worker \(SharedWorker and Web Locks present, compiled in\); build=\S*; facts=\{.*\} engine=".*"$/
   ),
 ];
 
@@ -3114,6 +3117,13 @@ export const GROUP_REMOVAL_ROW_NARRATION = [
 ];
 
 /**
+ * A seat whose served tree holds no leaf of its account is not joined from outside: a member's Add is
+ * its door (admission fix-forward, slice 3). The ONE line ADM-12's new person narrates for that decision.
+ */
+export const NEW_PERSON_NOT_BUILT =
+  /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add \(admission fix-forward, slice 3\)$/;
+
+/**
  * WHAT A FRESHLY MINTED DEVICE'S FIRST SESSION SAYS (HEAL-NEW-0, the W3 mint), per row.
  *
  * Read on HEAL-NEW-0 against `dev.78988dd` (2026-11-15). A device with no state boots, shows the PIN
@@ -3158,7 +3168,7 @@ export const FRESH_DEVICE_FIRST_SESSION_NARRATION = [
   /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. the tree holds this account's other device and not this one - not built, a member's Add is its door$/,
   // THE SAME DECISION FOR A NEW PERSON (admission fix-forward, slice 3): a seat whose tree holds no leaf of
   // its account is not joined from outside; a member's Add is its door. Read on ADM-12's W9 (2026-12-22).
-  /^\[MLS\] externalJoin [0-9a-f]{8}\.\.\. the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add \(admission fix-forward, slice 3\)$/,
+  NEW_PERSON_NOT_BUILT,
   /^\[MLS\] fresh key package round waits for the round in flight to settle$/,
   /^\[AUTHORSHIP\] restored (?:deletion of )?[0-9a-f]{8} not provable (?:here|now): \S+ has no leaf in the tree and no pin - no trusted key$/,
   /^\[AUTHORSHIP\] \d+ restored message\(s\) in [0-9a-f]{8}… relayed by [0-9a-f]{8} carry no author proof - kept, marked unverified$/,

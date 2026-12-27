@@ -1533,7 +1533,7 @@ const FORGIVE_CASES = [
       ['debug', '[05:10:00.300] [BatchGate] avatar-presence: reset, 2 queued id(s) stay'],
       ['debug', '[05:10:00.400] [STATE] reading the opened state of community 3f1c9a2e'],
       ['debug', '[05:10:00.500] [GROUP_LABEL] 5244bda6... first sight - the tree read is queued'],
-      ['log', '[05:10:00.600] [MLS-HOST] capability=full (engine ok); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0 (X11)"'],
+      ['log', '[05:10:00.600] [MLS-HOST] capability=shared-worker (SharedWorker and Web Locks present, compiled in); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0 (X11)"'],
     ],
     PAGE_BOOT_NARRATION,
     { clean: true, unmatched: 65 },
@@ -1546,6 +1546,17 @@ const FORGIVE_CASES = [
       ['log', '[BatchGate] users/batch: round of 12 id(s)'],
       ['debug', '[STATE] reading the opened state of community not-an-id'],
       ['debug', '[GROUP_LABEL] 5244bda6... first sight - the tree read failed'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: false, unmatched: 69 },
+  ],
+  [
+    // CONTROL: the host capability is pinned. A tab-election host on an engine that has a SharedWorker is a
+    // defect accused where it fails, and the same line at another level is not the one that is emitted.
+    'a degraded host capability and the shared-worker line at debug level are not forgiven',
+    [
+      ['log', '[05:10:00.600] [MLS-HOST] capability=tab-election (no SharedWorker in this engine); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0"'],
+      ['debug', '[05:10:00.700] [MLS-HOST] capability=shared-worker (SharedWorker and Web Locks present, compiled in); build=dev.abc1234; facts={"a":1} engine="Mozilla/5.0"'],
     ],
     PAGE_BOOT_NARRATION,
     { clean: false, unmatched: 69 },

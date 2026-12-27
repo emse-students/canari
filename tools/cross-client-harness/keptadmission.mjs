@@ -13,8 +13,8 @@
  *
  * ## What each verdict claims (the app's own words, never a clock)
  *
- * - `cold`: with the API unreachable, every `welcome_request_pending` run that could not take the add
- *   lock for `Unreachable` logs `-> kept for a replay`, NEVER `-> not retried, left to the foreground`;
+ * - `cold`: with the API unreachable, every `welcome_request_pending` run that could not run for
+ *   `UNREACHABLE` logs `UNREACHABLE for group=G -> kept for a replay`, NEVER `-> not retried, left to the foreground`;
  *   restoring the network logs `[PUSH_WAKE] replay pass source=network` and one `replay HANDLED` per
  *   kept request. That the device was then ADMITTED is not in the phone's log: the caller states it
  *   (`--admitted yes|no`, read from the server's member rows). Without it the verdict is INCONCLUSIVE
@@ -42,7 +42,12 @@ export function parseLine(line) {
   return m ? { level: m[1], tag: m[2], msg: m[3] } : null;
 }
 
+/** The app's own tag: every kept, replay and run line is emitted under it (`CanariFirebaseMessagingService.TAG`). */
+export const APP_TAG = 'CanariFCM';
+
 const parsed = (text) => text.split('\n').map(parseLine).filter(Boolean);
+/** The lines the app's push service wrote: the same words under another tag are somebody else's. */
+const fromApp = (text) => parsed(text).filter((l) => l.tag === APP_TAG);
 
 /** Fixed verdict order: a log that did not show the thing is not a pass. */
 function finish(unmet, vacuous, inconclusive, detail) {
@@ -50,46 +55,72 @@ function finish(unmet, vacuous, inconclusive, detail) {
   return { verdict, unmet, detail };
 }
 
+/** The group references of the requests kept for a given reason (`UNREACHABLE`, `WARM_PROCESS`, ...): the ONE line a hold writes. */
+function keptGroups(lines, why) {
+  const re = new RegExp(`^processWelcomeRequestBackground: ${why} for group=(\\S+) -> kept for a replay by the next event$`);
+  const groups = new Set();
+  let lastIndex = -1;
+  lines.forEach((l, i) => {
+    const m = re.exec(l.msg);
+    if (m) {
+      groups.add(m[1]);
+      lastIndex = i;
+    }
+  });
+  return { groups, lastIndex };
+}
+
 /**
- * COLD process: kept lines, no unreachable refusal left to the foreground, a network replay that
- * handled the kept requests, and the admission stated by the caller.
+ * COLD process: the unreachable requests are kept (counted by DISTINCT group, never by line: one group
+ * kept by several pushes is one replay), no unreachable refusal is left to the foreground, and AFTER the
+ * last kept line a network replay pass settled with nothing kept and nothing stopping it, with a
+ * `replay HANDLED` for each kept group after that same point. The admission is the caller's to state.
  *
  * @param {string} logcat
  * @param {{ admitted?: boolean }} [opts] whether the server shows the device admitted (undefined = not read)
  */
 export function judgeCold(logcat, { admitted } = {}) {
   console.log('[keptadmission] judgeCold');
-  const lines = parsed(logcat);
-  const kept = lines.filter((l) => /add-lock not acquired .*-> kept for a replay by the next event/.test(l.msg) || l.msg.endsWith('-> kept for a replay'));
+  const lines = fromApp(logcat);
+  const { groups, lastIndex } = keptGroups(lines, 'UNREACHABLE');
   const leftUnreachable = lines.filter((l) => /add-lock not acquired .*Unreachable.*-> not retried, left to the foreground/.test(l.msg));
-  const passes = lines.filter((l) => /^\[PUSH_WAKE\] replay pass source=network\b/.test(l.msg));
-  const handled = lines.filter((l) => /^\[PUSH_WAKE\] replay HANDLED\b/.test(l.msg));
+  // A real pass is the summary with counts; `- no wake held` is the empty one and proves nothing was replayed.
+  const settledPass = (l) => {
+    const m = /^\[PUSH_WAKE\] replay pass source=network upgraded=(\d+) replayed=(\d+) .* kept=(\d+) untried=(\d+) stoppedAt=(\w+)/.exec(l.msg);
+    return !!m && Number(m[3]) === 0 && Number(m[4]) === 0 && m[5].toLowerCase() === 'none' && Number(m[1]) + Number(m[2]) > 0;
+  };
+  const after = lines.slice(lastIndex + 1);
+  const passes = after.filter(settledPass);
+  const handled = after.filter((l) => /^\[PUSH_WAKE\] replay HANDLED\b/.test(l.msg));
   const unmet = [];
   if (leftUnreachable.length) unmet.push(`${leftUnreachable.length} unreachable refusal(s) were left to the foreground instead of kept`);
-  if (kept.length && !passes.length) unmet.push('requests were kept but no network replay pass followed the restore');
-  if (kept.length && passes.length && handled.length < kept.length) unmet.push(`${kept.length} kept but only ${handled.length} replay HANDLED`);
+  if (groups.size && !passes.length) unmet.push('requests were kept but no settled network replay pass (kept=0, stoppedAt=none, something replayed) followed the last kept line');
+  if (groups.size && passes.length && handled.length < groups.size) unmet.push(`${groups.size} group(s) kept but only ${handled.length} replay HANDLED after the last kept line`);
   if (admitted === false) unmet.push('the server shows the device NOT admitted after the replay');
-  const detail = { kept: kept.length, leftUnreachable: leftUnreachable.length, networkReplayPasses: passes.length, replayHandled: handled.length, admitted: admitted ?? null };
+  const detail = { keptGroups: groups.size, leftUnreachable: leftUnreachable.length, settledNetworkPasses: passes.length, replayHandledAfterKept: handled.length, admitted: admitted ?? null };
   console.log(`[keptadmission] cold ${JSON.stringify(detail)} unmet=${unmet.length}`);
-  return finish(unmet, kept.length === 0 && leftUnreachable.length === 0, admitted === undefined, detail);
+  return finish(unmet, groups.size === 0 && leftUnreachable.length === 0, admitted === undefined, detail);
 }
 
-/** WARM process: `WARM_PROCESS ... kept` lines, and `replay COLD_ONLY` only at DEBUG. */
+/** WARM process: BOTH halves are required - requests kept as `WARM_PROCESS`, and `replay COLD_ONLY` at DEBUG only. */
 export function judgeWarm(logcat) {
   console.log('[keptadmission] judgeWarm');
-  const lines = parsed(logcat);
-  const warmKept = lines.filter((l) => /WARM_PROCESS.*kept/.test(l.msg));
+  const lines = fromApp(logcat);
+  const { groups } = keptGroups(lines, 'WARM_PROCESS');
   const coldOnly = lines.filter((l) => /^\[PUSH_WAKE\] replay COLD_ONLY\b/.test(l.msg));
   const loud = coldOnly.filter((l) => l.level !== 'D');
   const unmet = [];
   if (loud.length) unmet.push(`${loud.length} replay COLD_ONLY line(s) above DEBUG`);
-  const detail = { warmKept: warmKept.length, coldOnly: coldOnly.length, coldOnlyAboveDebug: loud.length };
+  if (groups.size && !coldOnly.length) unmet.push('requests were kept as WARM_PROCESS but no later push showed replay COLD_ONLY');
+  if (!groups.size && coldOnly.length) unmet.push('replay COLD_ONLY was shown but no request was kept as WARM_PROCESS');
+  const detail = { warmKeptGroups: groups.size, coldOnly: coldOnly.length, coldOnlyAboveDebug: loud.length };
   console.log(`[keptadmission] warm ${JSON.stringify(detail)} unmet=${unmet.length}`);
-  return finish(unmet, warmKept.length === 0 && coldOnly.length === 0, false, detail);
+  return finish(unmet, groups.size === 0 && coldOnly.length === 0, false, detail);
 }
 
 /**
- * THE HERD: one `run start group=` per held copy, never two for the same group, no cpu kill.
+ * THE HERD: one `run start group=` per held copy (fewer is unmet too: a copy that never ran was lost),
+ * never two for the same group, and no cpu kill of exactly the app.
  *
  * @param {string} logcat
  * @param {{ held: number }} opts how many copies were held when the pushes were sent
@@ -97,18 +128,20 @@ export function judgeWarm(logcat) {
 export function judgeHerd(logcat, { held }) {
   console.log(`[keptadmission] judgeHerd held=${held}`);
   if (!Number.isInteger(held) || held < 1) throw new Error(`--held must be a positive integer, got ${held}`);
-  const lines = parsed(logcat);
   const runs = new Map();
-  for (const l of lines) {
+  for (const l of fromApp(logcat)) {
     const m = /processWelcomeRequestBackground: run start group=(\S+)/.exec(l.msg);
     if (m) runs.set(m[1], (runs.get(m[1]) ?? 0) + 1);
   }
   const twice = [...runs].filter(([, n]) => n > 1);
   const total = [...runs.values()].reduce((a, b) => a + b, 0);
-  const cpuKill = lines.filter((l) => /excessive cpu/.test(l.msg) && /fr\.emse\.canari/.test(l.msg));
+  // The kill line comes from the system's activity manager, so it is bound to the package, EXACTLY:
+  // `fr.emse.canari.other` is not the app.
+  const cpuKill = parsed(logcat).filter((l) => /excessive cpu/.test(l.msg) && /(?:^|[\s(=])fr\.emse\.canari(?![\w.])/.test(l.msg));
   const unmet = [];
   for (const [g, n] of twice) unmet.push(`group ${g} ran ${n} times in the burst`);
   if (total > held) unmet.push(`${total} runs for ${held} held copies`);
+  if (total > 0 && runs.size < held) unmet.push(`only ${runs.size} distinct group(s) ran for ${held} held copies: a copy never ran`);
   if (cpuKill.length) unmet.push(`${cpuKill.length} excessive cpu kill line(s) of the app`);
   const detail = { held, runStarts: total, groups: runs.size, ranTwice: twice.map(([g]) => g), cpuKills: cpuKill.length };
   console.log(`[keptadmission] herd ${JSON.stringify(detail)} unmet=${unmet.length}`);
