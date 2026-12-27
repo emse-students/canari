@@ -36,9 +36,12 @@
 -- WHY HELD: it deletes stored rows (rules, grants, subscriptions, spaces). Read-only counts before it runs:
 --   SELECT count(*) FROM association_audiences WHERE formation = 'ISMIN' AND campus = 'saint-etienne';
 --   SELECT count(*) FROM read_grants WHERE formation = 'ISMIN' AND campus = 'saint-etienne';
---   SELECT count(*) FROM users u WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) e(value)
+--   SELECT count(*) FROM users u WHERE jsonb_typeof(u.cursus) = 'array'
+--     AND EXISTS (SELECT 1 FROM jsonb_array_elements(u.cursus) e(value)
 --     WHERE e.value ->> 'formation' = 'ICM'
 --       AND CASE WHEN e.value ? 'campus' THEN e.value ->> 'campus' ELSE u.campus END = 'gardanne');
+--   (the `jsonb_typeof` guard is NOT optional: PostgreSQL does not order ANDed predicates, so only a CASE
+--   protects jsonb_array_elements from a cursus that is not a list; the migration itself uses one.)
 -- ONE TRANSACTION, IDEMPOTENT: a re-run finds no couple and writes nothing. It needs 247 (the grid).
 -- ROLLBACK: restore from the backup taken before the deploy; the four spaces come back as new rows.
 
@@ -104,15 +107,19 @@ BEGIN
            AND NOT (removed @> jsonb_build_array(
                  jsonb_build_object('formation', os.formation, 'campus', os.campus))));
     SELECT (SELECT count(*) FROM association_calendar_events
-             WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
-                    WHERE NOT (removed @> jsonb_build_array(
-                      jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus')))))
+             WHERE CASE WHEN jsonb_typeof("reachSpaces") = 'array'
+                        THEN "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
+                         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
+                              WHERE NOT (removed @> jsonb_build_array(
+                                jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus'))))
+                        ELSE false END)
          + (SELECT count(*) FROM posts
-             WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-               AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
-                    WHERE NOT (removed @> jsonb_build_array(
-                      jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus')))))
+             WHERE CASE WHEN jsonb_typeof("reachSpaces") = 'array'
+                        THEN "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
+                         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("reachSpaces") el
+                              WHERE NOT (removed @> jsonb_build_array(
+                                jsonb_build_object('formation', el ->> 'formation', 'campus', el ->> 'campus'))))
+                        ELSE false END)
       INTO n_reach_lost;
     IF n_poster + n_month_lost + n_pins_lost + n_reach_lost > 0 THEN
       RAISE EXCEPTION 'content would lose its last space on %:%: % poster map(s), % month project(s), % pin(s), % institution reach(es); move or delete it first',
@@ -160,13 +167,14 @@ BEGIN
                 jsonb_build_object('count', n_subs));
     END IF;
 
-    -- A reach that names this space AND another loses the entry (a reach of this space alone was refused above).
+    -- A reach that names this space AND another loses the entry (a reach made only of removed spaces was refused above).
     WITH u AS (
       UPDATE association_calendar_events SET "reachSpaces" = (
           SELECT jsonb_agg(el) FROM jsonb_array_elements("reachSpaces") el
            WHERE NOT (el ->> 'formation' = c.formation AND el ->> 'campus' = c.campus))
-        WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-          AND jsonb_array_length("reachSpaces") > 1
+        WHERE CASE WHEN jsonb_typeof("reachSpaces") = 'array'
+                   THEN "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus)) AND jsonb_array_length("reachSpaces") > 1
+                   ELSE false END
         RETURNING id)
     SELECT count(*) INTO n_reach FROM u;
     IF n_reach > 0 THEN
@@ -178,8 +186,9 @@ BEGIN
       UPDATE posts SET "reachSpaces" = (
           SELECT jsonb_agg(el) FROM jsonb_array_elements("reachSpaces") el
            WHERE NOT (el ->> 'formation' = c.formation AND el ->> 'campus' = c.campus))
-        WHERE "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus))
-          AND jsonb_array_length("reachSpaces") > 1
+        WHERE CASE WHEN jsonb_typeof("reachSpaces") = 'array'
+                   THEN "reachSpaces" @> jsonb_build_array(jsonb_build_object('formation', c.formation, 'campus', c.campus)) AND jsonb_array_length("reachSpaces") > 1
+                   ELSE false END
         RETURNING id)
     SELECT count(*) INTO n_reach FROM u;
     IF n_reach > 0 THEN

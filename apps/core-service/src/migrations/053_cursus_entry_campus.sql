@@ -14,8 +14,10 @@
 -- campus from the claim's `campus`, so a stored row stays in this shape.
 --
 -- WHY HELD: it rewrites `users.cursus`, which every sign-in and every space reader reads. Read-only count:
---   SELECT count(*) FROM users WHERE campus IS NOT NULL AND jsonb_typeof(cursus) = 'array'
---     AND EXISTS (SELECT 1 FROM jsonb_array_elements(cursus) e WHERE NOT (e ? 'campus'));
+--   SELECT count(*) FROM users WHERE campus IS NOT NULL
+--     AND CASE WHEN jsonb_typeof(cursus) = 'array'
+--              THEN EXISTS (SELECT 1 FROM jsonb_array_elements(cursus) e WHERE NOT (e ? 'campus'))
+--              ELSE false END;
 -- IDEMPOTENT: a re-run finds no entry lacking a campus. ROLLBACK: an older image ignores the extra key.
 
 SET lock_timeout = '5s';
