@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
 import type { StoredGraineSession } from '$lib/db/types';
-import { forgetCommunityGraine } from './forget';
+import { forgetCommunityGraine, settleOwedCommunityForgets } from './forget';
+import { forgetsOwed } from './forgetOwed';
 import {
   cacheGraineSession,
   cachedGraineSession,
@@ -191,6 +193,117 @@ describe('forgetCommunityGraine', () => {
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('its seeds stay on this device'));
     warn.mockRestore();
+  });
+});
+
+describe('a purge that could not finish is owed, then run (G-E10)', () => {
+  const runtimeWith = (storage: Record<string, unknown>) =>
+    setGraineRuntime({
+      storage: storage as never,
+      deviceKey: () => 'device-key',
+      userId: 'alice',
+      mlsService: {
+        distributionScopes: () => scopes,
+        forgetDistributionGroup,
+        persistCheckpoint: vi.fn().mockResolvedValue(undefined),
+      } as never,
+    });
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('keeps the community for the account when no runtime is wired, and runs it at the next wiring', async () => {
+    setGraineRuntime(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(forgetCommunityGraine('ws-1', 'Alice')).resolves.toBe(0);
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+    expect(deleted).toEqual([]);
+
+    // The next session wiring: the debt is read from the durable record, not from memory.
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 2;
+      },
+    });
+    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+    expect(deleted).toEqual(['ws-1']);
+    expect(forgetDistributionGroup).toHaveBeenCalled();
+    expect(forgetsOwed('alice')).toEqual([]);
+    // Settled means settled: a second wiring finds nothing to run.
+    await expect(settleOwedCommunityForgets()).resolves.toBe(0);
+    expect(deleted).toEqual(['ws-1']);
+  });
+
+  it('keeps a debt for an account the call does not name, so nothing is owed to nobody', async () => {
+    setGraineRuntime(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await forgetCommunityGraine('ws-1');
+
+    expect(forgetsOwed('alice')).toEqual([]);
+  });
+
+  it('keeps the debt when the durable delete fails, and clears it when a later run completes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async () => {
+        throw new Error('store locked');
+      },
+    });
+
+    await expect(forgetCommunityGraine('ws-1', 'alice')).resolves.toBe(0);
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+    // Still failing: the debt stays, the settle reports nothing settled.
+    await expect(settleOwedCommunityForgets()).resolves.toBe(0);
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 2;
+      },
+    });
+    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+    expect(forgetsOwed('alice')).toEqual([]);
+  });
+
+  it('keeps the debt when the purge throws part-way, and still raises the throw', async () => {
+    forgetDistributionGroup.mockRejectedValueOnce(new Error('checkpoint refused'));
+
+    await expect(forgetCommunityGraine('ws-1', 'alice')).rejects.toThrow('checkpoint refused');
+
+    expect(forgetsOwed('alice')).toEqual(['ws-1']);
+  });
+
+  it('one community failing does not stop another from being settled', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setGraineRuntime(null);
+    await forgetCommunityGraine('ws-bad', 'alice');
+    await forgetCommunityGraine('ws-1', 'alice');
+    forgetDistributionGroup.mockImplementation((scope: DistributionScope) => {
+      if (scope.workspaceId === 'ws-bad') throw new Error('boom');
+      return 'dist-group';
+    });
+    scopes = [workspaceScope('ws-bad'), workspaceScope('ws-1')];
+    runtimeWith({
+      getGraineSessionsForWorkspace: async () => held,
+      deleteGraineSessionsForWorkspace: async (workspaceId: string) => {
+        deleted.push(workspaceId);
+        return 1;
+      },
+    });
+
+    await expect(settleOwedCommunityForgets()).resolves.toBe(1);
+
+    expect(forgetsOwed('alice')).toEqual(['ws-bad']);
+    expect(deleted).toEqual(['ws-1']);
   });
 });
 

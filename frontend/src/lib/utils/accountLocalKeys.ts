@@ -239,6 +239,12 @@ export const ACCOUNT_KEY = {
    */
   historyClosedSeen: (userId: string) => `canari_graine_history_closed_seen:v1:${userId}`,
   /**
+   * `graine/forgetOwed.ts`: the communities whose Graine purge (seeds, distribution groups) could
+   * not run to its end on this device - community ids only. Drained when the session's Graine
+   * wiring is next installed, so a purge that found no runtime is owed, never lost.
+   */
+  graineForgetOwed: (userId: string) => `canari_graine_forget_owed:v1:${userId}`,
+  /**
    * `graine/pagedHistoryAnswer.ts`: per community, the history ask in flight and which pages of a
    * paged answer to it arrived - request ids and page numbers only, no key material.
    */
@@ -536,6 +542,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
+    ACCOUNT_KEY.graineForgetOwed(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
     ACCOUNT_KEY.salonUnsentFiles(userId),

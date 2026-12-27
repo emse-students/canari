@@ -170,6 +170,7 @@ import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { canSendInGroup, holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { measureRestoreShortfall } from '$lib/utils/chat/restoreShortfall';
 import { graineRepairHoldObserver, setGraineRuntime } from '$lib/utils/graine/runtime';
+import { settleOwedCommunityForgets } from '$lib/utils/graine/forget';
 import { clearParkedAsks } from '$lib/utils/graine/parkedAsks';
 import { handleDistributionFrame } from '$lib/utils/graine/frameHandler';
 import { distributionGapListener, resetDeclinedSalons } from '$lib/utils/graine/distributionGroup';
@@ -2726,6 +2727,11 @@ export async function loginImpl(
       deviceKey: () => ctx.getDeviceKey(),
       userId: ctx.getUserId(),
       mlsService,
+    });
+    // Purges the account owed (a community left while no Graine runtime was wired, or whose durable
+    // delete failed): the durable record says what is left, so this runs them and nothing else.
+    settleOwedCommunityForgets().catch((e: unknown) => {
+      console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
     });
     // What a frame arriving on a distribution group MEANS. The MLS layer routes them here and
     // refuses to acknowledge one with no handler wired, so this is the difference between a seed

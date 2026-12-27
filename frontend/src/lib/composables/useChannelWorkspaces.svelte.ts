@@ -2728,7 +2728,7 @@ export function useChannelWorkspaces() {
       ledger.gone(communityLedgerKey(doomed.id));
       for (const ch of doomed.channels) ledger.gone(ch.id);
     }
-    await forgetCommunityGraine(workspaceDbId);
+    await forgetCommunityGraine(workspaceDbId, currentUserId());
     const workspace = channelWorkspaces.find((ws) => ws.workspaceDbId === workspaceDbId);
     if (workspace) {
       for (const ch of workspace.channels) {

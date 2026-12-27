@@ -1712,6 +1712,14 @@ at the same deploy, so no row loses data it could still have been read with.
   channel-to-community map, the history rule, what was asked for, and the native `graine_seeds.json`
   mirror through a new `forget_graine_channel` command. All three stores, because none stands in for
   the others: the durable rows are what the app READS, the mirror is what a background push reads,
+  **A purge that cannot finish is owed, not lost (audit item G-E10, 1.12.6):** with no Graine runtime
+  wired, or when the durable delete fails or the purge throws part-way, `forgetCommunityGraine`
+  writes the community id to a per-account record (`graine/forgetOwed.ts`, `ACCOUNT_KEY.graineForgetOwed`,
+  swept with the account) and `settleOwedCommunityForgets` runs every owed purge when
+  `sessionAuth` next installs the runtime. The id is cleared only by a purge that ran to its end, so
+  the exit rests on durable state and never on a clock; a purge with no runtime AND no known account
+  still only warns. The purge is idempotent (`forgetDistributionGroup` answers null for a group
+  already left, the delete is by workspace id), so a repeat is harmless.
   and the maps are what an open tab answers from. `deleteGraineSessionsForWorkspace` had existed
   since WP-13 with **no caller at all** - a purge implemented and never wired, which is why a member
   who left a community kept every seed they had held.
