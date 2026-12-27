@@ -42,9 +42,9 @@ const migration = readFileSync(
   join(__dirname, '..', 'migrations', '149_community_nicknames.sql'),
   'utf8'
 );
-/** Migration 258: the nickname's clear revision and the text a nickname report carries. */
+/** Migration 259: the nickname's clear revision and the text a nickname report carries. */
 const revisionMigration = readFileSync(
-  join(__dirname, '..', 'migrations', '258_community_nickname_revision_and_report_carry.sql'),
+  join(__dirname, '..', 'migrations', '259_community_nickname_revision_and_report_carry.sql'),
   'utf8'
 );
 
@@ -57,7 +57,7 @@ const MEMBER = 'member';
 const TARGET = 'target';
 const BLOCKER = 'blocker';
 const OUTSIDER = 'outsider';
-/** A member the migration-258 tests use: an earlier test removes TARGET with its row. */
+/** A member the migration-259 tests use: an earlier test removes TARGET with its row. */
 const NAMED = 'named-member';
 
 maybe('community nicknames against PostgreSQL (migration 149)', () => {
@@ -510,7 +510,7 @@ maybe('community nicknames against PostgreSQL (migration 149)', () => {
     expect((await statusOf(report.id)).status).toBe('reviewed');
   });
 
-  it('migration 258 adds the revision and the carried text, idempotently, and changes no row', async () => {
+  it('migration 259 adds the revision and the carried text, idempotently, and changes no row', async () => {
     const before = await service.set(WS, MOD, MEMBER, 'Avant la migration');
     await q(`ALTER TABLE channel_members DROP COLUMN "nicknameRev"`);
     await q(`ALTER TABLE content_reports DROP COLUMN "carriedText"`);

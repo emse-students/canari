@@ -7,6 +7,7 @@ import {
 import { m } from '$lib/paraglide/messages';
 import { wordingFor } from '$lib/associations/kindWording';
 import { PUBLIC_SECTIONS } from '$lib/associations/publicSections';
+import { ECOSYSTEM_SITES } from '$lib/navigation/ecosystemSites';
 import { APP_PLACES } from '$lib/navigation/places';
 import { SITE } from '$lib/seo/site';
 import type { SeoMeta } from '$lib/seo/types';
@@ -48,6 +49,8 @@ export const PRIVATE_PREFIXES = [
   '/communities',
   '/dashboard',
   '/dev',
+  // The tap route of a sibling site: a transit page, no content of its own.
+  '/ecosystem',
   // Help written for members of an association (a new Lydia cashier): not a search result.
   '/help',
   '/directory',
@@ -248,6 +251,12 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
 
   if (path.startsWith('/g/join/')) {
     return appPageSeo(path, m.group_join_page_title());
+  }
+
+  // The tap route of a sibling site: named for the site it opens when the registry knows it.
+  if (path.startsWith('/ecosystem/')) {
+    const site = ECOSYSTEM_SITES.find((s) => path === `/ecosystem/${s.id}`);
+    return appPageSeo(path, site ? site.label() : m.ecosystem_tap_page_title());
   }
 
   // One game's replay: a page of its own, named for what it is, never for the score id it carries.

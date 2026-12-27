@@ -83,7 +83,7 @@ export class ContentReport {
   reportedUserId: string | null;
 
   /**
-   * `nickname` only (migration 258): the nickname text the REPORTER'S device read and sent with the
+   * `nickname` only (migration 259): the nickname text the REPORTER'S device read and sent with the
    * report, normalized by the server's rule. It is the reporter's word, never the server's: a
    * moderator's device, which holds the community's key, can compare it with the sealed record. Held
    * only while the report is pending (every statement that closes a nickname report clears it) and

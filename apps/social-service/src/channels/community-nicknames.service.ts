@@ -39,7 +39,7 @@ export interface CommunityNicknameEntry {
   setBy: string;
   at: number;
   /**
-   * The clear revision of the member's nickname (`channel_members."nicknameRev"`, migration 258),
+   * The clear revision of the member's nickname (`channel_members."nicknameRev"`, migration 259),
    * bumped by every write: what a sealed nickname record is written against. Absent from a server
    * that predates it, so a client reads a missing value as unknown, never as 0.
    */
@@ -58,7 +58,7 @@ export interface ReportedNickname {
   nickname: string | null;
   /**
    * WHOSE WORD the text is: `server` (its own plaintext of the version), `reporter` (the text the
-   * reporter's device carried, migration 258: not checked by the server), null when there is no text.
+   * reporter's device carried, migration 259: not checked by the server), null when there is no text.
    */
   textSource: 'server' | 'reporter' | null;
   setBy: string | null;
@@ -288,7 +288,7 @@ export class CommunityNicknamesService {
           [workspaceId, target, actor]
         );
       }
-      // THE TEXT A REPORT CARRIED LEAVES WITH THE VERSION IT DESCRIBES (migration 258): whatever
+      // THE TEXT A REPORT CARRIED LEAVES WITH THE VERSION IT DESCRIBES (migration 259): whatever
       // this write is - a replacement, or a member clearing their own name, which leaves the report
       // pending - the version about to be replaced is gone, and the reporter's copy of its text must
       // not outlive it in the row. Same lock, same transaction, before the version moves.

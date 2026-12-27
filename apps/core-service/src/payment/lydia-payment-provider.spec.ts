@@ -18,6 +18,7 @@ import {
   PAYMENTS_PROXY_READ_TIMEOUT_MS,
   PAYMENT_PROVIDER_REFUSED,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_BUSINESS_KEY_INVALID,
   LYDIA_PROVIDER_UNKNOWN,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_BUSINESS_TOKEN_REJECTED,
@@ -865,7 +866,20 @@ describe('LydiaPaymentProvider - a request/do refused on the Business itself (lo
   it.each([
     ['5', LYDIA_BUSINESS_NOT_VALIDATED],
     ['2701', LYDIA_BUSINESS_BLOCKED],
+    ['102', LYDIA_BUSINESS_KEY_INVALID],
+    // 103 was never seen on request/do: it stays the generic refusal until observed.
   ])('error %s is the typed %s, and no payer URL exists', async (providerCode, code) => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'refused' } });
+    await expect(makeProvider().createCheckoutSession(request)).rejects.toMatchObject({
+      response: { code, providerCode },
+    });
+  });
+
+  it.each([
+    ['103', PAYMENT_PROVIDER_REFUSED],
+    ['999', PAYMENT_PROVIDER_REFUSED],
+  ])('error %s stays the generic %s, and no payer URL exists', async (providerCode, code) => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     mockedAxios.post.mockResolvedValue({ data: { error: providerCode, message: 'refused' } });
     const outcome = makeProvider().createCheckoutSession(request);

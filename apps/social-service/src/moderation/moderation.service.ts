@@ -1074,7 +1074,7 @@ export class ModerationService {
   /**
    * The text of each reported nickname version still shown, by report subject, and WHOSE WORD it is:
    * the server's own plaintext while it holds one (`server`), else the text the reporters' devices
-   * CARRIED (`reporter`, migration 258, never checked by the server). A version changed or cleared
+   * CARRIED (`reporter`, migration 259, never checked by the server). A version changed or cleared
    * since is shown as nothing, as ever: the instant the subject names must still be the member row's.
    * When several reporters of one version carried DIFFERENT texts, none is silently preferred: the
    * first is shown and `differ` says so, for the queue to display.
@@ -1284,7 +1284,7 @@ export class ModerationService {
       const updated = await m.update(
         ContentReport,
         { id: reportId, status: Not(action) },
-        // The carried text of a nickname report leaves with the handling (migration 258).
+        // The carried text of a nickname report leaves with the handling (migration 259).
         { status: action, reviewedBy: moderatorId, reviewedAt: new Date(), carriedText: null }
       );
       if (updated.affected !== 1) {

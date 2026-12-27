@@ -27,7 +27,7 @@ export const SCORED_KINDS = [
   'ordering',
   'slider',
 ] as const;
-export const UNSCORED_KINDS = ['poll', 'slide'] as const;
+export const UNSCORED_KINDS = ['poll', 'word_cloud', 'slide'] as const;
 export const KINDS = [...SCORED_KINDS, ...UNSCORED_KINDS] as const;
 export type QuestionKind = (typeof KINDS)[number];
 

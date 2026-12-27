@@ -30,6 +30,7 @@ import {
   ActivitySettingsController,
   ActivitySettingsService,
 } from './activity-settings.controller';
+import { SeenUpToController, SeenUpToService } from './seen-up-to.controller';
 import { SpacePinsController } from './space-pins.controller';
 import { SpacePinsService } from './space-pins.service';
 import { ProposalsModule } from '../proposals/proposals.module';
@@ -66,6 +67,8 @@ import { ModerationModule } from '../moderation/moderation.module';
     MemberRepostsController,
     // Engagement WP-9: "share my activity".
     ActivitySettingsController,
+    // "Seen up to": one server-side date per account.
+    SeenUpToController,
     SpacePinsController,
   ],
   providers: [
@@ -88,6 +91,7 @@ import { ModerationModule } from '../moderation/moderation.module';
     // WP-F6: a person reposts to their own accepted followers.
     MemberRepostsService,
     ActivitySettingsService,
+    SeenUpToService,
     PushService,
   ],
   // `PostPreviewService` is exported for `PublicModule` alone: the unauthenticated link-preview

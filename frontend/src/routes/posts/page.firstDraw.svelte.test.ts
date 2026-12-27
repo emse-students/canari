@@ -37,6 +37,7 @@ vi.mock(
 );
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
+  ...(await import('../../test/seenUpToApiDoubles')).seenUpToApiDoubles,
   listPosts,
   getScheduledPostsToEdit: () => Promise.resolve([]),
   searchPosts: () => Promise.resolve([]),

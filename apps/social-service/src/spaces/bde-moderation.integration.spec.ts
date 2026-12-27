@@ -313,7 +313,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     }
     await client.query(migration('071_spaces.sql'));
     await client.query(migration('072_drop_is_bde.sql'));
-    // The report entity names carriedText (migration 258) in every SELECT it builds.
+    // The report entity names carriedText (migration 259) in every SELECT it builds.
     await applyReportCarryMigration(client);
     await client.query(`DELETE FROM association_audiences`);
     const rules: [string, string | null, string][] = [

@@ -108,7 +108,7 @@ export class ChannelMember {
   nicknameSetAt?: Date | null;
 
   /**
-   * The clear revision of {@link nickname} (migration 258): bumped in the same statement as every
+   * The clear revision of {@link nickname} (migration 259): bumped in the same statement as every
    * nickname write, so a sealed nickname record can be compared with the plaintext without being
    * opened (the names' `plainRev`). Column update and raw SQL only, like the nickname itself.
    */

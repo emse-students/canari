@@ -1,4 +1,4 @@
--- Migration 258: the clear revision of a community nickname, and the text a nickname report carries
+-- Migration 259: the clear revision of a community nickname, and the text a nickname report carries
 -- (sealed-names, the nicknames' step; docs/wiki/protocols/sealed-nicknames.md).
 --
 -- ADDITIVE ONLY: two defaulted or nullable columns, nothing read, rewritten or dropped, no index.

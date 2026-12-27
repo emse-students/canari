@@ -359,7 +359,7 @@ describe('ModerationService - reports', () => {
       expect(reportRepo.save).not.toHaveBeenCalled();
     });
 
-    describe('a nickname report CARRIES the text its reporter read (migration 258)', () => {
+    describe('a nickname report CARRIES the text its reporter read (migration 259)', () => {
       const SUBJECT = '00000000-0000-4000-8000-0000000000b1@1700000000000';
       const report = (over: Record<string, unknown> = {}) => ({
         reporterId: 'alice',

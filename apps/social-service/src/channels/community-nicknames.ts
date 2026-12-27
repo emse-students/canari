@@ -134,7 +134,7 @@ export function nicknameReportIsCurrentSql(r: string, m: string): string {
  * instant it was set, and nothing about the text. A clear or a replacement moves the instant, so a
  * subject whose version was changed or cleared no longer matches. It does not look at the plaintext
  * column, so it still answers once the server holds no plaintext ({@link nicknameReportIsCurrentSql}
- * is this same predicate): what lets a report's CARRIED text (migration 258) be served exactly while
+ * is this same predicate): what lets a report's CARRIED text (migration 259) be served exactly while
  * its version is the one shown.
  */
 export function nicknameReportVersionShownSql(r: string, m: string): string {

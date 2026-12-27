@@ -37,6 +37,7 @@ import {
   forYouSnapshotOf,
   writeRankedSnapshot,
 } from './for-you-feed';
+import { SeenUpToService } from './seen-up-to.controller';
 import { fakeRankedRedis } from './ranked-snapshots.it-fixture';
 import {
   createNotificationPreferenceTable,
@@ -229,6 +230,7 @@ maybe('Pour toi against PostgreSQL (feed=foryou)', () => {
     await q(migration('121_member_reposts.sql'));
     await q(migration('123_member_repost_notices.sql'));
     await q(migration('127_post_space_pins.sql'));
+    await q(migration('258_user_seen_up_to.sql'));
     await q(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS "liveId" uuid NULL`);
     for (const id of ['v', 'f', 's', 'g']) {
       await q(
@@ -309,6 +311,44 @@ maybe('Pour toi against PostgreSQL (feed=foryou)', () => {
     expect(all.filter((r) => r.feedSuggested).map((r) => NAME[r.id])).toEqual(['S1']);
     expect(new Set(all.map((r) => r.feedAsOf)).size).toBe(1);
     expect(all[0].feedAsOf).toMatch(FOR_YOU_AS_OF_PATTERN);
+  });
+
+  it("places the first band after the reader's seen-up-to date, not after 48 h", async () => {
+    const seen = new SeenUpToService(ds);
+    // Seen 10 h ago: only F1 (1 h) and F3 (3 h) are newer. F2 (24 h) falls to the last band although it
+    // is under 48 h, which the old fixed lead would have kept first.
+    await q(
+      `INSERT INTO user_seen_up_to ("userId", "seenUpTo") VALUES ('v', now() - interval '10 hours')`
+    );
+    try {
+      expect(await seen.read('v')).toEqual({ seenUpTo: expect.any(Number) });
+      const all = await rows('foryou');
+      expect(names(all).slice(0, 7)).toEqual(['F1', 'F3', 'S1', 'F2', 'F4', 'Tb', 'Ta']);
+      // A reader with no row keeps the 48 h lead (RANKED above).
+      expect(
+        names(await rows('foryou', { limit: 100, offset: 0 }, false, 'n')).slice(0, 3)
+      ).toEqual(['F1', 'F3', 'F2']);
+    } finally {
+      await q(`DELETE FROM user_seen_up_to`);
+    }
+  });
+
+  it('moves the seen-up-to date forward only, and never past the database clock', async () => {
+    const seen = new SeenUpToService(ds);
+    const now = Date.now();
+    try {
+      expect(await seen.read('v')).toEqual({ seenUpTo: null });
+      const first = await seen.advance('v', now - 60_000);
+      // Another device sends an older date: ignored, the stored one is answered.
+      expect((await seen.advance('v', now - 3_600_000)).seenUpTo).toBe(first.seenUpTo);
+      expect((await seen.read('v')).seenUpTo).toBe(first.seenUpTo);
+      // A wrong clock sends tomorrow: clamped to now, so a post published after still counts as new.
+      const clamped = await seen.advance('v', now + 86_400_000);
+      expect(clamped.seenUpTo).toBeLessThan(now + 60_000);
+      expect(clamped.seenUpTo).toBeGreaterThan(first.seenUpTo);
+    } finally {
+      await q(`DELETE FROM user_seen_up_to`);
+    }
   });
 
   it('merges no suggestion for a reader who switched Suggestions off in the app', async () => {

@@ -164,6 +164,16 @@ describe('LydiaBusinessOnboardingForm - the steps come from the server read', ()
     expect(target.textContent).toContain(m.asso_lydia_paused_blocked());
   });
 
+  it('a Business whose credentials Lydia refused says so, with the cause worded apart', async () => {
+    const target = await mountWith({
+      ...linked,
+      responsable: { userId: 'u1', name: 'Ada', phoneEnd: '78' },
+      readiness: { cause: 'request-key-invalid', at: '2026-10-30T10:00:00Z' },
+    });
+    expect(target.textContent).toContain(m.asso_lydia_paused_key_invalid());
+    expect(target.textContent).not.toContain(m.asso_lydia_paused_refused());
+  });
+
   const bridge = {
     state: 'historical' as const,
     historicalReady: true,

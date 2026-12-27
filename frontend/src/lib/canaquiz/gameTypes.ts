@@ -9,6 +9,7 @@ type QuestionKind =
   | 'ordering'
   | 'slider'
   | 'poll'
+  | 'word_cloud'
   | 'slide';
 
 /** A question as a player may see it: never the answer key. */

@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The migration that gave a nickname report its carried text (and the nickname its clear revision). */
-const REPORT_CARRY_MIGRATION = '258_community_nickname_revision_and_report_carry.sql';
+const REPORT_CARRY_MIGRATION = '259_community_nickname_revision_and_report_carry.sql';
 
 /**
- * MIGRATION 258 FOR AN INTEGRATION SUITE THAT BUILDS ITS SCHEMA BY HAND: the `carriedText` column of
+ * MIGRATION 259 FOR AN INTEGRATION SUITE THAT BUILDS ITS SCHEMA BY HAND: the `carriedText` column of
  * `content_reports` (and `nicknameRev` of `channel_members`), run from the migration file itself.
  *
  * The report entity names `carriedText` in every SELECT TypeORM builds, so any suite that creates

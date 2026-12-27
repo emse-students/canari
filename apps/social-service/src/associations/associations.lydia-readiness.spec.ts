@@ -320,6 +320,122 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(notifier.tell).not.toHaveBeenCalled();
   });
 
+  it('a BUSINESS_VALIDATED never clears a key refusal: held, nothing written, nobody told', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update, notifier } = makeReadiness(row);
+    const outcome = await service.setLydiaReadiness(VENDOR, true, 'webhook-validated', {
+      path: 'webhook',
+    });
+    expect(outcome).toMatchObject({ kind: 'held-by-lydia', previousCause: 'request-key-invalid' });
+    expect(row).toMatchObject({ ready: false, cause: 'request-key-invalid' });
+    expect(update).not.toHaveBeenCalled();
+    expect(notifier.tell).not.toHaveBeenCalled();
+    expect(logs.warn.join('|')).toContain('does NOT clear');
+  });
+
+  it('a verified key finding the cause moved to request-blocked before the write clears NOTHING', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update, notifier } = makeReadiness(row);
+    // The unlocked read still saw the key refusal; a 2701 lands before the locked write.
+    const query = jest.fn(async () => {
+      row.cause = 'request-blocked';
+      return [{ id: HOLDER }];
+    });
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(row).toMatchObject({ ready: false, cause: 'request-blocked' });
+    expect(update).not.toHaveBeenCalled();
+    expect(notifier.tell).not.toHaveBeenCalled();
+    expect(logs.warn.join('|')).toContain('cause moved to request-blocked');
+  });
+
+  it('the clear reads only an active not-ready holder with the key refusal, journals it as a verified key, and accuses a duplicate holder', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, manager } = makeReadiness(row);
+    const query = jest.fn(async () => [{ id: HOLDER }]);
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(true);
+    const sql = String((query.mock.calls[0] as unknown[])[0]);
+    expect(sql).toContain('"lydiaOnboardingComplete" = false');
+    expect(sql).toContain(`"lydiaReadinessCause" = 'request-key-invalid'`);
+    const journal = manager.query.mock.calls.find(([s]) =>
+      String(s).startsWith('INSERT INTO lydia_account_events')
+    );
+    expect(journal?.[1]).toEqual(
+      expect.arrayContaining(['manual-validation', 'key verified by Lydia'])
+    );
+    // Two holders of one token: nothing is cleared, and it is said.
+    query.mockResolvedValueOnce([{ id: HOLDER }, { id: 'other' }]);
+    row.ready = false;
+    row.cause = 'request-key-invalid';
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(logs.warn.join('|')).toContain('2 associations hold ONE vendor token');
+  });
+
+  it('a key Lydia accepted clears a key refusal, and only that one', async () => {
+    captureLogs();
+    const row: Holder = { id: HOLDER, ready: false, cause: 'request-key-invalid' };
+    const { service, update } = makeReadiness(row);
+    const query = jest.fn(async () =>
+      !row.ready && row.cause === 'request-key-invalid' ? [{ id: HOLDER }] : []
+    );
+    (service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = query;
+    expect(await service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(true);
+    expect(row).toMatchObject({ ready: true, cause: 'admin' });
+    expect(update).toHaveBeenCalledWith('release', [HOLDER, CLUB]);
+    // Another refusal (a blocked Business) is not a key's to clear.
+    const blocked: Holder = { id: HOLDER, ready: false, cause: 'request-blocked' };
+    const other = makeReadiness(blocked);
+    (other.service as unknown as { assoRepo: { query: unknown } }).assoRepo.query = jest.fn(
+      async () => (blocked.cause === 'request-key-invalid' ? [{ id: HOLDER }] : [])
+    );
+    expect(await other.service.clearKeyRefusalAfterVerifiedKey(VENDOR, 'admin-1')).toBe(false);
+    expect(blocked.ready).toBe(false);
+  });
+
+  it('error 102 on an association an ADMIN marked ready: reverted, managers AND admins told once, the cause and code kept, a replay silent', async () => {
+    const logs = captureLogs();
+    const row: Holder = { id: HOLDER, ready: true, cause: 'admin' };
+    const { service, update, notifier, saved } = makeReadiness(row, undefined, {
+      admins: ['admin-1'],
+    });
+    const outcome = await service.setLydiaReadiness(
+      VENDOR,
+      false,
+      'request-key-invalid',
+      { path: 'form', id: 'sub-1' },
+      'Token marchand invalide'
+    );
+    expect(outcome.kind).toBe('transitioned');
+    expect(row).toMatchObject({
+      ready: false,
+      cause: 'request-key-invalid',
+      detail: 'Token marchand invalide',
+    });
+    // The on-sale products stop selling, the managers and the platform admins are told.
+    expect(update).toHaveBeenCalledWith('withhold', [HOLDER, CLUB]);
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(saved.map((r) => r.recipientId)).toEqual(['admin-1']);
+    expect(saved[0]).toMatchObject({
+      meta: expect.objectContaining({ cause: 'request-key-invalid', audience: 'global-admin' }),
+    });
+    // Accused at ERROR with the holder and Lydia's own code, never the vendor token.
+    const error = logs.error.join('|');
+    expect(error).toContain(`holder ${HOLDER} reverted: request/do answered error 102`);
+    expect(error).not.toContain(VENDOR);
+    // The next doomed request of ANOTHER payer replays: nothing written, nobody told again.
+    const replay = await service.setLydiaReadiness(VENDOR, false, 'request-key-invalid', {
+      path: 'form',
+      id: 'sub-2',
+    });
+    expect(replay.kind).toBe('replay');
+    expect(notifier.tell).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveLength(1);
+  });
+
   it('a 2701 after an error-5 revert updates the cause, with no transition and no second notice', async () => {
     captureLogs();
     const row: Holder = { id: HOLDER, ready: false, cause: 'request-refused' };
@@ -1286,6 +1402,7 @@ describe('AssociationsService - the payer`s refusal and the unlink', () => {
     [null, 'PAYMENTS_NOT_ACTIVATED'],
     ['request-refused', 'PAYMENTS_BLOCKED'],
     ['request-blocked', 'PAYMENTS_BLOCKED'],
+    ['request-key-invalid', 'PAYMENTS_CREDENTIALS_INVALID'],
   ])(
     'assertPaymentsReady on a target not ready (cause %s) is the typed 409 %s',
     async (cause, code) => {

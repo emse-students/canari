@@ -88,9 +88,14 @@ elif ! docker info >/dev/null 2>&1; then
   if [ -n "${CI:-}" ]; then
     fail "no Docker engine in CI - the survival of seeded rows cannot be proven"
   else
-    printf '  SKIP no Docker engine here - the survival of seeded rows was NOT proven (CI runs it; set CI=1 to make this fatal)
-'
+    printf '  SKIP no Docker engine here - the survival of seeded rows was NOT proven (CI runs it; set CI=1 to make this fatal)\n'
   fi
+elif [ -z "${CI:-}" ] && ! timeout 30 docker run --rm "$IMAGE" true >/dev/null 2>&1; then
+  # `docker info` answers from the CLI's own socket even when the engine cannot start a container (a
+  # half-started Docker Desktop on Windows: `docker run` then waits forever, with no output - the hang
+  # this probe replaces). The probe IS the operation the test needs, so a skip names what is missing;
+  # in CI the engine is a given and a hang there is bounded by the job, so CI never probes.
+  printf '  SKIP the Docker engine answers but cannot start a container from the pinned postgres image here (not pulled, no network, or the engine is wedged) - the survival of seeded rows was NOT proven (CI runs it; set CI=1 to make this fatal)\n'
 else
   CONTAINER="canari-local-migrations-test-$$"
   docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=t "$IMAGE" >/dev/null
