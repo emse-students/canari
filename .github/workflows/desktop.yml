@@ -1,0 +1,221 @@
+name: Desktop app (Windows, macOS, Linux)
+
+# CALLED BY `release.yml`, AND BY NOTHING ELSE - a library, never a fifth visible workflow
+# (docs/wiki/cicd.md). The owner's decision of 2026-11-27: the desktop apps are distributed UNSIGNED
+# (no code-signing certificate, no store), so there is no secret to validate and no store to reach;
+# what this builds is attached to the GitHub release and that is all. docs/wiki/desktop-app.md
+#
+# IT HOLDS NOTHING BACK. `release.yml` makes no job wait for it, so a red desktop leg never delays
+# production and is re-run alone ("Re-run failed jobs"). macOS is `optional` (owner, 2026-11-27: "Mac
+# ca ne presse pas du tout du tout"): a failure there is shown as a warning and does not fail the run.
+#
+# HAND-DISPATCHABLE AS A COMPILE CHECK, like `android.yml` and `ios.yml`, and for the same reason:
+# nothing native is compiled on the Windows workstation. `publish` is DATA and defaults to false on a
+# dispatch, so the check attaches nothing.
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: 'The exact commit to build - resolved ONCE by the caller'
+        required: true
+        type: string
+      version:
+        description: 'The version the bump wrote into the manifests'
+        required: true
+        type: string
+      prerelease:
+        description: 'The string "true" or "false", already read off the version by the caller'
+        required: true
+        type: string
+      publish:
+        description: 'Whether this run may attach to a release. A release always may.'
+        required: false
+        default: true
+        type: boolean
+
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Commit to build. Empty builds the branch this is dispatched from.'
+        required: false
+        default: ''
+        type: string
+      version:
+        description: 'Version to stamp. Only affects the artefact names on a compile check.'
+        required: false
+        default: '0.0.0-compilecheck'
+        type: string
+      prerelease:
+        description: 'The string "true" or "false". A compile check should stay "true".'
+        required: false
+        default: 'true'
+        type: string
+      publish:
+        description: 'Leave OFF. Turning it on makes a hand-dispatched run attach to a release.'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build-desktop:
+    name: Desktop ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # Only the optional leg may fail without failing the run.
+    continue-on-error: ${{ matrix.optional }}
+    permissions:
+      contents: write
+    # THE ESTATE IS AN ENVIRONMENT, as for the phones: an alpha reads `BASE_URL` and `AUTHENTIK_*` from
+    # `development`, a stable from `production`. `format()` because `prerelease` is a STRING from
+    # `release.yml` and a BOOLEAN-looking value from a dispatch (docs/wiki/cicd.md). `deployment:
+    # false`: this job deploys nothing.
+    environment:
+      name: ${{ format('{0}', inputs.prerelease) == 'true' && 'development' || 'production' }}
+      deployment: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # AppImage and .deb on Linux. No .rpm: nobody asked, and it needs rpm tooling.
+          - name: Linux
+            runner: ubuntu-24.04
+            os: linux
+            bundles: appimage,deb
+            args: ''
+            optional: false
+          # NSIS only: the MSI (WiX) refuses a pre-release version string such as 1.12.4-alpha.1.
+          - name: Windows
+            runner: windows-2025
+            os: windows
+            bundles: nsis
+            args: ''
+            optional: false
+          # Unsigned and un-notarized (owner, 2026-11-27). Both architectures in one universal bundle.
+          - name: macOS
+            runner: macos-15
+            os: macos
+            bundles: dmg
+            args: --target universal-apple-darwin
+            optional: true
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # An empty `sha` is the compile-check case: build the ref this was dispatched from.
+          ref: ${{ inputs.sha != '' && inputs.sha || github.ref }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            frontend/node_modules
+            ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # The same list `ci.yml` installs to compile the crate, plus what a BUNDLE needs on top: the
+      # tray icon's appindicator is already in it, `patchelf` is what linuxdeploy (AppImage) calls.
+      - name: Install Tauri system dependencies (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          bash .github/scripts/apt-install.sh libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf libssl-dev
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bunx svelte-kit sync
+
+      - name: Build MLS WASM
+        uses: ./.github/actions/build-mls-wasm
+
+      - name: Generate protobuf bindings
+        working-directory: frontend
+        run: bun run proto:gen
+
+      # AN ALPHA POINTS AT dev AND A STABLE AT PRODUCTION, asserted and not assumed: the binary bakes
+      # its origin in and cannot be re-pointed after a download. The logic lives in a script so a test
+      # can run it (`desktop-frontend-env.test.sh`).
+      - name: Create frontend .env
+        working-directory: frontend
+        env:
+          IS_PRERELEASE: ${{ format('{0}', inputs.prerelease) }}
+          APP_URL: ${{ secrets.BASE_URL }}
+          IDP_URL: ${{ secrets.AUTHENTIK_URL }}
+          IDP_CLIENT: ${{ secrets.AUTHENTIK_CLIENT_ID }}
+        run: bash ../.github/scripts/desktop-frontend-env.sh .env
+
+      # NAMED BUNDLES, never `all`: a bundler that cannot run on this OS (rpm, msi, a pre-release
+      # version string) would fail a build whose other formats are fine.
+      - name: Build the desktop bundles
+        working-directory: frontend
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          EXTRA_ARGS: ${{ matrix.args }}
+        run: |
+          # EXTRA_ARGS is empty or one trusted matrix flag pair: unquoted on purpose, to split.
+          # shellcheck disable=SC2086
+          bun tauri build --bundles "$BUNDLES" $EXTRA_ARGS
+
+      # THE FILE NAME NAMES THE PLATFORM, because three platforms attach to ONE release and Tauri's own
+      # names (`Canari_1.12.4_amd64.deb`, `Canari_1.12.4_x64-setup.exe`) do not say which is which for a
+      # reader, and carry the manifest's numeric core instead of the release's version.
+      - name: Collect the bundles under release names
+        id: collect
+        env:
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          bundle_root=$(find frontend/src-tauri/target -type d -name bundle -path '*release*' | sed -n 1p)
+          if [ -z "$bundle_root" ]; then
+            echo "::error::no release bundle directory under frontend/src-tauri/target"
+            exit 1
+          fi
+          mkdir -p desktop-out
+          count=0
+          while IFS= read -r f; do
+            ext="${f##*.}"
+            case "$f" in *.AppImage) ext=AppImage ;; *-setup.exe) ext=setup.exe ;; esac
+            dest="desktop-out/Canari_${VERSION}_${PLATFORM}.${ext}"
+            echo "bundle: $f -> $dest"
+            cp "$f" "$dest"
+            count=$((count + 1))
+          done < <(find "$bundle_root" -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \))
+          if [ "$count" -lt 1 ]; then
+            echo "::error::the build produced no installer (looked for AppImage, deb, setup.exe, dmg under $bundle_root)"
+            exit 1
+          fi
+          echo "collected $count installer(s)"
+          ls -l desktop-out
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.os }}
+          path: desktop-out/*
+          if-no-files-found: error
+
+      # THE SAME STEP AS `android.yml`'s: attaching a file needs no release update, so it asks for
+      # none, and `--clobber` makes a re-run idempotent.
+      - name: Upload to Release
+        if: inputs.publish && github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ inputs.version }}
+        run: gh release upload "$TAG" desktop-out/* --clobber --repo "$GITHUB_REPOSITORY"

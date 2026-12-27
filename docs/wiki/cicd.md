@@ -1528,6 +1528,8 @@ unanswerable.
 
 #### The Linux desktop build is SUSPENDED, not lost (2026-09-03)
 
+**Superseded for 1.12.6: `desktop.yml` is back, for all three desktop platforms** (a `workflow_call` library called by the `desktop` job of `release.yml`, nothing waiting for it) - [desktop-app](desktop-app.md). The history below stays because its guards are live.
+
 `appimage-release.yml` was deleted on the owner's decision - _"il n'y a actuellement aucune
 perspective de ce cote la"_. It worked: it built and attached a `.AppImage` to every release, and it
 carried the same baked-origin assertion the store bundles do. Nothing was broken about it; there is

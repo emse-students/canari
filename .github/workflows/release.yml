@@ -642,6 +642,23 @@ jobs:
       prerelease: ${{ needs.preflight.outputs.prerelease }}
     secrets: inherit
 
+  # THE DESKTOP APPS (owner, 2026-11-27): Windows, macOS and Linux installers, UNSIGNED, attached to the
+  # release. NOTHING WAITS FOR THIS JOB: it is in no `needs:` below, so a red desktop leg never delays
+  # production, and it is re-run alone. Like the phones it builds from the bump's commit, never from `main`.
+  desktop:
+    name: Desktop apps
+    needs: [preflight, bump]
+    if: needs.preflight.outputs.kind != 'server'
+    # `contents: write` to attach the installers to the published release.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      sha: ${{ needs.bump.outputs.sha }}
+      version: ${{ needs.preflight.outputs.version }}
+      prerelease: ${{ needs.preflight.outputs.prerelease }}
+    secrets: inherit
+
   # THE WEB GOES LAST, AND ONLY IF BOTH STORES TOOK THE SAME VERSION.
   #
   # `needs: [build, android, ios]` IS A SUCCESS DEPENDENCY, deliberately: there is no `always()`

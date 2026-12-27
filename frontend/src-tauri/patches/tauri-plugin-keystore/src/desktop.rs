@@ -119,3 +119,24 @@ fn bound_entry(alias: &str) -> crate::Result<keyring::Entry> {
         &format!("bound_key_{alias}"),
     )?)
 }
+
+#[cfg(test)]
+mod tests {
+    /// THE DESKTOP KEYRING IS A REAL STORE, NOT keyring's in-memory mock. keyring 3 has no default
+    /// backend: a target that names none (Windows and Linux before the desktop app) silently builds
+    /// the mock, whose `set_password` succeeds and whose next `Entry::new` finds nothing - an MLS key
+    /// lost on every launch. A second `Entry` for the same service and user must read what the first
+    /// wrote. Windows only: the Credential Manager is always there; a CI Linux box has no Secret
+    /// Service session, so that leg is read on a real desktop (docs/wiki/desktop-app.md).
+    #[cfg(windows)]
+    #[test]
+    fn a_second_entry_reads_what_the_first_wrote() {
+        let user = format!("test_roundtrip_{}", std::process::id());
+        let first = keyring::Entry::new("fr.emse.canari.test", &user).expect("entry");
+        first.set_password("cGF5bG9hZA==").expect("set");
+        let second = keyring::Entry::new("fr.emse.canari.test", &user).expect("entry");
+        let read = second.get_password();
+        let _ = second.delete_credential();
+        assert_eq!(read.expect("a real store keeps the secret"), "cGF5bG9hZA==");
+    }
+}

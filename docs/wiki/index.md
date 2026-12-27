@@ -12,7 +12,7 @@ reason, no history (the changelog and git keep that).
 ## System
 
 - [architecture](architecture.md) - services, Nginx routing, auth flow; [libs](libs.md); [glossary](glossary.md)
-- [development](development.md) - local setup and commands; [CI/CD and releases](cicd.md)
+- [development](development.md) - local setup and commands; [CI/CD and releases](cicd.md); [desktop app](desktop-app.md) (Windows, Linux, macOS, unsigned)
 - [documentation standard](documentation-standard.md); [roadmap](roadmap.md); [open questions](open-questions.md)
 
 ## Services (`apps/`)
