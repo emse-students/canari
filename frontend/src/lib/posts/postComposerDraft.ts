@@ -256,18 +256,52 @@ export function heldPostComposerMedia(): File[] {
   return [...heldMedia.files];
 }
 
+/** Why a restore of the device copy was not applied (logged, and what the tests assert on). */
+export type ComposerMediaRestoreBlock = 'picked' | 'publishing' | 'destroyed';
+
 /**
- * The media the device copy holds for the signed-in account, for a composer opened with none in
- * memory (a cold start). Read behind every earlier write of the chain, and once it settles an empty
- * list may delete the copy ({@link holdPostComposerMedia}).
+ * Brings the device copy of the composer's media back into a composer opened with none in memory (a
+ * cold start), by handing the files to `apply` - SYNCHRONOUSLY after the guards are checked, so no
+ * await sits between the check and the assignment.
+ *
+ * `blocked` says whether the composer may take them NOW: `picked` (the member chose media since, and
+ * an older copy never overwrites a newer pick), `publishing` (the post is being handed to the queue;
+ * the copy is not in it) or `destroyed` (the composer is gone: nothing may make object URLs for it).
+ *
+ * THE COPY IS ONLY EVER DELETED BY AN EMPTY LIST AFTER IT WAS READ AND SETTLED. A failed read
+ * (`null`) settles nothing, and neither does a restore refused for `publishing` or `destroyed` with
+ * files waiting: the publish's `holdPostComposerMedia([])` must not delete media that never took part
+ * in it, and the next composer restores them.
+ *
+ * @returns whether `apply` was called.
  */
-export async function restorePostComposerMedia(): Promise<File[]> {
+export async function restorePostComposerMedia(
+  blocked: () => ComposerMediaRestoreBlock | null,
+  apply: (files: File[]) => void
+): Promise<boolean> {
   const userId = getSavedUserId();
-  if (!userId) return [];
-  const files = await chainDurable(() => loadComposerMedia(userId));
+  if (!userId) return false;
+  const copy = await chainDurable(() => loadComposerMedia(userId));
+  if (copy === null) {
+    console.warn('[POST_COMPOSER] device copy could not be read - it is left untouched');
+    return false;
+  }
+  const block = copy.length > 0 ? blocked() : null;
+  if (block === 'publishing' || block === 'destroyed') {
+    console.log(
+      `[POST_COMPOSER] device copy of ${copy.length} media kept for the next open (${block})`
+    );
+    return false;
+  }
   durableRead.add(userId);
-  console.log(`[POST_COMPOSER] device copy read: ${files.length} media`);
-  return files;
+  if (copy.length === 0) return false;
+  if (block === 'picked') {
+    console.log('[POST_COMPOSER] device copy ignored: the member picked media meanwhile');
+    return false;
+  }
+  console.log(`[POST_COMPOSER] device copy read: ${copy.length} media restored`);
+  apply(copy);
+  return true;
 }
 
 export function clearPostComposerDraft(): void {

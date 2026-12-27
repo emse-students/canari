@@ -65,7 +65,7 @@ describe('composer media device copy', () => {
     await saveComposerMedia(user, [file('mine.jpg')]);
     const other = `${user}-other`;
     expect(await saveComposerMedia(other, [file('x.jpg')])).toBe('account-gone');
-    expect(await loadComposerMedia(other)).toEqual([]);
+    expect(await loadComposerMedia(other)).toBeNull();
     localStorage.setItem('canari_saved_user', other);
     // The other account has its own database: never the first one's files.
     expect(await loadComposerMedia(other)).toEqual([]);
@@ -78,5 +78,53 @@ describe('composer media device copy', () => {
     expect(await saveComposerMedia(user, [file('late.jpg')])).toBe('account-gone');
     const names = (await indexedDB.databases()).map((d) => d.name);
     expect(names).not.toContain(composerMediaDbName(user));
+  });
+
+  it('a save in flight at sign-out leaves no database and no record', async () => {
+    const slow = file('slow.jpg', 'SLOW');
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(slow, 'arrayBuffer').mockImplementation(async () => {
+      await gate;
+      return new TextEncoder().encode('SLOW').buffer as ArrayBuffer;
+    });
+    const saving = saveComposerMedia(user, [slow]);
+    // Sign-out while the bytes are still being read.
+    await eraseComposerMedia(user, 'signed out');
+    localStorage.removeItem('canari_saved_user');
+    release();
+    expect(await saving).toBe('account-gone');
+    const names = (await indexedDB.databases()).map((d) => d.name);
+    expect(names).not.toContain(composerMediaDbName(user));
+    localStorage.setItem('canari_saved_user', user);
+    expect(await loadComposerMedia(user)).toEqual([]);
+  });
+
+  it('an erase while the same account stays signed in still refuses the older save', async () => {
+    const slow = file('slow.jpg', 'SLOW');
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(slow, 'arrayBuffer').mockImplementation(async () => {
+      await gate;
+      return new ArrayBuffer(4);
+    });
+    const saving = saveComposerMedia(user, [slow]);
+    await eraseComposerMedia(user, 'wipe');
+    release();
+    expect(await saving).toBe('account-gone');
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(
+      composerMediaDbName(user)
+    );
+  });
+
+  it('tells a failed read (null) from nothing stored (empty)', async () => {
+    expect(await loadComposerMedia(user)).toEqual([]);
+    const fresh = `${user}-fresh`;
+    localStorage.setItem('canari_saved_user', fresh);
+    const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new Error('private browsing');
+    });
+    expect(await loadComposerMedia(fresh)).toBeNull();
+    open.mockRestore();
   });
 });
