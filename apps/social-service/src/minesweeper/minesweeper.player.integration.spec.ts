@@ -75,8 +75,8 @@ maybe('minesweeper player profile against PostgreSQL', () => {
     const log = knownLog(opts.flags ?? false);
     const row = await q(
       `INSERT INTO minesweeper_scores ("challengeId", "userId", "durationMs", "moveCount", "verifiedAt",
-         "guessCount", "flagActions", "flagsPlaced")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+         "guessCount", "flagActions", "flagsPlaced", "bbbv")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
       [
         challenge.rows[0].id,
         userId,
@@ -86,6 +86,8 @@ maybe('minesweeper player profile against PostgreSQL', () => {
         opts.facts ? 0 : null,
         opts.facts ? (opts.flags ? 3 : 0) : null,
         opts.facts ? (opts.flags ? 2 : 0) : null,
+        // A submit writes the 3BV with the other facts (migration 254): an OLD row has none, and is what the drain fills.
+        opts.facts ? 120 : null,
       ]
     );
     if (opts.replay !== false) {
