@@ -556,7 +556,9 @@ window_case() {
     FOREVER=*) args+=("${prefix}ACCESS_TOKEN_LEGACY_HS256_LOCAL_FOREVER=${v#FOREVER=}") ;;
     esac
   done
-  local out="$TMP/window-$RANDOM.env" log="$TMP/window-$RANDOM.log"
+  # A counter, never $RANDOM: a name drawn twice let a refused case find the file an earlier case had rendered.
+  WINDOW_CASE_N=$((${WINDOW_CASE_N:-0} + 1))
+  local out="$TMP/window-$WINDOW_CASE_N.env" log="$TMP/window-$WINDOW_CASE_N.log"
   render "$environment" "$out" RENDER_ENV_NOW="$WNOW" "${args[@]}" >"$log" || true
   if [ "$expect" = ok ]; then
     if [ -f "$out" ]; then pass "$name"; else fail "$name (refused)"; cat "$log"; fi
