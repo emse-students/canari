@@ -75,7 +75,6 @@ restic_as() {
     --user "$user" \
     -v "${CANARI_COMPOSE_PROJECT}_garage_data":/data/garage_data:ro \
     -v "${CANARI_COMPOSE_PROJECT}_garage_meta":/data/garage_meta:ro \
-    -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data/media_meta:ro \
     -v "$RESTIC_REPO_DIR":/repo \
     -v "$RESTIC_CACHE_DIR":/cache \
     -v "$RESTIC_PASSWORD_FILE":/pw:ro \
@@ -105,7 +104,7 @@ fi
 # the next night's run unable to write.
 log "Backing up the object volumes…"
 backup_status=0
-restic_as 0:0 backup /data/garage_data /data/garage_meta /data/media_meta \
+restic_as 0:0 backup /data/garage_data /data/garage_meta \
   --host canari \
   --tag objects \
   --exclude-caches || backup_status=$?
@@ -117,8 +116,14 @@ docker run --rm --user 0:0 \
 
 # ── 3. Retention + prune ──────────────────────────────────────────────────────
 log "Applying retention (${KEEP_DAILY}d / ${KEEP_WEEKLY}w / ${KEEP_MONTHLY}m)…"
+# GROUPED BY HOST AND TAGS, NOT BY PATHS (2026-12-26): restic groups by host,paths by default, so when
+# the set of backed-up paths changed (media_meta left it) the snapshots of the OLD path set formed a
+# group nothing ever forgot again, and every Garage object of that night stayed in the repository and
+# its offsite mirror - past the retention decision and the erasure promise. A later change of paths
+# must age out the same way.
 restic forget \
   --tag objects \
+  --group-by host,tags \
   --keep-daily "$KEEP_DAILY" \
   --keep-weekly "$KEEP_WEEKLY" \
   --keep-monthly "$KEEP_MONTHLY" \

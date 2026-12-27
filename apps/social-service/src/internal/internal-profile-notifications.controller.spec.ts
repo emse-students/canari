@@ -96,7 +96,7 @@ describe('InternalProfileNotificationsController', () => {
   });
 
   describe('alumniMergeDone', () => {
-    it('writes an in-app row for the merge target, as the platform, with NO push', async () => {
+    it('writes an in-app row for the merge target, as the platform, WITH a push that opens the notifications page', async () => {
       await controller.alumniMergeDone('shared-secret', { recipientId: 'u-9', mergeId: 'm-1' });
       expect(createNotification).toHaveBeenCalledWith({
         recipientId: 'u-9',
@@ -105,7 +105,7 @@ describe('InternalProfileNotificationsController', () => {
         actorId: 'system',
         actorName: 'Canari',
         text: '',
-        skipPush: true,
+        pushData: { target: 'notifications' },
       });
     });
 

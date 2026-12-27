@@ -587,9 +587,6 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // Dev is where lives are read on the bench phones, so its lives kill switch (migration 015)
         // is open too; production's row defaults to `off`.
         lives_mode: 'on',
-        // The column is inert since 2026-12-24 (every push is a wake; no switch reads it), seeded at
-        // the value a fresh estate is born with (migration 054) until a held migration drops it.
-        push_mode: 'wake',
         // Dev starts with the MLS checkpoint skip OFF like every estate (migration 020); it is moved
         // to `on` by hand at `/admin/platform` for the readings of WP-CHECKPOINT-SKIP, and a reset
         // puts it back.

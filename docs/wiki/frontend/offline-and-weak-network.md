@@ -1940,3 +1940,15 @@ here is a clock.
 
 The limit stays the one of [the suspension section](#a-request-the-suspension-cut-is-not-a-server-failure):
 the first request that starts on screen after the return and fails keeps its verdict.
+
+## 14. A read stuck on a dead pooled connection is re-sent on proof (2026-12-26)
+
+Read on a phone (1.12.3): after a background pause the WebView reused pooled sockets the OS had killed. Two GETs got no response for the full 20 s `read` deadline while other requests answered; the retry after the deadline answered at once. The server had answered one and never received the other.
+
+**Mechanism** (`utils/stuckReadResend.ts`, wired in `trackedFetchCore.ts`): every request is numbered as it leaves and reports its response head to a per-page ledger, synchronously in the fetch continuation (a plugin-http hop cannot let a condemn land on a read whose head already arrived). A dead pooled socket can only exist in the RESUME WINDOW: after a screen edge and before the first gateway answer (`isLinkUnprovenSinceEdge`, `suspensionEpoch.ts`). Only a GET/HEAD SENT IN THAT WINDOW is watched, and only if the caller opted in: `apiFetch`'s first attempt, with no explicit `deadlineMs`, while not `isOffline`. It is condemned when a request sent AFTER it, to the same origin, gets its head FROM OUR GATEWAY (the answer that also closes the window; a 5xx edge page, a cache 304 or a captive portal's HTML proves nothing): the link delivers, so this read is stuck on its own socket. It is aborted with a typed `StuckReadResentError`, logged at warn with the countable tag `[STUCK_READ] condemned`, and sent again once with a full deadline. Outside the window nothing is ever condemned, so a slow endpoint under normal load keeps its deadline and is never executed twice. No timer and no age floor is involved. If the proof is wrong (a heavy GET sent at the resume, ahead of faster requests that answer first), the server computes that read twice, once per resume: the tag's rate measures it.
+
+**Once per logical request**: `apiFetch`'s deadline retry and its replay at the return are not watchable, and a read that failed after its re-send is not retried again (`wasResent`). POST/PUT/DELETE are never re-sent (the first attempt may have reached the server); a GET is idempotent, so a re-send cannot double-apply. A lone slow read has no later answer to be compared with and keeps its 20 s. The attempt is cut through a handle on `fetchUnderDeadline`'s own controller, so no extra listener is left on a long-lived caller signal. The connectivity store sees one tracked request; its "answers arrived meanwhile" classification is unchanged.
+
+**Reusing pooled sockets from before the pause**: not avoidable from JavaScript. `fetch` has no option to drop idle sockets, and neither Android's WebView nor WKWebView exposes the socket pool to the page; no fallback path was invented. The proof above is the detection.
+
+**Reading owed**: Mi 9T, background the app 30 s, foreground, read the log for `[STUCK_READ] condemned` and no 20 s `had no response`.

@@ -37,6 +37,17 @@
     { "name": "an ordering with an empty item", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", " ", "c"] } }, "reason": "choice_text" },
     { "name": "an ordering with an item over the limit", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["a", "<x*101>", "c"] } }, "reason": "choice_text" },
     { "name": "an ordering with two items alike", "question": { "kind": "ordering", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "items": ["Paris", "lyon", " PARIS "] } }, "reason": "items_duplicate" },
+    { "name": "a slider", "question": { "kind": "slider", "prompt": "Year?", "points": 1000, "timeLimitSec": null, "config": { "min": 1900, "max": 2000, "correct": 1969, "margin": 5 } }, "reason": null },
+    { "name": "a slider with no margin (exact only)", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 10, "correct": 3, "margin": 0 } }, "reason": null },
+    { "name": "a slider with a fractional bound", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0.5, "max": 10, "correct": 3, "margin": 0 } }, "reason": "config_invalid" },
+    { "name": "a slider with no margin field", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 10, "correct": 3 } }, "reason": "config_invalid" },
+    { "name": "a slider whose max is not above its min", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 5, "max": 5, "correct": 5, "margin": 0 } }, "reason": "slider_range" },
+    { "name": "a slider wider than 1000", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 1001, "correct": 5, "margin": 0 } }, "reason": "slider_range" },
+    { "name": "a slider of exactly 1000 wide", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 1000, "correct": 5, "margin": 0 } }, "reason": null },
+    { "name": "a slider whose right value is below the range", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 10, "max": 20, "correct": 9, "margin": 0 } }, "reason": "slider_correct" },
+    { "name": "a slider whose right value is above the range", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 10, "max": 20, "correct": 21, "margin": 0 } }, "reason": "slider_correct" },
+    { "name": "a slider with a negative margin", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 10, "correct": 5, "margin": -1 } }, "reason": "slider_margin" },
+    { "name": "a slider with a margin wider than the range", "question": { "kind": "slider", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": { "min": 0, "max": 10, "correct": 5, "margin": 11 } }, "reason": "slider_margin" },
     { "name": "no config at all", "question": { "kind": "true_false", "prompt": "Q", "points": 1000, "timeLimitSec": null, "config": null }, "reason": "config_invalid" }
   ]
 }
