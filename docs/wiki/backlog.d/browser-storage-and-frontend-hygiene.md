@@ -40,7 +40,9 @@ Each line is deleted when it ships.
 
 **Left (read 2026-12-24, every one has its other reader named in its own comment):** the promise-chain tails (`BaseMlsService.ts` 9, `TauriMlsService.ts`, `callGroupCurrent.ts`, the mail files, the graine chains, `mediaCacheLedger.ts`, `outbox.ts`, `history.ts`, `fcmCache.ts`, `quickReplyDrain.ts`), the `handled up front` marks (`outboxBlob.ts`, `segmentedMediaStream.ts`, `callNoiseSuppression.ts`, `mediaBodyReader.ts`, `callKeyRollover.ts`, `progressDeadline.ts`) and the values with a logging branch (`mlsStatePersister.ts`, the two route preloads). A pass from here either proves a row unreachable with a test (a tail whose promise no one awaits) or leaves it; lower the ratchet count with each.
 
-### P3 - SvelteKit 3 is adopted (`^3.5.3` in `frontend/package.json`); only the history-state check after a deploy is left (2026-10-28)
+### P3 - SvelteKit 3 is adopted, only the history-state check after a deploy is left (2026-10-28)
+
+SvelteKit 3 is in (`^3.5.3` in `frontend/package.json`). What the audit of #2613 left open:
 
 1. **The history-state format changed** (`sveltekit:metadata`): one Back after a deploy onto an entry written by the OLD build changes the URL and not the page (read, not reproduced). **Closes** with one reproduction on dev across a pre-release, then nothing or a reload on an entry without the new metadata.
 
