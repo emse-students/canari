@@ -29,12 +29,18 @@ export function ecosystemTapTarget(
   Log.d('ecosystemTap.target', { site: siteParam, hasDest: Boolean(destParam) });
   const site = ECOSYSTEM_SITES.find((s) => s.id === siteParam);
   if (!site) {
-    Log.i('ecosystemTap', 'the tap names no registered site - sent to the notifications list');
+    Log.w(
+      'ecosystemTap',
+      `the tap names no registered site (${String(siteParam)}) - sent to the notifications list; a link from our own push should never miss, so the registry or the server link has drifted`
+    );
     return null;
   }
   const dest = destParam || '/';
   if (!destIsAllowed(dest, site.dests)) {
-    Log.i('ecosystemTap', `the tap names a path off ${site.id}'s allowlist - sent to the list`);
+    Log.w(
+      'ecosystemTap',
+      `the tap names a path off ${site.id}'s allowlist - sent to the list; a link from our own push should never miss, so the registry or the server link has drifted`
+    );
     return null;
   }
   return { site, dest };

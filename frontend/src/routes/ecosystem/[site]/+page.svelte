@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
@@ -32,15 +31,34 @@
     openEcosystemSite(target.site.id, target.dest);
   }
 
-  onMount(() => {
+  /** Leaves this page's history entry for the notifications list (replace: Back never returns here). */
+  function leave(): void {
+    void goto(resolve('/notifications'), { replaceState: true });
+  }
+
+  /**
+   * The open this page already did, `site + dest`. The effect below re-runs when the target changes
+   * under a mounted page (the same route with another `[site]` or `?dest=`), and must open each
+   * target ONCE: a re-run for an unrelated reason finds the key and does nothing.
+   */
+  let openedKey: string | null = null;
+
+  $effect(() => {
     if (!target) {
-      void goto(resolve('/notifications'), { replace: true });
+      Log.i('ecosystemTap', 'refused target - replacing this entry with the notifications list');
+      leave();
       return;
     }
-    if (isTauriRuntime()) {
-      Log.i('ecosystemTap', `native tap: opening ${target.site.id} at once`);
-      open();
-    }
+    if (!isTauriRuntime()) return;
+    const key = `${target.site.id}${target.dest}`;
+    if (openedKey === key) return;
+    openedKey = key;
+    Log.i('ecosystemTap', `native tap: opening ${target.site.id} at once`);
+    open();
+    // THE ENTRY MUST NOT OUTLIVE ITS OPEN: a Back onto a kept `/ecosystem/...` entry would mount the
+    // page again and mint a second token. Replacing it with the notifications list (where the push's
+    // row is) covers the Back from that page too: history then holds the page before the tap.
+    leave();
   });
 </script>
 
