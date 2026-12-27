@@ -5077,6 +5077,7 @@
   "asso_refund_state_in_progress": "Remboursement en cours",
   "asso_refund_unrecorded": "Lydia a confirmé le remboursement, mais Canari n'a pas encore pu l'enregistrer. Enregistre-le depuis la liste des achats.",
   "asso_refund_in_progress": "Ce remboursement est en cours auprès de Lydia. Son résultat s'affichera dans la liste des achats.",
+  "asso_refund_answer_erased": "La réponse à ce formulaire a été effacée un an après sa fermeture : ce paiement ne peut plus être remboursé depuis Canari.",
   "asso_refund_untraceable": "Ce paiement a été fait avant que Canari puisse le rembourser.",
   "asso_refund_other_business": "Ce paiement a été reçu sur un autre compte Lydia que celui de l'association.",
   "asso_refund_check_button": "Vérifier",

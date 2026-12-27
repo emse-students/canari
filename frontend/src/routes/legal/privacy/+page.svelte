@@ -557,7 +557,10 @@
           Canari garde l'identifiant du responsable qui a accepté, à quel titre et la date. Un
           remboursement total retire ce que le paiement avait apporté (la cotisation, la place du
           formulaire), sauf une recharge du Cercle, dont le solde ne change pas. Aucune donnée
-          bancaire n'est reçue ni conservée par Canari. Les fichiers déposés dans un formulaire (par
+          bancaire n'est reçue ni conservée par Canari. Les réponses à un formulaire sont effacées
+          un an après la fermeture du formulaire (ou son archivage) ; le montant et la date d'un
+          paiement restent dans la comptabilité de l'association, sans les réponses ; un paiement ne
+          peut alors plus être remboursé depuis Canari. Les fichiers déposés dans un formulaire (par
           exemple un CV) sont lisibles par l'association qui l'a créé. Une image ajoutée à une
           question par l'auteur d'un formulaire est publique : quiconque a le lien du formulaire
           peut la voir, sans compte. Elle est effacée quand plus aucun formulaire ne l'affiche. Les

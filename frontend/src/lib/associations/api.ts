@@ -2905,7 +2905,12 @@ export type RefundWithdrawal =
   | 'unidentified';
 
 /** Why a payment cannot be refunded from Canari (`NotRefundableReason` server side). */
-export type RefundRefusalReason = 'not-online' | 'not-received' | 'untraceable' | 'other-business';
+export type RefundRefusalReason =
+  | 'not-online'
+  | 'not-received'
+  | 'untraceable'
+  | 'other-business'
+  | 'answer-erased';
 
 /**
  * Where a refund stands: `refunded`; `refused` (nothing refunded); `in-progress` (Lydia is being

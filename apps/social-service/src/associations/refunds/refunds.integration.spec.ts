@@ -84,7 +84,7 @@ maybe('Lydia refunds against PostgreSQL', () => {
       // the promotion's option-quota check (`planPromotion`).
       `CREATE TABLE forms (id uuid PRIMARY KEY, "grantsCotisation" boolean NOT NULL DEFAULT false,
          "maxSubmissions" integer NULL, "cashPaymentExpiryDays" integer NULL,
-         "deletedAt" timestamptz NULL, "allowOnlinePayment" boolean NOT NULL DEFAULT true,
+         "deletedAt" timestamptz NULL, "closedAt" timestamptz NULL, "allowOnlinePayment" boolean NOT NULL DEFAULT true,
          "allowCashPayment" boolean NOT NULL DEFAULT false, "associationId" uuid NULL,
          items jsonb NOT NULL DEFAULT '[]')`
     );
@@ -838,6 +838,13 @@ maybe('Lydia refunds against PostgreSQL', () => {
     await expect(service.refund(ASSO, form.id, MANAGER, total())).rejects.toMatchObject({
       response: { code: LYDIA_REFUND_NOT_REFUNDABLE, reason: 'untraceable' },
     });
+    // The same payment, its form closed over a year ago: the answer was ERASED, and it says so.
+    await ds.query(`UPDATE forms SET "closedAt" = NOW() - interval '400 days' WHERE id = $1`, [
+      form.formId,
+    ]);
+    await expect(service.refund(ASSO, form.id, MANAGER, total())).rejects.toMatchObject({
+      response: { code: LYDIA_REFUND_NOT_REFUNDABLE, reason: 'answer-erased' },
+    });
     expect(post).not.toHaveBeenCalled();
 
     takeLogged(
@@ -847,6 +854,10 @@ maybe('Lydia refunds against PostgreSQL', () => {
     takeLogged(
       'warn',
       /^\[LYDIA-REFUND\] refused on payment [0-9a-f-]{36}: not refundable \(untraceable\)$/
+    );
+    takeLogged(
+      'warn',
+      /^\[LYDIA-REFUND\] refused on payment [0-9a-f-]{36}: not refundable \(answer-erased\)$/
     );
   });
 
