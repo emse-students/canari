@@ -8,16 +8,13 @@
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { goto } from '$app/navigation';
   import {
-    getAssociationBySlug,
-    listMembers,
+    getAssociationPageBySlug,
     hasPermissionFlag,
     holdsAnyRight,
     getMyBdeReach,
     leaveAssociation,
     type BdeReach,
     AssociationPermissionFlag,
-    listAssociationProducts,
-    listAssociationPartnerships,
     associationSecondLogoSrc,
     type Association,
     type AssociationMember,
@@ -30,8 +27,8 @@
   import FollowAlsoSuggestions from '$lib/components/suggestions/FollowAlsoSuggestions.svelte';
   import {
     oweAssociationFollow,
-    readAssociationFollowed,
     recordAssociationFollowed,
+    followEpoch,
   } from '$lib/follows/followState.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { PAGE_WIDTHS, type PageWidth } from '$lib/components/layout/pageWidth';
@@ -295,7 +292,13 @@
     // validators. Not awaited: the page is the association, not these two controls.
     void getMyBdeReach().then((reach) => (bdeReach = reach));
     try {
-      const loaded = await getAssociationBySlug(slug);
+      // ONE READ FOR THE WHOLE PAGE (weak-network audit C3): the association, its roster, its shop,
+      // its partnership cards and the reader's follow state used to be two serial levels, the second
+      // keyed by the id the slug returned. A guest has no follow state to ask for.
+      const uid = currentUserId();
+      const followAt = followEpoch();
+      const bundle = await getAssociationPageBySlug(slug);
+      const loaded = bundle.association;
       // Enforce canonical URL: lists live under /lists, associations under /associations.
       if (loaded.type === 'list' && kind !== 'list') {
         await goto(resolve(internalPath(publicSectionHref('/lists', slug, activeSection))), {
@@ -310,14 +313,8 @@
         return;
       }
       asso = loaded;
-      // THE FOLLOW STATUS JOINS THE BATCH RATHER THAN FOLLOWING IT. It used to be a FOURTH round
-      // trip, awaited after these three had all come back, and all it decides is whether one
-      // button reads "Suivre" or "Ne plus suivre" - so on a bad link the whole page sat finished
-      // behind a label.
-      const uid = currentUserId();
-      let followStatus: { following: boolean };
-      // THE BELL'S LEVEL LEAVES WITH THEM TOO: the bell mounts when this batch has ended, and used
-      // to ask only then - one more round trip behind a control.
+      // THE BELL'S LEVEL STARTS THE MOMENT THE ID IS KNOWN, not when the roster has been drawn: it
+      // used to ask only after the page, one more round trip behind a control.
       // Only for a signed-in reader: the bell is not drawn for a guest, who must not ask.
       if (uid) {
         const bellRead = getBellLevel('association', asso.id);
@@ -329,15 +326,13 @@
       } else {
         bellLevel = undefined;
       }
-      [members, products, partnerships, followStatus] = await Promise.all([
-        listMembers(asso.id),
-        listAssociationProducts(asso.id).catch(() => []),
-        listAssociationPartnerships(asso.id).catch(() => []),
-        uid
-          ? readAssociationFollowed(asso.id).then((following) => ({ following }))
-          : Promise.resolve({ following: false }),
-      ]);
-      following = followStatus.following;
+      members = bundle.members;
+      products = bundle.products;
+      partnerships = bundle.partnerships;
+      following = uid ? bundle.following : false;
+      // The ledger learns the follow state only from a real answer, and only if the reader did not
+      // change meanwhile (the epoch captured before the await).
+      if (uid) recordAssociationFollowed(asso.id, bundle.following, followAt);
       const names: Record<string, string> = {};
       for (const m of members) {
         names[m.userId] = rosterDisplayName(m);

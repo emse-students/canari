@@ -217,9 +217,9 @@ an unhandled rejection before the component mounts. Nothing is a timer.
 
 **Not built, and why (read again 2026-11-11).**
 
-- **C2's second half** (`follow-statuses` carried by `GET /api/posts?feed=foryou`) and **C3's sub-reads
-  keyed by the slug** need a social-service change: the author ids exist only in the answer, and the
-  slug routes do not exist. Designed, owed.
+- **C2's second half** (`follow-statuses` carried by `GET /api/posts?feed=foryou`) needs a
+  social-service change: the author ids exist only in the answer. Designed, owed. (**C3's slug-keyed
+  reads are built since 2026-12-27**, below.)
 - **C4** is smaller than written: `reconcilePublishedKeyPackages` (the `prekeys/list` read) is already
   `void` in the background, beside the group sweep, so the serial chain is `prekeys/count` ->
   `register-device` (the count decides whether to mint, the register carries the package). Cutting
@@ -397,7 +397,7 @@ Also fixed in `requestGate.ts`: a needless spread (`unicorn/no-useless-spread`) 
 | 6 | C5: one bulk read for the per-community key-group triplet | designed | 2 RTT and ~3 requests per community per boot |
 | 7 | R11 (first pass): an encrypted thumbnail variant for post and chat images | designed (WP-W7) | MBs per feed screen on a thin link |
 | 8 | C4: the key-package path reads its own device list once | designed | 2 RTT per boot |
-| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug routes owed to the server | 1 RTT each |
+| 9 | C1, C2, C3 (bookings, Pour toi, association page) | **built** (1 RTT each, 3.8); C2's follow statuses **built 2026-12-02**; C3's slug read **built 2026-12-27** (section 3.9) | 1 RTT each |
 | 10 | History restore stops on the first transport failure mid-loop (section 4.2) | **built** (3.8) | N warn lines and N dead requests per drop |
 | 11 | `revoked-leaves` as a short server answer (section 4.3) | **built 2026-11-30** (`GET`, [legacy-compatibility](../legacy-compatibility.md)) | a tree-sized body per key group per session |
 | 12 | C7 (profile + photo in one read); C8 (form summary) is **built** (`forms/summaries`, #3958) | C7 designed | 1-2 requests per face batch / per form card |
@@ -427,3 +427,20 @@ rows marked fixed are the numbers to compare.
 - Backlog: [weak-network-audit-2-what-is-left](../backlog.d/slow-and-weak-links.md#p2---the-app-is-slow-everywhere-on-a-weak-link-owner-2026-11-10-five-serial-chains-cut-the-rest-designed).
 - The chantier it opened (owner, 2026-11-10, after `1.6.10`):
   [slow-link-local-first-chantier](../backlog.d/slow-and-weak-links.md#p2---the-slow-link-chantier-no-screen-waits-for-the-network-to-draw-owner-2026-11-10-starts-right-after-1610).
+
+### 3.9 BUILT (2026-12-27) - C3: the association page is one read
+
+`GET /api/associations/slug/:slug/page` answers `{ association, members, products, partnerships, following }`
+(`AssociationsController.pageBySlug`, social-service). The page used to read the slug, then wait for
+the id to ask four things keyed by it: two serial levels, now one (**-1 RTT**; the bell still starts the
+moment the id is known). Each part is produced by the very handler that serves its own route, so the
+rules cannot drift: roster permissions only for `MANAGE_MEMBERS`, the review-cohort filter, the buyer's
+own product view. A shop or partnership read that fails is an empty list (logged, as the page always
+treated it); the association and the roster failing fail the read. A caller with no session gets
+`following: false` and the follow table is not asked. The client (`getAssociationPageBySlug`) teaches
+the follow ledger the answer under the epoch captured before the await.
+
+No fallback to the four old routes: a client calling an estate that predates the route would get a
+404 shaped like an unknown slug, and web and server ship together per estate (stable: production and
+the stores together; pre-release: dev and the testers). The four routes stay for every other caller.
+Tests: `associations.controller.page-by-slug.spec.ts`, `AssociationDetailView.onePageRead.svelte.test.ts`.

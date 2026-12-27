@@ -1001,6 +1001,25 @@ export async function getAssociationBySlug(slug: string): Promise<Association> {
   return request<Association>(`/api/associations/slug/${encodeURIComponent(slug)}`);
 }
 
+/** The association page in one answer (`GET associations/slug/:slug/page`). */
+export interface AssociationPage {
+  association: Association;
+  members: AssociationMember[];
+  products: AssociationProduct[];
+  partnerships: PartnershipCard[];
+  /** Whether the reader follows it; always false for a caller with no session. */
+  following: boolean;
+}
+
+/**
+ * The association page's reads in ONE request: the association by slug, its roster, its shop, its
+ * partnership cards and the reader's follow state. They used to be two serial levels, the second
+ * keyed by the id the first returned: one round trip a weak link pays in full.
+ */
+export async function getAssociationPageBySlug(slug: string): Promise<AssociationPage> {
+  return request<AssociationPage>(`/api/associations/slug/${encodeURIComponent(slug)}/page`);
+}
+
 export async function listMembers(associationId: string): Promise<AssociationMember[]> {
   return request<AssociationMember[]>(
     `/api/associations/${encodeURIComponent(associationId)}/members`

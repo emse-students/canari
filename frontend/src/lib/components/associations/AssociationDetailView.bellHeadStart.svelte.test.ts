@@ -21,11 +21,14 @@ vi.mock('$lib/stores/user', async (orig) => ({
 }));
 vi.mock('$lib/associations/api', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  getAssociationBySlug: vi.fn(async () => ({ id: 'a1', name: 'Asso', type: 'association' })),
+  getAssociationPageBySlug: vi.fn(async () => ({
+    association: { id: 'a1', name: 'Asso', type: 'association' },
+    members: [],
+    products: [],
+    partnerships: [],
+    following: false,
+  })),
   getMyBdeReach: vi.fn(async () => ({ manageAsso: [], validateEvents: [] })),
-  listMembers: vi.fn(async () => []),
-  listAssociationProducts: vi.fn(async () => []),
-  listAssociationPartnerships: vi.fn(async () => []),
 }));
 vi.mock('$lib/follows/followState.svelte', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),

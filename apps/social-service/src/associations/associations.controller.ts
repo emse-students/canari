@@ -295,6 +295,45 @@ export class AssociationsController {
     return toAssociationView(row);
   }
 
+  /**
+   * THE ASSOCIATION PAGE IN ONE READ (weak link, C3 of the weak-network audit): the association by
+   * slug with its roster, its shop, its partnership cards and the caller's follow state.
+   *
+   * WHY: the page read the slug, then waited for the id to ask four things keyed by it - one
+   * serial round trip a slow link pays in full. Every sub-answer is produced by the very handler
+   * that serves its own route (`listMembers`, `listAssociationProducts`,
+   * `listAssociationPartnerships`, `followStatus`), so the permission rules - roster permissions
+   * only for MANAGE_MEMBERS, the review cohort filter, the buyer's own product view - are the same
+   * ones and cannot drift. A shop or a partnership list that fails is an empty list (as the page
+   * always treated it) and is logged; the association and the roster failing fail the read.
+   *
+   * @param slug the association's URL slug
+   * @returns the association view plus `members`, `products`, `partnerships` and `following`
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get('slug/:slug/page')
+  async pageBySlug(
+    @Param('slug') slug: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    this.logger.debug(`pageBySlug: slug=${slug} signedIn=${Boolean(userId)}`);
+    const association = await this.findBySlug(slug);
+    const id = association.id;
+    const tolerated = <T>(what: string, read: Promise<T[]>): Promise<T[]> =>
+      read.catch((e: unknown) => {
+        this.logger.warn(`pageBySlug: ${what} of ${id} failed, answered empty: ${String(e)}`);
+        return [];
+      });
+    const [members, products, partnerships, following] = await Promise.all([
+      this.listMembers(id, userId, ga),
+      tolerated('products', Promise.resolve(this.listAssociationProducts(id, userId))),
+      tolerated('partnerships', Promise.resolve(this.listAssociationPartnerships(id, userId))),
+      userId ? this.followStatus(userId, id).then((r) => r.following) : Promise.resolve(false),
+    ]);
+    return { association, members, products, partnerships, following };
+  }
+
   /** Returns all associations the calling user is a member of, with the caller's own permissions. */
   @UseGuards(NginxAuthGuard)
   @Get('me/list')
