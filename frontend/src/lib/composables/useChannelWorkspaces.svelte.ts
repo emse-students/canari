@@ -122,8 +122,12 @@ import {
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listingLedger';
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
-import { settleOwedCommunityForgets } from '$lib/utils/graine/forget';
-import { dropForgetsOwedForHeld } from '$lib/utils/graine/forgetOwed';
+import {
+  settleOwedCommunityForgets,
+  snapshotOwedForgets,
+  type OwedSnapshots,
+} from '$lib/utils/graine/forget';
+import { dropForgetsOwedForHeld, forgetsOwed } from '$lib/utils/graine/forgetOwed';
 import { sealCommunityState, sealSalonState } from '$lib/utils/graine/stateGestures';
 import { rawChannelId } from '$lib/utils/graine/runtime';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
@@ -473,9 +477,20 @@ export function useChannelWorkspaces() {
     const epochAtRequest = ledger.tick;
     const landingAtRequest = notifNav.landing;
     const railOrderAtRequest = railOrderEpoch;
+    // What the owed purges may delete is fixed HERE, before the question goes out: anything that
+    // reaches this device after it is outside the snapshot and survives the purge.
+    // Awaited only when something is owed, so a listing with no debt issues its request in the same
+    // turn as before.
+    const owedSnapshot =
+      forgetsOwed(currentUserId() ?? '').length === 0
+        ? null
+        : await snapshotOwedForgets().catch((e: unknown) => {
+            console.error(`[GRAINE] the owed-purge snapshot threw: ${String(e)}`);
+            return null;
+          });
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
-    settleOwedForgetsAgainst(ctx, backendWorkspaces, epochAtRequest);
+    settleOwedForgetsAgainst(ctx, backendWorkspaces, epochAtRequest, owedSnapshot);
     const validChannelConversationIds: string[] = [];
     const validWorkspaceSlugs = new SvelteSet<string>();
 
@@ -1318,7 +1333,8 @@ export function useChannelWorkspaces() {
   function settleOwedForgetsAgainst(
     ctx: ChannelWorkspaceContext,
     listing: WorkspaceDto[],
-    epochAtRequest: number
+    epochAtRequest: number,
+    snapshot: OwedSnapshots | null
   ): void {
     const owner = currentUserId() ?? '';
     if (!owner) return;
@@ -1329,7 +1345,7 @@ export function useChannelWorkspaces() {
       heldIds.push(String(workspace.id ?? workspace._id));
     }
     dropForgetsOwedForHeld(owner, heldIds);
-    settleOwedCommunityForgets(async () => heldIds).catch((e: unknown) => {
+    settleOwedCommunityForgets(async () => heldIds, snapshot).catch((e: unknown) => {
       console.error(`[GRAINE] settling the owed community purges threw: ${String(e)}`);
     });
   }

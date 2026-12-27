@@ -7,6 +7,7 @@ import {
 } from './runtime';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { getTabLeadership } from '$lib/mls-client/tabLeader';
+import { sameScope, scopeLabel, type DistributionScope } from '$lib/mls-client/distributionScope';
 import { forgetWorkspaceRepairState } from './repair';
 import { forgetGraineChannelMirror } from './graineMirror';
 import { forgetsOwed, noteForgetOwed, noteForgetRetryFailed, settleForgetOwed } from './forgetOwed';
@@ -98,20 +99,90 @@ let settling: Promise<number> = Promise.resolve(0);
  * (ERROR) and keeps it. A follower tab leaves the debt to the leader. A throw of one community
  * never stops the others, and concurrent calls run one after the other.
  *
+ * **It purges only what it NAMED before the question was asked.** `snapshot` is
+ * {@link snapshotOwedForgets}, taken before the listing request went out: for each owed community
+ * the exact seed session ids and the exact (scope, group id) pairs this device held then. The purge
+ * deletes those ids and leaves those groups, never "everything of community X": a seed, scope or
+ * group that arrived after the request (a rejoin on another device, an admin re-adding the member)
+ * is by construction not in it and survives, and when one is found the debt is kept for the next
+ * listing (which drops it if the community is held). A debt with no snapshot entry (written after
+ * the request) waits for the next listing.
+ *
  * @param listHeld the community ids the server lists for this account.
+ * @param snapshot what each owed community held when the listing was requested; null when none
+ *   could be taken (then only held debts are dropped).
  * @returns How many debts were settled by a purge.
  */
 export function settleOwedCommunityForgets(
-  listHeld: () => Promise<readonly string[]>
+  listHeld: () => Promise<readonly string[]>,
+  snapshot: OwedSnapshots | null
 ): Promise<number> {
   settling = settling.then(
-    () => settleOnce(listHeld),
-    () => settleOnce(listHeld)
+    () => settleOnce(listHeld, snapshot),
+    () => settleOnce(listHeld, snapshot)
   );
   return settling;
 }
 
-async function settleOnce(listHeld: () => Promise<readonly string[]>): Promise<number> {
+/** What one owed community held on this device at one instant: ids, never times. */
+export interface OwedSnapshot {
+  /** The readable seed sessions. */
+  sessionIds: string[];
+  /** The channels those sessions belong to (raw ids), for the native mirror. */
+  channelIds: string[];
+  /** Every session ROW, readable or not: more than `sessionIds` means rows no key opens. */
+  rowCount: number;
+  /** The distribution groups, each with the group id its scope named then. */
+  groups: { scope: DistributionScope; groupId: string }[];
+}
+
+/** The snapshots of one account's owed communities, taken before one listing request. */
+export interface OwedSnapshots {
+  userId: string;
+  byCommunity: Map<string, OwedSnapshot>;
+}
+
+/**
+ * Takes {@link OwedSnapshots}: call it BEFORE issuing the listing request and await it, so that
+ * everything in it predates the question and everything after the question is outside it. Local
+ * reads only; null when nothing is owed, no runtime is wired, or this is not the leader tab. A
+ * community whose rows cannot be read gets no entry (it is not purged this time, and says so).
+ */
+export async function snapshotOwedForgets(): Promise<OwedSnapshots | null> {
+  if (!isGraineReady() || getTabLeadership() !== 'leader') return null;
+  const { storage, deviceKey, mlsService, userId } = requireGraineRuntime('snapshotOwedForgets');
+  const owed = forgetsOwed(userId);
+  if (owed.length === 0) return null;
+  const byCommunity = new Map<string, OwedSnapshot>();
+  for (const workspaceId of owed) {
+    try {
+      const rows = await storage.getGraineSessionsForWorkspace(workspaceId, deviceKey());
+      const rowCount = await storage.countGraineSessionsForWorkspace(workspaceId);
+      const groups: OwedSnapshot['groups'] = [];
+      for (const scope of mlsService.distributionScopes()) {
+        if (scope.workspaceId !== workspaceId) continue;
+        const groupId = mlsService.distributionGroupFor(scope);
+        if (groupId !== null) groups.push({ scope, groupId });
+      }
+      byCommunity.set(workspaceId, {
+        sessionIds: rows.map((row) => row.sessionId),
+        channelIds: [...new Set(rows.map((row) => row.channelId))],
+        rowCount,
+        groups,
+      });
+    } catch (e) {
+      console.warn(
+        `[GRAINE] owed purge of community ${workspaceId.slice(0, 8)} not snapshotted (kept for the next listing): ${String(e)}`
+      );
+    }
+  }
+  return { userId, byCommunity };
+}
+
+async function settleOnce(
+  listHeld: () => Promise<readonly string[]>,
+  snapshot: OwedSnapshots | null
+): Promise<number> {
   if (!isGraineReady()) return 0;
   const { userId } = requireGraineRuntime('settleOwedCommunityForgets');
   const owed = forgetsOwed(userId);
@@ -141,8 +212,18 @@ async function settleOnce(listHeld: () => Promise<readonly string[]>): Promise<n
     }
     // A join may have dropped this debt while an earlier purge of this run was in flight.
     if (!forgetsOwed(userId).includes(workspaceId)) continue;
+    const named =
+      snapshot !== null && snapshot.userId === userId
+        ? snapshot.byCommunity.get(workspaceId)
+        : undefined;
+    if (!named) {
+      console.info(
+        `[GRAINE] owed purge of community ${workspaceId.slice(0, 8)} has no snapshot from before the listing was asked - kept for the next listing`
+      );
+      continue;
+    }
     try {
-      const { complete } = await purgeWithRuntime(workspaceId);
+      const { complete } = await purgeSnapshot(workspaceId, named);
       if (complete) {
         settleForgetOwed(userId, workspaceId);
         settled++;
@@ -236,4 +317,65 @@ async function purgeWithRuntime(
     `[GRAINE] community ${workspaceId.slice(0, 8)} forgotten - ${dropped} seed(s), ${channelIds.length} channel(s) unmirrored`
   );
   return { dropped, complete };
+}
+
+/**
+ * Purges exactly what `named` lists. `complete` is false (the debt stays) when something is held
+ * that the snapshot did not name - a seed row, a scope, or a scope now registered under another
+ * group id: those survive, and in that case the in-memory maps and the native mirror (which are by
+ * community and cannot be told apart) are left alone too. Also false when rows exist that no key
+ * opens and so cannot be named, or the rows cannot be read.
+ */
+async function purgeSnapshot(
+  workspaceId: string,
+  named: OwedSnapshot
+): Promise<{ complete: boolean }> {
+  const { storage, deviceKey, mlsService, userId } = requireGraineRuntime('purgeSnapshot');
+  const short = workspaceId.slice(0, 8);
+  let newer = false;
+  for (const { scope, groupId } of named.groups) {
+    const current = mlsService.distributionGroupFor(scope);
+    if (current === null) continue;
+    if (current !== groupId) {
+      newer = true;
+      console.warn(
+        `[GRAINE] owed purge of community ${short}: scope ${scopeLabel(scope)} now names another group than before the listing - left alone`
+      );
+      continue;
+    }
+    await mlsService.forgetDistributionGroupById(groupId, 'distribution group left (owed purge)');
+  }
+  for (const scope of mlsService.distributionScopes()) {
+    if (scope.workspaceId === workspaceId && !named.groups.some((g) => sameScope(g.scope, scope))) {
+      newer = true;
+      console.warn(
+        `[GRAINE] owed purge of community ${short}: scope ${scopeLabel(scope)} appeared after the listing was asked - left alone`
+      );
+    }
+  }
+  const nowHeld = await storage.getGraineSessionsForWorkspace(workspaceId, deviceKey());
+  const named_ = new Set(named.sessionIds);
+  if (nowHeld.some((row) => !named_.has(row.sessionId))) {
+    newer = true;
+    console.warn(
+      `[GRAINE] owed purge of community ${short}: seeds stored after the listing was asked - left alone`
+    );
+  }
+  const dropped = await storage.deleteGraineSessions(named.sessionIds);
+  const unnameable = named.rowCount > named.sessionIds.length;
+  if (unnameable) {
+    console.warn(
+      `[GRAINE] owed purge of community ${short}: ${named.rowCount - named.sessionIds.length} seed row(s) no key opens cannot be named - kept`
+    );
+  }
+  if (newer) return { complete: false };
+  forgetWorkspaceGraineState(workspaceId, named.sessionIds, named.channelIds);
+  forgetWorkspaceRepairState(workspaceId, named.sessionIds);
+  await Promise.all(
+    named.channelIds.map((channelId) => forgetGraineChannelMirror(channelId, userId))
+  );
+  console.info(
+    `[GRAINE] community ${short} forgotten from its snapshot - ${dropped} seed(s), ${named.channelIds.length} channel(s) unmirrored`
+  );
+  return { complete: !unnameable };
 }

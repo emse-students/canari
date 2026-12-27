@@ -1725,7 +1725,17 @@ at the same deploy, so no row loses data it could still have been read with.
   once at info and neither counted nor accused (only a real purge failure counts a retry and logs
   ERROR). A community removed on this device after the listing was asked is not counted as held
   (the same listing ledger as the rows), so a stale answer cannot drop a fresh debt; a debt dropped
-  by a join while a run is in flight is re-read before each purge. The settle runs serially and
+  by a join while a run is in flight is re-read before each purge. **The purge deletes only what it
+  NAMED before the question was asked, never "everything of community X":** `snapshotOwedForgets`
+  runs (awaited) before the listing request and records, per owed community, the exact seed session
+  ids and the (scope, group id) pairs held then; the purge deletes those ids
+  (`deleteGraineSessions`) and leaves those groups by id. A seed, scope or group that arrived after
+  the request (a rejoin on another device, an admin re-add) is outside it by construction and
+  survives; finding one keeps the debt (a retry is counted) and leaves the community-wide maps and
+  mirror alone, and the next listing drops the debt if the community is held. Rows no key opens
+  cannot be named, so they keep the debt (and its ERROR). A debt written after the request has no
+  snapshot and waits for the next listing. No clock and no server epoch decide any of it. The
+  settle runs serially and
   only in the leader tab. An entry is cleared only by a purge that ran to its end (rows read AND
   deleted; the maps and the mirror are cleared by community even when the rows are unreadable, but
   the debt stays), never by a clock. A purge decided for an account that is no longer the wired one

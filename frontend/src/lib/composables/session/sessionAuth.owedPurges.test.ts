@@ -19,7 +19,22 @@ describe('the owed community purges are settled by the listing, not by boot', ()
   });
 
   it('the communities listing settles against the answer it received', () => {
-    expect(listing).toMatch(/settleOwedCommunityForgets\(async \(\) => heldIds\)/);
-    expect(listing).toMatch(/settleOwedForgetsAgainst\(ctx, backendWorkspaces, epochAtRequest\)/);
+    expect(listing).toMatch(/settleOwedCommunityForgets\(async \(\) => heldIds, snapshot\)/);
+    expect(listing).toMatch(
+      /settleOwedForgetsAgainst\(\s*ctx,\s*backendWorkspaces,\s*epochAtRequest,\s*owedSnapshot\s*\)/
+    );
+  });
+});
+
+describe('the snapshot precedes the listing request', () => {
+  it('the owed-purge snapshot is taken and awaited before listUserWorkspaces is called', () => {
+    const listing = readFileSync(
+      new URL('../useChannelWorkspaces.svelte.ts', import.meta.url),
+      'utf8'
+    );
+    const snap = listing.indexOf('await snapshotOwedForgets()');
+    const request = listing.indexOf('await service.listUserWorkspaces()');
+    expect(snap).toBeGreaterThan(-1);
+    expect(request).toBeGreaterThan(snap);
   });
 });
