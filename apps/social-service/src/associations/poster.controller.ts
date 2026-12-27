@@ -18,6 +18,7 @@ import { PosterService } from './poster.service';
 import {
   CreatePosterProjectDto,
   PosterZoneDto,
+  PublishCarteBodyDto,
   ReorderPosterZonesDto,
   SetPosterEntriesDto,
   UpdatePosterProjectDto,
@@ -194,7 +195,7 @@ export class PosterController {
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
     @Headers('x-global-admin') ga: string | undefined,
-    @Body() payload: unknown
+    @Body() payload: PublishCarteBodyDto
   ) {
     return this.service.publish(id, payload, caller(userId, ga));
   }
