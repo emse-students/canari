@@ -54,19 +54,17 @@ describe('callVideoAvailable', () => {
 });
 
 describe('group call entry points (WP-GC2)', () => {
-  it('need the server group switch on the mesh, on top of calls open', async () => {
+  it('need calls open and nothing more: the group switch is gone, a group call is always on the mesh', async () => {
     const a = await load({ calls: true, video: true });
-    expect(a.groupCallsAvailable('audio', 'off')).toBe(false);
-    expect(a.groupCallsAvailable('off', 'mesh')).toBe(false);
-    expect(a.groupCallsAvailable('audio', 'mesh')).toBe(true);
+    expect(a.groupCallsAvailable('off')).toBe(false);
+    expect(a.groupCallsAvailable('audio')).toBe(true);
   });
 
   it('show video only where video is allowed and the build carries it', async () => {
     const a = await load({ calls: true, video: true });
-    expect(a.groupCallVideoAvailable('audio', 'mesh')).toBe(false);
-    expect(a.groupCallVideoAvailable('audio_video', 'off')).toBe(false);
-    expect(a.groupCallVideoAvailable('audio_video', 'mesh')).toBe(true);
+    expect(a.groupCallVideoAvailable('audio')).toBe(false);
+    expect(a.groupCallVideoAvailable('audio_video')).toBe(true);
     const audioOnly = await load({ calls: true, video: false });
-    expect(audioOnly.groupCallVideoAvailable('audio_video', 'mesh')).toBe(false);
+    expect(audioOnly.groupCallVideoAvailable('audio_video')).toBe(false);
   });
 });

@@ -6,7 +6,6 @@
   import {
     callRelayOptions,
     callsModeOptions,
-    groupCallsModeOptions,
     livesModeOptions,
     mailModeOptions,
   } from '$lib/admin/platformOptions';
@@ -24,14 +23,6 @@
       value={d.callsMode}
       options={callsModeOptions()}
       onchange={(v) => setDraftValue(d, 'callsMode', v)}
-    />
-    <PlatformSwitch
-      id="group-calls-mode"
-      label={m.admin_platform_group_calls_mode_label()}
-      hint={m.admin_platform_group_calls_mode_hint()}
-      value={d.groupCallsMode}
-      options={groupCallsModeOptions()}
-      onchange={(v) => setDraftValue(d, 'groupCallsMode', v)}
     />
     <PlatformSwitch
       id="call-relay"

@@ -76,7 +76,7 @@ import {
   type WakeAnswer,
 } from '../services/push-payload';
 import { parseWakeVersion } from '../utils/push-mode';
-import { parseGroupCallVersion } from '../utils/group-calls-mode';
+import { parseGroupCallVersion } from '../utils/group-call-version';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { parseWakeDeviceReport, WAKE_DEVICE_REPORT_HEADER } from '../utils/wake-device-report';
 import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';

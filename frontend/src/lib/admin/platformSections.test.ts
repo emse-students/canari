@@ -81,7 +81,6 @@ describe('platform sections', () => {
       maintenanceEnabled: true,
       paymentProvider: 'disabled',
       callsMode: 'off',
-      groupCallsMode: 'off',
       livesMode: 'on',
       mailMode: 'on',
       mediaMaxMb: 200,
@@ -93,7 +92,7 @@ describe('platform sections', () => {
         .map((r) => [r.key, r])
     );
     expect(rows.get('maintenance')!.summary).toContain('Maintenance');
-    expect(rows.get('features')!.summary).toContain('2');
+    expect(rows.get('features')!.summary).toContain('1');
     expect(rows.get('data')!.summary).toContain('200');
     const before = new Map(
       platformHubGroups(null)

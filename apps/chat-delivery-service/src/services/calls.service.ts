@@ -33,8 +33,7 @@ import {
   MESH_SEATS_AUDIO,
   MESH_SEATS_VIDEO,
   parseGroupCallVersion,
-  readGroupCallsMode,
-} from '../utils/group-calls-mode';
+} from '../utils/group-call-version';
 import { readCallRelay, RELAY_SEATS, relayModeOf, type RelayMode } from '../utils/call-relay';
 import { missingCloudflareSfuHalves, readCloudflareSfuApp } from '../utils/cloudflare-sfu-app';
 import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
@@ -522,7 +521,7 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     const group = others.length >= 2;
     let path: GroupCallPath | undefined;
     if (group) {
-      path = await this.assertGroupCallsOpen(
+      path = await this.resolveGroupCallPath(
         userId,
         groupId,
         video,
@@ -2006,28 +2005,18 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The group-call gate (WP-GC2): `group_calls_mode` must be `mesh`, and the answer is the path the
-   * room's tokens will carry. With `call_relay = none`, the mesh's seat cap by the call's kind (D-A:
+   * The group-call path (WP-GC2): group calls are always open (the `group_calls_mode` switch was
+   * removed 2026-12-27), and the answer is the path the room's tokens will carry. With `call_relay = none`, the mesh's seat cap by the call's kind (D-A:
    * 4 in audio, 3 in video), past which call-service refuses the user (`room-full`). With
    * `call_relay = call-service` (WP-GC4), the relay from the start - `mode: sfu` and the relay's own
    * cap - an INTERIM rule until WP-GC5 moves a mesh to the relay mid-call.
    */
-  private async assertGroupCallsOpen(
+  private async resolveGroupCallPath(
     userId: string,
     groupId: string,
     video: boolean,
     callerVersion: number
   ): Promise<GroupCallPath> {
-    const mode = await readGroupCallsMode(this.groupMemberRepo.manager, this.logger);
-    if (mode === 'off') {
-      this.logger.log(
-        `[call] initiate group=${groupId} REFUSED user=${userId}: group calls are closed (group_calls_mode=off)`
-      );
-      throw new ForbiddenException({
-        code: RefusalCode.GROUP_CALLS_DISABLED,
-        message: 'Group calls are not available on this server.',
-      });
-    }
     const relay = await readCallRelay(this.groupMemberRepo.manager, this.logger);
     const relayMode = relayModeOf(relay);
     if (relayMode !== null && callerVersion < GROUP_CALL_SFU_VERSION) {

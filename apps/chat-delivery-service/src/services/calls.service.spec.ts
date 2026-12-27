@@ -50,8 +50,6 @@ describe('CallsService', () => {
   let service: CallsService;
   /** What `platform_config.calls_mode` holds for the test; open by default so the call paths run. */
   let callsMode: string | undefined = 'audio_video';
-  /** What `platform_config.group_calls_mode` holds (WP-GC2); off, the production default. */
-  let groupCallsMode = 'off';
   /** What `platform_config.call_relay` holds (WP-GC4); none, the production default. */
   let callRelay = 'none';
   /**
@@ -61,7 +59,7 @@ describe('CallsService', () => {
   const baseQuery = (sql: string): Promise<unknown[]> =>
     Promise.resolve(
       sql.includes('platform_config') && callsMode !== undefined
-        ? [{ calls_mode: callsMode, group_calls_mode: groupCallsMode, call_relay: callRelay }]
+        ? [{ calls_mode: callsMode, call_relay: callRelay }]
         : []
     );
   const groupMemberRepo = {
@@ -214,7 +212,6 @@ describe('CallsService', () => {
     redisExpiry.clear();
     redisSets.clear();
     callsMode = 'audio_video';
-    groupCallsMode = 'off';
     callRelay = 'none';
     groupMemberRepo.manager.query.mockImplementation((sql: string) => baseQuery(sql));
     turnMeter.monthEgressBytes.mockImplementation(() => Promise.resolve(0));
@@ -1917,7 +1914,6 @@ describe('CallsService', () => {
     });
 
     it('refuses a ring of another kind than the call was opened as - the cap follows the kind', async () => {
-      groupCallsMode = 'mesh';
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       // Opened as AUDIO (4 seats), rung as VIDEO: it would be a 4-person video mesh.
@@ -1936,7 +1932,6 @@ describe('CallsService', () => {
 
     it('refuses a VIDEO initiate on an audio-only server, before any room is bound', async () => {
       callsMode = 'audio';
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
       const refusal = await service
@@ -1950,7 +1945,6 @@ describe('CallsService', () => {
     });
 
     it('refuses a group token across the review cohort boundary, the caller included', async () => {
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
       groupMemberRepo.find.mockResolvedValue(members('caller'));
@@ -1979,7 +1973,6 @@ describe('CallsService', () => {
     });
 
     it('refuses a client that does not speak the mesh, at initiate and at the token', async () => {
-      groupCallsMode = 'mesh';
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
       // An old build says nothing: no room is bound for it.
@@ -2015,7 +2008,6 @@ describe('CallsService', () => {
     });
 
     it('rings a group call only on devices whose build speaks the mesh', async () => {
-      groupCallsMode = 'mesh';
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
       fcmSend.mockResolvedValue('msg-id');
@@ -2037,20 +2029,7 @@ describe('CallsService', () => {
       expect(captured(log)).toContain('skipped=2 device(s) whose build predates group calls');
     });
 
-    it('refuses a group call with GROUP_CALLS_DISABLED while the switch is off, and binds no room', async () => {
-      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
-
-      const refusal = await service.initiateCall('caller', 'group-1').catch((e: unknown) => e);
-
-      expect(refusal).toBeInstanceOf(ForbiddenException);
-      expect((refusal as ForbiddenException).getResponse()).toMatchObject({
-        code: 'GROUP_CALLS_DISABLED',
-      });
-      expect(redis.set).not.toHaveBeenCalled();
-      expect(captured(log)).toContain('group calls are closed (group_calls_mode=off)');
-    });
-
-    it('leaves a 1:1 call untouched by the switch: no seat claim, no seat in the binding', async () => {
+    it('leaves a 1:1 call untouched by the group path: no seat claim, no seat in the binding', async () => {
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       groupMemberRepo.find.mockResolvedValue(members('caller', 'callee'));
 
@@ -2066,7 +2045,6 @@ describe('CallsService', () => {
     ])(
       'signs the mesh cap into the token and the binding (video=%s -> %i seats)',
       async (video, seats) => {
-        groupCallsMode = 'mesh';
         jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
         const { roomId, roomToken } = await service.initiateCall('caller', 'group-1', video, 2);
@@ -2081,7 +2059,6 @@ describe('CallsService', () => {
     );
 
     it('without a relay, a group call is the mesh: no mode claim, none in the binding or the answer', async () => {
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
       const answer = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2094,7 +2071,6 @@ describe('CallsService', () => {
     it.each([false, true])(
       'with call_relay=call-service a caller whose build speaks the SFU leg goes through the relay (video=%s): mode sfu and the relay cap, signed for every member',
       async (video) => {
-        groupCallsMode = 'mesh';
         callRelay = 'call-service';
         const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
@@ -2120,7 +2096,6 @@ describe('CallsService', () => {
     );
 
     it('with call_relay=call-service a MESH-ONLY caller stays on the mesh, and it is logged', async () => {
-      groupCallsMode = 'mesh';
       callRelay = 'call-service';
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
@@ -2136,7 +2111,6 @@ describe('CallsService', () => {
     });
 
     it('a relayed call refuses a mesh-only joiner a token, and rings only SFU-speaking devices', async () => {
-      groupCallsMode = 'mesh';
       callRelay = 'call-service';
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 3);
@@ -2172,7 +2146,6 @@ describe('CallsService', () => {
      */
     describe('an answer on the native ring of a group call', () => {
       const openAndRing = async () => {
-        groupCallsMode = 'mesh';
         jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
         jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2259,7 +2232,6 @@ describe('CallsService', () => {
     });
 
     it('the relay setting never touches a 1:1 call', async () => {
-      groupCallsMode = 'mesh';
       callRelay = 'call-service';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       groupMemberRepo.find.mockResolvedValue(members('caller', 'callee'));
@@ -2272,7 +2244,6 @@ describe('CallsService', () => {
     });
 
     it('an unknown call_relay value is never guessed: initiate throws and binds no room', async () => {
-      groupCallsMode = 'mesh';
       callRelay = 'livekit';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
@@ -2284,7 +2255,6 @@ describe('CallsService', () => {
 
     describe('call_relay=cloudflare (WP-GC3)', () => {
       beforeEach(() => {
-        groupCallsMode = 'mesh';
         callRelay = 'cloudflare';
         process.env.CLOUDFLARE_SFU_APP_ID = 'app-id';
         process.env.CLOUDFLARE_SFU_APP_SECRET = 'app-secret';
@@ -2491,7 +2461,6 @@ describe('CallsService', () => {
     });
 
     it('signs the same cap into a joining member token', async () => {
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', true, 2);
       groupMemberRepo.find.mockResolvedValue(members('caller'));
@@ -2505,7 +2474,6 @@ describe('CallsService', () => {
     });
 
     it('a block drops that member from the ring, never the call, and keeps the caller', async () => {
-      groupCallsMode = 'mesh';
       const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
 
@@ -2526,7 +2494,6 @@ describe('CallsService', () => {
     });
 
     it('refuses the join token to a member dropped by a block set while the call rang', async () => {
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
       groupMemberRepo.find.mockResolvedValue(members('caller'));
@@ -2549,7 +2516,6 @@ describe('CallsService', () => {
     });
 
     it('a member ring-end stops their own devices only; the caller ends the ring for all', async () => {
-      groupCallsMode = 'mesh';
       jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
       pushTokenRepo.find.mockResolvedValue([]);
@@ -2592,7 +2558,6 @@ describe('CallsService', () => {
         });
       /** A mesh call placed and rung by `caller` while `b` and `d` are the other members. */
       const ringing = async (): Promise<string> => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2668,7 +2633,6 @@ describe('CallsService', () => {
       });
 
       it('does not push a member the original ring already reached', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'c'));
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2720,7 +2684,6 @@ describe('CallsService', () => {
       });
 
       it('makes the room findable BEFORE the ring reads the roster, so an add in between is rung', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2737,7 +2700,6 @@ describe('CallsService', () => {
       });
 
       it('rings a member admitted WHILE the ring reads its roster (the window and the key are already open)', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2759,7 +2721,6 @@ describe('CallsService', () => {
       });
 
       it('leaves no window and no live key behind for a group ring refused after it opened', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         jest.spyOn(service as never, 'refuseAcrossReviewCohort').mockImplementation(() => {
@@ -2775,7 +2736,6 @@ describe('CallsService', () => {
       });
 
       it('a retried ring that is refused leaves the first ring window and live key intact', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2795,7 +2755,6 @@ describe('CallsService', () => {
       });
 
       it('a ring refused while a concurrent retry attaches never leaves that retry without a window', async () => {
-        groupCallsMode = 'mesh';
         pushTokenRepo.find.mockResolvedValue([]);
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2823,7 +2782,6 @@ describe('CallsService', () => {
       });
 
       it('a window released by the last holder is opened afresh by a ring that comes after', async () => {
-        groupCallsMode = 'mesh';
         groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'd'));
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
         const early = service as unknown as {
@@ -2877,7 +2835,6 @@ describe('CallsService', () => {
     describe('an emptied room ends every ring (WP-GC7)', () => {
       /** A mesh group call opened by `caller`, with `b` holding a room token for it. */
       const openWithJoiner = async (): Promise<string> => {
-        groupCallsMode = 'mesh';
         // Before `ringGroup`: its background fan-out reads the push tokens too.
         pushTokenRepo.find.mockResolvedValue([]);
         const { roomId } = await service.initiateCall('caller', 'group-1', false, 2);
@@ -2990,7 +2947,6 @@ describe('CallsService', () => {
         it('a relayed room (sfu, cloudflare) is never listed nor joined past its ring window', async () => {
           jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
           jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-          groupCallsMode = 'mesh';
           callRelay = 'call-service';
           pushTokenRepo.find.mockResolvedValue([]);
           const { roomId } = await service.initiateCall('caller', 'group-1', false, 3);

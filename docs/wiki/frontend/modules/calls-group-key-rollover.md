@@ -81,10 +81,12 @@ label and context, entirely in the WASM/MLS layer (`exportSecret`); no key leave
   this wire). `GROUP_CALL_VERSION` is 2 (mesh with epoch-keyed media), the server's `GROUP_CALL_MESH_VERSION` is 2: a version-1 build is
   refused a room token and never rung (`GROUP_CALL_CLIENT_TOO_OLD`); the SFU version moved from 2 to 3 (0 none, 2 mesh, 3 SFU; 1
   retired).
-- **Deploy order gate for `group_calls_mode`**: the mesh opens ONLY after the server carrying mesh version 2 is deployed on that estate.
-  A version-2 client meeting the OLD server is read there as SFU version 2: with the mode on `mesh` and `call_relay` set it would be
-  signed a relay token and fail loudly with `RoomTokenModeUnsupportedError`. Before flipping, count what the fleet declares: `SELECT
-  "groupCallVersion", count(*) FROM push_token GROUP BY 1;` (a `1` is a retired build). Group calls stay OFF in production.
+- **Deploy order gate (the switch `group_calls_mode` is removed since 2026-12-27; production held `mesh` from 2026-12-14)**: the mesh
+  opens ONLY on a server carrying mesh version 2, and now that group calls have no switch, THAT SERVER IS THE GATE: a new estate
+  must run it before any client of this wire reaches it. A version-2 client meeting an OLD server is read there as SFU version 2:
+  with `call_relay` set it would be signed a relay token and fail loudly with `RoomTokenModeUnsupportedError`. The fleet's
+  declared versions are countable at any time: `SELECT "groupCallVersion", count(*) FROM push_token GROUP BY 1;` (a `1` is a retired
+  build, refused a room token).
 - **Pinned by** `encryption.worker.test.ts` (roll switches the sender id, old and new open, unknown id refused, retire on first current
   frame, removed peer dropped, flipped id refused), `callKeyRollover.test.ts` (one roll per epoch move), `callKeys.test.ts`.
 

@@ -1,5 +1,5 @@
 import { CALLS_ENABLED, CALLS_VIDEO_ENABLED } from '$lib/features';
-import type { CallsMode, GroupCallsMode } from '$lib/utils/appVersion';
+import type { CallsMode } from '$lib/utils/appVersion';
 import {
   getAppVersionCheck,
   refreshAppVersionCheck,
@@ -43,16 +43,14 @@ export function callVideoAvailable(mode: CallsMode): boolean {
 }
 
 /**
- * A GROUP conversation's call entry point (WP-GC2): calls available AND the server's group switch
- * on the peer-to-peer mesh (`group_calls_mode`, read by `serverGroupCallsMode()`). The server
- * refuses a group `initiate` otherwise (403 `GROUP_CALLS_DISABLED`), so nothing that could only
- * fail is shown.
+ * A GROUP conversation's call entry point (WP-GC2): calls available. Group calls are always open on
+ * the peer-to-peer mesh (the `group_calls_mode` switch was removed 2026-12-27).
  */
-export function groupCallsAvailable(mode: CallsMode, groupMode: GroupCallsMode): boolean {
-  return callsAvailable(mode) && groupMode === 'mesh';
+export function groupCallsAvailable(mode: CallsMode): boolean {
+  return callsAvailable(mode);
 }
 
 /** A group VIDEO call: {@link groupCallsAvailable} and video allowed ({@link callVideoAvailable}). */
-export function groupCallVideoAvailable(mode: CallsMode, groupMode: GroupCallsMode): boolean {
-  return groupCallsAvailable(mode, groupMode) && callVideoAvailable(mode);
+export function groupCallVideoAvailable(mode: CallsMode): boolean {
+  return groupCallsAvailable(mode) && callVideoAvailable(mode);
 }

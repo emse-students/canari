@@ -56,6 +56,14 @@ stop answering a call under the keypad and stop deferring its MLS checkpoint. **
 `1.12.3`** (the build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete both
 fields from `VersionService` and its test.
 
+### The group-calls field of `/api/version`, published as a constant (2026-12-27)
+
+The platform switch `group_calls_mode` is gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)), but
+`GET /api/version` still answers `calls: { groupMode: 'mesh' }` (`VersionService`), because every build that introduced it reads
+an absent or unknown value as `off` and would hide the group call control. **The last client that reads it is `1.12.3`** (the
+build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete `groupMode` from
+`VersionService` and its test.
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor

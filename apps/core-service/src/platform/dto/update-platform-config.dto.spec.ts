@@ -73,21 +73,6 @@ describe('UpdatePlatformConfigDto.mailMode', () => {
   });
 });
 
-/** The group calls switch takes exactly the two values migration 022's CHECK allows. */
-describe('UpdatePlatformConfigDto.groupCallsMode', () => {
-  const errorsFor = (groupCallsMode: unknown) =>
-    validate(plainToInstance(UpdatePlatformConfigDto, { groupCallsMode }));
-
-  it.each(['off', 'mesh'])('accepts %s', async (mode) => {
-    expect(await errorsFor(mode)).toHaveLength(0);
-  });
-
-  it.each(['MESH', 'on', 'sfu', '', true, 3])('refuses %s', async (mode) => {
-    const errors = await errorsFor(mode);
-    expect(errors.map((e) => e.property)).toEqual(['groupCallsMode']);
-  });
-});
-
 /** The call relay takes exactly the three values migration 026's CHECK allows. */
 describe('UpdatePlatformConfigDto.callRelay', () => {
   const errorsFor = (callRelay: unknown) =>

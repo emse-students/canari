@@ -19,11 +19,11 @@ describe('VersionService', () => {
       maintenanceMessage: null,
       callsMode: 'audio',
       livesMode: 'on',
-      // The two removed switches' dead columns: nothing may read them any more.
+      // The three removed switches' dead columns: nothing may read them any more.
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
       mailMode: 'on',
-      groupCallsMode: 'mesh',
+      groupCallsMode: 'off',
       callRelay: 'none',
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,
@@ -43,6 +43,12 @@ describe('VersionService', () => {
     const out = await service.getVersion();
 
     expect(out.calls).toEqual({ mode: 'audio', groupMode: 'mesh', relay: 'none' });
+  });
+
+  it('keeps publishing the removed group-calls switch as the constant mesh, whatever the dead column holds (legacy shim)', async () => {
+    const out = await service.getVersion();
+
+    expect(out.calls.groupMode).toBe('mesh');
   });
 
   it('publishes the lives kill switch, so a client hides the live surfaces the server would refuse', async () => {

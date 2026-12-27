@@ -7,12 +7,10 @@ import type { PickerOption } from '$lib/components/ui/picker';
 import {
   CALLS_MODES,
   CALL_RELAYS,
-  GROUP_CALLS_MODES,
   LIVES_MODES,
   MAIL_MODES,
   type CallRelay,
   type CallsMode,
-  type GroupCallsMode,
   type LivesMode,
   type MailMode,
 } from '$lib/utils/appVersion';
@@ -68,8 +66,9 @@ export const mailModeOptions = (): PickerOption[] =>
     on: m.admin_platform_mail_mode_on,
   });
 
+/** The value labels of the group calls switch retired on 2026-12-27: kept for its past journal rows. */
 export const groupCallsModeOptions = (): PickerOption[] =>
-  options<GroupCallsMode>(GROUP_CALLS_MODES, {
+  options<'off' | 'mesh'>(['off', 'mesh'], {
     off: m.admin_platform_group_calls_mode_off,
     mesh: m.admin_platform_group_calls_mode_mesh,
   });

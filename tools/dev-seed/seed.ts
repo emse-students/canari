@@ -605,8 +605,9 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
         // Dev starts with the Mail tab hidden like every estate (core migration 033); it is moved to
         // `on` by hand at `/admin/platform` for the mail readings, and a reset puts it back.
         mail_mode: 'off',
-        // Dev seeds group calls on `mesh` (core migration 022) so the peer-to-peer group call is read
-        // on the bench phones without a click; production's row defaults to `off`.
+        // Inert since 2026-12-27 (the group-calls switch was removed, a group call is always open on
+        // the mesh), seeded at the value production holds so an image older than the removal behaves
+        // as today, until the held migration drops the column.
         group_calls_mode: 'mesh',
         // Dev seeds the relay on `call-service` (core migration 023) so a group call through our SFU
         // is read on the bench phones without a click; production's row defaults to `none`.

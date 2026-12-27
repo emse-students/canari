@@ -22,6 +22,18 @@ describe('platform journal labels', () => {
     expect(journalValueLabel('liveReplaysMode', 'on')).toBe('on');
   });
 
+  it('keeps the retired group calls switch readable: its own name and its two option labels', () => {
+    expect(journalFieldLabel('groupCallsMode')).toBe(
+      m.admin_platform_retired_group_calls_mode_label()
+    );
+    expect(journalValueLabel('groupCallsMode', 'mesh')).toBe(
+      m.admin_platform_group_calls_mode_mesh()
+    );
+    expect(journalValueLabel('groupCallsMode', 'off')).toBe(
+      m.admin_platform_group_calls_mode_off()
+    );
+  });
+
   it('keeps the retired push switch readable: its own name and its two option labels', () => {
     expect(journalFieldLabel('pushMode')).toBe(m.admin_platform_retired_push_mode_label());
     expect(journalValueLabel('pushMode', 'wake')).toBe(m.admin_platform_push_mode_wake());

@@ -75,7 +75,6 @@ describe('PlatformService', () => {
       callsMode: 'off' as const,
       livesMode: 'off' as const,
       mailMode: 'off' as const,
-      groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,
@@ -96,7 +95,6 @@ describe('PlatformService', () => {
       callsMode: 'off' as const,
       livesMode: 'off' as const,
       mailMode: 'off' as const,
-      groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
       retentionReelDays: 365,
       retentionLiveReplayDays: 3,
@@ -119,7 +117,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       mailMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
       lydiaContract: null,
@@ -171,13 +168,13 @@ describe('PlatformService', () => {
     );
   });
 
-  it('ensureDefaults creates the row with group calls OFF - no group call may start until an admin says otherwise', async () => {
+  it('ensureDefaults creates the row with the group-calls dead column mesh, never the SQL default off', async () => {
     repo.findOne.mockResolvedValue(null);
     repo.save.mockImplementation(async (row) => row as PlatformConfig);
 
     await service.ensureDefaults();
 
-    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ groupCallsMode: 'off' }));
+    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ groupCallsMode: 'mesh' }));
   });
 
   it('ensureDefaults creates the row with NO relay - a group call stays a mesh until an admin says otherwise', async () => {
@@ -200,7 +197,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       mailMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
       lydiaContract: null,
@@ -273,7 +269,6 @@ describe('PlatformService', () => {
         callsMode: 'off',
         livesMode: 'off',
         mailMode: 'off',
-        groupCallsMode: 'off',
         callRelay: 'none',
         lydiaContractAnniversary: null,
         lydiaContract: null,
@@ -354,7 +349,6 @@ describe('PlatformService', () => {
         callsMode: 'off',
         livesMode: 'off',
         mailMode: 'off',
-        groupCallsMode: 'off',
         callRelay: 'none',
         lydiaContractAnniversary: null,
         lydiaContract: null,
@@ -420,7 +414,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       mailMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
       lydiaContract: null,
@@ -450,7 +443,6 @@ describe('PlatformService', () => {
       callsMode: 'off',
       livesMode: 'off',
       mailMode: 'off',
-      groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
       lydiaContract: null,
@@ -536,31 +528,13 @@ describe('PlatformService', () => {
     warn.mockRestore();
   });
 
-  it('updateConfig moves the group calls switch, logs it at warn with the actor, and touches nothing else', async () => {
-    const existing = rowWithMin('0.13.0');
-    existing.callsMode = 'audio_video';
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-
-    const result = await service.updateConfig({ groupCallsMode: 'mesh' }, ADMIN);
-
-    expect(result.groupCallsMode).toBe('mesh');
-    expect(result.callsMode).toBe('audio_video');
-    expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { groupCallsMode: 'mesh' });
-    expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
-      'groupCallsMode off -> mesh by=aaaaaaaa'
-    );
-    warn.mockRestore();
-  });
-
   it('updateConfig moves the call relay, logs it at warn with the actor, and touches nothing else', async () => {
-    const existing = rowWithMin('0.13.0');
-    existing.groupCallsMode = 'mesh';
+    rowWithMin('0.13.0');
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     const result = await service.updateConfig({ callRelay: 'call-service' }, ADMIN);
 
     expect(result.callRelay).toBe('call-service');
-    expect(result.groupCallsMode).toBe('mesh');
     expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { callRelay: 'call-service' });
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
       'callRelay none -> call-service by=aaaaaaaa'
