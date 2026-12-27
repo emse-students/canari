@@ -165,6 +165,12 @@
           "scheme": [
             "fr.emse.canari"
           ],
+          "host": "ecosystem"
+        },
+        {
+          "scheme": [
+            "fr.emse.canari"
+          ],
           "host": "admin-profile-corrections"
         },
         {

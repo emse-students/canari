@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { GALLERY_CATEGORY, recipientsOptedIn } from '../push/notification-category';
 import { flagOptedOut } from './gallery-invitation.service';
 import { galleryNewPhotosContent } from '../push/push-content';
-import { NOTIFICATIONS_TARGET } from '../push/push-target';
+import { GALLERY_TAP_TARGET } from '../push/push-target';
 import { PushService, WAKE_ONLY_DATA_KEY, type PushOutcome } from '../push/push.service';
 import { GALLERY_NOTICE_SOURCE, type GalleryNoticeBatch } from './gallery-notice-body';
 
@@ -327,8 +327,9 @@ export class GalleryNoticesService implements OnApplicationBootstrap {
         slice.map((account) =>
           // Content-free only: chat-delivery skips a device it cannot wake without content.
           this.push.notifyContentOutcome(account, galleryNewPhotosContent(), {
-            // Until the tap route `/ecosystem/migallery` exists (N1 follow-up) the tap opens the bell.
-            target: NOTIFICATIONS_TARGET,
+            // The tap opens MiGallery signed in on /mes-photos (`/ecosystem/migallery`); a build
+            // without the host lands on the notifications list.
+            target: GALLERY_TAP_TARGET,
             [WAKE_ONLY_DATA_KEY]: 'true',
           })
         )

@@ -34,6 +34,8 @@ const SERVER_HOSTS = [
   'bookings',
   // The neutral push of a referent (2026-12-19): the host says nothing of where it leads.
   'activity',
+  // The MiGallery new-photos push: the tap route of a sibling site, `ecosystem/<site>?dest=`.
+  'ecosystem',
   // A new item in a global admin's queue (2026-11-18): the queue itself.
   'admin-profile-corrections',
   'admin-moderation',

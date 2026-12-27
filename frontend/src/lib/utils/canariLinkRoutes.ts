@@ -75,6 +75,7 @@ const SECTION_ICONS: ReadonlyArray<readonly [string, LinkIconKey]> = [
   ['/directory', 'contact'],
   ['/dashboard', 'layout-dashboard'],
   ['/dev', 'layout-dashboard'],
+  ['/ecosystem', 'layout-dashboard'],
   ['/login', 'log-in'],
   ['/auth', 'log-in'],
   ['/app-shell', 'house'],
