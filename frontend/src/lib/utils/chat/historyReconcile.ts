@@ -71,8 +71,11 @@ import { coverageFallsShort } from '$lib/utils/chat/historyWindow';
  */
 const PROBE_COALESCE_MS = 30_000;
 
-/** Groups whose probe went out recently, with the instant it stops counting as recent. */
-const asked = new Map<string, number>();
+/**
+ * Groups whose probe went out recently, with the instant it stops counting as recent and whether the
+ * ask was raised for a frame this device cannot read (`incomplete`, see {@link recentlyAsked}).
+ */
+const asked = new Map<string, { until: number; incomplete: boolean }>();
 
 /**
  * The ask a burst of unreadable frames has already raised, per group, with how many further
@@ -720,13 +723,35 @@ export function resetAuditRecord(userId: string, deviceId: string): void {
   );
 }
 
-/** Whether a probe for `groupId` went out recently enough that another would be a duplicate. */
-function recentlyAsked(groupId: string, now: number): boolean {
-  const until = asked.get(groupId);
-  if (until === undefined) return false;
-  if (until > now) return true;
-  asked.delete(groupId);
-  return false;
+/**
+ * Whether a probe for `groupId` went out recently enough that another would be a duplicate.
+ *
+ * **KEYED BY WHAT THIS DEVICE LACKS, NOT BY THE GROUP ALONE.** An ask raised by a frame this device
+ * cannot read (`incomplete`) is about a gap THIS device owns, and only a window that was reserved
+ * for such a gap is "the exchange that repairs it". A window reserved by a plain ask (the connection
+ * audit, a peer coming back, an exchange about someone else's gap) is a different exchange: reading
+ * it as the answer to "have I already asked" swallowed every later lost frame while the holder was
+ * never asked (read FAIL 2026-11-17, 4 runs). A plain ask is still absorbed by either window.
+ *
+ * Termination is unchanged: the window still ends by its own expiry or by a release, and an
+ * incomplete ask replaces the plain window it overrides, so at most one extra ask goes out per
+ * plain window.
+ */
+function recentlyAsked(groupId: string, now: number, incomplete = false): boolean {
+  const held = asked.get(groupId);
+  if (held === undefined) return false;
+  if (held.until <= now) {
+    asked.delete(groupId);
+    return false;
+  }
+  if (incomplete && !held.incomplete) {
+    Log.d(
+      'historyReconcile',
+      `window for ${groupId.slice(0, 8)} was reserved by a plain ask - an ask for an unreadable frame is not covered by it`
+    );
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -920,7 +945,7 @@ export async function reconcileGroupOutcome(
     if (!excludes(excluding, member)) excluding.push(member);
   }
 
-  if (recentlyAsked(groupId, now)) {
+  if (recentlyAsked(groupId, now, incomplete)) {
     // SAID, because the caller has usually already announced a repair. `history.ts` prints
     // "holds N frame(s) it can never read - reconciling" and then calls this, and a silent return
     // here made that line a claim about something that did not happen - which is how the P1 of
@@ -947,7 +972,7 @@ export async function reconcileGroupOutcome(
   // coming back), and both would then read `recentlyAsked` as false for the same group and probe it
   // twice. Reserving here is what makes the coalescing window mean what it claims under concurrency;
   // the releases below keep "the next edge re-asks" exactly as true as it was.
-  asked.set(groupId, now + PROBE_COALESCE_MS);
+  asked.set(groupId, { until: now + PROBE_COALESCE_MS, incomplete });
 
   // DRAIN THE MAILBOX BEFORE COMPARING ANYTHING - the ordering guarantee, and it lives HERE because
   // this is the one door every trigger comes through. It used to sit at the connection edge alone

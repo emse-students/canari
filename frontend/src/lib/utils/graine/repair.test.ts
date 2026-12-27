@@ -16,6 +16,7 @@ import {
   requestCommunityHistory,
   resetGraineRepairState,
   resolveAnswerer,
+  ownDeviceReachable,
   forgetAskedSession,
   releaseRequestsHeldForKeyGroup,
 } from './repair';
@@ -1299,6 +1300,31 @@ describe('a community leaving this device and its state seed notes', () => {
     forgetWorkspaceRepairState('ws-1', []);
 
     expect([...notedStateSessionIds('alice')]).toEqual(['s-other']);
+  });
+});
+
+describe('ownDeviceReachable - a seed we minted elsewhere is asked of that device only while it is online', () => {
+  it('is false when our other device sits on the group but is offline, so the election asks a member', () => {
+    // Our other device is on the group (delivery rows) and absent from per-device presence.
+    const answering = new Map([['bob', ['web-b1']]]);
+    const reachable = ownDeviceReachable(true, answering, 'Alice');
+    expect(reachable).toBe(false);
+
+    // The session was minted by us: with the old reading we were elected and bob never was.
+    const roster = new Set(['alice', 'bob']);
+    expect(
+      resolveAnswerer('alice', roster, new Set(['bob']), 'alice', undefined, reachable)
+    ).toEqual({ kind: 'ask', answerer: 'bob' });
+  });
+
+  it('is true when a device of ours is named online, and with a server that did not say', () => {
+    expect(ownDeviceReachable(true, new Map([['alice', ['tauri-a2']]]), 'Alice')).toBe(true);
+    expect(ownDeviceReachable(true, null, 'alice')).toBe(true);
+  });
+
+  it('is false with no other device on the group, whatever presence says', () => {
+    expect(ownDeviceReachable(false, new Map([['alice', ['tauri-a2']]]), 'alice')).toBe(false);
+    expect(ownDeviceReachable(false, null, 'alice')).toBe(false);
   });
 });
 

@@ -1619,6 +1619,29 @@ describe('a member that holds nothing we lack - the walk is driven by its ANSWER
     expect(holdsUnrepairedProof(OTHER)).toBe(false);
   });
 
+  it('an ask for an unreadable frame is not absorbed by the window of a PLAIN ask on the same group', async () => {
+    // Read FAIL 2026-11-17: an exchange about another gap answered "have I already asked", and every
+    // later lost frame logged "not asking again" while the holder was never asked.
+    const mls = elections({ target: W3 }, { target: W1 });
+    const now = Date.now();
+    await reconcileGroup(mls, GROUP, log, now);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: false });
+
+    await raiseReconcile(mls, GROUP, log);
+
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenLastCalledWith(GROUP, { incomplete: true });
+  });
+
+  it('absorbs a plain ask into the window of an ask for an unreadable frame, and a second such ask too', async () => {
+    const mls = elections({ target: W3 }, { target: W1 });
+    await raiseReconcile(mls, GROUP, log);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+
+    expect(await reconcileGroup(mls, GROUP, log, Date.now() + 1)).toBe(false);
+    expect(mls.sendHistoryRequest).toHaveBeenCalledTimes(1);
+  });
+
   it('excludes the member that answered and elects another AT ONCE - no further edge needed', async () => {
     const mls = elections({ target: W3 }, { target: W1 });
     await raiseReconcile(mls, GROUP, log);

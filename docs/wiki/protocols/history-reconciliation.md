@@ -3561,6 +3561,10 @@ Three earlier attempts to carry "this group is incomplete" across an exchange we
 
 **Known costs, stated.** A device that ACCUSES frames falsely (the TAB-3b shape below) now walks the online membership once per evidence edge instead of asking once - bounded and logged at each step, but about 2·N_online·M decrypts per cold start where it used to be about M; the figures, the measurement owed and the candidate answers are in [backlog](../backlog.d/mls-joins-welcomes-and-the-add-lock.md#p2---a-device-that-accuses-frames-falsely-walks-the-whole-online-membership-at-every-cold-start-3762). And the 01:07 `same state` anomaly above is not explained by this fix: if a state key ever agrees falsely, the walk excludes a member that held the messages. The reading entry says what would show that.
 
+### The coalescing window is keyed by what this device lacks (built 2026-12-27)
+
+`recentlyAsked(groupId, now, incomplete)` in `historyReconcile.ts`: the window a probe reserves records whether that ask carried the unreadable-frame proof. An ask raised by an unreadable frame is NOT covered by the window of a plain ask (connection audit, a peer coming back, an exchange about another gap) - the answer to "have I already asked" for a gap this device owns can only be an exchange that was about it. A plain ask is covered by either window, and a proof-carrying ask replaces the plain window it overrides, so at most one extra ask goes out per plain window; expiry and the release paths are unchanged (no clock decides anything new). Test: `historyReconcile.test.ts`, "an ask for an unreadable frame is not absorbed by the window of a PLAIN ask". The harness `HEAL-repair` batch of ten on a pre-release is still owed.
+
 ## Open questions
 
 **None are open.** Two were closed on 2026-08-12 and moved into [Decisions](#decisions-taken) - what

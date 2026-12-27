@@ -581,8 +581,13 @@ interface RepairTargets {
   roster: Set<string>;
   /** Of {@link roster}, who has a device online right now - the only members a request reaches. */
   online: Set<string>;
-  /** Whether another device of OURS sits on the group - see {@link ownDevicesOnTheGroup}. */
+  /**
+   * Whether another device of OURS can receive a request right now: one sits on the group
+   * ({@link ownDevicesOnTheGroup}) AND is online ({@link ownDeviceReachable}).
+   */
   ownOtherDevices: boolean;
+  /** Whether one sits on the group but none is online - the case the exhausted line names. */
+  ownDevicesOffline: boolean;
   /**
    * Per member, the devices that can answer a request on this group right now - see
    * {@link answeringDevicesOn}. `null` when that could not be told, and then no device is named.
@@ -611,14 +616,46 @@ async function resolveRepairTargets(
     label
   );
   const answering = await answeringDevicesOn(groupId, devices, label);
+  const { userId } = requireGraineRuntime('cannot ask for a missing seed');
+  const ownOnGroup = await ownDevicesOnTheGroup(scope);
+  const ownOtherDevices = ownDeviceReachable(ownOnGroup, answering, userId);
+  if (ownOnGroup && !ownOtherDevices) {
+    console.info(
+      `[GRAINE] our other device(s) sit on the key group of ${label} but none is online - not ` +
+        `electing ourselves, a request to them would reach nobody`
+    );
+  }
   return {
     workspaceId,
     groupId,
     roster,
     online: answering ? reachableThroughDevices(online, answering) : online,
-    ownOtherDevices: await ownDevicesOnTheGroup(scope),
+    ownOtherDevices,
+    ownDevicesOffline: ownOnGroup && !ownOtherDevices,
     answering,
   };
+}
+
+/**
+ * Whether a request addressed to ourselves reaches anybody: another device of ours is on the group
+ * (`ownOnGroup`, the server's delivery rows) AND presence says one of them is online.
+ *
+ * The delivery rows say a device JOINED, never that it is awake, and our own user is always "online"
+ * through THIS device, so the election's user-level presence cannot tell. A request sent to our
+ * other device while it is closed is a transport frame nobody receives, and electing ourselves for
+ * it marked the session asked and skipped the other members, who hold the same seed. `answering`
+ * names only OTHER devices of ours (this one is no leaf of the tree it is read from), so a named
+ * device of ours is an online sibling. `null` is a server that did not say, and keeps the old
+ * reading: reachable whenever one sits on the group.
+ */
+export function ownDeviceReachable(
+  ownOnGroup: boolean,
+  answering: ReadonlyMap<string, string[]> | null,
+  userId: string
+): boolean {
+  if (!ownOnGroup) return false;
+  if (answering === null) return true;
+  return (answering.get(userId.toLowerCase())?.length ?? 0) > 0;
 }
 
 /**
@@ -956,7 +993,15 @@ async function ownDevicesOnTheGroup(scope: DistributionScope): Promise<boolean> 
 async function requestSeedsForChannel(
   channelId: string,
   sessions: Map<string, MissingSeed>,
-  { workspaceId, groupId, roster, online, ownOtherDevices, answering }: RepairTargets
+  {
+    workspaceId,
+    groupId,
+    roster,
+    online,
+    ownOtherDevices,
+    ownDevicesOffline,
+    answering,
+  }: RepairTargets
 ): Promise<void> {
   const { mlsService, userId } = requireGraineRuntime('cannot ask for a missing seed');
 
@@ -1009,7 +1054,11 @@ async function requestSeedsForChannel(
           // WHICH EXHAUSTION THIS IS. "Nobody left to ask" and "we have no second device and the
           // community has no second member" are different situations with the same silence, and only
           // the first is the walk terminating on a proof.
-          (ownOtherDevices ? ', our own other device(s) included' : ' (we have no other device)')
+          (ownOtherDevices
+            ? ', our own other device(s) included'
+            : ownDevicesOffline
+              ? ' (our other device is offline - asked again at the next start)'
+              : ' (we have no other device)')
       );
       forgetAskedSession(sessionId, 'no-holder');
       continue;
