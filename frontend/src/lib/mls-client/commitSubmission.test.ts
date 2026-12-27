@@ -282,7 +282,9 @@ describe('the Welcome that travels with its commit', () => {
       composeSubmission(record(oneDevice, base, [0], baseEpoch + 1))?.inlineWelcome
     ).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain('expected');
+    expect(String(warn.mock.calls[0][0])).toContain('could not be read');
+    // The reason travels as the error object, never spliced into the line.
+    expect(String((warn.mock.calls[0][1] as Error).message)).toContain('expected');
   });
 
   it('is absent whenever the switch is off, whatever the record holds', () => {
