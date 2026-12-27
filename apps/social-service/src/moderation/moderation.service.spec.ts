@@ -370,8 +370,13 @@ describe('ModerationService - reports', () => {
       });
 
       beforeEach(() => {
-        // The version is shown to the reporter, set by `bob`.
+        // The version is shown to the reporter, set by `bob`. The check and the insert share ONE
+        // transaction (the member row locked FOR SHARE): the transaction hands the same fakes.
         reportRepo.manager.query.mockResolvedValue([{ setBy: 'bob' }]);
+        reportRepo.manager.transaction.mockImplementation(
+          async (work: (tx: unknown) => Promise<unknown>) =>
+            work({ query: reportRepo.manager.query, getRepository: () => reportRepo })
+        );
         jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       });
 
@@ -395,6 +400,27 @@ describe('ModerationService - reports', () => {
           service.createReport(report({ carriedText: 'x'.repeat(101) }))
         ).rejects.toMatchObject({ response: { code: 'nickname_too_long' } });
         expect(reportRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('refuses a carried text on a live chat line too, before its own path stores it', async () => {
+        await expect(
+          service.createReport({
+            reporterId: 'alice',
+            contentType: 'live_chat',
+            contentId: '33333333-3333-4333-8333-333333333333',
+            reason: 'harassment',
+            liveId: '22222222-2222-4222-8222-222222222222',
+            message: 'line',
+            carriedText: 'Chef',
+          })
+        ).rejects.toMatchObject({ response: { code: 'REPORT_CARRIED_TEXT_NOT_ALLOWED' } });
+        expect(reportRepo.save).not.toHaveBeenCalled();
+      });
+
+      it('checks the version and files the report in ONE transaction, the member row locked FOR SHARE', async () => {
+        await service.createReport(report({ carriedText: 'Chef' }));
+        expect(reportRepo.manager.transaction).toHaveBeenCalledTimes(1);
+        expect(reportRepo.manager.query.mock.calls[0][0]).toContain('FOR SHARE OF m');
       });
 
       it('refuses a carried text on any other type of report, writing nothing', async () => {

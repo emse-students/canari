@@ -18,6 +18,11 @@
 --      nickname report clears it, so it does not outlive the handling; a handled report is purged by
 --      the weekly sweep as every report is. Read by nothing before the plaintext is gone.
 --
+-- ROLLING DEPLOY. Between the migration and the new image, the running image never names either
+-- column: its nickname writes leave "nicknameRev" at its old value (a write by the OLD image is a
+-- version change the new image only sees by "nicknameSetAt", which is why that column keeps dating
+-- a version) and its reports carry no text. Nothing reads the revision before the writers' step.
+--
 -- Idempotent: IF NOT EXISTS throughout, so a replay changes nothing.
 --
 -- ROLLBACK. An older image never reads the columns:

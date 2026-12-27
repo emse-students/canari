@@ -56,6 +56,11 @@ export interface ReportedNickname {
   userId: string;
   /** The reported version's text, only while that version is the one shown. */
   nickname: string | null;
+  /**
+   * WHOSE WORD the text is: `server` (its own plaintext of the version), `reporter` (the text the
+   * reporter's device carried, migration 258: not checked by the server), null when there is no text.
+   */
+  textSource: 'server' | 'reporter' | null;
   setBy: string | null;
   reason: string;
   details: string | null;
@@ -277,10 +282,9 @@ export class CommunityNicknamesService {
           `UPDATE content_reports r
               SET status = 'reviewed', "reviewedBy" = $3, "reviewedAt" = now(), "carriedText" = NULL
              FROM channel_members m
-            WHERE m."workspaceId" = $1 AND m."userId" = $2 AND m.nickname IS NOT NULL
+            WHERE m."workspaceId" = $1 AND m."userId" = $2
               AND r."contentType" = 'nickname' AND r.status = 'pending'
-              AND r."contentId" = m.id::text || '@'
-                    || floor(extract(epoch FROM m."nicknameSetAt") * 1000)::bigint::text`,
+              AND ${nicknameReportVersionShownSql('r', 'm')}`,
           [workspaceId, target, actor]
         );
       }
@@ -340,16 +344,18 @@ export class CommunityNicknamesService {
       reportId: string;
       userId: string;
       nickname: string | null;
+      textSource: 'server' | 'reporter' | null;
       setBy: string | null;
       reason: string;
       details: string | null;
       createdAt: Date | string;
     }[] = await this.memberRepo.query(
       `SELECT r.id::text AS "reportId", m."userId",
-              COALESCE(
-                CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')} THEN m.nickname END,
-                CASE WHEN ${nicknameReportVersionShownSql('r', 'm')} THEN r."carriedText" END
-              ) AS nickname,
+              CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')}
+                   THEN COALESCE(m.nickname, r."carriedText") END AS nickname,
+              CASE WHEN ${nicknameReportIsCurrentSql('r', 'm')}
+                   THEN CASE WHEN m.nickname IS NOT NULL THEN 'server'
+                             WHEN r."carriedText" IS NOT NULL THEN 'reporter' END END AS "textSource",
               m."nicknameSetBy" AS "setBy", r.reason, r.details, r."createdAt"
          FROM content_reports r
          JOIN channel_members m ON ${nicknameReportMemberSql('r', 'm')}
