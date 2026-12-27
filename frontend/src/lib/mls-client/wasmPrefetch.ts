@@ -33,12 +33,9 @@
  * gamble.
  */
 
-import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { MLS_DEVICE_ID_PREFIX } from '$lib/mls-client/mlsDeviceIdPrefix';
 import { guardedStorageRead } from '$lib/utils/browserStorage';
 import { swallowed } from '$lib/utils/swallowed';
-
-/** The prefix `BaseMlsService.resolveDeviceId` stores an enrolled device id under, per user. */
-export const MLS_DEVICE_ID_PREFIX = ACCOUNT_KEY.deviceId('');
 
 /**
  * Whether this browser profile has ever enrolled an MLS device, and therefore will need the WASM.

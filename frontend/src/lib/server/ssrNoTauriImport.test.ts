@@ -74,3 +74,18 @@ describe('the server entry has no static Tauri import in its graph', () => {
     );
   });
 });
+
+describe('the server entry stays off the client storage code', () => {
+  it('hooks.server.ts reaches neither browserStorage, wasmPrefetch nor hex', () => {
+    const reached = [...staticGraph(join(SRC, 'hooks.server.ts')).keys()].map((f) =>
+      f.replace(SRC, '').replaceAll('\\', '/')
+    );
+    for (const banned of [
+      '/lib/utils/browserStorage.ts',
+      '/lib/mls-client/wasmPrefetch.ts',
+      '/lib/utils/hex.ts',
+    ]) {
+      expect(reached).not.toContain(banned);
+    }
+  });
+});
