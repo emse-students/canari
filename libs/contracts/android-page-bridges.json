@@ -36,7 +36,8 @@
       "unlockedAndActive": { "args": [], "ask": true }
     },
     "canariDeepLink": {
-      "claim": { "args": ["string"], "ask": true }
+      "claim": { "args": ["string"], "ask": true },
+      "acknowledge": { "args": ["string"] }
     },
     "canariProcessExit": {
       "take": { "args": [], "ask": true }

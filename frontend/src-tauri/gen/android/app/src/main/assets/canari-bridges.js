@@ -1,5 +1,5 @@
 /*
- * THE PAGE SIDE OF THE ANDROID BRIDGES (the six, then canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink and canariProcessExit) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
+ * THE PAGE SIDE OF THE TWELVE ANDROID BRIDGES (canariTheme, canariGestures, canariBack, canariAudio, canariOrientation, canariCall, canariIme, canariPrivacyScreen, canariCamera, canariDeviceLock, canariDeepLink, canariProcessExit) (docs/wiki/frontend/mobile.md#the-android-bridges-six-objects-became-one-origin-checked-message-port-2026-12-25).
  *
  * `MainActivity` injects this file at document start for the app's own origin ONLY
  * (`WebViewCompat.addDocumentStartJavaScript` with the same origin rules as the listener), then
@@ -16,7 +16,7 @@
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
  * - `canariCall.isDndRegrantOwed()`, `canariDeviceLock.unlockedAndActive()` and `canariDeepLink.claim(url)` return a Promise<boolean>,
  *   and `canariProcessExit.take()` a Promise<string>, answered by the shell through
- *   `window.__canariBridgeAnswer(id, nonce, value)`.
+ *   `window.__canariBridgeAnswer(id, nonce, value)`; a request still pending when the document hides is REJECTED, never left hanging.
  *
  * A missing port is a defect, said once at error level, and the call is dropped: there is no
  * fallback to another transport.
@@ -33,7 +33,7 @@ var CANARI_BRIDGE_SPEC = {
   canariPrivacyScreen: { fire: ['set'] },
   canariCamera: { fire: ['set'] },
   canariDeviceLock: { ask: ['unlockedAndActive'] },
-  canariDeepLink: { ask: ['claim'] },
+  canariDeepLink: { fire: ['acknowledge'], ask: ['claim'] },
   canariProcessExit: { ask: ['take'] },
   canariCall: {
     fire: [
@@ -63,6 +63,7 @@ function canariBridgesInstall(win, names) {
   // document must not settle this one's request. Sent with every ask, echoed by the shell.
   var nonce = Math.floor(Math.random() * 2147483646) + 1;
   var pending = {};
+  var rejecters = {};
 
   function port() {
     var p = win.canariBridge;
@@ -93,6 +94,21 @@ function canariBridgesInstall(win, names) {
     }
   }
 
+  // A document going away settles every ask it still has pending (a rejection, never a hang): the shell
+  // answers every request it receives, but an answer for a document that is gone is dropped, and a caller
+  // must not wait on it forever (`reportPreviousSessionEnd`).
+  if (typeof win.addEventListener === 'function') {
+    win.addEventListener('pagehide', function () {
+      var ids = Object.keys(pending);
+      for (var k = 0; k < ids.length; k++) {
+        var reject = rejecters[ids[k]];
+        delete pending[ids[k]];
+        delete rejecters[ids[k]];
+        if (reject) reject(new Error('the page is going away before the shell answered'));
+      }
+    });
+  }
+
   win.__canariBridgeAnswer = function (id, answerNonce, value) {
     if (answerNonce !== nonce) {
       console.warn('[BRIDGE] an answer for another document was ignored');
@@ -104,6 +120,7 @@ function canariBridgesInstall(win, names) {
       return;
     }
     delete pending[id];
+    delete rejecters[id];
     resolve(value);
   };
 
@@ -120,8 +137,10 @@ function canariBridgesInstall(win, names) {
         return new Promise(function (resolve, reject) {
           var id = nextId++;
           pending[id] = resolve;
+          rejecters[id] = reject;
           if (!send(name, method, args, id)) {
             delete pending[id];
+            delete rejecters[id];
             reject(new Error('the bridge port is absent'));
           }
         });

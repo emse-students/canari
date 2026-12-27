@@ -116,6 +116,15 @@ class PageBridgeTest {
         // A text answer is a JSON string literal: a quote, a backslash or a newline cannot end the script.
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"{\\\"a\\\":1}\");", answerScript(4, 5, "{\"a\":1}"))
         assertEquals("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(4,5,\"\");", answerScript(4, 5, ""))
+        // A newline, a backslash, a quote and the JS line separators are all escaped inside the literal.
+        for (raw in listOf("a\nb", "a\\b", "a\"b", "a\u2028b", "a\u2029b", "</script>")) {
+            val s = answerScript(1, 2, raw)
+            val literal = s.removePrefix("window.__canariBridgeAnswer&&window.__canariBridgeAnswer(1,2,").removeSuffix(");")
+            assertTrue(raw, s.endsWith(");"))
+            assertFalse(raw, literal.contains('\n') || literal.contains('\u2028') || literal.contains('\u2029'))
+            // The literal decodes back to exactly what was sent.
+            assertEquals(raw, org.json.JSONArray("[" + literal + "]").getString(0))
+        }
     }
 
     // ---- the shared contract: libs/contracts/android-page-bridges.json ----

@@ -67,7 +67,13 @@ export const NATIVE_BRIDGE_NAME = 'canariDeepLink';
 
 /** The Android bridge (`MainActivity.answerDeepLinkClaim`): the claim a process keeps across WebViews. */
 export interface NativeLaunchClaim {
+  /**
+   * Whether this process has NOT yet acted on `url`. It does not consume it: the shell consumes only
+   * on `acknowledge`, so an answer dropped on the way (no live WebView, a reload) never loses the link.
+   */
   claim(url: string): Promise<boolean> | boolean;
+  /** Tells the shell this page holds a "first sight" answer and acts on `url`: now a repeat. */
+  acknowledge?(url: string): void;
 }
 
 /** The bridge when this WebView has one (Android), else null. */
@@ -145,6 +151,8 @@ export function createDeepLinkClaims(
           );
           return false;
         }
+        // The answer is in hand and the caller acts on it: consume the link process-wide, now.
+        bridge?.acknowledge?.(url);
       } catch (err) {
         console.error(
           '[deeplink] the native launch-URL claim failed, using this WebView only:',

@@ -586,6 +586,7 @@ class MainActivity : TauriActivity() {
             }
             "canariDeepLink" -> when (c.method) {
                 "claim" -> answerDeepLinkClaim(c.str(0) ?: return false, c.id ?: return false, c.nonce ?: return false)
+                "acknowledge" -> acknowledgeDeepLink(c.str(0) ?: return false)
                 else -> return false
             }
             "canariProcessExit" -> when (c.method) {
@@ -637,21 +638,24 @@ class MainActivity : TauriActivity() {
                 Log.e("MainActivity", "canariCall.isDndRegrantOwed: the read failed, answered false: ${e.javaClass.simpleName}") // log-safe: class name only
                 false
             }
-            runOnUiThread { runOnPage(answerScript(id, nonce, owed)) }
+            runOnUiThread { runOnPage(answerScript(id, nonce, owed), "canariCall.isDndRegrantOwed request $id") }
         }
     }
 
-    /** Evaluates [script] in the live page (UI thread); a page that cannot be told is logged. */
-    private fun runOnPage(script: String) {
+    /**
+     * Evaluates [script] in the live page (UI thread); a page that cannot be told is logged, with [what]
+     * (a request, for an answer) so a lost answer is traceable to the ask it belonged to.
+     */
+    private fun runOnPage(script: String, what: String = "a script") {
         val webView = liveWebView
         if (webView == null) {
-            Log.w("MainActivity", "runOnPage: no page is attached, nothing sent")
+            Log.w("MainActivity", "runOnPage: no page is attached, $what was not delivered") // log-safe: a fixed label and a counter
             return
         }
         try {
             webView.evaluateJavascript(script, null)
         } catch (e: Exception) {
-            Log.w("MainActivity", "runOnPage: not delivered: ${e.javaClass.simpleName}") // log-safe: class name only
+            Log.w("MainActivity", "runOnPage: $what not delivered: ${e.javaClass.simpleName}") // log-safe: a fixed label and a class name
         }
     }
 
@@ -854,13 +858,25 @@ class MainActivity : TauriActivity() {
      * compared and never logged (a sign-in callback carries a one-time code).
      */
     private fun answerDeepLinkClaim(url: String, id: Int, nonce: Int) {
-        val first = launchUrlClaim.claim(url)
+        val first = launchUrlClaim.unseen(url)
         if (first) {
-            Log.d("MainActivity", "deep-link claim: first sight, the page acts on it")
+            Log.d("MainActivity", "deep-link claim: first sight, offered to the page (consumed when it acknowledges)")
         } else {
             Log.d("MainActivity", "deep-link claim: already acted on in this process, refused")
         }
-        runOnPage(answerScript(id, nonce, first))
+        runOnPage(answerScript(id, nonce, first), "canariDeepLink.claim request $id")
+    }
+
+    /**
+     * `canariDeepLink.acknowledge(url)`: the page HOLDS the "first sight" answer and acts on [url], so it
+     * is consumed now. Consuming at the answer instead would lose the link for good when the answer was
+     * dropped (no live WebView, a reload between the post and the answer): the old synchronous return
+     * could not be dropped, so this restores that guarantee. A reload between the answer and this
+     * message can replay the link once, which the page-local claim bounds; a lost link cannot be undone.
+     */
+    private fun acknowledgeDeepLink(url: String) {
+        launchUrlClaim.commit(url)
+        Log.d("MainActivity", "deep-link claim: acknowledged by the page, now a repeat for this process")
     }
 
     /**
@@ -1085,7 +1101,7 @@ class MainActivity : TauriActivity() {
             runOnUiThread {
                 val ok = unlocked && isInForeground
                 Log.d("MainActivity", "canariDeviceLock: unlocked=$unlocked resumed=$isInForeground -> $ok") // log-safe: three booleans
-                runOnPage(answerScript(id, nonce, ok))
+                runOnPage(answerScript(id, nonce, ok), "canariDeviceLock request $id")
             }
         }
     }
@@ -1100,14 +1116,23 @@ class MainActivity : TauriActivity() {
      */
     private fun answerProcessExit(id: Int, nonce: Int) {
         Log.d("MainActivity", "canariProcessExit: asked, reading the previous exit off the UI thread")
-        bridgeIo.execute {
-            val verdict = try {
-                (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
-            } catch (e: Exception) {
-                Log.e("MainActivity", "canariProcessExit: the read failed, answered empty: ${e.javaClass.simpleName}") // log-safe: class name only
-                ""
+        val answerEmpty = { why: String ->
+            Log.e("MainActivity", "canariProcessExit: $why, answered empty") // log-safe: a fixed reason
+            runOnPage(answerScript(id, nonce, ""), "canariProcessExit.take request $id")
+        }
+        try {
+            bridgeIo.execute {
+                val verdict = try {
+                    (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
+                } catch (e: Exception) {
+                    Log.e("MainActivity", "canariProcessExit: the read failed, answered empty: ${e.javaClass.simpleName}") // log-safe: class name only
+                    ""
+                }
+                runOnUiThread { runOnPage(answerScript(id, nonce, verdict), "canariProcessExit.take request $id") }
             }
-            runOnUiThread { runOnPage(answerScript(id, nonce, verdict)) }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // The executor refused the work: the Promise must still settle, or the previous session's end is never reported.
+            answerEmpty("the read could not be scheduled")
         }
     }
 

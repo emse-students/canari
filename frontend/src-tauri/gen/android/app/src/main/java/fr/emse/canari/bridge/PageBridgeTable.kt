@@ -32,7 +32,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
     "canariPrivacyScreen" to mapOf("set" to listOf(ArgType.BOOL)),
     "canariCamera" to mapOf("set" to listOf(ArgType.STRING)),
     "canariDeviceLock" to mapOf("unlockedAndActive" to emptyList()),
-    "canariDeepLink" to mapOf("claim" to listOf(ArgType.STRING)),
+    "canariDeepLink" to mapOf(
+        "claim" to listOf(ArgType.STRING),
+        "acknowledge" to listOf(ArgType.STRING),
+    ),
     "canariProcessExit" to mapOf("take" to emptyList()),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),

@@ -178,6 +178,45 @@ describe('deepLinkClaims', () => {
       );
     });
 
+    it('consumes the link process-wide only AFTER the answer is in hand (acknowledge)', async () => {
+      const calls: string[] = [];
+      let settle: (v: boolean) => void = () => {};
+      const bridge = {
+        claim: () => {
+          calls.push('claim');
+          return new Promise<boolean>((r) => (settle = r));
+        },
+        acknowledge: () => void calls.push('acknowledge'),
+      };
+      const claims = createDeepLinkClaims(fakeStorage(), () => bridge);
+      const first = claims.claim(CALLBACK);
+      expect(calls).toEqual(['claim']);
+      settle(true);
+      await expect(first).resolves.toBe(true);
+      expect(calls).toEqual(['claim', 'acknowledge']);
+    });
+
+    it('a dropped answer consumes nothing: the claim rejects, no acknowledge, and the next document may claim again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const acknowledged: string[] = [];
+      const dropped = createDeepLinkClaims(fakeStorage(), () => ({
+        claim: () => Promise.reject(new Error('the page is going away before the shell answered')),
+        acknowledge: (u: string) => void acknowledged.push(u),
+      }));
+      await dropped.claim(CALLBACK);
+      expect(acknowledged).toEqual([]);
+    });
+
+    it('a refusal acknowledges nothing', async () => {
+      const acknowledge = vi.fn();
+      const claims = createDeepLinkClaims(fakeStorage(), () => ({
+        claim: async () => false,
+        acknowledge,
+      }));
+      await expect(claims.claim(CALLBACK)).resolves.toBe(false);
+      expect(acknowledge).not.toHaveBeenCalled();
+    });
+
     it('waits for the shell answer, and records the local claim BEFORE it comes', async () => {
       let settle: (v: boolean) => void = () => {};
       const bridge = { claim: () => new Promise<boolean>((r) => (settle = r)) };

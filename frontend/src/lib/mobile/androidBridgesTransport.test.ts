@@ -126,6 +126,28 @@ describe('canariDeepLink and canariProcessExit joined the port as Promise reques
     await expect(ask).resolves.toBe('{"inFront":false}');
   });
 
+  it('a request still pending when the document hides is REJECTED, never left hanging', async () => {
+    const listeners: Record<string, () => void> = {};
+    const posted: unknown[] = [];
+    const win: Record<string, unknown> = {
+      canariBridge: { postMessage: (s: string) => posted.push(JSON.parse(s)) },
+      addEventListener: (type: string, fn: () => void) => (listeners[type] = fn),
+    };
+    canariBridgesInstall(win, ['canariProcessExit']);
+    const ask = (win.canariProcessExit as { take(): Promise<string> }).take();
+    listeners.pagehide();
+    await expect(ask).rejects.toThrow('going away');
+    // A late answer for the settled request is ignored with a warning, never a second settle.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(1, 0, 'x');
+  });
+
+  it('canariDeepLink.acknowledge is a plain notification carrying the url', () => {
+    const { win, posted } = page();
+    (win.canariDeepLink as { acknowledge(u: string): void }).acknowledge('x://a');
+    expect(posted).toEqual([{ b: 'canariDeepLink', m: 'acknowledge', a: ['x://a'] }]);
+  });
+
   it('their Kotlin dispatch answers the claim in place and the exit read off the UI thread', () => {
     expect(mainActivity).toContain('"claim" -> answerDeepLinkClaim(');
     expect(mainActivity).toContain('"take" -> answerProcessExit(');
