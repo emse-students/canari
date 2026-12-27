@@ -157,7 +157,10 @@ responses table and the export read the list like a multiple choice (joined).
 **Counting** (`option-quota.ts`, the one door of the quota, unchanged in shape). `placesTakenBy` is the one pure reading of "how many
 places does this answer take of this option", and it reads the SHAPE STORED and the question's TYPE, never the mark's
 present state: a string is the whole party's pick, `seats` places; a list on a single-choice or drop-down question is
-one pick per seat, one place per element; a list on a multiple choice is a set for the party, `seats` places. So
+one pick per seat, one place per element; a list on a multiple choice is a set for the party, `seats` places. A party NEVER takes fewer places than its seats: per element counts only a COMPLETE list (length = seats); any other list
+counts `seats` per DISTINCT option (the SQL's inner GROUP BY), the safe over-count. A save accepts a list only on a MARKED
+question, of length = seats, with declared options; an UNMARKED single-choice takes a string only. No path changes `seats`
+after the submit. So
 switching the mark on or off over stored rows can neither overbook nor overcount (a legacy string on a 3-seat row counts 3
 either way; a list stored while the mark was on counts its elements after it went off). The count statement
 (`OPTION_PICKS_SQL`) says the same: `1` per element when the value is an array on a question id of `$4` (single-choice or
@@ -180,16 +183,13 @@ answer, the waiting list's own pre-check) calls `optionsOverbookedByRow`, which 
   all fit stays waiting (the form's own head-blocks-the-line rule is unchanged).
 - **A full option refuses, it never queues** (G-QUOTA): a party needing more places than are left gets `OPTION_FULL` naming the question.
 
-**Judgement calls, reversible.** (1) NEVER PRICED in v1: a marked question refuses an option supplement, an "Autre" (its
-text is one per answer) and a role in the price grid, at save, `400 FORM_GUEST_MENU_CONFIG` (`assertGuestMenuConfig`); the
-editor shuts the switch while either exists and sends the mark only where it holds (`guestMenuPayload`). A price per guest would
-break `unit price x seats`. (2) A MULTIPLE-choice question cannot carry it (a set per guest has no shape in the list): the save
-drops the mark with a warn line. (3) Switching the mark on a form that already holds answers does not rewrite them, and does not change any count (above). 
+**Judgement calls, reversible.** (1) NEVER PRICED in v1: a marked question refuses an option supplement, an "Autre" and a
+price-grid role at save, `400 FORM_GUEST_MENU_CONFIG` (`assertGuestMenuConfig`; a price per guest would break `unit price x
+seats`); the editor shuts the switch meanwhile. (2) A MULTIPLE-choice question cannot carry the mark: the save drops it, with a
+warn line. (3) Switching the mark over stored answers rewrites nothing and changes no count (above).
 
-**The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question. The fill page
-(member and public) draws one drop-down per seat, labelled with the guest's name (`FormQuestion` `seatLabels`,
-`guestMenu.ts`), following the seats stepper; a half-filled menu is no answer (blocks a required question, never sent).
-An answer being changed draws the seats and names it was sent with.
+**The screens.** The editor offers "One choice per guest" under a single-choice or drop-down question; the fill page draws
+one drop-down per seat, named after the guest (`seatLabels`, `guestMenu.ts`); a half-filled menu is never sent.
 
 **Tests.** `guest-menu.spec.ts`, `option-quota.spec.ts` (the place arithmetic, the SQL's rule, legacy strings, the mark flip,
 `freesAPlace`; mutation-checked), `guestMenu.test.ts`, and `option-quota.integration.spec.ts` "a menu per guest"

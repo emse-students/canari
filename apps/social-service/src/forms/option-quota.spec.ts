@@ -104,6 +104,16 @@ describe('a menu per guest: the places an answer takes', () => {
     expect(placesTakenBy(whole, { q1: ['a', 'b'] }, 3)).toBe(3);
   });
 
+  it('a list that is not one pick per seat counts the whole party, per distinct option', () => {
+    // A short list stored on 3 seats (never accepted by a save) must not count 1: seats places.
+    expect(placesTakenBy(each, { q1: ['a'] }, 3)).toBe(3);
+    expect(placesTakenBy(each, { q1: ['a', 'a'] }, 3)).toBe(3);
+    expect(placesTakenBy(each, { q1: ['a', 'a', 'a', 'a'] }, 3)).toBe(3);
+    expect(placesTakenBy(each, { q1: ['b', 'b'] }, 3)).toBe(0);
+    // Complete: per element.
+    expect(placesTakenBy(each, { q1: ['a', 'a', 'b'] }, 3)).toBe(2);
+  });
+
   it('the mark itself never changes a count: only the type and the stored shape do', () => {
     const on = [{ ...choice([{ id: 'a', quota: 3 }]), quotaPerGuest: true }];
     const off = [choice([{ id: 'a', quota: 3 }])];
@@ -135,8 +145,11 @@ describe('a menu per guest: the places an answer takes', () => {
     expect(full.map((o) => o.optionId)).toEqual(['a']);
     // The SQL is the same rule: a list element on a seat-list question is one place, a string is `seats`.
     expect(OPTION_PICKS_SQL).toContain(
-      "CASE WHEN jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END"
+      "jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[])"
     );
+    expect(OPTION_PICKS_SQL).toContain('AND jsonb_array_length(a.val) = s.seats THEN count(*)');
+    expect(OPTION_PICKS_SQL).toContain('ELSE s.seats END AS w');
+    expect(OPTION_PICKS_SQL).toContain('GROUP BY s.id, a.item_id, a.val, v.value, s.seats');
   });
 
   it('lets a party fit when its guests take fewer places than its seats', async () => {

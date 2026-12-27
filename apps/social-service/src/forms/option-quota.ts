@@ -151,7 +151,11 @@ export function placesTakenBy(
   seats: number
 ): number {
   const value = answers?.[option.itemId];
-  if (Array.isArray(value) && option.perGuest) return occurrencesOf(value, option.optionId);
+  // Per element ONLY a COMPLETE list (one pick per seat): any other list is read as a set for the
+  // whole party, `seats` places per distinct option, so a party never takes fewer places than seats.
+  if (Array.isArray(value) && option.perGuest && value.length === seats) {
+    return occurrencesOf(value, option.optionId);
+  }
   return pickedIds(value).includes(option.optionId) ? seats : 0;
 }
 
@@ -210,11 +214,17 @@ export const QUOTA_COUNTED_SQL = `(
  *
  * A PICK COUNTS THE SEATS OF ITS ANSWER (`sum(s.seats)`, migration 255): one answer names one option
  * for its whole party, so a party of three taking an option takes three places of it
- * (`seats-and-early-bird.ts`). One seat is the old count of rows. A LIST answer on a question in `$4`
- * (single-choice or drop-down, `isSeatList`) counts ONE place per element: each seat named its own
- * option (`guest-menu.ts`); a plain string there is the whole party's pick and counts `seats`.
+ * (`seats-and-early-bird.ts`). One seat is the old count of rows. A COMPLETE LIST answer
+ * (length = seats) on a question in `$4` (single-choice or drop-down, `isSeatList`) counts ONE place
+ * per element: each seat named its own option (`guest-menu.ts`). Anything else - a string, a multiple
+ * choice's set, a short or long list a save never stored but a row may hold - counts `seats` places per
+ * DISTINCT option it names (the inner GROUP BY), so a party never takes fewer places than its seats.
  */
-export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optionId", sum(CASE WHEN jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[]) THEN 1 ELSE s.seats END)::int AS n
+export const OPTION_PICKS_SQL = `SELECT "itemId", "optionId", sum(w)::int AS n FROM (
+  SELECT a.item_id AS "itemId", v.value AS "optionId",
+    CASE WHEN jsonb_typeof(a.val) = 'array' AND a.item_id = ANY($4::text[])
+              AND jsonb_array_length(a.val) = s.seats THEN count(*)
+         ELSE s.seats END AS w
   FROM submissions s
   CROSS JOIN LATERAL jsonb_each(
     CASE WHEN jsonb_typeof(s.answers) = 'object' THEN s.answers ELSE '{}'::jsonb END
@@ -228,7 +238,8 @@ export const OPTION_PICKS_SQL = `SELECT a.item_id AS "itemId", v.value AS "optio
   WHERE s."formId" = $1 AND a.item_id = ANY($2::text[])
     AND NOT (s.id = ANY($3::uuid[]))
     AND ${QUOTA_COUNTED_SQL}
-  GROUP BY a.item_id, v.value`;
+  GROUP BY s.id, a.item_id, a.val, v.value, s.seats
+) picks GROUP BY "itemId", "optionId"`;
 
 /** The ids a count leaves out, as the statement's array parameter. */
 function exceptIds(except?: string | readonly string[] | null): string[] {

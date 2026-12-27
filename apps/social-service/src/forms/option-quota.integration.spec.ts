@@ -818,6 +818,28 @@ maybe('a quota per option, against PostgreSQL', () => {
       expect(await statusOf(refunded)).toBe('refunded');
     });
 
+    it('an UNMARKED question refuses a list, on submit and on edit, and counts a stored short list as seats', async () => {
+      const formId = await makeForm({ maxSeatsPerAnswer: 4, allowAnswerEdit: true });
+      expect((await refusal(party(formId, U(1), ['o-no'].concat(['o-no', 'o-no'])))).code).toBe(
+        'FORM_ANSWER_NOT_AN_OPTION'
+      );
+      const sent = (await service.submit(formId, {
+        userId: U(2),
+        answers: { 'q-bus': 'o-no' },
+        seats: 3,
+        seatNames: names(2),
+      } as any)) as any;
+      expect(
+        (await refusal(service.editAnswer(formId, sent.submissionId, U(2), { 'q-bus': ['o-no'] })))
+          .code
+      ).toBe('FORM_ANSWER_NOT_AN_OPTION');
+      // A short list a row already holds (inserted directly) counts the whole party: 3 of quota 2 -> full.
+      await row(formId, U(3), 'paid', { answers: { 'q-bus': ['o-yes'] }, seats: 3 });
+      expect((await service.hasSubmission(formId, U(9))).fullOptions).toEqual([
+        { itemId: 'q-bus', optionId: 'o-yes' },
+      ]);
+    });
+
     it('a legacy string on a marked question counts the whole party (seats places)', async () => {
       const formId = await menuForm();
       // Stored before the mark was switched on: a party of two that picked o-yes once.

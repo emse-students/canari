@@ -92,7 +92,8 @@ export function occurrencesOf(value: unknown, optionId: string): number {
 
 /**
  * Judges and normalises the per-guest answers of a submit or an edit. For each VISIBLE marked
- * question with an answer: a string stands for one seat only and becomes a one-element list; a list
+ * single-choice or drop-down question with an answer. UNMARKED: a string only; a list is refused.
+ * MARKED: a string stands for one seat only and becomes a one-element list; a list
  * must hold exactly `seats` strings, each one of the question's own options. Anything else is the
  * typed 400 `FORM_ANSWER_NOT_AN_OPTION` naming the question. An empty answer is left to the
  * required check; a hidden question's answer is not touched (it is dropped by the caller), and
@@ -107,22 +108,27 @@ export function settleGuestMenus(
 ): Record<string, unknown> {
   let out = answers;
   for (const item of items) {
-    if (!item.id || !isGuestMenu(item) || !visible.has(item.id)) continue;
+    if (!item.id || !MENU_TYPES.has(item.type ?? '') || !visible.has(item.id)) continue;
     const value = answers[item.id];
     if (value === undefined || value === null || value === '') continue;
     if (Array.isArray(value) && value.length === 0) continue;
     // An answer an edit leaves as it was is not judged: a plain string stored before the mark was
     // switched on (it counts `seats` places, `option-quota.ts`) never blocks the edit of another question.
     if (stored && JSON.stringify(stored[item.id]) === JSON.stringify(value)) continue;
+    const marked = isGuestMenu(item);
+    // An UNMARKED single-choice or drop-down question takes a string only, as before the menu per
+    // guest: a list there would count fewer places than the party has seats (`option-quota.ts`).
+    if (!marked && typeof value === 'string') continue;
     const list = typeof value === 'string' ? [value] : value;
     const declared = new Set((item.options ?? []).map((o) => o.id).filter(Boolean));
     const valid =
+      marked &&
       Array.isArray(list) &&
       list.length === seats &&
       list.every((id) => typeof id === 'string' && declared.has(id));
     if (!valid) {
       logger.log(
-        `[GUEST_MENU] refused: question ${item.id} wants ${seats} option(s), got ${
+        `[GUEST_MENU] refused: question ${item.id} (marked=${marked}) wants ${seats} option(s), got ${
           Array.isArray(list) ? `${list.length} item(s)` : typeof list
         }`
       );

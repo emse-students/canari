@@ -82,6 +82,23 @@ describe('settleGuestMenus', () => {
     );
   });
 
+  it('an UNMARKED single choice takes a string only: a list is refused, a string left alone', () => {
+    const plain = menu({ quotaPerGuest: false });
+    expect(settleGuestMenus([plain], { q1: 'veg' }, visible, 3)).toEqual({ q1: 'veg' });
+    for (const seats of [1, 3]) {
+      expect(() => settleGuestMenus([plain], { q1: ['veg'] }, visible, seats)).toThrow(
+        /one option per seat/
+      );
+    }
+    // ... and an edit turning a legacy string on 3 seats into a short list is refused too.
+    expect(() => settleGuestMenus([plain], { q1: ['veg'] }, visible, 3, { q1: 'veg' })).toThrow(
+      /one option per seat/
+    );
+    expect(() => settleGuestMenus([menu()], { q1: ['veg'] }, visible, 3, { q1: 'veg' })).toThrow(
+      /one option per seat/
+    );
+  });
+
   it('does not judge an answer an edit leaves as stored (a legacy string on a party)', () => {
     const stored = { q1: 'veg' };
     expect(settleGuestMenus([menu()], { q1: 'veg' }, visible, 3, stored)).toEqual({ q1: 'veg' });
