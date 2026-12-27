@@ -127,16 +127,19 @@ describe('canariDeepLink and canariProcessExit joined the port as Promise reques
   });
 
   it('a request still pending when the document hides is REJECTED, never left hanging', async () => {
-    const listeners: Record<string, () => void> = {};
+    const listeners: Record<string, (e?: unknown) => void> = {};
     const posted: unknown[] = [];
     const win: Record<string, unknown> = {
       canariBridge: { postMessage: (s: string) => posted.push(JSON.parse(s)) },
-      addEventListener: (type: string, fn: () => void) => (listeners[type] = fn),
+      addEventListener: (type: string, fn: (e?: unknown) => void) => (listeners[type] = fn),
     };
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     canariBridgesInstall(win, ['canariProcessExit']);
     const ask = (win.canariProcessExit as { take(): Promise<string> }).take();
-    listeners.pagehide();
-    await expect(ask).rejects.toThrow('going away');
+    listeners.pagehide({ persisted: true } as never);
+    // Classified by the typed field the callers read, never by the message.
+    await expect(ask).rejects.toMatchObject({ pageHidden: true, name: 'PageHiddenError' });
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('back/forward cache'));
     // A late answer for the settled request is ignored with a warning, never a second settle.
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     (win.__canariBridgeAnswer as (i: number, n: number, v: unknown) => void)(1, 0, 'x');

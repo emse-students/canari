@@ -16,7 +16,7 @@
  *   (the pull iOS already uses); it replaces the synchronous `mediaVolume()`.
  * - `canariCall.isDndRegrantOwed()`, `canariDeviceLock.unlockedAndActive()` and `canariDeepLink.claim(url)` return a Promise<boolean>,
  *   and `canariProcessExit.take()` a Promise<string>, answered by the shell through
- *   `window.__canariBridgeAnswer(id, nonce, value)`; a request still pending when the document hides is REJECTED, never left hanging.
+ *   `window.__canariBridgeAnswer(id, nonce, value)`; a request still pending when the document hides is REJECTED with an error whose `pageHidden` is true, never left hanging.
  *
  * A missing port is a defect, said once at error level, and the call is dropped: there is no
  * fallback to another transport.
@@ -34,7 +34,7 @@ var CANARI_BRIDGE_SPEC = {
   canariCamera: { fire: ['set'] },
   canariDeviceLock: { ask: ['unlockedAndActive'] },
   canariDeepLink: { fire: ['acknowledge'], ask: ['claim'] },
-  canariProcessExit: { ask: ['take'] },
+  canariProcessExit: { fire: ['acknowledge'], ask: ['take'] },
   canariCall: {
     fire: [
       'start',
@@ -98,13 +98,27 @@ function canariBridgesInstall(win, names) {
   // answers every request it receives, but an answer for a document that is gone is dropped, and a caller
   // must not wait on it forever (`reportPreviousSessionEnd`).
   if (typeof win.addEventListener === 'function') {
-    win.addEventListener('pagehide', function () {
+    var bfcacheSaid = false;
+    win.addEventListener('pagehide', function (event) {
       var ids = Object.keys(pending);
+      if (event && event.persisted && !bfcacheSaid) {
+        bfcacheSaid = true;
+        console.info(
+          '[BRIDGE] the page was hidden into the back/forward cache with ' + ids.length + ' request(s) pending: they are rejected as page-hidden'
+        );
+      }
       for (var k = 0; k < ids.length; k++) {
         var reject = rejecters[ids[k]];
         delete pending[ids[k]];
         delete rejecters[ids[k]];
-        if (reject) reject(new Error('the page is going away before the shell answered'));
+        if (reject) {
+          // A distinct TYPE (`pageHidden`), classified by callers as a field, never by its message: a
+          // request cut short by the page going away is not a failed request.
+          var gone = new Error('the page is going away before the shell answered');
+          gone.name = 'PageHiddenError';
+          gone.pageHidden = true;
+          reject(gone);
+        }
       }
     });
   }

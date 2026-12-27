@@ -46,6 +46,7 @@ import {
   sessionStorageOrNull,
 } from '$lib/utils/browserStorage';
 import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { isPageHiddenError } from '$lib/mobile/pageHidden';
 
 const STORAGE_KEY = 'canari:deeplink:handled';
 
@@ -154,6 +155,21 @@ export function createDeepLinkClaims(
         // The answer is in hand and the caller acts on it: consume the link process-wide, now.
         bridge?.acknowledge?.(url);
       } catch (err) {
+        if (isPageHiddenError(err)) {
+          // THE DOCUMENT IS GOING AWAY: not a failed claim, and not a document to act in. The link is
+          // un-claimed here (memory and storage) so the NEXT document, which asks the shell again, acts.
+          console.log(
+            '[deeplink] the page is being hidden before the shell answered: the link is left to the next document'
+          );
+          memo = null;
+          guardedStorage(
+            'deepLinkClaims',
+            'releasing the claim of a hidden page',
+            'the stored claim stays; the next document of this session may skip the link',
+            () => store?.removeItem(STORAGE_KEY)
+          );
+          return false;
+        }
         console.error(
           '[deeplink] the native launch-URL claim failed, using this WebView only:',
           err

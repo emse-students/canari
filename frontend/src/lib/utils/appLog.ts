@@ -76,6 +76,7 @@
  * IT NEVER LOGS THROUGH THE CONSOLE FROM INSIDE A CAPTURE (that would recurse); its own failures
  * are written as lines of the log itself and printed through the console outside the capture.
  */
+import { isPageHiddenError } from '$lib/mobile/pageHidden';
 import { isAppInForeground, onAppScreenChange } from './appForeground';
 import { isMobileTauriRuntime } from './appVersion';
 import { holdWhileLeaving } from './backgroundFlush';
@@ -793,7 +794,9 @@ export interface PreviousProcessVerdict {
  * it to the first page only), asked now and settled when the shell answers. `null` where there is none to take: iOS, an older Android, a build
  * without the bridge, or a page reloaded in a live process. Never throws.
  */
-async function takePreviousProcessVerdict(): Promise<PreviousProcessVerdict | null> {
+async function takePreviousProcessVerdict(): Promise<
+  PreviousProcessVerdict | null | 'page-hidden'
+> {
   try {
     const bridge = (window as Window & { canariProcessExit?: { take(): Promise<string> | string } })
       .canariProcessExit;
@@ -811,8 +814,29 @@ async function takePreviousProcessVerdict(): Promise<PreviousProcessVerdict | nu
     }
     return { inFront: parsed.inFront, reason: parsed.reason, importance: parsed.importance };
   } catch (error) {
+    if (isPageHiddenError(error)) {
+      // The page is going away before the shell answered: neither a verdict nor a failure. The shell
+      // keeps the verdict until a page acknowledges it, so the next document reports it.
+      console.debug(
+        "[APPLOG] the page was hidden before the previous process's verdict arrived: left to the next document"
+      );
+      return 'page-hidden';
+    }
     console.warn(`[APPLOG] the previous process's verdict could not be read: ${String(error)}`);
     return null;
+  }
+}
+
+/** Tells the shell this page has handled the previous process's verdict, so no later page is handed it. */
+function acknowledgePreviousProcessVerdict(): void {
+  try {
+    (
+      window as Window & { canariProcessExit?: { acknowledge?(): void } }
+    ).canariProcessExit?.acknowledge?.();
+  } catch (error) {
+    console.warn(
+      `[APPLOG] the previous process's verdict could not be acknowledged: ${String(error)}`
+    );
   }
 }
 
@@ -1052,17 +1076,25 @@ export function installAppLogFlushTriggers(): void {
   const previous = keepMarker ? readOnScreenMarker() : null;
   // Taken at EVERY boot, marker or not: the native side hands it to the process's first page only.
   const exit = keepMarker ? takePreviousProcessVerdict() : Promise.resolve(null);
+  // (peeked, not consumed: acknowledged below once reported)
   // The spill is folded FIRST, through the write chain, so the previous session's report names the
   // true last line and no write of this session lands before the lines that are older than it.
   const folded =
     keepMarker && isSpillAvailable()
       ? (flushChain = flushChain.then(() => foldSpillIntoRing()))
       : Promise.resolve();
-  if (previous) {
-    void Promise.all([folded, exit]).then(([, verdict]) =>
-      reportPreviousSessionEnd(previous, verdict)
-    );
-  }
+  void exit.then(async (verdict) => {
+    // A hidden page neither reports nor accuses, and does not acknowledge: the next document does.
+    if (verdict === 'page-hidden') return;
+    try {
+      if (previous) {
+        await folded;
+        await reportPreviousSessionEnd(previous, verdict);
+      }
+    } finally {
+      acknowledgePreviousProcessVerdict();
+    }
+  });
   if (keepMarker) void reportPreviousWriterStall();
   if (keepMarker && isAppInForeground()) writeOnScreenMarker('on-screen');
   onAppScreenChange((onScreen) => {

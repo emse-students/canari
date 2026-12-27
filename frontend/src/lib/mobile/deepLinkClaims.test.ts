@@ -196,15 +196,38 @@ describe('deepLinkClaims', () => {
       expect(calls).toEqual(['claim', 'acknowledge']);
     });
 
-    it('a dropped answer consumes nothing: the claim rejects, no acknowledge, and the next document may claim again', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+    it('a page hidden before the answer does NOT act, acknowledges nothing, and leaves the link to the next document', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       const acknowledged: string[] = [];
-      const dropped = createDeepLinkClaims(fakeStorage(), () => ({
-        claim: () => Promise.reject(new Error('the page is going away before the shell answered')),
+      const storage = fakeStorage();
+      const hidden = Object.assign(new Error('x'), { pageHidden: true });
+      const dying = createDeepLinkClaims(storage, () => ({
+        claim: () => Promise.reject(hidden),
         acknowledge: (u: string) => void acknowledged.push(u),
       }));
-      await dropped.claim(CALLBACK);
+      await expect(dying.claim(CALLBACK)).resolves.toBe(false);
       expect(acknowledged).toEqual([]);
+      // Not an accusation: the page going away is expected.
+      expect(error).not.toHaveBeenCalled();
+      // The local claim was released too (storage and memory), so the next document of the session acts.
+      expect(storage.raw.has('canari:deeplink:handled')).toBe(false);
+      const next = createDeepLinkClaims(storage, () => ({
+        claim: async () => true,
+        acknowledge: (u: string) => void acknowledged.push(u),
+      }));
+      await expect(next.claim(CALLBACK)).resolves.toBe(true);
+      expect(acknowledged).toEqual([CALLBACK]);
+      error.mockRestore();
+    });
+
+    it('a plain rejection (no port) is still an accusation with the local claim standing', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const claims = createDeepLinkClaims(fakeStorage(), () => ({
+        claim: () => Promise.reject(new Error('the bridge port is absent')),
+      }));
+      await expect(claims.claim(CALLBACK)).resolves.toBe(true);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
     });
 
     it('a refusal acknowledges nothing', async () => {

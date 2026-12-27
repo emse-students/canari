@@ -591,6 +591,10 @@ class MainActivity : TauriActivity() {
             }
             "canariProcessExit" -> when (c.method) {
                 "take" -> answerProcessExit(c.id ?: return false, c.nonce ?: return false)
+                "acknowledge" -> {
+                    Log.d("MainActivity", "canariProcessExit: acknowledged by the page, no verdict left to hand out")
+                    (application as? CanariApplication)?.acknowledgePreviousProcessExit()
+                }
                 else -> return false
             }
             "canariAudio" -> when (c.method) {
@@ -1108,7 +1112,8 @@ class MainActivity : TauriActivity() {
 
     /**
      * `window.canariProcessExit.take()` (a Promise on the page, `appLog.ts`): the verdict on how the
-     * PREVIOUS process died, once per process (`CanariApplication.takePreviousProcessExitVerdict`), so
+     * PREVIOUS process died (`CanariApplication.takePreviousProcessExitVerdict`, a PEEK: it is consumed only
+     * when the page calls `acknowledge` after reporting, so a page hidden first leaves it to the next), so
      * the page's "ended while on screen" line accuses only a death in front. Empty when there is none.
      * The exit-info read is a system call, so it runs off the UI thread like [answerDeviceLock]; a read
      * that throws is logged and answered empty (no verdict, the page keeps accusing, as it did without

@@ -40,7 +40,8 @@
       "acknowledge": { "args": ["string"] }
     },
     "canariProcessExit": {
-      "take": { "args": [], "ask": true }
+      "take": { "args": [], "ask": true },
+      "acknowledge": { "args": [] }
     },
     "canariCall": {
       "start": { "args": ["string"] },

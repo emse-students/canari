@@ -36,7 +36,10 @@ val PAGE_BRIDGE_METHODS: Map<String, Map<String, List<ArgType>>> = mapOf(
         "claim" to listOf(ArgType.STRING),
         "acknowledge" to listOf(ArgType.STRING),
     ),
-    "canariProcessExit" to mapOf("take" to emptyList()),
+    "canariProcessExit" to mapOf(
+        "take" to emptyList(),
+        "acknowledge" to emptyList(),
+    ),
     "canariCall" to mapOf(
         "start" to listOf(ArgType.STRING),
         "update" to listOf(ArgType.STRING),
