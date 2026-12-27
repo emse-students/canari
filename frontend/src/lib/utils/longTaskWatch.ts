@@ -7,6 +7,33 @@ export const LONG_TASK_REPORT_MS = 250;
 export interface LongTaskEntry {
   startTime: number;
   duration: number;
+  /** Present on `long-animation-frame` entries only: the scripts that ran in the frame. */
+  scripts?: FrameScript[];
+}
+
+/** One script of a long animation frame (the fields the Chromium entry carries, all optional). */
+export interface FrameScript {
+  duration: number;
+  sourceURL?: string;
+  sourceFunctionName?: string;
+  invoker?: string;
+}
+
+/** How many of a slow frame's scripts are named, longest first. */
+export const FRAME_CULPRITS_SHOWN = 3;
+
+/** Names the longest scripts of a slow frame, so the log says WHAT ran and not only how long. */
+export function describeFrameScripts(scripts: FrameScript[] | undefined): string {
+  if (!scripts || scripts.length === 0) return 'no script attributed (layout, paint or style work)';
+  return [...scripts]
+    .sort((a, b) => b.duration - a.duration)
+    .slice(0, FRAME_CULPRITS_SHOWN)
+    .map((s) => {
+      const file = (s.sourceURL ?? '').split('/').pop()?.split('?')[0] || 'inline';
+      const fn = s.sourceFunctionName || s.invoker || 'anonymous';
+      return `${fn} in ${file} ${Math.round(s.duration)} ms`;
+    })
+    .join('; ');
 }
 
 /**
@@ -22,7 +49,12 @@ export interface LongTaskEntry {
  * @returns a function that stops the watch.
  */
 export function watchLongTasks(
-  observe: (cb: (entries: LongTaskEntry[]) => void) => (() => void) | null = observeBrowserLongTasks
+  observe: (
+    cb: (entries: LongTaskEntry[]) => void
+  ) => (() => void) | null = observeBrowserLongTasks,
+  observeFrames: (
+    cb: (entries: LongTaskEntry[]) => void
+  ) => (() => void) | null = observeBrowserLongFrames
 ): () => void {
   Log.d('LONGTASK', 'watching main-thread stalls');
   const stop = observe((entries) => {
@@ -34,23 +66,51 @@ export function watchLongTasks(
       );
     }
   });
-  if (!stop) {
+  // WHY a second observer: a long task says HOW LONG, a long animation frame (Chromium 123+) says
+  // WHICH script ran, which is what the 1.12.0 stall still lacks.
+  const stopFrames = observeFrames((entries) => {
+    for (const e of entries) {
+      if (e.duration < LONG_TASK_REPORT_MS) continue;
+      Log.i(
+        'LONGTASK',
+        `slow frame ${Math.round(e.duration)} ms, from ${Math.round(e.startTime)} ms: ${describeFrameScripts(e.scripts)}`
+      );
+    }
+  });
+  if (!stop && !stopFrames) {
     Log.d('LONGTASK', 'the Long Tasks API is not available here - no stall is reported');
     return () => {};
   }
-  return stop;
+  return () => {
+    stop?.();
+    stopFrames?.();
+  };
 }
 
 /** The browser's `longtask` observer, or `null` where it does not exist. */
 function observeBrowserLongTasks(cb: (entries: LongTaskEntry[]) => void): (() => void) | null {
+  return observeEntryType('longtask', cb);
+}
+
+/** The browser's `long-animation-frame` observer (script attribution), or `null` where it does not exist. */
+function observeBrowserLongFrames(cb: (entries: LongTaskEntry[]) => void): (() => void) | null {
+  return observeEntryType('long-animation-frame', cb);
+}
+
+function observeEntryType(
+  type: string,
+  cb: (entries: LongTaskEntry[]) => void
+): (() => void) | null {
   if (typeof PerformanceObserver === 'undefined') return null;
-  if (!PerformanceObserver.supportedEntryTypes?.includes('longtask')) return null;
+  if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return null;
   try {
-    const observer = new PerformanceObserver((list) => cb(list.getEntries()));
-    observer.observe({ type: 'longtask', buffered: true });
+    const observer = new PerformanceObserver((list) =>
+      cb(list.getEntries() as unknown as LongTaskEntry[])
+    );
+    observer.observe({ type, buffered: true });
     return () => observer.disconnect();
   } catch (e) {
-    Log.i('LONGTASK', `the observer could not start: ${String(e)}`);
+    Log.i('LONGTASK', `the ${type} observer could not start: ${String(e)}`);
     return null;
   }
 }
