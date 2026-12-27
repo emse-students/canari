@@ -102,9 +102,10 @@ use crate::commands::push::{
     get_push_diagnostic, get_voip_token, load_push_context, preclaim_device_notices,
     read_and_clear_outbox_sent, read_and_clear_pending_call_accept,
     read_and_clear_pending_notification_tap, read_and_clear_pending_quick_replies,
-    read_and_clear_read_watermarks, return_pending_quick_replies, set_push_context_locale,
-    store_device_identity, store_graine_seed, store_push_context, store_push_secret,
-    take_background_joins, take_fcm_cache, take_key_group_push_joins, unclaimed_quick_replies,
+    read_and_clear_read_watermarks, release_native_reply, return_pending_quick_replies,
+    set_push_context_locale, store_device_identity, store_graine_seed, store_push_context,
+    store_push_secret, take_background_joins, take_fcm_cache, take_key_group_push_joins,
+    unclaimed_quick_replies,
 };
 use crate::commands::push_registration::{
     complete_owed_push_token_deletion, end_push_registration, notification_shortcuts_erase_owed,
@@ -2302,6 +2303,7 @@ pub fn run() {
             read_and_clear_pending_quick_replies,
             return_pending_quick_replies,
             acknowledge_quick_reply,
+            release_native_reply,
             unclaimed_quick_replies,
             begin_background_flush,
             end_background_flush,

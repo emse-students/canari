@@ -149,4 +149,85 @@ class InFlightSweepTest {
         } catch (_: IllegalStateException) {}
         assertEquals(emptyMap<String, String>(), j.map)
     }
+
+    // ---- the app's outbox takes a reply over: its pending line must never stay ----
+
+    @Test
+    fun aReplyTakenByTheAppBeforeTheSweepIsNeverRePostedAndItsLineIsCleared() {
+        val prefs = Prefs()
+        InFlightSweep.record(prefs, entry("r1", "alice", "dead"), log)
+        val cleared = mutableListOf<String>()
+        assertEquals(true, InFlightSweep.adopted(prefs, "r1", log) { cleared += "r1" })
+        assertEquals(emptyMap<String, String>(), prefs.map)
+        assertEquals(listOf("r1"), cleared)
+        val screen = Screen()
+        InFlightSweep.sweep(prefs, "me", SignedIn.Account("alice"), { emptyMap() }, screen, log)
+        assertEquals(emptyList<String>(), screen.reposted)
+        assertEquals(emptyList<Pair<String, Long>>(), screen.answered)
+    }
+
+    @Test
+    fun aReplyTakenAfterTheHandlerDecidedStillHasItsLineCleared() {
+        val prefs = Prefs() // the handler re-posted pending and cleared its record: only the line is left
+        val cleared = mutableListOf<String>()
+        assertEquals(false, InFlightSweep.adopted(prefs, "r1", log) { cleared += "r1" })
+        assertEquals(listOf("r1"), cleared)
+    }
+
+    @Test
+    fun aLineThatCannotBeClearedIsSaidAndDoesNotThrow() {
+        val prefs = Prefs()
+        InFlightSweep.record(prefs, entry("r1", "alice", "dead"), log)
+        InFlightSweep.adopted(prefs, "r1", log) { throw IllegalStateException("no banner") }
+        assertEquals(emptyMap<String, String>(), prefs.map)
+        assertEquals(true, log.lines.any { it.startsWith("E adopted: reply id=r1") && "NOT cleared" in it })
+    }
+
+    @Test
+    fun aPageThatTookTheReplyBeforeTheHandlersRePostGetsItsLineClearedAfterTheRePost() {
+        val j = Journal()
+        val order = mutableListOf<String>()
+        InFlightSweep.around(j, entry("r1", "alice", "me"), log) { recorded ->
+            InFlightSweep.adopted(j, "r1", log) { order += "page clears" } // the page ran first: no line yet
+            InFlightSweep.repostThenCheck(j, "r1", recorded, log, { order += "re-post" }, { order += "clear line" })
+        }
+        assertEquals(listOf("page clears", "re-post", "clear line"), order)
+    }
+
+    @Test
+    fun aHandlerNobodyInterruptedLeavesItsPendingLineAlone() {
+        val j = Journal()
+        val order = mutableListOf<String>()
+        InFlightSweep.around(j, entry("r1", "alice", "me"), log) { recorded ->
+            InFlightSweep.repostThenCheck(j, "r1", recorded, log, { order += "re-post" }, { order += "clear line" })
+        }
+        assertEquals(listOf("re-post"), order)
+    }
+
+    @Test
+    fun aRecordThatWasNeverWrittenProvesNothingAboutTheApp() {
+        val j = Journal()
+        val order = mutableListOf<String>()
+        InFlightSweep.repostThenCheck(j, "r1", recorded = false, log, { order += "re-post" }, { order += "clear line" })
+        assertEquals(listOf("re-post"), order)
+    }
+
+    @Test
+    fun aRecordTakenByTheAppDuringTheSweepIsLeftAlone() {
+        val prefs = Prefs()
+        InFlightSweep.record(prefs, entry("r1", "alice", "dead"), log)
+        InFlightSweep.record(prefs, entry("r2", "alice", "dead"), log)
+        val reposted = mutableListOf<String>()
+        val banner = object : InFlightSweep.Banner {
+            override fun answered(entry: InFlightReplies.Entry, receivedAt: Long) {}
+            override fun repostPending(entry: InFlightReplies.Entry): Long? {
+                reposted += entry.replyId
+                if (entry.replyId == "r1") prefs.map.remove("r2") // the page takes r2 while r1 is decided
+                return null
+            }
+        }
+        InFlightSweep.sweep(prefs, "me", SignedIn.Account("alice"), { emptyMap() }, banner, log)
+        assertEquals(listOf("r1"), reposted)
+        assertEquals(true, log.lines.any { it.startsWith("I sweepAtStart: reply id=r2") && "taken over" in it })
+    }
 }

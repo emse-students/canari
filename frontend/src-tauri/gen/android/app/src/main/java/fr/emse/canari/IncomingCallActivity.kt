@@ -482,8 +482,10 @@ class IncomingCallActivity : Activity() {
     private fun sendAnswer(answer: PendingIntent) {
         try {
             val sdk = android.os.Build.VERSION.SDK_INT
-            if (sdk >= 34) {
-                val mode = if (sdk >= 36) {
+            // The SDK_INT comparisons stay INLINE (not through `sdk`): Android lint only recognises a
+            // guard written on the field itself, and read a local as no guard at all (NewApi).
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                val mode = if (android.os.Build.VERSION.SDK_INT >= 36) {
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
                 } else {
                     @Suppress("DEPRECATION")
