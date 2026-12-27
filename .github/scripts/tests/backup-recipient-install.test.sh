@@ -74,6 +74,9 @@ fi
 if ! install "$PUB1" "relative/key.pub"; then pass "a relative target path is refused"; else fail "relative target accepted"; fi
 
 printf '\nthe deploy carries the step\n'
+# THE STABLE'S JOB ONLY (lib/workflow-job.mjs): serve-prod.yml also holds the server-only job, with its own "Record the released commit".
+bun "$HERE/../lib/workflow-job.mjs" "$WORKFLOW" deploy-to-server >"$TMP/deploy-job.yml" || fail 'no deploy-to-server job in serve-prod.yml'
+WORKFLOW="$TMP/deploy-job.yml"
 step_line="$(grep -n 'name: Install the backup encryption public key' "$WORKFLOW" | cut -d: -f1 | sed -n 1p)"
 released_line="$(grep -n 'name: Record the released commit' "$WORKFLOW" | cut -d: -f1 | sed -n 1p)"
 deploy_line="$(grep -n 'name: Deploy the production estate' "$WORKFLOW" | cut -d: -f1 | sed -n 1p)"

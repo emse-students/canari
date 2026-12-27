@@ -3882,7 +3882,137 @@ opens nor closes anything** - an outage proves no recovery - and a refused issue
 each transition against a `gh` stub, and the deployed mode of `image-scan.sh` against a fake `trivy`.
 The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
 evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
-entry says so. Still owed: the server-only release kind, and the trigger from a finding to it.
+entry says so. The server-only release kind and the trigger from a finding to it are built
+([next section](#server-only-releases-vxyz-servern-2026-12-26-redesigned-2026-12-27)).
+
+### Server-only releases, `vX.Y.Z-server.N` (2026-12-26, redesigned 2026-12-27)
+
+**What it is.** A third release kind for ONE change: a digest bump of a third-party image (owner decision 16,
+[2026-11-19](decisions/owner-decisions-of-2026-11-19.md): the scan releases a digest bump by itself and
+"anything larger opens an issue"). **It does NOT build, does NOT render the environment, does NOT reset the
+deployment tree and does NOT run `deploy-environment.sh`.** It pulls and recreates exactly the compose services
+whose pin changed; the rendered `infrastructure/.env`, the application images (production's own `vX.Y.Z`
+tags) and every other service stay untouched. No store build, no version bump, no `store/whats-new.txt`, no
+release branch, no landing on `main`. The owner allowed the change to `release_kind()` and
+`release-preflight.sh` for this chantier. **A larger change is a stable**: the preflight refuses it, the scan
+opens an issue.
+
+**Why not rebuild and redeploy the estate (the two earlier designs).** Rebuilding from production's old tree
+with main's workflows fails three ways: the stamp of the web build embeds a clock and a sha, so the bundle can
+never equal the published hashes (and old stables carry no hashes asset); main's `serve-prod.yml` resets the
+host tree to the target and then runs the target's OLD `render-env.sh`, `env-manifest.tsv` and
+`deploy-environment.sh`, whose manifest asks for secrets main no longer passes, so the deploy fails with the
+tree moved and the containers not; and dev does not run production's compose file. Deploying only the changed
+third-party services removes all three at the root.
+
+**Scope: production's compose file, `image:` pins only.** The only file the auto path may touch is
+`infrastructure/docker-compose.prod.yml`. A Dockerfile `FROM` bump rebuilds code on a base dev never ran, another
+compose file (authentik, garage, edge, ...) has its own deploy, a workflow pin never reaches production: those
+are a stable (the scan opens the "a stable" issue).
+
+**It is NOT cut from an alpha.** Every alpha descends from the alpha-landing and changelog-landing commits of
+`main`, which are not pins, so a diff against production never passes. A server release is built on its OWN
+branch `server/vX.Y.Z-server.N`: it starts at `prod-released` and receives ONLY the pin commits of `main`,
+each `git cherry-pick -x`'d. **X.Y.Z is the LATEST STABLE.** The base is `prod-released` itself, not its
+parent (its parent would put the manifests back to the previous version).
+
+**How the hyphen rule holds.** The hyphen still means "not a stable": no store receives it. The exact shape
+`-server.<digits>` is carved out BEFORE the generic label, so `-alpha.N` reads as before and
+`bump-app-version.sh` never sees a server tag. `latest_prerelease_tag` skips server tags.
+
+**It is DISPATCHED, never published as a release, and runs main's scripts.** A `release` event runs the workflow
+files of the tagged commit (production's old ones). A `workflow_dispatch` runs `main`'s:
+`gh workflow run release.yml --ref main -f version=X.Y.Z-server.N -f target=<tip sha>`. `release.yml` refuses a
+server tag from a release event, from any ref but `refs/heads/main`, and without a 40-hex `target`. **The gates
+never execute the target's scripts**: the preflight job stays on main, checks the target out BESIDE it
+(`TREE_DIR`), and gates 6 (held migrations), 7 (advisories) and 8 (MiConnect's pin) read it by an explicit path
+and ref (`in_tree`, `TREE_REF`).
+
+**The gates.** 1, 6, 7, 8 as a stable's. **2, 3 and 4 are asked per cherry-picked source** (the branch has no CI
+run): the source is on `main`, `CI passed` is green on it, and dev serves it (`dev-deployed` contains it). 5
+(notes) and 9 (readings) are stable-only. `server_release_gate` also checks the number
+(`classify_server_release`), that the target is the TIP of `server/v<version>` and `ahead` of `prod-released`,
+that `prod-released` descends from the `vX.Y.Z` tag, that every commit is a `-x` pick, and that the diff is
+pin-only. **The `-x` line is free text, so the CONTENT is checked: production's file is not dev's file.** Each
+added `image:` line must be, byte for byte, in `infrastructure/docker-compose.dev.yml` at `dev-deployed`
+(`server_dev_file_for`, `server_pin_dev_verdict`), and main must still name the image. An image dev does not
+run at all (`prod-only`, like adminer) goes to the "a stable" issue, never the auto path; an image dev runs at
+another digest (`mismatch`) waits for dev.
+
+**What "pin-only" means.** The one compose file; no added, deleted, renamed or mode-changed file; every changed
+line is `image: ...@sha256:<64 hex>`; in a hunk each removed line equals its added line once the digest is a
+placeholder. A tag change, a digest in a comment, or another image name is "larger".
+
+**What runs.** The `bump` job is skipped for this kind, and with it every job that needs it (builds, stores,
+notes, web hashes, landing, dev): no App token is minted anywhere. `serve-prod-server` needs the preflight only
+and is a CALL of the estate library `serve-prod.yml` with `server_only: true` and the gate's `base_sha`: **only the
+estate workflows may name the deploy runner** (`no-self-hosted-ci.test.mjs`, #5339), so `release.yml` stays on
+hosted runners and the library's `deploy-server-pins` job runs (the stable's `deploy-to-server` is skipped by the
+same switch), in the library's own `cd-deploy` group. **Its checkout is sparse (`.github/scripts`
+only) with `persist-credentials: false`**: the job needs main's scripts and nothing else, and leaves no token in
+the clone.
+
+**The deploy acts on the base the gate judged, and re-proves it** (`server-release-deploy.sh`, main's copy).
+The gate writes the `prod-released` it read as the preflight output `prod_sha`; the deploy takes it as `--base`
+and refuses unless the host's own `prod-released` tag is that commit, unless the base is an ancestor of the
+target, and unless the base..target diff is still pin-only (the same classifier, run again). Compose texts are
+read from git (the host tree is never reset or written) and fed with `-f -`, always under the same project
+name, `--project-directory` and `--env-file`. **The resolved configs are compared**: `docker compose config
+--format json` of the old and new text, with every `image` deleted, must be identical; the services that
+changed and their images are read from that JSON, never from a text scan. Any other difference (a port, a
+volume, an environment key), a `build:`, an image without a digest, or an empty diff is a refusal BEFORE docker
+changes anything, and the refusal prints the differing PATHS only, never a value (the resolved config holds the
+environment's secrets and this log is public). The deploy needs `jq` on the host (authentik's `release-lib.sh`
+already does) and refuses cleanly, changing nothing, without it. **A host marker that is not the gate's base**
+refuses and prints the command that aligns it: a run that deployed and then failed to push its marker leaves the
+host tag ahead of GitHub's, cleared by `git fetch origin '+refs/tags/prod-released:refs/tags/prod-released'`.
+
+**Per service**: log, pull, **major-version guard** (the old and new image's `PG_MAJOR`, `REDIS_VERSION` or
+`*_MAJOR` env must be equal, else refuse: a major bump is a migration, hence a stable; **a datastore image that
+names no such variable (garage) is refused too**, the guard cannot prove it stays on its major, so its bump is a
+stable's), then `up -d --wait
+--no-deps` and a check with `docker inspect` that the container runs the expected reference AND image id.
+**PostgreSQL gets a dump first**, through the existing backup entry point (`pre_migration_backup`); a failed
+dump refuses the release; only the latest 3 `server-release-*` dumps are kept (the deploy prunes them; the backup
+lib's no-retention rule is about migration dumps and is untouched). After a recreate, postgres must answer a bounded `pg_isready` loop (attempts, not a
+sleep). Once a datastore (postgres, redis, garage) is recreated and healthy, the services that depend on it are
+restarted so no stale connection survives. **All replicas of a dependent restart at once, so a datastore bump is a
+short outage** (seconds), accepted for a pin bump; the post-checks wait it out.
+
+**Rollback is deterministic and ends in the same checks.** If a recreate or a check fails (or the job is
+cancelled: an INT/TERM trap runs the same path), every touched service is recreated from the BASE text (the old
+digests), in reverse order, and verified; **if a datastore was touched, its dependents are restarted AGAIN**, and
+the SAME post-check function then runs. The job fails loudly, and says "the estate is as it was" only when all of
+that passed; otherwise it prints `ROLLBACK DEGRADED` (services back, post-checks failing) or `THE ROLLBACK ALSO
+FAILED`. The marker has not moved. **The post-checks are one function** (`lib/estate-postchecks.sh`, used by the
+deploy and by its rollback): every critical service running (`Restarting` is fatal) and `/api/version` answering
+200 on the frontend port. `deploy-environment.sh` (the owner's file) keeps its own copy, and a test asserts the two
+keep the same exempt list, fatal states and probe.
+
+**The marker stays coherent.** Only after every check passes does `serve-prod-server` move `prod-released` to
+the target (as the stable's deploy does), **with the token in a one-shot `http.extraheader` carried by `GIT_CONFIG_*` in the
+push's environment (masked in the log), never in the URL or argv** (`serve-prod.yml`'s stable step the same). The target descends from the old marker, so: the next
+stable's gate 6 compares migrations from it (no migration in a pin-only diff) and its deploy resets the
+host tree to the alpha as always; the next server release builds its branch at the new marker, finds the
+earlier picks "already applied" (empty) and carries only new ones; `ahead` (gate 2) holds. `shipped` checks out
+`github.sha` for this kind and reads that marker.
+
+**The issue follows the release.** `server-issue` runs `server-release-issue.sh`: open issues are CLOSED when
+the release reaches production, and the issue of the tag is REOPENED (or opened) when it fails. The lookup is a
+search on the title, not a client-side scan of a long list.
+
+**The weekly trigger.** `scheduled.yml` `server-release` (needs `deployed-images`) runs
+`server-release-trigger.sh`. Due when the vulnerable digest is gone from `main`. Candidates are commits since
+`prod-released` that touch a pin file and are each pin-only (so the one compose file), contained in
+`dev-deployed` AND run by dev's file at that digest; bundled ones and prod-only images are reported (a stable),
+unserved ones skipped (a digest only they remove WAITS, no issue). It builds the branch in a temporary worktree
+(a conflicting pick is aborted and counted); a due digest still pinned in the result is a stable (ONE issue).
+Else it reuses last week's branch (same base and tree) or takes the next number, pushes the branch, and with
+`SERVER_RELEASE_AUTO_TRIGGER=true` dispatches. **The busy check sits right before the dispatch**: any queued
+or running `release.yml` run (an unreadable list counts) means no dispatch, a queued stable is never jumped,
+and the issue names the command. Tests: `server-release-trigger.test.sh`, `server-release-issue.test.sh`,
+`server-release-deploy.test.sh` (a docker stub that asserts the project flags: allowlist, refusals, base proof, config drift, dump, major guard, rollback),
+`release-preflight.test.sh` and `release-chain.test.sh`.
 
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 

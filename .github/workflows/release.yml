@@ -65,8 +65,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Semver without the v (0.16.0, or 0.16.0-alpha.1 for a tester build)'
+        description: 'Semver without the v (0.16.0, or 0.16.0-alpha.1 for a tester build, or 0.16.0-server.1 for a server-only release)'
         required: true
+      target:
+        description: 'A server-only release only: the commit on `server/v<version>` to ship (full sha). Ignored otherwise.'
+        required: false
 
 # TWO RELEASES MUST NOT OVERLAP. The three deploy libraries share one `cd-deploy` group, because
 # all three reach the same machine; this group serialises the whole gesture, so an alpha and a
@@ -101,7 +104,14 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
+      # `stable`, `prerelease` or `server` (`release_kind()`). A server-only release is `prerelease == true`
+      # too (a pre-release-shaped tag, so the notes and the stable-only jobs leave it alone); the jobs that
+      # tell it from an alpha read THIS.
+      kind: ${{ steps.resolve.outputs.kind }}
       target_sha: ${{ steps.resolve.outputs.target_sha }}
+      # A server-only release: the `prod-released` commit the gate JUDGED (GitHub's tag), which the deploy must find
+      # as the host's own tag before it touches anything.
+      prod_sha: ${{ steps.gates.outputs.prod_sha }}
     steps:
       # BY SHA, NOT BY THE TAG: a stable's tag is MOVED to the shipped commit by the bump, and a
       # checkout of the tag verifies it still points where the event said - so a re-run of the whole
@@ -125,12 +135,20 @@ jobs:
       # where nothing has been published yet: production accepts exactly `production`
       # (infrastructure/deploy/render-env.sh, user 2026-10-23). The value is never printed.
       - name: Production names the real Lydia
-        if: ${{ !contains(github.event.release.tag_name || inputs.version, '-') }}
         env:
           LYDIA_ENV: ${{ secrets.LYDIA_ENV }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
         run: |
+          set -euo pipefail
+          # The CLASSIFIED kind, never a string match: the stable and the server-only release deploy production.
+          # shellcheck source=/dev/null
+          source .github/scripts/lib/release-preconditions.sh
+          if ! kind_ships_production "$(release_kind "$RELEASE_TAG")"; then
+            echo "$RELEASE_TAG does not deploy production; LYDIA_ENV is not asked."
+            exit 0
+          fi
           if [ "${LYDIA_ENV:-}" != 'production' ]; then
-            echo "::error::The GitHub secret LYDIA_ENV is not exactly 'production' (unset, or another word). A stable deploys production, whose render accepts only 'production'; set the secret before tagging, or the deploy would fail AFTER the stores took the version."
+            echo "::error::The GitHub secret LYDIA_ENV is not exactly 'production' (unset, or another word). A stable or server-only release deploys production, whose render accepts only 'production'; set the secret before tagging, or the deploy would fail AFTER the stores took the version."
             exit 1
           fi
 
@@ -174,6 +192,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TARGET: ${{ inputs.target }}
+          DISPATCH_REF: ${{ github.ref }}
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
@@ -203,6 +223,9 @@ jobs:
           case "${KIND_VERDICT%% *}" in
             stable)     PRERELEASE=false ;;
             prerelease) PRERELEASE=true ;;
+            # A server-only release carries the pre-release bit (it is a hyphenated, not-a-stable version, so GitHub's "latest" is untouched by it)
+            # and its own kind: it is dispatched, not published (see the target resolution below).
+            server)     PRERELEASE=true ;;
             *)
               echo "::error::${KIND_VERDICT#invalid }"
               exit 1 ;;
@@ -247,27 +270,51 @@ jobs:
           # commit dev served is the one production must get, so that is the one resolved here - once -
           # and every job below builds it. No pre-release of this version is an answer, and the
           # preflight's fourth gate would have refused it anyway.
-          if [ "$PRERELEASE" = 'false' ]; then
-            SOURCE_TAG="$(gh api "repos/${REPO}/git/matching-refs/tags/v${VERSION}-" \
-              --jq '.[].ref | sub("^refs/tags/"; "")' | latest_prerelease_tag "$VERSION")"
+          # A SERVER-ONLY RELEASE IS NOT RESOLVED HERE (see the kind check below): it names its own target.
+          CORE="${VERSION%%-*}"
+          KIND="${KIND_VERDICT%% *}"
+          if [ "$KIND" = 'stable' ]; then
+            SOURCE_TAG="$(gh api "repos/${REPO}/git/matching-refs/tags/v${CORE}-" \
+              --jq '.[].ref | sub("^refs/tags/"; "")' | latest_prerelease_tag "$CORE")"
             if [ -z "$SOURCE_TAG" ]; then
-              echo "::error::No pre-release of $VERSION exists. A stable ships the latest v${VERSION}-alpha.N, so cut one first: gh release create v${VERSION}-alpha.1 --prerelease"
+              echo "::error::No pre-release of $CORE exists. A stable ships the latest v${CORE}-alpha.N, so cut one first: gh release create v${CORE}-alpha.1 --prerelease"
               exit 1
             fi
             REF="$SOURCE_TAG"
             echo "Stable $VERSION ships $SOURCE_TAG"
+          fi
+          # A SERVER-ONLY RELEASE IS DISPATCHED, NEVER PUBLISHED (2026-12-27). GitHub runs a release event's workflow
+          # files from the commit the tag names, and a server branch starts at what production serves, whose
+          # `release.yml` does not know this kind. A dispatch runs main's files and carries the commit to ship.
+          if [ "$KIND" = 'server' ]; then
+            if [ "$EVENT_NAME" != 'workflow_dispatch' ]; then
+              echo "::error::$VERSION is a server-only release: it is dispatched (gh workflow run release.yml -f version=$VERSION -f target=<sha on server/v$VERSION>), never published as a release, because a release runs the workflow files of the tagged commit, which is production's, not main's."
+              exit 1
+            fi
+            if [ "$DISPATCH_REF" != 'refs/heads/main' ]; then
+              echo "::error::a server-only release runs from main's workflow and scripts (dispatch with --ref main); this run is on $DISPATCH_REF."
+              exit 1
+            fi
+            if ! [[ "$INPUT_TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::a server-only release needs target=<the full sha on server/v$VERSION>."
+              exit 1
+            fi
+            REF="$INPUT_TARGET"
+            echo "server-only release $VERSION ships $INPUT_TARGET"
           fi
           TARGET_SHA="$(gh api "repos/${REPO}/commits/$REF" --jq '.sha')"
 
           {
             echo "version=$VERSION"
             echo "prerelease=$PRERELEASE"
+            echo "kind=${KIND_VERDICT%% *}"
             echo "target_sha=$TARGET_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "Releasing $VERSION (prerelease=$PRERELEASE) from ${TARGET_SHA:0:8}"
           echo "  ok      $AGREEMENT"
 
       - name: Run the gates
+        id: gates
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -276,8 +323,21 @@ jobs:
           # The commit the release's tag named AT PUBLICATION - the one GitHub took this run's
           # workflow files from. Gate 4 refuses a stable where it is not the latest alpha's commit.
           PUBLISHED_SHA: ${{ github.sha }}
+          KIND: ${{ steps.resolve.outputs.kind }}
         run: |
           set -euo pipefail
+
+          # A SERVER-ONLY RELEASE NEVER RUNS THE TARGET'S SCRIPTS. Its target is a branch commit whose
+          # `.github/scripts` are production's old ones, so the checkout stays on main (the dispatch ref), the
+          # gates are main's, and the target's tree is checked out BESIDE it (TREE_DIR) for the gates that read
+          # a tree (6, 7, 8) by an explicit path and ref.
+          if [ "$KIND" = 'server' ]; then
+            git fetch --depth 1 origin "$TARGET_SHA"
+            git worktree add --detach "$RUNNER_TEMP/release-tree" FETCH_HEAD
+            export TREE_DIR="$RUNNER_TEMP/release-tree"
+            bash .github/scripts/release-preflight.sh
+            exit 0
+          fi
 
           # THE GATES READ THE RELEASED TREE, and this is what makes that literally true rather
           # than true by coincidence. The checkout above lands on the event's SHA, which for a
@@ -295,6 +355,8 @@ jobs:
       # guideNews.test.ts then fails until a what's-new names it. Refused HERE, before any build,
       # with what to write. Same reading as the test (frontend/src/lib/guidance/newsDeclaration.ts).
       - name: A what's-new names this version
+        # A server-only release names no new version, so there is no news to write.
+        if: ${{ steps.resolve.outputs.kind != 'server' }}
         env:
           VERSION: ${{ steps.resolve.outputs.version }}
         run: bun .github/scripts/news-gate.mjs "$VERSION"
@@ -309,6 +371,10 @@ jobs:
   bump:
     name: Write the version across the project
     needs: preflight
+    # A SERVER-ONLY RELEASE BUMPS, BUILDS AND LANDS NOTHING (lead, 2026-12-27): skipping this job skips every job
+    # that needs it (the builds, the stores, the notes, the landing), which is the point. It deploys pinned
+    # third-party images through `serve-prod-server`, which needs only the preflight.
+    if: needs.preflight.outputs.kind != 'server'
     runs-on: ubuntu-24.04
     # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
@@ -350,6 +416,7 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.target_sha }}
           token: ${{ steps.app-token.outputs.token }}
+
 
       - name: Bump every manifest, both store build numbers, and the changelog
         env:
@@ -422,6 +489,8 @@ jobs:
   land:
     name: Land the release on main
     needs: [preflight, bump]
+    # A server-only release lands nothing (no version, no changelog), so it asks for no App identity either.
+    if: needs.preflight.outputs.kind != 'server'
     runs-on: ubuntu-24.04
     # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
@@ -521,7 +590,8 @@ jobs:
       sha: ${{ needs.bump.outputs.sha }}
       version: ${{ needs.preflight.outputs.version }}
       # THE ONE PLACE THE RELEASE KIND BECOMES AN ESTATE NAME. Everything downstream reads the name.
-      estate: ${{ needs.preflight.outputs.prerelease == 'true' && 'dev' || 'production' }}
+      # A server-only release builds nothing: its bump job is skipped, and so is this one.
+      estate: ${{ needs.preflight.outputs.kind == 'stable' && 'production' || 'dev' }}
     secrets: inherit
 
   # `vars.DEV_ENVIRONMENT_ENABLED` IS READ HERE AND NOWHERE ELSE. It used to be one clause of a
@@ -531,7 +601,7 @@ jobs:
   serve-dev:
     name: Dev estate
     needs: [preflight, bump, build]
-    if: needs.preflight.outputs.prerelease == 'true' && vars.DEV_ENVIRONMENT_ENABLED == 'true'
+    if: needs.preflight.outputs.kind == 'prerelease' && vars.DEV_ENVIRONMENT_ENABLED == 'true'
     permissions:
       contents: write
       packages: read
@@ -546,6 +616,8 @@ jobs:
   android:
     name: Google Play
     needs: [preflight, bump]
+    # No store receives a server-only release.
+    if: needs.preflight.outputs.kind != 'server'
     # `contents: write` to attach the signed `.aab` to the published release.
     permissions:
       contents: write
@@ -559,6 +631,7 @@ jobs:
   ios:
     name: App Store
     needs: [preflight, bump]
+    if: needs.preflight.outputs.kind != 'server'
     # `contents: write` to attach the signed `.ipa` to the published release.
     permissions:
       contents: write
@@ -591,7 +664,7 @@ jobs:
   serve-prod:
     name: Production estate
     needs: [preflight, bump, build, android, ios]
-    if: needs.preflight.outputs.prerelease == 'false'
+    if: needs.preflight.outputs.kind == 'stable'
     permissions:
       contents: write
       packages: read
@@ -600,6 +673,28 @@ jobs:
       sha: ${{ needs.bump.outputs.sha }}
       version: ${{ needs.preflight.outputs.version }}
       services_args: ${{ needs.build.outputs.services_args }}
+    secrets: inherit
+
+  # A SERVER-ONLY RELEASE'S PRODUCTION ESTATE (lead, 2026-12-27): THE PINNED THIRD-PARTY IMAGES, AND NOTHING ELSE.
+  # It runs on the deploy host, and only `serve-prod.yml` (the estate library) may name that runner (no-self-hosted-ci),
+  # so it is the SAME library called with `server_only: true`: its `deploy-server-pins` job runs, the stable's
+  # `deploy-to-server` is skipped. No build, no environment render, no tree reset, none of `deploy-environment.sh`:
+  # see `server-release-deploy.sh` and docs/wiki/cicd.md ("Server-only releases"). Behind no store, so it needs only
+  # the preflight; the preflight's `prod_sha` is the base the gate judged.
+  serve-prod-server:
+    name: Production estate (server-only: pinned images)
+    needs: [preflight]
+    if: needs.preflight.outputs.kind == 'server'
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/serve-prod.yml
+    with:
+      sha: ${{ needs.preflight.outputs.target_sha }}
+      version: ${{ needs.preflight.outputs.version }}
+      services_args: ''
+      server_only: true
+      base_sha: ${{ needs.preflight.outputs.prod_sha }}
     secrets: inherit
 
   # =================================================================================================
@@ -614,6 +709,8 @@ jobs:
   web-hashes:
     name: Web build hashes
     needs: [preflight, bump, build]
+    # A server-only release is dispatched, so there is no GitHub release to attach a file to.
+    if: needs.preflight.outputs.kind != 'server'
     runs-on: ubuntu-24.04
     environment: automerge-app
     permissions:
@@ -749,11 +846,11 @@ jobs:
   # This job depends on nothing and gates nothing - it only refuses to let the run report success
   # for a release production never received.
   #
-  # STABLES ONLY: a pre-release has no production estate, so there is no marker to move.
+  # STABLES AND SERVER-ONLY RELEASES: a pre-release has no production estate, so there is no marker to move.
   shipped:
     name: Did it reach production
-    needs: [preflight, bump, serve-prod]
-    if: always() && needs.preflight.outputs.prerelease == 'false'
+    needs: [preflight, bump, serve-prod, serve-prod-server]
+    if: always() && (needs.preflight.outputs.kind == 'stable' || needs.preflight.outputs.kind == 'server')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -763,13 +860,40 @@ jobs:
       # failure for a release production HAD received (v1.0.2, 2026-10-02).
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.preflight.outputs.target_sha }}
+          # A server-only release's target is a branch commit with production's old scripts: main's are used.
+          ref: ${{ needs.preflight.outputs.kind == 'server' && github.sha || needs.preflight.outputs.target_sha }}
 
       - name: The marker production writes for itself
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RELEASED_SHA: ${{ needs.bump.outputs.sha }}
+          RELEASED_SHA: ${{ needs.preflight.outputs.kind == 'server' && needs.preflight.outputs.target_sha || needs.bump.outputs.sha }}
           VERSION: ${{ needs.preflight.outputs.version }}
-          ESTATE_RESULT: ${{ needs.serve-prod.result }}
+          # A server-only release's estate is its own job (serve-prod-server): either way the MARKER is
+          # what is read, and it must have reached the released commit.
+          ESTATE_RESULT: ${{ needs.preflight.outputs.kind == 'server' && needs.serve-prod-server.result || needs.serve-prod.result }}
         run: bash .github/scripts/release-shipped.sh
+
+  # THE ISSUE FOLLOWS THE RELEASE (durable state, not a queue nobody drains): closed when a server-only release
+  # reaches production, reopened (or opened) when one fails. `server-release-issue.sh` carries it.
+  server-issue:
+    name: Server-only release issue
+    needs: [preflight, shipped]
+    if: always() && needs.preflight.outputs.kind == 'server'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Close or reopen the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ needs.shipped.result == 'success' && 'success' || 'failure' }}
+          RELEASE_TAG: v${{ needs.preflight.outputs.version }}
+        run: bash .github/scripts/server-release-issue.sh "$OUTCOME" "$RELEASE_TAG"

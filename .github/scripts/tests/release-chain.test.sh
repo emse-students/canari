@@ -301,7 +301,10 @@ fi
 # each call drew the other call's jobs as skipped rows that were not "not taken this time" but
 # INCAPABLE of running. Measured on v0.16.4 (run 34057019347), the last stable to reach the end: 22
 # rows, 5 skipped, 4 of those 5 structurally impossible.
-DUPES="$(grep -oE 'uses: \./\.github/workflows/[a-z-]+\.yml' "$WF/release.yml" | sort | uniq -d | tr '\n' ' ')"
+# ONE DECLARED EXCEPTION (2026-12-26): `serve-prod.yml` is called by `serve-prod` (a stable, behind both stores)
+# and by `serve-prod-server` (a server-only release, behind none). The library has no phase parameter, so
+# both calls draw the SAME rows and one of the two is a single skipped caller row - nothing impossible.
+DUPES="$(grep -oE 'uses: \./\.github/workflows/[a-z-]+\.yml' "$WF/release.yml" | grep -v 'serve-prod\.yml' | sort | uniq -d | tr '\n' ' ')"
 if [ -z "${DUPES// /}" ]; then
   pass 'no workflow is called twice - every row a release draws is a row that can run'
 else
@@ -978,10 +981,11 @@ else
   pass 'no release step pushes HEAD:main'
 fi
 LAND_JOB="$(sed -n '/^  land:/,/^  [a-z][a-z-]*:$/p' "$WF/release.yml")"
-if grep -qE '^    if:' <<<"$LAND_JOB"; then
+LAND_IFS="$(grep -E '^    if:' <<<"$LAND_JOB")"
+if grep -qv "needs.preflight.outputs.kind != 'server'" <<<"$LAND_IFS"; then
   fail 'the land job is conditional - a pre-release version would never reach main'
 else
-  pass 'the land job runs for every release, pre-releases included'
+  pass 'the land job runs for every release but a server-only one (which lands nothing), pre-releases included'
 fi
 for f in serve-dev.yml serve-prod.yml; do
   if grep -q 'git fetch origin main' "$WF/$f"; then
@@ -1043,6 +1047,158 @@ if grep -qE '^  enumerate-services:' "$WF/build.yml" && grep -q 'ALL_SERVICES=('
   pass 'build.yml still builds every service every release, so the v<version> tag exists for all of them'
 else
   fail 'build.yml selects services again - a service not rebuilt has no v<version> image and the prod deploy cannot resolve it'
+fi
+
+printf '\na server-only release (vX.Y.Z-server.N, 2026-12-26) skips every store and the bump, and deploys production alone\n'
+RY="$WF/release.yml"
+for job in android ios; do
+  JB="$(sed -n "/^  $job:\$/,/^  [a-z][a-z-]*:\$/p" "$RY")"
+  if grep -qE "^    if: needs\.preflight\.outputs\.kind != 'server'$" <<<"$JB"; then
+    pass "the $job arm is skipped for a server-only release"
+  else
+    fail "the $job arm would run for a server-only release - a store build for a server-only change"
+  fi
+done
+SP_BLOCK="$(sed -n '/^  serve-prod:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qE "^    if: needs\.preflight\.outputs\.kind == 'stable'$" <<<"$SP_BLOCK"; then
+  pass 'serve-prod is the stable only, behind both stores'
+else
+  fail "serve-prod no longer reads kind == 'stable' - a server-only release would wait for stores that are skipped, or a stable would skip them"
+fi
+SS_BLOCK="$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qE "^    needs: \[preflight\]$" <<<"$SS_BLOCK" \
+  && grep -qE "^    if: needs\.preflight\.outputs\.kind == 'server'$" <<<"$SS_BLOCK" \
+  && grep -qF 'uses: ./.github/workflows/serve-prod.yml' <<<"$SS_BLOCK" && grep -qF 'server_only: true' <<<"$SS_BLOCK" \
+  && ! grep -qE 'runs-on:|deploy-environment.sh|render-env.sh|always\(\)|needs\.(bump|build|android|ios)' <<<"$(grep -v '^ *#' <<<"$SS_BLOCK")"; then
+  pass 'serve-prod-server calls the estate library with server_only: it needs only the preflight, names no runner, waits for no build or store'
+else
+  fail 'serve-prod-server is missing, names a runner (only the estate workflows may), or waits for a build or a store'
+fi
+# The job that RUNS on the deploy host lives in the estate library, behind its own switch, beside the stable's.
+SP_LIB="$WF/serve-prod.yml"
+DS_BLOCK="$(sed -n '/^  deploy-server-pins:$/,/^  [a-z][a-z-]*:$/p' "$SP_LIB")"
+DT_BLOCK="$(sed -n '/^  deploy-to-server:$/,/^  [a-z][a-z-]*:$/p' "$SP_LIB")"
+# shellcheck disable=SC2016  # workflow text matched literally
+if grep -qF 'if: inputs.server_only' <<<"$DS_BLOCK" && grep -qF 'runs-on: self-hosted' <<<"$DS_BLOCK" && grep -qF 'server-release-deploy.sh' <<<"$DS_BLOCK" \
+  && grep -qF 'if: ${{ !inputs.server_only }}' <<<"$DT_BLOCK" \
+  && ! grep -q 'deploy-environment.sh\|render-env.sh\|always()' <<<"$(grep -v '^ *#' <<<"$DS_BLOCK")"; then
+  pass 'serve-prod.yml runs deploy-server-pins for a server-only release and skips the stable deploy (no render, no deploy-environment.sh); the concurrency group cd-deploy is the library'"'"'s'
+else
+  fail 'serve-prod.yml no longer separates the server-only deploy from the stable deploy'
+fi
+if grep -qE '^  group: cd-deploy$' "$SP_LIB"; then pass 'the server-only deploy shares the cd-deploy group: one writer on the host'; else fail 'serve-prod.yml lost its cd-deploy concurrency group'; fi
+SD_BLOCK="$(sed -n '/^  serve-dev:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -q "kind == 'prerelease'" <<<"$SD_BLOCK" && grep -qF "estate: \${{ needs.preflight.outputs.kind == 'stable' && 'production' || 'dev' }}" "$RY"; then
+  pass 'dev serves only an alpha, and only a stable builds the production estate: a server-only release builds nothing'
+else
+  fail 'the dev estate or the dev build would take a server-only release'
+fi
+# THE OUTPUT EVERY JOB READS: without the `kind=` line every `kind == ...` condition is false and a release does nothing.
+# shellcheck disable=SC2016  # the pattern is the workflow's own text, not an expansion
+if grep -qF 'echo "kind=${KIND_VERDICT%% *}"' "$RY"; then
+  pass 'the resolve step writes the kind= output the conditions read'
+else
+  fail 'the resolve step no longer writes kind= - every kind == condition would be false'
+fi
+SH_BLOCK="$(sed -n '/^  shipped:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF 'needs: [preflight, bump, serve-prod, serve-prod-server]' <<<"$SH_BLOCK" && grep -qF "kind == 'server'" <<<"$SH_BLOCK"; then
+  pass 'the shipped check reads production marker for a server-only release too'
+else
+  fail 'a server-only release that did not reach production would report success'
+fi
+# shellcheck disable=SC2016
+if grep -qF 'kind_ships_production "$(release_kind "$RELEASE_TAG")"' "$RY" && ! grep -q "contains(.*'-server.')" "$RY"; then
+  pass 'the Lydia check reads the classified kind, not a string match'
+else
+  fail 'the Lydia check matches a string again'
+fi
+BUMP_BLOCK="$(sed -n '/^  bump:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "if: needs.preflight.outputs.kind != 'server'" <<<"$(sed -n '/^  bump:$/,/runs-on/p' "$RY")" && ! grep -q 'nobump' <<<"$BUMP_BLOCK"; then
+  pass 'the whole bump job is skipped for a server-only release, and every job that needs it (builds, stores, notes, landing) with it'
+else
+  fail 'a server-only release would bump manifests and push a release branch'
+fi
+
+printf '\na server-only release never runs the target tree'"'"'s scripts, and each review fix of 2026-12-27 stays wired\n'
+# shellcheck disable=SC2016  # the strings searched for are workflow text, never expanded here
+GATE_STEP="$(sed -n '/^      - name: Run the gates$/,/^      # THE NEWS BEFORE THE VERSION MOVES/p' "$RY")"
+SRV_LINE="$(grep -nF "if [ \"\$KIND\" = 'server' ]; then" <<<"$GATE_STEP" | sed -n 1p | cut -d: -f1)"
+CHK_LINE="$(grep -nF 'git checkout --detach FETCH_HEAD' <<<"$GATE_STEP" | sed -n 1p | cut -d: -f1)"
+# shellcheck disable=SC2016
+if [ -n "$SRV_LINE" ] && [ -n "$CHK_LINE" ] && [ "$SRV_LINE" -lt "$CHK_LINE" ] \
+  && grep -qF 'git worktree add --detach "$RUNNER_TEMP/release-tree" FETCH_HEAD' <<<"$GATE_STEP" \
+  && grep -qF 'export TREE_DIR="$RUNNER_TEMP/release-tree"' <<<"$GATE_STEP" \
+  && [ "$(sed -n "${SRV_LINE},${CHK_LINE}p" <<<"$GATE_STEP" | grep -c 'exit 0')" -ge 1 ]; then
+  pass 'the server path runs main'"'"'s preflight and puts the target tree BESIDE it (TREE_DIR); it exits before the checkout of the target'
+else
+  fail 'the server path may execute target-tree scripts (the gates must come from main, the dispatch ref)'
+fi
+# shellcheck disable=SC2016
+if grep -qF 'DISPATCH_REF: ${{ github.ref }}' "$RY" && grep -qF "[ \"\$DISPATCH_REF\" != 'refs/heads/main' ]" "$RY"; then
+  pass 'a server-only release is refused unless it is dispatched on refs/heads/main'
+else
+  fail 'a server-only release could be dispatched from another ref'
+fi
+BUILD_NEEDS="$(sed -n '/^  build:$/,/^    permissions:/p' "$RY")"
+if grep -qF 'needs: [preflight, bump]' <<<"$BUILD_NEEDS" && ! grep -q 'server-web-check' "$RY"; then
+  pass 'the build waits for the bump, which a server-only release skips: nothing is rebuilt (so there is no web bundle to compare)'
+else
+  fail 'a server-only release would rebuild the estate'
+fi
+SHIPPED_BLOCK="$(sed -n '/^  shipped:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "kind == 'server' && github.sha" <<<"$SHIPPED_BLOCK"; then
+  pass 'the shipped check of a server-only release checks out main (github.sha), never the target'
+else
+  fail 'the shipped job would check out the server branch target'
+fi
+SI_BLOCK="$(sed -n '/^  server-issue:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF 'server-release-issue.sh' <<<"$SI_BLOCK" && grep -qF 'issues: write' <<<"$SI_BLOCK" && grep -qF "needs.shipped.result == 'success'" <<<"$SI_BLOCK"; then
+  pass 'the server-only issue is closed on success and reopened on failure, by the release itself'
+else
+  fail 'the server-only release no longer closes or reopens its issue'
+fi
+SSB="$(sed -n '/^  deploy-server-pins:$/,/^  [a-z][a-z-]*:$/p' "$WF/serve-prod.yml")"
+# shellcheck disable=SC2016
+if grep -qF 'sparse-checkout: .github/scripts' <<<"$SSB" && grep -qF 'persist-credentials: false' <<<"$SSB"; then
+  pass 'serve-prod-server checks out only .github/scripts and keeps no credential'
+else
+  fail 'serve-prod-server checks out the whole tree, or persists a credential'
+fi
+# shellcheck disable=SC2016  # workflow text matched literally
+if ! grep -q 'x-access-token:\${' <<<"$(grep -v '^ *#' <<<"$SSB")" && grep -qF 'http.extraheader' <<<"$SSB" && ! grep -q 'x-access-token:\${' "$WF/serve-prod.yml" && grep -qF 'http.extraheader' "$WF/serve-prod.yml"; then
+  pass 'no token in the push URL: the prod-released push uses a masked http.extraheader (server job and stable deploy)'
+else
+  fail 'a token is back in a push URL'
+fi
+# shellcheck disable=SC2016  # workflow text matched literally
+if grep -qF 'prod_sha: ${{ steps.gates.outputs.prod_sha }}' "$RY" && grep -qF -- '--base "$PROD_SHA"' <<<"$SSB" && grep -qF 'PROD_SHA: ${{ inputs.base_sha }}' <<<"$SSB" && grep -qF 'base_sha: ${{ needs.preflight.outputs.prod_sha }}' "$RY"; then
+  pass 'the deploy gets the base the GATE judged (prod_sha), never one read from the host'
+else
+  fail 'the server deploy no longer receives the gate base'
+fi
+if ! grep -qE 'create-github-app-token' <<<"$(sed -n '/^  serve-prod-server:$/,/^  [a-z][a-z-]*:$/p' "$RY")"; then
+  pass 'a server-only release mints no App token anywhere (bump, land and the builds are skipped)'
+else
+  fail 'serve-prod-server mints an App token'
+fi
+
+if grep -qE '^      target:$' <<<"$(sed -n '/^  workflow_dispatch:$/,/^[a-z]/p' "$RY")" && grep -qF 'is a server-only release: it is dispatched' "$RY" && grep -qF 'needs target=<the full sha' "$RY"; then
+  pass 'a server-only release is dispatched with a target sha, never published as a release (a release runs the tagged commit workflow files)'
+else
+  fail 'release.yml no longer demands a dispatch and a target sha for a server-only release'
+fi
+WH_BLOCK="$(sed -n '/^  web-hashes:$/,/^  [a-z][a-z-]*:$/p' "$RY")"
+if grep -qF "if: needs.preflight.outputs.kind != 'server'" <<<"$WH_BLOCK"; then
+  pass 'web-hashes is skipped for a server-only release, which has no release object'
+else
+  fail 'web-hashes would run for a server-only release'
+fi
+SCHED="$WF/scheduled.yml"
+SR_BLOCK="$(sed -n '/^  server-release:$/,/^  [a-z][a-z-]*:$/p' "$SCHED")"
+if grep -qF 'actions: write' <<<"$SR_BLOCK" && ! grep -qiE 'create-github-app-token|environment:|APP_ID' <<<"$SR_BLOCK"; then
+  pass 'the server-release job dispatches with the workflow token: actions write, no App token and no environment'
+else
+  fail 'the server-release job mints an App token or lost actions: write'
 fi
 
 printf '\n'
