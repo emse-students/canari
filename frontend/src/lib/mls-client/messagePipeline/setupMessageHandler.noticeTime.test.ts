@@ -66,6 +66,7 @@ function world(
     getDeviceId: vi.fn().mockReturnValue('phone'),
   });
   const addMessageToChat = vi.fn().mockResolvedValue(undefined);
+  const log = vi.fn();
   const onCallSignal = vi.fn();
   setupMessageHandler({
     mlsService: mls,
@@ -82,7 +83,7 @@ function world(
     addMessageToChat,
     loadHistoryForConversation: vi.fn().mockResolvedValue(undefined),
     onGroupReady: vi.fn(),
-    log: vi.fn(),
+    log,
     onCallSignal,
   } as never);
   const onMessage = (mls.onMessage as unknown as { mock: { calls: unknown[][] } }).mock
@@ -95,7 +96,7 @@ function world(
     isCommit: boolean,
     deliveryMeta?: { queuedCreatedAt?: number }
   ) => Promise<boolean>;
-  return { onMessage, addMessageToChat, onCallSignal, frame };
+  return { onMessage, addMessageToChat, onCallSignal, frame, log };
 }
 
 /** The options the notice row was written with. */
@@ -142,6 +143,15 @@ describe('setupMessageHandler hands the frame time to the notice it draws', () =
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a buffered system event whose payload is not JSON is replayed with none, and the log says so', async () => {
+    const { onMessage, log } = world(false, mkVisibleSystem('memberAdded', '{not json'));
+    await onMessage('owner', new Uint8Array([7]), GROUP, false, undefined, false);
+    await onMessage('owner', new Uint8Array([8]), GROUP, true, undefined, false);
+    const said = log.mock.calls.map((c) => String(c[0]));
+    expect(said.filter((l) => l.includes("buffered system event 'memberAdded'"))).toHaveLength(1);
+    expect(said.some((l) => l.includes('carries unparseable data'))).toBe(true);
   });
 
   it('a call signal reaches the call record with its frame time, not the drain instant', async () => {

@@ -1117,8 +1117,13 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
                   let data: any = {};
                   try {
                     data = appMsg.system.data ? JSON.parse(appMsg.system.data) : {};
-                  } catch {
-                    /* noop */
+                  } catch (e) {
+                    // The live path's verdict and line: a buffered event whose payload does not
+                    // parse is handled with NO data, which every branch reads as "not for me", so
+                    // it is said instead of passing for an event nobody wanted.
+                    log(
+                      `[MLS] buffered system event '${event}' for ${joinedGroupId.slice(0, 8)}... carries unparseable data - replayed with none: ${String(e).slice(0, 120)}`
+                    );
                   }
                   const convo = deps.conversations.get(joinedGroupId);
                   if (convo) {

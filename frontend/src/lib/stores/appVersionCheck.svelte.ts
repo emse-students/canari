@@ -1,4 +1,4 @@
-import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
+import { guardedStorage } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
