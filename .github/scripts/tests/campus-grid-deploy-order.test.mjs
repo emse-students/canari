@@ -19,30 +19,12 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { jobOf, stepOf } from '../lib/workflow-job.mjs';
 
 const ROOT = resolve(process.argv[2] ?? join(import.meta.dir, '..', '..', '..'));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const failures = [];
 const fail = (m) => failures.push(m);
-
-/** The text of the step named `name` (up to the next `      - name:`), or null. */
-export function stepOf(workflow, name) {
-  const marker = `      - name: ${name}\n`;
-  const at = workflow.indexOf(marker);
-  if (at < 0) return null;
-  const next = workflow.indexOf('\n      - name:', at + marker.length);
-  return workflow.slice(at, next < 0 ? undefined : next);
-}
-
-/** The text of the job `name` (up to the next job at the same indentation), or null. */
-export function jobOf(workflow, name) {
-  const marker = `\n  ${name}:\n`;
-  const at = workflow.indexOf(marker);
-  if (at < 0) return null;
-  const rest = workflow.slice(at + marker.length);
-  const next = rest.search(/\n  [a-z][a-z0-9-]*:\n/);
-  return workflow.slice(at, next < 0 ? undefined : at + marker.length + next);
-}
 
 // THE ORDER IS A PROPERTY OF THE STABLE'S JOB, `deploy-to-server`, and of it alone: the file also holds
 // `deploy-server-pins` (a server-only release, which applies no blueprint and has its own "Record the released
