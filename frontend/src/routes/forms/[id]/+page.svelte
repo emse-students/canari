@@ -99,6 +99,7 @@
   import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
+  import { isGuestMenu, seatLabelsOf } from '$lib/forms/guestMenu';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
   import FormPager from '$lib/components/forms/FormPager.svelte';
   import { isFormBlock, questionItemsOf, questionNumbers } from '$lib/forms/formBlocks';
@@ -789,6 +790,19 @@
 
   /** The seats this answer takes and the guests' names (G-SEATS): one seat, no guest, by default. */
   let party = $state<Party>(SOLO);
+  /**
+   * The seat labels of a menu-per-guest question (`guestMenu.ts`): the party being typed, or, on an
+   * answer being changed, the seats and guests it was sent with (the seats never change in an edit).
+   */
+  function seatLabelsFor(item: FormItem): string[] | undefined {
+    if (!isGuestMenu(item)) return undefined;
+    const seats = editing ? Math.max(1, editing.seats ?? 1) : party.seats;
+    const names = editing ? (editing.seatNames ?? []) : party.names;
+    return seatLabelsOf(seats, names, {
+      you: m.form_guest_menu_you(),
+      guest: (n) => m.form_seats_guest_label({ n }),
+    });
+  }
   /** The seats the form lets an answer take: the picker is drawn above one. */
   const seatsMax = $derived(form ? seatsAllowed(form) : 1);
   /** The early-bird percent shown now (a display; the server judges the send on its own clock). */
@@ -2454,6 +2468,7 @@
                 {optionModifier}
                 {optionClosed}
                 optionFull={(opt) => optionFull(opt, item.id)}
+                seatLabels={seatLabelsFor(item)}
                 error={questionError(item)}
                 onUploadingChange={(busy) =>
                   setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
