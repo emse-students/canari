@@ -191,3 +191,9 @@ reads the START of the body in the list read, `isReactionNotice` on the page and
 a doubtful case notifies as before). The folder's unread badge (the server's) and a conversation's message count still count it.
 6 Kindness: no reaction counters, no "seen by" - only the names the mail itself carries. 7 Simple:
 one chip shape, the chat's six emoji, no new setting.
+
+### The server's counts stay as they are (owner, 2026-12-27, "Laisser tel quel")
+
+A reaction still counts in the school server's unread badge and in a conversation's message count. **No client-side
+correction is built**: the counts belong to the school server (Partage), which Canari never modifies, and a local
+correction would disagree with every other mail client on the same mailbox. Reopen only if the owner asks.
