@@ -2,15 +2,12 @@ import { guardedStorage, guardedStorageRead } from '$lib/utils/browserStorage';
 import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
-  fetchServerAppVersionOnce,
   fetchServerAppVersionReliable,
   isMaintenanceBlockingUser,
   parseServerVersionInfo,
   serverVersionInfoToWire,
   type AppVersionCheckResult,
   type CallsMode,
-  type CallAnswerUnlockMode,
-  type CheckpointSkipMode,
   type GroupCallsMode,
   type LivesMode,
   type MailMode,
@@ -56,10 +53,6 @@ let inflight: Promise<AppVersionCheckResult> | null = null;
  * have changed the answer (a return to the app, a reconnect) already forces a refresh of its own.
  */
 let liveAnswered = false;
-/** The checkpoint-skip mode of the last LIVE answer this process obtained; see {@link serverCheckpointSkipMode}. */
-let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
-/** The call-answer mode of the last LIVE answer this process obtained; see {@link serverCallAnswerUnlockMode}. */
-let liveCallAnswerUnlockMode: CallAnswerUnlockMode = 'off';
 /**
  * The Mail switch of the last LIVE answer this process obtained (`null` before one), and the one the
  * device heard last (`mailModeHint`, read at import). {@link mailTabMode} reads the first, else the
@@ -223,78 +216,6 @@ export function serverRetention(): ServedRetention | null {
 }
 
 /**
- * The server's checkpoint-skip switch (WP-CHECKPOINT-SKIP) as the last LIVE `/api/version` answer of
- * THIS PROCESS gave it, `off` before one - `off` is the durability every client has always had. Read
- * through `receiveSkipBudgetFromServer` (`mls-client/receiveCheckpointSkip.ts`), which
- * `setupMessageHandler.ts` hands the state persister, at EVERY drain end. A switch moved at
- * `/admin/platform` reaches a running session at its next version check, which only focus, coming
- * back online and visibility trigger - there is no periodic refresh.
- *
- * NEVER THE CACHED ANSWER, unlike {@link serverPresencePost}: a cached `on` would outlive an emergency
- * `off` for as long as the session cache does, and only a weakened durability depends on it.
- */
-export function serverCheckpointSkipMode(): CheckpointSkipMode {
-  return liveCheckpointSkipMode;
-}
-
-/**
- * The server's call-answer switch (owner decision of 2026-12-05) as the last LIVE `/api/version`
- * answer of THIS PROCESS gave it, `off` before one - `off` is the lock every client has always had.
- * The call-answer unlock reads {@link confirmCallAnswerUnlockLive} instead, which asks the server
- * at the moment of the decision, so a switch moved at `/admin/platform` applies to the next answer.
- *
- * NEVER THE CACHED ANSWER, like {@link serverCheckpointSkipMode}: a cached `on` would outlive an
- * emergency `off` for as long as the session cache does, and what it weakens is the app lock.
- */
-export function serverCallAnswerUnlockMode(): CallAnswerUnlockMode {
-  return liveCallAnswerUnlockMode;
-}
-
-/**
- * Where this device keeps the call-answer switch as it last HEARD it from a live answer - a HINT,
- * never an authority: it decides only whether a held answer is worth one live confirmation. A
- * device that never heard `on` asks nothing, so a switch that is off costs a cold start nothing.
- */
-const CALL_ANSWER_UNLOCK_HINT_KEY = 'canari.callAnswerUnlock.hint';
-
-/** A live answer's call-answer mode: this process's value, and the device's hint for the next start. */
-function adoptLiveCallAnswerUnlockMode(mode: CallAnswerUnlockMode): void {
-  liveCallAnswerUnlockMode = mode;
-  try {
-    localStorage.setItem(CALL_ANSWER_UNLOCK_HINT_KEY, mode);
-  } catch (e) {
-    console.warn(`[VERSION] the call-answer hint could not be stored: ${String(e)}`);
-  }
-}
-
-/**
- * The call-answer switch as this device last heard it from a live answer (`off` when it never
- * heard one, or the storage is unreadable). Read with no network, by the call-answer unlock only.
- */
-export function callAnswerUnlockHint(): CallAnswerUnlockMode {
-  return guardedStorageRead<CallAnswerUnlockMode>(
-    'VERSION',
-    'reading the call-answer hint',
-    'taken as off',
-    () => (localStorage.getItem(CALL_ANSWER_UNLOCK_HINT_KEY) === 'on' ? 'on' : 'off'),
-    'off'
-  );
-}
-
-/**
- * The switch confirmed by ONE live `/api/version` answer made now (`fetchServerAppVersionOnce`,
- * never the retry ladder): the call-answer unlock asks it only when {@link callAnswerUnlockHint}
- * says `on`, so the wait is one bounded request in front of a call the person answered. No answer
- * is `off` (the lock, as before), said; an answer is adopted like any live one.
- */
-export async function confirmCallAnswerUnlockLive(): Promise<CallAnswerUnlockMode> {
-  const live = await fetchServerAppVersionOnce();
-  if (!live) {
-    console.warn('[VERSION] the call-answer switch could not be confirmed live - read as off');
-    return 'off';
-  }
-  adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
-  return live.callAnswerUnlockMode;
 }
 
 /**
@@ -375,8 +296,6 @@ export async function refreshAppVersionCheck(
     Log.d('VERSION', 'a live answer is held - reused, no request');
     return lastCheck;
   }
-  // Same for the call-answer switch: a refresh that fails must not leave an earlier `on` readable.
-  liveCallAnswerUnlockMode = 'off';
 
   // With no network the probe cannot answer, and its retry ladder (3 x 8 s timeouts plus backoff)
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
@@ -400,8 +319,6 @@ export async function refreshAppVersionCheck(
 
       if (live) {
         saveCachedServerInfo(live);
-        liveCheckpointSkipMode = live.checkpointSkipMode;
-        adoptLiveCallAnswerUnlockMode(live.callAnswerUnlockMode);
         adoptLiveMailMode(live.mailMode);
         if (live.retention) {
           liveRetention = { days: live.retention, readAt: Date.now() };

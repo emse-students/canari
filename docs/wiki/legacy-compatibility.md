@@ -47,6 +47,15 @@ but `GET /api/version` still answers `liveReplays: { mode: 'on' }` (`VersionServ
 `1.7.0` up gates its replay surfaces on it and reads an absent or unknown value as `off`. **The last client that reads it is `1.12.3`** (the build that ships this change, `1.12.4`, drops the read).
 **Removal:** when the floor passes `1.12.3`, delete the field from `VersionService` and its test.
 
+### The call-answer and checkpoint-skip fields of `/api/version`, published as constants (2026-12-26)
+
+The platform switches `call_answer_unlock_mode` and `checkpoint_skip_mode` are gone ([admin-platform-redesign](frontend/admin-platform-redesign.md)),
+but `GET /api/version` still answers `callAnswerUnlock: { mode: 'on' }` and `checkpointSkip: { mode: 'on' }`
+(`VersionService`), because every build that introduced them reads an absent or unknown value as `off`: a phone would
+stop answering a call under the keypad and stop deferring its MLS checkpoint. **The last client that reads them is
+`1.12.3`** (the build that ships this change drops the read). **Removal:** when the floor passes `1.12.3`, delete both
+fields from `VersionService` and its test.
+
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
 **A removal stops carrying what an older build sends, so it deploys only to an estate whose floor

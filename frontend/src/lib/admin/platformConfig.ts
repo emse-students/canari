@@ -7,10 +7,8 @@
  * must never PATCH the other admin's work back as it was loaded.
  */
 import type {
-  CallAnswerUnlockMode,
   CallRelay,
   CallsMode,
-  CheckpointSkipMode,
   GroupCallsMode,
   LivesMode,
   MailMode,
@@ -27,8 +25,6 @@ export type PlatformConfig = {
   paymentProvider: PaymentProviderChoice;
   callsMode: CallsMode;
   livesMode: LivesMode;
-  checkpointSkipMode: CheckpointSkipMode;
-  callAnswerUnlockMode: CallAnswerUnlockMode;
   mailMode: MailMode;
   groupCallsMode: GroupCallsMode;
   callRelay: CallRelay;
@@ -41,15 +37,7 @@ export type PlatformFieldKey = keyof PlatformConfig;
 export const PLATFORM_OWNED_FIELDS = {
   maintenance: ['maintenanceEnabled', 'maintenanceMessage', 'minClientVersion'],
   provider: ['paymentProvider'],
-  features: [
-    'callsMode',
-    'groupCallsMode',
-    'callRelay',
-    'livesMode',
-    'mailMode',
-    'checkpointSkipMode',
-    'callAnswerUnlockMode',
-  ],
+  features: ['callsMode', 'groupCallsMode', 'callRelay', 'livesMode', 'mailMode'],
   data: [
     'mediaMaxMb',
     'retentionReelDays',
